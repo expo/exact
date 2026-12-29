@@ -40,15 +40,16 @@ pub(super) fn lower_ops(
         && ops
             .iter()
             .any(|i| i.op == Opcode::Call && i.args[0] == Stdlib::FormatNumber as u64);
-    let ordered = scope.page
+    let ordered = scope.inherits_steps
+        || scope.page
         || transactional
             && !scope.alternatives
             && (scope.ordered || action)
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
     let join_lists = ordered && ops.iter().any(printer::joins_strings);
-    let counted = scope.page || action && ops.iter().any(printer::joins_lists);
-    // One count covers every list step of the turn, so its functions print in place.
-    let calls = if counted { &[] } else { calls };
+    let counted =
+        scope.inherits_steps || scope.page || action && ops.iter().any(printer::joins_lists);
+    let calls = if counted && !ordered { &[] } else { calls };
     let budget = counted.then_some(scope.page);
     let mut each = scope.page;
     let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
@@ -183,7 +184,9 @@ pub(super) fn lower_ops(
         };
         close_branches()?;
         if let Some(shared) = fns::Call::at(plan, calls, i.pc) {
-            if let Some((mut value, refuses)) = shared.print(plan, &locals, ordered, traps)? {
+            if let Some((mut value, refuses)) =
+                shared.print(plan, &locals, ordered, counted, &mut each, traps)?
+            {
                 if refuses {
                     materialize(format!("$v{}", i.pc), &mut value, &mut statements);
                 }
@@ -1180,7 +1183,7 @@ pub(super) fn lower_ops(
         if !choices.is_empty() || !joins.is_empty() {
             return Err("unclosed resource branch".into());
         }
-        if let Some(page) = budget {
+        if let Some(page) = budget.filter(|_| !scope.inherits_steps) {
             statements.insert_str(0, &printer::list_budget(ops, page, each));
         }
         if !callback_reads.is_empty() {

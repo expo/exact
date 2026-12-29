@@ -469,9 +469,28 @@ component App:
     assert_eq!(script.matches("are more than three").count(), 1, "{script}");
 }
 
+#[test]
+fn an_action_with_a_list_budget_shares_its_scalar_calls() {
+    let source = r#"fn label(i: number) -> string =
+  i == 0 ? "First sample in this batch" : "Another sample in this batch"
+component App:
+  state samples: string[] = []
+  state n = 2
+  view:
+    column:
+      button "Add" press=add
+      text samples.join(",")
+  action add:
+    samples = samples.concat([label(n),label(n + 1),label(n + 2)])
+"#;
+    let count = |html: &str| html.matches("First sample in this batch").count();
+    assert_eq!(count(&in_place(source).unwrap()), 3);
+    assert_eq!(count(&build(source).unwrap()), 1);
+}
+
 /// An action that joins lists counts every step of its turn, also those of a function it calls.
 #[test]
-fn an_action_that_counts_its_steps_prints_the_body_in_place() {
+fn an_action_and_a_derive_use_separate_list_budgets() {
     let source = r#"fn marks(n: number) -> number[] = range(n).map(i => i * 7919).filter(i => i >= 0)
 
 component App:
@@ -493,6 +512,41 @@ component App:
         assert_eq!(html.contains("f0("), called, "{join}");
         assert_eq!(html.matches("7919").count(), 2, "{join}");
     }
+}
+
+#[test]
+fn nested_calls_spend_one_list_budget() {
+    let html = build(
+        r#"fn marks(n: number) -> number[] =
+  range(n).map(i => i * 7919).filter(i => i >= 0)
+fn batch(n: number) -> number[] =
+  marks(n).concat(marks(n + 1))
+component App:
+  state samples: number[] = []
+  state size = 8191
+  view:
+    column:
+      text `${samples.length}` testId="total"
+      button "At" press=atLimit
+      button "Over" press=over
+      button "Increase" press=increment
+  action atLimit:
+    samples = batch(size)
+  action over:
+    samples = batch(size + 1)
+  action increment:
+    size = size + 1
+"#,
+    )
+    .unwrap();
+    assert_eq!(html.matches("7919").count(), 1);
+    let press = |index| {
+        format!("{html}<script>document.currentScript.parentElement.children[0].children[{index}].onclick({{stopPropagation(){{}}}})</script>")
+    };
+    // The two ranges, maps, filters and final concatenation charge 4 * (2 * size + 1).
+    let result = pages(&[press(1), press(2)], &["total".to_owned()]);
+    assert_eq!(result[0]["total"], "16383");
+    assert_eq!(result[1]["total"], "0");
 }
 
 #[test]
