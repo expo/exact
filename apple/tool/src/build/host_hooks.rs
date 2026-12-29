@@ -217,6 +217,11 @@ impl SwiftHooks {
         swift_sources! { out;
             self.back_display => [include_str!("../../../title/BackTitle.swift")]
                 else include_str!("../../../title/NoBackTitle.swift");
+            self.bar_placement => [include_str!("../../../panes/BarPlacement.swift")]
+                else "@inline(__always) var barPlacementMask: UInt32 { 0 }\n\
+                @MainActor @inline(__always) func installBarPlacements(_: UINavigationItem, _: [UIBarButtonItem], _: [UIBarButtonItem]) {}\n";
+            self.bar_priority => [include_str!("../../../panes/BarPriority.swift")]
+                else "@MainActor @inline(__always) func applyBarPriority(_: UIBarButtonItem, _: UInt32) {}\n";
             self.bar_axis => [include_str!("../../../panes/BarAxis.swift")]
                 else "@MainActor @inline(__always) func applyBarAxis(_ item: UIBarButtonItem, _ flags: UInt32) {}\n";
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]

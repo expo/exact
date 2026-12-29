@@ -2321,8 +2321,9 @@
           "u32",
           [
             0,
-            3
-          ]
+            7
+          ],
+          "Bits 0 and 1 select decoration lines. Bit 2 selects vertical-rl."
         ],
         [
           "direction",

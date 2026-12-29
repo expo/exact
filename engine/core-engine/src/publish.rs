@@ -564,6 +564,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.note_motions(revision);
             }
             self.resolve_host_commands();
+            #[cfg(exact_motion_results)]
+            self.remember_exits();
             if let Some(rev) = next {
                 let h = rev.header;
                 let ack = exact_scene::Acknowledgement::new(h.session, h.revision, h.generation);

@@ -48,7 +48,6 @@ FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
 FilePickerStubKt.class
-MarkdownFieldStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
 FrameCountsStubKt.class
@@ -76,6 +75,7 @@ LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
 LiveUpdateStubKt.class
+MarkdownFieldStubKt.class
 MaterialBackdropStubKt.class
 MediaSeekStubKt.class
 MotionPreferenceStubKt.class
