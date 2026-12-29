@@ -117,6 +117,7 @@ pub(super) fn lower_ops(
         base: usize,
     }
     let mut joins: Vec<Join> = vec![];
+    let mut found_at = None;
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Slots, String, usize, bool)> = vec![];
     // Deciding whether a page needs transactions can itself lower a derive
@@ -149,10 +150,10 @@ pub(super) fn lower_ops(
     let temporary = || {
         let id = next.get();
         next.set(id + 1);
-        format!("${id}")
+        format!("l{id}")
     };
     let is_temporary = |name: &str| {
-        name.strip_prefix('$')
+        name.strip_prefix('l')
             .is_some_and(|id| id.parse::<usize>().is_ok())
     };
     let assign = |name: &str, value: &Entry, out: &mut String| {
@@ -242,7 +243,7 @@ pub(super) fn lower_ops(
                                     stack.push(if taken { yes } else { no });
                                 } else {
                                     let choice = match test.negates {
-                                        Some(positive) => (positive, no, yes),
+                                        Some(positive) => (*positive, no, yes),
                                         None => (condition, yes, no),
                                     };
                                     let bounded = scope.credential_alternatives.is_some();
@@ -474,7 +475,17 @@ pub(super) fn lower_ops(
                         each = true;
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
-                        format!("{list}.filter(")
+                        // A join can supply a different list to the same first().
+                        let end = id as usize;
+                        if !joins.last().is_some_and(|j| j.end == end)
+                            && !callbacks.last().is_some_and(|c| c.0 == end)
+                            && printer::find_first(plan, &ops[at + 1..], end)
+                        {
+                            found_at = Some(end);
+                            format!("{list}.find(")
+                        } else {
+                            format!("{list}.filter(")
+                        }
                     } else if let Some(count) = ops[..at]
                         .last()
                         .filter(|op| op.op == Opcode::Call && op.args[0] == Stdlib::Range as u64)
@@ -847,7 +858,7 @@ pub(super) fn lower_ops(
                                 ..entry(positive.js.clone(), true)
                             },
                             None => Entry {
-                                negates: Some(args[0].condition()),
+                                negates: Some(Box::new(args[0].condition())),
                                 ..entry(primitive(i.op, &args, true), true)
                             },
                         }
@@ -926,6 +937,14 @@ pub(super) fn lower_ops(
                         save(&mut value, &mut statements);
                     }
                     Some(value)
+                }
+                Opcode::Call if found_at == Some(i.pc) => {
+                    let value = pop(&mut stack)?;
+                    Some(Entry {
+                        option: true,
+                        style_type: value.selected_type(),
+                        ..entry(format!("({}??null)", value.js), false)
+                    })
                 }
                 Opcode::Call if id == Stdlib::RangeFrame as u32 => {
                     let end = pop(&mut stack)?.js;
