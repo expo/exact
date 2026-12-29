@@ -15,7 +15,7 @@ reason = "The seeded-defect table and the ledger of unscheduled tests are read b
 
 [[piece]]
 path = "app-library"
-check = "cargo test -p exact-library-carrier -p exact-app"
+check = "cargo test -p exact-library-carrier"
 seeded = "cargo test -p exact-library-carrier seeded_"
 interface = "app-library/abi/include/exact_library.h"
 ceiling = 2600

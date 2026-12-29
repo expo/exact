@@ -1,0 +1,7 @@
+check = "cargo test -p exact-library-fixtures"
+measured_ms = 333
+budget_ms = 666
+readings_ms = [314, 333, 264, 239, 235]
+gate = true
+package = "exact-library-fixtures"
+reason = "The small app library compiles in Rust and in C, without warnings in C."
