@@ -680,7 +680,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-Android, Linux and the web support `writeImage`.
+Android, Linux, Windows and the web support `writeImage`.
 On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
@@ -796,7 +796,7 @@ then keeps what it had.
 
 #### Copy a picture by its address
 
-On Android, Linux and the web, `writeImage` copies a picture file of the app:
+On Android, Linux, Windows and the web, `writeImage` copies a picture file of the app:
 
 ```contract
 use writeImage from "@exact/clipboard"
@@ -814,10 +814,12 @@ component App:
 |---|---|
 | Android | A picture below `assets/`, or a file of the app below `app:/data/`, `app:/cache/` or `app:/tmp/`, such as one from `pickMedia` |
 | Linux | A PNG, JPEG or WebP below `assets/`, or one below `app:/data/` |
+| Windows | A PNG, JPEG or WebP below `assets/` named in full in the call, or one below `app:/data/` |
 | Web | A picture below `assets/`, or an address that the page can fetch. Another origin must [allow it with CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) |
 
-The other app always gets a PNG. The host turns the picture as its orientation
-says, and leaves out the place, dates and other data of the file. Android
+Windows puts a bitmap on the clipboard and composites transparent pixels
+on white. The other hosts supply a PNG. Each host applies the orientation
+and leaves out the place, dates and other data of the file. Android
 turns a PNG only if `image` shows it turned there. The colors of a file with a
 color profile, such as Display P3, can change a little on Linux, and in a PNG
 on every host.
@@ -829,7 +831,10 @@ names the picture, or your app computes the name, list the picture there.
 A picture can have at most 64 MiB and 64 million pixels. In the app
 package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
-link, and stops if Contract names it.
+link, and stops if Contract names it. A Windows package can hold 64 MiB
+of pictures used only for copying. A picture shown on the page must also
+meet the display limits. On Windows, leaving the window or copying something
+else while a picture loads cancels the copy.
 `writeImage` has no reply in Contract. From `app.ts`, `await` it to learn
 whether the copy failed. The clipboard then keeps what it had. On Android
 and the web, the error's `code` is one of these:

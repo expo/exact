@@ -820,3 +820,18 @@ fn native_slot_card() {
         false,
     );
 }
+
+#[test]
+#[ignore = "switches Swift stores in an AppKit window"]
+fn restart_words() {
+    let ws = workspace_root();
+    let app = ws.join("apple/tool/tests/native_views/restart");
+    let steps = fs::read_to_string(app.join("steps.swift")).unwrap();
+    exercise_window(
+        &app,
+        &ws.join("target/macos-restart"),
+        "RestartWords",
+        &include_str!("StreamsWindow.swift").replace("STEPS", &steps),
+        true,
+    );
+}

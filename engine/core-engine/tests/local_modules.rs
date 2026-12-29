@@ -11,6 +11,7 @@ use exact_plan::{Plan, Value};
 use exact_scene::{Acknowledgement, NativeEvent, NativeViewData, Snapshot, Target};
 use std::fs;
 
+mod restart;
 mod shared_reads;
 
 struct Fixed;
@@ -49,10 +50,16 @@ component App:
 }
 
 fn boot_with_source(contract: &str) -> (Plan, CoreEngine, Snapshot) {
-    boot_with_view(contract, "")
+    let plan = module_plan(contract);
+    let (engine, snapshot) = boot_plan(&plan);
+    (plan, engine, snapshot)
 }
 
-fn boot_with_view(contract: &str, members: &str) -> (Plan, CoreEngine, Snapshot) {
+fn module_plan(contract: &str) -> Plan {
+    module_plan_with_view(contract, "")
+}
+
+fn module_plan_with_view(contract: &str, members: &str) -> Plan {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let module = root.join("modules/meter");
@@ -94,9 +101,7 @@ module:
     let source = root.join("app.contract");
     fs::write(&source, contract).unwrap();
     let plan = contract::compile_path(&source).unwrap();
-    let plan = Plan::decode(&plan.encode()).unwrap();
-    let (engine, snapshot) = boot_plan(&plan);
-    (plan, engine, snapshot)
+    Plan::decode(&plan.encode()).unwrap()
 }
 
 fn boot_plan(plan: &Plan) -> (CoreEngine, Snapshot) {
@@ -1405,7 +1410,7 @@ component App:
 #[test]
 fn slotted_nodes_keep_their_mounts_and_measure_at_the_offered_width() {
     use exact_engine_api::{ContentOwnerId, OwnerSample};
-    let (_, mut engine, mut scene) = boot_with_view(
+    let plan = module_plan_with_view(
         r#"use meter-view from "local/meter"
 component App:
   state more = false
@@ -1424,6 +1429,7 @@ component App:
 "#,
         "    slot\n",
     );
+    let (mut engine, mut scene) = boot_plan(&plan);
     let [card, first, one, two] =
         ["card", "first", "row-1", "row-2"].map(|id| find(&mut engine, id));
     let frame = |s: &Snapshot, id| {

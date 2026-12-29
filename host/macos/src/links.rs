@@ -703,7 +703,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
     if worker_fonts {
         swift.push_str(include_str!("../swift/WorkerFonts.swift"));
         let custom = if selected.custom_fonts {
-            "MacCustomFontRegistry().resolve"
+            "MacCustomFontRegistry.sharedReadOnly.resolve"
         } else {
             "nil"
         };

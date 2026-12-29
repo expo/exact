@@ -277,10 +277,16 @@ import UIKit
         }
       }
       let covered = coveredControllerRoots(self)
-      // UIKit can request a sheet or route directly, below a hidden group.
-      if let root, let parent = UInt32(exactly: snapshot.parent(root)),
-        accessPathHidden(parent, in: snapshot, covered: covered)
-      {
+      // UIKit presents a sheet or banner outside the sidebar that declared it.
+      func hiddenParent(_ id: UInt32) -> Bool {
+        guard let parent = UInt32(exactly: snapshot.parent(id)) else { return false }
+        var ancestors = covered
+        if let sidebar = hiddenSidebarRoots(self), nativeDialogOwnsAccessibility(id) {
+          ancestors?.subtract(sidebar)
+        }
+        return accessPathHidden(parent, in: snapshot, covered: ancestors)
+      }
+      if let root, hiddenParent(root) {
         return []
       }
       var banner: UInt32?
@@ -426,8 +432,7 @@ import UIKit
       return content
         // A banner is a view of the page, sheet or dialog that it covers, so no other asks for it.
         + openBanners(over: root).flatMap { id -> [Any] in
-          let parent = UInt32(exactly: snapshot.parent(id))
-          if let parent, accessPathHidden(parent, in: snapshot, covered: covered) { return [] }
+          if hiddenParent(id) { return [] }
           banner = id
           return accessContent([id])
         }
@@ -825,12 +830,14 @@ import UIKit
 
 @MainActor
 func coveredControllerRoots(_ host: SessionView) -> Set<UInt32>? {
-  let covered = coveredSearchRoots(host)
+  var covered = coveredSearchRoots(host)
+  if let hidden = hiddenSidebarRoots(host) { covered = covered?.union(hidden) ?? hidden }
   guard let panes = coveredArrangementRoots(host) else { return covered }
   return covered?.union(panes) ?? panes
 }
 
 private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
+@inline(__always) private func hiddenSidebarRoots(_: some UIView) -> Set<UInt32>? { nil }
 @inline(__always) func coveredSearchRoots<T: UIView>(_: T) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func syncExpanded(_: some NSObject, _: UInt32) {}

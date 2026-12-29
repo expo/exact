@@ -702,7 +702,10 @@ pub fn admit_ios_product(
     sites: &mut ProductGaps,
 ) -> Result<Admission, String> {
     let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
-    let links = super::split_readers(links, archive == IosArchive::Account);
+    let mut links = super::split_readers(links, archive == IosArchive::Account);
+    if archive == IosArchive::Standalone {
+        links.native = Some(&super::NativeTables::UIKIT_WINDOW);
+    }
     admit_product(
         plan,
         AdmissionHost::UIKit,

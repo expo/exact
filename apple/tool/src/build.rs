@@ -320,6 +320,7 @@ fn build_at(
         sources.swift(hooks.colour_scopes, "swift/ColourScopes");
         sources.swift(hooks.document_head, "swift/Head");
         let mut owner = swift_hooks::owner_policy(&plan);
+        owner.enabled |= hooks.sidebar_content;
         paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
@@ -390,8 +391,9 @@ fn build_at(
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
-        let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
+        let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
+        commands.restart &= !is_resident;
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_results = commands.share_results;
@@ -400,6 +402,7 @@ fn build_at(
         own.config.share_preview = commands.share_preview;
         own.config.show_picker = commands.show_picker;
         own.config.motion_transaction = enabled(exact_core_plan::uses_motion_transaction);
+        own.config.restart_session = commands.restart;
         own.config.motion_results = commands.motion_results;
         own.config.reveal_results =
             commands.reveal_results || commands.selection_results || commands.motion_results;
@@ -775,10 +778,7 @@ fn build_at(
             && !own.config.wakelock
             && own.config.event_streams.is_empty()
             && !own.config.uikit.orientationlock
-            && !commands.share
-            && !commands.open_url
-            && !commands.flash
-            && !commands.show_picker
+            && !commands.requires_direct_session()
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
             && !selection::requires_label_breaks(&plan)

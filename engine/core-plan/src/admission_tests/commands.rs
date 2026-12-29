@@ -35,3 +35,52 @@ fn commands_and_shortcuts_are_found_in_small_and_large_pools() {
         assert!(names_shortcut(&text, |keys| keys.ends_with(['H', 'h'])));
     }
 }
+
+#[test]
+fn restart_session_requires_a_terminal_local_route_and_a_window_owner() {
+    let source = r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#;
+    for (before, after) in [
+        ("path(\"login\")", "\"https://example.com\""),
+        ("path(\"login\")", "\"/login\""),
+        ("path(\"login\"))", "path(\"login\"))\n    blur()"),
+    ] {
+        let error = contract::compile(&source.replace(before, after))
+            .err()
+            .unwrap();
+        assert_eq!(error.id, "type-restart-session", "{error:?}");
+    }
+    assert!(contract::compile(&source.replace("path(\"login\")", "path(\"missing\")")).is_err());
+    let plan = contract::compile(source).unwrap();
+    for host in [
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::Portable,
+        AdmissionHost::AndroidCanvas,
+    ] {
+        let mut links = DYNAMIC;
+        let accepts = |links: Links| {
+            !links
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing
+                .contains_key("command.restartSession")
+        };
+        links.property_mask |= HOST_COMMANDS;
+        assert!(!accepts(links));
+        links.native = Some(&const { native_tables::NativeTables::DYNAMIC.with_session_restart() });
+        assert_eq!(
+            accepts(links),
+            matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        );
+        links.property_mask &= !HOST_COMMANDS;
+        assert!(!accepts(links));
+    }
+}

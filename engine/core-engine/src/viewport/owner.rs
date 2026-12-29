@@ -558,8 +558,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .is_some_and(|(row, _)| matches!(row.kind, 1 | 3));
         #[cfg(not(exact_native))]
         let dialog = false;
+        #[cfg(all(exact_native, any(not(exact_core_product), exact_sidebar_content)))]
+        let sidebar = snapshot
+            .row::<exact_scene::TabBarItem>(owner.node)
+            .is_some_and(|(item, _)| matches!(item.flags, 1024 | 2048 | 4096));
+        #[cfg(not(all(exact_native, any(not(exact_core_product), exact_sidebar_content))))]
+        let sidebar = false;
         #[cfg(exact_native)]
         let mounted = mounted
+            || sidebar
             || dialog
             || (next.is_none() && session.has_content_owner(slot))
             || crate::carried::controller_child(snapshot, owner.node);
@@ -591,14 +598,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_native))]
         let binding = (None, None);
         drop(snapshot);
-        let changed =
-            match session.update_owner(slot, next, modal_route, resize_content, binding, dialog) {
-                Ok(changed) => changed,
-                Err(error) => {
-                    self.explain_measure(ActionError::Core(error));
-                    return Verdict::CommitRefused;
-                }
-            };
+        let changed = match session.update_owner(
+            slot,
+            next,
+            modal_route,
+            resize_content,
+            binding,
+            dialog,
+            sidebar,
+        ) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.explain_measure(ActionError::Core(error));
+                return Verdict::CommitRefused;
+            }
+        };
         let chain_changed = session.reads_native_chain() && session.set_native_chain(slot, chain);
         if chain_changed
             || (changed && (session.reader().epoch() != epoch || session.reads_geometry()))
