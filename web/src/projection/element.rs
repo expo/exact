@@ -566,6 +566,12 @@ pub(super) fn open(
                     if *split && split::is_placeholder(plan, site.0 as usize) =>
                 {
                     attrs.push_str(" data-route-split-empty=\"\"");
+                    if node.props.bool(PropId::Inert) != Some(true)
+                        && split::cold_modal(plan, &node, runner).is_some()
+                    {
+                        interactive = false;
+                        attrs.push_str(" inert");
+                    }
                 }
                 id if *split && split::owns_property(plan, site.0 as usize, id) => {}
                 id if split::browser_default(id, || value.as_str()) => {}

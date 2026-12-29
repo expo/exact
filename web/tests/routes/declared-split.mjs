@@ -607,6 +607,9 @@ export function declaredSplitTests({ test, afterAll }) {
     return visibility === 'visible' && clipPath === 'none' && width ? [left, width] : null;
   }));
 
+  const uncovered = page => page.locator('[data-exact-visit]:not([inert]),[data-route-split-empty]:not([inert])')
+    .evaluateAll(panes => panes.map(pane => pane.textContent.trim()));
+
   for (const [variant, deep] of [
     ['split-sheets', [[0, 200], [200, 700], [0, 900]]],
     ['split-sheets-empty', [[0, 200], [200, 200], [0, 900], [400, 500]]],
@@ -614,11 +617,13 @@ export function declaredSplitTests({ test, afterAll }) {
     for (const path of ['/sheet', '/deep']) for (const width of [900, 500, 340]) {
       await resizeAndPaint(page, width);
       await page.goto(new URL(path + '?cold', url).href);
-      const cold = await paint(page);
+      const cold = await paint(page), reachable = await uncovered(page);
       if (path === '/deep' && width === 900) assert.deepEqual(cold, deep);
+      assert.deepEqual(reachable, ['Book'], `${path} leaves only its sheet reachable`);
       await page.goto(new URL(path, url).href);
       await frames(page);
       assert.deepEqual(cold, await paint(page), `${path} at ${width}px`);
+      assert.deepEqual(reachable, await uncovered(page), `${path} at ${width}px`);
     }
   }, engines);
 
