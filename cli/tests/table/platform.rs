@@ -1211,7 +1211,7 @@ component App:
 
 /// `width` and `height` keep the refusal from being about the whole viewport.
 #[test]
-fn only_the_web_and_android_say_how_the_screen_is_turned() {
+fn graphical_hosts_say_how_the_screen_is_turned() {
     for field in ["orientationType: string", "orientationAngle: number"] {
         let source = |fields: &str| {
             format!("type Screen = {{ {fields} }}\ncomponent App:\n  resource v = exactViewport() as shape Screen\n  view:\n    text `${{v.width}}`\n")
@@ -1231,17 +1231,70 @@ fn only_the_web_and_android_say_how_the_screen_is_turned() {
             };
             assert_eq!(check(&sized).exit_code, 0, "{host}");
             let out = check(&turned);
-            if ["web", "android"].contains(&host) {
+            if ["web", "android", "ios", "macos"].contains(&host) {
                 assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
                 continue;
             }
             assert_eq!(out.findings.len(), 1, "{host}: {:?}", out.findings);
             let message = &out.findings[0].message;
             assert!(
-                message.contains("Only the web and Android answer `orientationType` and `orientationAngle` so far.")
+                message.contains("The web, Android, iOS and macOS answer `orientationType` and `orientationAngle` so far.")
                     && message.contains("`width > height`"),
                 "{host}: {message}"
             );
+        }
+    }
+}
+
+#[test]
+fn apple_collections_refuse_screen_turns_by_name() {
+    let plain = br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    let account = include_bytes!("../../../contract/tests/fixtures/account/app.json");
+    for (manifest, partition, resource) in [
+        (plain.as_slice(), "", ""),
+        (
+            account.as_slice(),
+            "  partition account keep-sealed\n",
+            "  resource account = exactAccount() as shape Account\n",
+        ),
+    ] {
+        for (field, ty) in [
+            ("width", "number"),
+            ("orientationType", "string"),
+            ("orientationAngle", "number"),
+        ] {
+            let source = format!(
+                r#"type Note = {{ id: string, title: string }}
+type Account = {{ state: string, subject: string, error: string }}
+type Screen = {{ {field}: {ty} }}
+collection notes: Note key id origin:
+  order (title)
+{partition}component App:
+{resource}  resource screen = exactViewport() as shape Screen
+  view:
+    column:
+      text `${{screen.{field}}}`
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#
+            );
+            for host in ["ios", "macos"] {
+                let files: Files = &[("app.contract", source.as_bytes()), ("app.json", manifest)];
+                let out = run(&format!("exact check {host}"), files).0;
+                if field == "width" {
+                    assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+                } else {
+                    assert!(
+                        out.exit_code != 0
+                            && out.findings.iter().any(|f| f.message.contains(field)
+                                && f.message.contains("width > height")),
+                        "{host} {partition} {field}: {:?}",
+                        out.findings
+                    );
+                }
+            }
         }
     }
 }

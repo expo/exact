@@ -281,6 +281,25 @@ if([0,1,2].some(id=>$work.derives[id]!==3))process.exit(1);
 }
 
 #[test]
+fn a_route_summary_tracks_only_the_first_visit_and_the_stack_length() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/" render=build
+component App:
+  derive summary = (stack(nav).at(0) ?? top(nav)).name
+  derive count = stack(nav).length
+  view:
+    text summary
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let deps = |id: usize| inputs(&plan, plan.derives[id].body, &Scope::default()).unwrap();
+    assert_eq!(deps(0), ["nav.stack?.[0]", "routeTop()?.[1]"]);
+    assert_eq!(deps(1), ["nav.stack?.length"]);
+}
+
+#[test]
 #[ignore = "hourly: field paths and conservative reads keep their outcomes"]
 fn field_paths_and_conservative_reads_keep_their_outcomes() {
     let plain = runtime(false, false, false);
@@ -295,6 +314,8 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
             vec![3, 3, 7],
             2,
         ),
+        ("box.items.at(0) ?? 0", vec![3, 3, 7], 2),
+        ("box.items.at(2) ?? 0", vec![0, 0, 1], 2),
         ("selected ? box.inner.value : box.other", vec![1, 1, 2], 3),
         (
             "match box.items.at(index) { case some(n) => n, case none => 0 }",
@@ -628,6 +649,44 @@ for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
 }
 
 #[test]
+fn repeated_labels_share_a_reader_only_without_a_row() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab items "/items"
+  notfound
+component App:
+  state active = false
+  action flip:
+    active = !active
+  view:
+    column:
+      button "Switch" press=flip
+      for row in ["A", "B"] key=row:
+        let first = active ? "On" : "Off"
+        let second = active ? "On" : "Off"
+        let third = active ? "On" : "Muted"
+        let left = row
+        let right = row
+        text (first + second + third + left + right)
+"#;
+    let compiled = contract::compile(source).unwrap();
+    for dev in [true, false] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = dev;
+        plan.facts.derive_cache.set(true);
+        let reads = (0..5)
+            .map(|id| {
+                let scope = Scope::at_arm(&plan, plan.derives[id].owner);
+                call(&plan, id as u32, &scope).unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_ne!(reads[3], reads[4]);
+        assert_ne!(reads[0], reads[2]);
+        assert_eq!(reads[0] == reads[1], !dev, "{reads:?}");
+    }
+}
+
+#[test]
 fn a_nested_row_reads_its_negated_flag_once() {
     let compiled = contract::compile(
         r#"component App:
@@ -679,9 +738,16 @@ component App:
         let available = !p.hidden && p.count > 0
         let first = p.label < p.code
         let title = p.hidden ? "Hidden" : (display.enabled ? p.label : display.fallback)
+        let hidden = !available && p.count > 0
+        let showCode = !hidden
+        let choose = first && available
+        let pair = available && available
+        let four = pair && pair
+        let eight = four && four
         text title
         text (available ? "Available" : "Sold out")
         text (first ? p.label : p.code)
+        text (showCode && choose && eight ? "Code" : "Price")
 "#,
     )
     .unwrap();
@@ -690,9 +756,9 @@ component App:
         plan.facts.development = development;
         plan.facts.joined.set(true).unwrap();
         plan.facts.derive_cache.set(true);
-        define(&plan, 0).unwrap();
-        define(&plan, 1).unwrap();
-        define(&plan, 2).unwrap();
+        for i in 0..9 {
+            define(&plan, i).unwrap();
+        }
         let script = format!(
             r#"{}{}
 const $work={{derives:{{}}}};
@@ -705,6 +771,10 @@ if(!d1('p',item(1,false))||deriveCache.size!=={expected}+1) process.exit(3);
 if(d2('p',item(1,false))!=="Apple"||d2('p',item(1,true))!=="Hidden") process.exit(4);
 s0=[false,"Closed"];
 if(d2('p',item(1,false))!=="Closed"||deriveCache.size!==2*{expected}+1) process.exit(5);
+if(!d4('p',item(1,false))||d4('p',item(1,true))) process.exit(6);
+if(!d5('p',item(1,false))||d5('p',item(0,false))) process.exit(7);
+if(!d8('p',item(1,false))||d8('p',item(1,true))) process.exit(8);
+if(deriveCache.size!=={expected}*6+3) process.exit(9);
 "#,
             prelude(&plan),
             runtime(false, false, false),

@@ -346,27 +346,37 @@ fn check_read(plan: &Plan, id: u32) -> bool {
 // A direct projection carries exactly the value read. Aliases and dynamic
 // indexing retain their whole input; unioning both branches remains sound.
 fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String {
-    let mut rest = ops;
-    if value == "nav"
-        && rest.first().is_some_and(|i| {
-            i.op == Opcode::Call
-                && exact_plan::Stdlib::from_wire(i.args[0] as u8) == Some(exact_plan::Stdlib::Top)
-        })
-    {
+    let calls = |i: &Instruction, f: Stdlib| i.op == Opcode::Call && i.args[0] == f as u64;
+    let mut reads = ops.iter().peekable();
+    if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
         value = "routeTop()".into();
-        rest = &rest[1..];
     }
-    let mut reads = rest.iter().peekable();
     while let Some(i) = reads.next_if(|i| i.op == Opcode::Field) {
         value.push_str(&format!("?.[{}]", i.args[0]));
     }
-    if let Some(i) = reads.next_if(|i| collection && i.op == Opcode::Call) {
-        match Stdlib::from_wire(i.args[0] as u8) {
-            Some(Stdlib::Length | Stdlib::IsEmpty) => value.push_str("?.length"),
-            Some(Stdlib::First) => value.push_str("?.[0]"),
-            _ => {}
-        }
+    if !collection {
+        return value;
     }
+    let stack = value == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
+    let Some(i) = reads.next() else {
+        return value;
+    };
+    let field = if calls(i, Stdlib::Length) || calls(i, Stdlib::IsEmpty) {
+        "?.length"
+    } else if calls(i, Stdlib::First) {
+        "?.[0]"
+    } else if i.op == Opcode::Number
+        && i.number == f64::from(i.number as u32)
+        && reads.next().is_some_and(|op| calls(op, Stdlib::At))
+    {
+        &format!("?.[{}]", i.number as u32)
+    } else {
+        return value;
+    };
+    if stack {
+        value.push_str(".stack");
+    }
+    value.push_str(field);
     value
 }
 
@@ -446,6 +456,22 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else {
         owner.values(plan).join(",")
     };
+    // The plan interns bytecode. Two component labels that read only shared
+    // state can use one reader, even when their components have different keys.
+    if d.owner.is_some()
+        && !local
+        && matches!(
+            plan.type_(d.ty).kind,
+            exact_plan::TypeKind::Bool | exact_plan::TypeKind::String
+        )
+    {
+        id = *plan
+            .facts
+            .shared_derives
+            .borrow_mut()
+            .entry((d.body, d.ty, d.unsettled))
+            .or_insert(id);
+    }
     if !functions.borrow().contains_key(&id) {
         if let Some(pending) = &scope.pending_derives {
             pending.borrow_mut().push_back(id);
@@ -480,10 +506,14 @@ pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(),
 
 // A short scalar expression can cost less than comparing its enclosing list.
 // An ordering can read two long strings unless one operand is numeric.
-fn row_scalar(plan: &Plan, body: &[u8]) -> bool {
+fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
     use Opcode::*;
     let mut numeric = false;
-    instructions(body).enumerate().all(|(at, i)| {
+    instructions(plan.code(body)).all(|i| {
+        if *remaining == 0 {
+            return false;
+        }
+        *remaining -= 1;
         let i = i.unwrap();
         let cheap = match i.op {
             // A root slot has no instance to register or retire.
@@ -491,10 +521,16 @@ fn row_scalar(plan: &Plan, body: &[u8]) -> bool {
             LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal | LoadLocal
             | DropLocal | Jump | JumpIfFalse | Return => true,
             Lt | Gt | Le | Ge => numeric,
+            LoadDerive => {
+                let child = &plan.derives[i.args[0] as usize];
+                child.owner.is_some()
+                    && plan.type_(child.ty).kind == TypeKind::Bool
+                    && row_scalar(plan, child.body, remaining)
+            }
             _ => false,
         };
         numeric = matches!(i.op, Number | LoadIndex);
-        at < 64 && cheap
+        cheap
     })
 }
 
@@ -563,7 +599,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 plan.type_(d.ty).kind,
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             )
-            && (direct || row_scalar(plan, plan.code(d.body)));
+            && (direct || row_scalar(plan, d.body, &mut 64));
         if trivial_tx || scalar {
             if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);

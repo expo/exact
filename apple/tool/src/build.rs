@@ -1338,8 +1338,7 @@ fn build_at(
             typography,
             images || companion,
         );
-        let wires = (own.is_tier2(), hooks.box_shadow, hooks.motion);
-        scene_headers::write(&out, headers, wires, &mut sources)?;
+        scene_headers::write(&out, headers, own.is_tier2(), &hooks, &mut sources)?;
         sources.extend(appliers.map(|file| root().join("apple").join(file)));
         hooks.attach_window_sources(&mut sources);
         link_moments(&out, &mut sources).map_err(|e| e.to_string())?;

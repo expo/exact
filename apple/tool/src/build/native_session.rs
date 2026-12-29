@@ -165,6 +165,7 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        super::wakelock::reject_unlinked_orientation(plan).map_err(Failure::check)?;
         if selection::tab_presentation(plan) {
             return Err(Failure::check("Read `tabBarPlacement` and `isTabBarShowingSections` in a standalone app or always show the page shortcuts."));
         }

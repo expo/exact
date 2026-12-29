@@ -105,7 +105,9 @@ macro_rules! admission {
     ) => {
         fn styles() -> Vec<StyleId> {
             let [inline, grid_rows, order, text_fit, face_options, text_limit, numerals, decoration_ink] = product::style_readers();
+            let views = product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
             StyleId::ALL.into_iter()
+                .filter(|id| views || !matches!(id, StyleId::ViewTimelineName | StyleId::ViewTimelineAxis | StyleId::ViewTimelineInset))
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| order || *id != StyleId::Order)
                 .filter(|id| text_fit || *id != StyleId::Fit)

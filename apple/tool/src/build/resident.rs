@@ -436,6 +436,8 @@ pub(super) fn check_swift(
             });
         }
     }
+    reject_if!(exact_module_schema::local::requests_remote_notification(&manifest.json) =>
+        Failure::check("The resident host cannot provide remote-notification in host.ios.backgroundModes. Build a standalone app with notifications.push or remove the mode."));
     let unused = classify::unused_local_packages(app, manifest, &packages, map.used_elsewhere());
     reject_loose_swift(app, app, unused)?;
     check_link_fields(app, manifest)
