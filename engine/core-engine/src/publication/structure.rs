@@ -329,23 +329,29 @@ impl Built {
         last: &Projection,
         pushed: &BTreeSet<u64>,
         scene: &exact_scene::Snapshot,
+        same_properties: impl Fn(u32) -> bool,
     ) -> bool {
         let Some(nav) = &last.nav else { return false };
         if !self.rows.entries.is_empty()
             || !self.backs.is_empty()
             || self.removals.iter().any(|r| r.table == Table::Entry as u32)
+            || !nav.keeps_routes(&self.removed, pushed)
         {
             return false;
         }
-        let rebuilt: Vec<u32> = self.rebuilt.iter().map(|&(_, n, ..)| n).collect();
-        self.nav_unchanged = nav.unchanged(
-            &self.removed,
-            &rebuilt,
-            &self.nav_updates,
-            pushed,
-            &last.tables.sides,
-            scene,
-        );
+        let reads = crate::tab_bar::BarReads::new(nav, &last.tables.sides, scene);
+        self.nav_unchanged = self
+            .nav_updates
+            .iter()
+            .all(|(node, update)| reads.keeps_update(*node, update))
+            && self.rebuilt.iter().all(|(_, node, _, children)| {
+                !reads.reads_change(*node, || children.is_none() && same_properties(*node))
+            });
+        if self.nav_unchanged {
+            // Only the page publishes its bar. A row rebuild leaves it out.
+            self.rebuilt_removals
+                .retain(|r| r.table != Table::Chrome as u32);
+        }
         self.nav_unchanged
     }
 

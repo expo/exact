@@ -41,7 +41,7 @@ impl NavProps {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct NavRoute {
     node: u32,
     key: Option<u64>,
