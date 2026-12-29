@@ -1090,7 +1090,7 @@ pub(crate) fn select_with_modules(
     if s.fades {
         let (named, view) = exact_apple_tool::build::timelines(plan);
         s.timelines = named || view;
-        s.view_timelines = view;
+        s.view_timelines = s.scroll && view;
         s.scroll_timelines =
             s.scroll && (view || named && has_style(plan, StyleId::ScrollTimelineName));
     }

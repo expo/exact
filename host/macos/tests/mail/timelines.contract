@@ -30,3 +30,13 @@ component App:
       scroll testId="swipe" width=200 height=20 gesture="swipe(both)" -exact-drag-timeline="--drag x":
         box testId="drag" width=200 height=20 animation="fade 1s linear both" animation-timeline="--drag" animation-range="0px 64px"
       box testId="idle" width=200 height=20 scroll-timeline="--idle x" opacity=0.3 animation="fade 1s linear both" animation-timeline="--idle" animation-range="-32px 32px"
+      scroll testId="framed" height=200 width=200 scrollbar-width="none" border="30px solid light-dark(#333333, #DDDDDD)" box-sizing="border-box" border-radius=32:
+        box height=100 flex-shrink=0
+        box testId="edge" height=100 flex-shrink=0 animation="fade 1s linear both" animation-timeline="view()"
+        box height=300 flex-shrink=0
+      scroll testId="rtl" direction="rtl" width=200 height=40 display="flex" flex-direction="row" overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" scroll-timeline="--rtl x":
+        box width=200 flex-shrink=0
+        column width=300 height=40 flex-shrink=0 testId="wide" view-timeline="--wide x" animation="fade 1s linear both" animation-timeline="--wide" animation-range="entry-crossing":
+          box testId="cross" height=10 animation="fade 1s linear both" animation-timeline="--wide" animation-range="exit-crossing"
+          box testId="rtlBar" height=10 animation="fade 1s linear both" animation-timeline="--rtl"
+        box width=200 flex-shrink=0

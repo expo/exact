@@ -165,7 +165,40 @@ extension ExactMacAppDelegate {
     cards.scroll(to: CGPoint(x: 160, y: 0))
     present()
     opacity("b", 0.5)
+    let partial = NSEdgeInsets(top: 0, left: 40, bottom: 0, right: 0)
+    port.setNavigationInsets(primary: true, creditLimit: partial, padding: paid)
+    check(port.documentCredit.left == 40 && cards.contentInsets.left == 40, "missing inset")
+    present()
+    opacity("b", 0.5)
+
+    let frame = (view("framed") as! SceneScrollView).contentView
+    let samples: [(CGFloat, CGFloat)] = [(20, 0.25), (80, 0.5), (160, 5 / 6)]
+    for (y, value) in samples {
+      frame.scrollToPosition(CGPoint(x: 0, y: y))
+      present()
+      opacity("edge", value)
+    }
+    let rtl = (view("rtl") as! SceneScrollView).contentView
+    for x in [350, 150] {
+      rtl.scroll(to: CGPoint(x: x, y: 0))
+      present()
+      opacity("rtlBar", x == 350 ? 0.3 : 0.7)
+      opacity("wide", x == 350 ? 0.5 : 1)
+      opacity("cross", x == 350 ? 0 : 0.5)
+    }
     check(!window.isKeyWindow, "window took focus")
+
+    let observer = class_getInstanceMethod(
+      SessionView.self, NSSelectorFromString("timelineMotionChanged"))!
+    var callbacks = 0
+    let count: @convention(block) (SessionView) -> Void = { _ in callbacks += 1 }
+    let old = method_setImplementation(observer, imp_implementationWithBlock(count))
+    defer { imp_removeBlock(method_setImplementation(observer, old)) }
+    reduceMotion(true)
+    check(callbacks == 1, "expected one motion observer")
+    host.teardownForTermination()
+    reduceMotion(false)
+    check(callbacks == 1, "retired window still observed motion settings")
     try! JSONEncoder().encode(readings).write(to: URL(fileURLWithPath: "report.json"))
   }
 }

@@ -333,6 +333,10 @@ pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
 #[cfg(exact_view_timelines)]
 fn reads_view_timeline(plan: &Plan, name: &str) -> bool {
     use exact_core_plan::{binding_closed_values, node_bindings};
+    // Without a scroll container the presenter omits the view source reader.
+    if !crate::has_scroll_container(plan) {
+        return false;
+    }
     plan.nodes.iter().any(|node| {
         let can_match = |style, accepts: &dyn Fn(&str) -> bool| {
             node_bindings(plan, &node).any(|b| {

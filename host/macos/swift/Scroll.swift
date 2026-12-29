@@ -843,9 +843,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     // Moving a track alone must leave the clip's elastic position alone.
     let tracks = scrollPolicy?.offsets(safe: safe, inset: inset) ?? credit
     let refreshTimeline = macTimelineCreditChange(self, credit)
+    defer { refreshTimeline?() }
     policyCredit = scrollPolicy == nil ? nil : credit
     if !NSEdgeInsetsEqual(scrollerInsets, tracks) { scrollerInsets = tracks }
-    refreshTimeline?()
     if policy { automaticallyAdjustsContentInsets = automatic }
     if update {
       if primary, beforeResize == nil {

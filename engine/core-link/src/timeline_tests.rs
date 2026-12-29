@@ -123,6 +123,33 @@ component App:
 }
 
 #[test]
+fn a_plan_without_a_scroller_omits_the_view_source_from_the_motion_wire() {
+    let p = contract::compile(
+        r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    column view-timeline="--card" animation="fade 1s linear both":
+      box animation="fade 1s linear both" animation-timeline="--card"
+"#,
+    )
+    .unwrap();
+    let binding = p
+        .bindings
+        .iter()
+        .find(|b| b.is_style(StyleId::ViewTimelineName))
+        .unwrap();
+    let name = exact_core_plan::literal_value(&p, &binding).unwrap();
+    assert!(matches!(
+        crate::parse_style(&p, &binding, &name),
+        Some(exact_core_plan::Declaration::Timeline(
+            exact_core_plan::paint::Timeline::ViewName(0)
+        ))
+    ));
+}
+
+#[test]
 fn ios_drag_timeline_shares_its_name_with_the_animation_it_drives() {
     use exact_core_plan::{paint::Timeline, Declaration};
     let source = r#"keyframes fade

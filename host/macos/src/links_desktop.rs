@@ -653,7 +653,7 @@ struct MacPress {
     if selected.fades {
         swift_sources!(swift; selected.timelines => [
             include_str!("../../../apple/motion/TimelineNames.swift"),
-            if selected.view_timelines && selected.scroll_timelines {
+            if selected.view_timelines {
                 include_str!("../../../apple/motion/ViewTimeline.swift")
             } else {
                 exact_apple_tool::build::NO_VIEW_TIMELINE
@@ -684,6 +684,7 @@ struct MacTimelines {
 "#);
     }
     swift_sources!(swift; !selected.scroll_timelines => [
+        "@inline(__always) func closeMacScrollTimelines(_: SessionView) {}\n",
         "@inline(__always) func sampleMacScrollTimeline(_: NSView?) {}\n",
         "@inline(__always) func macTimelineCreditChange(_: NSView, _: NSEdgeInsets) -> (() -> Void)? { nil }\n"
     ]);

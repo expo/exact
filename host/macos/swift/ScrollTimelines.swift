@@ -23,6 +23,11 @@
   }
 }
 
+@MainActor func closeMacScrollTimelines(_ host: SessionView) {
+  NSWorkspace.shared.notificationCenter.removeObserver(
+    host, name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+}
+
 extension SessionView {
   @objc fileprivate func timelineMotionChanged() {
     guard !retired, let snapshot else { return }
@@ -39,6 +44,8 @@ extension SessionView {
     let scene = host.snapshot,
     host.fades.timelines.scrolls.targets[scroll.nodeId]?.contains(where: { $0.view != nil }) == true
   else { return nil }
+  // AppKit can move the clip several times while installing the new insets.
+  host.fades.timelines.scrolls.remove(scroll.nodeId)
   return { host.fades.timelines.sync(host, scene) }
 }
 
@@ -47,7 +54,15 @@ extension SessionView {
 {
   guard let scroll = session.views[id] as? SceneScrollView else { return nil }
   let credit = scroll.documentCredit
-  return (0, horizontal ? credit.left : credit.top, horizontal ? credit.right : credit.bottom)
+  // AppKit keeps both the document and the clip in border-box coordinates.
+  // Inset the visible edges together so the scrollable distance stays the same.
+  let paint: ExactScenePaint? = session.snapshot?.row(id, .paint)
+  let leading =
+    horizontal ? credit.left + CGFloat(paint?.left ?? 0) : credit.top + CGFloat(paint?.top ?? 0)
+  let trailing =
+    horizontal
+    ? credit.right + CGFloat(paint?.right ?? 0) : credit.bottom + CGFloat(paint?.bottom ?? 0)
+  return (0, leading, trailing)
 }
 
 // AppKit changes clip bounds on the frame that moves the document, including

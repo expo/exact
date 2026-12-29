@@ -357,12 +357,16 @@ pub fn plan_uses_element_scroll(p: &Plan) -> bool {
 
 /// A swipe can expose children outside an unclipped row even without a reveal command.
 pub fn plan_uses_android_overflow(p: &Plan) -> bool {
+    has_scroll_container(p) || plan_uses_element_scroll(p)
+}
+
+pub(crate) fn has_scroll_container(p: &Plan) -> bool {
     p.nodes.iter().any(|node| {
         matches!(
             NodeType::from_wire(node.node_type),
             Some(NodeType::ScrollView | NodeType::List)
         )
-    }) || plan_uses_element_scroll(p)
+    })
 }
 
 fn field_command(name: &str, n: u64) -> bool {
