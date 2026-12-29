@@ -724,3 +724,38 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
         }
     }
 }
+
+#[test]
+fn rows_are_found_whatever_the_order_of_the_nodes() {
+    use NodeType::{Image, List, View};
+    let mut b = exact_plan::builder::PlanBuilder::new(1, 1);
+    // Node 1 is listed before both its parent and the list. Node 5 is beside the list.
+    for (order, (kind, parent)) in [
+        (View, None),
+        (Image, Some(3)),
+        (List, Some(0)),
+        (View, Some(2)),
+        (Image, Some(3)),
+        (Image, Some(0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let parent = parent.map(NodesId);
+        b.node(kind as u8, parent, None, order as u32, &[], &[], None);
+    }
+    let p = b.finish().unwrap();
+    let mut found = Vec::new();
+    row_geometry::<false>(
+        &p,
+        NodesId(2),
+        false,
+        false,
+        None,
+        &|_, _| false,
+        &mut |_, site| {
+            found.push(site);
+        },
+    );
+    assert_eq!(found, [1, 4].map(|i| AdmissionSite::Node(NodesId(i))));
+}
