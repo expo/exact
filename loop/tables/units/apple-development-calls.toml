@@ -1,19 +1,4 @@
-prepare = "cargo rustc --locked -p exact-apple-development --lib --profile test --features app-calls --message-format=json-render-diagnostics -- --cfg exact_app_calls > target/apple-development-calls.jsonl"
-check = """
-python3 - <<'TEST'
-import json
-import subprocess
-
-with open("target/apple-development-calls.jsonl") as build:
-    (test,) = [r["executable"] for r in map(json.loads, build)
-               if r.get("executable") and r["target"]["name"] == "exact_apple_development"]
-if b"calls::" not in subprocess.check_output([test, "--list"]):
-    raise SystemExit("The listener test binary must include the app call tests")
-subprocess.run([test, "calls::"], check=True)
-TEST"""
-
-builds = "Compile the development listener tests with the simulator's app call configuration."
-exclusive = ["build-directory"]
+check = "RUSTFLAGS='--cfg exact_app_calls' cargo test --locked -p exact-apple-development --lib --features app-calls calls::"
 
 gate = false
 package = "exact-apple-development"
