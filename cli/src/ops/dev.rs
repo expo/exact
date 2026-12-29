@@ -520,6 +520,12 @@ impl IosRunner {
         } else {
             false
         };
+        if omitted && preview.reads_split {
+            let remedy = super::release::split_pack_help(exact_apple_stamp::SdkTarget::Simulator);
+            return Err(
+                format!("splitCollapsed needs a host with the split presenter. {remedy}").into(),
+            );
+        }
         self.warn_split(omitted, &mut warnings)?;
         let whole = match &preview.host {
             InteractiveHost::Standalone(why) => Some(why.clone()),

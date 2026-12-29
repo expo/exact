@@ -478,7 +478,7 @@ For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=
 | macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. |
 | Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
-On iPad, `exact dev ios` and apps stamped by `exact build ios` show both columns when the window is wide enough. If Exact warns that an older host lacks the split presenter, [update the host pack](platforms/ios.md#build-the-app).
+On iPad, `exact dev ios` and apps stamped by `exact build ios` show both columns when the window is wide enough. Dragging the edge between columns on iPad requires a [standalone build](platforms/ios.md#link-the-whole-app-from-a-checkout). If Exact warns that an older host lacks the split presenter, [update the host pack](platforms/ios.md#build-the-app).
 
 Below `minWidth`, the app shows one screen at a time, and the message opens on top of the list. An open message stays open when the window changes size. Without `minWidth`, an iPad also shows one screen while its window is compact, as in Slide Over.
 

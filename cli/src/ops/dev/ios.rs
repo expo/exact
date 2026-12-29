@@ -39,7 +39,7 @@ type InstalledPack = (PathBuf, Option<String>, Option<HostPartPin>);
 
 #[derive(Default)]
 pub(super) struct Modules {
-    installed: Option<InstalledPack>,
+    pub(super) installed: Option<InstalledPack>,
     checkout_pack: Option<PathBuf>,
     executable: module_pack::SimulatorLink,
 }

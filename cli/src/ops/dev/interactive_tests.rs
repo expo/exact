@@ -56,20 +56,7 @@ fn ios_preflight_accepts_the_resident_split_presenter() {
         r#"{"app":{"id":"org.example.inbox","name":"Inbox"}}"#,
     )
     .unwrap();
-    let split = r#"routes nav:
-  home "/" split List width=290 minWidth=700 empty=Detail:
-    item "/item" Detail
-component App:
-  view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
-      outlet
-component List:
-  view:
-    link "Open" href="/item"
-component Detail:
-  view:
-    text "Detail"
-"#;
+    let split = SPLIT;
     let mut ios = IosRunner::new(dir.to_owned());
     let mut preview = |source: &str| -> exact_apple_tool::Result<String> {
         fs::write(&entry, source)?;
@@ -87,19 +74,76 @@ component Detail:
     assert!(preview(&reader).unwrap().is_empty());
     let preview = Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
     assert!(preview.uses_split);
+    assert!(matches!(preview.host, InteractiveHost::Resident));
+}
+
+const SPLIT: &str = include_str!("../../../tests/fixtures/split.contract");
+
+#[test]
+fn ios_preflight_checks_the_installed_split_presenter() {
+    use exact_apple_stamp::{
+        host_manifest::{HostPackManifest, HOST_MANIFEST_REL_PATH},
+        SdkTarget,
+    };
+    let Some(root) = std::env::var_os("EXACT_TEST_SPLIT_PACK") else {
+        let dir = tempfile::tempdir().unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap()])
+            .env("EXACT_TOOLCHAIN_ROOT", dir.path())
+            .env("EXACT_TEST_SPLIT_PACK", dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    let root = PathBuf::from(root);
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.inbox","name":"Inbox"}}"#,
+    )
+    .unwrap();
+    let path = root.join(HOST_MANIFEST_REL_PATH);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut pack = HostPackManifest::default_for(SdkTarget::Simulator);
+    let mut ios = IosRunner::new(app.clone());
+    ios.modules.installed = Some((root, None, None));
+    let reader = SPLIT.replace(
+        r#"text "Detail""#,
+        r#"text `${splitCollapsed(nav, "home")}`"#,
+    );
     let mut warnings = Vec::new();
-    for omitted in [true, true, false, true] {
-        ios.warn_split(omitted, &mut warnings).unwrap();
+    for presenter in [true, false] {
+        pack.hosts[0].split_presenter = presenter;
+        fs::write(&path, serde_json::to_vec(&pack).unwrap()).unwrap();
+        fs::write(app.join("app.contract"), &reader).unwrap();
+        let result = ios.preflight(&mut warnings);
+        if presenter {
+            assert!(matches!(result.unwrap(), InteractiveHost::Modules));
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("splitCollapsed") && error.contains("pack-dev-sim"),
+                "{error}"
+            );
+        }
+        assert!(warnings.is_empty());
     }
-    let message = String::from_utf8(warnings).unwrap();
-    assert_eq!(message.matches("split presenter").count(), 2);
+    fs::write(app.join("app.contract"), SPLIT).unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            ios.preflight(&mut warnings).unwrap(),
+            InteractiveHost::Modules
+        ));
+    }
     assert_eq!(
-        message
+        String::from_utf8(warnings)
+            .unwrap()
             .matches("pack-dev-sim ../ios-host-simulator")
             .count(),
-        2
+        1
     );
-    assert!(matches!(preview.host, InteractiveHost::Resident));
 }
 
 #[test]

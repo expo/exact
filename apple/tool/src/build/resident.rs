@@ -24,6 +24,7 @@ fn links_whole_apps() -> bool {
 pub struct InteractivePreview {
     pub host: InteractiveHost,
     pub uses_split: bool,
+    pub reads_split: bool,
 }
 
 pub struct Resident;
@@ -88,7 +89,11 @@ impl Resident {
         };
         let uses_split =
             !plan.route_splits.is_empty() && !matches!(host, InteractiveHost::Standalone(_));
-        Ok(InteractivePreview { host, uses_split })
+        Ok(InteractivePreview {
+            host,
+            uses_split,
+            reads_split: plan.reads_split(),
+        })
     }
     fn prebuilt_host(
         app: &Path,
