@@ -625,6 +625,12 @@ impl Packages {
         }
     }
 
+    pub(in crate::build) fn writes_clipboard_image(&self) -> bool {
+        self.operations
+            .iter()
+            .any(|op| op.module == "ExactClipboard" && op.name == local::clipboard::WRITE_IMAGE)
+    }
+
     pub(in crate::build) fn push_notifications(&self) -> bool {
         self.operations
             .iter()

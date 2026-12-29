@@ -732,7 +732,7 @@ fn clipboard_picture_by_address() {
             package.join("swift/include"),
             rust_static_library(),
             modules_root().join("../apple/image-pipeline/ExactAppFiles.swift"),
-            package.join("swift/Module.swift"),
+            package.join("swift/ClipboardItems.swift"),
             package.join("swift/Write.swift"),
             package.join("swift/Sanitizer.swift"),
             package.join("swift/WriteImage.swift"),

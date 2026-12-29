@@ -139,6 +139,7 @@ component App:
                 "{call}"
             );
             let packages = resolve(&plan, app.path(), target).unwrap();
+            assert_eq!(packages.writes_clipboard_image(), name == "writeImage");
             let linked = packages.providers.iter().flat_map(|provider| {
                 let names = provider
                     .sources
@@ -463,4 +464,27 @@ final class Probe: ExactModule {
         .status()
         .unwrap()
         .success());
+}
+
+#[test]
+#[ignore = "links development and release apps with the iOS simulator SDK"]
+fn clipboard_image_alone_links_and_bundles_assets() {
+    let app = root().join("modules/packages/clipboard/tests/image");
+    let badge = "assets/badge.png";
+    for development in [true, false] {
+        let product = crate::build::build_app_from(
+            crate::build::Options {
+                simulator: true,
+                development,
+                reference: false,
+            },
+            "clipboard-image",
+            &app.join("app.contract"),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(product.bundle.join(badge)).unwrap(),
+            fs::read(app.join(badge)).unwrap()
+        );
+    }
 }

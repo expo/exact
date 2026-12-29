@@ -10,11 +10,19 @@ import UniformTypeIdentifiers
 
 extension ExactClipboardModule {
   func writeImage(context call: CallContext, args: ExactClipboard_WriteImageArgs) async throws {
-    let board = ClipboardBoard.general
+    try await writeImage(
+      context: call, args: args, to: .general, active: { Self.appIsActive },
+      load: ClipboardPicture.load)
+  }
+
+  func writeImage(
+    context call: CallContext, args: ExactClipboard_WriteImageArgs, to board: ClipboardBoard,
+    active: () -> Bool, load: (String) async throws -> Data
+  ) async throws {
     let change = board.changeCount
-    let data = try await ClipboardPicture.load(args.source)
+    let data = try await load(args.source)
     try Task.checkCancellation()
-    guard call.foreground, Self.appIsActive, context.isLive?() != false,
+    guard call.foreground, active(), context.isLive?() != false,
       board.changeCount == change
     else {
       throw ModuleCallError.declaredRefusal(reason: "The app lost focus or the clipboard changed")

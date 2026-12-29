@@ -1,10 +1,11 @@
 import AppKit
+import ExactAppModules
 import ExactModules
 import ImageIO
 
 @main
 struct Picture {
-  @MainActor static func main() throws {
+  @MainActor static func main() async throws {
     if CommandLine.arguments.count == 3 {
       let board = NSPasteboard(name: .init(CommandLine.arguments[1]))
       let badge = CommandLine.arguments[2] == "badge.png"
@@ -34,6 +35,7 @@ struct Picture {
     func read(_ name: String) throws -> Data {
       try ClipboardPicture.read(name, files: files, bundle: bundle)
     }
+    try await checkWrites(board, png: ClipboardPicture.png(read("assets/badge.png")))
     for name in ["badge.png", "photo.jpg", "turned.png"] {
       let data = try read("./assets/" + name)
       try data.write(to: tmp.appendingPathComponent(name))
@@ -80,5 +82,53 @@ struct Picture {
       _ = try ClipboardPicture.png(Data([0]))
       fatalError("Damaged picture accepted")
     } catch ModuleCallError.custom(code: "INVALID_IMAGE", message: _) {}
+  }
+
+  @MainActor static func checkWrites(_ board: NSPasteboard, png: Data) async throws {
+    let context = ExactModuleContext()
+    let writer = ExactClipboardModule(context: context)
+    func call(_ foreground: Bool) -> CallContext {
+      CallContext(
+        sessionId: 1, generation: 2, owner: 1, requestId: 1, origin: .userGesture,
+        userActivation: true, foreground: foreground)
+    }
+    let item = ClipboardItem(text: "old", type: "x-exact/card", data: "private")
+    try writer.write([item], for: call(true), to: board, active: true)
+    let args = ExactClipboard_WriteImageArgs(source: "assets/badge.png")
+    enum Case: CaseIterable { case background, inactive, expired, cancelled, newer, success }
+    for test in Case.allCases {
+      var active = true
+      context.isLive = { true }
+      let task = Task { @MainActor in
+        try await writer.writeImage(
+          context: call(test != .background), args: args, to: board,
+          active: { active }
+        ) { source in
+          precondition(source == args.source)
+          switch test {
+          case .inactive: active = false
+          case .expired: context.isLive = { false }
+          case .cancelled: withUnsafeCurrentTask { $0?.cancel() }
+          case .newer:
+            board.clearContents()
+            precondition(board.setString("new", forType: .string))
+          default: break
+          }
+          return png
+        }
+      }
+      do {
+        try await task.value
+        precondition(test == .success, "unexpected write: \(test)")
+        precondition(writer.copy == nil && board.data(forType: .png) == png)
+        return
+      } catch is CancellationError {
+        precondition(test == .cancelled)
+      } catch ModuleCallError.declaredRefusal {
+        precondition(test != .cancelled && test != .success)
+      }
+      precondition(board.string(forType: .string) == (test == .newer ? "new" : "old"))
+      precondition(writer.copy?.items == [item])
+    }
   }
 }
