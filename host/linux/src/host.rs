@@ -276,6 +276,9 @@ pub enum Aimed {
     Reveal,
     /// Move a scroller by signed x and y distances, in finite float bits.
     ScrollBy([u32; 2]),
+    /// Move a list as little as brings its offset between a least and a greatest, in float bits.
+    #[cfg(feature = "list-seek")]
+    ScrollWithin([u64; 2]),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
     /// Open the picker of a control.
@@ -430,6 +433,9 @@ pub struct Host<
     /// The revision applied and not yet presented.
     unshown: Option<u64>,
     awaiting_display: bool,
+    /// The texts of `postMessage` from the turns up to the applied revision.
+    #[cfg(feature = "surfaces")]
+    pub(crate) messages: Vec<exact_core_engine::SurfaceMessage>,
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
@@ -817,8 +823,6 @@ impl<
                     self.calls.write_text(text);
                 });
             }
-            #[cfg(feature = "app-surfaces")]
-            self.engine.collect_surface_messages();
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
