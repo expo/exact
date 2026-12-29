@@ -1076,7 +1076,7 @@ fn build_at(
         sources.focus(key_surface);
         let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
-        hooks.add_field_checks(&mut sources, commands.selection_results);
+        hooks.add_field_checks(&mut sources, commands.selection_results, native_input);
         let large = scroll && hooks.viewport && enabled(selection::large_titles);
         sources.swift(large, "swift/LargeTitle");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
