@@ -89,4 +89,52 @@
     }
     guard centred, await close(alone) else { return }
   }
+
+  host.snapshot?.parts[2] = nil
+  let page = UIImageView(frame: CGRect(x: 160, y: 210, width: 600, height: 400))
+  host.addSubview(page)
+  host.views[name] = page
+  let pageTarget = host.snapshot!.nativeTarget(name)!.target
+  let word = CGRect(x: 20, y: 32, width: 64, height: 18)
+  for invalid in [
+    CGRect.zero, word.offsetBy(dx: 600, dy: 0), CGRect(x: CGFloat.nan, y: 0, width: 1, height: 1),
+  ] {
+    dialogs.show(2, animated: false, fromRect: RectOpener(pageTarget, invalid))
+    check(!dialogs.stands(2), "opened invalid sourceRect")
+  }
+  let box = [20.0, 32, 64, 18].withUnsafeBufferPointer { DialogHost.DialogRect($0.baseAddress)! }
+  dialogs.show(2, animated: false, fromRect: rectOpener(pageTarget, box))
+  guard let editor = dialogs.controllers[2], let pop = editor.popoverPresentationController,
+    await require("word panel", { editor.view.window === window && !dialogs.moving })
+  else { return }
+  func checkWord(_ rect: CGRect, _ label: String) {
+    let actual = pop.sourceView?.convert(pop.sourceRect, to: window)
+    let expected = page.convert(rect, to: window)
+    frames.append("\(label) \(String(describing: actual)) expected \(expected)")
+    check(pop.sourceItem == nil && actual == expected, label)
+  }
+  checkWord(word, "word bounds")
+  page.frame.origin.x += 48
+  checkWord(word, "resized sidebar")
+  let saved = pop.sourceRect
+  page.frame.origin.x = -100
+  check(pop.sourceRect == saved, "hidden word moved")
+  page.frame.origin.x = -52
+  checkWord(CGRect(x: 52, y: 32, width: 32, height: 18), "clipped word")
+  page.frame.origin.x = 160
+  let note = UITextField(frame: editor.view.bounds)
+  editor.view.addSubview(note)
+  note.text = "draft"
+  check(note.becomeFirstResponder(), "focus")
+  let closes = host.closes
+  let next = word.offsetBy(dx: 100, dy: 0)
+  dialogs.show(2, animated: false, fromRect: RectOpener(pageTarget, next))
+  checkWord(next, "next word")
+  check(host.closes == closes, "closed on retarget")
+  check(
+    editor === dialogs.controllers[2] && note.text == "draft" && note.isFirstResponder, "lost draft"
+  )
+  host.views[name] = nil
+  dialogs.refresh(replaced: [], animated: false)
+  _ = await require("source retired") { editor.presentingViewController == nil && !dialogs.moving }
 }

@@ -216,6 +216,7 @@ impl Recipe {
             (shared || app.modal_panels, "exact_popovers"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
+            (shared || app.popover_rect, "exact_popover_rect"),
             (shared || app.background_layers, "exact_background_layers"),
             (shared, "exact_motion_transaction"),
             (shared, "exact_apple_motion"),

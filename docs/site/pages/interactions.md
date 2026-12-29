@@ -936,7 +936,19 @@ The rows share one panel, which sits outside the loop. The button's `press` acti
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
-An action opens and closes one too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. They work on the web, iOS and macOS. On iOS, the `source` also needs a constant `id` outside any `for` or `if`. `togglePopover` works only on the web.
+An action opens and closes one too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. On the web, iOS and macOS, `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
+
+**Point at a word in an image or a native view.** On iOS, iPadOS and macOS, pass `sourceRect` to `showPopover` or `togglePopover` with the ID of the view in `source`. Measure the rectangle in points from the view's top left, with y increasing downwards. A web page in an `iframe` works too.
+
+```contract
+action define(word: string, x: number, y: number, w: number, h: number):
+  entry = word
+  showPopover("definition", source="page", sourceRect=DOMRect(x=x, y=y, width=w, height=h))
+```
+
+The arrow follows the visible part of the rectangle when a sidebar or the window changes size. If the view scrolls its own content, call `showPopover` again with the new rectangle. The panel moves without closing. A compact iOS window shows a sheet.
+
+A rectangle must be finite, have positive width and height and be visible at least in part. Otherwise the panel stays closed. If a resize hides the rectangle while the panel is open, it keeps its last position until the rectangle reappears. Removing the source closes the panel.
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS, a `manual` popover with a background stays where the layout puts it, which suits a banner.
 
@@ -956,7 +968,7 @@ component App:
 
 Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. If the named box is off screen when the calendar opens, the button takes its place. On iOS, macOS, Linux and Android, an open popover also moves to the button when the box leaves the page. If the button does not show either, an Apple or Android panel moves to the middle of the window. An iOS menu always opens from its button, because UIKit chooses its place. Development builds for the web log a missing anchor.
 
-On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. Omit `navigationDetent` on a palette that should stay a popover at every width.
+On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. For a palette that should stay a popover at every width, omit `navigationDetent` and anchor it to the whole element.
 
 **Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android centers a panel on the screen unless it has a `position-anchor`. It then reads both words of `position-area`, which must be a literal, and opens below the box if you omit it. A `role="alertdialog"` popover is a system alert there and takes no `position-anchor`.
 

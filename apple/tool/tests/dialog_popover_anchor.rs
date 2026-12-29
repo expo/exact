@@ -806,6 +806,7 @@ final class SessionView: UIView {
   // The boxes that only lay out their children.
   var boxes: [UInt32: CGRect] = [:]
   var returned: [String]?
+  var closes = 0
   let item = UIBarButtonItem()
   func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? {
     guard id == 77, let root = window.rootViewController else { return nil }
@@ -820,6 +821,7 @@ final class SessionView: UIView {
     _ t: NativeTarget, _ k: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
   ) -> Bool {
+    if k == .close { closes += 1 }
     if k == .activate && t.target.node == 50 {
       DispatchQueue.main.async {
         self.snapshot?.dialogs[2]?.side = 3
@@ -1232,7 +1234,7 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     ];
     // The iPad mutations change only the placement files.
     let folder = |file: &str| match file {
-        "PopoverAnchor.swift" => repo_root().join("apple/controls"),
+        "PopoverAnchor.swift" | "PopoverRect.swift" => repo_root().join("apple/controls"),
         _ => repo_root().join("apple/swift"),
     };
     let read = |file: &str| fs::read_to_string(folder(file).join(file)).unwrap();
@@ -1241,8 +1243,9 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         "DialogPresentation.swift",
         "PopoverSide.swift",
         "PopoverAnchor.swift",
+        "PopoverRect.swift",
     ];
-    let files = &files[..if pad { 4 } else { 2 }];
+    let files = &files[..if pad { 5 } else { 2 }];
     let seeds: Vec<_> = if pad {
         apps::placement_seeds(read)
     } else {

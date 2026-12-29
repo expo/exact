@@ -570,7 +570,7 @@ fn paint_style(style: StyleId) -> bool {
 }
 
 pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
-pub use exact_core_plan::native_tables::popover_anchor as mac_popover_anchor;
+pub use exact_core_plan::native_tables::{popover_anchor as mac_popover_anchor, popover_rect};
 pub(crate) fn popover_anchor(plan: &Plan) -> bool {
     exact_core_plan::native_tables::uikit_popover_anchor(plan)
         || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)

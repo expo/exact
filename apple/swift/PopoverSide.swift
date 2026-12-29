@@ -14,7 +14,7 @@ import UIKit
     if panel.preferredContentSize != size { panel.preferredContentSize = size }
   }
   panel.side = row.side
-  followNamedBox(panel)
+  if !followSourceRect(panel, dialogs) { followNamedBox(panel) }
 }
 
 @MainActor func stopFollowingAnchor(_ controller: UIViewController) {
@@ -113,4 +113,7 @@ class AnchoredPanel: DialogHost.ContentController {
 @MainActor @inline(__always) private func anchoredPanel(_: some Any) -> AnchoredPanel {
   AnchoredPanel()
 }
+@MainActor @inline(__always) private func followSourceRect(_: some AnchoredPanel, _: DialogHost)
+  -> Bool
+{ false }
 @MainActor @inline(__always) private func followNamedBox(_: some AnchoredPanel) {}

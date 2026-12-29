@@ -394,6 +394,8 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.popover_anchor =
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
+        self.config.popover_rect =
+            resident || self.is_dynamic_core() || selection::popover_rect(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
         self.config.scroll_zoom =

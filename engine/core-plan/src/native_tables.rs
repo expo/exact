@@ -428,6 +428,17 @@ fn uikit_panel_has(plan: &Plan, placed: impl Fn(&BindingsRow) -> bool) -> bool {
     })
 }
 
+pub fn popover_rect(plan: &Plan) -> bool {
+    crate::code::any_instruction(plan, |ins| {
+        ins.op == Opcode::Command
+            && ins.args[1] == 3
+            && matches!(
+                plan.str(StrId(ins.args[0] as u32)),
+                "showPopover" | "togglePopover"
+            )
+    })
+}
+
 pub fn uikit_popover_anchor(plan: &Plan) -> bool {
     uikit_panel_has(plan, |b| b.is_prop(PropId::PositionAnchor))
 }
@@ -435,7 +446,8 @@ pub fn uikit_popover_anchor(plan: &Plan) -> bool {
 /// The presenter of a named anchor is built on the one of a side.
 pub fn uikit_popover_side(plan: &Plan) -> bool {
     let side = |b: &BindingsRow| b.is_style(exact_schema::StyleId::PositionArea);
-    uikit_popover_anchor(plan)
+    popover_rect(plan)
+        || uikit_popover_anchor(plan)
         || uikit_panel_has(plan, side)
         || plan.bindings.iter().any(|b| side(&b)) && button_opens_anchored(plan)
 }
@@ -478,7 +490,7 @@ pub fn panel_commands(
     #[cfg(not(exact_core_product))] modals: bool,
 ) -> Option<alloc::vec::Vec<PanelCommand<'_>>> {
     let mut commands = alloc::vec::Vec::new();
-    let candidate = |name: &str| matches!(name, "showPopover" | "hidePopover");
+    let candidate = |name: &str| matches!(name, "showPopover" | "togglePopover" | "hidePopover");
     #[cfg(not(exact_core_product))]
     let candidate = |s: &str| (modals && s == "showModal") || (!modals && candidate(s));
     if !plan.strings.iter().any(candidate) {
@@ -506,9 +518,10 @@ pub fn panel_commands(
                     if modals && args[1].is_none() {
                         continue;
                     }
-                    let opens = word() == "showPopover";
+                    let opens = matches!(word(), "showPopover" | "togglePopover");
                     let (target, source) = match (opens, ins.args[1]) {
                         (true, 2) => (args[0]?, args[1]),
+                        (true, 3) => (args[0]?, Some(args[1]?)),
                         (false, 1) => (args[1]?, None),
                         _ => return None,
                     };

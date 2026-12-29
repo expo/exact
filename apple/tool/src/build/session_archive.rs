@@ -57,6 +57,7 @@ pub(super) struct SessionArchive {
     pub modal_panels: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
+    pub popover_rect: bool,
     pub background_layers: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
@@ -148,6 +149,7 @@ impl SessionArchive {
             modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
+            popover_rect: crate::selection::popover_rect(plan),
             background_layers: crate::selection::background_layers(plan),
             box_edges: crate::selection::box_edges(plan),
             scroll_clip: exact_core_plan::scroll_clip_margin(plan),
@@ -277,6 +279,7 @@ impl SessionArchive {
                 "-popover-anchor",
                 "exact_popover_anchor",
             ),
+            (self.popover_rect, "-popover-rect", "exact_popover_rect"),
             (
                 self.background_layers,
                 "-background-layers",

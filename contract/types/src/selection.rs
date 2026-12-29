@@ -859,13 +859,27 @@ pub(super) fn popover_args(
 ) -> Result<(), TypeError> {
     let valid = match args {
         [id] => infer(id, scope, shapes)?.is_string(),
-        [id, Expr::NamedArg(option, source, _)] if name != "hidePopover" && option == "source" => {
-            infer(id, scope, shapes)?.is_string() && infer(source, scope, shapes)?.is_string()
+        [id, Expr::NamedArg(option, source, _), tail @ ..]
+            if name != "hidePopover" && option == "source" =>
+        {
+            infer(id, scope, shapes)?.is_string()
+                && infer(source, scope, shapes)?.is_string()
+                && match tail {
+                    [] => true,
+                    [Expr::NamedArg(key, rect, _)] if key == "sourceRect" => {
+                        super::frame_commands::is_dom_rect(infer(rect, scope, shapes)?)
+                    }
+                    _ => false,
+                }
         }
         _ => false,
     };
     if valid {
         return Ok(());
     }
-    err("type-popover-command", "popover commands take an element id string; showPopover and togglePopover also take source= followed by an element id string", span)
+    err(
+        "type-popover-command",
+        r#"Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=."#,
+        span,
+    )
 }

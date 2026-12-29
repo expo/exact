@@ -306,6 +306,11 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         } else {
             "@inline(__always) func updateMacDialogBackdrop(_: NSView, _: Snapshot, _: UInt32, _: MacDialogHost) {}\n"
         },
+        if selected.archive_plan.popover_rect {
+            ""
+        } else {
+            "@inline(__always) func applyMacSourceRect(_: MacDialogCommand, _: MacDialogHost, _: SessionView, _: Snapshot) -> Bool { false }\n"
+        },
         if selected.archive_plan.popover_side {
             include_str!("../swift/PopoverSide.swift")
         } else {
