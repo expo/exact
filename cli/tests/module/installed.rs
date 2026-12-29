@@ -464,6 +464,12 @@ fn seeded_the_capture_module_checks_for_windows_and_names_its_grant() {
     let page = include_str!("../../../host/windows/app/tests/fixtures/capture.contract");
     let guide = include_str!("../../../docs/site/pages/platforms/windows.md");
     assert!(guide.contains(page), "the guide has another page");
+    assert!(
+        page.contains(
+            "mutation released as shape bool then dismiss on failed(e):\n    hideWindow()"
+        ),
+        "Done and Escape must also hide the overlay if release fails"
+    );
     fs::write(app.join("app.contract"), page).unwrap();
     let (passed, said) = run("check windows");
     assert!(!passed && said.contains("device.screen-capture"), "{said}");

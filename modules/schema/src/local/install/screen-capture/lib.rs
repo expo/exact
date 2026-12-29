@@ -1,4 +1,4 @@
-//! Takes a still of all displays at one moment, when the app asks for it.
+// Takes a still of all displays at one moment, when the app asks for it.
 use super::api::windows_sys::{
     core::{BOOL, GUID},
     Win32::{
@@ -192,17 +192,21 @@ impl Pixels {
                 "Windows could not encode a still (GDI+ status {status})."
             ));
         }
-        let mut open = OpenOptions::new();
-        open.create_new(true)
-            .write(true)
-            .access_mode(GENERIC_WRITE | DELETE)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-            .attributes(FILE_ATTRIBUTE_TEMPORARY)
-            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
-        let mut file = open.open(path).map_err(|e| e.to_string())?;
-        file.write_all(&png).map_err(|e| e.to_string())?;
-        Ok(file)
+        save_still(path, &png)
     }
+}
+
+fn save_still(path: &Path, png: &[u8]) -> Result<File, String> {
+    let mut open = OpenOptions::new();
+    open.create_new(true)
+        .write(true)
+        .access_mode(GENERIC_WRITE | DELETE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .attributes(FILE_ATTRIBUTE_TEMPORARY)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+    let mut file = open.open(path).map_err(|e| e.to_string())?;
+    file.write_all(png).map_err(|e| e.to_string())?;
+    Ok(file)
 }
 
 impl Drop for Pixels {

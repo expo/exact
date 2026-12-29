@@ -304,7 +304,8 @@ component App:
   resource keys = globalShortcut(keys="Control+Shift+F9") as shape GlobalShortcut
   resource window = exactViewport() as shape Size
   resource page = exactPage() as shape Page
-  mutation released as shape bool then dismiss
+  mutation released as shape bool then dismiss on failed(e):
+    hideWindow()
   mutation taken as shape Snapshot then show
     on failed(e):
       focus()
@@ -389,7 +390,7 @@ In the page above, add `Region` below `App`, and put `Region(size=size)` after t
 
 The picture shows what the displays show, without the pointer. Hide your own window first, as the page does. A window that [protects its content](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity), as some video players and password managers do, is black or missing. On an HDR display the colors are those Windows gives to programs without HDR. An `image` shows a still of 3840 by 2160. It can show a larger one of up to 16 megapixels if the PNG is at most 32 MiB, and none of 7680 by 4320.
 
-Call `releaseScreens()` on cancel or after a successful copy or save. It closes the module's handles to the last capture without taking a picture. It returns true if it held any stills and false otherwise. Done waits for the answer before hiding the window. If saving fails, skip the call so the person can retry.
+Call `releaseScreens()` on cancel or after a successful copy or save. It closes the module's handles to the last capture without taking a picture. It returns true if it held any stills and false otherwise. Done and Escape wait for the call to finish and hide the window even if the call fails. If saving fails, skip the call so the person can retry.
 
 Windows deletes each PNG in the app's folder under `%LOCALAPPDATA%` when its last handle closes. The next `captureScreens()` call or process exit also closes the handles, even if capture fails or the app crashes. After a power loss, the next capture cleans up any remaining files.
 

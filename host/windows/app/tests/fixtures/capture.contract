@@ -9,7 +9,8 @@ component App:
   resource keys = globalShortcut(keys="Control+Shift+F9") as shape GlobalShortcut
   resource window = exactViewport() as shape Size
   resource page = exactPage() as shape Page
-  mutation released as shape bool then dismiss
+  mutation released as shape bool then dismiss on failed(e):
+    hideWindow()
   mutation taken as shape Snapshot then show
     on failed(e):
       focus()
