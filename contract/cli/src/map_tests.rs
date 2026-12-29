@@ -409,4 +409,11 @@ fn invalid_development_rows_name_the_authored_site() {
     node.end = Span::at(1, 1, 1, node.span.source_id);
     let start = node.span;
     check(&map, start, "range");
+    std::sync::Arc::make_mut(&mut map.sites).nodes[0].end =
+        Span::at(100_000, 1, 1, start.source_id + 1);
+    check(&map, start, "invalid source range");
+    let error = map
+        .declaration_span(start.source_id as usize, 0, 1, &mut Default::default())
+        .unwrap_err();
+    assert!(error.contains("invalid line"), "{error}");
 }

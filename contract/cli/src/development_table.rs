@@ -92,15 +92,21 @@ impl SourceMap {
 
     /// Encode the ordinary development sites, optionally including the component call sites.
     pub fn development_table_with_uses(&self, plan: &[u8], uses: bool) -> Result<Vec<u8>, String> {
-        self.encode_sites(plan, uses, true)
+        self.encode_sites(plan, uses, true, self.site_design(false)?.as_ref())
     }
 
     /// Encode declaration provenance for verification without caller or revision records.
     pub fn verification_table(&self, plan: &[u8]) -> Result<Vec<u8>, String> {
-        self.encode_sites(plan, false, false)
+        self.encode_sites(plan, false, false, self.site_design(false)?.as_ref())
     }
 
-    fn encode_sites(&self, plan: &[u8], uses: bool, revision: bool) -> Result<Vec<u8>, String> {
+    pub(super) fn encode_sites(
+        &self,
+        plan: &[u8],
+        uses: bool,
+        revision: bool,
+        design: Option<&super::style_sites::SiteDesign>,
+    ) -> Result<Vec<u8>, String> {
         let mut out = b"XST\x01".to_vec();
         out.extend_from_slice(&Sha256::digest(plan));
         let nodes = self
@@ -126,7 +132,7 @@ impl SourceMap {
             .flatten()
             .enumerate()
             .map(|(id, &(span, _))| (COMPONENT_USE_SITE, id as u64, span, self.end(span)));
-        let styles = self.style_sites(plan)?;
+        let styles = self.style_sites(plan, design)?;
         let mut keys = std::collections::HashSet::new();
         let mut line_starts = std::collections::HashMap::new();
         for (kind, id, span, end) in nodes
@@ -153,7 +159,7 @@ impl SourceMap {
                     .map_err(|e| problem(&e))?,
                 position: [span.line, span.col, end.line, end.end_col],
             };
-            if span.source_id != end.source_id || !at.valid_range() {
+            if !at.valid_range() {
                 return Err(problem("development sites: invalid source range"));
             }
             out.push(kind);
@@ -205,6 +211,9 @@ impl SourceMap {
         end: Span,
         line_starts: &mut std::collections::HashMap<u32, Vec<usize>>,
     ) -> Result<[u32; 2], String> {
+        if span.source_id != end.source_id {
+            return Err("development sites: invalid source range".into());
+        }
         let text = &self.sources.texts[span.source_id as usize];
         let starts = line_starts.entry(span.source_id).or_insert_with(|| {
             std::iter::once(0)

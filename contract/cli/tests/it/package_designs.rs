@@ -266,13 +266,35 @@ fn a_package_tokens_when_names_only_the_apps_axes() {
         &["reading"],
         Some("forma app\n\naxes\n  density = roomy | compact\n"),
     );
-    plan(&root);
-    // Or the app sets the token, whole: the package's `when` lines go with it.
-    plan(&app(
-        &dir,
-        &["reading"],
-        Some("forma app\n\ntheme\n  reading.card = #abcdef\n"),
-    ));
+    let selections = |file: &str, line: u32| {
+        let (plan, map) = contract::compile_path_mapped(&root).unwrap();
+        let data = map
+            .selection_table(&plan.encode(), root.parent().unwrap())
+            .unwrap();
+        let start = 40 + u32::from_le_bytes(data[36..40].try_into().unwrap()) as usize;
+        let json: serde_json::Value =
+            serde_json::from_slice(&data[start..data.len() - 32]).unwrap();
+        let id = plan
+            .theme
+            .iter()
+            .position(|t| plan.str(t.name) == "reading.card")
+            .unwrap();
+        let token = &json["tokens"][id.to_string()];
+        let link = &token["tuples"][1][0]["links"][0];
+        assert_eq!(token["tuples"][1][0]["winner"], 1);
+        assert!(link["file"].as_str().unwrap().ends_with(file));
+        assert_eq!(link["line"], line);
+    };
+    selections("reading.forma", 5);
+    dir.write("app/app.forma", "forma app\n\naxes\n  density = roomy | compact\n\ntheme\n  reading.card = #abcdef\n    when density=compact: #123456\n");
+    selections("app.forma", 8);
+    dir.write(
+        "app/app.forma",
+        "forma app\n\ntheme\n  reading.card = #abcdef\n",
+    );
+    let (plan, map) = contract::compile_path_mapped(&root).unwrap();
+    map.selection_table(&plan.encode(), root.parent().unwrap())
+        .unwrap();
 }
 
 #[test]
@@ -549,6 +571,11 @@ fn development_links_follow_package_aliases_into_app_overrides() {
         &["reading"],
         Some("forma app\n\ntheme\n  reading.ink = #abcdef\n  reading.gap = 8px\n"),
     );
+    std::fs::rename(dir.0.join("app/app.forma"), dir.0.join("app/look.design")).unwrap();
+    dir.write(
+        "app/app.json",
+        r#"{"app":{"id":"test.design","name":"Design"},"forma":"look.design"}"#,
+    );
     let (plan, map) = contract::compile_path_mapped(&root).unwrap();
     let bytes = plan.encode();
     let sites = map
@@ -569,8 +596,32 @@ fn development_links_follow_package_aliases_into_app_overrides() {
     assert_eq!(declaration.position[0], 4);
     for (id, line) in [(card + 1, 4), (key("reading.gap"), 5)] {
         let site = table.get(6, id).unwrap();
-        assert_eq!(site.path, "app.forma");
+        assert_eq!(site.path, "look.design");
         assert_eq!(site.position[0], line);
         assert!(table.get(6, id + 1).is_none());
+    }
+}
+
+#[test]
+fn literal_colours_do_not_link_to_app_names() {
+    let dir = Dir::new("literal-links");
+    dir.write("app/app.ts", "export {};\n");
+    package(&dir, "reading", Some("forma reading\n\ntheme\n  reading.card = rgb(17 34 51)\n  reading.ink = #00face\n  reading.gap = 12px\n"));
+    let root = app(&dir, &["reading"], Some("forma app\n\ndials\n  face: color = #654321\n\ntheme\n  rgb = #123456\n  brand = light-dark(rgb, face)\n"));
+    let (plan, map) = contract::compile_path_mapped(&root).unwrap();
+    let bytes = plan.encode();
+    let sites = map
+        .development_table(&bytes, root.parent().unwrap())
+        .unwrap();
+    let table = contract::SourceMap::read_development_table(&sites, &bytes).unwrap();
+    for (name, count) in [("reading.card", 1), ("reading.ink", 1), ("brand", 3)] {
+        let index = plan
+            .theme
+            .iter()
+            .position(|t| plan.str(t.name) == name)
+            .unwrap();
+        let id = (index as u64) << 32;
+        assert!(table.get(6, id + count - 1).is_some(), "{name}");
+        assert!(table.get(6, id + count).is_none(), "{name}");
     }
 }

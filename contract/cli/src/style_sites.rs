@@ -4,7 +4,66 @@ use contract_syntax::Span;
 use exact_kernel_style::StyleId;
 use std::collections::HashMap;
 
+pub(super) struct SiteDesign {
+    pub folded: exact_forma::Folding,
+    // The app starts at zero. Each package occupies its own band (LLP 1121 D11).
+    bands: Vec<(u32, usize)>,
+}
+
+impl SiteDesign {
+    pub(super) fn location(&self, line: u32) -> Result<(usize, u32), String> {
+        let &(base, source) = self
+            .bands
+            .iter()
+            .rev()
+            .find(|(base, _)| *base <= line)
+            .ok_or("missing design source")?;
+        Ok((source, line - base))
+    }
+}
+
 impl SourceMap {
+    pub(super) fn site_design(&self, trace: bool) -> Result<Option<SiteDesign>, String> {
+        let mut app = None;
+        let mut packages = vec![];
+        let mut bands = vec![];
+        for (source, (path, text)) in self.compiled_sources().enumerate() {
+            if Some(source) == self.sources.app_design_source {
+                app = Some(exact_forma::parse(text).map_err(|e| format!("{e:?}"))?);
+                bands.insert(0, (0, source));
+                continue;
+            }
+            let Some(home) = self.sources.home(source).filter(|p| p.ends_with(".forma")) else {
+                continue;
+            };
+            let crate::resolve::Origin::Package { name, root, .. } = &self.sources.origins[source]
+            else {
+                continue;
+            };
+            bands.push((contract_lower::package_band_line(packages.len(), 0), source));
+            packages.push(contract_syntax::DesignSource {
+                path: path.display().to_string(),
+                home: home.into(),
+                text: text.to_string(),
+                source_id: source as u32,
+                package: Some(name.clone()),
+                root: Some(root.display().to_string()),
+                bindable: false,
+            });
+        }
+        let Some(design) = contract_lower::with_package_designs(app, &packages) else {
+            return Ok(None);
+        };
+        let check = || exact_forma::check_design(design, &contract_lower::forma_vocab());
+        let folded = if trace {
+            exact_forma::traced(check)
+        } else {
+            check()
+        }
+        .map_err(|e| format!("{e:?}"))?;
+        Ok(Some(SiteDesign { folded, bands }))
+    }
+
     /// The authored attribute and its range, before shorthand expansion.
     pub(crate) fn binding_location(
         &self,
@@ -54,7 +113,11 @@ impl SourceMap {
     }
 
     /// Kinds 3/4/5 are authored/shared/default bindings. Kind 6 holds token links.
-    pub(super) fn style_sites(&self, bytes: &[u8]) -> Result<Vec<(u8, u64, Span, Span)>, String> {
+    pub(super) fn style_sites(
+        &self,
+        bytes: &[u8],
+        design: Option<&SiteDesign>,
+    ) -> Result<Vec<(u8, u64, Span, Span)>, String> {
         let mut rows = vec![];
         for (node, site) in self.sites.nodes.iter().enumerate() {
             for (row, origin) in &site.rows {
@@ -74,36 +137,33 @@ impl SourceMap {
             }
         }
         let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
-        // Resolve names before numbering links. The app replaces a package
-        // token in full, even when another package token refers to it.
+        let Some(design) = design else {
+            return Ok(rows);
+        };
+        let folded = &design.folded;
+        let mut lines = Default::default();
         let mut declarations = HashMap::new();
-        for (source, text) in self.sources.texts.iter().enumerate() {
-            if !self
-                .sources
-                .home(source)
-                .is_some_and(|p| p.ends_with(".forma"))
-            {
-                continue;
-            }
-            let design = exact_forma::parse(text).map_err(|e| format!("{e:?}"))?;
-            let lines: Vec<_> = text.lines().collect();
-            let tokens = design
-                .tokens
-                .into_iter()
-                .chain(design.params)
-                .map(|t| (t.name, t.value));
-            for (name, value) in tokens.chain(design.dials.into_iter().map(|d| (d.name, d.value))) {
-                let line = lines
-                    .get(name.line as usize - 1)
-                    .ok_or("a token's source line is absent")?;
-                let span = Span::at(name.line, name.col, line.len() as u32 + 1, source as u32);
-                let entry = declarations.entry(name.value);
-                if Some(source) == self.sources.app_design_source {
-                    entry.insert_entry((span, value.value));
-                } else {
-                    entry.or_insert((span, value.value));
-                }
-            }
+        let mut span = |name: &exact_forma::At<String>| {
+            let (source, line) = design.location(name.line)?;
+            self.declaration_span(source, line, name.col, &mut lines)
+        };
+        for (token, checked) in folded.design.tokens.iter().zip(&folded.tokens) {
+            let reads = checked
+                .names
+                .iter()
+                .chain(&checked.reads)
+                .map(String::as_str)
+                .collect();
+            declarations.insert(checked.name.as_str(), (span(&token.name)?, reads));
+        }
+        for name in folded
+            .design
+            .params
+            .iter()
+            .map(|t| &t.name)
+            .chain(folded.design.dials.iter().map(|d| &d.name))
+        {
+            declarations.insert(name.value.as_str(), (span(name)?, vec![]));
         }
         for (index, token) in plan.theme.iter().enumerate() {
             let mut links = vec![];
@@ -116,15 +176,15 @@ impl SourceMap {
     }
 }
 
-fn token_links(declarations: &HashMap<String, (Span, String)>, name: &str, links: &mut Vec<Span>) {
-    let Some(&(span, ref value)) = declarations.get(name) else {
+fn token_links(declarations: &HashMap<&str, (Span, Vec<&str>)>, name: &str, links: &mut Vec<Span>) {
+    let Some(&(span, ref names)) = declarations.get(name) else {
         return;
     };
     if links.contains(&span) {
         return;
     }
     links.push(span);
-    for word in value.split(|c: char| !c.is_alphanumeric() && !"._-".contains(c)) {
+    for word in names {
         token_links(declarations, word, links);
     }
 }

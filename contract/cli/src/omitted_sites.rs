@@ -8,22 +8,12 @@ impl SourceMap {
         self.sites.nodes.iter().map(|site| site.omitted.len()).sum()
     }
 
-    pub(super) fn omitted_sites(&self, lines: &mut LineStarts) -> Result<Value, String> {
+    pub(super) fn omitted_sites(
+        &self,
+        lines: &mut LineStarts,
+        design: Option<&super::style_sites::SiteDesign>,
+    ) -> Result<Value, String> {
         let mut records = serde_json::Map::new();
-        let mut designs = vec![];
-        for (source, text) in self.sources.texts.iter().enumerate() {
-            if self.sources.app_design_source == Some(source)
-                || self
-                    .sources
-                    .home(source)
-                    .is_some_and(|p| p.ends_with(".forma"))
-            {
-                designs.push((
-                    source,
-                    exact_forma::parse(text).map_err(|e| format!("{e:?}"))?,
-                ));
-            }
-        }
         for (node, site) in self.sites.nodes.iter().enumerate() {
             for (row, applying, name) in &site.omitted {
                 let key = (((node as u64) << 32) | *row as u64).to_string();
@@ -31,22 +21,12 @@ impl SourceMap {
                 if site.rows.iter().any(|(r, _)| r == row) {
                     continue;
                 }
-                let found: Vec<_> = designs
-                    .iter()
-                    .filter_map(|(source, d)| {
-                        d.tokens
-                            .iter()
-                            .find(|t| t.name.value == *name)
-                            .map(|t| (*source, d, t))
-                    })
-                    .collect();
-                let winner = found
-                    .iter()
-                    .find(|(source, _, _)| Some(*source) == self.sources.app_design_source)
-                    .or(match found.as_slice() {
-                        [only] => Some(only),
-                        _ => None,
-                    });
+                let winner = design.and_then(|d| {
+                    let design = &d.folded.design;
+                    let source = self.sources.app_design_source?;
+                    let token = design.tokens.iter().find(|t| t.name.value == *name)?;
+                    Some((source, design, token))
+                });
                 let record = if let Some((source, design, token)) = winner {
                     let dial = design
                         .dials
@@ -61,7 +41,7 @@ impl SourceMap {
                         }
                         let applying = self.selection_range(*applying, lines)?;
                         let mut range =
-                            |line, col| self.declaration_range(*source, line, col, lines);
+                            |line, col| self.declaration_range(source, line, col, lines);
                         json!({"token":name,"applying":applying,
                             "alias":range(token.name.line,token.name.col)?,"dial":dial.name.value,
                             "declaration":range(dial.name.line,dial.name.col)?,"kind":dial.kind.name(),"value":"inherit"})
