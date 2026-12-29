@@ -36,12 +36,9 @@ const USED: &str = "addEventListener animate append appendChild blur checkVisibi
 pub(super) type Names = BTreeMap<usize, Vec<&'static str>>;
 
 pub(super) fn find(plan: &Plan) -> Names {
-    // Helpers that a proof selects must stay out of the page's script.
-    let plan = &plan.unselected();
     // The end of a range in a viewport list; the script looks for it on every parent.
     let range = crate::viewport_list::enabled(plan);
     let fields = (0..plan.nodes.len()).filter(|site| crate::control::submit::owns(plan, *site));
-    let fields = fields.filter(|site| shown(plan, plan.node(NodesId(*site as u32)).arm));
     fields
         .filter_map(|site| {
             let id = binding(plan, site, PropId::Id)?;
@@ -50,7 +47,8 @@ pub(super) fn find(plan: &Plan) -> Names {
             collect(plan, arm, id.expr, &mut BTreeSet::new(), &mut texts);
             let names = USED.split_ascii_whitespace().chain(range.then_some("end"));
             let names = names.filter(|name| texts.iter().any(|text| text.could_be(name)));
-            Some((site, names.collect::<Vec<_>>())).filter(|(_, names)| !names.is_empty())
+            Some((site, names.collect::<Vec<_>>()))
+                .filter(|(_, names)| !names.is_empty() && shown(plan, arm))
         })
         .collect()
 }

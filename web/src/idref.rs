@@ -335,7 +335,8 @@ impl Declarations {
     }
 
     fn field_names(&self, plan: &Plan) -> &field::Names {
-        self.fields.get_or_init(|| field::find(plan))
+        // Helpers that a proof selects must stay out of the page's script.
+        self.fields.get_or_init(|| field::find(&plan.unselected()))
     }
 
     fn call_ids(&self, plan: &Plan) -> &BTreeMap<usize, CallIds> {
