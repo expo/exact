@@ -43,10 +43,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some((session, id)) = self.mounted_node(node) else {
             return false;
         };
-        let within = |(_, max)| (0.0..=max).contains(&offset);
-        if self.covers(id, node) || !session.window_position(id).is_some_and(within) {
+        let Some((_, maximum)) = session.window_position(id) else {
+            return false;
+        };
+        if self.covers(id, node) || !(0.0..=maximum).contains(&offset) {
             return false;
         }
+        let offset = if session.strip_leftward(id) {
+            maximum - offset
+        } else {
+            offset
+        };
         let moved = self.session.as_mut().unwrap().move_quiet_window(id, offset);
         if moved {
             self.view.forget_frames();
@@ -76,7 +83,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
-            return session.window_quiet_interval(id);
+            return Self::host_interval(session, id, session.window_quiet_interval(id)?);
         }
         Some((f64::NEG_INFINITY, f64::INFINITY))
     }
@@ -84,7 +91,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(exact_native)]
     pub fn scroll_coast_interval(&self, node: u32) -> Option<(f64, f64)> {
         let (session, id) = self.mounted_node(node)?;
-        session.window_coast_interval(id)
+        Self::host_interval(session, id, session.window_coast_interval(id)?)
+    }
+
+    fn host_interval(
+        session: &Session<DATA, SELECT>,
+        id: SlotId,
+        (low, high): (f64, f64),
+    ) -> Option<(f64, f64)> {
+        if session.strip_leftward(id) {
+            let (_, end) = session.window_position(id)?;
+            return Some((end - high, end - low));
+        }
+        Some((low, high))
     }
 
     /// Resolve one freshly mounted button in a keyed list. A recycled
@@ -330,6 +349,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         else {
             return Verdict::Dropped;
         };
+        let mut ack = ack;
+        if session.strip_leftward(id) {
+            let Some((_, end)) = session.window_position(id) else {
+                return Verdict::Dropped;
+            };
+            ack.offset = end - ack.offset;
+            ack.applied = -ack.applied;
+        }
         let ack = ack.restore_scene_total(session.list_request(id));
         let (changed, resume) = session.acknowledge_list(id, ack);
         if changed || resume.is_some() {
@@ -376,9 +403,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         numbers: &exact_core::scene_names::NodeNumbers,
         id: exact_core::SlotId,
     ) -> [f64; 2] {
-        if let Some((at, _)) = session.observed_window_position(id) {
+        if let Some((at, end)) = session.observed_window_position(id) {
             return if session.lists_across(id) {
-                [at, 0.]
+                [
+                    if session.strip_leftward(id) {
+                        end - at
+                    } else {
+                        at
+                    },
+                    0.,
+                ]
             } else {
                 [0., at]
             };
@@ -635,7 +669,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some((offset, maximum)) = session.observed_window_position(id) {
                 let mut at = apply(offset, maximum)?;
                 let axis = if session.lists_across(id) {
-                    Along::Row { left: false }
+                    // Host clip coordinates start at the left. Window offsets start at the first key.
+                    let left = session.strip_leftward(id);
+                    if left {
+                        if let Some(limit) = native_maximum {
+                            at = limit - at;
+                        }
+                    }
+                    Along::Row { left }
                 } else {
                     Along::Column
                 };
@@ -898,11 +939,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let record = if params.checked_sub(handler.args.len) == Some(3) {
             let port = session.core().scroll_port(id).ok_or(Verdict::Dropped)?;
             let (w, h) = (f64::from(port.width), f64::from(port.height));
-            let (at, page) = if horizontal { (left, w) } else { (top, h) };
+            // The index measures from the first key, even when scrollLeft is negative.
+            let page = if horizontal { w } else { h };
             let shown = if cfg!(exact_native) {
-                (at + drawn).max(0.)
+                (position.offset + drawn).max(0.)
             } else {
-                at
+                position.offset
             };
             let (key, within) = session
                 .first_visible_row(id, shown, page)
@@ -1202,6 +1244,12 @@ pub(crate) fn placement_row<const SELECT: u32>(
         PlacementPayload::Delta { run, total } => {
             (1 + u32::from(core.list_counts(id)), run, total as f32)
         }
+    };
+    let total = if core.list_across(id) && core.computed_style(id).is_some_and(|s| s.scrolls_left())
+    {
+        -total
+    } else {
+        total
     };
     let placement = ScrollPlacement::new(node, row.sequence, row.input_epoch, kind, run, total);
     crate::publication::side(sides, placement);

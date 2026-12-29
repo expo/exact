@@ -1,6 +1,6 @@
 # Diagnostic reference
 
-Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry, and answers Contract compiler IDs too. Those IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
+Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry, and answers Contract compiler and web build IDs too. The compiler's IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
 
 Choose a section by ID prefix.
 

@@ -1,0 +1,10 @@
+test "stepping the timeline changes both widget families together":
+  expect text "arrival" == "Arrives in 46m"
+  expect text "turn" == "45m"
+  tap "next"
+  expect text "position" == "Sample 14 of 30"
+  expect text "arrival" == "Arrives in 44m"
+  expect text "turn" == "44m"
+  tap "previous"
+  expect text "position" == "Sample 13 of 30"
+  expect text "turn" == "45m"

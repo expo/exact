@@ -785,6 +785,18 @@ impl<
     }
 
     #[cfg(feature = "web-links")]
+    pub(super) fn open_url(&mut self, commands: &[(String, Vec<Value>)]) {
+        let asked = commands.iter().find(|(name, _)| name == "openURL");
+        if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
+            #[cfg(feature = "reader")]
+            if crate::web_address(address) {
+                self.links.push(address.into());
+            }
+            self.browse(address);
+        }
+    }
+
+    #[cfg(feature = "web-links")]
     pub(super) fn preview_file(&self, commands: &[(String, Vec<Value>)]) {
         let Some(launch) = &self.browse else { return };
         let Some((_, args)) = commands.iter().find(|(name, _)| name == "showFile") else {
@@ -833,6 +845,42 @@ impl<
     /// focus is shown where a key put it; where a pointer put it, only a field shows it.
     pub fn stage(&self) -> Painted {
         self.stage_with(|_, _, _| false)
+    }
+
+    /// How many pictures of declared sources the resources hold.
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    pub fn pictures_held(&self) -> usize {
+        self.http.pictures().map_or(0, |pictures| pictures.count())
+    }
+
+    #[cfg(feature = "picture-cache")]
+    pub(super) fn observe_picture_account(&self) -> Result<(), String> {
+        if let Some(cache) = self.http.pictures().and_then(|p| p.cache.as_ref()) {
+            cache.observe(self.root_string(&cache.account).unwrap_or_default())?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "picture-cache")]
+    pub(super) fn submit_cached_picture(
+        &self,
+        work: &exact_engine_api::Work<Capability>,
+        limit: Option<u32>,
+    ) -> bool {
+        let Some(pictures) = self
+            .http
+            .pictures()
+            .filter(|p| p.cache.is_some() && work.capability.picture.is_some())
+        else {
+            return false;
+        };
+        if let Some(exact_core_engine::HttpOwner::Resource(source)) =
+            self.engine.http_owner(&work.capability)
+        {
+            let answer = HttpAnswer::to(work.capability.clone(), limit, &self.mailbox);
+            pictures.submit_source(work, answer, source);
+        }
+        true
     }
 
     pub(super) fn deliver_fetch(&mut self, capability: Capability, reply: Reply) {

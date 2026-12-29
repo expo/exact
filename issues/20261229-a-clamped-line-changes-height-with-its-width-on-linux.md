@@ -16,3 +16,7 @@ Android are not checked.
 
 Giving every such layout a very large width cures it, but only a clamped text may get one: with a
 width, Pango takes about a third longer to measure a text.
+
+A newline that `white-space: pre-line` keeps is another case, which that width does not cure. Pango
+1.52.1, asked alone, counts the clamp for each paragraph: "a\nb" at `line-clamp: 1` shows two lines
+at every width, where Chromium shows one.

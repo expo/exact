@@ -107,7 +107,6 @@ fn passive_box_selection_exclusion_keeps_the_bare_scene() {
     assert_eq!(render(r#"user-select="none""#), render(""));
 }
 
-#[cfg(exact_typography)]
 #[test]
 fn shown_hyphens_match_the_paragraph_without_changing_source_offsets() {
     let plan = contract::compile(concat!(

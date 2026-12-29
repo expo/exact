@@ -150,6 +150,13 @@ fn style(tag: &str, row: StyleId, value: &Expr, android: bool) -> Option<&'stati
         ),
         // The painter of the app's canvas draws these for Android.
         "opacity" | "background_image" | "tint_color" | "object_fit" if android => None,
+        "background_image" if !matches!(tag, "view" | "row" | "column" | "section" | "with style") => {
+            Some("put the gradient on a `view` around the element")
+        }
+        "background_image" => {
+            let linear = |e: &Expr| matches!(e, Expr::Str(s, _) if exact_core_link::single_linear_gradient(s));
+            (!values::choices(value, &linear)).then_some("use one linear gradient without repetition, with automatic or percentage stops that fit a 16-stop ramp")
+        }
         "object_fit" => (!values::words(value, &["fill", "contain", "cover"])).then_some("write fill, contain or cover"),
         "overflow_x" | "overflow_y" => (!values::words(value, &["visible"])).then_some("the iPhone widget does not cut a box; remove it"),
         "white_space" => (!values::words(value, &["normal", "nowrap"])).then_some("write normal or nowrap"),
@@ -159,7 +166,7 @@ fn style(tag: &str, row: StyleId, value: &Expr, android: bool) -> Option<&'stati
         _ if name.starts_with("border_style_") => {
             (!values::words(value, &["solid", "none", "hidden"])).then_some("the iPhone widget draws a solid border")
         }
-        "opacity" | "clip_path" | "background_image" | "tint_color" | "text_indent" | "hyphens"
+        "opacity" | "clip_path" | "tint_color" | "text_indent" | "hyphens"
         | "text_box_trim" | "text_box_edge" | "text_wrap_style" | "font_stretch"
         | "font_variation_settings" | "font_optical_sizing" | "border_spacing" | "overflow_wrap" => {
             Some(LEFT_OUT)
@@ -443,6 +450,8 @@ component Card:
             "link href=`/trains/${title}` aria-label=\"Train\"\n  image \"symbol:sf/train\" width=20 height=20 color=\"red\"\n  image (at > 0 ? \"assets/a.png\" : `assets/${title}.png`) width=20 height=20",
             "image \"assets/a.png\" width=20 height=20 border-radius=\"50%\"",
             "progress value=at max=2",
+            r#"view background-image="linear-gradient(to right, red 0%, blue 30%)""#,
+            r#"view height=12 border-radius=6 background-image="linear-gradient(to right, #52afff, #f2c49e)""#,
             "text title font-family=(at > 0 ? \"system-ui\" : \"ui-rounded\")",
         ] {
             assert_eq!(refusals(view), [], "{view}");
@@ -458,6 +467,31 @@ component Card:
                 "`video` has no snapshot drawing",
             ),
             ("column\n  progress", 7, "give it a `value`"),
+            (
+                r#"text title background-image="linear-gradient(red, blue)""#,
+                6,
+                "put the gradient on a `view`",
+            ),
+            (
+                r#"view width=120 height=20 background-image="linear-gradient(to right, red 0px, blue 30px)""#,
+                6,
+                "percentage stops",
+            ),
+            (
+                r#"view background-image="linear-gradient(red, red, red, red, red, red, red, red, red, blue, blue, blue, blue, blue, blue, blue, blue)""#,
+                6,
+                "one linear gradient",
+            ),
+            (
+                r#"view background-image="radial-gradient(red, blue)""#,
+                6,
+                "one linear gradient",
+            ),
+            (
+                r#"view background-image="linear-gradient(red, blue), linear-gradient(red, blue)""#,
+                6,
+                "one linear gradient",
+            ),
             (
                 "progress value=1 max=2 accent-color=\"red\"",
                 6,
