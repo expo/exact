@@ -716,7 +716,8 @@ int32_t exact_wasm_best(const exact_view *table, best_t *out) {
     return best(table, out);
 }
 #else
-const exact_library *exact_library_notes_c(void) {
+const exact_library *exact_library_notes_c(const exact_platform *platform) {
+    (void)platform;
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, write_exports);
     return &library;
@@ -742,6 +743,8 @@ size_t notes_layout(size_t *out) {
         offsetof(exact_library, turn),
         offsetof(exact_library, release),
         offsetof(exact_library, close),
+        sizeof(exact_platform),
+        offsetof(exact_platform, class_loader),
         EXACT_RECORDS,
         EXACT_BYTES,
     };

@@ -234,10 +234,82 @@ fn a_strip_names_the_width_it_cannot_measure() {
         missing.into_keys().collect::<Vec<_>>()
     };
     assert!(missing(FIXED, SQUARE).is_empty());
-    assert_eq!(
-        missing("height=96 estimated-item-width=count", SQUARE),
-        ["list.estimate"]
-    );
+    assert!(missing("height=96 estimated-item-width=count", SQUARE).is_empty());
     let half = r#"view width="50%" height=96"#;
     assert_eq!(missing("height=96", half), ["list.row-percentage-width"]);
+}
+
+#[test]
+fn a_changed_estimate_resizes_offscreen_cards_and_keeps_the_reading_card() {
+    let source = strip(
+        2000,
+        "height=(w * 1.3) gap=14 estimated-item-width=w",
+        "view width=w",
+    )
+    .replace("state gap = 8", "state gap = 100\n  derive w = gap");
+    let mut s = boot(&source);
+    let id = s.target("strip").unwrap();
+    assert_eq!(items(&s, id).len(), 6);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(1999), Some(100.));
+    settle(&mut s, id, 0.);
+    assert_eq!(s.window_position(id), Some((0., 2000. * 114. - 404.)));
+    settle(&mut s, id, 1500. * 114. + 5.);
+    s.action(exact_plan::ActionsId(0), &[Value::Number(150.)])
+        .unwrap();
+    let at = s.window_position(id).unwrap().0;
+    settle(&mut s, id, at);
+    assert_eq!(
+        s.window_position(id),
+        Some((1500. * 164. + 5., 2000. * 164. - 404.))
+    );
+    let cards = items(&s, id);
+    assert!(cards.len() < 20);
+    assert!(cards.contains(&(1500, 1500. * 164., 150.)));
+    assert!(s
+        .action(exact_plan::ActionsId(0), &[Value::Number(0.)])
+        .is_err());
+    assert_eq!(items(&s, id), cards);
+}
+
+#[test]
+fn changing_only_the_estimate_keeps_measured_cards_and_the_visible_key() {
+    let source = strip(
+        2000,
+        "height=96 gap=8 estimated-item-width=gap",
+        "view width=(i == 0 ? 120 : 96) height=96",
+    )
+    .replace("state gap = 8", "state gap = 96");
+    let mut s = boot(&source);
+    let id = s.target("strip").unwrap();
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 31. * 104. + 24. + 5.);
+    let before = items(&s, id);
+    let left = before.iter().find(|r| r.0 == 31).unwrap().1;
+    let offset = s.window_position(id).unwrap().0;
+    s.action(exact_plan::ActionsId(0), &[Value::Number(150.)])
+        .unwrap();
+    let (at, target) = s.window_preparation(id).unwrap();
+    let frame = s.measure_window(id, at, target).unwrap();
+    let after = settle(&mut s, id, frame.offset);
+    let index = s.list(id).unwrap().index.borrow();
+    assert_eq!(index.height(0), Some(120.));
+    assert_eq!(index.height(1999), Some(150.));
+    assert_eq!(index.prefix(31).unwrap() - after, left - offset);
+}
+
+#[test]
+fn a_collapsed_card_returns_with_the_new_estimate() {
+    let source = strip(
+        100,
+        "height=96 estimated-item-width=gap",
+        "view width=(i == 0 && gap == 96 ? 0 : gap) height=96",
+    )
+    .replace("state gap = 8", "state gap = 96");
+    let mut s = boot(&source);
+    let id = s.target("strip").unwrap();
+    settle(&mut s, id, 0.);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(0.));
+    s.action(exact_plan::ActionsId(0), &[Value::Number(150.)])
+        .unwrap();
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(150.));
 }

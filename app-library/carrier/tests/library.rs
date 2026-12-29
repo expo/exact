@@ -27,8 +27,8 @@ use std::{
 };
 
 fn libraries() -> Vec<(&'static str, Library)> {
-    let rust = unsafe { Library::new(exact_library_notes_rust()) };
-    let c = unsafe { Library::new(exact_library_notes_c()) };
+    let rust = unsafe { Library::new(exact_library_notes_rust(&abi::Platform::NONE)) };
+    let c = unsafe { Library::new(exact_library_notes_c(&abi::Platform::NONE)) };
     vec![("Rust", rust.unwrap()), ("C", c.unwrap())]
 }
 
@@ -57,6 +57,8 @@ fn the_header_and_the_rust_types_agree() {
         offset_of!(abi::Library, turn),
         offset_of!(abi::Library, release),
         offset_of!(abi::Library, close),
+        size_of::<abi::Platform>(),
+        offset_of!(abi::Platform, class_loader),
         abi::limit::RECORDS,
         abi::limit::BYTES,
     ];
@@ -468,7 +470,7 @@ fn many_calls_at_once_can_each_send_several_requests() {
 
 #[test]
 fn work_that_is_not_allowed_ends_the_library_before_any_of_it_happens() {
-    let c = unsafe { Library::new(exact_library_notes_c()) }.unwrap();
+    let c = unsafe { Library::new(exact_library_notes_c(&abi::Platform::NONE)) }.unwrap();
     for how in 0..=7 {
         let session = Session::new(c.clone());
         let failed = session.get("misbehave", vec![Value::Number(f64::from(how))]);

@@ -163,6 +163,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
+        (plan.app_code, "exact_app_library"),
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
@@ -201,6 +202,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             plan.root_settings || plan.uikit.watch_state,
             "exact_root_settings",
         ),
+        (plan.forget, "exact_forget"),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.restoration_state, "exact_restoration_state"),
         (plan.uikit.widget_values, "exact_widget_values"),
@@ -378,6 +380,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_share_html"),
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
+        (true, "exact_forget"),
         (true, "exact_reveal_results"),
         (true, "exact_restart_session"),
         (true, "exact_motion_results"),
@@ -386,6 +389,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
+        (true, "exact_page_scroll"),
         (true, "exact_swipe_toggles"),
         (true, "exact_text_language"),
         (true, "exact_inset_clip"),
@@ -435,6 +439,7 @@ pub(super) fn ios_dynamic_recipe(
             host.config.ibex_carrier && host.config.uikit.delivery_check,
             "exact_update_script",
         ),
+        (true, "exact_update_refusals"),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
         (host.config.app_download, "exact_app_download"),
@@ -500,6 +505,7 @@ pub struct UIKitFeatures {
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
     pub(super) delivery_check: bool,
+    pub(super) update_refusals: bool,
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) number_field: bool,
@@ -539,6 +545,7 @@ pub struct UIKitFeatures {
     pub(super) access_focus: bool,
     pub(super) list_rotors: bool,
     pub(super) access_disabled: bool,
+    pub(super) list_strip: bool,
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
@@ -645,6 +652,8 @@ pub struct CoreArchivePlan {
     pub paint_order: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
+    /// The app has a library of its own code (LLP 1279).
+    pub app_code: bool,
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
@@ -730,9 +739,11 @@ pub struct CoreArchivePlan {
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
+    pub page_scroll: bool,
     pub swipe_toggles: bool,
     pub text_language: bool,
     pub text_size_limit: bool,
+    pub forget: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
     /// A plan that opens a second window or scene and persists root state: its
@@ -867,6 +878,7 @@ impl CoreArchivePlan {
             && !self.motion_results
             && !self.host_requires_std
             && !self.paint_order
+            && !self.uikit.update_refusals
             && !self.bundle_version
             && !self.root_settings
             && !self.restoration_state
@@ -943,6 +955,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.event_facts, "exact_event_facts"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
+        (plan.uikit.update_refusals, "exact_update_refusals"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (mac && plan.interest, "exact_interest"),
@@ -970,11 +983,13 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
+        (plan.uikit.list_strip, "exact_list_strip"),
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.page_scroll, "exact_page_scroll"),
         (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
@@ -988,7 +1003,11 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
 
 fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'static str> {
     let inputs = plan.piece == "inputs";
-    let calls = inputs && (plan.ibex_carrier || plan.mac_store.is_some() || plan.queries.is_some());
+    let calls = inputs
+        && (plan.ibex_carrier
+            || plan.app_code
+            || plan.mac_store.is_some()
+            || plan.queries.is_some());
     let mac = plan.appkit_host;
     cfgs([
         (!mac && plan.development, IOS_DEVELOPMENT),

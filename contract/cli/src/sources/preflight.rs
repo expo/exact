@@ -187,7 +187,7 @@ impl Loader<'_, '_> {
             );
         }
         if let Err(reason) =
-            manifest.admit_data_actor(matches!(target, None | Some("ios" | "macos")), true)
+            manifest.admit_data_actor(matches!(target, None | Some("ios" | "macos" | "web")), true)
         {
             issues.add("contract-module-target-unsupported", "/dataActor", reason);
         }

@@ -7,8 +7,8 @@ import { facesOf } from './touch.mjs';
 const PADS = ['pad:left', 'pad:right', 'pad:up', 'pad:down'];
 const FACE = 'position:fixed;border-radius:50%;background:#0006;border:2px solid #fff9;color:#fff;font:600 15px system-ui;display:none;box-sizing:border-box;z-index:1;place-items:center;touch-action:none;user-select:none;-webkit-user-select:none';
 
-/** Opens a checked game over the whole page. `stand` makes the 3D stage a game with a scene stands on. */
-export function open(game, { seed = (Date.now() % 1e9) | 1, stand } = {}) {
+/** Opens a checked game over the whole page. `stand` makes the 3D stage a game with a scene stands on, and `motion` reads the phone's motion for a game with a shake. */
+export function open(game, { seed = (Date.now() % 1e9) | 1, stand, motion } = {}) {
   const sized = () => game.portrait && innerHeight > innerWidth ? game.portrait : game.size;
   let [width, height] = sized();
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
@@ -91,7 +91,10 @@ export function open(game, { seed = (Date.now() % 1e9) | 1, stand } = {}) {
     paused = on; veil.style.display = on ? 'grid' : 'none'; keys.clear(); brief.clear(); last = undefined;
     turn = { x: 0, y: 0 }; if (pointer) pointer.screen = undefined;
     if (on) audio.rest(); else audio.wake();
+    shaken?.update();
   }
+  // A shake presses its control once.
+  const ended = new AbortController(), shaken = motion?.(canvas, () => { using = 'touch'; brief.add('Shake'); }, ended.signal, () => !paused && !document.hidden);
   // A view turns with a locked mouse, or a finger dragged across the picture.
   const looks = game.mouse === 'look', turned = (x, y) => { turn = { x: turn.x + x, y: turn.y + y }; };
   addEventListener('contextmenu', event => event.preventDefault());
@@ -195,7 +198,7 @@ export function open(game, { seed = (Date.now() % 1e9) | 1, stand } = {}) {
   let last, owed = 0, failed = false;
   function fail(error) {
     if (failed) return;
-    failed = true; audio.rest();
+    failed = true; ended.abort(); audio.rest();
     const note = document.createElement('pre');
     note.textContent = `${error.message}\n\n${error.stack ?? ''}`;
     note.style.cssText = 'position:fixed;inset:auto 0 0 0;margin:0;padding:16px;background:#300d;color:#fcc;font:13px ui-monospace,monospace;white-space:pre-wrap;max-height:60dvh;overflow:auto';

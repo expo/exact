@@ -18,7 +18,7 @@ pub use table::{Kept, Table};
 pub use value::Value;
 
 /// Exports the WebAssembly entry points for `$app`, with `$library` returning its table.
-#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
 #[macro_export]
 macro_rules! export_wasm {
     ($app:ty, $library:expr) => {
@@ -88,4 +88,42 @@ impl Error {
 /// Closes this library after the turn. The next call opens a new one.
 pub fn reopen() {
     runtime::current(|runtime| runtime.reopen());
+}
+
+/// Makes `app.rs` the library of its app: `exact_app::export!(Notes: notes, addNote);` names the
+/// type that has the [`App`] trait, and each source that it answers.
+#[macro_export]
+macro_rules! export {
+    ($app:ty: $($source:ident),+ $(,)?) => {
+        fn exact_app_library() -> *const $crate::abi::Library {
+            static LIBRARY: std::sync::OnceLock<$crate::abi::Library> = std::sync::OnceLock::new();
+            LIBRARY.get_or_init(|| $crate::library::<$app>($crate::exports(&[$(stringify!($source)),+]), &[]))
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        #[no_mangle]
+        pub extern "C" fn exact_library_app(
+            _: *const $crate::abi::Platform,
+        ) -> *const $crate::abi::Library {
+            exact_app_library()
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        $crate::export_wasm!($app, exact_app_library);
+    };
+}
+
+#[doc(hidden)]
+pub fn exports(sources: &[&str]) -> &'static [u8] {
+    // No digest names the types yet. The app and its library come from one build.
+    let source = |name: &&str| {
+        Value::List(vec![
+            Value::Number(f64::from(abi::export::SOURCE)),
+            (*name).into(),
+            "".into(),
+        ])
+    };
+    let mut exports = Vec::new();
+    Value::List(sources.iter().map(source).collect()).encode(&mut exports);
+    exports.leak()
 }

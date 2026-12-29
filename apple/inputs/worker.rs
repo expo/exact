@@ -149,7 +149,7 @@ enum WorkerSignal {
     #[cfg(exact_button_metrics)]
     Buttons(exact_apple_session::button_metrics::Snapshot),
     #[cfg(exact_delivery_check)]
-    Delivery(u8, u64, bool),
+    Delivery(exact_apple_session::DeliveryStatus, u64, bool),
     Deadline(ArmedDeadline, f64),
     Frames(f64),
     #[cfg(exact_wall_clock)]
@@ -625,7 +625,7 @@ impl Engine for WorkerCore {
 
     fn take_cancelled(&mut self) -> Vec<Ticket> {
         let cancelled = self.loaded.take_cancelled();
-        #[cfg(all(exact_mac_calls, exact_app_http))]
+        #[cfg(all(exact_mac_calls, any(exact_app_http, exact_app_library)))]
         if !cancelled.is_empty() {
             let app = &mut self.meta.0.lock().unwrap().appkit;
             app.calls
