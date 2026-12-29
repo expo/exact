@@ -833,6 +833,11 @@ impl Renderer {
         }
     }
 
+    /// Lets go of the memory kept for the next frame, which then takes new.
+    pub fn trim(&mut self) {
+        self.spare = EMPTY;
+    }
+
     /// The chunks of pictures that are kept where they are now.
     pub(crate) fn near(&self, screen: [f32; 2], placed: &[Placed]) -> impl Iterator<Item = &Chunk> {
         let pictures = self.chunks.iter().filter(|chunk| chunk.picture().is_some());
