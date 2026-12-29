@@ -1,10 +1,7 @@
 import UIKit
 
 extension SessionView {
-  #if !APPEARANCE
-    func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
-    private func finishMount(_: UInt32, ordering: Bool, framing: Bool) {}
-  #else
+  #if APPEARANCE
     private func finishMount(_ id: UInt32, ordering: Bool, framing: Bool) {
       // Updates may precede their parent. At mount all view boundaries
       // are known, including a wrapper that just changed tier or rank.
@@ -13,6 +10,9 @@ extension SessionView {
       if framing { mountLeafClip(self, id) }
       if framing { syncTransformHook(self, id) }
     }
+  #else
+    func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
+    private func finishMount(_: UInt32, ordering: Bool, framing: Bool) {}
   #endif
   func remove(_ id: UInt32) {
     retireAccess(id)
