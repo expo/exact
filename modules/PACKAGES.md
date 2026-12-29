@@ -2497,9 +2497,11 @@ with or without a preview.
 
 A device without the requested camera, size or rate uses the nearest it
 has. On iOS and macOS, the recorder prefers sizes that support the requested
-rate. If the camera changes the selected format or rate during startup,
-start again. On Android, size and rate count together. A phone that cannot
-record 1920 × 1080 at 60 can give that size at 30. The camera gets the steadiest range that ends at the rate, but it can
+rate. If the camera changes the selected format or shifts the rate by more
+than 1% during startup, the recording fails to start. On Android, size and
+rate count together. A phone that cannot record 1920 × 1080 at 60 can give
+that size at 30. The camera gets the steadiest range that ends at the rate,
+but it can
 still drop pictures. The result says what the file holds: `width` and
 `height` of the upright picture, the measured `frameRate`, and `size` in
 bytes. A clip that ends after its first picture has no `frameRate`. The file
