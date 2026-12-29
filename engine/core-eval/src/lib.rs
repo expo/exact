@@ -1158,7 +1158,7 @@ pub mod op {
     }
     pub fn call_action_prop(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let prop = ActionsId((s.operand >> 16) as u32);
-        if f.plan.component_action_prop(prop).is_none() {
+        if (prop.0 as usize) >= f.plan.actions.len() {
             return Err(Trap::Malformed { pc: s.pc });
         }
         let args = f.intent_args(s)?;
