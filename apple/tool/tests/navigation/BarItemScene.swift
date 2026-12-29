@@ -416,6 +416,7 @@ struct ChromeBarItemsMain {
         fatalError("missing system button")
       }
       check([leave, save].map(\.accessibilityLabel) == words, "a system button lost its name")
+      check(overflowCommands([leave, save]).map(\.title) == words, "lost overflow role labels")
       let entry = leave.menuRepresentation as? UIAction
       check(
         entry?.title == (words[0] == "Close Draft" ? "Close Draft" : nil),
@@ -555,7 +556,6 @@ struct ChromeBarItemsMain {
       session.pressed.map { $0.0 } == [24] && session.pressed.first?.1 == 8,
       "overflow dispatched a stale generation")
     session.pressed.removeAll()
-    snap.generations[24] = nil
     snap.chromeItems[23]?.flags = 1
     snap.chromeItems[24]?.flags = 1
     session.applyNavigationChrome(changed: true, coverage: [21])
@@ -681,6 +681,8 @@ struct ChromeBarItemsMain {
 
     if #available(iOS 27, *) {
       snap.chromeItems[23]?.flags = 1 | 2 << 21
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      check(session.projectedBarItems[23]?.visibilityPriority == .high, "stale bar priority")
       snap.chromeItems[24]?.flags = 3 | 1 << 21
       session.applyNavigationChrome(changed: true, coverage: [21])
       let right = detailVC.navigationItem.rightBarButtonItems ?? []
@@ -840,6 +842,8 @@ struct ChromeBarItemsMain {
     check(
       profile.accessibilityLabel == "Profile" && placeholder?.renderingMode == .alwaysOriginal,
       "the projected badge lost its label or colours")
+    let badge = overflowCommands([profile]).first
+    check(badge?.title == "Profile" && badge?.image != nil, "lost overflow badge")
     let sibling = detailVC.navigationItem.rightBarButtonItem
     let source = UIGraphicsImageRenderer(size: CGSize(width: 72, height: 36)).image { ctx in
       UIColor.red.setFill()
