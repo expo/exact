@@ -78,7 +78,7 @@ type MakeImage = fn(&mut Gpu, &mut Writer, &Image) -> (Handle<Texture>, Handle<T
 pub(crate) struct Image {
     pub binding: u32,
     pub size: [u32; 2],
-    pub rgba: Vec<u8>,
+    pub pixels: Vec<u8>,
     pub levels: u32,
     pub make: MakeImage,
 }
@@ -399,26 +399,32 @@ impl Gpu {
         view
     }
 
+    // Each registered upload fixes the format so unused formats link no code.
+    #[inline(always)]
     pub(crate) fn immutable<const MIPS: bool>(
         &mut self,
         w: &mut Writer,
         image: &Image,
+        format: Format,
     ) -> (Handle<Texture>, Handle<TextureView>) {
         let levels = if MIPS { image.levels } else { 1 };
         let [mut width, mut height] = image.size;
-        if MIPS && !Image::fits(w.bytes.len(), image.rgba.len()) {
+        if MIPS && !Image::fits(w.bytes.len(), image.pixels.len()) {
             crate::refusal::mip_texture(image.binding, width, height, levels as usize);
+        }
+        if format == Format::R8Unorm && !Image::fits(w.bytes.len(), image.pixels.len()) {
+            crate::refusal::r8_texture(image.binding, width, height, image.pixels.len());
         }
         let desc = TextureDesc {
             size: extent(image.size),
-            format: Format::Rgba8Unorm,
+            format,
             usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
             samples: SampleCount::One,
             layers: 0,
         };
         let texture = self.create_texture::<MIPS>(w, desc, levels);
-        let mut bytes = w.arena(&image.rgba);
-        w.written += image.rgba.len() as u64;
+        let mut bytes = w.arena(&image.pixels);
+        w.written += image.pixels.len() as u64;
         for mip in 0..levels {
             let region = Rect {
                 x: 0,
@@ -426,7 +432,7 @@ impl Gpu {
                 width,
                 height,
             };
-            let pitch = width * 4;
+            let pitch = width * format.bytes_per_pixel();
             if MIPS {
                 bytes.length = pitch * height;
             }

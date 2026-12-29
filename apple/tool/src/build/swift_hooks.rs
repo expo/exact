@@ -223,7 +223,9 @@ pub(super) enum DeliveryHooks {
     View,
     Origin,
     /// An account product's start, whose scene is the account origin's.
-    Account,
+    Account {
+        script: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default)]

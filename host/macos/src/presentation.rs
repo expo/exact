@@ -116,7 +116,9 @@ impl PresentedApp {
         config.url_schemes = self.packages.url_schemes();
         if let Some(account) = &self.account {
             config.worker_engine = false;
-            config.url_schemes.push(account.callback_scheme().into());
+            if let Some(scheme) = account.callback_scheme() {
+                config.url_schemes.push(scheme.into());
+            }
         }
         let mut selected = self.select_modules(config, release);
         if self.origin_envelope.is_some() {
