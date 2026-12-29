@@ -689,6 +689,7 @@ component App:
     )
     .unwrap();
     assert_eq!(html.matches("7919").count(), 1);
+    assert_eq!(html.matches("function $map(").count(), 1);
     let press = |index| {
         format!("{html}<script>document.currentScript.parentElement.children[0].children[{index}].onclick({{stopPropagation(){{}}}})</script>")
     };

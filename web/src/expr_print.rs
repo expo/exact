@@ -542,55 +542,64 @@ pub(super) fn joins_lists(i: &Instruction) -> bool {
     i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ListWork {
-    None,
-    Steps,
-    Callbacks,
+#[derive(Default)]
+pub(crate) struct ListUses {
+    pub(super) actions: u8,
+    concat: u8,
+    slice: u8,
+    includes: u8,
 }
 
-pub(super) fn list_work(ops: &[Instruction]) -> ListWork {
-    let mut work = ListWork::None;
-    for i in ops {
-        if matches!(i.op, Opcode::Map | Opcode::Filter) {
-            return ListWork::Callbacks;
+// One scan for the page. A helper with one caller costs more than its body.
+pub(super) fn list_uses<'a>(plan: &'a Plan) -> &'a ListUses {
+    plan.facts.list_uses.get_or_init(|| {
+        let mut uses = ListUses::default();
+        for action in plan.actions.iter() {
+            let mut counted = false;
+            for op in exact_plan::bytecode::instructions(plan.code(action.body)).flatten() {
+                counted |= list_work(std::slice::from_ref(&op));
+                if op.op == Opcode::Call {
+                    let n = match Stdlib::from_wire(op.args[0] as u8) {
+                        Some(Stdlib::Concat) => &mut uses.concat,
+                        Some(Stdlib::Slice) => &mut uses.slice,
+                        Some(Stdlib::Includes) => &mut uses.includes,
+                        _ => continue,
+                    };
+                    *n = n.saturating_add(1);
+                }
+            }
+            uses.actions = uses.actions.saturating_add(u8::from(counted));
         }
-        if i.op == Opcode::Call
-            && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
-        {
-            work = ListWork::Steps;
-        }
-    }
-    work
+        uses
+    })
 }
 
-// Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
-// a resource has a limit on the size of a value.
-pub(super) fn list_budget(plan: &Plan, ops: &[Instruction], page: bool, each: bool) -> String {
-    let mut out = String::new();
-    let work = list_work(ops);
-    if work != ListWork::None {
-        out.push_str(
-            "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
-        );
+pub(super) fn list_work(ops: &[Instruction]) -> bool {
+    ops.iter().any(|i| {
+        matches!(i.op, Opcode::Map | Opcode::Filter)
+            || i.op == Opcode::Call
+                && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
+    })
+}
+
+// A resource page measures each retained value. Keeping the counter and loop
+// together avoids exporting both helpers across a split page.
+pub(super) fn page_budget(ops: &[Instruction]) -> String {
+    let mut out = String::from(
+        "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
+    );
+    if ops
+        .iter()
+        .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter))
+    {
+        out.push_str(concat!(
+            "const $each=(items,filter,fn)=>{let size;const kept=[];",
+            "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
+            "if(filter&&!v)continue;const item=filter?items[i]:v;",
+            "size=pageSize(item,size);kept.push(item)}return kept};"
+        ));
     }
-    if work == ListWork::Callbacks && each {
-        if page {
-            out.push_str(concat!(
-                "const $each=(items,filter,fn)=>{let size;const kept=[];",
-                "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
-                "if(filter&&!v)continue;const item=filter?items[i]:v;",
-                "size=pageSize(item,size);kept.push(item)}return kept};"
-            ));
-        } else {
-            Helper::ActionEach.require(plan);
-            out.push_str("const $each=(a,f,g)=>$ae($step,a,f,g);");
-        }
-    }
-    if page {
-        return out;
-    }
-    out.replace("pageSteps", &MAX_LIST_STEPS.to_string())
+    out
 }
 
 fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
@@ -651,7 +660,7 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
 }
 
 /// A standard call, folded where its arguments are constant, else printed by its disposition.
-/// With a `budget`, a call on a list counts its steps; the flag is that of [`list_budget`].
+/// A budget counts list steps. Its flag selects resource page size checks.
 pub(super) fn call(
     plan: &Plan,
     stack: &mut Vec<Entry>,

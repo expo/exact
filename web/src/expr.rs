@@ -41,6 +41,7 @@ pub(crate) use calls::{
     arithmetic_call, arithmetic_fn, can_refuse as call_can_refuse, check as call_check, function,
     opcode, scalar_math, CallCheck,
 };
+pub(crate) use printer::ListUses;
 pub(crate) use printer::{
     action_arguments, can_refuse, conditional, event_arguments, fold_function, fold_values,
     page_read, primitive, primitive_arity, print, request_expr, request_refusal,

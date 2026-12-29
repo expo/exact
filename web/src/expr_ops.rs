@@ -175,7 +175,6 @@ pub(super) fn lower_ops(
         scope.inherits_steps || scope.page || action && ops.iter().any(printer::joins_lists);
     let mut calls = if counted && !ordered { &[] } else { calls };
     let budget = counted.then_some(scope.page);
-    let mut each = scope.page;
     let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
     let straight_stores = defer_writes && !ops.iter().any(|i| fns::target(i.op));
     let mut deferred_stores: Vec<String> = Vec::new();
@@ -391,7 +390,7 @@ pub(super) fn lower_ops(
         close_branches()?;
         if let Some(shared) = fns::Call::at(plan, &mut calls, i.pc) {
             if let Some((mut value, refuses)) =
-                shared.print(plan, &locals, ordered, counted, &mut each, traps)?
+                shared.print(plan, &locals, ordered, counted, traps)?
             {
                 if refuses {
                     save(&mut value, &mut statements);
@@ -569,11 +568,14 @@ pub(super) fn lower_ops(
                     }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
-                    if plan.facts.development {
+                    let call = if scope.page {
+                        format!("$each({list},{},", i.op == Opcode::Filter)
+                    } else if counted {
+                        Helper::ListMap.require(plan);
+                        let filter = u8::from(i.op == Opcode::Filter);
+                        format!("$map($step,{list},{filter},")
+                    } else if plan.facts.development {
                         Helper::ListSteps.require(plan);
-                    }
-                    let call = if counted || plan.facts.development {
-                        each = true;
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
                         // A join can supply a different list to the same first().
@@ -1455,8 +1457,17 @@ pub(super) fn lower_ops(
         if !choices.is_empty() || !joins.is_empty() {
             return Err("unclosed resource branch".into());
         }
-        if let Some(page) = budget.filter(|_| !scope.inherits_steps) {
-            statements.insert_str(0, &printer::list_budget(plan, ops, page, each));
+        if counted && !scope.inherits_steps && printer::list_work(ops) {
+            if scope.page {
+                statements.insert_str(0, &printer::page_budget(ops));
+            } else if printer::list_uses(plan).actions < 2 {
+                let limit = exact_plan::bytecode::MAX_LIST_STEPS;
+                statements.insert_str(0, &format!("let $left={limit};const $step=n=>{{if(($left-=n)<0)throw Error('IterationLimit');}};"));
+            } else {
+                Helper::ListBudget.require(plan);
+                let limit = exact_plan::bytecode::MAX_LIST_STEPS;
+                statements.insert_str(0, &format!("const $step=$budget({limit});"));
+            }
         }
         if !callback_reads.is_empty() {
             let declarations = callback_reads

@@ -172,8 +172,11 @@ fn selection_count_indexes_the_selection_in_plain_and_metered_scripts() {
         },
     )
     .unwrap();
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers.definitions(&plan, false, false).unwrap();
     crate::tests::run_js(&format!(
         r#"
+{helpers}
 const s0 = Array.from({{length:256}}, (_,i)=>i), s1 = s0.map(i=>i+256);
 let pageSteps = 512, kept = 0;
 function pageSize() {{ kept++; }}
