@@ -1,0 +1,13 @@
+component App:
+  state note = "needle\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nneedle"
+  state collection = ""
+  state searches = 0
+  action search:
+    searches = searches + 1
+    focus("collection")
+  view:
+    column padding=20:
+      input id="collection" bind=collection placeholder="Collection" aria-label="Collection" testId="collection"
+      button "Search" aria-keyshortcuts="Meta+F" press=search
+      text `Searches ${searches}` testId="count"
+      textarea bind=note -exact-find=true aria-label="Note" testId="note" height=120 width=300

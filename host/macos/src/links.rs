@@ -249,6 +249,9 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
     emit_feature_flags_and_rows(selected, &mut swift);
     emit_dialog_and_origin_links(selected, &mut swift);
+    swift_sources!(swift; selected.archive_plan.editor_find && selected.field => [
+        include_str!("../swift/TextAreaFind.swift")
+    ] else "@inline(__always) func macEditorFind(_ host: SessionView, _ event: NSEvent) -> Bool { false }\n");
     if selected.markdown_editor || selected.field_atoms {
         header.push_str(include_str!("../../../apple/include/Markdown.h"));
     }
@@ -1225,6 +1228,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     area.isEditable = editable
     area.isSelectable = enabled
 "#,
+        optional(selected.archive_plan.editor_find, "    area.configureFind(snapshot, enabled: enabled)\n"),
         if selected.markdown_editor {
             r#"    let row: ExactSceneFieldHints? = snapshot.row(id, .fieldhints)
     let markdown = row?.markdown ?? 0

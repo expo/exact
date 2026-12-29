@@ -197,6 +197,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         note: "Cut inserted text at a whole grapheme. The limit still counts UTF-16 units. Without this attribute the cut can fall between Unicode scalars in one grapheme.",
     },
     CompileAttr {
+        name: crate::dataset::EDITOR_FIND,
+        accepts: "a literal `true` or `false`",
+        only: "a `textarea` on macOS",
+        note: "Command-F searches the focused text area. Off by default.",
+    },
+    CompileAttr {
         name: crate::dataset::BLOCK_HANDLES,
         accepts: "a literal `true` or `false`",
         only: r#"a `textarea` with `markup="markdown"` on web, iOS and macOS"#,
