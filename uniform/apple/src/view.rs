@@ -331,6 +331,7 @@ impl View {
         for surface in self.surfaces.values_mut() {
             surface.host.hide(&mut surface.tiles);
         }
+        exact_uniform::forget_letters();
     }
 
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
