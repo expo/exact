@@ -418,7 +418,7 @@ Use `color` and `background-color` for the text and its background. On Android, 
 
 Use `text-decoration-line="underline"`, `"line-through"` or `"underline line-through"` to add lines. Overlapping lines combine. A span with `"none"` adds no line and leaves the others in place. Omit `text-shadow` or set it to `"none"`.
 
-On the web, `font-style` and `font-weight` also change the letters of a range in a `textarea`, for example to set the comments of a source text in italics. Write a weight as its number.
+On the web and in standalone iOS, macOS and Android apps, `font-style` and `font-weight` change the letters of a range in a `textarea`, for example to set the comments of a source text in italics. Write a weight as its number.
 
 ```contract
 decoration comment color="#15803d" font-style="italic"
@@ -434,7 +434,9 @@ component App:
     textarea value=source input=typed aria-label="Source" font-family="monospace" decorations=TextDecorations(value=source, spans=[TextDecorationSpan(name="comment", start=start, end=end)])
 ```
 
-The text wraps with the letters it shows, and the caret follows them. The value stays a string, and its offsets, undo and copied text are those of the plain source. A browser without [`contenteditable="plaintext-only"`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/contenteditable) keeps the ordinary `textarea` and its one font. An `input` refuses both properties, and so do iOS, macOS and Android. Remove them there to keep the colours.
+The text wraps with the letters it shows, and the caret follows them. The value stays a string, and its offsets, undo and copied text are those of the plain source. A browser without [`contenteditable="plaintext-only"`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/contenteditable) keeps the ordinary `textarea` and its one font. An `input` refuses both properties. Remove them to keep the colours in a single-line field.
+
+For a bundled font, declare the italic and bold files in the same family as the field. Native text areas choose a matching face at the field's size. If the family lacks that face, the host uses the closest available face. The system may simulate bold or italic, or the letters may look unchanged.
 
 The paint leaves the text, the caret, undo and the clipboard unchanged. Until your handler returns new ranges, each range stays on its characters. A keyboard can temporarily hide the paint during composition. The web and Android keep it visible. On Android, a selection hides the backgrounds under it.
 

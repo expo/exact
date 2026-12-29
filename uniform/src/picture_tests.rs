@@ -339,6 +339,36 @@ fn a_picture_is_wanted_near_the_screen_and_let_go_far_from_it() {
 }
 
 #[test]
+fn a_picture_in_the_hosts_memory_is_not_written_and_is_given_back() {
+    let mut host = Host::new();
+    host.show(&album(20), 0);
+    let lend = |host: &mut Host, scrolled: i32| -> Vec<u32> {
+        let size = Size {
+            width: 64,
+            height: 64,
+        };
+        let by = |node| [0, if node == 5 { scrolled } else { 0 }];
+        let wanted = host.renderer.wanted(size, by);
+        let lent = wanted.iter().map(|key| host.renderer.lend(*key, true));
+        lent.map(Option::unwrap).collect()
+    };
+    let near = lend(&mut host, 0);
+    assert!(host.renderer.feed().is_none());
+    let frame = host.draw(0);
+    assert_eq!((made(&frame), uploads(&frame)), ([4, 0], 0));
+    assert_eq!(drawn(&frame), [(0, 1), (1, 2)]);
+
+    // One that is let go before its texture is made has the texture made first, which takes the memory.
+    let passed = lend(&mut host, -300);
+    let far = lend(&mut host, -600);
+    host.draw(-600);
+    assert_eq!(host.renderer.returned(), near);
+    host.draw(-600);
+    assert!(passed.len() > 1 && far.len() > 1);
+    assert_eq!(host.renderer.returned(), passed);
+}
+
+#[test]
 fn a_picture_the_host_does_not_have_leaves_its_box() {
     let mut drawing = image((0., 0., 32., 40.), 1);
     drawing.paint = Some(filled());

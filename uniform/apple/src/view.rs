@@ -1,6 +1,6 @@
 //! One view: the scene it is given, and the parts of the page that are drawn of it.
 use crate::{
-    encoded::Encoded,
+    encoded::{Encoded, Raster},
     fonts::{Drawn, Fonts, drawn},
     layers::Host,
 };
@@ -31,7 +31,7 @@ fn wanted_soon() {
     let _ = pthread_set_qos_class_self_np(USER_INITIATED, 0);
 }
 
-/// After how many bytes of pictures a refresh leaves the others for the next. Each is copied to the
+/// After how many bytes of copied pictures a refresh leaves the others for the next. They are in the
 /// GPU's memory before the refresh ends, a megabyte in about a millisecond, and a frame of a scroll
 /// can have two refreshes.
 const GIVEN: usize = 1 << 20;
@@ -95,7 +95,7 @@ pub struct View {
     vectors: Vectors,
     pictures: Pictures,
     fonts: Option<Fonts>,
-    workers: Workers<Encoded>,
+    workers: Workers<Encoded, Raster>,
     surfaces: HashMap<u32, Surface>,
     scrollers: HashMap<u32, Scroller>,
     /// What the view has said that it does not draw.
@@ -389,10 +389,19 @@ impl View {
         let surfaces = &mut self.surfaces;
         self.workers.give(GIVEN, |key, pixels| {
             let asked = surfaces.values_mut();
-            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
-            let Some(first) = asked.next() else { return };
-            asked.for_each(|tiles| tiles.give(key, pixels.clone()));
-            first.give(key, pixels);
+            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(it));
+            match pixels {
+                Raster::Copied(pixels) => {
+                    let Some(first) = asked.next() else { return };
+                    asked.for_each(|it| it.tiles.give(key, pixels.clone()));
+                    first.tiles.give(key, pixels);
+                }
+                Raster::Lent(lease) => asked.for_each(|it| {
+                    if let Some(texture) = it.tiles.lend(key, lease.is_opaque()) {
+                        it.host.lend(texture, lease.clone());
+                    }
+                }),
+            }
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);
         let scrolled = |node: u32| match scrollers.get(&node) {
