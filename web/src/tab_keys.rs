@@ -44,7 +44,7 @@ pub(crate) struct Script {
     pub(crate) grid: bool,
     /// A grid with authored keys can sit inside a toolbar whose keys Exact supplies.
     pub(crate) own_grid: bool,
-    /// The group hears the arrows itself, because an action around it can end their propagation.
+    /// A group or menu button hears arrows before an enclosing action can stop them.
     pub(crate) own_groups: bool,
 }
 
@@ -317,6 +317,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut held = BTreeSet::new();
     let mut guarded_openers = BTreeSet::new();
     let mut wrapped = BTreeSet::new();
+    let check_openers =
+        !automatic.is_empty() && (!keyup_sites.is_empty() || !keydown_sites.is_empty());
+    let mut wrapped_opener = false;
     let mut fieldset = false;
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
@@ -333,8 +336,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
         let node = plan.node(NodesId(id as u32));
-        let opener =
-            !automatic.is_empty() && !keyup_sites.is_empty() && opens_menu(plan, id, &automatic);
+        let opener = check_openers && opens_menu(plan, id, &automatic);
         if opener && keyup_sites.contains(&(id as u32)) {
             guarded_openers.insert(id as u32);
         }
@@ -365,6 +367,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                     guarded_openers.insert(if arm == node.arm { id as u32 } else { parent.0 });
                 }
                 if keydown_sites.contains(&parent.0) {
+                    wrapped_opener |= opener;
                     wrapped.extend(path.owners.iter().map(|&index| owners[index].site.0));
                 }
                 // Only the nearest group owns the keys. Every surrounding menu holds focus.
@@ -485,6 +488,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         .any(|id| !authored.contains(id))
     {
         keys = Some(Keys::Menus);
+        own_groups |= wrapped_opener;
     } else {
         guarded_openers.clear();
     }
@@ -672,20 +676,12 @@ fn install(script: Script, fragment: bool) -> String {
         let recovery = script.inert.guard(&recovery);
         out.extend(recovery.lines().map(str::trim));
     } else if script.own_groups {
-        out.push_str(&format!(
-            "(()=>{{const root={root},group=n=>{};",
-            crate::control_emission::choose(
-                script.dialogs,
-                "[n.closest?.('[role=tablist],dialog:modal')].find(p=>p?.role==='tablist')",
-                "n.closest?.('[role=tablist]')",
-            )
-        ));
+        out.push_str(&format!("(()=>{{const root={root};"));
     }
     let mut keys = include_str!("tab-keys.js").to_owned();
     for (part, selected) in [
         // These parts hold others in their second half.
         ("pages", script.menu_ends),
-        ("local", script.own_groups),
         ("widgets", script.widgets),
         ("grid", script.grid),
         ("fragment", fragment),
@@ -693,6 +689,7 @@ fn install(script: Script, fragment: bool) -> String {
         // This part is also inside the next one, so it is selected first.
         ("ends", script.menu_ends || script.widgets),
         ("menus", menus),
+        ("local", script.own_groups),
         ("guarded", selected != Keys::Tabs),
         // Inside the next one.
         ("dialogs", script.dialogs),

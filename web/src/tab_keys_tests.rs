@@ -351,20 +351,28 @@ fn a_menu_with_one_item_selects_recovery_where_it_can_take_focus() {
 }
 
 #[test]
-fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
+fn a_menu_button_hears_arrows_inside_keydown_and_leaves_them_to_keyup() {
     let row = r#" role="toolbar""#;
     let (target, command) = (
         r#"popovertarget="sort""#,
         r#"commandfor="sort" command="toggle-popover""#,
     );
-    for (toolbar, menu, button, kept) in [
-        (format!("{row} keydown=remember"), target, "", false),
-        (format!("{row} keyup=remember"), target, "", true),
-        (" keyup=remember".into(), target, "", false),
-        (row.into(), target, " keydown=remember", false),
-        (row.into(), target, " keyup=remember", true),
-        (String::new(), target, " keyup=remember", true),
-        (String::new(), command, " keyup=remember", true),
+    for (toolbar, menu, button, kept, local) in [
+        (format!("{row} keydown=remember"), target, "", false, true),
+        (format!("{row} keyup=remember"), target, "", true, false),
+        (" keyup=remember".into(), target, "", false, false),
+        (row.into(), target, " keydown=remember", false, false),
+        (row.into(), target, " keyup=remember", true, false),
+        (String::new(), target, " keyup=remember", true, false),
+        (String::new(), command, " keyup=remember", true, false),
+        (" keydown=remember".into(), command, "", false, true),
+        (
+            " keydown=remember".into(),
+            r#"popovertarget="info""#,
+            "",
+            false,
+            false,
+        ),
     ] {
         let compiled = contract::compile(&format!(
             r#"component App:
@@ -391,6 +399,11 @@ fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
         let plan = Plan::new(&compiled);
         let selection = select(&plan);
         assert!(selection.authored.is_empty());
+        assert_eq!(
+            selection.script.unwrap().own_groups,
+            local,
+            "{toolbar} {menu}{button}"
+        );
         let opener = selection.guarded_openers.iter().map(|id| {
             let names = |prop| props::direct(&plan, *id as usize, prop);
             names(PropId::Popovertarget).or(names(PropId::Commandfor))

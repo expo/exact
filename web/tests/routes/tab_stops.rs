@@ -374,7 +374,8 @@ const MENUS: &str = r#"component App:
     seen = seen + 1
   view:
     main:
-      Tool(name="outside")
+      column keydown=remember:
+        Tool(name="outside")
       row role="toolbar" aria-label="Tools" keyup=remember:
         Tool(name="inside")
       column role="menu" id="shared" popover="auto":
