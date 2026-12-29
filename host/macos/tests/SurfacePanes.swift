@@ -68,7 +68,7 @@ final class SessionView: NSView {
   let window = NSWindow()
   let shader = SurfaceView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
   window.contentView?.addSubview(shader)
-  shader.surfaceName = "@exact/shader:fog"
+  shader.surfaceName = SessionView.shaderPrefix + "fog"
   shader.attach(to: host, 0)
   shader.mountIfNeeded()
   for (ratio, expected) in [(0.5, 0.5), (2.0, 0.5), (1.0, 1.0)] {

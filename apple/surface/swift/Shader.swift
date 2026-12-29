@@ -3,7 +3,7 @@
 struct ShaderPicture {
   private(set) var scale: CGFloat = 1
 
-  static func matches(_ name: String) -> Bool { name.hasPrefix("@exact/shader:") }
+  static func matches(_ name: String) -> Bool { name.hasPrefix(SessionView.shaderPrefix) }
 
   mutating func bind(_ view: SurfaceView, _ args: UnsafePointer<UInt8>, _ count: Int) {
     guard view.isShader else { return }

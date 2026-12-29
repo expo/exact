@@ -12,8 +12,12 @@ fn hook<'a>(links: &'a str, name: &str) -> &'a str {
 #[test]
 fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     let mut plan = SelectedPlan::default();
-    (plan.worlds, plan.surfaces) = (true, true);
+    (plan.worlds, plan.surfaces, plan.shaders) = (true, true, true);
     let links = emit_links(&plan).1;
+    let (_, members) = links
+        .split_once("typealias SurfaceBase = MacWorldView")
+        .unwrap();
+    let (picture, _) = members.split_once("var takesSurfaceEvents").unwrap();
     let hooks = [
         "turnMacSurfaces",
         "drainMacWorldCommands",
@@ -44,7 +48,7 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         &hooks.map(|name| hook(&links, name)).concat(),
         include_str!("SurfacePanes.swift"),
         "extension SessionView {",
-        include_str!("../../../apple/surface/swift/Shader.swift"),
+        picture,
         "}",
     ]
     .join("\n")

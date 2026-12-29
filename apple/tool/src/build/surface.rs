@@ -156,7 +156,11 @@ pub(super) fn header() -> &'static str {
 /// an event, and `post` sends one.
 pub fn swift_hooks(base: &str, shaders: bool, events: bool, ready: &str, post: &str) -> String {
     let picture = if shaders {
-        include_str!("../../../surface/swift/Shader.swift")
+        format!(
+            "static let shaderPrefix = {:?}\n{}",
+            exact_shader_build::SHADER,
+            include_str!("../../../surface/swift/Shader.swift")
+        )
     } else {
         r#"struct ShaderPicture {
     var scale: CGFloat { 1 }
@@ -164,6 +168,7 @@ pub fn swift_hooks(base: &str, shaders: bool, events: bool, ready: &str, post: &
     func bind(_: SurfaceView, _: UnsafePointer<UInt8>, _: Int) {}
     func failed(_: SurfaceView, _: String) {}
   }"#
+        .to_owned()
     };
     let post = if events {
         format!("\n    let kind: SceneNativeEvent = failed ? .imageerror : .message{post}")

@@ -169,8 +169,11 @@ impl Resident {
         map: &contract::SourceMap,
         live: bool,
     ) -> Result<(bool, Admission)> {
-        reject_if!(super::has_shader(plan) =>
-            Failure::check("The resident host cannot draw @exact/shader. Build a standalone app with exact build ios --sdk simulator."));
+        if let Some((name, _)) = exact_surface_build::shader::shader_canvases(plan).next() {
+            return Err(Failure::check(format!(
+                "The resident host cannot draw {name}. Build a standalone app with exact build ios --sdk simulator."
+            )));
+        }
         haptics::Patterns::for_plan(app, &manifest.json, plan)?;
         let mut admission = Admission::default();
         let canvas = crate::selection::resident_canvas(plan, app, None)?;
