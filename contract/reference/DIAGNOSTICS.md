@@ -10184,7 +10184,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-Use `…` from `…` as a Contract resource. TypeScript can call only `async` and `present` operations.
+Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations.
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
