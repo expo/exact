@@ -310,6 +310,7 @@ selection_flags! {
         paint_order: true,
         ibex_carrier: true from (!config.store || !config.store_sources.is_empty())
             && exact_core_plan::has_app_sources(plan),
+        app_code: true from config.app_code,
         app_http: true,
         app_upload: true,
         app_download: true,
@@ -743,6 +744,7 @@ selection_flags! {
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
         worlds: false,
         surfaces: false,
+        shaders: false from exact_apple_tool::build::has_shader(plan),
         surface_events: false [shown] from exact_apple_tool::build::hears_surfaces(plan),
         origin: false => "macosUsesOrigin",
         workspace: true from config.workspace.is_some(),

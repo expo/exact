@@ -322,8 +322,12 @@ final class SessionView: UIView {
     if traits?.userInterfaceStyle == .dark { return .black }
     return light == 0x0000_ffff ? .blue : .red
   }
+  var symbolPoints: CGFloat = 0
   func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? {
-    key.isEmpty ? nil : UIImage(systemName: key)
+    if !key.isEmpty { symbolPoints = points }
+    return key.isEmpty
+      ? nil
+      : UIImage(systemName: key, withConfiguration: UIImage.SymbolConfiguration(pointSize: points))
   }
   func entryGroups() -> [UInt32: [ExactSceneEntry]] { entriesByOutlet }
   func modalEntryGroups() -> [(

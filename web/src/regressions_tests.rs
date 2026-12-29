@@ -1293,6 +1293,31 @@ fn translate_filter_and_transform_transitions_print_as_css() {
 }
 
 #[test]
+fn a_calculated_translate_reaches_the_browser_as_css() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      box translate="0 min(50vh, 320px)"
+      box translate=(open ? "0 0" : "calc(100% + 2vw) 50vh") transition="translate 200ms"
+      box translate=(open ? "0 0" : "0 max(1vw, 5px)")
+"#,
+    )
+    .unwrap();
+    for css in [
+        "translate:0px min(50vh, 320px);",
+        "translate:calc(100% + 2vw) 50vh;",
+        "translate:0px max(1vw, 5px);",
+    ] {
+        assert!(html.contains(css), "{css} missing from {html}");
+    }
+}
+
+#[test]
 fn retain_focus_on_a_container_marks_the_container_and_installs_the_listener() {
     let (_dir, req) = fixture(
         r#"component App:

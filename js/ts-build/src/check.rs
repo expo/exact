@@ -21,7 +21,7 @@ type Shape<F, E extends (...args: any[]) => any> = F extends (...args: any[]) =>
   ? Awaited<R> extends infer A ? A extends Exact<A, Awaited<ReturnType<E>>> ? true : Exact<A, Awaited<ReturnType<E>>> : never : never;
 "#;
 
-pub fn types(
+pub(crate) fn types(
     checker: &Path,
     stage: &Path,
     req: &BuildRequest<'_>,
@@ -292,7 +292,8 @@ fn diagnostic<'a>(
     error
 }
 
-pub(super) fn export_offset(source: &str, name: &str) -> Option<usize> {
+/// Where `source` exports `name`.
+pub fn export_offset(source: &str, name: &str) -> Option<usize> {
     let arena = Allocator::default();
     let parsed = Parser::new(&arena, source, SourceType::ts()).parse();
     parsed

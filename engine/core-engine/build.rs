@@ -34,6 +34,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_sidebar_content)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_editor)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
+    println!("cargo:rustc-check-cfg=cfg(exact_title_group)");
     println!("cargo:rustc-check-cfg=cfg(exact_sheet_stops)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
@@ -165,6 +166,7 @@ fn main() {
     product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
     product::marked("exact_vertical_text", ".with_vertical_text()");
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
+    product::marked("exact_translate_math", product::code_links::TRANSLATE_MATH);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {
         println!("cargo:rustc-cfg=exact_family_headings");

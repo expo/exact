@@ -416,6 +416,9 @@ pub(super) fn route_header<'a>(
     }
     let mut bar = Bar::default();
     walk(header, &mut bar, styles);
+    if bar.headings == 1 && !bar.tablist {
+        warn_title_group(header, styles, out);
+    }
     if bar.headings != 1 && !bar.untitled() {
         if !bar.doubt {
             out.push(LowerError {
@@ -615,4 +618,55 @@ pub(super) fn toolbar_items(nodes: &[Node], styles: &[StyleDecl]) -> bool {
         Part::Hidden | Part::Pressable | Part::Search | Part::Doubt => true,
         _ => false,
     })
+}
+
+fn warn_title_group(header: &Node, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+    'groups: for group in kids(header) {
+        let Node::Element { attrs, .. } = group else {
+            continue;
+        };
+        if literal(attrs, "role") != Some("group") || !matches!(part(group, styles), Part::Box) {
+            continue;
+        }
+        let mut heading = None;
+        let mut button = false;
+        for child in kids(group) {
+            let Node::Element { tag, attrs, .. } = child else {
+                continue 'groups;
+            };
+            match part(child, styles) {
+                Part::Hidden => continue,
+                Part::Heading => {
+                    let Some(level) = attrs.iter().rev().find(|a| a.name == "aria-level") else {
+                        continue 'groups;
+                    };
+                    if matches!(level.value, Expr::Number(1.0 | 3.0 | 4.0 | 5.0 | 6.0, _))
+                        || matches!(
+                            literal(attrs, "aria-level"),
+                            Some("1" | "3" | "4" | "5" | "6")
+                        )
+                    {
+                        heading = Some(child.span());
+                    }
+                }
+                Part::Pressable
+                    if (tag == "button" || literal(attrs, "role") == Some("button"))
+                        && literal(attrs, "toolbarPlacement") != Some("search")
+                        && !["href", "popovertarget", "commandfor", "contextPopover"]
+                            .iter()
+                            .any(|key| has(attrs, key) && literal(attrs, key) != Some("")) =>
+                {
+                    button = true
+                }
+                _ => continue 'groups,
+            }
+        }
+        if let (Some(span), true) = (heading, button) {
+            out.push(LowerError {
+                id: "lower-header-unplaced",
+                message: "On iOS, buttons stay beside the heading only at level two. Set `aria-level=2` or use `h2`.".into(),
+                span,
+            });
+        }
+    }
 }

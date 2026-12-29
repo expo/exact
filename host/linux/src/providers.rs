@@ -232,7 +232,14 @@ impl Session {
                 None,
                 export.present.then_some(key),
             )
-            .map_err(|e| format!("{e:?}"))?;
+            .map_err(|e| match e {
+                exact_module_door::DoorError::UserActivationRequired { .. }
+                    if export.package == exact_module_schema::local::app_icon::PACKAGE_ID =>
+                {
+                    "Presentation needs a foreground user action".to_owned()
+                }
+                _ => format!("{e:?}"),
+            })?;
         let queued = matches!(admission, Admission::Queued(_)) && export.package == NOTIFICATIONS;
         if !queued && !matches!(admission, Admission::Acquired(_)) {
             self.door.cancel_call(&mut self.leases, call.request_id);
