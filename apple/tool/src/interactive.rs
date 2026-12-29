@@ -364,16 +364,17 @@ pub fn launch_interactive(
     publication: &Publication,
     url: &str,
 ) -> Result<Option<u32>> {
-    launch_bundle(sim, &publication.bundle, &publication.identifier, url)
+    launch_bundle(sim, &publication.bundle, &publication.identifier, Some(url))
 }
 
-pub fn launch_bundle(
+/// Install a built `.app` bundle onto `sim` and launch it, returning the PID.
+pub fn launch_bundle<'a>(
     sim: &HumanSimulator,
-    bundle: &Path,
+    bundle_path: &Path,
     identifier: &str,
-    url: &str,
+    url: impl Into<Option<&'a str>>,
 ) -> Result<Option<u32>> {
-    launch_with_edits(sim, bundle, identifier, url, None)
+    launch_with_edits_opt(sim, bundle_path, identifier, url.into(), None)
 }
 
 pub fn launch_with_edits(
@@ -381,6 +382,16 @@ pub fn launch_with_edits(
     bundle: &Path,
     identifier: &str,
     url: &str,
+    edits: Option<&Path>,
+) -> Result<Option<u32>> {
+    launch_with_edits_opt(sim, bundle, identifier, Some(url), edits)
+}
+
+fn launch_with_edits_opt(
+    sim: &HumanSimulator,
+    bundle: &Path,
+    identifier: &str,
+    url: Option<&str>,
     edits: Option<&Path>,
 ) -> Result<Option<u32>> {
     let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
@@ -391,10 +402,12 @@ pub fn launch_with_edits(
             "--terminate-running-process",
             &sim.udid,
             identifier,
-            "--interactive",
-            "--url",
-            url,
         ];
+        if let Some(u) = url {
+            args.push("--interactive");
+            args.push("--url");
+            args.push(u);
+        }
         if let Some(path) = edits {
             args.extend([
                 "--edit-socket",
