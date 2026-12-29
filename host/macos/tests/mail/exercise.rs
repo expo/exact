@@ -88,7 +88,12 @@ pub(in super::super) fn exercise_list_fixture(
         // A background window draws its dialogs inside itself.
         matches!(
             case,
-            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments" | "Closing"
+            "Protocol"
+                | "VideoPicture"
+                | "DoubleClick"
+                | "TitleSegments"
+                | "Closing"
+                | "WorkerRestart"
         ),
     )
 }

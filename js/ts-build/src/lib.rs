@@ -25,7 +25,7 @@ pub use exact_js_admit::secrets::{secret_store, unapplied_policy, Reservations};
 pub use exact_js_admit::{app_grant_export, check_app_grants, GrantExport, GrantedCapabilities};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
-pub use web::{account_esm, bundle_app_sources, AppBundleCache};
+pub use web::{account_esm, bundle_app_sources, AppBundleCache, RustBuild, RustModule};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

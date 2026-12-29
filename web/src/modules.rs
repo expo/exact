@@ -3,11 +3,13 @@
 pub(crate) mod local;
 mod rust;
 mod split;
+use crate::app_data::rust_module;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
 use crate::regions::data_library::word;
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
+use exact_js_ts_build::RustBuild;
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
     PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
@@ -16,6 +18,7 @@ use exact_module_schema::local::{
     device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
 };
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
+pub(crate) use rust::check as check_wasm;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -206,6 +209,8 @@ impl Modules {
         let reached = contract::reached_module_slices(plan);
         let mut loaders = BTreeMap::new();
         let mut local_grants = BTreeSet::new();
+        // The files and folders whose WebAssembly and worker the page's policy admits.
+        let mut in_rust = Vec::new();
         let mut configs = BTreeMap::new();
         let mut modules = Self::default();
         let mut views: BTreeMap<String, (String, String)> = BTreeMap::new();
@@ -469,6 +474,14 @@ impl Modules {
                 .into_iter()
                 .filter_map(|(used, name)| used.then_some(name))
                 .collect();
+                let watched = std::cell::RefCell::new(&mut *resolve);
+                let observe = |path: &Path| {
+                    let _ = (watched.borrow_mut())(path);
+                };
+                let package = manifest["rust"]["module"]["package"].as_str();
+                let mut rust = package.map(|package| {
+                    |names: &[String]| rust_module::build(app, package, plan, names, observe)
+                });
                 let files = exact_js_ts_build::bundle_app_sources(
                     &crate::app_data::types::required(app)?,
                     app,
@@ -479,12 +492,21 @@ impl Modules {
                     &names,
                     &handlers,
                     account,
+                    rust.as_mut().map(|build| build as RustBuild<'_>),
                     app_bundle,
-                    |path| {
-                        let _ = resolve(path);
-                    },
+                    observe,
                 )
                 .map_err(|e| Refused::build(e, |e| format!("app.ts [{}]: {e}", e.code())))?;
+                if files.contains_key("exact-rust.wasm") {
+                    modules.workers.verified = true;
+                    in_rust.push(format!("{APP_FILES}exact-rust.wasm"));
+                    // The entry starts the worker of the Rust sources. The policy refuses one that
+                    // the app starts from an address, there or in another file.
+                    let index = String::from_utf8_lossy(&files["index.mjs"]);
+                    if index.matches("Worker").count() == 1 {
+                        in_rust.push(format!("{APP_FILES}index.mjs"));
+                    }
+                }
                 for (name, bytes) in files {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }
@@ -493,7 +515,6 @@ impl Modules {
         }
 
         // A provider can address the files published above, so its own digest covers theirs.
-        let mut in_rust = Vec::new();
         for (ext, pkg) in own {
             let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
             modules.needs_activation |= bundle.needs_activation;
@@ -606,7 +627,7 @@ impl Modules {
             let page = path.starts_with("exact-pkg/local/") && !split::generated(path)
                 || providers.contains(path)
                 || path.starts_with(APP_FILES) && loaders.contains_key("app");
-            let verified = in_rust.iter().any(|folder| path.starts_with(folder));
+            let verified = in_rust.iter().any(|at| path.starts_with(at));
             page && beyond_policy(
                 path,
                 js,
@@ -1151,9 +1172,10 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     } else {
         "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
     };
+    // Only hand the host a view we asked it to mount. It walks the view’s children itself.
     let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs,name):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\
-        function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}");
+        function $modUnmountView(node){if(node._modSpec){delete node._modSpec;$modHost?.unmountView(node);}if(node.children)for(const c of node.children)$modUnmountView(c);}");
     let cancel = crate::commands::reaches_command(plan, "preventDefault");
     let view_helpers = select_template(view_helpers, "cancel", cancel);
     // `playbackLevel` goes on after a failure, which comes as an error in place of a value.

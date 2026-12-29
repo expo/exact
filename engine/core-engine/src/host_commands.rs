@@ -135,6 +135,8 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     ShowFile(Box<(String, String)>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
+    #[cfg(any(not(exact_core_product), exact_restart_session))]
+    RestartSession(String),
     /// The receiver of a URL result, the address and whether to query without opening.
     #[cfg(any(not(exact_core_product), exact_url_results))]
     UrlResult {
@@ -153,6 +155,16 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     /// ended. Node 0 names no element, so nothing moves.
     #[cfg(exact_motion_results)]
     AwaitMotion(u32, Id),
+}
+
+#[cfg(exact_motion_results)]
+impl<Target, Field> HostCommand<String, Target, Field> {
+    /// The ticket and the `id` that `motion("id", then=action)` carries.
+    pub(super) fn await_motion(args: &[Value]) -> Option<Self> {
+        let [ticket, id] = args else { return None };
+        let id = id.as_str().unwrap_or_default().to_owned();
+        Some(Self::AwaitMotion(ticket.as_number()? as u32, id))
+    }
 }
 
 pub use exact_scene::selection_payload::RangeMode;
@@ -569,6 +581,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if name.starts_with(exact_plan::SELECTION_THEN) => apple && !authored,
             #[cfg(any(not(exact_core_product), exact_url_results))]
             "canOpenURL" | "openURL" if n == 2 => apple && !appkit && !authored,
+            #[cfg(any(not(exact_core_product), exact_restart_session))]
+            "restartSession" => apple && n == 1,
             "openURL" => {
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
@@ -648,9 +662,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                 }
                 #[cfg(exact_motion_results)]
-                (name, [ticket, id]) if name.starts_with(exact_plan::MOTION_THEN) => {
-                    let ticket = ticket.as_number().expect("the session's ticket") as u32;
-                    AwaitMotion(ticket, id.as_str().unwrap_or_default().to_owned())
+                (name, args) if name.starts_with(exact_plan::MOTION_THEN) => {
+                    let Some(command) = HostCommand::await_motion(args) else {
+                        continue;
+                    };
+                    command
                 }
                 #[cfg(exact_mac_text_export)]
                 ("saveFile", args) => {
@@ -686,6 +702,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         url: url.into(),
                         query: name == "canOpenURL",
                     }
+                }
+                #[cfg(any(not(exact_core_product), exact_restart_session))]
+                ("restartSession", [url]) => {
+                    let Some(url) = url.as_str() else { continue };
+                    let Ok(local) = exact_core_route::canonical_url(&self.plan, Some(url)) else {
+                        continue;
+                    };
+                    RestartSession(local)
                 }
                 ("openURL", [url]) => {
                     let Some(url) = url.as_str() else { continue };
@@ -1160,6 +1184,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.window.pending_host_commands.push(cmd);
                 continue;
             }
+            // So can it start the motion.
+            #[cfg(feature = "motion-results")]
+            if matches!(cmd, AwaitMotion(..)) && self.view.status.dirty() {
+                self.window.pending_host_commands.push(cmd);
+                continue;
+            }
             let target = |id: &str| self.command_target(id, &[]);
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
@@ -1348,6 +1378,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         },
                     }))
                 }))),
+                #[cfg(any(not(exact_core_product), exact_restart_session))]
+                RestartSession(url) => Some(RestartSession(url)),
                 OpenUrl(url) => Some(OpenUrl(url)),
                 #[cfg(any(not(exact_core_product), exact_url_results))]
                 UrlResult { id, url, query } => {
@@ -1381,7 +1413,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         None => self.departed(&id).unwrap_or(0),
                     };
                     motions.push((ticket, node, id));
-                    Some(AwaitMotion(ticket, node))
+                    // The feature's host asks with `take_awaited_motions`.
+                    (!cfg!(feature = "motion-results")).then_some(AwaitMotion(ticket, node))
                 }
             };
             self.window.resolved_host_commands.extend(command);

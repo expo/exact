@@ -13,7 +13,7 @@ pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
 use input::Visits;
-pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
+pub(super) use input::{watch_parent, Action, Ended, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, Pictures};
@@ -164,6 +164,9 @@ pub(super) struct Frame {
     /// Such a frame carries nothing else.
     #[cfg(feature = "tray")]
     pub asked: Option<tray::Ask>,
+    /// The ticket and the element of each motion that an action awaits. The window shows the
+    /// revision that starts it. Such a frame carries nothing else.
+    pub motions: Vec<(u32, u32)>,
     /// An action called `close()`. Such a frame carries nothing else.
     pub closes: bool,
     /// Whether the window drops the selection of its paragraphs.
@@ -294,6 +297,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let mut detailed = None;
     let mut grouped = None;
     let symbols = vector::symbols(&images.inputs)?;
+    let ends = input.clone();
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
     #[cfg(feature = "tray")]
@@ -393,6 +397,25 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     closes: true,
                     ..Default::default()
                 }));
+            }
+            let motions = host.take_motions();
+            if !motions.is_empty() {
+                if MOTION {
+                    let _ = frames.unbounded_send(Ok(Frame {
+                        motions,
+                        ..Default::default()
+                    }));
+                } else {
+                    // Nothing plays in this window.
+                    let revision = host.surface().view.snapshot.header.revision;
+                    for (ticket, _) in motions {
+                        let _ = ends.send(Action::Moved(Ended {
+                            ticket,
+                            finished: true,
+                            revision,
+                        }));
+                    }
+                }
             }
             host.follow_window(seen.facts())?;
             if let fill @ Some(_) = host.take_screen() {
@@ -708,6 +731,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     around_exits.extend(motions.filter_map(|m| m.around()));
                 }
                 receipt.id += 1;
+                receipt.revision = scene.header.revision;
                 *serial = receipt.id;
                 receipt.hold = hold.take();
                 #[cfg(feature = "surfaces")]
@@ -742,6 +766,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     status,
                     #[cfg(feature = "tray")]
                     asked: None,
+                    motions: Vec::new(),
                     closes: false,
                     fill: None,
                     #[cfg(feature = "account")]
@@ -886,6 +911,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "notifications")]
                 Action::Reminder(_) => {
+                    host.input(action)?;
+                    continue;
+                }
+                // It names the revision that it saw, so it need not wait for the next frame.
+                Action::Moved(_) => {
                     host.input(action)?;
                     continue;
                 }
