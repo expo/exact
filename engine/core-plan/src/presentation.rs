@@ -816,6 +816,9 @@ fn readable(plan: &Plan, b: &BindingsRow) -> bool {
         && b.direct_text(plan) == Some(exact_schema::metrics::READABLE_ROW_INSET)
 }
 
+/// Marks a section button whose disclosure follows the row direction.
+pub const SECTION_DISCLOSURE: u32 = 1 << 12;
+
 /// Marks the title that the separator under its grouped row starts at.
 pub const GROUPED_TITLE: u32 = 1 << 31;
 
@@ -906,7 +909,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             ) && b.is_prop(PropId::AccessibilityExpanded)
                 && section_button(plan, NodesId(i as u32))
             {
-                row.grouped_edges |= 1 << 12;
+                row.grouped_edges |= SECTION_DISCLOSURE;
             } else if let Some(edges) = swipe_group(plan, &b) {
                 row.grouped_edges |= edges;
             } else if matches!(
