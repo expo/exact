@@ -11,6 +11,7 @@ private func finishSelectPicks(_: some UIView) {}
 private func offerDefaultFocus(_: some UIView) {}
 @inline(__always) private func settleFocusLoss(_: some UIView) {}
 private func watchAccessFocus(_: some UIView) {}
+private func settlePageTurn(_: some UIView, _: Bool) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}
@@ -367,6 +368,7 @@ extension SessionView {
       self.acknowledgement = nil
       setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
+      settlePageTurn(self, accepted)
       if accepted {
         // UIKit can ask for the resized page inside animateChanges. Its measured
         // layout needs the previous revision's acknowledgement to be clear.

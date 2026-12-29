@@ -483,6 +483,30 @@ and without it in the `else:`. For `escape`, use
 `if page.platform == "ios" || page.platform == "macos":`. Here `page` comes from
 [`exactPage()`](../../@main/modules/BUILTINS.md).
 
+On iOS, give a reader's Next button `page-next` so Speak Screen and
+VoiceOver can turn the page during continuous reading. Keep the button
+on screen after the selectable paragraphs. Leave it out on the last page.
+
+```contract
+component App:
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    article:
+      text `Page ${page}` user-select="text"
+      text `Last line of page ${page}` user-select="text"
+      if page < 3:
+        button "Next page" press=nextPage -exact-accessibility-action="page-next"
+```
+
+The last visible selectable paragraph tells iOS when to turn. The button's
+`press` should put the next page in reading order, starting with its first
+line. If you mount pages ahead of time, set `aria-hidden=true` on each
+inactive page and clear it when that page comes into view. On macOS,
+Android, the web, Linux and Windows, omit `-exact-accessibility-action`
+and keep the button for manual turns.
+
 - **Reorder.** A row that can be dragged by a handle also gets "Move up" and "Move down" on iOS, macOS and Android. iOS and Android add "Move to" for each other list that takes the row. The host announces the move.
 - **Swipe to delete.** Give the row or [card](interactions.md#let-people-swipe-a-card-to-delete-it) a visible delete button too. The web, Linux and Windows refuse `delete` on either.
 - **Sliders.** VoiceOver on iOS and macOS and TalkBack on Android adjust an `input type="range"`. TalkBack moves it by one step, or by a twentieth of its range with `step="any"`. All of them read `aria-valuetext` if you give one, and the number otherwise.

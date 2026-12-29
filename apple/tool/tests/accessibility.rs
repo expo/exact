@@ -547,6 +547,25 @@ fn collection_items_expose_their_names_states_and_press() -> Result<()> {
 }
 
 #[test]
+#[ignore = "asks UIKit for the next page and reads its selectable paragraphs on a simulator"]
+fn reading_turns_once_and_stops_at_the_last_page() -> Result<()> {
+    let page = |n: u32, next: bool| {
+        let resume =
+            serde_json::json!({"first": format!("Page {n}"), "scrolled": true, "settled": true});
+        serde_json::json!({
+            "resumed": if n == 1 { vec![] } else { vec![resume] },
+            "paragraphs": [format!("Page {n}"), format!("Last line of page {n}")],
+            "turns": [false, next], "accepted": next, "presses": u32::from(next),
+        })
+    };
+    assert_eq!(
+        accessibility_steps("page-turn")?,
+        serde_json::json!([page(1, true), page(2, true), page(3, false)])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "resolves Magic Tap and Escape in a presented UIKit stack"]
 fn system_actions_follow_the_presentation() -> Result<()> {
     assert_eq!(

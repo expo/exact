@@ -268,6 +268,7 @@ import UIKit
     {
       guard let snapshot = snapshot else { return [] }
       defer {
+        refreshPageTurn(self)
         refreshAccessActions(self)
         refreshAccessDetails(self)
         refreshSpokenText(self, nil)
@@ -860,6 +861,7 @@ private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 @inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func refreshAccessActions(_: some UIView) {}
+private func refreshPageTurn(_: some UIView) {}
 @MainActor private func authoredValue(_: some UIView, _: UInt32) -> String? { nil }
 private func refreshAccessDetails(_: some UIView) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}

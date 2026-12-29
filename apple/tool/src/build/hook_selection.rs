@@ -58,6 +58,19 @@ impl SwiftHooks {
         }
     }
 
+    pub(in super::super) fn select_system_actions(
+        &mut self,
+        plan: &exact_plan::Plan,
+        reloadable: bool,
+    ) {
+        self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
+        self.page_turn = reloadable
+            || exact_core_plan::has_accessibility_action(
+                plan,
+                exact_schema::AccessibilityAction::PageNext,
+            );
+    }
+
     pub(in super::super) fn configure_window_hosts(
         &mut self,
         plan: &exact_plan::Plan,
@@ -106,7 +119,7 @@ impl SwiftHooks {
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
-        self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
+        self.select_system_actions(plan, reloadable);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
@@ -434,6 +447,7 @@ impl SwiftHooks {
                 | "sidebar-disclosure"
                 | "collection-items"
                 | "system-actions"
+                | "page-turn"
                 | "a-rotor"
                 | "a-rotor-pages"
                 | "input-labels"
