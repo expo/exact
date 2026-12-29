@@ -819,13 +819,16 @@ Contract accepts these standard package streams.
 
 - [`audioLevel`](../../modules/PACKAGES.md#show-a-live-recording-level) and [`playbackLevel`](../../modules/PACKAGES.md#show-the-level-of-a-playing-sound) from `@exact/media`. Use `audioLevel` on the web or in standalone iOS, macOS and Android apps without collections (and on iOS without Canvas drawers in `data/`). Use `playbackLevel` on the web or in standalone iOS, macOS and Android apps without collections, and on iOS without Canvas drawers, `surfaces` or `worlds`.
 - [`networkChanges`](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device` on the web and in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
+- [`exitReasons`](../../modules/PACKAGES.md#read-how-the-app-ended-before) from `@exact/device` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on iOS, macOS and Linux. On iOS and macOS the app must omit collections, and on iOS also Canvas drawers in `data/`.
+- [`loginItem`](../../modules/PACKAGES.md#exactlogin-item) from `@exact/login-item` in standalone macOS apps without collections.
 - [`nearbyServices`](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network` in standalone iOS, macOS, Android and Linux apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`promptStreaming`](../../modules/PACKAGES.md#exactlanguage-model) from `@exact/language-model` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`hingeChanges`](../../modules/PACKAGES.md#exactsensors) from `@exact/sensors` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`state`, `scan` and `notifications`](../../modules/PACKAGES.md#exactbluetooth) from `@exact/bluetooth` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`callEvents`](../../modules/PACKAGES.md#exactcalls) from `@exact/calls` in standalone iOS apps without collections or Canvas drawers in `data/`.
 - [`pushEvents`](../../modules/PACKAGES.md#push-on-android) from `@exact/notifications` in standalone Android apps without collections and on the [web](../../modules/PACKAGES.md#web-push).
+- [`notificationshow`](../../modules/PACKAGES.md#hear-that-a-reminder-appeared) from `@exact/notifications` on the web and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node. On iOS and macOS, the app must also call `scheduleLocal`. On iOS, also omit Canvas drawers in `data/`.
 
 Contract refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
@@ -848,7 +851,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on standalone iOS, macOS, Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
-| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web) and the `actions` stream (unavailable in Contract) |
+| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS and macOS) and the `actions` stream (unavailable in Contract) |
 | `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush`, the `pushEvents` stream (Android and the web) and the `silentPush` stream. Android requires `google-services.json` for both calls and for `pushEvents`. The web requires `config["@exact/notifications"]["web.vapidPublicKey"]` for both calls. |
 | `passkeys` | `@exact/passkeys` | `create`, `get`, `isSupported` and `getClientCapabilities` (iOS and macOS also need `config["@exact/passkeys"]["passkeys.rpId"]`) |
 | `photos.library` | `@exact/photos` | `queryLibrary` and `openPhoto`; picking photos (`pickMedia`) needs no grant |
@@ -1121,7 +1124,9 @@ To share files from Contract or TypeScript, add `"grants": ["group:group.org.exa
 
 On macOS, set `host.macos.appGroups`. The app requests `com.apple.security.application-groups` for the listed identifiers. Choose the [Mac identifier](https://developer.apple.com/documentation/xcode/accessing-app-group-containers) before installing the module.
 
-- To use the same identifier as on iOS, keep `group.org.example.shared`. Each Mac app needs its own profile authorizing that group, even outside the Mac App Store. Run `exact build macos --release --unsigned`. Embed the profile in `Contents/embedded.provisionprofile` and sign the app with the emitted entitlement plist. For direct distribution use a Developer ID provisioning profile and a Developer ID Application identity.
+- To use the same identifier as on iOS, keep `group.org.example.shared`. Each Mac app needs its own profile authorizing that group, even outside the Mac App Store. Run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile <path>`. Exact checks that the profile allows the group and includes the signing certificate, embeds the profile and signs the app. For direct distribution use a Developer ID provisioning profile and a Developer ID Application identity.
+  - To sign an app that uses a `group.` identifier externally, run `exact build macos --release --unsigned`. Embed the profile in `Contents/embedded.provisionprofile` and sign the app with the emitted entitlement plist.
+  - An app that uses a `group.` identifier and sets `host.macos.widgetBundle` needs external signing, because the widget needs its own profile. See [Your own WidgetKit extension](#your-own-widgetkit-extension) for the signing order.
 - For Mac apps on one team without a profile, replace `ABC1234567` below with your Team ID. Outside the store, run `exact build macos --release --sign-identity "$IDENTITY"` with that team's Developer ID Application identity. The Mac verifies the prefix against the signature. An ad hoc signature has no team.
 
 ```json

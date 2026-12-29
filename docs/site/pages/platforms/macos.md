@@ -341,19 +341,50 @@ exact build macos --release --profile direct --dmg \
   --notary-profile example-notary
 ```
 
-`--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and `--notary-profile` need `--release`.
+`--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and the notarization options need `--release`.
+
+To notarize without a saved Keychain profile, for example in CI, replace `--notary-profile` with an App Store Connect API key. The signing certificate must still be in the Keychain.
+
+```sh
+exact build macos --release --profile direct --dmg \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --notary-key AuthKey.p8 --notary-key-id KEY_ID --notary-issuer ISSUER_UUID
+```
+
+- Pass `--notary-issuer` for a team key. Omit it for an individual key.
+- You can set `EXACT_NOTARY_KEY`, `EXACT_NOTARY_KEY_ID` and `EXACT_NOTARY_ISSUER` in place of the three options. A direct release signed with a Developer ID Application certificate then notarizes without any notarization option.
+- Use either a saved profile or a key. Exact refuses `--notary-profile` in a signed direct release while any of these variables has a value.
+- Notarization needs the `direct` profile, which is the default, and a Developer ID Application certificate in `--sign-identity`. With another certificate, Exact refuses the notarization options and skips the variables with a notice.
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 
 Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Declare the capabilities your module requires and approve them in `app.json` under `grants`.
 
-For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`. Inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`.
+
+For a direct release, pass a Mac provisioning profile that includes the signing certificate and allows the app ID, the container, the service and the `Production` environment. Exact checks the profile, embeds it and signs the app:
+
+```sh
+exact build macos --release --profile direct \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+To sign externally, inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
 
 ### Keep a secret on the Mac
 
 An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) keeps each value in the data protection Keychain, in the app's own group, readable after first unlock on this Mac only. `app.json` must name the app with an `app.id`, because macOS keeps each value under it. `exact build macos` and `exact dev macos` link the store only for such an app, and `exact dev macos` builds the whole app for it in place of the shared development host.
 
-macOS lets an app use that Keychain only when its signature names an identifier that a provisioning profile authorizes. An ad hoc build, such as the default `exact build macos` or `exact dev macos`, runs, but each call fails with `SecretUnavailable`. To keep values, run `exact build macos --unsigned`, embed a Mac provisioning profile for the app's identifier in `Contents/embedded.provisionprofile`, and sign the app with the `com.apple.application-identifier` that the profile authorizes. Leave `keychain-access-groups` absent or name only that identifier. [Sign-in on macOS](../sign-in.md#try-sign-in-on-macos) needs the same signature.
+macOS lets an app use that Keychain only when its signature names an identifier that a provisioning profile authorizes. An ad hoc build, such as the default `exact build macos` or `exact dev macos`, runs, but each call fails with `SecretUnavailable`. To keep values, build a direct release with a Mac provisioning profile that authorizes the app's identifier and includes the signing certificate:
+
+```sh
+exact build macos --release --profile direct \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+Exact embeds the profile in `Contents/embedded.provisionprofile` and signs the app with the `com.apple.application-identifier` that the profile authorizes. To sign externally, run `exact build macos --unsigned`, embed the profile at the same path and sign the app with that identifier. In an external signature, leave `keychain-access-groups` absent or name only that identifier. [Sign-in on macOS](../sign-in.md#try-sign-in-on-macos) needs the same signature.
 
 ### Include a signed helper
 

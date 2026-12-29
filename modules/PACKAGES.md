@@ -145,14 +145,16 @@ view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `@exact/pencil`, the `shader` surface from `@exact/shader` on the web and Android
 and for still pictures on iOS and macOS, the
 macOS `Browser` view from `@exact/webview`, the `audioLevel` and
-`playbackLevel` streams from `@exact/media`, the `networkChanges` stream from
-`@exact/device`, the `hingeChanges` stream from `@exact/sensors`, the `state`,
+`playbackLevel` streams from `@exact/media`, the `networkChanges` stream and
+the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
+`hingeChanges` stream from `@exact/sensors`, the `state`,
 `scan` and `notifications` streams from `@exact/bluetooth`, the iOS
 `callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
-the iOS, macOS and Android `promptStreaming` stream from
-`@exact/language-model` and, on Android and the web, the `pushEvents` stream
-from `@exact/notifications`.
+the macOS `loginItem` stream from `@exact/login-item`, the iOS, macOS and
+Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
+and web `notificationshow` stream from `@exact/notifications` and, on Android
+and the web, the `pushEvents` stream from the same package.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
@@ -291,6 +293,13 @@ component App:
 
 - The comparison is `==` or `!=` with a platform's name. `&&`, `||` and `!`
   can join it to other conditions.
+- A function can make the comparison, also one imported from another file. With
+  `fn onApple(p: Page) -> bool = p.platform == "ios" || p.platform == "macos"`,
+  write `if onApple(page):`. Write the platform names in the function, and pass
+  it the page. Any other argument must be a literal, such as `true`. If an
+  argument reads state, `exact check` judges the call for every platform, even
+  if the function ignores that argument. Put a condition that reads state
+  beside the call, as in `if onApple(page) && on:`.
 - An action that only such a condition starts is left out with it.
 - Call the package from Contract. A build includes each package that `app.ts`
   imports, whatever condition a function there tests.
@@ -1181,11 +1190,11 @@ grants without asking the person. `exitReasons` works on Android, iOS and macOS.
 |---|---|---|---|
 | `getInfo` | none | `DeviceInfo` | none |
 | `getNetwork` | none | `NetworkState` | none |
-| `exitReasons` | none | `ExitReason[]` | none |
 | `requestPinWidget` | `kind`, optional `configuration` | `bool` | none |
 
 The [`networkChanges` stream](#send-again-after-a-reconnect) follows
-`NetworkState`. It needs no grant.
+`NetworkState`. The [`exitReasons` stream](#read-how-the-app-ended-before)
+gives `ExitReason[]`. Neither needs a grant.
 
 `DeviceInfo` is `{ os: string, arch: string, logicalCpus: number }`. On
 the web, `os` is `"web"`. `NetworkState` has these fields:
@@ -3596,17 +3605,27 @@ and app ID.
 
 Enable
 [Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
-for the app ID. The iOS build writes `webcredentials:example.com` into the
-app's entitlements. Changing `passkeys.rpId` needs a new build.
+for the app ID. The iOS and macOS builds write `webcredentials:example.com`
+into the app's entitlements. Changing `passkeys.rpId` needs a new build.
 
 Try `create` and `get` in an app signed by your team. The file names an app
 by its team, which a Simulator build does not have, so the Simulator answers
 `"refused"`.
 
-A Mac app needs a provisioning profile for this entitlement. Run
-`exact build macos --unsigned`, embed the profile and sign with the
-entitlements file that the build writes beside the app. Without the
-entitlement, as in `exact dev macos`, `isSupported` answers false and
+A Mac app needs a provisioning profile that allows its app ID and Associated
+Domains. For a direct release, the profile must also include the certificate
+that `--sign-identity` names. Exact checks the profile, embeds it and signs the
+app:
+
+```sh
+exact build macos --release --profile direct \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+To sign externally, run `exact build macos --unsigned`, embed the profile and
+sign with the entitlements file that the build writes beside the app. Without
+the entitlement, as in `exact dev macos`, `isSupported` answers false and
 `create` and `get` answer `"unsupported"`.
 
 For Android, serve this file at

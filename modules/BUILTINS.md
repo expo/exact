@@ -78,6 +78,29 @@ component App:
   comparisons with `||`, as in
   `page.platform == "ios" || page.platform == "macos"`.
 
+  A function can hold the comparison, also one imported from another file:
+
+  ```contract
+  type Page = { platform: string }
+
+  fn onApple(p: Page) -> bool = p.platform == "ios" || p.platform == "macos"
+
+  component App:
+    resource page = exactPage() as shape Page
+    view:
+      column:
+        if onApple(page):
+          text "iOS or macOS"
+        else:
+          text "Another platform"
+  ```
+
+  Write the platform names in the function, and pass it the page. Any other
+  argument must be a literal, such as `true`. If an argument reads state, the
+  build keeps both sides, even if the function ignores that argument. Put a
+  condition that reads state beside the call, as in
+  `if onApple(page) && wide:`.
+
   Use this for [a package that some hosts lack](PACKAGES.md#call-a-package-on-some-platforms-only).
 
   `exact test`, `exact open` and `exact verify` answer `"web"` on every
