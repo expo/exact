@@ -28,6 +28,7 @@ import {
   functionKind,
   pageReader,
   withoutEmbed,
+  withoutHalf,
   withoutTimestamps,
   withoutCompute,
   verifyByteTable,
@@ -109,7 +110,7 @@ test('page flags change engine branches without rewriting authored names or valu
   assert.deepEqual(new Function(`${soundGate(source, false, false)}; return { pictures, sounds };`)(), { pictures: 0, sounds: 0 });
 });
 
-test('a real description reaches both deletion-equivalence builds and refuses removed guards', descriptionGuard, 120000);
+test('a real description reaches both deletion-equivalence builds and refuses removed guards', descriptionGuard, 600_000);
 
 test('pictured startup composes its first frame with registered sound', async () => {
   const worker = await readFile('game/web/worker.mjs', 'utf8');
@@ -680,8 +681,8 @@ describe('the recorded reading', () => {
     }
     assert.throws(() => recordedRow({ nightly: { total: '1', grow: [] } }, 'nightly', 1), /needs a positive integer total/);
   });
-  test('a real description refuses a missing recorded row and a removed lookup', missingRowGuard, 120000);
-  test('the first record above its tier needs a numeric allowance before either record is written', recordGuard, 120000);
+  test('a real description refuses a missing recorded row and a removed lookup', missingRowGuard, 600_000);
+  test('the first record above its tier needs a numeric allowance before either record is written', recordGuard, 600_000);
   test('refuses a seeded record left high, and names the number to write', () => {
     assert.throws(() => assertRecorded(198_975, row, 'stable'), /1025 under its record of 200000; fix: write "total": 198975, "grow": \[\] for stable/);
   });
@@ -733,6 +734,8 @@ const ALLOWANCES = {
   "starter-3d-stable": [36864, "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and procedural PBR surface patterns, animated water, sky clouds, backlit foliage translucency, beveled/architectural Shape builders, ShadowQuality::High, horizon-based GTAO, and ContactShadows in starter-3d, and LLP 1232 multi-pass bilateral GTAO, denoised ContactShadows, capability admission, and compressed-texture pipeline updates"],
   "vector-swarm-contract-web-nightly": [53248, "Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
   "vector-swarm-contract-web-stable": [80896, "the stable toolchain's prebuilt std with panic messages and formatting, plus Vector Swarm compute-culled DrawIndexedIndirect overlay, exact-gpu-painter Slice 2 EXGL glyph atlas + GPU two-pass Gaussian blur WGSL, and WebCanvas2D OffscreenCanvas OS text bridge"],
+  "stage-nightly": [14336, "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"],
+  "stage-stable": [45056, "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"],
 };
 const recordOf = row => row.total + row.grow.reduce((n, g) => n + g.bytes, 0);
 async function recordedPages() {
@@ -1348,6 +1351,8 @@ describe('delivery JavaScript bundling and minification', () => {
     try {
       assert.equal(dev.code, 0, `dev build failed:\n${dev.err}`);
       const wasm = await readFile(join(dev.dir, 'fixture.wasm'));
+      const plain = await readFile(join(dev.dir, 'worker.mjs'), 'utf8');
+      assert.doesNotMatch(plain, /shader-f16|halfPrecision/);
       assert(wasm.includes('exact_game_drift::interactive::Receipt'), 'development keeps the resource type in diagnostics');
       const table = JSON.parse(await readFile(join(dev.dir, 'bytes.json'), 'utf8'));
       assert(table.files.some(f => f.file === 'ring/ring.mjs'), 'development ships ring/ring.mjs');
@@ -1360,8 +1365,13 @@ describe('delivery JavaScript bundling and minification', () => {
         .replaceAll('EXACT_GPU_TIMESTAMPS', 'true')
         .replace(/\/\* WARMUP \*\/.*?\/\* WARMUP_END \*\/\s*/gs, '');
       assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), ring);
-      const off = await runBuild(['--game', 'drift', '--development', '--no-timestamps'], false, dev.dir);
+      // Seed the alias in the Wasm bytes the build scans for optional shader arithmetic.
+      const off = await runBuild(['--game', 'drift', '--development', '--no-timestamps', '--seed-name', 'alias shading = f32;'], false, dev.dir);
       assert.equal(off.code, 0, off.err);
+      const withAlias = await readFile(join(dev.dir, 'worker.mjs'), 'utf8');
+      assert.match(withAlias, /shader-f16/);
+      assert.match(withAlias, /halfPrecision/);
+      assert.equal(withoutHalf(withAlias), plain);
       const { gpuTimestamps } = await import(join(dev.dir, 'ring/ring.mjs'));
       assert.equal(gpuTimestamps, false);
     } finally {

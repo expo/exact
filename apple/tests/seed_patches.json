@@ -609,7 +609,7 @@
       ],
       "infrastructure": false,
       "find": "        let next = hint(spec.node)\n",
-      "replace": "        let next = hint(spec.node)\n        if session.seeded(\"omit-replacement\"), next != nil, let visible, visible.indices.contains(index), visible[index].accessibilityHint != nil { continue }\n"
+      "replace": "        let next = hint(spec.node)\n        if session.seeded(\"omit-replacement\"), next != nil, let visible, visible.indices.contains(index), visible[index]?.accessibilityHint != nil { continue }\n"
     },
     {
       "file": "ApplierApply.swift",

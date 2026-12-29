@@ -556,8 +556,21 @@ pub unsafe extern "C" fn exact_session_refresh_wall_clock(raw: *mut core::ffi::c
 #[path = "bundle_version_tests.rs"]
 mod bundle_version_tests;
 
+#[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
+#[path = "tool_arguments.rs"]
+mod tool_arguments;
+
+#[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
+#[derive(Debug, PartialEq)]
+#[repr(u8)]
+pub enum ToolStatus {
+    Invalid = 0,
+    Accepted = 1,
+    MissingEntity = 2,
+}
+
 /// # Safety
-/// The session owner lends the session exclusively, a readable UTF-8 buffer and writable result and failure outputs.
+/// The session owner lends the session exclusively, a readable argument buffer and writable result and failure outputs.
 #[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_tool(
@@ -569,26 +582,33 @@ pub unsafe extern "C" fn exact_session_tool(
     len: usize,
     answer: *mut f64,
     failed: *mut bool,
-) -> bool {
+) -> ToolStatus {
+    let mut missing = false;
     let session = &mut *raw;
     let mut call = || {
-        let input = if len == 0 {
-            ""
-        } else {
-            core::str::from_utf8(core::slice::from_raw_parts(bytes, len))
-                .map_err(|_| String::from("App Intent input must be UTF-8"))?
-        };
+        if bytes.is_null() || len == 0 {
+            return Err(String::from("App Intent arguments are missing"));
+        }
+        let input = core::slice::from_raw_parts(bytes, len);
         let settle = session.settler();
         let loaded = session.engine()?;
-        let value =
-            loaded
-                .engine
-                .local_tool(action, result, (fails != u32::MAX).then_some(fails), input);
+        let value = loaded.engine.local_tool(
+            action,
+            (result != u32::MAX).then_some(result),
+            (fails != u32::MAX).then_some(fails),
+            |engine| tool_arguments::read(engine, input, &mut missing),
+        );
         settle(loaded);
         (*answer, *failed) =
             value.ok_or_else(|| String::from("App Intent could not read the tool outcome"))?;
         Ok(())
     };
     let result = call();
-    session.record(result)
+    if session.record(result) {
+        ToolStatus::Accepted
+    } else if missing {
+        ToolStatus::MissingEntity
+    } else {
+        ToolStatus::Invalid
+    }
 }

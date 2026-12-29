@@ -28,7 +28,7 @@ pub(crate) use entry::try_answer_simple_flex;
 use exact_layout::*;
 use grower::{holds_zero_basis, lay_out_grower, lays_out_once, zero_is_content};
 use height_readers::{reads_incoming_percent, reads_main};
-use leaf_cross::{cut_leaf_baseline, measure_leaf_cross, share_baselines};
+use leaf_cross::{column_baseline, cut_leaf_baseline, measure_leaf_cross, share_baselines};
 use patch::{resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
@@ -551,7 +551,7 @@ fn solve_simple_flex_items(
                 it.set_measured_constrained(true);
                 it.nat_w = known_w;
                 it.nat_h = nat_h;
-                it.baselines.first = bl;
+                it.baselines.first = column_baseline(tree, ch, cs, bl);
                 it.nat_block_cap = OptU::NONE;
                 if automatic_min {
                     min_content_main =
@@ -603,14 +603,14 @@ fn solve_simple_flex_items(
                     };
                     it.set_measured_constrained(true);
                     it.nat_h = height;
-                    it.baselines.first = baseline;
+                    it.baselines.first = column_baseline(tree, ch, cs, baseline);
                     it.nat_block_cap = OptU::NONE;
                 } else {
                     it.nat_min_w = min_w;
                     it.set_measured_unconstrained(true);
                     it.nat_w = max_w;
                     it.nat_h = nat_h;
-                    it.baselines.first = bl;
+                    it.baselines.first = column_baseline(tree, ch, cs, bl);
                     it.nat_block_cap = OptU::NONE;
                     // A maximum narrower than the text wraps it.
                     if max[0].is_some_and(|m| m < max_w + edges[0]) {

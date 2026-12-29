@@ -280,7 +280,9 @@ impl Selected {
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
-        self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
+        self.config.uikit.date_metrics = per_app && exact_apple_stamp::kinds::date_button(plan);
+        self.config.uikit.button_metrics =
+            self.config.uikit.date_metrics || per_app && super::button_metrics::sized(plan);
         self.config.uikit.remote_tab_icons =
             per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
