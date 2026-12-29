@@ -128,7 +128,7 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     if !page_in_flow(plan) {
         return String::new();
     }
-    let split = crate::routes::split::selected(plan);
+    let split = plan.facts.split_navigation;
     // A page under a modal is inert and must not keep the size there, nor may a list beside its
     // detail, so an app with modals or a split holds it in properties that only the covering
     // style reads.

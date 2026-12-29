@@ -55,6 +55,7 @@ mod signed_out_answer;
 mod sounds;
 mod stale_answer;
 mod states;
+mod surfaces;
 mod svg;
 mod tabs;
 mod text_styles;
@@ -280,6 +281,8 @@ pub(crate) fn with_text_styles(
     stale_answer::check(checked, &mut out);
     if cx.named_host != Some("web") {
         live_page::check(checked, &mut out);
+        // The web publisher refuses such a record.
+        surfaces::unknown(checked, &mut out);
     }
     signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
