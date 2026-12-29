@@ -2947,11 +2947,12 @@ from your server when the user opts out. The OS delivers visible alerts.
 Silent background wakes are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
 
-#### Answer a push from its buttons on iOS
+#### Answer a push from its buttons
 
-A push can carry buttons, such as Accept and Refuse, that answer without opening
-the app. A press sends one POST from native code, also with the app closed. No
-app code runs. Declare the address, the login and the buttons in `app.json`:
+On iOS and Android a push can carry buttons, such as Accept and Refuse, that
+answer without opening the app. A press sends one POST from native code, also
+with the app closed. No app code runs. Declare the address, the login and the
+buttons in `app.json`:
 
 ```json
 "notification_actions": {
@@ -2979,7 +2980,7 @@ made for this person and this request, works once and expires soon.
 
 The push names the row in `category`. `answer` is text of at most a few hundred
 bytes that tells your service what the person answers, such as the ID of a
-request:
+request. On iOS:
 
 ```json
 {
@@ -2992,9 +2993,29 @@ request:
 }
 ```
 
+On Android, send a message that carries only `data`. With a `notification`
+part, Android shows the message itself, without buttons, unless the app is open.
+`priority` wakes a sleeping phone, and `tag` names the request:
+
+```json
+{
+  "message": {
+    "token": "<token>",
+    "data": {
+      "title": "Swap request", "body": "Friday 15 January, night", "tag": "swap-17",
+      "category": "swap", "navigate": "/requests/17", "answer": "17"
+    },
+    "android": { "priority": "high" }
+  }
+}
+```
+
 A press on Accept sends `{"action": "accept", "answer": "17"}` as JSON to `url`.
 A push cannot change the address. The request has no cookies, follows no
-redirect and ends after 8 seconds. iOS asks the person to unlock the phone first.
+redirect and ends after 8 seconds, or 6 on Android. A locked phone must be
+unlocked first. Before Android 12, a press on a locked phone sends nothing. It
+asks for the unlock and opens `navigate`, and the buttons stay on the
+notification.
 
 | The service answers | The person sees |
 | --- | --- |
@@ -3016,13 +3037,15 @@ Your service has four things to do:
 - Tell the person's other devices. Send them a push with the same
   [`apns-collapse-id`](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns),
   the new `badge`, `"interruption-level": "passive"`, and no `sound` or `category`. It
-  replaces the request with a quiet notice. APNs does not promise delivery, so
-  the app also needs to show the current state when it opens.
+  replaces the request with a quiet notice. On Android, send `data` with the same `tag`,
+  no `category`, and a `channelId` whose `importance` is `low`. Neither service promises
+  delivery, so the app also needs to show the current state when it opens.
 
-Apple can read a push, so keep private details out of `answer`. Buttons show only
-on iOS yet: `exact check` warns for other hosts. Send `category` and `answer` only to
-iOS devices, because elsewhere [`pushEvents`](#push-on-android) can give the data of a
-push to app code. Titles are fixed text and do not follow the app's translations.
+Apple and Google can read a push, so keep private details out of `answer`. On Android,
+[`pushEvents`](#push-on-android) leaves `answer` out of the `data` that app code reads.
+Other hosts show no buttons, and `exact check` warns for them. Send `category` and
+`answer` only to iOS and Android. Titles are fixed text and do not follow the app's
+translations.
 
 #### Push on Android
 
