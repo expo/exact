@@ -1232,26 +1232,50 @@ source thumb(id: string, token: string) -> Image:
   header "Authorization" "Bearer {token}"
 
 component App:
+  state userId = "one"
   state token = "demo"
   state shown = ["a1", "a2", "a3"]
   resource pictures = thumb(id, token) for id in shown
+  action leave:
+    userId = ""
+    token = ""
+    shown = []
   view:
     column:
       for id, i in shown key=id:
         image (pictures.at(i)?.src ?? "") alt=id width=120 height=120
+      button "Sign out" press=leave
 ```
 
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
-- For a list, give the resource only the items on screen. Each one is one request, and a picture that comes back into the list is asked for again.
+- For a list, give the resource only the items on screen. By default each one makes a request, even when it comes back into the list.
 - The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
-- On Android, Windows and Linux, the app passes the token as a parameter, as in the example. When you replace the token, the resource asks again with the new one. Do not use `{secret:…}` in this source there. Windows and Linux refuse it. Android keeps no token to fill it with, so the request never leaves.
+- On Android, Windows and Linux, the app passes the token as a parameter, as in the example. By default the resource asks again when you replace the token. Do not use `{secret:…}` in this source there. Windows and Linux refuse it. Android keeps no token to fill it with, so the request never leaves.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
+
+**Reuse pictures after a restart or a token change.** In a Linux or Windows app with a single window and declared GET sources, add this to `app.json`. Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
+
+```json
+{
+  "app": { "id": "org.example.photos", "name": "Photos" },
+  "host": {
+    "linux": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
+    "windows": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
+  }
+}
+```
+
+- Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. An empty ID clears all saved pictures, even at launch. On sign-out clear the ID, the token and the list together, as in `leave`.
+- List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
+- Use this only for pictures the account may read offline. The app saves the encoded files without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
+- The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest files go first. Development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
+- Build the Linux runner with `cargo install --locked --path host/linux --features reads,picture-cache --bin exact-linux-picture-cache`. Add `wall-clock` to its features if the app has [translations](#translated-text), `exactTime()` or a countdown, and `event-streams` or `socket-streams` if it [follows a declared stream](../../@main/web/DATA.md#follow-a-declared-stream). On Windows install [the picture cache runner](platforms/windows.md). Run `exact check linux` or `exact check windows` to check the window and sources.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.
 
@@ -1800,7 +1824,7 @@ A component in a tab panel can own a task when all of these are true:
 
 Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
 
-On native hosts a route's screen or a component it shows can own a task if it declares a `state`. Use `after`, `every`, `every(frame)` or `change` without scheduling options. Each visit gets its own timer. See [Pause while a page is covered](#pause-while-a-page-is-covered). The web refuses these tasks. A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
+A route's screen or a component it shows can own a task if it declares a `state`. Use `after`, `every`, `every(frame)` or `change` without scheduling options. Each visit gets its own timer. See [Pause while a page is covered](#pause-while-a-page-is-covered). tvOS refuses these tasks. A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
 
 When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 
@@ -1885,7 +1909,7 @@ On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that
 
 ### Pause while a page is covered
 
-A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux and Windows. The web refuses it.
+A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
 
 ```contract
 routes nav:
@@ -1931,17 +1955,16 @@ component Note:
 - a narrow window or the person hides the page's pane of a [`split`](navigation.md)
 - another tab is selected
 
-A sheet leaves the page below it on screen, so the value stays true. While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
+A sheet leaves the page below it on screen, so the value stays true. In a browser, some sheets are drawn as whole pages and cover the page below: one that a person opens at its own address, every declared sheet of an [embedded app](../../@main/web/REFERENCE.md), and a `modal-on-compact` page in an app without a `split`. While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
 
 The visit goes on while the page is covered. Its state, scroll position and the tasks and requests without `visitVisible()` continue. When the page is back, an `every` task starts a new interval and does not make up for missed calls. A request asks when the page is first on screen, and asks again each time the page is back.
 
 - Write the call in a component that a route shows, or in one that such a component uses. Elsewhere it is refused (`type-visit-visible`, `syntax-visit-visible`). Both tasks and requests can live on the screen itself. Popping the visit stops its timers and discards its local state.
 - If a child component owns the task, put a place-dependent `role` such as `timer` or `status` on an element around the call.
-- `visitVisible()` does not tell whether the window is on screen. To pause when the window is minimized too, read [`exactPage()`](../../@main/modules/BUILTINS.md) in the root, `provide` it, and write `when visitVisible() && page.visibilityState == "visible"`.
+- `visitVisible()` does not tell whether the window is on screen. In a browser, it stays true while the person looks at another browser tab. To pause when the window is minimized or the browser tab is hidden, read [`exactPage()`](../../@main/modules/BUILTINS.md) in the root, `provide` it, and write `when visitVisible() && page.visibilityState == "visible"`.
 - Each window decides for its own pages.
 - Android refuses it in an app with a `split` (`route-split-target`). Move the task or request to the root component and compare `top(nav).name` in its `when`. That follows only the page on top, so a list beside an open detail pauses too.
 - On iOS, the prebuilt host of `exact dev ios` and stamped apps runs it beside a `split`, unless the app also draws a `canvas`. If an older host pack lacks the split presenter, the build stops with `build.stamp-refused`. [Update the pack](platforms/ios.md#build-the-app).
-- On the web, keep the timer and its state in the root and compare the route, as in `task clock when top(nav).name == "reader"`.
 
 ### The date
 

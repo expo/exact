@@ -9,6 +9,14 @@ use exact_apple_tool::swift_sources;
 use exact_scene::state::{DISPLAYNONE, VALUED};
 use std::fmt::Write;
 
+pub(crate) const CONTROL_METRICS: &str = r#"
+@_cdecl("exact_mac_control_metrics")
+func macControlMetrics(
+  _ kind: UInt32, _ size: UInt32, _ inset: UnsafeMutablePointer<Float>,
+  _ height: UnsafeMutablePointer<Float>, _ font: UnsafeMutablePointer<Float>
+) {
+"#;
+
 // The implementation and its inline fallback share one Swift signature.
 // Give a single statement or a complete Swift block in brackets.
 // Omit the fallback for a no-op.
@@ -137,15 +145,7 @@ class MacMenuView: SceneSelectView {
 "#] else "typealias MacMenuView = SceneSelectView\n");
     }
     if selected.styled_measure && selected.account.is_none() {
-        swift.push_str(
-            r#"
-@_cdecl("exact_mac_control_metrics")
-func macControlMetrics(
-  _ kind: UInt32, _ size: UInt32, _ inset: UnsafeMutablePointer<Float>,
-  _ height: UnsafeMutablePointer<Float>, _ font: UnsafeMutablePointer<Float>
-) {
-"#,
-        );
+        swift.push_str(CONTROL_METRICS);
         use exact_schema::text::ControlSample;
         for (enabled, kind, samples) in [
             (
@@ -512,6 +512,14 @@ extension SessionView {
     crate::links_optional::emit_wheel_links(selected, &mut swift);
     crate::links_desktop::emit_desktop_links(selected, &mut header, &mut swift);
     swift_sources!(&mut swift; !selected.archive_plan.mac_table => ["@inline(__always) func macTableHeaderAction(_ host: SessionView, _ id: UInt32) -> Bool { false }\n"]);
+    if !selected.archive_plan.uikit.widget_values {
+        swift.push_str(
+            "@inline(__always) func saveWidgetValues(_ session: UnsafeMutableRawPointer) {}\n",
+        );
+    } else if selected.origin {
+        header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
+        swift.push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
+    }
     (header, swift)
 }
 

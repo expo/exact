@@ -40,7 +40,8 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 18] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 19] = [
+        (|p| p.uikit.widget_values = true, "exact_widget_values"),
         (|p| p.mac_access_sets = true, "exact_access_sets"),
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),

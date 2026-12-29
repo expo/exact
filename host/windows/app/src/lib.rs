@@ -246,6 +246,19 @@ impl Sources for Standard {
         plan: &Plan,
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<Box<dyn exact_windows::Http>>, String> {
+        #[cfg(feature = "picture-cache")]
+        if let Some(cache) = self
+            .app
+            .as_ref()
+            .and_then(|app| app.picture_cache.as_deref())
+        {
+            let kept = self.kept.as_ref().ok_or("the app has no folder")?;
+            let root = kept.folder.path.join("pictures");
+            return Ok(Some(Box::new(exact_windows::Reads::cached(
+                root,
+                cache.clone(),
+            )?)));
+        }
         let local = self.app.as_ref().and_then(|app| app.local.clone());
         if local.is_none() && !writes(plan) {
             return Ok(None);

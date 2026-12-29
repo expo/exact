@@ -9,6 +9,19 @@ use exact_kernel_style::style::{
 };
 use exact_kernel_style::{StyleId, StyleMask, StyleProps};
 
+/// Removing the grip alone leaves a right-to-left strip that cannot be windowed.
+pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
+    LowerError {
+        id: "lower-collection-reorder",
+        span,
+        message: format!(
+            "{target} cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. \
+             To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. \
+             Where virtualized strips are supported, use `direction=\"ltr\"` to keep virtualization."
+        ),
+    }
+}
+
 /// A fixed margin, in layout points or device pixels.
 #[derive(Clone, Copy, PartialEq)]
 enum WindowMargin {
@@ -1138,7 +1151,7 @@ impl Lowerer<'_> {
 
     /// The rules that make a list's axis CSS's and keep its index's starts
     /// prefix sums (LLP 1070 H2, §8): a row list is a
-    /// flex row of a definite height, left to right, that neither wraps,
+    /// flex row of a definite height that neither wraps,
     /// reverses nor spreads its items; its `gap` is a number of points the
     /// index counts between items. A vertical list is a block, where CSS lays
     /// out no gap.
@@ -1180,8 +1193,14 @@ impl Lowerer<'_> {
                 return err("lower-attr-value", "`scroll-start` is `start` (the default) or `end` (the list opens at its last row)", start.span);
             }
         }
-        if let Some(reorder) = literal(attrs, "reorderdrop").filter(|_| row) {
-            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on iOS, Android or web", reorder.span);
+        let strip_drop = row && literal(attrs, "reorderdrop").is_some();
+        if strip_drop {
+            if let Some(group) = literal(attrs, "reorderGroup") {
+                return err("lower-collection-reorder", "A horizontal strip moves items within one list. Remove `reorderGroup` or use vertical lists.", group.span);
+            }
+            if self.profile == super::Profile::Terminal {
+                return Err(strip_reorder_refusal("The terminal", span));
+            }
         }
         for gap in attrs
             .iter()
@@ -1204,7 +1223,7 @@ impl Lowerer<'_> {
             let refusal = match a.name.as_str() {
                 "flex-wrap" if string(a) != Some("nowrap") => Some("a wrapping virtualized list is a grid, which is not windowed"),
                 "justify-content" if !matches!(string(a), Some("flex-start" | "normal")) => Some("main-axis alignment would move the items' starts; space items with a margin on the row root"),
-                "direction" if string(a) == Some("rtl") => Some("a right-to-left virtualized row list is not windowed yet; its `scrollLeft` counts from the right edge"),
+                "direction" if !strip_drop && string(a) == Some("rtl") => Some("a right-to-left virtualized row list is not windowed yet; its `scrollLeft` counts from the right edge"),
                 _ => None,
             };
             if let Some(reason) = refusal {

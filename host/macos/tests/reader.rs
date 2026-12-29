@@ -777,7 +777,7 @@ component App:
     assert!(linked.contains("WKURLSchemeHandler"));
     let plain = links(&frame(r#""data:text/html,Book" sandbox="""#));
     assert!(!plain.contains("exact-reader") && !plain.contains("WKURLSchemeHandler"));
-    for platform in ["web", "android", "linux", "windows", "ios"] {
+    for platform in ["web", "android", "linux", "windows"] {
         let host = Some(platform);
         let errors = contract::CompileSession::for_target(host)
             .check_target(&root.join("app.contract"), host, &mut Default::default())

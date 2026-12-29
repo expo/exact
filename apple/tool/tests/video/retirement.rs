@@ -23,6 +23,8 @@ fn outgoing_video_pauses_without_losing_its_frame() {
                 &check,
                 include_str!("../../../video/PlaybackControls.swift"),
                 include_str!("../../../video/VideoResolution.swift"),
+                include_str!("../../../video/VideoStart.swift"),
+                include_str!("../../../video/VideoPart.swift"),
                 &format!("{policy}{view}}}\n{files}\n{probe}"),
                 include_str!("../../../swift/FieldCommands.swift"),
                 include_str!("../../../video/VideoSeek.swift"),
