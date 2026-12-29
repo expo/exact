@@ -358,7 +358,7 @@ fn fold_env_hooks_are_absent_by_default_and_emitted_when_selected_1245() {
 }
 
 #[test]
-fn delivery_checks_synchronous_sessions_in_single_and_shared_windows() {
+fn delivery_checks_the_plan_before_starting_each_standalone_session() {
     use super::super::{DeliveryHooks, SwiftHooks};
 
     let checks = |hooks: SwiftHooks| {
@@ -381,14 +381,17 @@ fn delivery_checks_synchronous_sessions_in_single_and_shared_windows() {
         delivery: DeliveryHooks::Origin,
         ..SwiftHooks::default()
     }));
-    assert!(!checks(SwiftHooks {
-        worker_engine: true,
-        ..view()
-    }));
-    assert!(!checks(SwiftHooks {
-        canvas: true,
-        ..view()
-    }));
+    for canvas in [false, true] {
+        let mut links = String::new();
+        SwiftHooks {
+            worker_engine: !canvas,
+            canvas,
+            ..view()
+        }
+        .emit(&mut links);
+        assert!(links.contains("func deliverySessionRefusal("));
+        assert!(links.contains("exact_apple_check_update("));
+    }
     assert!(!checks(SwiftHooks {
         resident: true,
         ..view()

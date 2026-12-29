@@ -455,7 +455,7 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             &body, "nil";
     }
     emit_activity_hooks(out, activity, scenes, hooks.restoration_lookup);
-    let split = hooks.window_host && hooks.route_split;
+    let split = hooks.presents_splits();
     let widths = || {
         let entries = hooks
             .route_splits

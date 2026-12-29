@@ -173,21 +173,12 @@ private func checkReleasedTap(_ parent: SessionView, _ wire: String) {
       node: id, opacity: 1, scale: 0.95, bg_light: 0, bg_dark: 0, flags: MotionPressFlag.hasScale)
     session.syncMotionApply([root, id])
     triggerEvent(button, .touchDown)
+    if mode != "quick" { MotionHost.attached(to: session)?.pressStates[id]?.downAt = 0 }
     if mode == "cancelThenTap" { triggerEvent(button, .touchCancel) }
     if mode != "held" {
       triggerEvent(button, mode == "cancel" ? .touchCancel : .touchUpInside)
     }
     if mode == "tapThenCancel" { triggerEvent(button, .touchCancel) }
-    if mode == "quick" {
-      for layer in [button.layer, paint] {
-        let curve = CABasicAnimation(keyPath: "transform")
-        curve.fromValue = NSValue(caTransform3D: CATransform3DMakeScale(0.95, 0.95, 1))
-        curve.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        curve.duration = 0.12
-        curve.fillMode = .backwards
-        layer.add(curve, forKey: "exact.press.transform")
-      }
-    }
     if mode == "covered" { view.addSubview(UIView(frame: row.frame)) }
     if mode == "offset" { paint.position.x += 2 }
     if mode == "moving" { row.layer.add(CABasicAnimation(keyPath: "position"), forKey: "move") }

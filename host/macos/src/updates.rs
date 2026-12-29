@@ -309,3 +309,28 @@ fn a_mac_update_keeps_the_canvas_worlds_of_the_installed_app() {
     let text = source.replace("Below", "Under");
     assert_eq!(stage(&installed, recorded(&text, true)), "staged");
 }
+
+#[test]
+fn a_mac_update_needs_swipe_reporting_beside_popover_reporting() {
+    let source = r#"component App:
+  state shown = false
+  action go:
+    shown = false
+  action changed(e: ToggleEvent):
+    shown = e.newState == "open"
+  view:
+    column:
+      column id="options" popover="auto" toggle=changed:
+        text "Menu"
+      column delete=go:
+        text "Card"
+"#;
+    let before = recorded(source, false);
+    let next = recorded(
+        &source.replace("delete=go", "delete=go toggle=changed"),
+        false,
+    );
+    let reason = stage(&before, next.clone());
+    assert!(reason.contains("swipe_toggles"), "{reason}");
+    assert_eq!(stage(&next, next.clone()), "staged");
+}

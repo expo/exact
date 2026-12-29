@@ -11,6 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 #[path = "app_head.rs"]
@@ -268,11 +269,11 @@ struct AssetFlow {
 }
 
 impl AssetFlow {
-    fn source(source: Source) -> Self {
-        Self {
+    fn source(source: Source) -> Rc<Self> {
+        Rc::new(Self {
             sources: BTreeSet::from([(source, Projection::default())]),
             ..Self::default()
-        }
+        })
     }
 
     fn extend_from(&mut self, other: &Self) {
@@ -341,12 +342,12 @@ impl AssetFlow {
     }
 }
 
-fn call_assets(f: Stdlib, stack: &mut Vec<AssetFlow>) -> AssetFlow {
+fn call_assets(f: Stdlib, stack: &mut Vec<Rc<AssetFlow>>) -> AssetFlow {
     let arity = f.arity();
     let mut args = stack.drain(stack.len().saturating_sub(arity)..);
     // Missing operands precede the values on the stack.
     let mut result = if args.len() == arity {
-        args.next().unwrap_or_default()
+        args.next().map(Rc::unwrap_or_clone).unwrap_or_default()
     } else {
         AssetFlow::default()
     };
@@ -415,16 +416,28 @@ fn analyze_flow(plan: &Plan, code: Code) -> Option<BodyFlow> {
         .map(|(i, ins)| (ins.pc, i))
         .collect();
     let mut stored: BTreeMap<Output, AssetFlow> = BTreeMap::new();
-    let returned = analyze_flow_range(plan, &insns, &pc_map, 0, insns.len(), &[], &mut stored);
+    let returned = analyze_flow_range(
+        plan,
+        &insns,
+        &pc_map,
+        0,
+        insns.len(),
+        Vec::new(),
+        &mut stored,
+    );
     Some(BodyFlow { returned, stored })
 }
 
-fn join_flow_vec(cur: &mut Vec<AssetFlow>, incoming: &[AssetFlow]) {
-    if cur.len() < incoming.len() {
-        cur.resize_with(incoming.len(), AssetFlow::default);
+// Branches share the stack prefix and enclosing locals. Joining a value
+// with itself cannot add a source, even for a deeply nested record.
+fn join_flow_vec(cur: &mut Vec<Rc<AssetFlow>>, incoming: &[Rc<AssetFlow>]) {
+    for (old, new) in cur.iter_mut().zip(incoming) {
+        if !Rc::ptr_eq(old, new) {
+            Rc::make_mut(old).extend_from(new);
+        }
     }
-    for (c, i) in cur.iter_mut().zip(incoming) {
-        c.extend_from(i);
+    if cur.len() < incoming.len() {
+        cur.extend_from_slice(&incoming[cur.len()..]);
     }
 }
 
@@ -434,7 +447,7 @@ fn analyze_flow_range(
     pc_map: &BTreeMap<usize, usize>,
     start: usize,
     end: usize,
-    init_locals: &[AssetFlow],
+    init_locals: Vec<Rc<AssetFlow>>,
     stored: &mut BTreeMap<Output, AssetFlow>,
 ) -> AssetFlow {
     #[cfg(test)]
@@ -444,11 +457,11 @@ fn analyze_flow_range(
     }
     // Plan jumps only go forward. Visit targets in instruction order so every
     // predecessor contributes before we run the shared tail, then drop the join.
-    let mut pending = BTreeMap::from([(start, (Vec::new(), init_locals.to_vec()))]);
+    let mut pending = BTreeMap::from([(start, (Vec::new(), init_locals))]);
     let mut returned = AssetFlow::default();
     while let Some((mut idx, (mut stack, mut locals))) = pending.pop_first() {
         while idx < end {
-            let mut enqueue = |target, stack: Vec<AssetFlow>, locals: Vec<AssetFlow>| {
+            let mut enqueue = |target, stack: Vec<Rc<AssetFlow>>, locals: Vec<Rc<AssetFlow>>| {
                 if target == end {
                     if let Some(top) = stack.last() {
                         returned.extend_from(top);
@@ -478,16 +491,16 @@ fn analyze_flow_range(
                     } else if s.starts_with('?') || s.starts_with('#') {
                         f.url_suffix = true;
                     }
-                    stack.push(f);
+                    stack.push(Rc::new(f));
                 }
                 Opcode::Some | Opcode::Unwrap => {
                     let mut v = stack.pop().unwrap_or_default();
-                    v.clear_url_flags();
+                    Rc::make_mut(&mut v).clear_url_flags();
                     stack.push(v);
                 }
                 Opcode::Field => {
-                    let v = stack.pop().unwrap_or_default();
-                    stack.push(v.select_field(a0 as u16));
+                    let v = stack.pop().map(Rc::unwrap_or_clone).unwrap_or_default();
+                    stack.push(Rc::new(v.select_field(a0 as u16)));
                 }
                 Opcode::LoadSlot => stack.push(AssetFlow::source(Source::Slot(a0 as u32))),
                 Opcode::LoadDerive => stack.push(AssetFlow::source(Source::Derive(a0 as u32))),
@@ -505,25 +518,25 @@ fn analyze_flow_range(
                     let count = plan.type_(TypesId(a0 as u32)).fields.len as usize;
                     let mut fields = BTreeMap::new();
                     for fi in (0..count).rev() {
-                        if let Some(mut v) = stack.pop() {
+                        if let Some(mut v) = stack.pop().map(Rc::unwrap_or_clone) {
                             v.clear_url_flags();
                             fields.insert(fi as u16, v);
                         }
                     }
-                    stack.push(AssetFlow {
+                    stack.push(Rc::new(AssetFlow {
                         fields,
                         ..AssetFlow::default()
-                    });
+                    }));
                 }
                 Opcode::List => {
                     let mut merged = AssetFlow::default();
                     for _ in 0..(a0 as usize) {
-                        if let Some(mut v) = stack.pop() {
-                            v.clear_url_flags();
+                        if let Some(v) = stack.pop() {
                             merged.extend_from(&v);
                         }
                     }
-                    stack.push(merged);
+                    merged.clear_url_flags();
+                    stack.push(Rc::new(merged));
                 }
                 Opcode::Concat => {
                     let rhs = stack.pop().unwrap_or_default();
@@ -531,21 +544,21 @@ fn analyze_flow_range(
                     // A joined value can be both a suffix on one branch and a
                     // complete asset URL on another. Keep both possibilities.
                     if lhs.has_query_or_fragment || (rhs.url_suffix && lhs.has_any_source()) {
-                        lhs.has_query_or_fragment = true;
+                        Rc::make_mut(&mut lhs).has_query_or_fragment = true;
                         stack.push(lhs);
                     } else if lhs.url_suffix {
                         // `"?v=" + version` remains a URL suffix for an outer `${icon}${suffix}`.
-                        stack.push(AssetFlow {
+                        stack.push(Rc::new(AssetFlow {
                             url_suffix: true,
                             ..AssetFlow::default()
-                        });
+                        }));
                     } else {
                         // Keep the folder of a joined path. It names no file to collect.
                         let local = lhs.strings.iter().any(|s| local_asset(s).is_some());
-                        stack.push(AssetFlow {
+                        stack.push(Rc::new(AssetFlow {
                             strings: local.then(|| "assets/".into()).into_iter().collect(),
                             ..AssetFlow::default()
-                        });
+                        }));
                     }
                 }
                 Opcode::StoreSlot => {
@@ -597,20 +610,13 @@ fn analyze_flow_range(
                     let cb_end = pc_map.get(&(a0 as usize)).copied().unwrap_or(end);
                     let mut cb_locals = locals.clone();
                     cb_locals.push(list_flow.clone());
-                    cb_locals.push(AssetFlow::default());
-                    let cb_out = analyze_flow_range(
-                        plan,
-                        insns,
-                        pc_map,
-                        idx + 1,
-                        cb_end,
-                        &cb_locals,
-                        stored,
-                    );
+                    cb_locals.push(Rc::default());
+                    let cb_out =
+                        analyze_flow_range(plan, insns, pc_map, idx + 1, cb_end, cb_locals, stored);
                     stack.push(if ins.op == Opcode::Filter {
                         list_flow
                     } else {
-                        cb_out
+                        Rc::new(cb_out)
                     });
                     next_idx = Some(cb_end);
                 }
@@ -622,22 +628,22 @@ fn analyze_flow_range(
                         stack.pop();
                     }
                     merged.clear_url_flags();
-                    stack.push(merged);
+                    stack.push(Rc::new(merged));
                 }
                 Opcode::Call => {
                     let Some(f) = Stdlib::from_wire(a0 as u8) else {
-                        stack.push(AssetFlow::default());
+                        stack.push(Rc::default());
                         idx += 1;
                         continue;
                     };
                     let out = call_assets(f, &mut stack);
-                    stack.push(out);
+                    stack.push(Rc::new(out));
                 }
                 _ => {
                     let (pop, produces) = plan.stack_effect(&ins).expect("calls handled above");
                     stack.truncate(stack.len().saturating_sub(pop));
                     if produces {
-                        stack.push(AssetFlow::default());
+                        stack.push(Rc::default());
                     }
                 }
             }

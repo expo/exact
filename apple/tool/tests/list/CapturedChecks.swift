@@ -12,6 +12,7 @@ func capturedInputChecks(_ container: UIView, frame: CGRect) async {
         "text", in: container, frame: frame, failures: &failures, observations: &observations)
     #endif
     #if CLOCK
+      try await checkTap(in: container, frame: frame, failures: &failures)
       try await checkRefusedBack(in: container, frame: frame, failures: &failures)
       try await checkLinkMenu(in: container, frame: frame, failures: &failures)
       try await checkClock(
@@ -464,5 +465,48 @@ private func checkShown(
     {
       failures.append("the platform clock did not run a single wake after the edit")
     }
+  }
+
+  @MainActor
+  private func checkTap(in container: UIView, frame: CGRect, failures: inout [String]) async throws
+  {
+    let host = testHost(in: container, frame: frame)
+    defer {
+      host.dispose()
+      host.removeFromSuperview()
+    }
+    try await settle(host)
+    let id = try target(host, kind: "press").node
+    guard let raw = host.session, let control = host.views[id] as? UIControl,
+      let motion = MotionHost.attached(to: host)
+    else { throw NSError(domain: "missing tap fixture", code: 1) }
+    motion.reduceMotionOverride = false
+    let layer = motion.paintLayerFor(id, on: host) ?? control.layer
+    let key = "exact.press.backgroundColor"
+    control.sendActions(for: .touchDown)
+    control.sendActions(for: .touchUpInside)
+    host.take()
+    if exact_session_pending_inputs(raw) != 1 || layer.animation(forKey: key)?.speed != 0 {
+      failures.append("an empty take released a queued press")
+    }
+    // Drain before the posted callback, as a layout turn can do.
+    var ran = false
+    guard exact_session_run_shown(raw, &ran), ran else {
+      throw NSError(domain: "the button did not post a press", code: 1)
+    }
+    host.take()
+    if exact_session_pending_inputs(raw) != 0 || layer.animation(forKey: key)?.speed != 1 {
+      failures.append("the consuming take did not release the button")
+    }
+    try await settle(host)
+    for _ in 0..<32 {
+      if !exact_session_back(raw) {
+        let before = tapPosition(host)
+        host.postBack(0)
+        if tapPosition(host) != before { failures.append("a refused back counted as a post") }
+        return
+      }
+    }
+    failures.append("back posts did not reach the queue limit")
   }
 #endif

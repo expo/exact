@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 29 standard packages, named `@exact/<name>`. Their
+Exact includes 30 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -72,7 +72,7 @@ a host that cannot link these providers.
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, embed a [browser tab](#exactwebview) and
+with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebview) and
 [translate text](#exacttranslation) on the device. Standalone iOS apps
 without collections or Canvas drawers in `data/` can display the map,
 translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
@@ -115,6 +115,7 @@ Check each package's entry for browser requirements.
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
+| [`@exact/login-item`](#exactlogin-item) | Open a Mac app at login | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
@@ -1718,6 +1719,23 @@ component App:
 `lock` leaves an open prompt alone, because a passcode screen of the system can
 hide the app while the person types. [Page fields](BUILTINS.md#page-fields) says when
 each host reports `"hidden"`, and how to cover content in the iOS app switcher.
+
+### `@exact/login-item`
+
+Run `exact module install login-item` to add `"@exact/login-item"` to
+`packages` in `app.json`. On macOS 13 and later, `loginItem()` reports
+the app's registration at launch, after a change and whenever the app
+becomes active. Other hosts refuse the import.
+
+The [Mac example](../docs/site/pages/platforms/macos.md#add-commands-to-the-menu-bar)
+uses two actions that need a press. `setLoginItem(enabled=true)` registers
+the main app and `setLoginItem(enabled=false)` unregisters it. Both return
+a fresh `LoginItem`. A failed request sets the mutation's error.
+`openLoginItemSettings()` opens Login Items in System Settings.
+
+- `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
+- `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
+- `launchedAtLogin` tells whether macOS opened this app at login. Changing the setting leaves this value alone.
 
 ### `@exact/local-network`
 
@@ -3748,6 +3766,36 @@ Dynamic Type does not resize the document. Use `load=` to hear when the
 document opens, including when iOS reclaims its process and the reader opens
 it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
 and leaves the chapter in place.
+
+In a standalone iOS app, put a button immediately after the passive reader
+to add an action to the text selection menu. Name the frame with
+`aria-controls`. The button appears only in the menu. Several buttons appear
+in declaration order and can use `disabled`.
+
+```contract
+component App:
+  state chapter = "data:text/html;charset=utf-8,%3Cp%3EHello%3C/p%3E"
+  state marked = ""
+  action mark(s: Selection):
+    marked = `${s.start}-${s.end}: ${s.text}`
+  view:
+    column:
+      iframe src=chapter id="chapter" sandbox="" width="100%" height=600 title="Chapter"
+      button "Mark Read" aria-controls="chapter" -exact-menu="selection" press=mark
+      text marked
+```
+
+When the person chooses the action, WebKit reads the current selection.
+Omit the trailing `Selection` parameter if the action needs only the arguments
+you supply. In the record, `text` is plain text as copied. `rects` gives one
+rectangle per line in the reader's coordinates, one per column for vertical text.
+To locate the passage, count UTF-16 code units in `document.body.textContent`
+from zero up to `start` and stop before `end`. Count every text node,
+including spaces, line breaks and ruby readings. In
+`<ruby>漢字<rt>かんじ</rt></ruby>を読む`, selecting `を読む` gives
+`start=5` and `end=8`. Copy can collapse spaces, so the length of `text`
+alone cannot tell you where the selection ends. Replacing the chapter
+invalidates an open menu action.
 
 A standalone macOS app can mount a separate browser for each tab. Give each
 mount an ID and keep it mounted to preserve its page and history. The
