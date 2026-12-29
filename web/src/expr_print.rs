@@ -587,13 +587,12 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
 pub(super) fn call(
     plan: &Plan,
     stack: &mut Vec<Entry>,
-    id: u32,
+    f: Stdlib,
     traps: &mut bool,
     ordered: bool,
     budget: Option<bool>,
     analysed: Option<&Entry>,
 ) -> Checked<Entry> {
-    let f = Stdlib::from_wire(id as u8).ok_or("resource standard function")?;
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
     if let Some(page) = budget.filter(|_| stdlib_list_stepped(f)) {
         *traps = true;

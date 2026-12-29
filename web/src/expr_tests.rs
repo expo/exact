@@ -1197,7 +1197,7 @@ for (const s of ["峰&😀!", "'''", '&&<']) {
 }
 
 #[test]
-fn a_nested_arm_can_replace_an_outer_local() {
+fn nested_arms_can_replace_an_outer_local_and_operand() {
     use exact_plan::{asm::Asm, builder::PlanBuilder};
 
     let mut plan = PlanBuilder::new(0, 0);
@@ -1205,17 +1205,20 @@ fn a_nested_arm_can_replace_an_outer_local() {
     let (other, inner, end) = (b.label(), b.label(), b.label());
     b.number(9.).bind_local();
     b.number(1.).bind_local();
+    b.number(8.).number(7.);
     b.bool(true).jump_if_false(other);
     b.number(0.).jump(end).place(other);
     b.bool(false).jump_if_false(inner);
+    b.op(Opcode::Pop, &[]).number(6.);
     b.drop_local().number(2.).bind_local();
     b.number(0.).jump(end).place(inner);
+    b.op(Opcode::Pop, &[]).number(5.);
     b.drop_local().number(3.).bind_local().number(0.);
     b.place(end).op(Opcode::Pop, &[]);
-    b.load_local(0).load_local(1).list(2);
+    b.load_local(0).load_local(1).list(4);
     let code = plan.code(b);
     let js = crate::expr::expr(&crate::plan::Plan::new(plan.plan()), code).unwrap();
-    assert_eq!(js, "[9,(true?1:(false?2:3))]");
+    assert_eq!(js, "[8,(true?7:(false?6:5)),9,(true?1:(false?2:3))]");
 }
 
 #[test]
