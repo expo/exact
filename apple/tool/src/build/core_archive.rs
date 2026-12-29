@@ -232,6 +232,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (fixed && !plan.uikit.section_rows, "exact_no_section_rows"),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.uikit.button_metrics, "exact_button_metrics"),
+            (plan.uikit.date_metrics, "exact_date_metrics"),
             (plan.uikit.sheet_return, "exact_sheet_return"),
             (plan.uikit.sheet_stops, "exact_sheet_stops"),
             (plan.uikit.modal_blur, "exact_modal_blur"),
@@ -242,9 +243,13 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.bar_menus, "exact_bar_menus"),
             (plan.uikit.leading_titles, "exact_leading_titles"),
             (plan.header_default, "exact_header_default"),
+            (plan.bar_priority, "exact_bar_priority"),
+            (plan.bar_placement, "exact_bar_placement"),
             (plan.bar_axis, "exact_bar_axis"),
             (plan.back_display, "exact_back_display"),
             (plan.uikit.tab_placement, "exact_tab_placement"),
+            (plan.uikit.tab_customization, "exact_tab_customization"),
+            (plan.uikit.compact_tabs, "exact_compact_tabs"),
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.shared_elements, "exact_shared_elements"),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
@@ -315,9 +320,13 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
+        (true, "exact_bar_priority"),
+        (true, "exact_bar_placement"),
         (true, "exact_bar_axis"),
         (true, "exact_back_display"),
         (true, "exact_tab_placement"),
+        (true, "exact_tab_customization"),
+        (true, "exact_compact_tabs"),
         (true, "exact_title_segments"),
         (true, "exact_sheet_stops"),
         (true, "exact_shared_elements"),
@@ -359,6 +368,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
+        (true, "exact_motion_results"),
         (true, "exact_motion_transaction"),
         (true, "exact_apple_motion"),
         (true, "exact_text_ranges"),
@@ -469,6 +479,8 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 pub struct UIKitFeatures {
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
+    pub(super) tab_customization: bool,
+    pub(super) compact_tabs: bool,
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
@@ -503,6 +515,7 @@ pub struct UIKitFeatures {
     /// The plan reads the push-to-start token.
     pub(super) activities: bool,
     pub(super) button_metrics: bool,
+    pub(super) date_metrics: bool,
     pub(super) slider_thumbless: bool,
     pub(super) select_wheel: bool,
     pub(super) multiple_dates: bool,
@@ -641,6 +654,8 @@ pub struct CoreArchivePlan {
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
     pub header_default: bool,
+    pub bar_priority: bool,
+    pub bar_placement: bool,
     pub bar_axis: bool,
     pub back_display: bool,
     pub title_segments: bool,
@@ -683,6 +698,7 @@ pub struct CoreArchivePlan {
     /// A reveal with `then=`.
     pub reveal_results: bool,
     pub motion_transaction: bool,
+    pub motion_results: bool,
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
@@ -751,6 +767,8 @@ impl CoreArchivePlan {
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
         self.file_picker = hooks.file_picker;
         self.uikit.tab_placement = hooks.tab_placement;
+        self.uikit.tab_customization = hooks.tab_customization;
+        self.uikit.compact_tabs = hooks.compact_tabs;
         self.mac_file_drops = hooks.file_drops;
         self.link_drags = hooks.link_moves;
         self.drag_results = hooks.drag_results;
@@ -814,6 +832,7 @@ impl CoreArchivePlan {
     pub fn uses_no_std(&self) -> bool {
         !self.development
             && !self.motion_transaction
+            && !self.motion_results
             && !self.host_requires_std
             && !self.paint_order
             && !self.bundle_version
@@ -953,6 +972,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.share_preview, "exact_share_preview"),
         (plan.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.motion_results, "exact_motion_results"),
         (plan.motion_transaction, "exact_motion_transaction"),
         (plan.motion_transaction, "exact_apple_motion"),
         (plan.text_ranges, "exact_text_ranges"),

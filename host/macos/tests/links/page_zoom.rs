@@ -6,6 +6,40 @@ use exact_macos::{
 use std::path::Path;
 
 #[test]
+fn bar_priority_selects_chrome_without_uikit_placement() {
+    let config = MacosAppConfig::defaults_for("toolbar");
+    for priority in [false, true] {
+        let attr = if priority {
+            r#"-exact-visibility-priority="high""#
+        } else {
+            ""
+        };
+        let source = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action undo:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Edit"
+            button "Undo" ATTR press=undo
+"#
+        .replace("ATTR", attr);
+        let selected = select_for_plan(&contract::compile(&source).unwrap(), &config, true);
+        assert!(selected.nav_chrome);
+        assert_eq!(selected.archive_plan.bar_priority, priority);
+        assert!(!selected.archive_plan.bar_placement);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("item.visibilityPriority ="), priority);
+        assert!(!swift.contains("installBarPlacements"));
+    }
+}
+
+#[test]
 fn page_zoom_selects_only_the_window_that_can_present_it() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello");
     let config = MacosAppConfig::load(&app).unwrap();

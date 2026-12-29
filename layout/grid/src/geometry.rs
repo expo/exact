@@ -865,7 +865,7 @@ impl ItemGeometry {
         Ok(())
     }
 
-    fn ratio_block_sizes(
+    pub(super) fn ratio_block_sizes(
         &self,
         style: &BoxStyle,
         edges: LayoutUnit,
@@ -1106,15 +1106,19 @@ impl GridFrame {
             areas,
             sizing_axis == Some(1),
             ctx.tree.calc_table(),
-        )?;
+        );
         // Only a flex container asks its items for widths in a height that it is given. One that wraps
         // in a column breaks its lines anew in that height, whenever it is known.
-        geometry.space.late_block = sizing_axis.is_none()
+        if sizing_axis.is_none()
             && child.display.child_solver() == Solver::Flex
             && !wraps_columns(child)
             && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
-            && self.height_known(item) == HeightKnown::Late;
-        Ok(geometry)
+        {
+            if let Ok(geometry) = &mut geometry {
+                geometry.space.late_block = self.height_known(item) == HeightKnown::Late;
+            }
+        }
+        geometry
     }
 
     /// CSS Grid 2 §11.5 excludes a synthesized baseline if the border box depends on a track

@@ -165,7 +165,7 @@ export function assertKindCeilings(kinds, allow = {}, wasm, functions = []) {
 }
 export const refusalSources = (game, development = false) => [
   ['game/data/src/refusal.rs', 8], ['game/session/src/refusal.rs', 77], ['game/2d/src/refusal.rs', 39],
-  ['game/render-core/src/refusal.rs', 75], ['game/collide/src/refusal.rs', 18], ['game/kinematic/src/refusal.rs', 8],
+  ['game/render-core/src/refusal.rs', 76], ['game/collide/src/refusal.rs', 18], ['game/kinematic/src/refusal.rs', 8],
   ['game/steer/src/refusal.rs', 18], ['game/camera/src/refusal.rs', 21], ['game/clips/src/refusal.rs', 45], ['game/replay/src/refusal.rs', 119],
   ['game/store/src/lending.rs', 1], ['game/store/src/refusal.rs', 6], ['game/core/src/scratch.rs', 1], ['game/core/src/present/scopes.rs', 5], ['game/core/src/content.rs', 11], ['game/scene/src/refusal.rs', 18], ['game/input/src/refusal.rs', 3], ['game/input/src/errors.rs', 8], ['game/mesh/src/refusal.rs', 1],
   ['game/core/src/save/migration.rs', 2], ...(development ? [['game/core/src/save.rs', 2]] : []), ['game/render-core/src/lit.rs', 2],
@@ -241,6 +241,7 @@ export function resolveTimestamps(game, development, argv = []) {
   return on !== off ? on > off : typeof game.timestamps === 'boolean' ? game.timestamps : development;
 }
 export const withoutWarmup = source => withoutFlag(source, null, 'WARMUP');
+export const withoutHalf = source => withoutFlag(source, null, 'HALF');
 export function withoutTimestamps(source) {
   const out = withoutFlag(source, 'gpuTimestamps', 'TIMESTAMPS');
   assert(!/timestamp-query|createQuerySet|resolveQuerySet|timestampWrites/.test(out), 'a timestamps gate was not removed; fix: guard timestamp code behind gpuTimestamps');
@@ -253,11 +254,12 @@ export function withoutCompute(source, checkRing = true) {
   return out;
 }
 /** Declares gates before authored seams, retaining each deletion-equivalent variant. */
-export function gateSeams(sources, game, sound, assets, bridge = false, warmup = false) {
+export function gateSeams(sources, game, sound, assets, bridge = false, warmup = false, half = false) {
   if (game.presentation) sources['./worker.mjs'] = presentationWorker(sources['./worker.mjs']);
   for (const id of ['./worker.mjs', './ring/ring.mjs']) {
     if (!warmup && sources[id]) sources[id] = withoutWarmup(sources[id]);
   }
+  if (!half) sources['./worker.mjs'] = withoutHalf(sources['./worker.mjs']);
   const bare = { sound: {}, assets: {}, embed: {}, gamepad: {}, osText: {}, timestamps: {}, compute: {} }, names = ['./host.mjs', './worker.mjs'], osText = !!game.osText;
   for (const name of names) {
     bare.sound[name] = soundGate(withoutGate(sources[name], 'SOUND'), false, assets, !!game.embed, bridge, !!game.gamepad, osText);
@@ -536,8 +538,8 @@ export function assertOutputDirectory(dist, tree, home, hasGit) {
 
 // LLP 1183.011 B10 adds 12 retirement lines. B9 adds 7 for typed refusals and 14 for capacity signals.
 export const runtimeCeilings = {
-  host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19 + 8 + 12 + 7 + 14 + 10,
-  shipped: 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19 + 12 + 4 + 73 + 8 + 1 + 12 + 7 + 14 + 28,
+  host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19 + 8 + 12 + 7 + 14 + 10 + 10,
+  shipped: 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19 + 12 + 4 + 73 + 8 + 1 + 12 + 7 + 14 + 28 + 10,
 };
 export const readSource = async file => (await readFile(file, 'utf8')).replaceAll('\r\n', '\n');
 export const countsTowardRuntimeBudget = (file, paths = path) =>
@@ -731,7 +733,7 @@ async function buildPage(argv, game, place) {
   if (seed) { const { ringSeed } = await import('./tests/inject.mjs'); baseSources['./ring/ring.mjs'] = ringSeed(baseSources['./ring/ring.mjs'], seed); }
   const ring = baseSources['./ring/ring.mjs'];
   baseSources['./ring/ring.mjs'] = (development ? ring : stripRingFixture(ring)).replaceAll('EXACT_GPU_TIMESTAMPS', String(timestamps));
-  const bare = gateSeams(baseSources, { ...game, frameRate, looks: development && game.looks }, gated, !!game.assets, bridge, exports.includes('pipeline_hints'));
+  const bare = gateSeams(baseSources, { ...game, frameRate, looks: development && game.looks }, gated, !!game.assets, bridge, exports.includes('pipeline_hints'), Buffer.from(wasm).includes('alias shading = f32;'));
   const files = ['fixture.wasm', 'index.html', ...(development && game.looks ? ['looks'] : [])];
   for (const name of (game.files ?? []).map(assetName)) {
     const file = declaredAsset(dist, name);

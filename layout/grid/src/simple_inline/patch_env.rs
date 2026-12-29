@@ -78,6 +78,13 @@ pub(super) fn recover_extent(
     Some(fixed + before + after)
 }
 
+/// Whether an item aligns to a baseline that others in its row can share. Its place in the row
+/// then depends on theirs.
+pub(super) fn aligns_to_baseline(grid: &BoxStyle, item: &BoxStyle) -> bool {
+    let align = item_alignment(grid, item, 1).0;
+    matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline)
+}
+
 /// A changed item with its final size and place. `in_slot` tells that the previous grid
 /// already had its fragment.
 pub(super) struct PatchedItem {
@@ -282,6 +289,8 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                 && self.geom.limits[1] == [LayoutUnit::ZERO, LayoutUnit::MAX]
     }
 
+    /// The height of the row that an unchanged item stands in and, where the item's own place
+    /// tells it, the row's start.
     pub(super) fn recover_cell_row(
         &self,
         jp: PlacedChild,
@@ -296,6 +305,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         let is_leaf = info.children.is_empty() && info.has_leaf;
         let ry = self
             .expected_offset(info.style, is_leaf, [(0, cw), (0, rh)], sz)
+            .filter(|_| !aligns_to_baseline(self.s, info.style))
             .map(|zero_off| i64::from(jp.offset.y.raw()) - i64::from(zero_off.y.raw()));
         Some((rh, ry))
     }

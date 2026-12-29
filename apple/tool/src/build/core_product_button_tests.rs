@@ -78,16 +78,9 @@ fn button_metrics_admit_supported_uikit_faces() {
             }
         }
     }
-    let add = contract::compile(
-        r##"component App:
-  state count = 0
-  action add:
-    count = count + 1
-  view:
-    button press=add buttonStyle="prominent-glass" -exact-control-size="large" accent-color="#245c46":
-      text "Add a little"
-"##,
-    )
+    let add = contract::compile(include_str!(
+        "../../../../apps/apple-appearance/glass.contract"
+    ))
     .unwrap();
     crate::admit_ios_plan(&add, dir.path(), false).unwrap();
     let mut registry = String::new();
@@ -96,6 +89,8 @@ fn button_metrics_admit_supported_uikit_faces() {
         registry.contains(r#"ButtonFace(style: 10, size: 4): ["Add", "a", "little"]"#),
         "{registry}"
     );
+    assert!(registry.contains(r#"ButtonFace(style: 11, size: 4): ["Add"]"#));
+    assert!(registry.contains(r#"ButtonFace(style: 12, size: 4): ["Increment"]"#));
     // Custom face overrides admit cleanly without pre-captured ButtonMetrics.
     let custom = button_plan(r#"font-size=20 -exact-control-size="large""#);
     crate::admit_ios_plan(&custom, dir.path(), false).unwrap();

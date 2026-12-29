@@ -217,6 +217,7 @@ impl Recipe {
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
             (shared || app.background_layers, "exact_background_layers"),
+            (shared && !canvas, "exact_motion_results"),
             (shared, "exact_motion_transaction"),
             (shared, "exact_apple_motion"),
             (shared || app.text_language, "exact_text_language"),
@@ -257,6 +258,7 @@ impl Recipe {
             ),
             (shared || app.page, "exact_page"),
             (app.activities, "exact_activities"),
+            (app.widget_values, "exact_widget_values"),
             (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
@@ -314,6 +316,7 @@ impl Recipe {
             (true, "COLOUR_SCOPES"),
             (ordinary, "IMAGES"),
             (ordinary, "REMOTE_TAB_ICONS"),
+            (ordinary, "CUSTOMIZABLE_TABS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
             (ordinary, "VECTOR_MOTION"),
@@ -701,6 +704,7 @@ pub(super) fn stamp_with<'a>(
             &host,
             options,
             surfaces,
+            false,
             super::canvas::Host::Resident(kind),
             &plan,
             None,
@@ -773,6 +777,8 @@ pub(super) fn stamp_with<'a>(
         app_fonts,
         &manifest,
     )?
+    .with_handoff(&manifest, plan.publishes_handoff())
+    .map_err(|error| Failure::check(error.message))?
     .with_languages(app, &manifest)
     .map_err(|error| Failure::check(error.message))?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);

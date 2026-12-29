@@ -294,6 +294,8 @@ pub(super) struct SimpleLine {
     pub(super) unmeasured: bool,
     /// Whether a height that the line gets later can give an image another width.
     pub(super) reads_height: bool,
+    /// Whether the height of the growing item's content was read from the layout that it keeps.
+    pub(super) settled: bool,
     pub(super) auto_main_margins: usize,
     pub(super) cross: U,
     /// Where the items that share a baseline have it.
