@@ -607,6 +607,7 @@ extension SessionView {
       containers.formUnion((unpaired + reordered + entryScope).compactMap(containerID))
     }
     var (ordered, tailOrdered) = ([UInt32](), [UInt32]())
+    updateSlotHeights(self, revision)
     var stacked = Set<Int64>()
     #if APPEARANCE
       if whole || !containers.isEmpty {
@@ -1076,3 +1077,5 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}
 
 @inline(__always) private func beginMotionResults(_: some UIView) {}
+
+@inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}

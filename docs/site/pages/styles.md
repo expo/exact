@@ -539,17 +539,21 @@ component App:
       text "Cut"
 ```
 
-This app passes `exact check` on the web, iOS, macOS, Android and Linux, so one style serves all five. The web, Android and Linux draw the `:hover` look, and only the web draws this `:focus-visible` look, an outline. The other hosts accept both and show the resting style. To show a hover look on a Mac, set a state from the element's [`hover` event](interactions.md#gestures-and-pointer-events) and choose the colour from it. Linux draws a `:focus-visible` look of the rows in the table below, and shows GTK's own focus ring too.
+All five hosts draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. Linux draws a `:focus-visible` look of the rows in the table below, and shows GTK's own focus ring too.
 
 On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
 
-A `:hover` look appears and goes away at once, unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. A `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
+On iOS and macOS the look changes at once. For a hover background, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. A colour role such as `AccentColor` leaves the resting background in place.
+
+On the web, Android and Linux it changes at once unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. On these three hosts a `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
 
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:hover` with `background-color`, `color`, `border-color`, `opacity` or `scale` | Yes | Not yet | Not yet | Yes | Yes |
+| `:hover` with `background-color` | Yes | Literal or light and dark pair | Literal or light and dark pair | Yes | Yes |
+| `:hover` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
+| `:hover` with `color` or `border-color` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:hover` with `#name:`, a child's rows | Yes | Not yet | Not yet | Yes | Yes |
 | `:focus-visible` with `background-color`, `color`, `border-color`, `opacity` or `scale`, or with `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
@@ -837,7 +841,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. It also splits a TTF face into Latin, Greek, Cyrillic and all other characters, and a browser downloads only what a page draws. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
 
 ## Reserve space for changing text
 

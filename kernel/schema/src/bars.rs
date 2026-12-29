@@ -49,6 +49,10 @@ pub mod fact {
     pub const METADATA: u32 = 1 << 17;
     /// A controlled text field in the inline title slot.
     pub const TITLE_FIELD: u32 = 1 << 21;
+    /// A select outside search controls.
+    pub const SELECT: u32 = 1 << 22;
+    /// A select with several values, or an option group inside a select.
+    pub const PAGE_CHOICE: u32 = 1 << 23;
     /// Heading `aria-level` (1..=6) shift; 0 when unspecified (ARIA default 2).
     pub const LEVEL: u32 = 18;
 
@@ -106,6 +110,13 @@ pub mod fact {
                 a.node_type == Some(NodeType::TextInput) && a.control_type == Some("search"),
                 SEARCH,
             ),
+            (
+                a.node_type == Some(NodeType::Control)
+                    && a.control_type == Some("select")
+                    && !a.opens,
+                SELECT,
+            ),
+            (a.semantic_tag == Some("optgroup"), PAGE_CHOICE),
             (a.role == Some("tablist"), TABLIST),
             (a.role == Some("status"), STATUS),
             (a.semantic_tag == Some("nav"), NAV),
@@ -175,7 +186,7 @@ pub struct HeaderShape<N> {
     /// The heading's level: 1 is the screen's own title (UIKit's large
     /// title), any other an inline one; 0 with no heading.
     pub level: u32,
-    /// The items before the heading, in order: its buttons and readouts
+    /// The items before the heading, in order: its buttons, selects and readouts
     /// (`role="status"`).
     pub leading: Vec<N>,
     /// The items after it, in order.
@@ -236,6 +247,7 @@ struct Walk<N> {
     headings: Vec<N>,
     subtitle: Option<N>,
     unplaced: Option<N>,
+    page_choice: Option<N>,
     leading: Vec<N>,
     trailing: Vec<N>,
     items: Vec<N>,
@@ -260,6 +272,16 @@ impl<N: Copy + PartialEq> Walk<N> {
             }
             if facts & (fact::HEADING | fact::TITLE_FIELD) != 0 {
                 self.headings.push(child);
+            } else if facts & fact::SELECT != 0 {
+                if facts & fact::PAGE_CHOICE != 0
+                    || tree
+                        .children(child)
+                        .into_iter()
+                        .any(|option| tree.facts(option) & fact::PAGE_CHOICE != 0)
+                {
+                    self.page_choice = Some(child);
+                }
+                self.place(child);
             } else if facts & fact::SEARCH != 0 {
                 if self.search.is_some() {
                     self.unplaced.get_or_insert(child);
@@ -313,6 +335,7 @@ enum Missing {
     Preceded,
     Suppressed,
     ExtraHeading,
+    PageChoice,
     Unplaced,
 }
 
@@ -330,6 +353,9 @@ pub fn inspect_header<T: Tree>(
                 Missing::Disabled => "navigationBar is none on this route",
                 Missing::Preceded => "the header must be the route's first child after metadata",
                 Missing::Suppressed => "the header is hidden, in a layer or has appearance none",
+                Missing::PageChoice => {
+                    "a select with optgroup or multiple belongs below the header"
+                }
                 Missing::ExtraHeading => "a navigation bar takes only one heading",
                 Missing::Unplaced => "a header without a heading needs bar items only",
             };
@@ -365,6 +391,7 @@ fn project<T: Tree>(
         headings: Vec::new(),
         subtitle: None,
         unplaced: None,
+        page_choice: None,
         leading: Vec::new(),
         trailing: Vec::new(),
         items: Vec::new(),
@@ -373,6 +400,9 @@ fn project<T: Tree>(
         tap: None,
     };
     walk.walk(tree, header, back_is_platforms);
+    if let Some(node) = walk.page_choice {
+        return Err((node, Missing::PageChoice));
+    }
     let (heading, level) = match walk.headings[..] {
         [heading] => match (tree.facts(heading) >> fact::LEVEL) & 7 {
             level @ 1..=6 => (Some(heading), level),

@@ -1106,6 +1106,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 text_language: false,
                 box_edges: false,
                 scroll_clip: false,
+                hover_look: false,
                 scroll_zoom: false,
                 inset_clip: false,
                 button_subtitles: false,

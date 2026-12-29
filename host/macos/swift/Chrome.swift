@@ -1,6 +1,12 @@
 import AppKit
 import Foundation
 
+@inline(__always) @MainActor private func toolbarSelect<T>(_: T, _: NSToolbarItem, _: UInt32)
+  -> Bool
+{
+  false
+}
+
 /// Native macOS window chrome, toolbar projection, workspace installation, drag regions,
 /// and translucent/Liquid Glass material surfaces (`Trap 24`) (`LLP 1115.002`, `LLP 1252` Slice 2).
 
@@ -181,6 +187,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
       item.view = macToolbarScopes(host, spec.nodeId, spec.enabled)
       return item
     }
+    if toolbarSelect(self, item, spec.nodeId) { return item }
     configureAction(item, spec)
     return item
   }

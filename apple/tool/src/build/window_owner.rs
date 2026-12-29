@@ -26,6 +26,7 @@ pub(crate) struct OwnerPolicy {
     pub accessory_environment: bool,
     pub document_regions: bool,
     pub inspector: bool,
+    pub split_sidebar: bool,
     pub search_detail: bool,
     pub search_controls: bool,
     pub search_tokens: bool,
@@ -109,6 +110,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     };
     let arrangement = hatch("arranged-panes");
     let inspector = selection::attached_inspectors(plan);
+    let split_sidebar = !plan.route_splits.is_empty()
+        && exact_apple_stamp::classify::unlinked_sidebar(plan).is_some();
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
         || insets.routed
@@ -150,6 +153,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || bar_width
             || vertical_bar
             || sidebar
+            || split_sidebar
             || arrangement
             || widget.is_some()
             || insets.controller
@@ -164,6 +168,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         keyboard_guide: exact_core_plan::geometry_keyboard_guide(plan),
         keyboard_tracking: exact_core_plan::geometry_keyboard_tracking(plan),
         inspector,
+        split_sidebar,
         search_controls: selection::search_controls(plan),
         search_tokens: exact_core_plan::search_tokens(plan),
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
