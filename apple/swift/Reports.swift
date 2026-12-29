@@ -158,6 +158,7 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    (scroll as? ReportingScroll)?.reportAxis = 0
     setScrollDrag(view, id, nil)
     resetPagePan(scroll)
     discardRevealTravel(scroll)

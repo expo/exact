@@ -249,6 +249,8 @@ fn a_changed_estimate_resizes_offscreen_cards_and_keeps_the_reading_card() {
     .replace("state gap = 8", "state gap = 100\n  derive w = gap");
     let mut s = boot(&source);
     let id = s.target("strip").unwrap();
+    assert_eq!(items(&s, id).len(), 6);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(1999), Some(100.));
     settle(&mut s, id, 0.);
     assert_eq!(s.window_position(id), Some((0., 2000. * 114. - 404.)));
     settle(&mut s, id, 1500. * 114. + 5.);

@@ -429,8 +429,12 @@ impl Selected {
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
         self.config.uikit.list_strip = exact_core_plan::lists::uses_strip(plan);
-        reject_if!(self.config.uikit.list_strip && (!standalone || origin || matches!(self.own, Some(Own::Seed | Own::DynamicCore))) =>
-            exact_apple_stamp::classify::STRIP_REMEDY.into());
+        if !app_host {
+            list_placement::check_unlinked(plan)?;
+        } else {
+            reject_if!(self.config.uikit.list_strip && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore))) =>
+                exact_apple_stamp::classify::STRIP_REMEDY.into());
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_pins = true;

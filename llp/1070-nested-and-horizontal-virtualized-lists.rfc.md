@@ -53,9 +53,12 @@ one with `display="none"` takes none. The index records which items have no box,
 since a width of zero does not tell. A change of the gap keeps the measured
 widths and the item under the finger.
 
-Only a standalone UIKit product that uses a strip links the gap field in its
-index. A computed width estimate subscribes to the cells it reads. When the
-estimate changes, one pass updates unmeasured and invalidated widths.
+Standalone iOS release apps link the gap field only when they use a strip.
+A strip evaluates its width estimate before it builds the index and chooses
+the first window. Unless the app sets `initial-item-count`, that window covers
+512 estimated points, rounded up to a whole card and limited to 16 cards.
+A computed width estimate subscribes to the cells it reads. When it changes,
+one pass updates unmeasured and invalidated widths.
 Measured cards keep their widths and hidden cards stay hidden. The window
 restores the reading key and measures the mounted cards. A refused turn
 restores the previous estimate and widths.

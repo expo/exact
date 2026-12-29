@@ -725,7 +725,6 @@ impl Options {
             policy: None,
             start_end: false,
         };
-        let mut initial = None;
         for b in bindings(p, id).filter(|b| b.kind == BindingKind::Prop) {
             let Some(prop) = PropId::from_wire(b.id) else {
                 continue;
@@ -795,7 +794,7 @@ impl Options {
                 (InitialItemCount, Ok(Literal::Number(n)))
                     if crate::vocab::f64_fract_is_zero(n) && (1.0..=64.0).contains(&n) =>
                 {
-                    initial = Some(n as usize);
+                    opt.initial = n as usize;
                 }
                 (InitialItemCount, _) => return Err("list.initial-count"),
                 (ReachMargin, Ok(Literal::Str(s))) => {
@@ -825,9 +824,6 @@ impl Options {
                 _ => {}
             }
         }
-        opt.initial = initial.unwrap_or_else(|| {
-            crate::vocab::float::ceil(512.0 / opt.estimate).clamp(1.0, 16.0) as usize
-        });
         Ok(opt)
     }
 }

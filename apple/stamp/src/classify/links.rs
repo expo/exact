@@ -8,12 +8,13 @@ pub fn unlinked_delivery(plan: &Plan) -> Option<(&'static str, &'static str)> {
 
 pub const STRIP_REMEDY: &str = "Build a standalone UIKit app to window a horizontal list, or omit virtualized=true to build every item.";
 
+pub fn unlinked_list_strip(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::lists::uses_strip(plan).then_some(("list.window-axis", STRIP_REMEDY))
+}
+
 /// An initial end position requires a host that answers placement requests
 /// (LLP 1172.002.001). Following later appends is independent.
 pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    if exact_core_plan::lists::uses_strip(plan) {
-        return Some(("list.window-axis", STRIP_REMEDY));
-    }
     exact_core_plan::lists::starts_at_end(plan).then_some((
         "list.window-policy",
         r#"Opening a list with scroll-start="end" requires a per-app UIKit link with list placement. Use scroll-start="start" on this host."#,
