@@ -805,9 +805,9 @@ fn build_at(
             && !canvas
             && !companion
             && !own.packages.selected()
-            && !own.config.wakelock
+            && !own.config.screen_requests()
+            && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()
-            && !own.config.uikit.orientationlock
             && !commands.requires_direct_session()
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
@@ -1401,19 +1401,7 @@ fn build_at(
         hooks
     } else {
         sources.push(root().join("apple/swift/Reference.swift"));
-        swift_hooks::SwiftHooks {
-            typography,
-            native_hints,
-            document_head: is_resident,
-            colour_scopes: is_resident,
-            alerts: is_resident,
-            visual_effects: is_resident,
-            snap: is_resident,
-            scrolls_left: is_resident,
-            hrefs: is_resident,
-            viewport: is_resident,
-            ..Default::default()
-        }
+        swift_hooks::SwiftHooks::without_a_plan(typography, native_hints, is_resident)
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });

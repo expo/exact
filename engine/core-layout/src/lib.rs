@@ -158,6 +158,9 @@ pub struct CoreLayoutDriver {
     /// Recheck these boxes even without a solver receipt. A new leaf can move
     /// its first line and a change of controller can move the local origin.
     releafed: Vec<SlotId>,
+    /// Whether a box has begun or ceased to be fixed or to contain fixed boxes. It can stay where
+    /// it is in the layout and still be published elsewhere (`moved_right`).
+    refixed: bool,
     /// The list of roots a flush lays out, empty between flushes.
     root_specs: Vec<(NodeKey, ConstraintSpace, Solver)>,
     undo: UndoLog,
@@ -505,6 +508,7 @@ impl CoreLayoutDriver {
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
+            refixed: false,
             root_specs: Vec::new(),
             undo: UndoLog::default(),
             text_edit: None,
@@ -813,6 +817,7 @@ impl LayoutDriver for CoreLayoutDriver {
         self.job.begin_txn();
         self.txn_active = true;
         self.releafed.clear();
+        self.refixed = false;
         debug_assert!(self.undo.is_empty());
         debug_assert!(self.meta_saved.is_empty());
         debug_assert!(self.text_saved.is_empty());
@@ -1093,6 +1098,7 @@ impl LayoutDriver for CoreLayoutDriver {
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
         let kind = meta.kind;
         let was_baseline = meta.style.align == exact_core::style_ir::Align::Baseline;
+        let turned = meta.style.scrolls_left() != style.scrolls_left();
         let switched = self.is_tier2_text(kind, &meta.style) != self.is_tier2_text(kind, style);
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
@@ -1125,8 +1131,11 @@ impl LayoutDriver for CoreLayoutDriver {
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
         let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
-        let renested = redisplayed || contained(&old) != contained(&box_style);
+        let refixed = contained(&old) != contained(&box_style);
+        self.refixed |= refixed;
+        let renested = redisplayed || refixed;
         self.set_solver_style(key, box_style);
+        self.releafed.extend(turned.then_some(id));
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
         }
