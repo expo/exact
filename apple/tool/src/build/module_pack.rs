@@ -442,10 +442,11 @@ pub(super) fn compile_icon(
     } else {
         exact_apple_stamp::icons::launch_colour(&manifest.json)
     };
-    let mut sets = exact_apple_stamp::icons::catalog(app, &manifest.json, archive)?;
-    if watch {
-        sets.retain(|(name, _)| *name == "AppIcon");
-    }
+    let sets = if watch {
+        exact_apple_stamp::icons::watch_catalog(app, &manifest.json)?
+    } else {
+        exact_apple_stamp::icons::catalog(app, &manifest.json, archive)?
+    };
     if sets.is_empty() && launch.is_none() {
         return Ok(());
     }

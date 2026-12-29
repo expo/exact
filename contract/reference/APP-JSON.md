@@ -707,8 +707,7 @@ For a watch, run `rustup target add aarch64-apple-watchos` and
 own. Sign `Watch/<Name>.app` with that profile and `watch-entitlements.plist`, then sign the iPhone
 app with `entitlements.plist`. Both files are beside the iPhone app. For the App Store, build with
 `mobile_worker.py ios-payload` or your own archive, sign it, and import it with
-[`ios-archive`](../../toolchain/guides/store.md#prepare-on-a-mac). The build gives the watch app no
-icon of its own.
+[`ios-archive`](../../toolchain/guides/store.md#prepare-on-a-mac).
 
 ### Tool metadata on iOS
 
