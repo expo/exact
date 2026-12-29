@@ -369,12 +369,12 @@ pub fn plan_restarts_session(plan: &Plan) -> bool {
 
 /// Whether `p` invokes `setScheme(...)`.
 pub fn plan_uses_set_scheme(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "setScheme")
+    exact_core_plan::calls_command(p, "setScheme")
 }
 
 /// Whether `p` invokes `openWindow(...)`.
 pub fn plan_uses_open_window(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "openWindow")
+    exact_core_plan::calls_command(p, "openWindow")
 }
 
 /// Whether `p` can start a second Android activity: a route declares `window=`, an action

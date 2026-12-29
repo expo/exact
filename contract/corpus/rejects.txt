@@ -5332,3 +5332,34 @@ component App:
     list id="words" virtualized=true height=120 estimated-item-height=40:
       for word in ["A", "B"] key=word:
         text word
+---
+== type-visit-visible
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text (visitVisible() ? "Shown" : "Covered")
+---
+== syntax-visit-visible
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      Clock()
+      outlet
+component Home:
+  view:
+    Clock()
+component Clock:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  task clock when visitVisible():
+    every(1000, beat)
+  view:
+    text `${beats}`

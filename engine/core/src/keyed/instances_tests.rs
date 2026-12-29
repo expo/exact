@@ -2,7 +2,7 @@ use super::*;
 use alloc::{format, string::ToString, vec};
 
 fn site(map: &mut Instances<u32>, key: &str) {
-    map.bind(key.into(), 0, &Context::default());
+    map.bind(key, 0, &Context::default());
 }
 
 #[test]
@@ -135,28 +135,22 @@ fn patches_share_the_local_address_and_preserve_other_sites() {
     for i in 0..7 {
         let key = format!("/0:1:a/{i}");
         let ctx = live
-            .enter(
-                &Instances::default(),
-                &writes,
-                &root,
-                key.clone(),
-                None,
-                i,
-                || Ok::<_, ()>(BTreeMap::from([(0, i as u32)])),
-            )
+            .enter(&Instances::default(), &writes, &root, &key, None, i, || {
+                Ok::<_, ()>(BTreeMap::from([(0, i as u32)]))
+            })
             .unwrap();
-        live.bind(key, i as u32, &ctx);
+        live.bind(&key, i as u32, &ctx);
     }
     site(&mut live, "/0:1:b/0");
-    live.make("/0:1:tab".into());
+    live.make("/0:1:tab");
 
     let mut render = Instances::default();
     let ctx = render
-        .enter(&live, &writes, &root, address.into(), None, 0, || {
+        .enter(&live, &writes, &root, address, None, 0, || {
             Err("reinitialized a retained local")
         })
         .unwrap();
-    render.bind(address.into(), 2, &ctx);
+    render.bind(address, 2, &ctx);
     let next = live.staged(&["/0:1:a".into(), "/0:1:b".into()], &[], render);
     let (key, _) = next.frames.get_key_value(address).unwrap();
     let (owner, value) = next.site(address).unwrap().1.owner_slot(0).unwrap();
@@ -174,9 +168,7 @@ fn patches_share_the_local_address_and_preserve_other_sites() {
     let current = next.frames.get(address).unwrap().locals.as_ref().unwrap();
     assert!(Rc::ptr_eq(retained, current));
     let writes = LocalWrites::from([(address.into(), BTreeMap::from([(0, 42)]))]);
-    let (_, updated) = next
-        .locals(address.into(), &writes, || Err("lost local"))
-        .unwrap();
+    let (_, updated) = next.locals(address, &writes, || Err("lost local")).unwrap();
     let updated = updated.unwrap();
     assert_eq!(updated.len(), 1);
     assert_eq!(*updated[0].1.value.borrow(), 42);
@@ -187,10 +179,10 @@ fn patches_share_the_local_address_and_preserve_other_sites() {
 fn patch_handles_partially_empty_target_tables() {
     let ctx = Context::default();
     let mut base = Instances::<u32>::default();
-    base.make("/0/panel".into());
+    base.make("/0/panel");
     let mut render = Instances::<u32>::default();
     for i in 0..8u32 {
-        render.bind(format!("/0/row/{i}"), i, &ctx);
+        render.bind(&format!("/0/row/{i}"), i, &ctx);
     }
     let next = base.staged(&[], &[], render.clone());
     assert_eq!(next.sites.copied_from(&render.sites), 0);
@@ -203,7 +195,7 @@ fn patch_handles_partially_empty_target_tables() {
     let mut base2 = Instances::<u32>::default();
     site(&mut base2, "/0/keep/0");
     let mut render2 = Instances::<u32>::default();
-    render2.make("/0/fresh".into());
+    render2.make("/0/fresh");
     let next2 = base2.staged(&[], &[], render2.clone());
     assert_eq!(next2.frames.copied_from(&render2.frames), 0);
     assert!(next2.made("/0/fresh"));

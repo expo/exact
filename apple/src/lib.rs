@@ -1386,6 +1386,8 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
+#[cfg(all(target_vendor = "apple", any(exact_app_secrets, exact_live_queries)))]
+pub mod app_bundle;
 #[cfg(feature = "gestures")]
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]

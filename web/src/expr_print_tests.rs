@@ -4,8 +4,8 @@ use super::*;
 fn short_circuit_chains_print_each_operand_once() {
     let mut js = "(start)".to_owned();
     for _ in 0..6 {
-        js = conditional(&format!("(!{js})"), "allow", &js);
         js = conditional(&js, "ready", &js);
+        js = conditional(&format!("(!{js})"), "allow", &js);
     }
     assert_eq!(js.matches("start").count(), 1);
     assert_eq!(js.matches("||").count(), 6);
@@ -95,4 +95,36 @@ for (const [s0, first, rest, count, label, picked] of [
 }}"#
     );
     crate::tests::run_js(&probe);
+}
+
+#[test]
+fn an_actions_arguments_are_bound_in_one_call() {
+    let html = crate::expr_tests::build(
+        r#"source save() -> string:
+  url "https://expr.example/save"
+  method "POST"
+component App:
+  state first = "a"
+  state seen = ""
+  derive joined = first + "!"
+  mutation saved as shape string
+  action edit(value: string):
+    first = value
+  action pick(left: string, right: string):
+    seen = left + right
+  action submit:
+    send saved = save()
+  view:
+    column:
+      input value=first input=edit aria-label="First"
+      button "Pick" press=pick(first, joined)
+      button "Save" press=submit
+      text seen
+"#,
+    )
+    .unwrap();
+    let (_, call) = html.split_once("((p0,p1)=>{").expect("one call");
+    let (_, values) = call.split_once("})(").unwrap();
+    let values = values.split(");").next().unwrap();
+    assert!(!values.contains("=>"), "{values}");
 }
