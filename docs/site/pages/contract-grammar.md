@@ -136,12 +136,14 @@ Write tests (`test`) and top-level properties (`always`, `after` and `never`) in
 ### use
 
 ```text
-use      = "use" ( names | "{" names [ "," ] "}" ) "from" STRING [ "by" "platform" ] NL ;
+use      = "use" ( names | "{" names [ "," ] "}" | "*" "as" NAME ) "from" STRING [ "by" "platform" ] NL ;
 names    = use-name { "," use-name } ;
 use-name = NAME [ "as" NAME ] ;
 ```
 
 `use Card, Row as ListRow from "./parts.contract"` brings in declarations from another file. The specifier is a relative `.contract` path, a built-in `exact:` module (`exact:content`, `exact:motion`) or a package name. A TypeScript or JSON file cannot be imported (`contract-no-imports`): call its exports as a [source](typescript.md), or read a JSON file with [`data`](#data).
+
+`use * as shop from "./shop.contract"` lets this file call the other file's functions, record constructors and package operations as `shop.total(cart)`. Only the names that the file calls are imported. To use a component, a style or a type name, import it by name. The alias must differ from every other name in the file, including its states and parameters and the members of its component in other files (`contract-use-shadows`, `contract-use-duplicate`).
 
 With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. `parts.contract` must exist, and its path must start with `./` or `../`. Both files declare each name in the line, with the same props, callbacks, slots, parameters, results, fields and values (`contract-use-interface`). See [Use another file on one platform](contract.md#use-another-file-on-one-platform) and [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 
@@ -308,13 +310,13 @@ style        = "style" NAME block(style-line)
 style-params = NAME ":" type-expr { "," NAME ":" type-expr } [ "," ] ;
 style-line   = row | style-state | part | media ;
 row          = NAME "=" value { NAME "=" value } NL ;
-style-state  = [ "&" ] ":" ( "hover" | "active" | "focus-visible" | "disabled" | "checked" ) block(row)
+style-state  = [ "&" ] ":" ( "hover" | "active" | "focus-visible" | "disabled" | "checked" | "destructive" | "has(:active)" ) block(row)
              | ":" ( "hover" | "active" ) "::slider-thumb" block(row) ;
 part         = "::" NAME block(row) ;
 media        = "@media" "(" ( "min-width" | "max-width" ) ":" NUMBER [ "px" ] ")" block(media-line)
              | "@media" "(" "prefers-reduced-motion" ":" "reduce" ")" block(media-line)
              | "when" "env" "." "reducedMotion" block(media-line) ;
-media-line   = row | part | [ "&" ] ":" ( "active" | "disabled" | "checked" ) block(row) ;
+media-line   = row | part | [ "&" ] ":" ( "active" | "disabled" | "checked" | "destructive" ) block(row) ;
 ```
 
 ```contract
@@ -349,7 +351,7 @@ component App:
 - `style Child = Base with:` copies `Base` and changes some rows. Neither can have parameters. Instead, put only the added rows in a style of their own and apply both, as in `style=[Base(active), Child(active)]`.
 - A style with parameters can compute its rows. Apply it with `style=Inset(amount)` or inside `style=[…]`.
 - The rows in a plain style are literals (plus unquoted `animation-timeline=Name` for a declared `timeline`).
-- `@media` widths take a nonnegative pixel number (`600px` or `600`); other units are refused (`syntax-media-unsupported`). `:hover` and `:focus-visible` cannot go inside `@media` (`lower-media-state-literal`).
+- `@media` widths take a nonnegative pixel number (`600px` or `600`); other units are refused (`syntax-media-unsupported`). `:hover` and `:focus-visible` cannot go inside `@media` (`lower-media-state-literal`), and neither can `:has(:active)` (`lower-state-literal`).
 
 [Style parts and states](#style-parts-and-states) lists the names that `::` and `:` accept and the hosts that draw them.
 
@@ -1681,7 +1683,7 @@ The size rows accept lengths, percentages and the [intrinsic sizing keywords](st
 
 ### Style parts and states
 
-A part styles a piece that the host draws inside an element. A state styles an element while it is hovered, pressed, focused, disabled or checked. Write either as an indented block, in a `style` or under an element, before the children.
+A part styles a piece that the host draws inside an element. A state styles an element while it is hovered, pressed, focused, disabled, checked or marked destructive. Write either as an indented block, in a `style` or under an element, before the children.
 
 ```contract
 style Field:
@@ -1735,9 +1737,9 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |
-| `:disabled`, `:checked` | All five |
+| `:disabled`, `:checked`, `:destructive` | All five. `:destructive` reads a `button`'s [`destructive` flag](styles.md#states), and other elements refuse it. |
 
-A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).
+A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, list rows also accept `:has(:active)`, and native controls accept `:focus-visible` with `outline*` rows. `:hover`, `:focus-visible` and `:has(:active)` require literal rows (`lower-state-literal`), while `:active`, `:disabled`, `:checked` and `:destructive` accept expressions on an element (inside a plain `style`, all rows are literals).
 
 An element's own `:hover`, `:focus-visible` or `:active` can hold blocks for the children it names: `#dot:` and rows, which are literals. The name is the `id` of an element inside it, written in the same component and outside any `for` between the two (`syntax-state`). A `style`, an `atom` and `@media` take no such blocks. [Styles](styles.md) has an example.
 
@@ -2074,7 +2076,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
-| `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web, Android and Linux) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
+| `load` | `image`, `iframe` | An optional `ImageLoadEvent` on an `image`. An `iframe` passes no record. | On an `image`, web, iOS, macOS, Android, Linux and Windows. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
 | `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux and macOS on a [file `input`](#records-and-lists). macOS on a [Finder drop target](#drag-drop-and-reorder). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
@@ -2417,7 +2419,7 @@ The fields of each record, in order, with each field's Contract type.
 | `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `isPrimary: bool`, `characterRange: CharacterRange?` ([web, iOS and macOS](#pointer)) |
 | `CharacterRange` | `start: number`, `end: number` |
 | `HoverEvent` | `x: number`, `y: number`, `width: number`, `height: number`, `pointerType: string` (`"mouse"` or `"pen"`) |
-| `ImageLoadEvent` | `naturalWidth: number`, `naturalHeight: number`: the size of the file in CSS pixels, upright and before layout scales it (web, Android and Linux). An SVG with neither a size nor a `viewBox` is 300 by 150 on the web and Linux. With only a `viewBox`, Linux takes the size from it and a browser can answer another. Android takes no SVG file. A symbol is a square: one em on Android, the size of body text on Linux |
+| `ImageLoadEvent` | `naturalWidth: number` and `naturalHeight: number` give the upright size of the source in whole CSS pixels, before scaling to fit the box. When the source changes, the next `load` gives the new size. An SVG with neither a size nor a `viewBox` gives 300 by 150 on the web, iOS, macOS and Linux. With only a `viewBox`, Linux takes its size and a browser can give another. Android and Windows take raster files. Symbols use their layout size, which is one em square on Android and a square the size of body text on Linux. |
 | `TapEvent` | `offsetX: number`, `offsetY: number` |
 | `PanEvent` | `dx: number`, `dy: number`, `clause: number` |
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
@@ -2709,7 +2711,7 @@ and returns immediately.
 | `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS |
 | `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if iOS accepted the handoff or `"failed"` otherwise. | Standalone iOS |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
-| `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | macOS and Android, in a standalone app. Web, in an app whose `app.ts` exports `shareFiles` |
+| `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | iOS with UIKit, macOS, standalone Android, Windows from a press, and web with `shareFiles` in `app.ts` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
 | `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS, Android and Linux for file, date, time and select. iOS and Android for datetime-local. iOS and Linux for color. macOS for files. Web for files with a module that picks them. |
@@ -2722,7 +2724,7 @@ and returns immediately.
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
 | `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, iOS, macOS, Android |
-| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, Linux, and standalone iOS and macOS without a `collection` or, on iOS, a `canvas` drawer |
+| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, Android, Linux, and standalone iOS and macOS without a `collection` or, on iOS, a `canvas` drawer |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |

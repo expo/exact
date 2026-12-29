@@ -24,7 +24,7 @@ a host that cannot link these providers.
   and [Android](#record-video-on-android), these apps can also record
   video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
-  apps without an account collection, can read the clipboard's text with
+  apps, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. The same Android and Linux apps can copy a picture
@@ -33,8 +33,9 @@ a host that cannot link these providers.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
-  choose contacts with [`@exact/contacts`](#exactcontacts) and photos or videos
-  with [`pickMedia`](#exactphotos).
+  choose contacts with [`@exact/contacts`](#exactcontacts).
+- Standalone iOS, macOS and Android apps without collections can let a person
+  choose photos or videos with [`pickMedia`](#exactphotos).
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   The Android apps can also read [how the app ended before](#read-how-the-app-ended-before)
@@ -1065,14 +1066,17 @@ by asking to read it. In a test, answer it with
   `readText`, `writeItems`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
-- On Linux, omit account collections. With `app.ts` or a device-local
-  collection, omit network requests and remote images. With a collection,
+- On Linux, omit network requests and remote images beside `app.ts` or a
+  device-local collection. An app with an
+  [account collection](../docs/site/pages/sign-in.md) sends only the requests
+  of its sign-in and its profile. With either collection,
   use a press to read text or call `copyText` or `writeText`. The only other
-  package the app can use is `@exact/notifications`.
-- A Linux app with [reminders](#exactnotifications) can use `readText`,
-  `writeHtml`, `writeUrl`, `writeImage` and `clipboardKinds`, even with a device-local
-  collection or `app.ts`. It cannot use `writeText` or `copyText`. The
-  [limits on copying text](BUILTINS.md#copy-text) apply to both calls.
+  package the app can use is `@exact/notifications`, and only without an
+  account.
+- A Linux app with [reminders](#exactnotifications) can use each of these
+  calls, even with a device-local collection or `app.ts`. The
+  [limits on copying text](BUILTINS.md#copy-text) apply to `writeText` and
+  `copyText`.
 
 #### Test clipboard calls
 
@@ -2586,9 +2590,9 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, `copyText`, `writeText`, `exactPage`,
-network requests, remote images and other native modules or views. They can
-use the other [clipboard calls](#exactclipboard).
+controls such as checkboxes and shortcuts, `exactPage`, network requests, remote
+images and other native modules or views. They can use the
+[clipboard](#exactclipboard).
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).

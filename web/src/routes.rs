@@ -8,7 +8,7 @@ use crate::{
     active::{events::replace_once, reached, single_visit, visit_row},
     census::Census,
     diagnostic::unsupported,
-    plan::Plan,
+    plan::{has_prop, Plan},
     projection::{nodes, props, Page},
 };
 use exact_kernel_style::PropId;
@@ -1013,6 +1013,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .next()
         .ok_or("route landing needs a root node")?;
     let root = format!("r.querySelector('[data-k=n{root}]')");
+    let adaptive = !plan.route_splits.is_empty();
     let frames = plan
         .nodes
         .iter()
@@ -1020,16 +1021,13 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .filter(|(_, node)| visit_row(plan, node).is_some() || single_visit(plan, node))
         .map(|(site, _)| format!("[data-k^='n{site}[']"))
         .collect::<Vec<_>>();
+    let query = |selector: &str| format!("r.querySelector(`{selector}`)||{root}");
+    let key = r#"[data-k$=',"${visit[0]}:0"]]']"#;
     let pane = match frames.as_slice() {
-        _ if !plan.route_splits.is_empty() => {
-            format!(r#"r.querySelector(`[data-exact-visit="${{visit[0]}}"]`)||{root}"#)
-        }
+        _ if adaptive => query(r#"[data-exact-visit="${visit[0]}"]"#),
         [] => root,
-        [frame] => format!(r#"r.querySelector(`[data-k$=',"${{visit[0]}}:0"]]']{frame}`)||{root}"#),
-        _ => format!(
-            r#"r.querySelector(`[data-k$=',"${{visit[0]}}:0"]]']:is({})`)||{root}"#,
-            frames.join(",")
-        ),
+        [frame] => query(&format!("{key}{frame}")),
+        _ => query(&format!("{key}:is({})", frames.join(","))),
     };
     let overlay = (0..plan.nodes.len()).any(|id| {
         dialog_or_popover(plan, id)
@@ -1062,12 +1060,9 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     source = select_template(&source, "overlay-scroll", overlay);
     let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
     // A list beside its detail is not on top.
-    let headings = if split::selected(plan) {
-        "' :is(h1,h2,h3,h4,h5,h6,[role=heading]):not([data-route-top=false] *)'"
-    } else {
-        "' :is(h1,h2,h3,h4,h5,h6,[role=heading])'"
-    };
-    source = source.replace("/*headings*/", headings);
+    let hidden = pick(split::selected(plan), ":not([data-route-top=false] *)");
+    let headings = format!("' :is(h1,h2,h3,h4,h5,h6,[role=heading]){hidden}'");
+    source = source.replace("/*headings*/", &headings);
     let pane_frames = pane_frames(plan);
     let frame = choose(pane_frames, "data-route-pane", "data-route-frame");
     source = source.replace("/*frame*/", frame);
@@ -1093,6 +1088,12 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let native = ops.shorten || plan.facts.development || one_document(plan);
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
+    let split_field = adaptive && !blur.is_empty();
+    let shell = plan.facts.route_options.client_shell;
+    let autofocus = (shell || split_field) && has_prop(plan.view_bindings(), PropId::Autofocus);
+    let source = select_template(&source, "split-editor", split_field && autofocus);
+    let source = select_template(&source, "editor-only", !shell);
+    let source = select_template(&source, "arrival-autofocus", autofocus);
     let source = select_template(&source, "field-blur", !blur.is_empty());
     let source = select_template(&source, "tx-split", plan.facts.tx_split);
     let source = select_template(&source, "cold-continuation", crate::regions::eligible(plan));
@@ -1115,9 +1116,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let bare = crate::tx_opt::no_resources(plan, plan.facts.development);
     let source = select_template(&source, "route-delivery", !options.deferred_local && !bare);
     let source = select_template(&source, "tab-focus", plan.routes.iter().any(|r| r.tab));
-    let autofocus = plan.facts.route_options.client_shell
-        && crate::plan::has_prop(plan.view_bindings(), PropId::Autofocus);
-    let source = select_template(&source, "arrival-autofocus", autofocus);
     let visit_params = parameterized || options.has_continuation;
     let source = select_template(&source, "path-params", parameterized);
     let source = select_template(&source, "visit-params", visit_params);
@@ -1169,7 +1167,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     }
     let slots = crate::resource::slots(plan);
     let source = kept::session(plan, &source, plan.facts.development)?;
-    let source = select_template(&source, "split-push", !plan.route_splits.is_empty());
+    let source = select_template(&source, "split-push", adaptive);
     let source = select_template(&source, "mint-id", redo || ops.replace);
     let source = select_template(&source, "redo", redo);
     let source = select_template(&source, "saved-router", redo && ops.saved);
@@ -1201,19 +1199,14 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let arrival_overlay = [pick(overlay, OVERLAY), pick(embed, EMBED_MODAL)].concat();
     // A navigationSplit push moves focus into the detail. Adaptive columns
     // keep focus in an interactive list while its selected detail changes.
-    let covered = if plan.route_splits.is_empty() && split::bound(plan) {
-        ",[data-route-top=false]:not([data-route-width]),[data-route-top=false]:not([data-route-width]) *"
-    } else if !plan.route_splits.is_empty() {
-        ",[data-route-top=false]:not([data-route-list]),[data-route-top=false]:not([data-route-list]) *"
-    } else if split::selected(plan) {
-        ",[data-route-top=false],[data-route-top=false] *"
-    } else {
-        ""
-    };
+    let width = pick(split::bound(plan), ":not([data-route-width])");
+    let exclude = choose(adaptive, ":not([data-route-list])", width);
+    let covered = format!("[data-route-top=false]{exclude}");
+    let cover = pick(split::selected(plan), format!(",{covered},{covered} *"));
     crate::bindings::hooks(
         &source,
         &[
-            ("/*arrival.cover*/", covered),
+            ("/*arrival.cover*/", &cover),
             ("/*arrival.pane*/", &pane),
             ("/*arrival.overlay*/", &arrival_overlay),
             ("/*route.blur*/", &blur),

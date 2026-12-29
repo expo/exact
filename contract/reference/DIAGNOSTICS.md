@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `image-load-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -10503,6 +10503,7 @@ component A:
 ### `contract-ts-driver`
 
 ```text
+A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest
@@ -10592,6 +10593,7 @@ saved entry `…` is no longer declared; rebuild the bake
 ### `contract-use-duplicate`
 
 ```text
+`use * as …` takes the name `…`, which another `use` brings too; choose another alias
 `use …` brings the … `…` declared in …, and another `use` already brought the one declared in …: a declaration is its file's, however alike the two read; declare it once and `use` it from that file, or rename one with `as`
 ```
 
@@ -10618,6 +10620,13 @@ Import `…` from an app or package source.
 ```text
 `…` is a shape declared in `…`, and this file's `…` is a `fn`; rename one, then name the shape in a `use`
 `…` is a … declared in `…`, which this file does not name
+```
+
+### `contract-use-namespace`
+
+```text
+`…` is a …, and `use * as` reaches only what an expression or an action can call: import it by name, as in `use … from "…"`
+`…`, from `use * as …`, can only be called through, as in `….…(…)` in an expression or an action: import a component, a style or a type by name, as in `use … from …`
 ```
 
 ### `contract-use-package`
@@ -10655,6 +10664,7 @@ keep the app and its Contract source on the same filesystem path root
 ### `contract-use-shadows`
 
 ```text
+`use * as …` takes the name `…`, which already has a meaning in this file; choose another alias
 `use …` brings a … `…` that this file declares too; rename one with `as`
 ```
 
@@ -11326,12 +11336,6 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 `…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Omit `within` or target web, iOS, macOS, Android or Linux.
-```
-
-### `image-load-target`
-
-```text
-`…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action, or target web, Android or Linux.
 ```
 
 ### `ios-driving`
