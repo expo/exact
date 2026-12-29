@@ -218,6 +218,31 @@ fn called(app: &App, target: &str) -> Vec<String> {
 }
 
 #[test]
+fn an_imported_predicate_selects_package_calls_before_files_merge() {
+    let app = counted("    if onIos(page):\n      setAppBadge(count=left)", "");
+    let source = std::fs::read_to_string(app.0.join("app.contract")).unwrap();
+    app.write(
+        "app.contract",
+        &source.replace(
+            "type Page = { platform: string }",
+            r#"use { Page, apple as onIos } from "./device.contract""#,
+        ),
+    );
+    app.write(
+        "device.contract",
+        r#"type Page = { platform: string }
+fn apple(p: Page) -> bool = p.platform == "ios"
+"#,
+    );
+    assert_eq!(refusals(&app, Some("android")), []);
+    assert!(called(&app, "android").is_empty());
+    assert_eq!(
+        called(&app, "ios"),
+        ["local/@exact/notifications setAppBadge"]
+    );
+}
+
+#[test]
 fn a_call_is_judged_and_linked_only_where_its_arm_runs() {
     let badge = |package: &str| vec![format!("{package} setAppBadge")];
     for (body, more, runs) in [
@@ -481,12 +506,12 @@ fn the_package_of_another_arm_is_still_listed() {
 fn a_check_without_a_host_blames_only_the_hosts_that_run_the_call() {
     let ios = "    if page.platform == \"ios\":\n      setAppBadge(count=left)";
     let app = counted(ios, "");
-    // The web refuses these icons for a reason of their own.
+    // tvOS refuses these icons for a reason of their own.
     rewrite(&app, |manifest| {
         manifest["alternate_icons"] =
             json!([{"name": "Night", "icons": [{"src": "assets/night.png"}]}]);
     });
-    assert!(!refusals(&app, Some("web")).is_empty());
+    assert!(!refusals(&app, Some("tvos")).is_empty());
     assert_eq!(refusals(&app, None), []);
 
     let body = "    if page.platform == \"ios\" || page.platform == \"windows\":\n      setAppBadge(count=left)";

@@ -12,6 +12,15 @@ pub struct DevelopmentLocation {
     pub position: [u32; 4],
 }
 
+impl DevelopmentLocation {
+    fn valid_range(&self) -> bool {
+        let [line, col, last, right] = self.position;
+        self.range[0] <= self.range[1]
+            && !self.position.contains(&0)
+            && (line, col) <= (last, right)
+    }
+}
+
 /// One lookup for source-backed and delivered development sessions.
 pub struct DevelopmentTable {
     plan_digest: [u8; 32],
@@ -94,40 +103,59 @@ impl SourceMap {
     fn encode_sites(&self, plan: &[u8], uses: bool, revision: bool) -> Result<Vec<u8>, String> {
         let mut out = b"XST\x01".to_vec();
         out.extend_from_slice(&Sha256::digest(plan));
-        let nodes = (0..self.sites.nodes.len()).map(|id| (0, id as u64));
-        let writes = self.sites.writes.iter().map(|(pc, _)| (1, *pc));
-        let regions = (0..self.sites.region_spans.len()).map(|id| (2, id as u64));
-        let count = if uses {
-            self.sites.component_uses.len()
-        } else {
-            0
-        };
-        let uses = (0..count).map(|id| (COMPONENT_USE_SITE, id as u64));
+        let nodes = self
+            .sites
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(id, site)| (0, id as u64, site.span, site.end));
+        let writes = self
+            .sites
+            .writes
+            .iter()
+            .map(|&(pc, span)| (1, pc, span, self.end(span)));
+        let regions = self
+            .sites
+            .region_spans
+            .iter()
+            .enumerate()
+            .map(|(id, &(span, end))| (2, id as u64, span, end));
+        let calls = uses
+            .then_some(&self.sites.component_uses)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(id, &(span, _))| (COMPONENT_USE_SITE, id as u64, span, self.end(span)));
         let styles = self.style_sites(plan)?;
-        let mut line_starts = std::collections::HashMap::<u32, Vec<usize>>::new();
-        let ordinary = nodes
+        let mut keys = std::collections::HashSet::new();
+        let mut line_starts = std::collections::HashMap::new();
+        for (kind, id, span, end) in nodes
             .chain(writes)
             .chain(regions)
-            .chain(uses)
-            .map(|(kind, id)| (kind, id, None));
-        for (kind, id, style) in
-            ordinary.chain(styles.into_iter().map(|(k, i, s, e)| (k, i, Some((s, e)))))
+            .chain(calls)
+            .chain(styles)
         {
-            let (span, end) = if let Some(style) = style {
-                style
-            } else {
-                match kind {
-                    0 => self.node(id as usize),
-                    1 => self.write(id),
-                    COMPONENT_USE_SITE => {
-                        self.component_use(exact_plan::ComponentUsesId(id as u32))
-                    }
-                    _ => self.region(id as usize),
-                }
-                .ok_or("development sites: missing source range; rebuild the mapped plan")?
-                .1
+            let path = self.public_name(span)?;
+            let problem = |reason: &str| {
+                format!(
+                    "{path}:{}:{}: {reason} (kind {kind}, id {id})",
+                    span.line, span.col
+                )
             };
-            let at = self.development_location(span, end, &mut line_starts)?;
+            // Node, region and component indices are unique by construction.
+            if (kind == 1 || (3..=7).contains(&kind)) && !keys.insert((kind, id)) {
+                return Err(problem("development sites: duplicate entry"));
+            }
+            let at = DevelopmentLocation {
+                path: path.into(),
+                range: self
+                    .source_range(span, end, &mut line_starts)
+                    .map_err(|e| problem(&e))?,
+                position: [span.line, span.col, end.line, end.end_col],
+            };
+            if !at.valid_range() {
+                return Err(problem("development sites: invalid source range"));
+            }
             out.push(kind);
             out.extend_from_slice(&id.to_le_bytes());
             out.extend_from_slice(
@@ -171,25 +199,15 @@ impl SourceMap {
             })
     }
 
-    fn development_location(
-        &self,
-        span: Span,
-        end: Span,
-        line_starts: &mut std::collections::HashMap<u32, Vec<usize>>,
-    ) -> Result<DevelopmentLocation, String> {
-        Ok(DevelopmentLocation {
-            path: self.public_name(span)?.into(),
-            range: self.source_range(span, end, line_starts)?,
-            position: [span.line, span.col, end.line, end.end_col],
-        })
-    }
-
     pub(super) fn source_range(
         &self,
         span: Span,
         end: Span,
         line_starts: &mut std::collections::HashMap<u32, Vec<usize>>,
     ) -> Result<[u32; 2], String> {
+        if span.source_id != end.source_id {
+            return Err("development sites: invalid source range".into());
+        }
         let text = &self.sources.texts[span.source_id as usize];
         let starts = line_starts.entry(span.source_id).or_insert_with(|| {
             std::iter::once(0)
@@ -248,22 +266,13 @@ impl SourceMap {
             for value in &mut n {
                 *value = u32::from_le_bytes(take(input, 4)?.try_into().ok()?);
             }
-            if kind > COMPONENT_USE_SITE
-                || !public_path(&path)
-                || n[0] > n[1]
-                || n[2..].contains(&0)
-                || (n[2], n[3]) > (n[4], n[5])
-            {
-                return None;
-            }
-            Some((
-                (kind, id),
-                DevelopmentLocation {
-                    path,
-                    range: [n[0], n[1]],
-                    position: [n[2], n[3], n[4], n[5]],
-                },
-            ))
+            let site = DevelopmentLocation {
+                path,
+                range: [n[0], n[1]],
+                position: [n[2], n[3], n[4], n[5]],
+            };
+            (kind <= COMPONENT_USE_SITE && public_path(&site.path) && site.valid_range())
+                .then_some(((kind, id), site))
         };
         let mut contract_revision = None;
         while let Some(&kind) = input.first() {

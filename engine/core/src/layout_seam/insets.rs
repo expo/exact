@@ -20,6 +20,15 @@ pub struct FontBases<'a> {
     pub pane: &'a dyn Fn() -> [Option<i32>; 2],
 }
 
+impl FontCalculation {
+    /// What a box with this length subscribes to.
+    pub(crate) fn readers(self) -> u8 {
+        u8::from(self.reads_root) * FONT_ROOT
+            | u8::from(self.reads_pane) * FONT_PANE
+            | u8::from(self.reads_viewport) * FONT_VIEWPORT
+    }
+}
+
 pub type FontResolver = fn(u32, f64, FontBases<'_>) -> Option<FontCalculation>;
 pub(crate) const FONT_VIEWPORT: u8 = 1 << 4;
 pub(crate) const FONT_ROOT: u8 = 1 << 5;
