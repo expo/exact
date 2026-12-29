@@ -12,6 +12,8 @@ pub mod fs;
 pub mod fs_more;
 pub mod fs_roots;
 
+#[cfg(any(windows, test))]
+mod fs_known_copy;
 #[cfg(windows)]
 mod fs_known_windows;
 #[cfg(windows)]

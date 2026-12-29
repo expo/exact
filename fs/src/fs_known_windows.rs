@@ -55,12 +55,9 @@ pub(super) fn create(
     // FILE_CREATE is CREATE_NEW's NT disposition: no existing entry is opened.
     let mut file = parent.file(leaf, OPEN_WRONLY | OPEN_CREAT | OPEN_EXCL)?;
     match source {
-        Some(mut source) => {
-            if let Err(error) = io::copy(&mut source, &mut file) {
-                // Remove only the entry we created, even if its name has changed.
-                windows_directory::delete(&file)?;
-                return Err(error);
-            }
+        // Delete through the handle so a rename cannot redirect cleanup.
+        Some(source) => {
+            super::fs_known_copy::copy(source, &file, || windows_directory::delete(&file))?
         }
         None => file.write_all(data)?,
     }

@@ -343,7 +343,9 @@ component App:
 
 The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. With DirectWrite, only `press` reports fractional offsets. Hit testing and `pointerdown`, `pointermove` and `pointerup` use whole layout cells. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
 
-To save an existing PNG without opening a picker, run `exact module install screenshots`. In `app.json`, give the app permission to read the source and create files in Screenshots. For this example, set `"grants": ["fs.read app:/data/shot.png", "fs.write screenshots:/"]`. The file must already exist in the app’s data folder.
+### Save an existing screenshot
+
+To save an existing PNG without opening a picker, run `exact module install screenshots`. In `app.json`, give the app permission to read the source and create files in Screenshots. For this example, set `"grants": ["fs.read app:/data/shot.png", "fs.write screenshots:/"]`. Write `fs.write screenshots:/` exactly as shown, with one space. The file must already exist in the app’s data folder.
 
 ```contract
 use saveScreenshot from "local/screenshots"

@@ -16,15 +16,17 @@ impl Operations for Provider {
         context: &Context,
         args: SaveScreenshotArgs,
     ) -> Result<String, String> {
-        // The module's own folder is app:/data/modules/screenshots.
-        let app = context
-            .data_dir()?
-            .ancestors()
-            .nth(2)
-            .ok_or("Missing app data folder")?;
-        let created = copy_screenshot(app, READS, &args.path, &args.destination, screenshots)?;
-        Ok(if created { "saved" } else { "exists" }.into())
+        save(context.app_data_dir()?, args, screenshots)
     }
+}
+
+fn save(
+    app: &std::path::Path,
+    args: SaveScreenshotArgs,
+    resolve: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<String, String> {
+    let created = copy_screenshot(app, READS, &args.path, &args.destination, resolve)?;
+    Ok(if created { "saved" } else { "exists" }.into())
 }
 
 fn screenshots() -> Result<PathBuf, String> {
