@@ -592,7 +592,7 @@ fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     // iOS 27 opens about 1,000 more libraries for each of these before the first line of an app.
     let linked = Command::new("otool")
         .arg("-L")
-        .arg(product.bundle.join("Hello"))
+        .arg(&product.executable)
         .output()
         .unwrap();
     let linked = String::from_utf8(linked.stdout).unwrap();
