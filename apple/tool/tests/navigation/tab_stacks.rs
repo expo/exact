@@ -924,6 +924,12 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
             "scrolled: the tabs fill",
         ),
         (
+            "scrolled-mask",
+            "dx: -scroll.contentOffset.x",
+            "dx: 0",
+            "the scroll mask moved the tabs",
+        ),
+        (
             "reduced",
             "targetBounds = tabFrame(targetBounds, from: target, in: holder)",
             "targetBounds = holder.bounds",

@@ -311,6 +311,19 @@ struct ListPlaceProbe {
     sync("scrolled", offset: 85)
     check(hit(315) === drawer, "the drawer in the scroller is covered")
 
+    // SceneScroll moves its mask with the viewport. Its children stay in content coordinates.
+    root.frame.origin = CGPoint(x: 20, y: 45)
+    root.clipsToBounds = true
+    scroll.layer.mask = mask
+    for offset in [CGPoint.zero, CGPoint(x: 12, y: 85)] {
+      scroll.contentOffset = offset
+      mask.frame = scroll.bounds
+      session.syncTabBarHost()
+      check(
+        tabs()?.view.frame == CGRect(x: 0, y: 0, width: 382, height: 650),
+        "the scroll mask moved the tabs at \(offset)")
+    }
+
     if failures.isEmpty {
       print("LIST_PLACE_PASSED")
       exit(0)

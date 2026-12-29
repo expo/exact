@@ -95,15 +95,15 @@ final class PageTabController: UITabBarController {
   guard holder !== target, let parent = holder.superview else { return rect }
   let outer = tabFrame(rect, from: target, in: parent)
   var frame = holder.convert(outer, from: parent)
-  if let scroll = holder as? UIScrollView {
-    frame = frame.intersection(scroll.bounds).offsetBy(
-      dx: -scroll.contentOffset.x, dy: -scroll.contentOffset.y)
-  } else if holder.clipsToBounds {
+  if holder.clipsToBounds || holder is UIScrollView {
     frame = frame.intersection(holder.bounds)
   }
   if let mask = holder.layer.mask {
     let shape = (mask as? CAShapeLayer)?.path?.boundingBoxOfPath ?? mask.bounds
     frame = frame.intersection(holder.layer.convert(shape, from: mask))
+  }
+  if let scroll = holder as? UIScrollView {
+    frame = frame.offsetBy(dx: -scroll.contentOffset.x, dy: -scroll.contentOffset.y)
   }
   return frame.isNull ? .zero : frame
 }
