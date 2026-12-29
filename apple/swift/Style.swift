@@ -189,11 +189,9 @@ class SceneControl: SceneControlBase {
 private let boxCorners: [CACornerMask] = [
   .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner,
 ]
-func inBoundsClipCutout(_ layer: CALayer, _ point: CGPoint) -> Bool {
-  guard layer.cornerRadius > 0,
-    layer.masksToBounds
-      || MainActor.assumeIsolated({ (layer.delegate as? SceneBox)?.roundedClip == true })
-  else { return false }
+func inBoundsClipCutout(_ view: UIView, _ point: CGPoint) -> Bool {
+  let layer = view.layer
+  guard layer.cornerRadius > 0, view.clipsToBounds else { return false }
   let (r, b) = (layer.cornerRadius, layer.bounds)
   if b.insetBy(dx: r, dy: 0).contains(point) || b.insetBy(dx: 0, dy: r).contains(point) {
     return false
@@ -202,100 +200,7 @@ func inBoundsClipCutout(_ layer: CALayer, _ point: CGPoint) -> Bool {
   return !roundedBoxPath(b.minX, b.minY, b.width, b.height, radii).contains(point)
 }
 
-private func movingPress<T: UIView>(_: T?, _: UIView) -> Bool { false }
-
-extension UIEdgeInsets {
-  fileprivate var hasNegativeInset: Bool { min(top, left, bottom, right) < 0 }
-}
-
-// A change to a child's position alone does not request layout on its parent.
-@MainActor func invalidateRoundedClip(_ parent: UIView?) {
-  guard let box = parent as? SceneBox, box.roundedClip else { return }
-  box.setNeedsLayout()
-}
-
-// A press or transition can end without another scene revision. Scope the
-// completion to its own animations so unrelated infinite tracks cannot hold it.
-@MainActor func beginRoundedClipMotion(_ view: UIView?) -> Bool {
-  let parent = view?.superview as? SceneBox
-  let face = view as? SceneBox
-  guard parent?.roundedClip == true || face?.roundedClip == true else { return false }
-  invalidateRoundedClip(parent)
-  invalidateRoundedClip(face)
-  CATransaction.begin()
-  CATransaction.setCompletionBlock { [weak parent, weak face] in
-    MainActor.assumeIsolated {
-      invalidateRoundedClip(parent)
-      invalidateRoundedClip(face)
-    }
-  }
-  return true
-}
-
 class SceneBox: UIView {
-  fileprivate var roundedClip: Bool {
-    guard layer.cornerRadius > 0, layer.mask == nil, boxEdgeContent(self) === self,
-      let id = UInt32(exactly: tag),
-      let _: ExactSceneClipRect = host?.snapshot?.row(id, .cliprect)
-    else { return false }
-    return true
-  }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    invalidateRoundedClip(superview)
-    guard roundedClip, layer.maskedCorners == CACornerMask(boxCorners) else { return }
-    let clip = !containsPaint()
-    if layer.masksToBounds != clip { layer.masksToBounds = clip }
-  }
-
-  private func containsPaint() -> Bool {
-    let r = layer.cornerRadius
-    guard layer.cornerCurve == .circular, r <= min(bounds.width, bounds.height) / 2,
-      layer.animationKeys()?.isEmpty != false, CATransform3DIsIdentity(layer.sublayerTransform),
-      let children = layer.sublayers, !children.isEmpty
-    else { return false }
-    let pixel = 1 / max(1, traitCollection.displayScale)
-    func inside(_ rect: CGRect) -> Bool {
-      guard bounds.contains(rect) else { return false }
-      // The nearest pair of edges gives the worst of the four corners.
-      let x = r - min(rect.minX - bounds.minX, bounds.maxX - rect.maxX)
-      let y = r - min(rect.minY - bounds.minY, bounds.maxY - rect.maxY)
-      return x <= 0 || y <= 0 || hypot(x, y) + pixel <= r
-    }
-    for child in children {
-      guard CATransform3DIsIdentity(child.transform), child.animationKeys()?.isEmpty != false
-      else { return false }
-      let frame = child.frame
-      guard inside(frame) else { return false }
-      if let view = child.delegate as? UIView {
-        guard view.layer === child, !isNativeViewContainer(view),
-          !view.layoutMargins.hasNegativeInset, !hasGestureBridge(view), !movingPress(host, view),
-          type(of: view) == SceneBox.self || view is UILabel || view is UIImageView,
-          child.masksToBounds || (view as? SceneBox)?.roundedClip == true
-            || child.sublayers?.isEmpty != false
-        else { return false }
-        if child.masksToBounds { continue }
-        if let text = view as? UILabel, text.shadowColor != nil { return false }
-      } else {
-        // Outer shadows have their own sibling layer. Other independent paint
-        // (including an outline) can draw outside its layer's bounds.
-        guard type(of: child) == CALayer.self, child.shadowPath != nil,
-          child.sublayers?.isEmpty != false
-        else { return false }
-      }
-      if child.shadowOpacity > 0 {
-        let path = child.shadowPath?.boundingBoxOfPath ?? child.bounds
-        let blur = ceil(4 * child.shadowRadius)
-        let shadow = path.insetBy(dx: -blur, dy: -blur).offsetBy(
-          dx: frame.minX - child.bounds.minX + child.shadowOffset.width,
-          dy: frame.minY - child.bounds.minY + child.shadowOffset.height)
-        if !inside(shadow) { return false }
-      }
-    }
-    return true
-  }
-
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
     refreshGradientForTraits(self as UIView)
@@ -403,16 +308,14 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   guard cssCanTraverse(view) else { return nil }
   let inside = view.point(inside: point, with: event)
   let inMargin = inScrollMargin(view, point)
-  if !inside && (view.clipsToBounds || inMargin || (view as? SceneBox)?.roundedClip == true) {
-    return nil
-  }
+  if !inside && (view.clipsToBounds || inMargin) { return nil }
   let mask = view.layer.mask as? CAShapeLayer
   let clipped =
     inMargin
     || ((view as? SceneScroll)?.portBorder ?? 0 > 0 && view.clipsToBounds
       && !view.bounds.contains(point))
     || (mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } }
-      ?? inBoundsClipCutout(view.layer, point))
+      ?? inBoundsClipCutout(view, point))
   // A module can tag its own views. Only UIKit knows how to hit-test that subtree.
   if isNativeViewContainer(view) { return clipped ? nil : view.hitTest(point, with: event) }
   var scrollSurface: UIView?
@@ -669,11 +572,7 @@ extension SessionView {
       let whole = boundsClip(rect, inner, bounds.size)
       if layer.masksToBounds, whole == nil { layer.maskedCorners = CACornerMask(boxCorners) }
       if layer.masksToBounds != (whole != nil) { layer.masksToBounds = whole != nil }
-      if let whole {
-        clearMask(whole.radius, whole.corners)
-        if whole.radius > 0, let box = view as? SceneBox { box.setNeedsLayout() }
-        return
-      }
+      if let whole { return clearMask(whole.radius, whole.corners) }
     }
     let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
     suppressLayerActions(mask)
@@ -804,7 +703,6 @@ extension SessionView {
     defer { boxShadowFaceHook(self, id) }
     let z = applyPaintOrder(id, snapshot)
     if let view = views[id] {
-      invalidateRoundedClip(view.superview)
       if !(view is UILabel || view is SceneScroll) { clip(id, view) }
       if let control = view as? SceneControl {
         control.slop =
@@ -976,9 +874,11 @@ extension SessionView {
     paintGroupedLines(self, id)
   }
   func refreshStyles() {
-    for id in Set(views.keys).union(layers.keys) { style(id) }
+    let styled = Set(views.keys).union(layers.keys)
+    for id in styled { style(id) }
     refreshLinkedStyles(self)
     refreshChromeBadges(self, nil, nil)
+    settleRoundedClips(self, styled)
   }
   func paint(
     _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
@@ -1332,3 +1232,5 @@ private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }
 private func rasterRow(_: some UIView, _: UInt32) -> (boundary: Bool, view: UIView?) {
   (false, nil)
 }
+
+@inline(__always) private func settleRoundedClips(_: some UIView, _: Set<UInt32>) {}

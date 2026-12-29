@@ -18,7 +18,6 @@ fn whole_box_clip_uses_the_layer_bounds() {
         &harness,
         [
             BOX_HOST,
-            include_str!("RoundedCards.swift"),
             r#"
 final class GlyphText: UIView {}
 func isGlyphTextHook(_: SessionView, _ view: UIView) -> Bool { view is GlyphText }
@@ -72,54 +71,6 @@ func isGlyphTextHook(_: SessionView, _ view: UIView) -> Bool { view is GlyphText
     scene.paints[1] = paint(Array(repeating: (16, 16), count: 4))
     host.style(1)
     bounded(16, all, "uniform")
-    let label = UILabel(frame: CGRect(x: 12, y: 12, width: 96, height: 20))
-    label.text = "Padded"
-    box.addSubview(label)
-    func mask(_ expected: Bool, _ step: String) {
-      box.layoutIfNeeded()
-      guard box.layer.masksToBounds == expected, box.layer.mask == nil,
-        box.layer.cornerRadius == 16
-      else {
-        fputs("wrong rounded clip at \(step)", stderr)
-        exit(6)
-      }
-    }
-    mask(false, "padded text")
-    precondition(inBoundsClipCutout(box.layer, CGPoint(x: 1, y: 1)))
-    precondition(!inBoundsClipCutout(box.layer, CGPoint(x: 20, y: 20)))
-    let image = UIImageView(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
-    box.addSubview(image)
-    mask(true, "flush")
-    image.frame.origin = CGPoint(x: 8, y: 8)
-    invalidateRoundedClip(image.superview)
-    mask(false, "inside curve")
-    image.frame.origin = CGPoint(x: 4.8, y: 4.8)
-    invalidateRoundedClip(image.superview)
-    mask(true, "less than a pixel from the curve")
-    image.frame.origin = CGPoint(x: 8, y: 8)
-    image.layer.shadowOffset = CGSize(width: -9, height: -9)
-    image.layer.shadowOpacity = 1
-    invalidateRoundedClip(image.superview)
-    mask(true, "shadow")
-    image.layer.shadowOpacity = 0
-    image.frame = CGRect(x: 0, y: 24, width: 120, height: 20)
-    invalidateRoundedClip(image.superview)
-    mask(false, "full width")
-    image.frame.origin = .zero
-    invalidateRoundedClip(image.superview)
-    mask(true, "flush again")
-    image.frame.origin = CGPoint(x: 0, y: 24)
-    let animation = CABasicAnimation(keyPath: "backgroundColor")
-    animation.duration = 10
-    image.layer.add(animation, forKey: "colour")
-    invalidateRoundedClip(image.superview)
-    mask(true, "animated image")
-    image.layer.removeAllAnimations()
-    invalidateRoundedClip(image.superview)
-    mask(false, "settled image")
-    image.removeFromSuperview()
-    label.removeFromSuperview()
-    checkRoundedCards()
     scene.paints[1] = paint([(15, 15), (0, 0), (15, 15), (0, 0)])
     host.style(1)
     bounded(15, [.layerMinXMinYCorner, .layerMaxXMaxYCorner], "two corners")
@@ -207,14 +158,6 @@ func isGlyphTextHook(_: SessionView, _ view: UIView) -> Bool { view is GlyphText
         String::from_utf8_lossy(&run.stderr)
     );
     let source = fs::read_to_string(style).unwrap();
-    let path = temp.path().join("Shadow.swift");
-    let seeded = source.replacen("if !inside(shadow)", "if !inside(frame)", 1);
-    assert_ne!(source, seeded);
-    fs::write(&path, seeded).unwrap();
-    compile_swift(&[&path, &harness], &bin, true);
-    let run = Command::new(&bin).output().unwrap();
-    assert_eq!(run.status.code(), Some(6));
-    assert!(String::from_utf8_lossy(&run.stderr).contains("wrong rounded clip at shadow"));
     let seeded = source.replacen("if boundsClipping {", "if view is UILabel {", 1);
     assert_ne!(source, seeded);
     let path = temp.path().join("Masked.swift");
@@ -223,7 +166,7 @@ func isGlyphTextHook(_: SessionView, _ view: UIView) -> Bool { view is GlyphText
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(run.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&run.stderr).contains("whole-box clip kept a shape mask"));
-    let seeded = source.replacen("?? inBoundsClipCutout(view.layer, point)", "?? false", 1);
+    let seeded = source.replacen("?? inBoundsClipCutout(view, point)", "?? false", 1);
     assert_ne!(source, seeded);
     fs::write(&path, seeded).unwrap();
     compile_swift(&[&path, &harness], &bin, true);
@@ -355,4 +298,58 @@ final class Card: SceneControl {
         !wrong.status.success()
             && String::from_utf8_lossy(&wrong.stderr).contains("wrong drag owner")
     );
+}
+
+#[test]
+fn rounded_clips_follow_scene_revisions() {
+    let temp = tempfile::tempdir().unwrap();
+    let harness = temp.path().join("CardProbe.swift");
+    let bin = temp.path().join("cards");
+    let clip = root().join("apple/clip/RoundedClip.swift");
+    fs::write(
+        &harness,
+        [
+            BOX_HOST,
+            include_str!("RoundedCards.swift"),
+            r#"
+@main @MainActor struct Cards {
+  static func main() {
+    checkRevisions()
+    checkRoundedCards()
+  }
+}
+"#,
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let run = |reader: &std::path::Path| {
+        compile_scene_with_defines(
+            &[
+                &root().join("apple/swift/Style.swift"),
+                &root().join("apple/swift/RowPreview.swift"),
+                reader,
+                &harness,
+            ],
+            &bin,
+            true,
+            true,
+            &["NATIVE_HINTS", "TYPOGRAPHY", "IMAGES"],
+        );
+        Command::new(&bin).output().unwrap()
+    };
+    let result = run(&clip);
+    assert!(result.status.success(), "{result:?}");
+    let path = temp.path().join("FrameOnly.swift");
+    let source = fs::read_to_string(clip).unwrap();
+    let seeded = source.replacen(
+        "scene.row(id, .boxshadow) as ExactSceneBoxShadow? != nil",
+        "false",
+        1,
+    );
+    assert_ne!(source, seeded);
+    fs::write(&path, seeded).unwrap();
+    let result = run(&path);
+    assert_eq!(result.status.code(), Some(6));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("wrong rounded clip at shadow"));
 }

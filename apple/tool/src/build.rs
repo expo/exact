@@ -616,6 +616,8 @@ fn build_at(
             navigation && appearance && hooks.native_tab_bar,
             "tabs/ListPlace",
         );
+        let rounded_clips = enabled(selection::rounded_clips);
+        sources.swift(appearance && rounded_clips, "clip/RoundedClip");
         let plan_paints = selection::emits_paint(&plan);
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
         flags.routed_paint = navigation && (reloadable || plan_paints);
