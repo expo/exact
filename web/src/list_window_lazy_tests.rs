@@ -72,6 +72,43 @@ component App:
 }
 
 #[test]
+fn a_key_that_chooses_by_its_own_row_is_reused() {
+    for (key, own) in [
+        ("item", true),
+        ("(item > 3 ? item : i)", true),
+        ("(item > 3 && i > 2)", true),
+        ("([\"a\"].at(i) ?? \"none\")", true),
+        ("(words.at(i) ?? \"none\")", false),
+        ("tag(item)", true),
+        ("(item > 3 ? item : offset)", false),
+        ("(outer > 3 ? item : i)", false),
+        ("(item > 3 ? item : outerIndex)", false),
+    ] {
+        let source = format!(
+            r#"fn tag(n: number) -> string = `t${{n}}`
+component App:
+  state offset = 0
+  state words = ["a"]
+  state rows = [3, 4]
+  view:
+    column:
+      for outer, outerIndex in [1, 2] key=outer:
+        list listStyle="none" virtualized=true height=96 width=120:
+          for item, i in rows key={key}:
+            column height=24:
+              text item.toString() id=`t${{item}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap_or_else(|e| panic!("{key}: {e:?}"));
+        let plan = Plan::new(&compiled);
+        let window = crate::list_window::windows(&plan).values().next().unwrap();
+        assert!(window.fragments);
+        // Rows with ids wait for their key, so they are built on demand only when it is reused.
+        assert_eq!((window.item_only_key, window.lazy), (own, own), "{key}");
+    }
+}
+
+#[test]
 fn lazy_rows_restore_the_parent_id_suffix_on_return_and_throw() {
     let runtime = super::super::runtime(
         false,

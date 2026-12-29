@@ -2,7 +2,7 @@
 use crate::list_window::Window;
 use crate::plan::Plan;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::{BindingKind, EventKind, NodesId, NodesRow};
+use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode};
 
 pub(super) fn classify(
     plan: &Plan,
@@ -21,10 +21,22 @@ pub(super) fn classify(
             .any(|r| r.parent == parent && r.arm == row.arm);
     let pages = crate::derive::page_view(plan, region.subject).is_some();
     // The same list under the same parent key can see a new parent item or index.
-    let item_only_key = exact_core_regions::template::delivered::own(plan.code(region.key));
+    let item_only_key = own_key(plan.code(region.key));
     let lazy = (composite && (!fragments || item_only_key) || pages && item_only_key)
         && !arm_has_owned(plan, arm);
     (lazy, item_only_key)
+}
+
+/// Whether a key reads only its own item and index, on either side of a condition.
+fn own_key(code: &[u8]) -> bool {
+    use exact_core_regions::template::delivered;
+    exact_plan::bytecode::instructions(code).all(|step| {
+        step.is_ok_and(|i| match i.op {
+            Opcode::LoadItem | Opcode::LoadIndex => i.args[0] == 0,
+            Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => true,
+            op => delivered::pure(op, i.args[0] as u32),
+        })
+    })
 }
 
 pub(super) fn special(plan: &Plan, node: &NodesRow) -> bool {
