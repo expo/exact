@@ -535,6 +535,7 @@ pub fn appearance(plan: &Plan) -> bool {
                     StyleId::OutlineStyle
                         | StyleId::PositionArea
                         | StyleId::Resize
+                        | StyleId::TouchCallout
                         | StyleId::ScrollBehavior
                 ))
                 || field.starts_with("border_")

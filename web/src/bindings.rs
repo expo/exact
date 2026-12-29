@@ -424,6 +424,7 @@ fn skipped_runtime_binding(plan: &Plan, binding: &exact_plan::BindingsRow) -> bo
                 Some(
                     exact_kernel_style::StyleId::ContentVisibility
                         | exact_kernel_style::StyleId::ContainIntrinsicHeight
+                        | exact_kernel_style::StyleId::TouchCallout
                 )
             )
             && !is_dynamic(plan, binding.expr))

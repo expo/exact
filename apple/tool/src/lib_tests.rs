@@ -572,3 +572,12 @@ fn rcodesign_signs_where_codesign_takes_flags() {
         ["--force", "--sign", "-", "/build/App.app"]
     );
 }
+
+#[test]
+fn touch_callout_needs_no_appearance_presenter() {
+    let plan = contract::compile(
+        "component App:\n  view:\n    text \"Hold\" -webkit-touch-callout=\"none\"\n",
+    )
+    .unwrap();
+    assert!(!selection::appearance(&plan));
+}

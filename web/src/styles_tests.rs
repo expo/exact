@@ -1458,3 +1458,25 @@ fn small_capitals_print_and_the_native_type_options_are_refused_by_name() {
         assert!(found.iter().any(|said| said.contains(name)), "{found:?}");
     }
 }
+
+#[test]
+fn touch_callout_inherits_until_a_child_restores_the_menu() {
+    let source = r#"routes nav:
+  home "/" render=build
+
+component App:
+  view:
+    column testId="c0" -webkit-touch-callout="none":
+      link "Hold" href="/" testId="c1"
+      link "Menu" href="/" testId="c2" -webkit-touch-callout="default"
+"#;
+    let (_fixture, request) = crate::regressions_tests::fixture(source);
+    let result = crate::build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(StyleId::TouchCallout.inherited());
+    assert!(style_of(&page, 0).contains("-webkit-touch-callout:none"));
+    assert!(!style_of(&page, 1).contains("touch-callout"));
+    assert!(style_of(&page, 2).contains("-webkit-touch-callout:default"));
+    assert!(contract::compile(&source.replace("default", "auto")).is_err());
+}

@@ -372,6 +372,12 @@ pub(crate) fn moves_no_box(key: &str) -> bool {
             .is_some_and(|id| !id.affects_layout() || id.name().starts_with("font_"))
 }
 
+/// Contract validates this declaration and the browser reads it. A native plan
+/// keeps the wire binding for indexing, with no admission key or presenter.
+pub(crate) fn browser_only(b: &exact_plan::BindingsRow) -> bool {
+    crate::BindingKey::is_style(b, exact_schema::StyleId::TouchCallout)
+}
+
 pub(crate) fn binding(kind: exact_plan::BindingKind, id: u16) -> Option<Lower> {
     let rows = match kind {
         exact_plan::BindingKind::Prop => PROP_RULES,
