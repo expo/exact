@@ -877,7 +877,7 @@ pub(super) fn lower_ops(
                     id_text: prove_id_text
                         .then(|| {
                             let arg = scope.command_args?.iter().nth(id as usize)?;
-                            plan.with_dialog_arguments(|proof| {
+                            plan.with_argument_proof(|proof| {
                                 id_text(proof, plan.arg(arg).expr, scope)
                             })
                             .map(Box::new)

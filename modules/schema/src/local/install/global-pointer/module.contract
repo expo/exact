@@ -1,0 +1,17 @@
+type GlobalPointerEvent = {
+  kind: string,
+  screenX: number,
+  screenY: number,
+  button: number,
+  shiftKey: boolean,
+  ctrlKey: boolean,
+  altKey: boolean,
+  metaKey: boolean,
+  time: number,
+}
+
+module:
+  requires device.global-pointer
+  present startListening() -> boolean
+  async stopListening() -> boolean
+  stream presses: GlobalPointerEvent lossless(64)

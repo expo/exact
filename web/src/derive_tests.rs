@@ -308,7 +308,9 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         ("box.inner.value", vec![1, 1, 2], 2),
         ("[1, 2].filter(n => box.show).length", vec![2, 0, 0], 2),
         ("box.items.length", vec![2, 2, 3], 2),
-        ("box.items.isEmpty() ? 1 : 0", vec![0, 0, 0], 2),
+        ("box.items.isEmpty() ? 1 : 0", vec![0, 0, 0], 1),
+        ("box.items.length > 0 ? 1 : 0", vec![1, 1, 1], 1),
+        ("box.items.length > 2 ? 1 : 0", vec![0, 0, 1], 2),
         (
             "match first(box.items) { case some(n) => n, case none => 0 }",
             vec![3, 3, 7],
@@ -1031,4 +1033,59 @@ fn a_published_constant_needs_no_cache_entry() {
             assert_eq!(functions[&1], r#"function d1(k){return "Total";}"#);
         }
     }
+}
+
+#[test]
+fn joined_rows_check_the_selected_number_and_cache_only_the_record() {
+    let compiled = contract::compile(
+        r#"type Row = { title: string, score: number }
+component App:
+  state factor = 1
+  action scale:
+    factor = factor + 1
+  view:
+    column:
+      button "Scale" press=scale
+      for row in ["A", "B"] key=row:
+        Card(row=Row(title="Label " + row, score=1 / factor))
+component Card(row: Row):
+  view:
+    column:
+      let title = row.title
+      let score = row.score
+      text title
+      text score.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    for id in [1, 2] {
+        define(&plan, id).unwrap();
+    }
+    let script = format!(
+        r#"{}{}
+let s0 = 1;
+function check(row) {{
+    const items = [row];
+    if (d1("key", items) !== "Label " + row || d2("key", items) !== 1/s0)
+        throw Error("stale projection");
+}}
+check("A");
+s0 = 2;
+check("B");
+if (deriveCache.size !== 1) throw Error("cached each field");
+s0 = 0;
+if (d1("key", ["A"]) !== "Label A") throw Error("unread field");
+let failure;
+try {{ d2("key", ["A"]); }} catch (e) {{ failure = e; }}
+if (!failure?.message.includes("NonFiniteValue")) throw Error("missing numeric check");
+s0 = 4;
+check("A");
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    );
+    crate::tests::run_js(&script);
 }

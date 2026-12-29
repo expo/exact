@@ -904,6 +904,7 @@ fn archive_variant(
         ),
         (account.is_some_and(|a| a.archive.inset_clip), "-inset-clip"),
         (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
+        (account.is_some_and(|a| a.archive.image_fade), "-image-fade"),
         (
             account.is_some_and(|a| a.archive.scroll_clip),
             "-scroll-clip",
@@ -1001,6 +1002,7 @@ fn archive_variant(
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
             (account.archive.box_edges, "exact_box_edges"),
+            (account.archive.image_fade, "exact_image_fade"),
             (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.hover_look, "exact_hover_look"),
             (account.archive.scroll_zoom, "exact_scroll_zoom"),

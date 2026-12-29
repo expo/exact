@@ -499,6 +499,9 @@ mod audio;
 mod secrets;
 
 #[cfg(target_os = "macos")]
+mod global_pointer_tests;
+
+#[cfg(target_os = "macos")]
 mod login_item_tests;
 
 #[cfg(target_os = "macos")]
@@ -1252,12 +1255,7 @@ component App:
     }"#,
     )
     .unwrap();
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
-    else {
-        panic!()
-    };
-    let selected = macos(&plan, app).unwrap();
+    let selected = packages_for(app, "macos");
     assert_eq!(selected.purposes.len(), 1);
     assert_eq!(
         selected.purposes["NSAudioCaptureUsageDescription"],

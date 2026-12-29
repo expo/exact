@@ -217,8 +217,15 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
         fs::copy(source.join(file), dir.join(file)).unwrap();
     }
     for surface in [None, Some([1; 32])] {
-        let (files, manifest) =
-            super::program(&stage, &source, package.runner, "picture", &[], surface).unwrap();
+        let (files, manifest) = super::program(
+            (&stage, false),
+            &source,
+            package.runner,
+            "picture",
+            &[],
+            surface,
+        )
+        .unwrap();
         assert!(manifest.contains("clipboard-image"));
         assert_eq!(manifest.contains("surfaces"), surface.is_some());
         fs::write(dir.join("Cargo.toml"), manifest).unwrap();
