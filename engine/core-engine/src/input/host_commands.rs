@@ -107,6 +107,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Vec::new();
         }
         self.resolve_host_commands();
+        // A turn with no revision cannot join tracks from the previous paint.
+        #[cfg(exact_motion_results)]
+        for command in &mut self.window.resolved_host_commands {
+            if let HostCommand::AwaitMotion(_, node) = command {
+                *node = 0;
+            }
+        }
         core::mem::take(&mut self.window.resolved_host_commands)
     }
 

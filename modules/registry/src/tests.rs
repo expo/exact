@@ -255,8 +255,8 @@ fn e14_multi_capability_app_per_artifact_containment_and_toolchain_manifest() {
         main_symbols.push(sym);
         chosen_packages.push(schema.package_id.clone());
     }
-    // `@exact/shader` and `@exact/app-icon` have no iOS provider.
-    assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT - 2);
+    assert!(chosen_packages.iter().any(|id| id == "@exact/app-icon"));
+    assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT - 1);
 
     let plan = AppModulePlan {
         app_id: "com.example.fortycap".into(),

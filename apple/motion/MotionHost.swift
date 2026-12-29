@@ -80,7 +80,7 @@ final class MotionHost: NSObject {
     case background
   }
 
-  private weak var session: SessionView?
+  private(set) weak var session: SessionView?
   var pressStates: [UInt32: PressState] = [:]
   let timelines = ScrollTimelines()
   private var animStates: [UInt32: AnimState] = [:]
@@ -380,11 +380,13 @@ final class MotionHost: NSObject {
       background: restingBackgroundPair(for: id, on: session))
 
     CATransaction.begin()
+    let finishExit = exitMotionResult(session, id)
     CATransaction.setCompletionBlock { [weak self, weak ghost] in
       finishMotionOnMain {
         self?.activeGhosts.removeValue(forKey: ghostId)
         ghost?.removeAllAnimations()
         ghost?.removeFromSuperlayer()
+        finishExit()
       }
     }
     var initialExitPose = MotionPose()
@@ -1027,14 +1029,15 @@ final class MotionHost: NSObject {
 
     // A delayed or immediately completed spec requires a new sample of the committed pose.
     func attach(
-      _ idx: Int, at time: Double, to state: inout AnimState, layers: [CALayer],
+      _ idx: Int, at time: Double, reattaching: Bool = false, to state: inout AnimState,
+      layers: [CALayer],
       backgroundLayer: CALayer, basis: KeyframeBasis, background: CGColor?
     ) -> Bool {
       let spec = state.enterSpecs[idx]
       let outcome = attachSingleKeyframeSpec(
         spec, index: idx, initialLocalTime: time, nodeId: id, runToken: state.runToken,
         layers: layers, bgLayer: backgroundLayer, basis: basis, restingBg: background,
-        isDark: isDark, isExit: false)
+        isDark: isDark, isExit: false, reattaching: reattaching)
       let holdsPose: Bool
       switch outcome {
       case .running(let added):
@@ -1167,7 +1170,8 @@ final class MotionHost: NSObject {
               var poseChanged = false
               for (idx, time) in toAttach {
                 if attach(
-                  idx, at: time, to: &existing, layers: layers, backgroundLayer: primaryBg,
+                  idx, at: time, reattaching: !oldSpecs[idx].paused, to: &existing, layers: layers,
+                  backgroundLayer: primaryBg,
                   basis: rest, background: background)
                 {
                   poseChanged = true
@@ -1315,3 +1319,5 @@ extension SessionView {
     MotionHost.attached(to: self)?.refreshAppearance(on: self)
   }
 }
+
+@inline(__always) private func exitMotionResult(_: some UIView, _: UInt32) -> () -> Void { {} }
