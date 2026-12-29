@@ -86,6 +86,7 @@ for f in "$host_dir"/*.kt; do
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
         FullSizeSheetsStub.kt) [ "$has_full_size_sheets" = 0 ] || f="$host_dir/dialogs/FullSizeSheets.kt" ;;
         SheetStopsStub.kt) [ "$has_sheet_stops" = 0 ] || f="$host_dir/dialogs/SheetStops.kt" ;;
+        NativeSlotsStub.kt) [ "$has_native_slots" = 0 ] || f="$host_dir/slots/NativeSlots.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
         ExitMotionStub.kt)

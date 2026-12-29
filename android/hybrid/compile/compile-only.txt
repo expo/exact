@@ -80,6 +80,7 @@ MaterialBackdropStubKt.class
 MediaSeekStubKt.class
 MotionPreferenceStubKt.class
 MotionTransactionStubKt.class
+NativeSlotsStubKt.class
 NodeViewsStubKt.class
 OffsetWakeStubKt.class
 OpenUrlStubKt.class

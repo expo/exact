@@ -238,6 +238,7 @@ class SceneState : CanvasOwner() {
     var trackAccessibilityChanges: Boolean = false
     var trackNativeViews: Boolean = false
     var nativeViewIds: HashSet<Int>? = null
+    internal var slots: NativeSlots? = null
     val scrollableIds = HashSet<Int>(8)
     internal val uniform = uniformPage()
     internal var scrollRequests: HashMap<Int, ScrollRequest>? = null

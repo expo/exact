@@ -1313,6 +1313,11 @@ echo "$f"
             "dialogs/SheetStops.kt",
         ),
         (
+            "NativeSlotsStub.kt",
+            "has_native_slots",
+            "slots/NativeSlots.kt",
+        ),
+        (
             "PageKeyframesStub.kt",
             "has_page_keyframes",
             "motion/PageKeyframes.kt",

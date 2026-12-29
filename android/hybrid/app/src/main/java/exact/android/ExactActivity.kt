@@ -122,6 +122,10 @@ open class ExactActivity : SourcePictureActivity() {
         if (scene.takeReadyImages(images, readyImageUrls)) {
             canvasView.invalidate()
             if (::dialogHost.isInitialized) dialogHost.invalidateCanvases(readyImageUrls)
+            if (NATIVE_SLOTS) scene.eachSlot {
+                it.canvas.invalidate()
+                if (INLINE_ATOMS) it.fields.redrawPills(readyImageUrls)
+            }
             if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills(readyImageUrls)
         }
     }
@@ -343,8 +347,7 @@ open class ExactActivity : SourcePictureActivity() {
                 }
             }
         }) { node ->
-            val sheet = if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(node) else null
-            with(sheet ?: canvasView) {
+            with(scene.ownCanvasOf(node, openSheets()) ?: canvasView) {
                 scrolledLocally(node)
                 invalidate()
             }
@@ -352,7 +355,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (SHARED_ELEMENTS) scene.shared.view = canvasView
         if (EXIT_MOTION) {
             scene.exits.view = canvasView
-            scene.exits.sheet = { if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(it) else null }
+            scene.exits.sheet = { scene.ownCanvasOf(it, openSheets()) }
         }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
@@ -449,6 +452,9 @@ open class ExactActivity : SourcePictureActivity() {
                 retry = { targets -> owner.post { localCalls?.refreshTargets(targets) } },
                 measure = { report -> owner.post { if (report(sessionHandle)) drainOwner() } },
             )
+        }
+        if (NATIVE_SLOTS) {
+            scene.slots = nativeSlots(this, canvasView, measurer, images, vectors, ::createFieldHost) { syncSceneImages() }
         }
         dialogHost = ExactDialogHost(
             activity = this,
@@ -916,6 +922,10 @@ open class ExactActivity : SourcePictureActivity() {
         if (::dialogHost.isInitialized) {
             dialogHost.onThemeChanged(nextDark, syncingDialogs)
         }
+        if (NATIVE_SLOTS) scene.eachSlot {
+            it.canvas.isDarkMode = it.within.isDarkMode
+            it.canvas.invalidate()
+        }
         if (darkChanged) window.applySystemBarAppearance(nextDark)
         windowInsets.padded?.let(::padSafeArea)
     }
@@ -1139,14 +1149,26 @@ open class ExactActivity : SourcePictureActivity() {
                                 val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
                                 val inFront = if (REVEAL_RESULTS && ::dialogHost.isInitialized) dialogHost::isExposed else null
                                 if (FIELD_COMMANDS) {
-                                    val fields = if (sheet) dialogHost.topFields() else fieldHost
+                                    val front = if (sheet) dialogHost.topFields() else fieldHost
+                                    fun slot(id: Int) = if (NATIVE_SLOTS) scene.slotOf(id) else null
+                                    fun fields(id: Int) = slot(id)?.fields ?: front
                                     commands.applyFieldCommands({ run, last ->
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
-                                    }, { id, anchor, edge -> fields.inOrder(id) { fields?.selectRange(id, anchor, edge) } }, { id, blur ->
-                                        fields.moveFocus(if (sheet) sheetCanvas else canvasView, id, blur)
-                                    }) { id, words -> fields.inOrder(id) { fields?.formatField(id, words) } }
+                                        if (NATIVE_SLOTS) run.revealInSlots(scene, last, inFront)
+                                    }, { id, anchor, edge ->
+                                        val fields = fields(id)
+                                        fields.inOrder(id) { fields?.selectRange(id, anchor, edge) }
+                                    }, { id, blur ->
+                                        fields(id).moveFocus(slot(id)?.canvas ?: if (sheet) sheetCanvas else canvasView, id, blur)
+                                        // Without an id it takes the focus from any element.
+                                        if (NATIVE_SLOTS && id == 0) scene.eachSlot { it.fields.moveFocus(it.canvas, id, blur) }
+                                    }) { id, words ->
+                                        val fields = fields(id)
+                                        fields.inOrder(id) { fields?.formatField(id, words) }
+                                    }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
+                                    if (NATIVE_SLOTS) commands.revealInSlots(scene, true, inFront)
                                 }
                             }
                         },
@@ -1265,8 +1287,10 @@ open class ExactActivity : SourcePictureActivity() {
         return if (withheld) DrainOutcome.WITHHELD else DrainOutcome.IDLE
     }
 
+    private fun openSheets() = if (::dialogHost.isInitialized) dialogHost else null
+
     private fun syncSceneImages() =
-        syncSceneImages(images, windowInsets.current, if (::dialogHost.isInitialized) dialogHost else null)
+        syncSceneImages(images, windowInsets.current, openSheets())
 
     private fun syncOverlays() {
         syncNativeFields()
@@ -1284,6 +1308,7 @@ open class ExactActivity : SourcePictureActivity() {
     internal fun endComposition() {
         if (::dialogHost.isInitialized) dialogHost.topFields()?.endComposition()
         if (::fieldHost.isInitialized) fieldHost.endComposition()
+        if (NATIVE_SLOTS) scene.eachSlot { it.fields.endComposition() }
     }
 
     /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
@@ -1291,6 +1316,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (::fieldHost.isInitialized) {
             fieldHost.sync(darkMode)
         }
+        if (NATIVE_SLOTS) scene.eachSlot { it.fields.sync(it.canvas.isDarkMode) }
     }
 
     internal fun nowMs(): Long = (SystemClock.elapsedRealtime() - bootStartMs).coerceAtLeast(0L)

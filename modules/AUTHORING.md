@@ -2905,7 +2905,8 @@ An Android AAR can supply compiled classes, resources and native libraries.
 Approve the permissions it requests in `app.json` under `android.permissions`
 and [its native code](#approve-native-code-in-an-android-library) under
 `android.contributions`. The builder compiles resources with `aapt2`. Check
-resource names for conflicts across packages. Libraries can declare a
+resource names for conflicts across packages. Libraries can repeat a value, such
+as a string, if their declarations are the same. They can also declare a
 `declare-styleable` of the same name, and the app gets one with the attributes
 of all.
 Files in `res/raw` and its qualified variants can also have no extension or end in `.binarypb` or `.glsl`.
@@ -4335,7 +4336,7 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
-On iOS and macOS, a view can place Contract children. Declare one unnamed
+On iOS, macOS and Android, a view can place Contract children. Declare one unnamed
 `slot` in `modules/card/module.contract` and add `"local/card"` to `packages`
 in `app.json`.
 
@@ -4354,8 +4355,10 @@ glass-card title="Total" width="100%" height=220:
   button "Add one" press=add width="100%" height=44
 ```
 
-In the [card provider](../apple/tool/tests/native_views/slots/modules/card/apple/Card.swift),
-override `slotChange(_ assigned: [ExactSlotted])`. Exact calls it after the
+In the provider for [Apple](../apple/tool/tests/native_views/slots/modules/card/apple/Card.swift)
+or [Android](../android/hybrid/tests/fixtures/slots/modules/card/android/Card.kt),
+override `slotChange(_ assigned: [ExactSlotted])` or
+`slotChange(assigned: List<ExactSlotted>)`. Exact calls it after the
 first props and when children enter, move or leave. Each keyed row keeps
 its `id` and its `view` across moves. Place each view once in the order
 received. Exact detaches a departing view even if the provider retains it.
@@ -4367,9 +4370,35 @@ add `child.view` as a subview. During layout, call
 `child.view.sizeThatFits(CGSize(width: available, height: 0))` and place
 the view at the returned size. The first fit uses the last known height.
 Exact lays out the child at the offered width and requests layout again
-if its size changes. Until the card places them, children stack at the
-card’s width, even while the provider is loading. Other hosts can use
-the same declaration with their own provider if the card has no children.
+if its size changes.
+
+In [Compose](../android/hybrid/tests/fixtures/slots/modules/card/android/SDK/src/main/kotlin/CardFace.kt),
+keep the assigned children in state and give each its own key:
+
+```kotlin
+for (child in children) key(child.id) {
+    AndroidView(factory = { child.view }, modifier = Modifier.fillMaxWidth())
+}
+```
+
+In a `ViewGroup`, add `child.view` with a width of `MATCH_PARENT` and a height
+of `WRAP_CONTENT`. Read `view` only where you add it, because a child whose view
+you never read stays in Exact’s column over the card. The first measure uses the
+last known height. Do not place the children in a container that recycles its
+rows, such as `LazyColumn`.
+
+Compose looks for a lifecycle owner in its window, and Exact’s activity has
+none. Install one as the card’s
+[`WindowOwner`](../android/hybrid/tests/fixtures/slots/modules/card/android/SDK/src/main/kotlin/WindowOwner.kt)
+does before the view is attached. Compose code also needs its own compiler
+plugin, so keep it in the module’s [Gradle library](#lock-a-gradle-library).
+The app approves what the libraries of Compose declare, as this
+[manifest](../android/hybrid/tests/fixtures/slots/android/AndroidManifest.xml) and
+[`app.json`](../android/hybrid/tests/fixtures/slots/app.json) do.
+
+Until the card places them, children stack at the card’s width, even while the
+provider is loading. Other hosts can use the same declaration with their own
+provider if the card has no children.
 
 For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in

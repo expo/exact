@@ -203,13 +203,37 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
 
+    /** Whether the page gave the native view children, which can scroll by themselves. */
+    var holdsSlots = false
+
+    /** The child under the finger that lies over the native view until the card places it. */
+    private var touchedSlot: View? = null
+
     private fun dispatchToMountedChild(
         ev: MotionEvent,
         op: String,
         requireVisible: Boolean = false,
     ): Boolean {
+        if (NATIVE_SLOTS && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            touchedSlot = null
+            var i = slotAt(ev, childCount - 1)
+            while (i > 0) {
+                val slot = getChildAt(i)
+                if (dispatchTo(slot, ev, op)) {
+                    touchedSlot = slot
+                    return true
+                }
+                i = slotAt(ev, i - 1)
+            }
+        }
+        val slot = if (NATIVE_SLOTS) touchedSlot else null
+        if (slot != null) return slot.parent === this && dispatchTo(slot, ev, op)
         val child = getChildAt(0) ?: return false
         if (requireVisible && child.visibility != VISIBLE) return false
+        return dispatchTo(child, ev, op)
+    }
+
+    private fun dispatchTo(child: View, ev: MotionEvent, op: String): Boolean {
         val left = child.left
         val top = child.top
         val mat = child.matrix
@@ -563,10 +587,11 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             val axes = handoff?.axes(dx, dy) ?: 0
             val forward = forwardTouchToCanvas
             val pan = LAYOUT_PANS && axes == HANDOFF_PAN
+            val asks = pan || NATIVE_SLOTS && holdsSlots
             if (forward != null && (pan || shouldHandoffToAncestorScroll(axes, dx, dy, touchSlopPx, false))) {
                 // A native drag can claim the deciding MOVE by disallowing interception.
-                val handled = pan && dispatchToMountedChild(ev, "touch")
-                if (pan && (childDisallowedIntercept || childDown !== down || handoff?.axes(dx, dy) != axes)) return handled
+                val handled = asks && dispatchToMountedChild(ev, "touch")
+                if (asks && (childDisallowedIntercept || childDown !== down || handoff?.axes(dx, dy) != axes)) return handled
                 val accepted = try {
                     forward(down)
                 } catch (error: Throwable) {
@@ -578,7 +603,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
                     cancelActiveTouch()
                     return forward(ev)
                 }
-                if (pan) return handled
+                if (asks) return handled
             }
         }
         if (action == MotionEvent.ACTION_UP) {

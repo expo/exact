@@ -95,8 +95,9 @@ internal fun ExactActivity.sharePictures(header: String, send: Intent, current: 
         var remaining = 8L * 1024 * 1024
         for (i in 1 until ids.size) {
             val node = checkNotNull(scene.nodeById(ids[i].toInt()))
-            val view = dialogHost.sheetCanvasFor(node) ?: canvasView
-            check(view.isShown && dialogHost.isExposed(view.renderRootOverride))
+            val view = canvasOf(node)
+            val slot = if (NATIVE_SLOTS) scene.slotOf(node.id) else null
+            check(view.isShown && dialogHost.isExposed(slot?.windowRoot() ?: view.renderRootOverride))
             val bitmap = view.sharePicture(node, remaining)
             pictures.add(bitmap)
             remaining -= bitmap.width.toLong() * bitmap.height

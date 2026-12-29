@@ -101,6 +101,8 @@ const NATIVE_VIEW_MODULE_CLASS: &str = "exact.android.ExactModule";
 const NATIVE_VIEW_INSTANCE_CLASS: &str = "exact.android.ExactNativeInstance";
 const NATIVE_VIEW_EVENTS_CLASS: &str = "exact.android.ExactNativeEvents";
 const NATIVE_VIEW_CONTAINER_CLASS: &str = "exact.android.ExactNativeContainer";
+const SLOT_CLASS: &str = "exact.android.SlotNative";
+const SLOT_SYMBOL: &str = "Java_exact_android_SlotNative_offer";
 /// The calls that start the modules, and the base class of the application that makes them.
 const LAUNCH_CLASSES: [&str; 2] = [
     "exact.android.app.GeneratedLaunch",
@@ -1086,6 +1088,12 @@ fn verify_folder(
         }
         reject_if!(!symbols.any(exports(NATIVE_VIEW_CAPABILITY_SYMBOL)) =>
             "native-view {HYBRID_LIB} is missing dynamic export {NATIVE_VIEW_CAPABILITY_SYMBOL}; rebuild with --cfg exact_native_views");
+        if exact_core_link::plan_uses_native_slots(&decoded_plan) {
+            reject_if!(!dex_classes.contains(SLOT_CLASS) =>
+                "the page gives children to a native view, and the APK DEX is missing {SLOT_CLASS}");
+            reject_if!(!android_dynsym.lines().filter_map(parse_nm_symbol_line).any(exports(SLOT_SYMBOL)) =>
+                "the page gives children to a native view, and {HYBRID_LIB} is missing dynamic export {SLOT_SYMBOL}");
+        }
     } else {
         let leaked = dex_classes.iter().find(|c| {
             let outer = c.split_once('$').map_or(c.as_str(), |(name, _)| name);

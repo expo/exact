@@ -105,6 +105,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-motion-transaction",
         features::uses_motion_transaction,
     ),
+    ("--has-native-slots", link::plan_uses_native_slots),
     ("--has-option-groups", |plan| {
         features::option_groups(plan).next().is_some()
     }),
