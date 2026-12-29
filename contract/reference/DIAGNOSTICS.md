@@ -6919,6 +6919,12 @@ component Card:
 11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
+### `lower-confirm-leave`
+
+```text
+Move `-exact-confirm-leave` to the content root of a component named by a route.
+```
+
 ### `lower-count`
 
 ```text
@@ -10184,7 +10190,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-Use `…` from `…` as a Contract resource. TypeScript can call only `async` and `present` operations.
+Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations.
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.

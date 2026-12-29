@@ -143,6 +143,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
+        P::ConfirmLeave => NotYet("Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."),
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),

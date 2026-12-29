@@ -276,6 +276,8 @@ pub struct Sites {
     pub visibility_priority: Option<Span>,
     /// First bar button with an axis preference.
     pub bar_axis: Option<Span>,
+    /// First routed editor with a departure condition.
+    pub confirm_leave: Option<Span>,
     /// First route or navigation root that chooses how Back looks.
     pub back_display: Option<Span>,
     /// First search tab that stands apart.

@@ -877,6 +877,14 @@ component App:
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
+        if cfg!(exact_confirm_leave)
+            && matches!(
+                host,
+                AdmissionHost::AppKit | AdmissionHost::UIKit | AdmissionHost::Portable
+            )
+        {
+            expected.insert("prop.confirmLeave".into());
+        }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));
         if host == AdmissionHost::AndroidCanvas {
@@ -1410,4 +1418,30 @@ fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
     ] {
         assert_eq!(drag_clauses(spec), (swipe, pan), "{spec}");
     }
+}
+
+#[test]
+fn departure_alone_needs_no_pane_requests() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/" Home:
+    edit "/edit" Editor
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Editor:
+  view:
+    column -exact-confirm-leave=true:
+      text "Draft"
+"#,
+    )
+    .unwrap();
+    let session = boot(&plan, 1, Constraints::new(20480, 40960)).unwrap();
+    let (routes, _) = session.route().unwrap();
+    assert!(session.split_panes(routes).requests.is_none());
 }

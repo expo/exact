@@ -84,7 +84,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     lenient: false,
     #[cfg(not(exact_core_product))]
     authored: false,
-    kind: if support::FIELD_PAINT
+    kind: if cfg!(exact_confirm_leave)
+        || support::FIELD_PAINT
         || support::INLINE_ATOMS
         || support::VIDEO_POLICY
         || support::WAKE_ROWS
@@ -97,6 +98,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     {
         support::held_kind
     } else {
+        assert!(!cfg!(exact_confirm_leave));
         support::carried
     },
     flags,

@@ -29,6 +29,13 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
+        // Enable APPLE when the issuing window can answer a pending departure.
+        hosts: (&[], ""),
+        used: |plan| exact_core_plan::binds_column(plan, PropId::ConfirmLeave as u16),
+        site: |sites| sites.confirm_leave,
+        message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
+    },
+    AppleOnly {
         hosts: IOS,
         used: exact_core_plan::list_rotors,
         site: |sites| sites.list_rotors,
@@ -252,7 +259,11 @@ impl AppleOnly {
     pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
         let (targets, entries) = self.hosts;
         (!targets.contains(&target)).then(|| {
-            let message = format!("`{target}` {}, or use it in {entries} entry.", self.message);
+            let message = if targets.is_empty() {
+                format!("`{target}` {}.", self.message)
+            } else {
+                format!("`{target}` {}, or use it in {entries} entry.", self.message)
+            };
             contract_lower::LowerError {
                 id: "lower-attr-tag",
                 span,
