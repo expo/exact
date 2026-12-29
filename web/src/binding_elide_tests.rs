@@ -47,7 +47,7 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
         pad = pad,
     );
     let compiled = contract::compile(&src).unwrap();
-    let plan = Plan::new(&compiled);
+    let mut plan = Plan::new(&compiled);
     let mut scalar_elided = 0usize;
     let mut derive_refused = 0usize;
     let mut list_eq_refused = 0usize;
@@ -98,6 +98,17 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
     );
     assert_eq!(derive_refused, 1, "expected LoadDerive leaf refused");
     assert_eq!(list_eq_refused, 1, "expected list-equality leaf refused");
+
+    // Looking up a derive owner clones its scope. Keep one copy of the column's input script.
+    plan.facts.binding_graph.set(true);
+    plan.facts.release_single_session = true;
+    let (_, column) = enter_row(&plan, 0, false, &Scope::default(), false).unwrap();
+    let column = column.unwrap();
+    let owner = column.owner(&plan, None).unwrap();
+    assert!(std::ptr::eq(
+        column.enclosing_kept.as_deref().unwrap(),
+        owner.enclosing_kept.as_deref().unwrap(),
+    ));
 
     // End-to-end release check: O(1) scalar leaves inside `for` omit `kept(` while LoadDerive
     // and list-equality keep `kept(` in the emitted script.

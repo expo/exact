@@ -763,6 +763,17 @@ pub(crate) fn keep(
     census: &mut crate::census::Census,
 ) -> String {
     let deps = crate::shapes::inputs(plan, scope, deps);
+    keep_with_inputs(plan, scope, id, &deps, body, census)
+}
+
+pub(crate) fn keep_with_inputs(
+    plan: &Plan,
+    scope: &Scope,
+    id: &str,
+    deps: &str,
+    body: &str,
+    census: &mut crate::census::Census,
+) -> String {
     if scope.flat {
         let compute = census
             .view_functions
@@ -798,12 +809,12 @@ fn argument_inputs(plan: &Plan, id: usize, deps: &mut Vec<String>) {
     }
 }
 
-pub(crate) fn row_plan(
-    plan: &Plan,
-    id: usize,
-    scope: &Scope,
-    development: bool,
-) -> Result<crate::binding_elide::RowPlan, String> {
+pub(crate) struct RowInputs {
+    pub(crate) deps: Vec<String>,
+    pub(crate) fast: Vec<usize>,
+}
+
+pub(crate) fn row_plan(plan: &Plan, id: usize, scope: &Scope) -> Result<RowInputs, String> {
     let node = plan.node(NodesId(id as u32));
     let (mut all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
     all.extend(node_inputs(plan, NodesId(id as u32)));
@@ -838,13 +849,7 @@ pub(crate) fn row_plan(
         deps.push(visibility);
         deps.extend(split_revision(plan));
     }
-    Ok(crate::binding_elide::RowPlan::new(
-        plan,
-        scope,
-        deps,
-        fast,
-        development,
-    ))
+    Ok(RowInputs { deps, fast })
 }
 
 pub(crate) fn options(
