@@ -710,6 +710,7 @@ extension SessionView {
     if let toolbar { collect(toolbar) }
     projectTitleSegments(self, controller, segments, in: s)
     projectWordmark(self, controller, chrome)
+    projectTitleEditor(self, controller, routeNode, hasHeader ? chrome?.header : nil, in: s)
     rows.sort { $0.0 < $1.0 }
     let bottom: UInt32 = 1 << 6
     var bottomKeys = rows.compactMap { $0.1.flags & bottom != 0 ? $0.1 : nil }
@@ -1153,4 +1154,7 @@ private func titleScroll(_: some UIView, _: UInt32, _: UIViewController) -> UISc
 @MainActor @inline(__always) private func isBarSpinner<T: UIBarButtonItem>(_: T) -> Bool { false }
 @MainActor @inline(__always) private func showBarSpinner<T: UIView>(
   _: T, in _: UIBarButtonItem
+) {}
+@MainActor private func projectTitleEditor(
+  _: some UIView, _: UIViewController, _: UInt32, _: UInt32?, in _: Snapshot
 ) {}

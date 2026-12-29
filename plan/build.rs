@@ -1016,7 +1016,12 @@ fn main() {
                 w,
                 "impl rows::Row for {p}Row {{ const WIDTH: usize = {width};"
             );
-            let _ = writeln!(w, "    #[inline] fn read(bytes: &[u8]) -> Self {{ Self {{");
+            let _ = writeln!(w, "    #[inline] fn read(bytes: &[u8]) -> Self {{");
+            let _ = writeln!(
+                w,
+                "        let bytes: &[u8; {width}] = bytes.try_into().expect(\"complete row\");"
+            );
+            let _ = writeln!(w, "        Self {{");
             let mut offset = 0;
             for f in &t.fields {
                 let codec = parse_codec(&f.codec);

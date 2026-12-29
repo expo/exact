@@ -501,6 +501,17 @@ pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
     system_colours(p, bindings, false)
 }
 
+/// Only a window that can draw a selected item needs to refresh on key changes.
+pub fn appkit_selection_colours(p: &Plan) -> bool {
+    let bindings = p
+        .bindings
+        .iter()
+        .filter(|b| b.is_style(StyleId::TextColor) || b.is_style(StyleId::BackgroundColor));
+    system_colours(p, bindings, true).into_iter().any(|role| {
+        exact_kernel_style::style::roles::role_of(role - 1).is_some_and(|r| r.window_selection())
+    })
+}
+
 /// Roles that AppKit resolves on the surface itself or as the current colour of a drawing.
 pub fn appkit_system_colours(p: &Plan, drawing: bool) -> std::collections::BTreeSet<u8> {
     let property = if drawing {

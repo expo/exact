@@ -127,6 +127,13 @@ pub(super) struct TypographicLeaf {
 }
 
 impl MeasureLeaf for TypographicLeaf {
+    fn text_offer(
+        &self,
+        width: Option<LayoutUnit>,
+    ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        self.base
+            .text_offer_with(width, self.typography.as_ref(), self.runs.as_deref())
+    }
     fn text_can_overflow(&self) -> bool {
         self.base.text_can_overflow()
     }
