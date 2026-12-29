@@ -807,3 +807,7 @@ private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {
 @inline(__always) private func watchMotion(
   _: some UIView, _: UInt32, _: CAAnimation, _: String, _: Bool
 ) {}
+
+@MainActor func refreshScopedPress(_ session: SessionView, _ id: UInt32) {
+  MotionHost.attached(to: session)?.refreshPressColor(id, on: session)
+}

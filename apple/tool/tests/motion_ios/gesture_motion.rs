@@ -28,6 +28,20 @@ pub(super) fn checks() -> String {
   triggerEvent(control, .touchUpOutside)
   session.syncMotionApply([btnId])
   check(fill.animation(forKey: "exact.press.opacity") == nil, "nested paint copied the release")
+  let key = "exact.press.backgroundColor"
+  triggerEvent(control, .touchDown)
+  let pressedColor = fill.backgroundColor!
+  triggerEvent(control, .touchUpInside)
+  let release = fill.animation(forKey: key) as? CABasicAnimation
+  check(release?.fillMode == .backwards && CFEqual(release?.fromValue as CFTypeRef?, pressedColor),
+    "a quick tap must show the pressed fill before releasing")
+  control.isUserInteractionEnabled = false
+  session.syncMotionApply([btnId])
+  check(fill.animation(forKey: key) != nil, "covering the page erased a released tap")
+  fill.backgroundColor = UIColor.green.cgColor
+  refreshScopedPress(session, btnId)
+  check(fill.animation(forKey: key) == nil, "release masked a new palette")
+  control.isUserInteractionEnabled = true
   fill.removeFromSuperlayer()
   session.layers[btnId] = paintLayer
 
