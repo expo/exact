@@ -18,6 +18,8 @@ pub(crate) struct Look {
     text: AtomicU32,
     contrast: Mutex<Option<Contrast>>,
     active: AtomicBool,
+    #[cfg(feature = "dialog-blur")]
+    pub(crate) blur: crate::backdrop::settings::Blur,
     #[cfg(feature = "resident")]
     pub(super) kept: resident::Kept,
     /// The size of the page while the window fills its monitor.
@@ -46,14 +48,14 @@ fn system(index: SYS_COLOR_INDEX) -> u32 {
 }
 
 #[cfg(feature = "dialog-blur")]
-pub(super) use effects::{EffectWatch, EFFECTS};
+pub(super) use effects::EffectWatch;
 
 #[cfg(feature = "dialog-blur")]
 mod effects {
     use super::*;
     use windows_sys::Win32::System::{Power::*, SystemServices::GUID_POWER_SAVING_STATUS};
 
-    pub(crate) const EFFECTS: u32 = WM_APP + 54;
+    use crate::backdrop::settings::EFFECTS;
 
     pub(crate) struct EffectWatch {
         power: HPOWERNOTIFY,
@@ -61,7 +63,7 @@ mod effects {
     }
 
     impl EffectWatch {
-        pub(crate) fn watch(hwnd: HWND) -> Self {
+        pub(crate) fn watch(hwnd: HWND, look: &Look) -> Self {
             let power = unsafe {
                 RegisterPowerSettingNotification(
                     hwnd,
@@ -74,10 +76,12 @@ mod effects {
                 unsafe { PostMessageW(window as HWND, EFFECTS, 0, 0) };
                 Ok(())
             });
-            let transparency = theme::settings().ok().and_then(|settings| {
-                let cookie = settings.AdvancedEffectsEnabledChanged(&changed).ok()?;
-                Some((settings, cookie))
-            });
+            let settings = theme::settings().ok();
+            let cookie = settings
+                .as_ref()
+                .and_then(|s| s.AdvancedEffectsEnabledChanged(&changed).ok());
+            look.blur.update(effects(settings.as_ref()));
+            let transparency = settings.zip(cookie);
             Self {
                 power,
                 transparency,
@@ -98,7 +102,7 @@ mod effects {
 }
 
 #[cfg(feature = "dialog-blur")]
-pub(crate) fn effects() -> crate::backdrop::Effects {
+fn effects(settings: Option<&UISettings>) -> crate::backdrop::Effects {
     use windows_sys::Win32::{Graphics::Dwm::DwmIsCompositionEnabled, System::Power::*};
     let mut composition = 0;
     let mut power = SYSTEM_POWER_STATUS::default();
@@ -107,10 +111,15 @@ pub(crate) fn effects() -> crate::backdrop::Effects {
         saving_power: unsafe {
             GetSystemPowerStatus(&mut power) == 0 || power.SystemStatusFlag != 0
         },
-        transparency: theme::settings()
-            .and_then(|s| s.AdvancedEffectsEnabled())
+        transparency: settings
+            .and_then(|s| s.AdvancedEffectsEnabled().ok())
             .unwrap_or(false),
     }
+}
+
+#[cfg(feature = "dialog-blur")]
+pub(crate) fn read_effects() -> crate::backdrop::Effects {
+    effects(theme::settings().ok().as_ref())
 }
 
 fn contrast() -> Option<Contrast> {

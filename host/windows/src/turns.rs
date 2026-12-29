@@ -3,29 +3,25 @@ use super::*;
 use display::{frame::Grid, paint::Native};
 
 /// The painter of a window without DirectWrite.
-struct Bitmap(Grid);
+struct Bitmap {
+    grid: Grid,
+    #[cfg(feature = "dialog-blur")]
+    blur: bool,
+}
 
 impl Native for Bitmap {
     #[cfg(feature = "dialog-blur")]
     fn blur_backdrop(&mut self, frame: &mut Frame, radius: f32) {
-        #[cfg(windows)]
-        let effects = crate::win32::appearance::effects();
-        #[cfg(not(windows))]
-        let effects = crate::backdrop::Effects {
-            composition: true,
-            transparency: true,
-            saving_power: false,
-        };
-        effects.blur(frame, radius);
+        crate::backdrop::blur(frame, radius, self.grid, self.blur);
     }
 
     fn grid(&self) -> Grid {
-        self.0
+        self.grid
     }
 
     #[cfg(feature = "scales")]
     fn set_grid(&mut self, grid: Grid) {
-        self.0 = grid;
+        self.grid = grid;
     }
 }
 
@@ -360,8 +356,16 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     #[cfg(not(all(windows, feature = "directwrite")))]
     let native = false;
     #[cfg(feature = "dialog-blur")]
-    {
-        due |= matches!(input, Input::EffectsChanged) && host.dialog_openings().next().is_some();
+    if matches!(input, Input::EffectsChanged) && host.palette().contrast().is_none() {
+        let view = host.view();
+        due |= host
+            .dialog_openings()
+            .filter_map(|(id, _)| host.dialog_node(id))
+            .filter_map(|node| view.companion.node(node)?.dataset.as_deref())
+            .any(|dataset| {
+                exact_core_plan::backdrops::backdrop(view.plan, dataset)
+                    .is_some_and(|b| b.blur > 0.)
+            });
     }
     due |= native && resized;
     #[cfg(all(windows, feature = "uniform"))]
@@ -468,7 +472,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         #[cfg(feature = "scales")]
         let plain = plain && !scales;
         #[cfg(feature = "dialog-blur")]
-        let plain = plain && host.dialog_openings().next().is_none();
+        let blur = host.dialog_openings().next().is_some();
+        #[cfg(all(windows, feature = "dialog-blur"))]
+        let blur = blur && view.as_ref().is_some_and(|v| v.targets.look.blur.enabled());
+        #[cfg(feature = "dialog-blur")]
+        let plain = plain && !blur;
         let (mut painted, text) = match view.as_deref_mut() {
             #[cfg(all(windows, feature = "directwrite"))]
             Some(Viewport {
@@ -479,6 +487,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }) => {
                 commands.clear();
                 labels.begin(Grid::new(host.size(), dest));
+                #[cfg(feature = "dialog-blur")]
+                {
+                    labels.blur = blur;
+                }
                 labels.records = !COLLECT;
                 let restores = !COLLECT && count >= crate::labels::ground::LEAST;
                 #[cfg(all(windows, feature = "uniform"))]
@@ -514,7 +526,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             _ if !plain => (
                 host.stage_native_layers::<HARDWARE>(
                     pixels,
-                    &mut Bitmap(Grid::ONE),
+                    &mut Bitmap {
+                        grid: Grid::ONE,
+                        #[cfg(feature = "dialog-blur")]
+                        blur,
+                    },
                     batch.is_some().then_some(&mut commands),
                     effect,
                 ),
@@ -651,4 +667,19 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         a.projected = revision;
     }
     Ok(true)
+}
+
+#[cfg(all(test, feature = "dialog-blur"))]
+#[test]
+fn bitmap_blur_uses_the_grid_of_the_frame() {
+    let mut page = Frame::new(64, 16, 0xffffffff);
+    for row in page.pixels.chunks_exact_mut(64) {
+        row[..32].fill(0xff000000);
+    }
+    let mut scaled = page.clone();
+    let bitmap = |grid| Bitmap { grid, blur: true };
+    bitmap(Grid::new((32, 8), (64, 16))).blur_backdrop(&mut scaled, 4.);
+    bitmap(Grid::ONE).blur_backdrop(&mut page, 8.);
+    assert_ne!(page.pixel(26, 8), Some(0xff000000));
+    assert_eq!(scaled.pixels, page.pixels);
 }

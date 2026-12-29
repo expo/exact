@@ -537,8 +537,9 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "appearance")]
     let _look = targets.look.watch(hwnd);
     #[cfg(feature = "dialog-blur")]
-    let _effects = exact_core_plan::backdrops::has_backdrops(app.program.app.plan())
-        .then(|| appearance::EffectWatch::watch(hwnd));
+    let _effects = (!cfg!(feature = "uniform")
+        && exact_core_plan::backdrops::has_blur(app.program.app.plan()))
+    .then(|| appearance::EffectWatch::watch(hwnd, &targets.look));
     #[cfg(feature = "appearance")]
     let dpi = targets.look.dpi(hwnd);
     #[cfg(not(feature = "appearance"))]
@@ -876,13 +877,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     };
     #[cfg(feature = "dialog-blur")]
-    if hwnd == (*sender).hwnd
-        && matches!(
-            message,
-            appearance::EFFECTS | WM_DWMCOMPOSITIONCHANGED | WM_POWERBROADCAST
-        )
-    {
-        post(Input::EffectsChanged);
+    if hwnd == (*sender).hwnd {
+        if let Some(result) =
+            targets
+                .look
+                .blur
+                .message(message, wparam, lparam, appearance::read_effects, || {
+                    post(Input::EffectsChanged)
+                })
+        {
+            return result;
+        }
     }
     #[cfg(feature = "appearance")]
     if hwnd == (*sender).hwnd && targets.look.message(message, wparam) {

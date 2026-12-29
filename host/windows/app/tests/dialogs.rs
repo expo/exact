@@ -620,3 +620,49 @@ fn check_blur(mut display: Display<Standard>) {
     press(&mut display, 2, 2);
     assert_eq!(pixel(&display, 200, 40), 0xffffff);
 }
+
+#[test]
+fn only_a_positive_backdrop_blur_needs_the_standard_runner() {
+    use exact_windows_api::{admit, App, Runner};
+    let runner =
+        |source: &str| admit(&contract::compile(source).unwrap(), &App::default()).unwrap();
+    assert_eq!(runner(DRAWER), Runner::Standard);
+    assert_eq!(runner(&DRAWER.replace("8px", "0px")), Runner::Plain);
+    assert_eq!(
+        runner(&DRAWER.replace(r#"backdrop-filter="blur(8px)""#, "")),
+        Runner::Plain
+    );
+}
+
+#[test]
+fn effects_changes_repaint_only_an_open_blurred_dialog() {
+    fn frames(display: &mut Display<Standard>) -> usize {
+        let mut count = 0;
+        let message = display.targets().capture(Input::EffectsChanged);
+        display
+            .deliver(message, |frame, _| {
+                count += 1;
+                Ok(frame)
+            })
+            .unwrap();
+        count
+    }
+    let mut display = open(&format!(
+        r#"{DRAWER}
+      button "Flat" command="show-modal" commandfor="flat" testId="flat"
+      dialog id="flat" aria-label="Flat":
+        ::backdrop:
+          background-color="red"
+          backdrop-filter="blur(0px)"
+        text "Flat"
+"#
+    ));
+    assert_eq!(frames(&mut display), 0);
+    click(&mut display, "open");
+    assert_eq!(frames(&mut display), 1);
+    key(&mut display, "Escape");
+    assert_eq!(frames(&mut display), 0);
+
+    click(&mut display, "flat");
+    assert_eq!(frames(&mut display), 0);
+}
