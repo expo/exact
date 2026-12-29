@@ -193,6 +193,21 @@ fn only_dispatchable_lifted_actions_need_their_own_bodies() {
 }
 
 #[test]
+fn equal_writes_stay_shared_after_unused_actions_are_dropped() {
+    let reset = "  action reset:\n    result = 0\n  view:\n    column:\n";
+    let source = NESTED.replacen("  view:\n    column:\n", reset, 1);
+    let plan = contract::compile_inline(&source).unwrap();
+    let names: Vec<_> = plan.actions.iter().map(|a| plan.str(a.name)).collect();
+    assert!(!names.iter().any(|name| name.starts_with("forward")));
+    assert_eq!(names[..2], ["accept", "reset"]);
+    let [accept, reset] = [0, 1].map(|i| plan.actions[i].writes);
+    assert_eq!(accept, reset);
+    let slots: Vec<_> = accept.iter().map(|id| plan.write(id).slot).collect();
+    assert_eq!(slots.len(), 1);
+    assert_eq!(plan.str(plan.slots[slots[0].0 as usize].name), "result");
+}
+
+#[test]
 fn forwarded_parameters_do_not_need_a_second_local() {
     let source = NESTED
         .replace(

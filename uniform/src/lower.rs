@@ -1,5 +1,5 @@
 use crate::{
-    Gradient, LetterKey, Outline, Pictures, Shadow, Vectors,
+    Gradient, LetterKey, Outline, Pictures, QuickMap, Shadow, Vectors,
     picture::{Fit, RasterKey},
 };
 use exact_painted::{APART, Clip, Clipper, Drawing, Figure};
@@ -474,6 +474,19 @@ pub fn lower(
     scheme: Scheme,
     scale: f32,
 ) -> Result<Page, String> {
+    let (page, refused) = lower_some(list, clippers, pictures, vectors, scheme, scale);
+    refused.into_iter().next().map_or(Ok(page), Err)
+}
+
+/// As [`lower`], but without the drawings that it refuses, and with why it refused each of them.
+pub(crate) fn lower_some(
+    list: &[Drawing],
+    clippers: &[Clipper],
+    pictures: &Pictures,
+    vectors: &Vectors,
+    scheme: Scheme,
+    scale: f32,
+) -> (Page, Vec<String>) {
     let mut groups = vec![Group {
         node: 0,
         within: 0,
@@ -487,11 +500,11 @@ pub fn lower(
         let corners = padding_box(drawing.rectangle, paint, scale).corners;
         (corners != Corners::default()).then_some((drawing.node, corners))
     };
-    let corners: std::collections::HashMap<u32, Corners> = match clippers {
+    let corners: QuickMap<u32, Corners> = match clippers {
         [] => Default::default(),
         _ => list.iter().filter_map(corners).collect(),
     };
-    let mut indices = std::collections::HashMap::new();
+    let mut indices = QuickMap::default();
     for clipper in clippers {
         let within = clipper.within.map_or(0, |node| indices[&node]);
         indices.insert(clipper.node, groups.len());
@@ -520,31 +533,13 @@ pub fn lower(
     };
     let mut out = Vec::with_capacity(list.iter().map(|drawing| 1 + letters(drawing)).sum());
     let mut fades: Vec<Fade> = vec![];
-    let (mut apart, mut lacks) = (vec![], vec![]);
+    let (mut apart, mut lacks, mut refused) = (vec![], vec![], vec![]);
     // The translucent nodes around what is drawn now, the outermost first, each with its fade.
     let mut open: Vec<(u32, usize)> = vec![];
     for drawing in list {
-        // Every field is named, so a new fact in the list fails to compile here.
-        let Drawing {
-            node,
-            rectangle,
-            paint,
-            patterns,
-            decor,
-            text,
-            glyphs: lines,
-            font: _,
-            heading: _,
-            colour,
-            figure,
-            drawn_by_role,
-            unread,
-            clip,
-            within,
-            faded,
-        } = drawing;
         let mut around: Vec<_> =
-            std::iter::successors(faded.as_deref(), |faded| faded.around.as_deref()).collect();
+            std::iter::successors(drawing.faded.as_deref(), |faded| faded.around.as_deref())
+                .collect();
         around.reverse();
         let kept = open.iter().zip(&around);
         let kept = kept.take_while(|((node, _), faded)| *node == faded.node);
@@ -564,94 +559,127 @@ pub fn lower(
         if around.iter().any(|faded| opacity(faded.opacity) == 0) {
             continue;
         }
-        if *unread == Some(APART) {
+        let group = drawing.within.map_or(0, |node| indices[&node]);
+        if drawing.unread == Some(APART) {
             // What fades together is put together in one place.
             if open.is_empty() {
                 apart.push(Apart {
-                    node: *node,
+                    node: drawing.node,
                     over: out.len(),
-                    group: within.map_or(0, |node| indices[&node]),
+                    group,
                 });
             }
             continue;
         }
-        let refuse = |what: &str| {
-            format!(
-                "node {node}: the uniform renderer does not draw {what} yet; \
-                 fix: draw this page with the platform's renderer"
-            )
-        };
-        if let Some(control) = drawn_by_role {
-            return Err(refuse(&format!("a control ({:?})", control.role)));
+        let before = (out.len(), lacks.len());
+        let look = (pictures, vectors, scheme, scale);
+        if let Err(what) = draw(drawing, look, group as u32, &mut out, &mut lacks) {
+            out.truncate(before.0);
+            lacks.truncate(before.1);
+            refused.push(format!(
+                "node {}: the uniform renderer does not draw {what} yet; \
+                 fix: draw this page with the platform's renderer",
+                drawing.node
+            ));
         }
-        if let Some(what) = unread {
-            return Err(refuse(what));
-        }
-        if *clip == Clip::Unspecified {
-            return Err(refuse("inside a clip the scene does not state"));
-        }
-        let group = within.map_or(0, |node| indices[&node]) as u32;
-        if paint.is_some() || decor.is_some() {
-            let paint = &paint.unwrap_or_default();
-            fills(
-                *rectangle,
-                paint,
-                *patterns,
-                decor.as_deref(),
-                scheme,
-                scale,
-                group,
-                &mut out,
-            )
-            .map_err(refuse)?;
-        }
-        if let Some(figure) = figure {
-            let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
-            match &**figure {
-                Figure::Picture(picture) => {
-                    if pictures.find(&picture.source).is_none() {
-                        lacks.push(Lack {
-                            source: picture.source.clone(),
-                            edges: shape.edges,
-                            group: group as usize,
-                        });
-                    }
-                    out.extend(image(picture, shape, pictures, group, scale).map_err(refuse)?);
-                }
-                Figure::Vector(vector) => {
-                    crate::vector::vector(vector, shape, vectors, scheme, scale, group, &mut out)
-                        .map_err(refuse)?;
-                }
-            }
-        }
-        // A paragraph of several runs has lines and no text of its own.
-        let Some(lines) = lines else {
-            if text.as_ref().is_some_and(|text| !text.is_empty()) {
-                return Err(refuse("text that the engine did not lay out"));
-            }
-            continue;
-        };
-        let colour = match (colour, scheme) {
-            (Some(colour), Scheme::Light) => colour.light,
-            (Some(colour), Scheme::Dark) => colour.dark,
-            (None, scheme) => scheme.ink(),
-        };
-        let corner = [rectangle.0, rectangle.1];
-        let colour = colour.to_be_bytes();
-        glyphs(lines, corner, scale, group, colour, pictures, &mut out)
-            .map_err(|what| refuse(&what))?;
     }
     for (_, fade) in open {
         fades[fade].items.end = out.len();
     }
     fades.retain(|fade| !fade.items.is_empty());
-    Ok(Page {
+    let page = Page {
         items: out,
         groups,
         fades,
         apart,
         lacks,
-    })
+    };
+    (page, refused)
+}
+
+/// Adds what one node draws in a group, or says what of it this renderer does not draw.
+fn draw(
+    drawing: &Drawing,
+    (pictures, vectors, scheme, scale): (&Pictures, &Vectors, Scheme, f32),
+    group: u32,
+    out: &mut Vec<Item>,
+    lacks: &mut Vec<Lack>,
+) -> Result<(), String> {
+    // Every field is named, so a new fact in the list fails to compile here.
+    let Drawing {
+        node: _,
+        rectangle,
+        paint,
+        patterns,
+        decor,
+        text,
+        glyphs: lines,
+        font: _,
+        heading: _,
+        colour,
+        figure,
+        drawn_by_role,
+        unread,
+        clip,
+        within: _,
+        faded: _,
+    } = drawing;
+    if let Some(control) = drawn_by_role {
+        return Err(format!("a control ({:?})", control.role));
+    }
+    if let Some(what) = unread {
+        return Err((*what).into());
+    }
+    if *clip == Clip::Unspecified {
+        return Err("inside a clip the scene does not state".into());
+    }
+    if paint.is_some() || decor.is_some() {
+        let paint = &paint.unwrap_or_default();
+        let decor = decor.as_deref();
+        fills(
+            *rectangle, paint, *patterns, decor, scheme, scale, group, out,
+        )?;
+    }
+    if let Some(figure) = figure {
+        let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
+        match &**figure {
+            Figure::Picture(picture) => {
+                if pictures.find(&picture.source).is_none() {
+                    lacks.push(Lack {
+                        source: picture.source.clone(),
+                        edges: shape.edges,
+                        group: group as usize,
+                    });
+                }
+                out.extend(image(picture, shape, pictures, group, scale)?);
+            }
+            Figure::Vector(vector) => {
+                crate::vector::vector(vector, shape, vectors, scheme, scale, group, out)?;
+            }
+        }
+    }
+    // A paragraph of several runs has lines and no text of its own.
+    let Some(lines) = lines else {
+        return match text.as_ref().is_some_and(|text| !text.is_empty()) {
+            true => Err("text that the engine did not lay out".into()),
+            false => Ok(()),
+        };
+    };
+    let colour = match (colour, scheme) {
+        (Some(colour), Scheme::Light) => colour.light,
+        (Some(colour), Scheme::Dark) => colour.dark,
+        (None, scheme) => scheme.ink(),
+    };
+    let corner = [rectangle.0, rectangle.1];
+    glyphs(
+        lines,
+        corner,
+        scale,
+        group,
+        colour.to_be_bytes(),
+        pictures,
+        out,
+    )
 }
 
 /// The shadow of a box, if it shows: outside its border box, or inside its padding box.

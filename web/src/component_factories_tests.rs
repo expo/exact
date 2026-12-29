@@ -700,6 +700,9 @@ component Tally(label: string):
     button `${label} ${taps}` press=add
 "#;
     let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    // The call outside every row and slot has a constant key. The other three share a definition.
+    assert_eq!(js.matches("k.slice(0,-1)+',':'['").count(), 1);
+    assert_eq!(js.matches("($uk(k,").count(), 3);
     super::component_dom::run(
         &js,
         r#"

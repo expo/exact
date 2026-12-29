@@ -11,6 +11,11 @@ pub struct Reading {
     pub hears: bool,
     pub clips: bool,
     pub layer: Option<Layer>,
+    /// Where the host shows the top left corner of a layer, if it says so.
+    pub shown: Option<[f64; 2]>,
+    /// The transform of the box, for a host that has no row of it.
+    #[cfg(not(any(exact_native, exact_core_product)))]
+    pub pose: Option<[f64; 6]>,
 }
 
 /// A box over the page, which the boxes around it neither clip nor place in their order.
@@ -132,9 +137,17 @@ impl Snapshot {
             let modal = layer.is_some_and(|layer| layer.modal);
             let own = node.flags & crate::flag::AUTHOREDINERT != 0;
             let inert = own || visit.inert && !modal;
-            let Some(placement) = sides.placement(Some(visit.around), node, [0.; 2]) else {
+            #[allow(unused_mut)]
+            let Some(mut placement) = (match reading.shown {
+                Some(at) => sides.shown(node, at).or(Some(Placement::at(at[0], at[1]))),
+                None => sides.placement(Some(visit.around), node, [0.; 2]),
+            }) else {
                 continue;
             };
+            #[cfg(not(any(exact_native, exact_core_product)))]
+            if let Some(pose) = reading.pose.filter(|_| reading.shown.is_none()) {
+                placement.pose(pose);
+            }
             let [width, height] = [node.width, node.height].map(f64::from);
             let slop = Slop::of(sides).get(&id.into()).map_or(Slop::default(), |(slop, _)| *slop);
             let [left, top, right, bottom] =

@@ -260,6 +260,7 @@ selection_flags! {
         selection_events: true,
         scroll_drags: true [input] from exact_core_plan::scroll_drags(plan),
         snap_changes: true [input] from exact_core_plan::snap_changes(plan),
+        load_sizes: true [input] from exact_core_plan::load_sizes(plan),
         mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
