@@ -1231,6 +1231,19 @@ pub mod widget_values;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
 
+/// Returns the trackpad threshold, or a negative value for a gesture without a pinch.
+///
+/// # Safety
+/// The bytes must be readable for the duration of the call.
+#[cfg(exact_host_appkit)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_pinch_threshold(bytes: *const u8, len: usize) -> f64 {
+    read(bytes, len)
+        .ok()
+        .and_then(exact_core_plan::presentation::pinch_threshold)
+        .unwrap_or(-1.)
+}
+
 /// # Safety
 /// The caller owns the live AppKit session exclusively for this turn.
 #[cfg(exact_host_appkit)]

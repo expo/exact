@@ -29,20 +29,18 @@ fn supported_hosts_hear_a_pinch_and_the_others_name_it() {
         )
         .0
     };
-    for host in ["web", "android", "ios"] {
+    for host in ["web", "android", "ios", "macos"] {
         let out = check(host, r#"gesture="pinch(min-delta=0.05)""#);
         assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
     }
-    for host in ["macos", "linux"] {
-        let out = check(host, r#"gesture="pinch(min-delta=0.05)""#);
-        for event in ["handlers.event.pinch", "handlers.event.pinchrelease"] {
-            let hint = finding(&out, event)
-                .unwrap_or_else(|| panic!("{host}: {:?}", out.findings))
-                .expected
-                .as_deref()
-                .unwrap();
-            assert!(hint.contains("buttons"), "{hint}");
-        }
+    let out = check("linux", r#"gesture="pinch(min-delta=0.05)""#);
+    for event in ["handlers.event.pinch", "handlers.event.pinchrelease"] {
+        let hint = finding(&out, event)
+            .unwrap_or_else(|| panic!("linux: {:?}", out.findings))
+            .expected
+            .as_deref()
+            .unwrap();
+        assert!(hint.contains("buttons"), "{hint}");
     }
     for gesture in ["", r#"gesture="tap(taps=2)""#] {
         let out = check("web", gesture);

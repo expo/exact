@@ -1,0 +1,13 @@
+component App:
+  state changes = 0
+  state releases = 0
+  state percent = 100
+  action zoom(scale: number, x: number, y: number):
+    changes = changes + 1
+    percent = round(scale * 100)
+  action endZoom(scale: number, x: number, y: number):
+    releases = releases + 1
+    percent = round(scale * 100)
+  view:
+    column width=300 height=200 testId="grid" gesture="pinch(min-delta=0.1)" pinch=zoom pinchrelease=endZoom:
+      text `${changes} ${releases} ${percent}` testId="count"

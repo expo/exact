@@ -26,6 +26,7 @@ func macSwipes(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let listens = pointer.map { !leavesClicks(leaf, $0, snapshot.sideText(id, .pointertarget)) }
   guard
     hovers || listens == true || (transform?.touch_action ?? 0) & 4 != 0 || macSwipes(snapshot, id)
+      || macPinches(snapshot, id)
   else {
     leaf.pad?.removeFromSuperview()
     leaf.pad = nil
