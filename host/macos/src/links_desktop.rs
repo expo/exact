@@ -58,7 +58,7 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
-    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.archive_plan.accessibility_actions => [include_str!("../swift/ShownNodes.swift")]);
+    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.archive_plan.accessibility_actions || selected.archive_plan.list_rotors => [include_str!("../swift/ShownNodes.swift")]);
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }
@@ -603,19 +603,27 @@ struct NativeGradient {
     swift_sources!(swift; selected.share || selected.archive_plan.copy_image => [
         include_str!("../swift/MountedPicture.swift")
     ]);
-    hooks! { swift, selected.archive_plan.share_results;
+    let files = selected.archive_plan.share_files;
+    let observe = selected.archive_plan.share_results || files;
+    hooks! { swift, observe;
         @MainActor "retireMacShares(_ host: SessionView)" => "host.sharing.results.pending.removeAll()";
     }
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
         include_str!("../swift/Share.swift"),
-        optional(selected.archive_plan.share_results, include_str!("../../../apple/share-outcome/ShareAnswer.swift")),
-        if selected.archive_plan.share_results {
+        optional(files, include_str!("../../../apple/share-files/ShareCopies.swift")),
+        if files {
+            include_str!("../../../apple/share-files/ShareFiles.swift")
+        } else {
+            include_str!("../../../apple/share-files/NoFiles.swift")
+        },
+        optional(observe, include_str!("../../../apple/share-outcome/ShareAnswer.swift")),
+        if observe {
             include_str!("../swift/ShareResult.swift")
         } else {
             r#"
 struct MacShareResults {
-  @inline(__always) func observe(_: SessionView, _: UInt64?, _: NSSharingServicePicker) -> NSSharingServicePickerDelegate? { nil }
+  @inline(__always) func observe(_: SessionView, _: UInt64?, _: NSSharingServicePicker, _: (@MainActor () -> Void)?) -> NSSharingServicePickerDelegate? { nil }
   @inline(__always) func refuse(_: SessionView, _: UInt64?) {}
 }
 "#

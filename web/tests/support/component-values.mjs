@@ -667,6 +667,40 @@ icons
 
 export function templateImageTests(build, visit, suiteBrowser) {
   for (const engine of ['chromium', 'webkit', 'firefox']) {
+    test(`a repeated missing symbol clears the drawing in ${engine}`, async () => {
+      const app = markApp(build, 'repeated-icon-' + engine, `type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state name = "moon"
+  state loaded = false
+  action load:
+    loaded = true
+  action toggle:
+    name = name == "moon" ? "missing" : "moon"
+  view:
+    column width=viewport.width:
+      button "Load" press=load
+      for label in ["Preview", "Copy"] key=label:
+        image (loaded ? "symbol:icon." + name : "/preview.png") alt=label
+      button "Toggle icon" press=toggle
+`);
+      const host = await suiteBrowser(engine);
+      try {
+        await visit(app.read('index.html'), async (page, url) => {
+          await page.goto(url.href);
+          await page.getByRole('button', {name:'Load'}).click();
+          const preview = await page.getByRole('img', {name:'Preview'}).elementHandle();
+          const paths = () => preview.evaluate(n => n.isConnected && n.querySelectorAll('path').length);
+          expect(await paths()).toBe(1);
+          for (const count of [0, 1, 0]) {
+            await page.getByRole('button', {name:'Toggle icon'}).click();
+            expect(await paths()).toBe(count);
+          }
+        }, undefined, host);
+      } finally {
+        await host.close();
+      }
+    });
     test(`local template images keep their alpha and original colors in ${engine}`, async () => {
       const host = await suiteBrowser(engine);
       try {

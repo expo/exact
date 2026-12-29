@@ -7,8 +7,8 @@
 use crate::control_emission::{pick, RowHooks};
 use crate::events::Template;
 use crate::plan::Plan;
-use exact_kernel_style::{NodeType, PropId};
-use exact_plan::RegionsId;
+use exact_kernel_style::{NodeType, PropId, StyleId};
+use exact_plan::{BindingKind, NodesRow, RegionKind, RegionsId};
 
 /// Only inspect a region when a control can leave with it. Sibling controls share the answer.
 pub(crate) fn changing<'a>(plan: &'a Plan) -> impl FnMut(RegionsId) -> bool + 'a {
@@ -35,8 +35,86 @@ pub(crate) struct Held {
     pub routed: bool,
 }
 
-pub(crate) fn held(plan: &Plan, media: bool) -> Held {
+fn holds_state(plan: &Plan, site: usize, node: &NodesRow) -> bool {
     use NodeType::*;
+    matches!(
+        NodeType::from_wire(node.node_type),
+        Some(TextInput | Video | WebView | NativeView)
+    ) || crate::projection::props::has_prop(plan, site, PropId::Popover)
+        || crate::projection::props::dialog(plan, node)
+        || crate::projection::nodes::plan_element(plan, node).is_ok_and(|(tag, _)| tag == "select")
+        || crate::route_scroll::is_scroller(plan, site, node)
+}
+
+fn moves_state(plan: &Plan, site: usize, node: &NodesRow) -> bool {
+    use crate::projection::styles;
+    let native_press = matches!(
+        NodeType::from_wire(node.node_type),
+        Some(NodeType::Pressable | NodeType::Control)
+    ) && crate::mode::style(plan, node, StyleId::Appearance)
+        .and_then(|b| crate::mode::literal(plan, b.expr))
+        .as_deref()
+        != Some("none");
+    native_press
+        || holds_state(plan, site, node)
+        || crate::projection::props::has_prop(plan, site, PropId::Href)
+        || styles::press_styles(plan, site).next().is_some()
+        || crate::plan::bindings(plan, node)
+            .filter(|b| b.kind == BindingKind::Style)
+            .any(|b| match StyleId::from_bit(b.id.into()) {
+                Some(
+                    StyleId::Transition
+                    | StyleId::Animation
+                    | StyleId::LayoutTransition
+                    | StyleId::ContentTransition,
+                ) => crate::mode::literal(plan, b.expr).as_deref() != Some("none"),
+                Some(id) => matches!(styles::part(id), Some((":active", _))),
+                None => false,
+            })
+}
+
+/// A shared component can be inside a changing list at just one of its calls.
+pub(crate) fn preserve_moves(plan: &Plan, dom: &mut String) {
+    if !plan.regions.iter().any(|r| r.kind == RegionKind::Each) {
+        return;
+    }
+    // Tabs and visits can appear or leave, but surviving keys stay in order.
+    let mut changes = changing(plan);
+    let mut movable = |id| {
+        !crate::route_scroll::router_tabs(plan, id)
+            && crate::route_scroll::entry_tabs(plan, id).is_none()
+            && plan.presenting_stack(id).is_none()
+            && changes(id)
+    };
+    let sites: Vec<_> = plan
+        .view_nodes()
+        .filter(|(site, node)| {
+            node.arm.is_some()
+                && crate::regions::emitted_node(plan, node)
+                && moves_state(plan, *site, node)
+        })
+        .map(|(site, _)| site)
+        .collect();
+    let (places, _) = plan.places_of(&sites);
+    if places
+        .into_iter()
+        .any(|(_, arm)| plan.repeat_regions(arm).any(&mut movable))
+    {
+        // A range forwards insertion to its physical parent.
+        *dom = dom
+            .replace(
+                "parent.insertBefore(node,cursor)",
+                "placeRow(parent,node,cursor)",
+            )
+            .replace(
+                "physical.insertBefore(node,before||end)",
+                "placeRow(physical,node,before||end)",
+            );
+        dom.insert_str(0, "function placeRow(p,n,b){if(p.isConnected&&n.parentNode===p&&typeof p.moveBefore==='function')p.moveBefore(n,b);else p.insertBefore(n,b);}");
+    }
+}
+
+pub(crate) fn held(plan: &Plan, media: bool) -> Held {
     let mut changes = changing(plan);
     let mut held = Held {
         steps: media || crate::head::enabled(plan) || crate::routes::split::selected(plan),
@@ -46,14 +124,7 @@ pub(crate) fn held(plan: &Plan, media: bool) -> Held {
     for (site, node) in plan.view_nodes() {
         let holds = node.arm.is_some()
             && crate::regions::emitted_node(plan, &node)
-            && (matches!(
-                NodeType::from_wire(node.node_type),
-                Some(TextInput | Video | WebView | NativeView)
-            ) || crate::projection::props::has_prop(plan, site, PropId::Popover)
-                || crate::projection::props::dialog(plan, &node)
-                || crate::projection::nodes::plan_element(plan, &node)
-                    .is_ok_and(|(tag, _)| tag == "select")
-                || crate::route_scroll::is_scroller(plan, site, &node))
+            && holds_state(plan, site, &node)
             && plan.arm_path(node.arm).any(|(_, region)| changes(region));
         held.any |= holds;
         held.rows |= holds && crate::list_window::contains_node(plan, &node);

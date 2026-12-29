@@ -1,0 +1,11 @@
+type Frames = { updates: number, late: number }
+component App:
+  resource frames = exactFrames() as shape Frames
+  state reads = 0
+  action read:
+    refresh frames
+    reads = reads + 1
+  view:
+    column:
+      text `${reads}: ${frames.late} of ${frames.updates}` testId="counts"
+      button "Read" press=read testId="read"

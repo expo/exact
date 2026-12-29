@@ -688,7 +688,7 @@ final class MacImageLoader {
 
   private var assetWaiters: [CacheKey: [(Result<MacLoadedImage, Error>) -> Void]] = [:]
   private lazy var appFiles = ExactAppFiles(
-    home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory()))
+    home: NSHomeDirectory(), mac: (ExactAppFiles.macImageID(), NSTemporaryDirectory()))
 
   var hasPendingLoads: Bool { !flights.isEmpty || !assetWaiters.isEmpty }
 

@@ -48,7 +48,7 @@ impl CapturedInputs {
             || exact_core_plan::show_file_required(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Color", "Field", "Range", "Stepper", "Switch"]
+            || ["Checkbox", "Color", "Field", "Range", "Stepper", "Switch"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
             || crate::selection::date_picker(plan, false, false)

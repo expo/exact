@@ -44,6 +44,21 @@ fn a_timer_wakes_the_session_when_its_deadline_is_due() {
 }
 
 #[test]
+fn frame_counts_stay_zero_after_refresh() {
+    let plan = contract::compile(include_str!("../api/tests/window-frames.contract")).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("api/tests");
+    let app = exact_linux_api::describe(&root, &plan, false).unwrap();
+    assert_eq!(app.provider(&plan), exact_linux_api::Provider::Commands);
+    let links = exact_linux_api::window_links(&plan);
+    let mut host: Host = Host::boot_product(plan, "/", (), (), support::SMALL, links).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "counts"), "0: 0 of 0");
+    host.press(host.find("read").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "counts"), "1: 0 of 0");
+}
+
+#[test]
 fn a_page_with_no_timer_arms_no_wake() {
     let mut host = boot("component App\n  view\n    text \"Page\"\n");
     host.lend_clock(Box::new(|| 0.0)).unwrap();

@@ -157,6 +157,13 @@ fn check_build(
             })
             .collect(),
     };
+    if exact_core_plan::host_facts::reads_frames(&compiled.0) {
+        let note = Diagnostic::new(
+            exact_diag::ids::CHECK_WARNING,
+            contract::frame_counts_note("web"),
+        );
+        findings.push(note.actual(exact_plan::FRAMES));
+    }
     let manifest = compiled.1.admitted_manifest();
     if manifest.is_some_and(|(manifest, _)| manifest.json["multiTouchWorlds"].get(0).is_some()) {
         let message = "`multiTouchWorlds` in app.json has no effect on web. Set `multiTouch: true` in the game's page.mjs for the web.";

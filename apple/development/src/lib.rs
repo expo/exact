@@ -78,10 +78,12 @@ pub unsafe extern "C" fn exact_host_edit(
     if exact_apple_images::drain_input(raw).is_err() {
         return false;
     }
-    let Ok(session) = (*raw.cast::<Session>()).engine() else {
+    let host = &mut *raw.cast::<Session>();
+    let Ok(session) = host.engine() else {
         return false;
     };
-    if session.engine.replace_presentation(plan).is_err() {
+    if let Err(why) = session.engine.replace_presentation(plan) {
+        *host.image_error() = why;
         return false;
     }
     // The save is on screen. Without its tables, a read of a source position is refused.

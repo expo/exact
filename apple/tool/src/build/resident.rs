@@ -474,6 +474,8 @@ pub(super) fn check_swift(
     uses_app_code: bool,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
+    reject_if!(exact_core_plan::host_facts::reads_frames(plan) =>
+        Failure::check("`exactFrames()` needs a window counter. Build a standalone iOS app from source."));
     if uses_app_code {
         check_kept_secrets(app)?;
     }
@@ -650,6 +652,7 @@ fn inspect(
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
         classify::unlinked_video_events(plan),
+        classify::unlinked_video_start(plan),
         classify::unlinked_video_poster(plan),
         classify::unlinked_video_part(plan),
         classify::unlinked_video_picture(plan),

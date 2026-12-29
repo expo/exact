@@ -312,14 +312,20 @@ fn a_passive_reader_gives_its_menu_button_a_selection() {
       button "Mark Read" aria-controls="chapter" -exact-menu="selection" press=mark
       text marked
 "#;
-    assert_eq!(refused(source, "ios").2, "");
-    for host in ["macos", "windows", "android", "web", "linux"] {
-        assert!(refused(source, host).2.contains("-exact-menu"), "{host}");
+    for host in ["ios", "macos"] {
+        assert_eq!(refused(source, host).2, "", "{host}");
+        for invalid in [
+            source.replace("sandbox=\"\"", "sandbox=\"allow-scripts\""),
+            source.replace("controls=\"chapter", "controls=\"other"),
+        ] {
+            assert!(refused(&invalid, host).2.contains("-exact-menu"), "{host}");
+        }
     }
-    for invalid in [
-        source.replace("sandbox=\"\"", "sandbox=\"allow-scripts\""),
-        source.replace("controls=\"chapter", "controls=\"other"),
-    ] {
-        assert!(refused(&invalid, "ios").2.contains("-exact-menu"));
+    for host in ["windows", "android", "web", "linux"] {
+        let message = refused(source, host).2;
+        assert!(
+            message.contains("-exact-menu") && message.contains("iOS or macOS"),
+            "{host}: {message}"
+        );
     }
 }

@@ -158,7 +158,7 @@ impl Lowerer<'_> {
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
         let first = parent_tag.is_none() && arm.is_none() && order == 0;
-        let accent = (first && self.needs_root_accent()).then_some(&(StyleId::AccentColor, "auto"));
+        let accent = first.then(|| self.root_accent()).flatten();
         // A choice between a colour and bare `none` can infer as a string. Its empty
         // arm still reveals the accent underneath, just as an option does.
         if accent.is_some()
@@ -349,10 +349,12 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
-        if accent.is_some() && expanded.iter().any(|a| a.name == "accent-color") {
+        if let Some((_, design)) =
+            accent.filter(|_| expanded.iter().any(|a| a.name == "accent-color"))
+        {
             let rows = expanded.to_mut().iter_mut();
             rows.filter(|a| a.name == "accent-color")
-                .for_each(|a| crate::theme::dials::root_accent(&mut a.value));
+                .for_each(|a| crate::theme::dials::inherit_accent(&mut a.value, design));
         }
         self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;

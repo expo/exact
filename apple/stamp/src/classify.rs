@@ -419,6 +419,21 @@ fn classify_compiled(
             }
         }
     }
+    for id in packages.values().filter(|id| local::app_owned(id)) {
+        let schema = local::interface(req.app_dir, id)
+            .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        let files = |g: &GrantSpec| matches!(g, GrantSpec::Capability { name } if name == "fs.read" || name == "fs.write");
+        if schema.slices.iter().flat_map(|s| &s.grants).any(files) {
+            let detail = format!("{id} reads or writes files, which the module SDK does not link.");
+            push(
+                &mut reasons,
+                "module_files_unlinked",
+                detail,
+                Some("modules"),
+                None,
+            );
+        }
+    }
     if local::check_apple_client(&plan, &manifest.json, &plist.bundle_id)
         .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
         && local::approves(&manifest.json, APPLE_SIGN_IN)
@@ -1092,6 +1107,13 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    if exact_core_plan::host_facts::reads_frames(plan) {
+        contract_reason(
+            reasons,
+            "frame_counts_unlinked",
+            "Build from source to link the window counter for `exactFrames()`.",
+        );
+    }
     if !template.scroll_phase_and_flash
         && (exact_core_plan::geometry_scroll_phase(plan)
             || exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"))
@@ -1140,6 +1162,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_start_unlinked", unlinked_video_start(plan)),
         ("video_poster_unlinked", unlinked_video_poster(plan)),
         ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),
@@ -1223,6 +1246,13 @@ fn classify_plan(
             ),
             Some("modules/apple"),
             None,
+        );
+    }
+    if exact_core_plan::needs_popup(plan) || exact_core_plan::needs_checkbox(plan) {
+        contract_reason(
+            reasons,
+            "form_metrics_required",
+            "Build from source to measure a select or checkbox before layout.",
         );
     }
     if crate::kinds::date_button(plan) {

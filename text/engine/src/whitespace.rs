@@ -36,6 +36,39 @@ struct RawCell<'a> {
     kind: &'a ItemKind,
 }
 
+// The collector cuts long text into adjacent items, and push_text gives tabs
+// and segment breaks items of their own. In adjacent text of one style, only
+// repeated spaces can still change the source offsets.
+async fn text_flow(
+    items: &Items,
+    styles: &[TextStyle],
+    work: &mut crate::work::Work,
+) -> Option<Flow> {
+    for item in items.iter() {
+        charge!(work);
+        if item.kind != ItemKind::Text || item.style != 0 || item.source != item.bytes {
+            return None;
+        }
+    }
+    let s = items.text();
+    let mut dropped = 0;
+    if !s.is_empty() && collapses(styles[0].white_space) {
+        let mut prev_space = false;
+        for chunk in s.as_bytes().chunks(256) {
+            charge_chunk!(work, chunk.len());
+            for &b in chunk {
+                dropped += usize::from(prev_space && b == b' ');
+                prev_space = b == b' ';
+            }
+        }
+    }
+    Some(if dropped == 0 {
+        Flow::from_plain_text_steps(s, work).await
+    } else {
+        Flow::from_collapsed_spaces_steps(s, s.len() - dropped, work).await
+    })
+}
+
 /// `phase_one`, reading past out-of-flow places when `places` is set: a
 /// development paragraph can leave that out (`PlaceRule::Collapsing`).
 pub(crate) async fn collapsed(
@@ -45,36 +78,8 @@ pub(crate) async fn collapsed(
     boxes: bool,
     work: &mut crate::work::Work,
 ) -> Flow {
-    // Plain text without collapsible runs or line endings needs no scratch cells.
-    let mut iter = items.iter();
-    if let (Some(first), None) = (iter.next(), iter.next()) {
-        if first.kind == ItemKind::Text
-            && first.style == 0
-            && first.source == first.bytes
-            && first.bytes.start == 0
-        {
-            let s = &items.text()[first.bytes.clone()];
-            let collapse = collapses(styles[0].white_space);
-            let (mut prev_space, mut has_control, mut dropped) = (false, false, 0usize);
-            'scan: for chunk in s.as_bytes().chunks(256) {
-                charge_chunk!(work, chunk.len());
-                for &b in chunk {
-                    if matches!(b, b'\r' | b'\n' | b'\t') {
-                        has_control = true;
-                        break 'scan;
-                    }
-                    dropped += usize::from(collapse && prev_space && b == b' ');
-                    prev_space = b == b' ';
-                }
-            }
-            if !has_control {
-                return if dropped == 0 {
-                    Flow::from_plain_text_steps(s, work).await
-                } else {
-                    Flow::from_collapsed_spaces_steps(s, s.len() - dropped, work).await
-                };
-            }
-        }
+    if let Some(flow) = text_flow(items, styles, work).await {
+        return flow;
     }
     let mut raw: Vec<RawCell> = Vec::with_capacity(items.text().len());
     let mut edges = crate::work::Parts::default();

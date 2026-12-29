@@ -1,8 +1,13 @@
+/*late-field{*/if(moved||traversing===true)routeLanded=null;
+else if(routeLanded&&!routeLanded.isConnected){
+  routeLanded=false;
+  routeArrive(top);
+}
+/*}else{*//*}late-field*/
 if(published&&moved&&/*tabs{*//*tab-focus{*/!tabChanged&&traversing!==true&&/*}else{*/traversing!==true&&(tabChanged||/*}tab-focus*//*}else{*/traversing!==true&&/*}tabs*/now.length>=old.length/*tabs{*//*tab-focus{*//*}else{*/)/*}tab-focus*//*}else{*//*}tabs*/)routeArrive(top/*split-editor{*/,field/*}else{*//*}split-editor*/);
 /*stack-hash{*/routeJump(changed,(moved||prev[5]!==top[5])&&(!published||traversing!==true&&now.length>=old.length)&&top[5]);/*}else{*//*}stack-hash*/
 /*shell-travel{*/routeKeepControl(moved||prev[5]!==top[5]);/*}else{*//*}shell-travel*/
 /*focus-claim{*/if(changed||traversing)r._claim=false;/*}else{*//*}focus-claim*/
-/*split-return{*/const stays=!traversing&&now.length<old.length&&held?.closest('[data-route-top]')&&routeVisible(held);if(stays)held.focus({preventScroll:true});/*}else{*//*}split-return*/
 /*timed-commit{*/if(published&&(changed||traversing))routeRevision++;
 /*}else{*//*}timed-commit*//*split-blur{*/if(prev?.[0]!==top[0])turn.waits=null;
 /*}else{*//*}split-blur*//*commit-blur{*/if(routeBlur.arrival){routeBlur.arrival=null;traversing=false;}
@@ -63,7 +68,7 @@ else if(changed)routeBlur.restore=null;
   if(writing){writing=false;return;}
   /*private-rows{*/const prior=record;/*}else{*//*}private-rows*/
 /*native-pop{*//*owner-kept{*//*}else{*//*recent-push{*/  recentPush=navigationType==='push'&&publishing&&from&&record?.scope===routeScope&&Array.isArray(record.router?.stack)
-    ?{entry:from,visit:record.router.stack.at(-1)?.[0]}:null;
+    ?{entry:from,key:from.key,visit:record.router.stack.at(-1)?.[0],state:record}:null;
 /*}else{*//*}recent-push*//*}owner-kept*//*}else{*//*}native-pop*/  record=null;
   /*startup{*/if(adoption)return;/*}else{*//*}startup*/
 /*private-rows{*/if(!navigationType||navigationType==='replace'){

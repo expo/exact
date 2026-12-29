@@ -364,6 +364,8 @@ fn split_navigation_omits_the_row_index_only_when_active() {
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(html.contains("Pick 1"));
         assert_eq!(html.contains("routeSplitPanes"), !fragment);
+        assert_eq!(html.contains("[data-route-top=false]"), !fragment);
+        assert_eq!(html.contains("[data-exact-visit="), !fragment);
         assert_eq!(html.contains("function viewportList("), fragment);
         assert_eq!(html.contains("function viewportEach("), fragment);
     }

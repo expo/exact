@@ -180,9 +180,23 @@ component App:
 "#
         );
         let plan = contract::compile(&source).unwrap();
-        let links = emit_links(&select_for_plan(&plan, &cfg, false)).1;
+        let selected = select_for_plan(&plan, &cfg, true);
+        assert!(!selected
+            .archive_plan
+            .product_rustflags()
+            .contains(&"exact_mac_sidebar_sections"));
+        let links = emit_links(&selected).1;
         assert_eq!(links.contains("class MacTabSidebar"), linked, "{placement}");
+        assert!(!links.contains("class SidebarHeading"));
     }
+    let plan = contract::compile(include_str!("sections/app.contract")).unwrap();
+    let selected = select_for_plan(&plan, &cfg, true);
+    assert!(selected
+        .archive_plan
+        .product_rustflags()
+        .contains(&"exact_mac_sidebar_sections"));
+    let links = emit_links(&selected).1;
+    assert!(links.contains("class SidebarHeading"));
 }
 
 #[test]
