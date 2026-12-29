@@ -125,9 +125,8 @@ impl Manifest {
     /// Public HTTPS origin for browsing activities.
     pub fn handoff_origin(&self) -> Result<&str, String> {
         self.json["app"]["origin"].as_str().filter(|url| {
-            url.split_once("://").is_some_and(|(scheme, authority)| {
-                scheme.eq_ignore_ascii_case("https")
-                    && !authority.trim_end_matches('/').contains(['/', '\\', '?', '#', '@'])
+            url.strip_prefix("https://").is_some_and(|authority| {
+                !authority.trim_end_matches('/').contains(['/', '\\', '?', '#', '@'])
                     && !authority.ends_with("//")
                     && !authority.contains(char::is_whitespace)
                     && exact_grants::origin_of(url).is_ok()
