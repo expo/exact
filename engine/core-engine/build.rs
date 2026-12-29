@@ -122,6 +122,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_edges)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_lost)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_place)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");

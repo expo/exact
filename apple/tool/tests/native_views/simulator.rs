@@ -772,3 +772,52 @@ fn goal_gauge() -> exact_apple_tool::Result<()> {
         include_str!("Goal.swift"),
     )
 }
+
+#[test]
+#[ignore = "reads a WebKit selection and the clipboard in an owned simulator"]
+fn a_reader_action_reads_the_current_document() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift, simulator::simctl, strings};
+    let out = tempfile::tempdir()?;
+    let probe = out.path().join("reader");
+    run_swift(
+        &strings(&[
+            "--sdk",
+            "iphonesimulator",
+            "swiftc",
+            "-swift-version",
+            "6",
+            "-target",
+            "arm64-apple-ios17.0-simulator",
+            "-D",
+            "DOCUMENT_READER",
+            "modules/packages/webview/swift/ExactWebView.swift",
+            "apple/reader/ReaderSelection.swift",
+            "apple/tool/tests/reader/Selection.swift",
+            "-o",
+            probe.to_str().unwrap(),
+        ]),
+        out.path(),
+    )?;
+    let mut device = Simulator::named("r1-reader-select")?;
+    let output = device.run_probe(&probe);
+    let copied = simctl(&["pbpaste", &device.id]);
+    device.delete()?;
+    let output = output?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    assert_eq!(copied?, "あの本を読む。");
+    Ok(())
+}
+
+#[test]
+#[ignore = "chooses an action from the system selection menu in an owned simulator"]
+fn a_reader_menu_keeps_copy_and_look_up() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "r1-reader-select",
+        "reader/menu.contract",
+        "testReaderSelection",
+        include_str!("../reader/Menu.swift"),
+    )
+}

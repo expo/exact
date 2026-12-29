@@ -143,3 +143,20 @@ fn ios_refuses_what_its_reader_cannot_do_and_names_a_remedy() {
     let error = uikit_documents(&plan, app.path()).unwrap_err();
     assert!(error.contains("delivery.json"), "{error}");
 }
+
+#[test]
+fn only_a_reader_with_a_selection_button_links_the_menu() {
+    let app = app();
+    let source = FRAME.replace(
+        "  view:",
+        "  action mark(s: Selection):\n    place = s.start\n  view:",
+    );
+    for (menu, extra) in [
+        (false, ""),
+        (true, "      button \"Mark Read\" aria-controls=\"chapter\" -exact-menu=\"selection\" press=mark\n"),
+    ] {
+        let plan = contract::compile(&(source.clone() + extra)).unwrap();
+        admit_ios_plan(&plan, app.path(), false).unwrap();
+        assert_eq!(exact_core_link::reader::selection(&plan), menu);
+    }
+}

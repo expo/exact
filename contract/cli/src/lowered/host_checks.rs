@@ -13,7 +13,7 @@ pub(crate) fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option
 /// A host pairs a selection action with the editor before it, because the scene carries no authored
 /// ids (LLP 1253.001 D1).
 pub(super) fn selection_actions(
-    file: &File,
+    file: &mut File,
     host: Option<&str>,
 ) -> Result<(), contract_lower::LowerError> {
     use contract_syntax::{Expr, Node};
@@ -28,7 +28,8 @@ pub(super) fn selection_actions(
                 .is_none_or(|a| matches!(a.value, Expr::Bool(false, _)))
             && !(words.iter()).any(|word| contract_syntax::is_input_multiple(tag, word))
     };
-    for component in &file.components {
+    for component in &mut file.components {
+        reader_actions(&mut component.view, host)?;
         let mut lists = vec![(component.view.as_slice(), false)];
         while let Some((siblings, article)) = lists.pop() {
             let mut editor = None;
@@ -64,6 +65,10 @@ pub(super) fn selection_actions(
                         && has("command"));
                 let keyboard = word(attrs, "toolbarPlacement") == Some("keyboard");
                 let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
+                if menu.is_some() && contract_syntax::payload_control(tag, attrs) == Some("reader")
+                {
+                    continue;
+                }
                 let (attr, value) = if scan {
                     ("command", "capture-text-from-camera")
                 } else if keyboard {
@@ -140,6 +145,59 @@ pub(super) fn selection_actions(
                 });
             }
         }
+    }
+    Ok(())
+}
+
+/// A reader action has no page button. Its implied menu placement also tells the
+/// type checker that the press carries a document selection.
+pub(crate) fn reader_actions(
+    nodes: &mut [contract_syntax::Node],
+    host: Option<&str>,
+) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
+    let mut reader: Option<(Option<&str>, bool)> = None;
+    for node in nodes {
+        for children in node.child_lists_mut() {
+            reader_actions(children, host)?;
+        }
+        let Node::Element { tag, attrs, .. } = node else {
+            reader = None;
+            continue;
+        };
+        if let Some((id, passive)) = reader {
+            if tag == "button"
+                && word(attrs, "-exact-menu").is_some_and(contract_syntax::selection_menu)
+            {
+                let valid = matches!(host, None | Some("ios"))
+                    && passive
+                    && id.is_some_and(|s: &str| !s.is_empty())
+                    && word(attrs, "aria-controls") == id
+                    && attrs.iter().any(|a| a.name == "press")
+                    && !attrs.iter().any(|a| {
+                        matches!(
+                            a.name.as_str(),
+                            "aria-keyshortcuts" | "toolbarPlacement" | "command" | "popovertarget"
+                        )
+                    });
+                let menu = attrs
+                    .iter_mut()
+                    .rev()
+                    .find(|a| a.name == "-exact-menu")
+                    .unwrap();
+                if !valid {
+                    return Err(contract_lower::LowerError {
+                        id: "lower-menu-placement",
+                        message: r#"`-exact-menu="selection"` on a reader requires iOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button."#.into(),
+                        span: menu.span,
+                    });
+                }
+                menu.value = Expr::Str("selection only".into(), menu.span);
+                menu.written = false;
+                continue;
+            }
+        }
+        reader = (tag == "iframe").then(|| (word(attrs, "id"), word(attrs, "sandbox") == Some("")));
     }
     Ok(())
 }

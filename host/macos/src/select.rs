@@ -236,6 +236,7 @@ selection_flags! {
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
         reader_edges: false from exact_core_link::reader::covered(plan),
         reader_lost: false [shown] derived(!base.reader_losses.is_empty()),
+        reader_selection: false,
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,

@@ -11,7 +11,7 @@ use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
-mod host_checks;
+pub(crate) mod host_checks;
 mod selected;
 pub(crate) use host_checks::word;
 use host_checks::{alternates, multiple_selects, selection_actions, sidebar_tabs};
@@ -414,7 +414,7 @@ fn compile_loaded_once(
             }
             Ok(())
         })
-        .and_then(|()| selection_actions(&file, host))
+        .and_then(|()| selection_actions(&mut file, host))
         .and_then(|()| sidebar_tabs(&file, host))
         .and_then(|()| multiple_selects(&file, host))
         .and_then(|()| alternates(&file))

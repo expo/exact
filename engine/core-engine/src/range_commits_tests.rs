@@ -342,3 +342,26 @@ fn enclosing_offsets_keep_the_edit_name_and_never_round_or_clip() {
         assert!(a > b, "{start}..{end} became {a}..{b}");
     }
 }
+
+#[cfg(exact_reader_selection)]
+#[test]
+fn a_reader_press_passes_the_dom_offsets_and_the_copied_text() {
+    let mut app = open_with(
+        r#"component App:
+  state log = ""
+  action mark(s: Selection):
+    log = `${s.start}-${s.end}: ${s.text} (${s.rects.length})`
+  view:
+    column:
+      iframe "/chapter.html" id="chapter" sandbox="" height=120
+      button "Mark Read" id="mark" aria-controls="chapter" -exact-menu="selection" press=mark
+      text log
+"#,
+    );
+    let value = "selection 5 10 none change 10 20 40 16\n漢字";
+    assert_eq!(
+        app.post("mark", NativeEvent::Activate, 0, value).0,
+        Verdict::Accepted
+    );
+    assert_eq!(app.log(), "5-10: 漢字 (1)");
+}
