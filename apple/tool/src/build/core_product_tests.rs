@@ -988,6 +988,28 @@ fn menus_capture_option_titles_in_each_language() {
 }
 
 #[test]
+fn only_limits_above_measured_controls_get_snapshots() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      text "Aside" -exact-max-text-size="small"
+      input type="date" aria-label="Day"
+      input type="checkbox" aria-label="Done"
+      select aria-label="Choice":
+        option "Alpha"
+"#,
+    )
+    .unwrap();
+    let mut links = String::new();
+    button_metrics::content(&plan).emit(false, &mut Vec::new(), &mut String::new(), &mut links);
+    assert!(
+        links.contains("typealias SessionButtonSnapshot = FormMetrics"),
+        "{links}"
+    );
+}
+
+#[test]
 fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
     for (element, day, time, date_time) in [
@@ -1254,6 +1276,7 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         ("rust-native", "inputs"),
         &Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)),
     );
+    assert!(dev.iter().any(|arg| arg.contains("exact_checkbox_control")));
     for (_, flag) in cases {
         assert!(
             dev.iter().any(|arg| arg.contains(flag)),

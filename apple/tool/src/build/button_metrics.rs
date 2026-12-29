@@ -52,13 +52,30 @@ fn configurations_for(plan: &Plan, node: &exact_plan::NodesRow) -> Vec<(u32, u32
         .collect()
 }
 
-/// The text size categories that the page can limit a button to: all of them where one comes from
-/// data.
-pub(super) fn limits(plan: &Plan) -> BTreeSet<u8> {
+/// A limit can reach a control on the control itself or through any of its mounts.
+fn limits(plan: &Plan, mounts: &exact_core_plan::Mounts<'_>, buttons: &[bool]) -> BTreeSet<u8> {
+    use exact_scene_images::Kind;
     use exact_schema::MaxTextSize;
     let mut limits = BTreeSet::new();
     let limit = exact_schema::StyleId::MaxTextSize;
-    for binding in plan.bindings.iter().filter(|b| b.is_style(limit)) {
+    return_if!(!plan.bindings.iter().any(|b| b.is_style(limit)) => limits);
+    let mut owners = BTreeSet::new();
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let measured = match exact_apple_stamp::kinds::native_kind(plan, &node) {
+            Some(Kind::Date) => !node_bindings(plan, &node).any(|b| b.is_prop(PropId::Multiple)),
+            Some(Kind::Select) => exact_core_plan::popup_button(plan, &node),
+            Some(Kind::Checkbox) => true,
+            _ => buttons[i],
+        };
+        if measured {
+            owners.insert(NodesId(i as u32));
+            owners.extend(mounts.ancestors(&node));
+        }
+    }
+    let bindings = owners
+        .into_iter()
+        .flat_map(|id| node_bindings(plan, &plan.node(id)));
+    for binding in bindings.filter(|b| b.is_style(limit)) {
         let closed = exact_core_plan::closed_string_words(plan, &binding, |word| {
             limits.extend(MaxTextSize::from_name(word).map(|size| size as u8));
         });
@@ -76,7 +93,7 @@ pub(super) struct Content {
     options: BTreeMap<u32, BTreeSet<String>>,
     date_languages: BTreeSet<String>,
     symbols: BTreeSet<(String, String)>,
-    limits: BTreeSet<u8>,
+    pub(super) limits: BTreeSet<u8>,
     pub(super) titles: BTreeMap<(u32, u32), BTreeSet<String>>,
 }
 
@@ -112,9 +129,12 @@ fn translated_titles(plan: &Plan, binding: &exact_plan::BindingsRow, mut add: im
 /// Collect pre-capture faces, titles, and symbols for buttons that qualify for `ButtonMetrics`
 /// (`LLP 1258.004`). Buttons with custom face overrides or runtime text fall back to `CoreLeaf`.
 pub(super) fn content(plan: &Plan) -> Content {
+    let mut cache = Default::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
+    let eligible = mounts.button_metrics_eligible_nodes(true);
     let mut content = Content {
         checkbox: exact_core_plan::needs_checkbox(plan),
-        limits: limits(plan),
+        limits: limits(plan, &mounts, &eligible),
         ..Default::default()
     };
     if exact_apple_stamp::kinds::date_button(plan) {
@@ -131,9 +151,6 @@ pub(super) fn content(plan: &Plan) -> Content {
             exact_core_plan::closed_string_words(plan, &binding, &mut capture);
         }
     }
-    let mut cache = Default::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
-    let eligible = mounts.button_metrics_eligible_nodes(true);
     let popups = exact_core_plan::needs_popup(plan);
     return_if!(!popups && !eligible.contains(&true) => content);
     let mut by_node = vec![Vec::new(); eligible.len()];

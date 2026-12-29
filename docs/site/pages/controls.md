@@ -603,7 +603,7 @@ Use a switch for a setting that is on or off. Use a checkbox to mark an item, su
 
 On Windows, you can also use `input type="radio"`. Give all choices in a group the same nonempty `name`. Give each choice a distinct `value` and set `checked` by comparing that value with the current choice. Tab visits the group once. The arrow keys select the next or previous enabled choice unless a `keydown` handler calls `preventDefault()`.
 
-On iOS, a source build sizes `input type="checkbox" bind=done aria-label="Done"` to the system button with a square symbol. Checking it leaves its size unchanged. Omit `width` and `height` to let it grow with Dynamic Type.
+On iOS, a source build sizes `input type="checkbox" bind=done aria-label="Done"` to the system button with a square symbol. Checking it leaves its size unchanged. Omit `width` and `height` to let it grow with Dynamic Type. Tapping the surrounding `label` or activating the checkbox with VoiceOver also runs its `press` handler once. The embedded UIKit session builder has no checkbox presenter. Use a standalone app for this control.
 
 On iOS and macOS a switch takes the size that the system draws, which is wider than on the web: 63 by 28 on iOS 27 and 54 by 24 on macOS 27. Leave its `width` out, so the text beside it starts after it. On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 

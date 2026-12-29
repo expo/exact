@@ -104,10 +104,15 @@ final class FieldProbe: ExactNativeInstance {
     // Compare the same mounted controls after each change.
     let steps: [(String, String, String, () -> Void)] = [
       ("value", "2026-05-01", "en", { press("later") }),
-      ("check", "2026-05-01", "en", { press("check", .primaryActionTriggered) }),
+      ("check", "2026-05-01", "en", { press("check") }),
+      ("label", "2026-05-01", "en", { press("check-label") }),
+      ("accessibility", "2026-05-01", "en", { press("check", nil) }),
       ("language", "2026-05-01", "ar", { press("translate") }),
       ("text size", "2026-05-01", "ar", {
         window.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+      }),
+      ("bold", "2026-05-01", "ar", {
+        window.traitOverrides.legibilityWeight = .bold
       }),
       ("locale", "2026-05-01", "ar", {
         UserDefaults.standard.set("de_DE", forKey: "AppleLocale")
@@ -117,10 +122,11 @@ final class FieldProbe: ExactNativeInstance {
           CFNotificationName("AppleDatePreferencesChangedNotification" as CFString), nil, nil, true)
       }),
     ]
-    func press(_ name: String, _ event: UIControl.Event = .touchUpInside) {
+    func press(_ name: String, _ event: UIControl.Event? = .touchUpInside) {
       func find(_ view: UIView) {
         if view.accessibilityIdentifier == name {
-          (view as? UIControl)?.sendActions(for: event)
+          if let event { (view as? UIControl)?.sendActions(for: event) }
+          else if !view.accessibilityActivate() { failures.append("activation refused") }
         }
         view.subviews.forEach(find)
       }
@@ -142,6 +148,7 @@ final class FieldProbe: ExactNativeInstance {
         if name == "text size", window.traitCollection.preferredContentSizeCategory != .accessibilityLarge {
           pending.append("no text size change")
         }
+        if name == "bold", window.traitCollection.legibilityWeight != .bold { pending.append("no bold text change") }
         if name == "locale", Locale.current.identifier != "de_DE" { pending.append("no locale change") }
         if !pending.isEmpty && DispatchTime.now() < deadline {
           DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { checkFrame() }
@@ -161,10 +168,12 @@ final class FieldProbe: ExactNativeInstance {
     var menus = [String: UIButton]()
     var wheel: UIPickerView?
     var boxes = [String: UIButton]()
+    var presses: String?
     var dates = [String: UIButton]()
     var calendars = [CGSize]()
     func visit(_ view: UIView) {
       if view is UICalendarView { return calendars.append(view.bounds.size) }
+      if let text = (view as? UILabel)?.text, text.hasPrefix("Presses ") { presses = text }
       if let name = view.accessibilityLabel, name == "Agree" || name == "Fixed check" {
         boxes[name] = view as? UIButton
       }
@@ -188,10 +197,16 @@ final class FieldProbe: ExactNativeInstance {
       failures.append("\(step) calendars \(calendars)")
     }
     let category = window.traitCollection.preferredContentSizeCategory
+    let count = ["first": 0, "value": 0, "check": 1, "label": 2][step] ?? 3
+    if presses != "Presses \(count)" { failures.append("\(step) read \(presses ?? "-"), expected \(count) presses") }
     if boxes.count != 2 { failures.append("\(step) checkboxes \(boxes.keys)") }
     for (name, box) in boxes {
       let fixed = name == "Fixed check"
-      let on = fixed || !["first", "value"].contains(step)
+      let on = fixed || !count.isMultiple(of: 2)
+      let traits = box.accessibilityTraits
+      if !box.isAccessibilityElement || !traits.contains([.button, .toggleButton])
+        || traits.contains(.selected) != on
+      { failures.append("\(step) \(name) traits \(traits.rawValue)") }
       let native = UIButton(type: .system)
       child.addSubview(native)
       defer { native.removeFromSuperview() }
@@ -201,6 +216,11 @@ final class FieldProbe: ExactNativeInstance {
       native.configuration = face
       let expected = fixed ? CGSize(width: 70, height: 44)
         : native.sizeThatFits(CGSize(width: 4096, height: 4096))
+      native.bounds.size = expected
+      native.layoutIfNeeded()
+      if fixed && box.imageView?.bounds.size != native.imageView?.bounds.size {
+        failures.append("\(step) symbol \(box.imageView?.bounds.size ?? .zero) expected \(native.imageView?.bounds.size ?? .zero)")
+      }
       if box.isEnabled == fixed || box.isSelected != on || box.configuration?.image?.isSymbolImage != true
         || (category == .large && box.configuration?.image != face.image)
         || abs(box.bounds.width - expected.width) > pixel
@@ -226,7 +246,7 @@ final class FieldProbe: ExactNativeInstance {
       face.contentInsets = .zero
       face.titleLineBreakMode = .byTruncatingTail
       face.indicator = .popup
-      face.buttonSize = !limited && ["first", "value"].contains(step) ? .medium : .mini
+      face.buttonSize = !limited && count.isMultiple(of: 2) ? .medium : .mini
       // The wider option must set the frame even before it is selected.
       face.title = "Beta group"
       popup.configuration = face

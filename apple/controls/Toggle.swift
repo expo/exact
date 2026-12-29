@@ -1,13 +1,16 @@
 import UIKit
 
 extension SessionView {
-  func bindTogglePress(_ toggle: UIControl, _ flags: UInt32) {
+  func bindTogglePress(
+    _ toggle: UIControl, _ flags: UInt32, for event: UIControl.Event = .touchUpInside
+  ) {
     let listensForPress = flags & (1 << 7) != 0
-    if listensForPress != toggle.allControlEvents.contains(.touchUpInside) {
+    let bound = toggle.actions(forTarget: self, forControlEvent: event) != nil
+    if listensForPress != bound {
       if listensForPress {
-        toggle.addTarget(self, action: #selector(press), for: .touchUpInside)
+        toggle.addTarget(self, action: #selector(press), for: event)
       } else {
-        toggle.removeTarget(self, action: #selector(press), for: .touchUpInside)
+        toggle.removeTarget(self, action: #selector(press), for: event)
       }
     }
   }

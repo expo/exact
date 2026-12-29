@@ -4,6 +4,7 @@ component App:
   state explicit = false
   state choice = "a"
   state agreed = false
+  state presses = 0
   state day = "2026-09-28"
   state empty = ""
   state tongue = "en"
@@ -15,6 +16,8 @@ component App:
     choice = "b"
   action translate:
     tongue = "ar"
+  action pressed:
+    presses = presses + 1
   action mark:
     name = "Pressed"
   view:
@@ -51,7 +54,10 @@ component App:
           select appearance="-exact-wheel" bind=choice aria-label="Wheel":
             option "Alpha" value="a"
             option "Beta" value="b"
-          input type="checkbox" appearance="auto" bind=agreed aria-label="Agree" testId="check"
+          label testId="check-label":
+            text "Agree"
+            input type="checkbox" appearance="auto" bind=agreed press=pressed testId="check"
+          text `Presses ${presses}`
           input type="checkbox" checked=true disabled=true width=70 height=44 aria-label="Fixed check"
           input type="date" multiple bind=days aria-label="Days"
           column width=90 align-items="flex-start":

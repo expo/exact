@@ -443,6 +443,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_number_field"),
         (true, "exact_writing_suggestions"),
         (true, "exact_switch_control"),
+        (true, "exact_checkbox_control"),
         (true, "exact_grouped_rows"),
         (true, "exact_grouped_labels"),
         (true, "exact_control_label"),

@@ -20,13 +20,30 @@ final class SceneCheckbox: UIButton {
 
   required init?(coder: NSCoder) { fatalError() }
 
+  override func accessibilityActivate() -> Bool {
+    guard isEnabled, isUserInteractionEnabled else { return false }
+    sendActions(for: .primaryActionTriggered)
+    return true
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard let previous, let face = configuration,
+      previous.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+        || previous.legibilityWeight != traitCollection.legibilityWeight
+    else { return }
+    // With fixed bounds UIKit keeps the old symbol even after a layout pass.
+    configuration = nil
+    configuration = face
+  }
+
   func apply(_ view: SessionView, _ id: UInt32) {
     guard let snapshot = view.snapshot else { return }
     let control: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = control?.flags ?? 0
     isSelected = flags & 1 != 0
     configuration = checkboxConfiguration(isSelected, mixed: flags & 2 != 0)
-    view.bindTogglePress(self, flags)
+    view.bindTogglePress(self, flags, for: .primaryActionTriggered)
   }
 
   @objc private func toggle() {
