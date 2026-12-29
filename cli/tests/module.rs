@@ -1305,3 +1305,87 @@ fn android_inspection_lists_what_the_apk_records() {
         assert!(listed.iter().eq(entries), "{source}: {listed:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn browser_run_hint_checks_web_sources_without_full_route_publication() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.hint","name":"Hint"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"type Said = { words: string }
+component App:
+  resource said = readSaid() as shape Said
+  view:
+    text said.words testId="said"
+"#,
+    );
+    write(
+        "words.ts",
+        "export function words(s: string): string { return s }\n",
+    );
+    write(
+        "app.ts",
+        r#"import { words } from "./words.ts"
+export const grants = `net.fetch https://${location.host}`
+export function readSaid(): { words: string } {
+  return { words: words("hi") + new Function("return 1")() }
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "one":
+  expect text "said" == "hi1"
+"#,
+    );
+
+    // 1. Positive case: valid UI + valid web TS (hostless-refused `new Function` + dynamic grants) -> includes BROWSER_RUN hint.
+    let positive = exact_cli::run(&["test".into()], tmp.path());
+    let msg = &positive.findings[0].message;
+    assert!(
+        msg.contains("declare grants") || msg.contains("new Function"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("The tests of this app need the browser run, `exact test web`"),
+        "{msg}"
+    );
+
+    // 2. Negative TS case: TS2322 type error fails web bundling too -> original TS error preserved, NO browser-run hint.
+    write(
+        "words.ts",
+        "export function words(s: string): string { return 3 }\n",
+    );
+    let negative_ts = exact_cli::run(&["test".into()], tmp.path());
+    let neg_ts_msg = &negative_ts.findings[0].message;
+    assert!(neg_ts_msg.contains("TS2322"), "{neg_ts_msg}");
+    assert!(!neg_ts_msg.contains("browser run"), "{neg_ts_msg}");
+
+    // 3. Negative UI case: invalid Contract UI refuses at Contract compile -> NO browser-run hint.
+    write(
+        "words.ts",
+        "export function words(s: string): string { return s }\n",
+    );
+    write(
+        "app.contract",
+        r#"type Said = { words: string }
+component App:
+  resource said = readSaid() as shape Said
+  view:
+    nonexistent_widget said.words
+"#,
+    );
+    let negative_ui = exact_cli::run(&["test".into()], tmp.path());
+    assert!(!negative_ui.findings.is_empty(), "expected UI refusal");
+    for f in &negative_ui.findings {
+        assert!(!f.message.contains("browser run"), "{}", f.message);
+    }
+}
