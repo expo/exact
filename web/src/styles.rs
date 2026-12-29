@@ -1018,19 +1018,19 @@ fn quoted_css(value: &str) -> String {
     )
 }
 
-pub(crate) fn font_faces(plan: &crate::plan::Plan) -> Result<String, String> {
+pub(crate) fn font_faces(
+    plan: &crate::plan::Plan,
+    assets: &crate::assets::Cache,
+) -> Result<String, String> {
     use std::fmt::Write as _;
     let mut css = String::new();
     for family in &plan.families {
         let name = quoted_css(plan.str(family.name));
         for face in family.faces.iter().map(|id| plan.face(id)) {
             let authored = plan.str(face.source);
-            if !crate::assets::local_asset(authored)
-                .is_some_and(|(name, _)| plan.facts.asset_urls.contains_key(name))
-            {
-                return Err(format!("Place the local font {authored} under assets/"));
-            }
-            let source = quoted_css(&crate::assets::url_for(plan, authored));
+            let (asset, suffix) = crate::assets::local_asset(authored)
+                .and_then(|(name, suffix)| Some((assets.get(name)?, suffix)))
+                .ok_or_else(|| format!("Place the local font {authored} under assets/"))?;
             let weight = if face.weight == face.weight_max {
                 face.weight.to_string()
             } else {
@@ -1046,7 +1046,16 @@ pub(crate) fn font_faces(plan: &crate::plan::Plan) -> Result<String, String> {
                 )
             };
             let style = if face.italic { "italic" } else { "normal" };
-            write!(css, "@font-face{{font-family:{name};src:url({source}) format(\"woff2\");font-weight:{weight};font-stretch:{stretch};font-style:{style};font-display:swap}}").unwrap();
+            // A browser tries the last rule first, and a mark is in every piece. The first piece
+            // goes last, so that a mark on a common letter does not load another.
+            for file in asset.files.iter().rev() {
+                let source = quoted_css(&format!("/{}{suffix}", file.path));
+                let range = match file.range.as_str() {
+                    "" => String::new(),
+                    range => format!(";unicode-range:{range}"),
+                };
+                write!(css, "@font-face{{font-family:{name};src:url({source}) format(\"woff2\");font-weight:{weight};font-stretch:{stretch};font-style:{style};font-display:swap{range}}}").unwrap();
+            }
         }
     }
     Ok(css)

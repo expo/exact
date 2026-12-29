@@ -232,3 +232,26 @@ fn command_only_drain_waits_while_a_scene_is_in_flight() {
     assert_eq!(host.take_host_commands(), [HostCommand::Blur]);
     assert!(host.take_host_commands().is_empty());
 }
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn a_missing_document_reports_once_and_sends_no_scroll() {
+    let plan = contract::compile(
+        r#"component App:
+  action down:
+    scrollBy(0, 120)
+  view:
+    scroll height=100:
+      button "Down" press=down
+      text "Body" height=400 flex-shrink=0
+"#,
+    )
+    .unwrap();
+    let mut host = grid_engine(&plan, 7, 640.);
+    host.open("/").unwrap();
+    present_revision(&mut host, 7);
+    host.act_by_name("down", &[]).unwrap();
+    assert!(host.take_host_commands().is_empty());
+    assert_eq!(host.next_limit().as_deref(), Some(NO_DOCUMENT_SCROLLER));
+    assert!(host.next_limit().is_none());
+}

@@ -390,6 +390,8 @@ fn omit_call(host: &str) -> String {
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
+        "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset" =>
+            exact_apple_tool::admit::VIEW_TIMELINE_HINT,
         "select.options" => "For a changing list, put a button for each choice in a column.",
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
@@ -723,10 +725,7 @@ pub(super) fn push_admission_missing(
         {
             (refusal, None)
         } else if key == "resources.delivery-refusal" {
-            let hint = match host {
-                "ios" => "Read `checkStatus` there, which is `\"failed\"` after a refused update.",
-                _ => "Read `version` and `buildNumber` there, which name the installed app.",
-            };
+            let hint = "Read `version` and `buildNumber` there, which name the installed app.";
             (format!("The `{host}` host does not say why it refused an update, so its `exactDelivery()` has no `refusedReason` and no `refusedSeq` ({uses}). {hint}"), Some(hint.into()))
         } else {
             let computed = key.ends_with(exact_core_link::COMPUTED);

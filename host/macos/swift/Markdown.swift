@@ -5,47 +5,6 @@ private func macMarkdownURL(_ href: String) -> URL? {
   return url
 }
 
-private struct MacMarkdownStyle: Sendable {
-  let paragraphs: [[Int]]
-  let content: [Int]
-  let spans: [(NSRange, Int, String)]
-  let hidden: [[Int]]
-  let tasks: [MarkdownTask]
-  let rules: [NSRange]
-  let code: [NSRange]
-
-  init?(_ source: String, _ selection: NSRange?) {
-    guard let result = runMarkdown(source, selection.map { [$0] } ?? []),
-      let paragraphs = result["p"] as? [[Int]], let spans = result["s"] as? [[Any]],
-      let content = result["content"] as? [Int], content.count == paragraphs.count,
-      let hidden = result["h"] as? [[Int]], let replaced = result["r"] as? [[Any]]
-    else { return nil }
-    self.paragraphs = paragraphs
-    self.tasks = MarkdownTask.read(source, paragraphs, content, hidden, spans)
-    self.content = content
-    self.hidden = hidden
-    let length = source.utf16.count
-    self.code = paragraphs.compactMap { p in
-      guard p.count == 6, p[2] == 7 else { return nil }
-      // The newline gives a final empty code line its TextKit fragment.
-      let end = p[1] < length ? p[1] + 1 : p[1]
-      return p[0] < end ? NSRange(p[0]..<end) : nil
-    }
-    self.rules = replaced.compactMap { row in
-      guard row.count == 4, row[2] as? Int == 3,
-        let start = row[0] as? Int, let end = row[1] as? Int, start < end
-      else { return nil }
-      return NSRange(start..<end)
-    }
-    self.spans = spans.compactMap { row in
-      guard row.count == 4, let start = row[0] as? Int, let end = row[1] as? Int,
-        let flags = row[2] as? Int, let href = row[3] as? String
-      else { return nil }
-      return (NSRange(location: start, length: end - start), flags, href)
-    }
-  }
-}
-
 func macMarkdownCommand(_ key: String) -> String? {
   switch key {
   case "b": return "bold"
@@ -101,7 +60,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
   private var pending = false
   private var generation = 0
   private var paragraph: NSRange?
-  private var presented: (String, MacMarkdownStyle)?
+  private var presented: (String, MarkdownStyle)?
 
   static func configure(
     _ area: SceneTextAreaView, _ font: NSFont, _ color: NSColor, enabled: Bool,
@@ -179,7 +138,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
         let selection = self.selection(area)
         self.paragraph = selection.map { (source as NSString).paragraphRange(for: $0) }
         let result = await Task.detached(priority: .userInitiated) {
-          MacMarkdownStyle(source, selection)
+          MarkdownStyle(source, selection)
         }.value
         guard area.formatting === self, let style = result else { return }
         if version != self.generation || !source.utf8.elementsEqual(area.string.utf8) { continue }
@@ -197,115 +156,21 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
 
   func renderedSelection(_ range: NSRange) -> NSAttributedString? {
     guard let storage = area?.textStorage,
-      let style = MacMarkdownStyle(storage.string, nil)
+      let style = MarkdownStyle(storage.string, nil)
     else { return nil }
     let copy = NSMutableAttributedString(attributedString: storage)
     paint(style, copy: copy)
     return copy.attributedSubstring(from: range)
   }
 
-  private static let hiddenAttributes: [NSAttributedString.Key: Any] = [
-    .font: NSFont.systemFont(ofSize: 0.01), .foregroundColor: NSColor.clear,
-  ]
-
-  private func paint(_ style: MacMarkdownStyle, copy: NSMutableAttributedString? = nil) {
+  private func paint(_ style: MarkdownStyle, copy: NSMutableAttributedString? = nil) {
     guard let area, let (font, color) = area.authoredStyle,
       let storage = copy ?? area.textStorage
     else { return }
     let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-    let mono = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
-    let secondary = NSColor.secondaryLabelColor
-    let fm = NSFontManager.shared
-    var headings: [Int: NSFont] = [:]
-    struct Variant: Hashable {
-      let face: ObjectIdentifier
-      let mask: Int
-    }
-    var converted: [Variant: NSFont] = [:]
-    func derive(_ face: NSFont, _ mask: Int) -> NSFont {
-      let key = Variant(face: ObjectIdentifier(face), mask: mask)
-      if let hit = converted[key] { return hit }
-      var out = face
-      if mask & 1 != 0 { out = fm.convert(out, toHaveTrait: .boldFontMask) }
-      if mask & 2 != 0 { out = fm.convert(out, toHaveTrait: .italicFontMask) }
-      converted[key] = out
-      return out
-    }
-    storage.beginEditing()
-    // Clear the attributes we own without disturbing attachments or input services.
-    let whole = NSRange(location: 0, length: storage.length)
-    storage.removeAttribute(.link, range: whole)
-    storage.removeAttribute(.strikethroughStyle, range: whole)
-    let paragraph = area.defaultParagraphStyle ?? NSParagraphStyle.default
-    storage.addAttribute(.paragraphStyle, value: paragraph, range: whole)
-    storage.removeAttribute(.markdownRule, range: whole)
-    storage.removeAttribute(.markdownCode, range: whole)
-    storage.addAttributes(base, range: whole)
-    for p in style.paragraphs where p.count == 6 {
-      let range = NSRange(p[0]..<p[1])
-      guard range.length > 0 else { continue }
-      if p[5] > 0 { storage.addAttribute(.foregroundColor, value: secondary, range: range) }
-      switch p[2] {
-      case 1:
-        let size = font.pointSize * max(1, 1.7 - CGFloat(p[3]) * 0.15)
-        let heading = headings[p[3]] ?? NSFont.boldSystemFont(ofSize: size)
-        headings[p[3]] = heading
-        storage.addAttribute(.font, value: heading, range: range)
-      case 4 where p[3] == 1:
-        storage.addAttribute(
-          .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-      case 6, 9:
-        storage.addAttribute(.font, value: mono, range: range)
-      default: break
-      }
-    }
-    for range in style.code {
-      storage.addAttributes([.font: mono, .markdownCode: true], range: range)
-    }
-    for (range, bits, href) in style.spans where range.length > 0 {
-      if bits & 7 != 0 {
-        let start =
-          bits & 4 != 0
-          ? mono
-          : (storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? font)
-        let mask = bits & 3
-        storage.addAttribute(.font, value: mask == 0 ? start : derive(start, mask), range: range)
-      }
-      if bits & 8 != 0 {
-        storage.addAttribute(
-          .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-      }
-      if bits & 16 != 0, let url = macMarkdownURL(href) {
-        storage.addAttribute(.link, value: url, range: range)
-      }
-      if bits & 64 != 0 { storage.addAttribute(.foregroundColor, value: secondary, range: range) }
-    }
-    for pair in style.hidden where pair.count == 2 {
-      storage.addAttributes(
-        Self.hiddenAttributes, range: NSRange(location: pair[0], length: pair[1] - pair[0]))
-    }
-    if copy == nil {
-      for task in style.tasks {
-        // Keep the same room when the caret reveals other syntax in this line.
-        storage.addAttributes([.font: font, .foregroundColor: NSColor.clear], range: task.prefix)
-      }
-    }
-    // Measure the rendered marker, including spacing and any hidden syntax.
-    for (p, content) in zip(style.paragraphs, style.content)
-    where p.count == 6 && (2...4).contains(p[2]) && p[0] < content && content <= p[1] {
-      let marker = storage.attributedSubstring(from: NSRange(p[0]..<content))
-      let list = paragraph.mutableCopy() as! NSMutableParagraphStyle
-      if p[2] == 4 {
-        list.fitTask(marker)
-      } else {
-        list.headIndent = list.firstLineHeadIndent + marker.size().width
-      }
-      storage.addAttribute(.paragraphStyle, value: list, range: NSRange(p[0]..<p[1]))
-    }
-    for range in style.rules {
-      storage.addAttributes([.foregroundColor: NSColor.clear, .markdownRule: true], range: range)
-    }
-    storage.endEditing()
+    style.paint(
+      storage, font, color, area.defaultParagraphStyle ?? .default, live: copy == nil,
+      url: macMarkdownURL)
     if copy == nil {
       var typing = base
       keepMacTypingStyle(area, &typing)

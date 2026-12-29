@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { poll } from './gamepad.mjs';
+import { recognizer, watch } from './shake.mjs';
 
 export const DEVICE_PAGE = game => `const keys = {}, target = options.keyTarget ?? canvas, device = (event, e) => request('device', { ${game.pointerLock ? 'event: {...event, world}' : 'event'}, at: Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now() }).catch(${game.gamepad ? 'error => !error.reported && report(error)' : 'failure'});
   // Each admitted key is owed its up. One pointer owns its contact and button chord until up, cancel or lost capture.
@@ -232,12 +233,15 @@ const DEVICE_CASES = game => `case 'device': {
         ${game.touch ? "if (name === 'VirtualMotion') { wasm.stamp?.(pointer, at); invoke('devices_virtual_motion', ...event[0]); }\n        else " : ''}if (name === 'PointerLock') { if (event[0]) { wasm.stamp?.(pointer, at); invoke('devices_focus', 1); } wasm.stamp?.(pointer, at); invoke('devices_lock', +event[0]); }
         else if (name === 'Motion') { wasm.stamp?.(pointer, at); invoke('devices_motion', ...event[0]); }
         ${game.wheel ? "else if (name === 'Wheel') { wasm.stamp?.(pointer, at); invoke('devices_wheel', ...event[0]); }" : ''}
-        else ` : game.wheel ? "if (name === 'Wheel') { if (event.world !== world) return; wasm.stamp?.(pointer, at); invoke('devices_wheel', ...event[0]); } else " : ''}if (name === 'Pointer') { wasm.stamp?.(pointer, at); invoke('devices_pointer', ...event[0]); }
+        else ` : game.wheel ? "if (name === 'Wheel') { if (event.world !== world) return; wasm.stamp?.(pointer, at); invoke('devices_wheel', ...event[0]); } else " : ''}${game.shake ? "if (name === 'Shake') { wasm.stamp?.(pointer, at); invoke('devices_shake'); } else " : ''}if (name === 'Pointer') { wasm.stamp?.(pointer, at); invoke('devices_pointer', ...event[0]); }
         else throw Error('unknown device event; fix: send a key, a button, a pointer, focus or an action');
       }
       schedule(); return;
     }
-    case 'rebind': put(new TextEncoder().encode(data.rows)); invoke('devices_rebind'); schedule(); return${game.pointerLock || game.wheel ? ' wanted = !!wasm.devices_wants(pointer)' : ''};`;
+    case 'rebind': put(new TextEncoder().encode(data.rows)); invoke('devices_rebind'); schedule(); return${rebound(game)};`;
+// What a rebinding tells the page: whether the new bindings want its pointer, and a shake.
+const wantsPointer = game => game.pointerLock || game.wheel ? 'wanted = !!wasm.devices_wants(pointer)' : '';
+const rebound = game => game.shake ? ` { pointer: ${wantsPointer(game) || 'false'}, shake: !!wasm.devices_wants_shake(pointer) }` : wantsPointer(game) && ` ${wantsPointer(game)}`;
 export function deviceSeams(sources, game) {
   const host = sources['./host.mjs'], from = host.indexOf('  /* PAGE_KEYS */'), to = host.indexOf('  /* PAGE_KEYS_END */\n');
   assert(from > 0 && to > from, './host.mjs holds no single PAGE_KEYS block; fix: write the block\'s two seams once');
@@ -284,7 +288,7 @@ const reportInput = error => {
   }`],
     );
   }
-  if (game.pointerLock || game.wheel || game.gamepad) own.push(
+  if (game.pointerLock || game.wheel || game.gamepad || game.shake) own.push(
     ['./host.mjs', 'if (fatal) failed = true;', 'if (fatal) { failed = true; abort.abort(); }'],
     ['./host.mjs', "if (closing && type !== 'stop')", "if (failed) return type === 'stop' ? resolve() : reject(Object.assign(Error('worker stopped; fix: reopen the game'), {reported:true}));\n    if (closing && type !== 'stop')"],
     ['./host.mjs', "request('stop')];", "request('stop').catch(e => { if (!e.reported) throw e; })];"],
@@ -301,6 +305,16 @@ const ran = n => { pointerWanted();`],
     ['./host.mjs', 'const resized = () =>', 'world = started.world ?? 0; want(started.wantsPointer); const resized = () =>'],
     ['./worker.mjs', 'return { ...state(),', 'return { ...state(), world, wantsPointer: wanted = !!wasm.devices_wants(pointer),'],
   );
+  assert(!game.shake || game.devices, 'a shake requires devices: true beside export_shake!()');
+  if (game.shake) own.push(
+    ['./host.mjs', '  let resizing = false;', `  const shakes = (${watch})(${recognizer}, e => device({ name: 'Shake' }, e), abort.signal, () => !resting());
+  shakes.want(started.shake);
+  let resizing = false;`],
+    ['./host.mjs', 'suspend: value => { suspended = !!value;', 'suspend: value => { suspended = !!value; shakes.update();'],
+    ['./worker.mjs', 'return { ...state(),', 'return { ...state(), shake: !!wasm.devices_wants_shake(pointer),'],
+  );
+  const wants = game.pointerLock || game.wheel;
+  const rebind = !game.shake ? wants ? '.then(want)' : '' : `.then(next => { ${wants ? 'want(next.pointer); ' : ''}shakes.want(next.shake); })`;
   const checkPad = game.gamepad ? `for (const name of ${JSON.stringify(PAD_EXPORTS)}) if (typeof wasm[name] !== 'function') throw Error(name + ' missing; fix: add export_gamepad!()');\n      ` : '';
   assert(!game.gamepad || game.devices, 'gamepad requires devices: true and export_gamepad!()');
   return [
@@ -308,8 +322,8 @@ const ran = n => { pointerWanted();`],
     ['./host.mjs', '/* PAGE_DEVICES_GAMEPAD */', game.gamepad ? `gamepads = (${poll})(device, abort.signal, window,
     () => !resting() && document.hasFocus() && target.contains(document.activeElement), report);` : ''],
     ['./host.mjs', '/* PAGE_KEYS */', ''], ['./host.mjs', '/* PAGE_KEYS_END */', ''],
-    ['./host.mjs', '/* PAGE_DEVICES_API */', game.pointerLock ? "grabPointer: grab, rebind: rows => request('rebind', { rows }).then(want)," : game.wheel ? "rebind: rows => request('rebind', { rows }).then(want)," : game.devices ? "rebind: rows => request('rebind', { rows })," : ''],
-    ['./worker.mjs', '/* PAGE_DEVICES_INSTALL */', game.devices ? checkPad + "invoke('devices_install'); world = wasm.devices_epoch(pointer);" : ''],
+    ['./host.mjs', '/* PAGE_DEVICES_API */', game.devices ? `${game.pointerLock ? 'grabPointer: grab, ' : ''}${game.shake ? 'allowShake: shakes.allow, ' : ''}rebind: rows => request('rebind', { rows })${rebind},` : ''],
+    ['./worker.mjs', '/* PAGE_DEVICES_INSTALL */', game.devices ? checkPad + (game.shake ? "invoke('devices_shake_ready'); " : '') + "invoke('devices_install'); world = wasm.devices_epoch(pointer);" : ''],
     ['./worker.mjs', '/* PAGE_DEVICES_CASES */', game.devices ? DEVICE_CASES(game) : ''],
   ].map(whole);
 }

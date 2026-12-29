@@ -20,6 +20,8 @@ const source=`component App:
     marks = [3]
   action long:
     selection = "${'é'.repeat(8192)}"
+  action clear:
+    forget selection
   action warm:
     units = "F"
   view:
@@ -29,6 +31,7 @@ const source=`component App:
       button "A" press=choose("A")
       button "B" press=choose("B")
       button "Long" press=long
+      button "Clear" press=clear
       button "Warm" press=warm
 `;
 // The guard of the second app sends a tab that hears of a sign-out to the login page.
@@ -161,6 +164,17 @@ async function chosenInTwo(server){
 }
 
 for(const name of ['release','development']){
+  test(`${name}: forget removes one restored choice in one tab`,()=>tabs(servers[name],async open=>{
+    const [a,b]=[await open(),await open()];
+    await press(a,'A');
+    await press(b,'B');
+    expect(await stored(a,'sessionStorage')).toContain(key);
+    await press(a,'Clear');
+    expect(await stored(a,'sessionStorage')).not.toContain(key);
+    for(const page of [a,b])await page.reload();
+    expect([await read(a),await read(b)]).toEqual([' true A 3','B true B 3']);
+  }));
+
   test(`${name}: each tab keeps its own choice through a reload`,async()=>{
     expect(await chosenInTwo(servers[name])).toEqual(['A true A 3','B true B 3']);
   });

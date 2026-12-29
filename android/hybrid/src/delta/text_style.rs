@@ -10,6 +10,8 @@ impl Session {
         host_dark: bool,
         shade: impl Fn(u32, u32) -> u32,
     ) {
+        #[cfg(not(exact_dynamic_colours))]
+        let _ = host_dark;
         #[cfg(exact_canvas_images)]
         let (is_symbol, is_raster_image) = if n.kind == Kind::Image as u32 {
             let sym = self

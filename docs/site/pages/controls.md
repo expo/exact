@@ -372,6 +372,8 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
+On iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last, including any paragraphs between separate ranges. When the editor loses focus, it hides the marks throughout the draft.
+
 ### Format a Markdown draft with a toolbar
 
 On the web and Linux, a Markdown editor's `select` event tells a toolbar which formats are active and which commands cannot run. The parent keeps the draft and both lists. The toolbar receives the lists and sends back the command that a person chooses, so any editor can use it.

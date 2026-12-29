@@ -221,8 +221,10 @@ class SceneNode(var id: Int) : ZoomNode() {
     val isAxInvalid: Boolean get() = (flags and FLAG_AX_INVALID) != 0
     val isAxValued: Boolean get() = (flags and FLAG_AX_VALUED) != 0
     val isAxCollapsed: Boolean get() = (flags and FLAG_AX_COLLAPSED) != 0 && !isAxExpanded
-    val maxScrollX: Float get() = (extentX - width).coerceAtLeast(0f)
-    val maxScrollY: Float get() = (extentY - height).coerceAtLeast(0f)
+    // Under `display: none` a scroller has no box, and no clamp may move it.
+    private val boxless: Boolean get() = width == 0f && height == 0f
+    val maxScrollX: Float get() = if (boxless) travelX else (extentX - width).coerceAtLeast(0f)
+    val maxScrollY: Float get() = if (boxless) scrollY else (extentY - height).coerceAtLeast(0f)
     val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
     val canScrollY: Boolean get() = isScrollable && maxScrollY > 0.5f
 

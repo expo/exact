@@ -339,6 +339,12 @@ pub(crate) fn lookup_for(
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        #[cfg(all(exact_view_timelines, any(not(exact_core_product), exact_native)))]
+        "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset"
+            if !uikit =>
+        {
+            None
+        }
         // AppKit, Android and GTK follow a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"

@@ -17,6 +17,8 @@ import UserNotifications
 @main @MainActor struct Probe {
   static func deliver(_ path: String, action: String, to center: UNUserNotificationCenter) async {
     let content = UNMutableNotificationContent()
+    content.title = "Visitor"
+    content.body = "At the gate"
     content.userInfo["exact.tapUrl"] = path
     let request = UNNotificationRequest(
       identifier: exactAppReminder("tea"), content: content, trigger: nil)

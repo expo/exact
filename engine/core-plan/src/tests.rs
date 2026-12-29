@@ -757,7 +757,13 @@ component App:
                 assert_eq!(lookup(key), None, "{key}");
             }
             if cfg!(any(not(exact_core_product), exact_native)) {
-                let scrolls = ["style.scroll_timeline_name", "style.scroll_timeline_axis"];
+                let scrolls = [
+                    "style.scroll_timeline_name",
+                    "style.scroll_timeline_axis",
+                    "style.view_timeline_name",
+                    "style.view_timeline_axis",
+                    "style.view_timeline_inset",
+                ];
                 let follows = [
                     "style.animation_timeline",
                     "style.animation_range",
@@ -1030,8 +1036,7 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
     for n in [8, 64] {
         p.bindings.to_mut().resize(n, one);
         p.nodes.to_mut()[0].bindings.len = n as u32;
-        // The census recognizes a scalar directly. Only the literal check walks
-        // its two instructions per binding.
+        // Both the census and the literal check recognize a scalar directly.
         let mut scan = code::Scan::default();
         let probes = std::cell::Cell::new(0);
         let lookup = |key: &str| {
@@ -1050,12 +1055,10 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
             "{} probes for {n} bindings",
             probes.get()
         );
-        let within_admission = |scan: &code::Scan| scan.instructions <= 2 * n;
-        assert!(within_admission(&scan));
-        assert_eq!(scan.instructions, 2 * n);
+        assert_eq!(scan.instructions, 0);
         p.each_code(&mut |c| scan.walk(p.code(c), |_| {}));
         assert!(
-            !within_admission(&scan),
+            scan.instructions > 0,
             "walking every scalar again exceeds the binding budget"
         );
     }
