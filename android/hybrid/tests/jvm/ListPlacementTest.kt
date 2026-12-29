@@ -455,7 +455,7 @@ object ListPlacementTest {
             }
             rest(drag)
             publish(requestsOnly = true, revision = scene.revision)
-            check(!scene.wroteScroll(7, across)) { "a tail loan repeated the vertical write" }
+            check(!scene.wroteScroll(7, across)) { "a tail loan repeated the write" }
         }
 
         with(Trace()) {
@@ -538,9 +538,9 @@ object ListPlacementTest {
             check(at == held && shown == held - 320f)
             move(delta)
             val raw = held - delta
-            val shown = shown
+            val before = shown
             rest(drag)
-            check(scene.placements.gestureMax(node) == 7800f && shown == shown) {
+            check(scene.placements.gestureMax(node) == 7800f && shown == before) {
                 "the gesture range changed before the owner answered"
             }
             scene.placements.delivered(scene, reports.last())

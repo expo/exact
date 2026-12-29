@@ -115,7 +115,7 @@ internal class CanvasAccessibility(
         val node = scene.nodes[scrolledId]
         if (node != null) {
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_SCROLLED) { event ->
-                event.scrollX = (node.scrollX * density).roundToInt()
+                event.scrollX = (scene.shownScrollX(node) * density).roundToInt()
                 event.maxScrollX = (node.maxScrollX * density).roundToInt()
                 event.scrollY = (node.scrollY * density).roundToInt()
                 event.maxScrollY = (node.maxScrollY * density).roundToInt()

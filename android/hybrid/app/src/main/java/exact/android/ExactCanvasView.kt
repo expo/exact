@@ -499,7 +499,7 @@ class ExactCanvasView(
                 val start = if (!LIST_STRIP || landing != null) 0f else scene.scrollStart(node, true)
                 val shift = if (LIST_STRIP && SCROLL_SNAP) scene.placedStart(node, start) else 0f
                 (scroller.currX / density + node.glideX + shift)
-                    .coerceIn(start, if (LIST_STRIP) scene.scrollLimit(node, true) else node.maxScrollX)
+                    .coerceIn(start, if (LIST_STRIP && landing == null) scene.scrollLimit(node, true) else node.maxScrollX)
             } else node.scrollX
             val newY = end?.second ?: if (!across || landing != null) {
                 val start = if (landing != null) 0f else scene.scrollStart(node, false)
