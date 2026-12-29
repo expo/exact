@@ -6,9 +6,13 @@ fn covered_view() -> String {
     .unwrap();
     let mut plan = Plan::new(&compiled);
     plan.facts.development = true;
+    covered_region(&plan)
+}
+
+fn covered_region(plan: &Plan) -> String {
     plan.facts.binding_graph.set(true);
     hidden(
-        &plan,
+        plan,
         0,
         &Scope::default(),
         ",inert:covered",
@@ -65,6 +69,11 @@ fn a_list_count_does_not_retain_the_items() {
         let view = inputs(&plan, codes(), &scope).unwrap();
         let text = version_inputs(&plan, codes(), &scope, Version::Text, false).unwrap();
         assert_eq!(text.values, view);
+        // Only the first expression guards the rows while the view is covered.
+        let guard = vec![plan.derives[ids[0]].body];
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert_eq!(members.values, view);
         view
     };
     assert_eq!(read(&[0, 1]), ["s0?.length"]);
@@ -74,6 +83,49 @@ fn a_list_count_does_not_retain_the_items() {
     assert_eq!(read(&[4, 5]), ["d3('')"]);
     assert_eq!(read(&[5, 4]), ["d3('')"]);
     assert_eq!(read(&[6]), ["s0"]);
+}
+
+#[test]
+fn a_list_count_does_not_retain_the_items_while_covered() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  tab home "/"
+  tab more "/more"
+  notfound
+component App:
+  state tags: number[] = [1]
+  action add:
+    tags = tags.concat([2])
+  view:
+    column:
+      if tags.length > 0:
+        for id in [1, 2] key=id:
+          text `${id} of ${tags.length}`
+      button "Add" press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let view = covered_region(&plan);
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{}{}
+const assert = require('node:assert/strict'), k = '';
+let s0, builds = 0, walks = 0;
+function sample() {{ builds++; return s0.length; }}
+function each() {{ walks++; return []; }}
+const read = (tags, covered) => {{ s0 = tags; return {view}; }};
+assert.equal(read([1], false), 1);
+assert.equal(read([2], false), 1);
+read([3], true);
+assert.deepEqual([builds, walks], [1, 1]);
+read([3, 4], true);
+assert.deepEqual([builds, walks], [1, 2]);
+assert.equal(read([3, 4], false), 2);
+assert.equal(builds, 2);
+"#,
+        cache_runtime(&plan, true, false, false, true),
+        scope_runtime(&plan, "", None)
+    ));
 }
 
 #[test]

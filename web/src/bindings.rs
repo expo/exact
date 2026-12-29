@@ -651,7 +651,7 @@ fn version_inputs(
         while let Some(i) = ops.next() {
             callback |= matches!(i.op, Opcode::Map | Opcode::Filter);
             let id = i.args[0] as u32;
-            let count = kind.is_view()
+            let count = kind != Version::Resource
                 && !callback
                 && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive)
                 && ops.peek().is_some_and(|next| {
@@ -766,9 +766,12 @@ fn version_inputs(
             narrow
         }
     }));
-    // A whole-list read already covers the count, in either traversal order.
+    // A whole-list read covers the count. Membership also reuses a whole
+    // list from the visible view so its inputs stay a suffix of that view.
     for value in counts {
-        if !values.contains(&value) {
+        if matches!(kind, Version::Membership(view) if view.contains(&value)) {
+            values.insert(value);
+        } else if !values.contains(&value) {
             values.insert(format!("{value}?.length"));
         }
     }
