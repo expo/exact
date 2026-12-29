@@ -1,4 +1,4 @@
-check = "cargo test -p exact-linux --features glass --test native --test pictures"
+check = "cargo test -p exact-linux --features glass --test all -- native:: pictures::"
 measured_ms = 621
 budget_ms = 1300
 readings_ms = [621, 342, 266, 307, 328]

@@ -645,7 +645,9 @@ impl Spread {
     }
 
     // Each scan or allocation touches one track. Planned increases are committed
-    // only after every item in this span group has proposed its increase.
+    // only after every item in this span group has proposed its increase. Inlined for
+    // the general solver, which makes each of these steps.
+    #[inline(always)]
     pub fn step(
         &mut self,
         tracks: &[Track],

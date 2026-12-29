@@ -635,7 +635,8 @@ impl Program {
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
             ("focus" | "setLocale", 1)
             | ("preventDefault" | "stopPropagation", 0)
-            | ("scrollIntoView", 4) => false,
+            | ("scrollIntoView", 4)
+            | ("scrollBy", 2 | 3) => false,
             #[cfg(feature = "before-unload")]
             ("close", 0) => false,
             #[cfg(feature = "resident")]

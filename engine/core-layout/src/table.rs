@@ -269,6 +269,9 @@ impl CoreLayoutDriver {
     }
 
     pub(crate) fn table_on_mount(&mut self, id: SlotId, parent: Option<SlotId>, kind: LayoutKind) {
+        if !cfg!(exact_grid_solver) {
+            return;
+        }
         let tracked = parent.filter(|&p| self.tracks_table_children(p));
         if !kind.is_table_part() && tracked.is_none() {
             return;
@@ -462,7 +465,7 @@ impl CoreLayoutDriver {
         offset: Option<LayoutPoint>,
     ) -> bool {
         let tables = self.tables.as_deref();
-        let owned = tables.is_some_and(|t| t.anon.contains_key(&key));
+        let owned = cfg!(exact_grid_solver) && tables.is_some_and(|t| t.anon.contains_key(&key));
         if let Some(offset) = offset.filter(|_| owned) {
             self.tables_mut().anon.insert(key, offset);
         }
@@ -480,6 +483,9 @@ impl CoreLayoutDriver {
         meta: &crate::NodeMeta,
     ) -> (Option<NodeKey>, LayoutPoint) {
         let (mut parent, mut at) = (meta.placed_parent, meta.placed_offset);
+        if !cfg!(exact_grid_solver) {
+            return (parent, at);
+        }
         let anon = self.tables.as_deref().map(|t| &t.anon);
         while let Some(offset) = parent.and_then(|key| anon?.get(&key)) {
             at.x = at.x + offset.x;
@@ -686,12 +692,12 @@ impl CoreLayoutDriver {
 
     /// Rebuild all stale table grids before the next layout pass.
     pub(crate) fn refresh_tables(&mut self) -> Result<(), CoreFault> {
+        if !cfg!(exact_grid_solver) {
+            return Ok(());
+        }
         for _ in 0..4 {
             if self.tables.as_deref().is_none_or(|t| t.stale.is_empty()) {
                 return Ok(());
-            }
-            if !cfg!(exact_grid_solver) {
-                return Err(CoreFault::InvalidPlan);
             }
             let stale = core::mem::take(&mut self.tables_mut().stale);
             // A table before the parts in it, whose rows' boxes it may still hold.

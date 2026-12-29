@@ -1200,11 +1200,11 @@ For show, inspect, requests, press and type, name ios or macos (required
 when both are shared). Press a to toggle input for the last Apple app
 opened. iOS also supports scroll, back, style, lookup and wait.
 
-Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
+Hosts: web, ios, macos, android, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
   --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
-  --preview <string>  optional. Open a named Contract preview using the Mac window’s settings.
+  --preview <string>  optional. Open a named Contract preview on macOS or the iOS Simulator.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
   --pick            Pick an iOS Simulator.
@@ -1231,6 +1231,7 @@ Its result, when it passes:
         "web",
         "ios",
         "macos",
+        "android",
         "linux",
         "windows",
         null
@@ -1313,8 +1314,8 @@ Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
 Mac/Linux process
-Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, window-capture
+Mac desktop-accessibility, login-item, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, window-capture
 Apple/Android storage
 Apple/Android/web audio, microphone, speech-synthesis
 iOS/Android/web midi
@@ -5305,12 +5306,11 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
-For play or app-store use --release, --store-input, --expect and a fresh --out.
---plan runs offline and exits zero even if blocked.
-Linux builds a portable GTK 4 app, Windows an x64 folder. Releases add an unsigned x86-64 .deb
-(with --version) or zip. For IPA or APK sharing use --profile app-drop.
+Mobile stores need --release, --store-input, --expect and a fresh --out.
+Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
+.deb (with --version) or zip. Share IPAs and APKs with --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.
@@ -5319,26 +5319,27 @@ Arguments:
   --store-input <string>  optional. Play module or App Store archive.
   --expect <string>  optional. Approved input.json SHA-256.
   --profile <string>  optional. app-store, play, enterprise, app-drop or direct.
-  --sdk <string>  optional. iOS device or simulator (default for dataActor).
+  --sdk <string>  optional. iOS device or simulator (dataActor default).
   --out <string>  optional. Output directory.
   --host-pack <string>  optional. Trusted native host pack.
   --bundle-id <string>  optional. CFBundleIdentifier.
   --version <string>  optional. Debian version or CFBundleShortVersionString.
   --build-number <string>  optional. Linux number or CFBundleVersion.
-  --notary-key <string>  optional. App Store Connect .p8 (EXACT_NOTARY_KEY). Without Developer ID, Exact skips environment defaults and refuses notarization flags.
+  --notary-key <string>  optional. Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY).
   --notary-key-id <string>  optional. EXACT_NOTARY_KEY_ID.
   --notary-issuer <string>  optional. Team issuer UUID (EXACT_NOTARY_ISSUER).
   --notary-profile <string>  optional. Mac Keychain profile.
   --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
-  --provisioning-profile <string>  optional. iOS development or Mac release profile.
+  --installer-identity <string>  optional. Mac App Store package signer.
+  --provisioning-profile <string>  optional. iOS development or Mac release.
   --device <string>  optional. iPhone UDID.
 Flags:
   --release                   Release build.
-  --plan                      List blockers.
+  --plan                      Offline blockers. Exits 0.
   --unsigned                  Unsigned .app.
   --link-resources            Relink Android pack resources on Windows.
   --allow-unpinned-host-pack  Allow other iOS commits. Check ABI and digest.
-  --export-host-pack          Export the Mac Core archive and manifest.
+  --export-host-pack          Export Mac Core and manifest.
   --dmg                       Mac release disk image.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
@@ -5505,6 +5506,9 @@ Its result, when it passes:
     },
     "permits_native_code_ota": {
       "type": "boolean"
+    },
+    "pkg": {
+      "type": "string"
     },
     "plan_digest": {
       "type": [

@@ -338,12 +338,12 @@ const void *exact_snapshot_row(const void *s, uint32_t table, uint64_t key) {
 static uint64_t table_bit(uint32_t table) {
     return table ? (1ULL << (table < 63 ? table : 63)) : 0;
 }
-uint64_t exact_snapshot_node_table_mask(const void *s, uint32_t node) {
+uint64_t exact_snapshot_node_table_mask(const void *s, uint32_t node, uint64_t within) {
     (void)s;
     if (node >= MAX_NODES || !g_scene.nodes[node].present) return 0;
     const FakeNode *n = &g_scene.nodes[node];
-    return table_bit(n->side_table) | table_bit(n->order_table)
-        | table_bit(n->pattern_table) | table_bit(n->paint_table);
+    return within & (table_bit(n->side_table) | table_bit(n->order_table)
+        | table_bit(n->pattern_table) | table_bit(n->paint_table));
 }
 bool exact_snapshot_accepts_target(const void *s, uint32_t node, uint32_t generation) {
     (void)s; (void)node; (void)generation;

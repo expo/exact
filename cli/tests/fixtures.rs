@@ -6,7 +6,7 @@
 #[path = "support/android.rs"]
 mod android;
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::process::Command;

@@ -249,15 +249,14 @@ fn only_uikit_with_a_canvas_drawer_admits_a_canvas() {
 
 #[test]
 fn appkit_inherits_native_controls_and_adds_desktop_controls() {
-    assert!(!Kind::Checkbox.presented(Host::Uikit));
     for host in [Host::Uikit, Host::Appkit] {
         assert!(Role::Switch.presented(host));
         assert!(Role::Checkbox.presented(host));
+        assert_eq!(Kind::Checkbox.presented(host), Kind::Switch.presented(host));
         assert_eq!(Kind::Switch.presented(host), Kind::Select.presented(host));
         assert_eq!(Kind::Range.presented(host), Kind::Select.presented(host));
         assert_eq!(Role::Slider.presented(host), Kind::Range.presented(host));
     }
-    assert!(Kind::Checkbox.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
     for host in [Host::Uikit, Host::Appkit] {
         assert_eq!(Kind::WebView.presented(host), Kind::Video.presented(Host::Uikit));
@@ -838,7 +837,7 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
     );
     assert!(Snapshot::default().apply(&make_rev(&mismatch)).is_err());
 
-    // Valid KeyframeAnim passes Snapshot::apply
+    // A valid row still requires its codec in this product.
     let enter = vec![WireAnim {
         name: "ok".into(),
         duration_ms: 200.0,
@@ -856,7 +855,7 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
         1,
         (KeyframeAnim::new(1, anim_flag::HAS_ENTER), encode_base64_wire(&enter, &[]).unwrap()),
     );
-    assert!(Snapshot::default().apply(&make_rev(&ok)).is_ok());
+    assert_eq!(Snapshot::default().apply(&make_rev(&ok)).is_ok(), motion::KEYFRAME_WIRE);
 }
 
 #[test]
