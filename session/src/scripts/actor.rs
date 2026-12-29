@@ -18,6 +18,8 @@ pub(super) enum Input {
     Fetched(FetchReply),
     /// Answer an operation of a module.
     Operation(ActorOperation, LocalRequest),
+    /// Run the first timer that is due.
+    Timer,
     /// Forget the module, and fail the calls that wait.
     Reset,
 }
@@ -31,6 +33,8 @@ pub(super) struct Turn {
     pub operations: Vec<(ActorOperation, LocalRequest)>,
     /// Errors that belong to no call.
     pub faults: Vec<String>,
+    /// The test's time at which the next timer is due.
+    pub timer: Option<f64>,
     /// The module is gone, and with it every request.
     pub ended: bool,
 }
@@ -53,8 +57,14 @@ impl Actor {
         }
     }
 
-    pub fn run(&mut self, app: &IbexAppCarrier, input: Input, local: Option<&Local>) -> Turn {
+    pub fn run(
+        &mut self,
+        app: &IbexAppCarrier,
+        (now_ms, input): (f64, Input),
+        local: Option<&Local>,
+    ) -> Turn {
         let mut turn = Turn::default();
+        self.vm.drive_timers(now_ms);
         let instance = self.vm.instance();
         match input {
             Input::Call { key, source, args } => {
@@ -71,8 +81,10 @@ impl Actor {
                 let answer = local.expect("the plan declares each operation")(request);
                 self.vm.complete_reply(&operation, answer);
             }
+            Input::Timer => drop(self.vm.run_timer()),
             Input::Reset => self.vm.retire(),
         }
+        turn.timer = self.vm.next_timer_ms().map(|wait| now_ms + wait);
         turn.operations = self.vm.take_requests();
         turn.fetches = std::iter::from_fn(|| self.vm.take_fetch()).collect();
         turn.ended = self.vm.instance() != instance;

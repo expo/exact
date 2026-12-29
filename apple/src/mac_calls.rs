@@ -170,6 +170,8 @@ enum Request {
     #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
     Fetched(exact_js_ibex::actor::http::FetchReply, actor::Lease, Ticket),
     #[cfg(feature = "data-actor")]
+    Timer,
+    #[cfg(feature = "data-actor")]
     Reset(actor::Scope),
     #[cfg(feature = "data-actor")]
     Close,
@@ -250,7 +252,14 @@ impl Worker {
                 if runtime.ibex.is_err() {
                     wake.post(true);
                 }
-                for request in receive {
+                loop {
+                    #[cfg(feature = "data-actor")]
+                    let request = jobs.actor.next(&receive);
+                    #[cfg(not(feature = "data-actor"))]
+                    let request = receive.recv().ok();
+                    let Some(request) = request else {
+                        break;
+                    };
                     let answers = match request {
                         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
                         Request::Configure(sender) => {
@@ -269,6 +278,8 @@ impl Worker {
                         Request::Fetched(reply, lease, cap) => {
                             jobs.actor.fetched(reply, lease, cap, &jobs.dispatch)
                         }
+                        #[cfg(feature = "data-actor")]
+                        Request::Timer => jobs.actor.timer(&jobs.dispatch),
                         #[cfg(feature = "data-actor")]
                         Request::Reset(scope) => jobs.actor.reset(scope),
                         #[cfg(feature = "data-actor")]

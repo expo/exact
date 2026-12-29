@@ -29,7 +29,7 @@ pub mod capsec_carriers;
 mod capsec_disclosure;
 pub mod capsec_secrets;
 pub mod carrier;
-pub use actor::{ActorState, IbexActorRuntime, ScheduledTimer};
+pub use actor::{ActorState, IbexActorRuntime};
 pub use capsec::{
     BudgetDebit, BudgetLease, CapSecResolver, CapSecSession, DenialReason, DenialRecord,
     DenialSink, RevocationReport,

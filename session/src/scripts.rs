@@ -31,7 +31,8 @@ enum Command {
         source: String,
         args: Vec<u8>,
     },
-    Actor(Input),
+    /// An input of the actor at a time of the test.
+    Actor(f64, Input),
 }
 
 /// What the script did last.
@@ -169,9 +170,9 @@ impl Script {
                         source,
                         args,
                     } => Step::Replied(carrier.reply((&target, kind), &source, &args)),
-                    Command::Actor(input) => {
+                    Command::Actor(now_ms, input) => {
                         let actor = actor.get_or_insert_with(Actor::new);
-                        Step::Turned(actor.run(carrier.app(), input, local.as_deref()))
+                        Step::Turned(actor.run(carrier.app(), (now_ms, input), local.as_deref()))
                     }
                 });
             }
@@ -204,8 +205,8 @@ impl Script {
         self.steps.recv().unwrap_or_else(stopped)
     }
 
-    fn turn(&self, input: Input) -> Turn {
-        let _ = self.commands.send(Command::Actor(input));
+    fn turn(&self, now_ms: f64, input: Input) -> Turn {
+        let _ = self.commands.send(Command::Actor(now_ms, input));
         match self.next() {
             Step::Turned(turn) => turn,
             // The thread stopped.
@@ -282,6 +283,7 @@ pub(crate) trait Door {
     fn live(&self, ticket: Ticket) -> bool;
     /// It grows with each reset of navigation, which ends the actor.
     fn epoch(&self) -> u64;
+    fn now_ms(&self) -> f64;
     /// The reply to a request, or `None` while the session holds it.
     fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply>;
 }
@@ -314,7 +316,9 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     if let Some(scripts) = scripts {
         let parked = scripts.parked.as_ref().map(|(_, id, _)| *id);
         let requests = scripts.actor.fetches.keys().copied().chain(parked);
-        state.wait_for_scripts(scripts.unanswered().collect(), requests.collect());
+        // A function that waits in `fetch` keeps the timers waiting too.
+        let timer = scripts.actor.timer.filter(|_| scripts.parked.is_none());
+        state.wait_for_scripts(scripts.unanswered().collect(), requests.collect(), timer);
         let cancelled = std::mem::take(&mut scripts.cancelled);
         if let Some(carried) = carried {
             for key in cancelled {
@@ -360,6 +364,10 @@ struct Session {
     calls: BTreeMap<u64, Call>,
     /// Its requests whose replies the session holds, by number.
     fetches: BTreeMap<u64, (Cause, SyncSender<Reply>, Exchange)>,
+    /// When its next timer is due.
+    timer: Option<f64>,
+    /// What a timer's requests are reported under: the last call of this module.
+    caller: Option<Cause>,
 }
 
 /// The calls of one session. Its commands or test steps answer the requests.
@@ -442,6 +450,9 @@ impl Scripts {
                     self.follow(call, door, faults);
                 }
                 Some(Job::Actor(cause, input)) => self.turn(cause, input, door, faults),
+                None if self.actor.timer.is_some_and(|due| due <= door.now_ms()) => {
+                    self.turn(self.actor.caller.clone(), Input::Timer, door, faults);
+                }
                 None => break,
             }
         }
@@ -464,6 +475,7 @@ impl Scripts {
     /// Drop the requests of the actor, and fail the calls it has not started.
     fn end_actor(&mut self, faults: Option<&Faults>) {
         self.actor.fetches.clear();
+        self.actor.timer = None;
         let jobs = std::mem::take(&mut self.queue);
         for job in jobs {
             match job {
@@ -484,7 +496,11 @@ impl Scripts {
         faults: Option<&Faults>,
     ) {
         let reset = matches!(input, Input::Reset);
-        let turn = self.script.turn(input);
+        if let (Input::Call { .. }, Some(cause)) = (&input, &cause) {
+            self.actor.caller = Some(cause.clone());
+        }
+        let turn = self.script.turn(door.now_ms(), input);
+        self.actor.timer = turn.timer;
         // The call that sent these requests can throw for an earlier one of them, and so can the
         // calls that share its promise.
         let excused = cause.as_ref().and_then(|cause| {

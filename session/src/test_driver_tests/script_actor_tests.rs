@@ -628,3 +628,118 @@ test "Pacific":
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row.2.is_empty()), "{rows:?}");
 }
+
+#[test]
+fn the_clock_of_the_test_runs_the_timers_of_the_actor() {
+    const APP: &str = r#"routes nav:
+  home "/" Home
+  notfound Home
+
+component App:
+  mutation started as shape string
+  mutation seen as shape string
+  mutation later as shape string
+  mutation plain as shape string
+  action start:
+    send started = start()
+  action look:
+    send seen = seen()
+  action wait:
+    send later = later()
+  action load:
+    send plain = plainly()
+  action signOut:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      button("Start", press=start, testId="start")
+      button("Look", press=look, testId="look")
+      button("Wait", press=wait, testId="wait")
+      button("Load", press=load, testId="load")
+      button("Sign out", press=signOut, testId="signOut")
+      outlet
+
+component Home:
+  view:
+    text "Home"
+"#;
+    const SCRIPT: &str = r#"
+const setTimeout = startTimeout, setInterval = startInterval, clearInterval = stop;
+let log = "", ticks = 0;
+function start() {
+  const id = setInterval(() => {
+    log += "t";
+    if (++ticks === 3) clearInterval(id);
+  }, 1000);
+  setTimeout(async () => {
+    const { status } = await fetch("https://api.example.test/retry", {});
+    log += status;
+  }, 2500);
+  return "started";
+}
+function seen() { return log; }
+async function later() {
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  return "later";
+}
+async function plainly() {
+  return "" + (await fetch("https://api.example.test/plain", {})).status;
+}
+export { start, seen, later, plainly };
+"#;
+    const TESTS: &str = r#"test "turns in order":
+  answer fetch "https://api.example.test/retry" with 200 "ok"
+  tap "start"
+  clock +999
+  tap "look"
+  expect state seen == ""
+  clock +1
+  tap "look"
+  expect state seen == "t"
+  expect fetch "https://api.example.test/retry" times == 0
+  clock +1500
+  expect fetch "https://api.example.test/retry" times == 1
+  clock +10000
+  tap "look"
+  expect state seen == "tt200t"
+test "a call waits":
+  tap "wait"
+  clock +4999
+  expect state later == none
+  clock +1
+  expect state later == "later"
+test "a reset ends them":
+  tap "start"
+  tap "signOut"
+  clock +10000
+  tap "look"
+  expect state seen == ""
+test "a function that waits keeps them waiting":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  defer fetch "https://api.example.test/plain"
+  tap "start"
+  tap "load"
+  clock +10000
+  expect fetch "https://api.example.test/retry" times == 0
+  release fetch "https://api.example.test/plain"
+  expect state plain == "200"
+  expect fetch "https://api.example.test/retry" times == 1
+"#;
+    let manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
+  "dataActor":{"scope":"session-reset","sources":["start","seen","later"]}}"#;
+    // The build binds these names.
+    const NAMES: &str = include_str!("../../../js/ts-build/src/exact-actor.mjs");
+    let (names, _) = NAMES.rsplit_once("export {").unwrap();
+    let script = format!("import {{ fetch }} from \"exact:http\";\n{names}{SCRIPT}");
+    let rows = reported_of(&[
+        ("app.json", manifest),
+        ("app.contract", APP),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        ("app.test.contract", TESTS),
+    ]);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    for row in &rows {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}

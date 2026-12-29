@@ -727,6 +727,7 @@ test "Two callers share a refresh":
 - To test replies in another order, defer each address and release them in the order you want.
 - `nav = reset(…)` starts a new module, discards the held replies and fails the calls that wait for it.
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
+- `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` keeps the real time.
 - `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a standalone iOS or macOS development app.
 - `expect no failures` allows every caller of a request to fail with it.
 

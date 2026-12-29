@@ -13,9 +13,10 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    mpsc::Sender,
+    mpsc::{Receiver, RecvTimeoutError, Sender},
     Arc,
 };
+use std::time::Duration;
 
 /// Retain only the epoch of outgoing actor calls. A reply can already be in
 /// the receiver when the host resets navigation or another reply triggers a reset.
@@ -130,6 +131,8 @@ pub(super) struct Actor {
     #[cfg(any(exact_app_http, test))]
     http: Option<(super::url_session::Sender<()>, Sender<super::Request>)>,
     pub(super) calls: BTreeMap<u64, (ActorTicket, Ticket, String)>,
+    /// The last call that started. A timer works for it.
+    caller: Option<(Ticket, Lease)>,
 }
 
 impl Actor {
@@ -147,6 +150,7 @@ impl Actor {
             vm,
             digest: Sha256::digest(bytes).into(),
             calls: BTreeMap::new(),
+            caller: None,
             #[cfg(any(exact_app_http, test))]
             http: None,
         })
@@ -186,6 +190,7 @@ impl Actor {
             bytecode_digest: self.digest,
             runtime_generation: info.generation,
         });
+        self.caller = Some((cap.clone(), lease.clone()));
         let token = self.vm.instance();
         let result = self
             .vm
@@ -202,6 +207,28 @@ impl Actor {
             }
         }
         self.drain(token, cap, lease, dispatch)
+    }
+
+    /// The next request, or a timer that is due while none waits.
+    pub fn next(&self, requests: &Receiver<super::Request>) -> Option<super::Request> {
+        let Some(wait) = self.vm.next_timer_ms() else {
+            return requests.recv().ok();
+        };
+        match requests.recv_timeout(Duration::from_secs_f64(wait / 1000.)) {
+            Err(RecvTimeoutError::Timeout) => Some(super::Request::Timer),
+            request => request.ok(),
+        }
+    }
+
+    pub fn timer(&mut self, dispatch: &Sender<Dispatch>) -> Answers {
+        let Some((cap, lease)) = self.caller.clone().filter(|(_, lease)| lease.current()) else {
+            self.vm.retire();
+            return self.answers();
+        };
+        match self.vm.run_timer() {
+            Some(token) => self.drain(token, cap, &lease, dispatch),
+            None => vec![],
+        }
     }
 
     pub fn complete(

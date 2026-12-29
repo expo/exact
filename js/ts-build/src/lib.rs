@@ -475,6 +475,9 @@ fn build_staged(
             include_str!("stream-decoder.mjs"),
         )?;
     }
+    if publication == native::Publication::Actor {
+        fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
+    }
     // The file exports of a page can use its store, which no native bundle holds.
     if req.entry_file == "app.ts"
         && WEB_EXPORTS
@@ -753,6 +756,9 @@ fn checked_metafile(stage: &Path) -> Result<Metafile, BuildError> {
 /// native bundle leaves them out unless Contract declares them.
 const WEB_EXPORTS: [&str; 3] = ["pickFiles", "saveFile", "shareFiles"];
 
+/// Staged only for a session actor. It defines the globals that live longer than one call.
+const ACTOR_GLOBALS: &str = "__exact_actor.mjs";
+
 const NATIVE_ENTRY: &str = "__exact_entry.mjs";
 
 /// The virtual capability whose import stays in the bundle for ibex to bind.
@@ -804,6 +810,12 @@ fn run_bundler(
                     ])
                     .into_iter()
                     .flatten(),
+            )
+            .args(
+                stage
+                    .join(ACTOR_GLOBALS)
+                    .is_file()
+                    .then(|| format!("--inject:./{ACTOR_GLOBALS}")),
             )
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))

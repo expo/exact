@@ -791,3 +791,43 @@ fn seeded_data_actor_http_reset_cancels_the_active_task_and_blocks_redirects() {
     }
     assert!(scope.capture().http_owner().is_some());
 }
+
+const TIMERS: &str = r#"
+let n = 0, id;
+const run = () => { if (++n < 4) return; __exact_turn_host("@actor.clear", id); };
+export function count(input) {
+  if (input === "set") id = __exact_turn_host("@actor.set", 5, true, run);
+  return n;
+}
+export function __exactLocalPump() { return false; }
+export function plain() { return 1; }
+"#;
+
+#[test]
+fn a_waiting_worker_runs_the_timers_of_its_actor() {
+    use std::time::Duration;
+    let batch = host(1, TIMERS).batch;
+    let (wake, woken) = signal();
+    let worker = Worker::start(
+        BootBytes::from(plan().as_slice()),
+        compile_module("app.ts", TIMERS).unwrap().bytes,
+        String::new(),
+        wake,
+        actor::Sources("count"),
+    )
+    .unwrap();
+    let limit = Duration::from_secs(10);
+    let ask = |input| {
+        let mut call = batch.iter().find(|c| c.source == "count").unwrap().clone();
+        call.args = Value::list(vec![Value::str(input)]).to_bytes();
+        let calls = Request::Calls(vec![call], worker.scope.capture());
+        worker.requests.send(calls).unwrap();
+        worker.replies.recv_timeout(limit).unwrap().remove(0).1
+    };
+    assert_eq!(ask("set"), value(0.));
+    // One wake for the call and one for each turn of the timer, which clears itself.
+    for _ in 0..5 {
+        assert!(!woken.recv_timeout(limit).unwrap());
+    }
+    assert_eq!(ask("read"), value(4.));
+}

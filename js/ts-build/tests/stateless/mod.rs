@@ -363,3 +363,36 @@ export async function run() { return (await fetch("https://api.example.test", {}
     // Other sources keep the name, which no native realm defines.
     assert!(build(global, false, false).unwrap()[0].contains("fetch("));
 }
+
+/// The other functions of `app.ts` run without the host that keeps the timers.
+#[test]
+fn only_a_session_actor_binds_the_timer_globals() {
+    if resolve_tools_or_skip("actor timers").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let build = |body: &str, actor: bool| {
+        let source = format!(
+            "let ticks: ReturnType<typeof setInterval> | undefined;\nexport async function run(): Promise<number> {{ {body} }}"
+        );
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
+        driver_output(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): Promise<number> }",
+            "dev": true, "skip_typecheck": false, "actor": actor, "source_map": false
+        }))
+        .map(|parts| parts[0].clone().unwrap())
+    };
+    let timers = "clearInterval(ticks); ticks = setInterval(() => {}, 1000);
+        await new Promise<void>(done => { const id = setTimeout(done, 5); if (!id) clearTimeout(id); });
+        return typeof setTimeout === 'function' ? 1 : 0;";
+    let bundle = build(timers, true).unwrap();
+    assert!(bundle.contains("__exact_turn_host"), "{bundle}");
+    assert!(!build("return 1;", true)
+        .unwrap()
+        .contains("__exact_turn_host"));
+    let refusal = build(timers, false).unwrap_err();
+    assert_eq!(refusal["code"], "contract-ts-admission", "{refusal}");
+    let message = refusal["message"].as_str().unwrap();
+    assert!(message.contains("setTimeout"), "{message}");
+}
