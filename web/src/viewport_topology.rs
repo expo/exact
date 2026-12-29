@@ -530,8 +530,9 @@ pub(crate) fn paint_guard(
     // The published rows can be the wrong ones for this screen. Skip their
     // layout until the first reveal. A rule on the sheet disappears when the
     // guard detaches, so a later resize keeps the reader's scroll position.
+    // On the body itself, the containment would keep its color off the canvas.
     let skip = if large {
-        "if(!location.hash&&performance.getEntriesByType('navigation')[0]?.type==='navigate')guard.sheet?.insertRule('@media screen{body{content-visibility:hidden}}');"
+        "if(!location.hash&&performance.getEntriesByType('navigation')[0]?.type==='navigate')guard.sheet?.insertRule('@media screen{body>*{content-visibility:hidden}}');"
     } else {
         ""
     };
