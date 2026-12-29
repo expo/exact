@@ -75,6 +75,8 @@ pub use settings::store as root_settings;
 mod box_edges;
 #[cfg(exact_hover_look)]
 mod hover_look;
+#[cfg(exact_image_fade)]
+mod image_fade;
 #[cfg(exact_inset_clip)]
 mod inset_clip;
 #[cfg(all(exact_native, exact_keyboard_context))]
@@ -85,6 +87,8 @@ mod list_rotors;
 mod meter;
 #[cfg(exact_motion_transaction)]
 mod motion_transaction;
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion;
 #[cfg(exact_scroll_clip)]
 mod scroll_clip;
 #[cfg(exact_scroll_zoom)]
@@ -423,7 +427,13 @@ impl<E: Engine> SessionState<E> {
         })
     }
 
-    #[cfg(any(test, exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
+    #[cfg(any(
+        test,
+        exact_mac_store,
+        exact_live_queries,
+        exact_app_library,
+        feature = "ibex-carrier"
+    ))]
     fn ordinary_calls(&mut self) -> Result<Vec<Call<E::Capability>>, String>
     where
         E: Calls,
@@ -1398,7 +1408,12 @@ pub mod gestures;
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
-#[cfg(any(exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
+#[cfg(any(
+    exact_mac_store,
+    exact_live_queries,
+    exact_app_library,
+    feature = "ibex-carrier"
+))]
 pub mod mac_calls;
 #[cfg(any(test, feature = "share-handler"))]
 mod share_handler;
@@ -1406,7 +1421,10 @@ mod share_handler;
 pub mod tier2_text;
 #[cfg(exact_update_script)]
 pub mod update_script;
-#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+#[cfg(any(
+    all(feature = "ibex-carrier", any(exact_app_http, test)),
+    all(exact_app_library, exact_app_http)
+))]
 mod url_session;
 #[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
 mod watch_queries;

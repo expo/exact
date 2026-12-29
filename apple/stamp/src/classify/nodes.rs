@@ -183,7 +183,7 @@ pub fn uikit_node_style<'p, 'plan>(
         } else {
             (binding.id != StyleId::LayoutTransition as u16
                 || !presentation::may_have_gesture(plan, &node))
-                && presentation::carries(plan, binding)
+                && uikit_carries(plan, &node, binding)
         };
         let carried = carried
             // Only an anchored panel can prefer a side. UIKit places menus itself.

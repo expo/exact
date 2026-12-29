@@ -1,0 +1,28 @@
+# The uniform renderer in a window of a Linux toolkit (LLP 1172.023.007 D18): a scene drawn as tiles in
+# memory that the toolkit shows. Its own library, and in the checks' workspace, because the root one
+# links no GPU executor.
+[package]
+workspace = "../checks"
+name = "exact-uniform-linux"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[target.'cfg(target_os = "linux")'.dependencies]
+exact-uniform = { path = ".." }
+exact-gpu-device = { path = "../../gpu/device" }
+exact-gpu-manifest = { path = "../../gpu/manifest" }
+exact-gpu-vulkan = { path = "../../gpu/vulkan" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+exact-painted = { path = "../../painted" }
+exact-scene = { path = "../../scene" }
+
+[build-dependencies]
+exact-uniform = { path = ".." }
+exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
+exact-gpu-manifest = { path = "../../gpu/manifest" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)", "cfg(exact_vectors)"] }

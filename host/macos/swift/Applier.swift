@@ -359,7 +359,8 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let presented = withMeters(withLanguages(revision.presented, revision), revision)
+      let presented = withMeters(
+        withLanguages(withImageArrivals(revision.presented, revision), revision), revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -1427,3 +1428,5 @@ private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UI
 private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @MainActor private func refreshHoverLook<T>(_: T) {}
 @inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
+
+@inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }

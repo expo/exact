@@ -724,12 +724,15 @@ impl Snapshot {
 
     /// A frame in window coordinates before live scrolling or transforms.
     pub fn window_frame(&self, node: u32) -> Option<(f32, f32, f32, f32)> {
-        let n = self.item(node)?.node;
-        let (mut x, mut y, mut at) = (n.x, n.y, node);
-        while let Some(p) = self.parent(at) {
-            let n = self.item(p)?.node;
-            (x, y, at) = (x + n.x, y + n.y, p);
-        }
+        let n = &self.item(node)?.node;
+        // Origins add up from the root, as a walk and `scroll_clip` add them.
+        let (x, y) = match self.parent(node) {
+            Some(parent) => {
+                let (x, y, ..) = self.window_frame(parent)?;
+                (x + n.x, y + n.y)
+            }
+            None => (n.x, n.y),
+        };
         Some((x, y, n.width, n.height))
     }
 

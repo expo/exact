@@ -332,6 +332,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/PinchTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/InterruptedScrollTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/RevealResultsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/MotionResultsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/TileReorderTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
@@ -363,6 +364,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/PointersNative.java"),
     );
     gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/LayerPlacesTest.java"));
+    gestures
+        .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/LayerNative.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -556,7 +560,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                     n.ends_with("Stub.kt")
                         && !matches!(
                             n,
-                            "ExactVideoControlsStub.kt"
+                            "MotionTracksStub.kt"
+                                | "ExactVideoControlsStub.kt"
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
                                 | "SurfaceKeyboardStub.kt"
@@ -603,9 +608,14 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let controller =
         fs::read(controller_classes.join("exact/android/GestureController.class")).unwrap();
+    assert!(!controller
+        .windows(b"motionTracks".len())
+        .any(|w| w == b"motionTracks"));
     // The length before the name tells a class reference from the source map of an inlined call.
     let stub = b"\0\x1fexact/android/TileReorderStubKt";
     assert!(!controller.windows(stub.len()).any(|w| w == stub));
+    // D8 keeps an unused private method, so the pinch in a sheet has none.
+    assert!(!controller.windows(7).any(|w| w == b"\0\x05pinch"));
 
     // Compile behavioral plain-app tests against `stub_classes` (`EXACT_NATIVE_VIEWS_ENABLED = false`),
     // then delete the inline-only stub facade class (mirroring `build.sh`) BEFORE executing on `java`
@@ -883,11 +893,14 @@ object PlainStubParityTest {
         "KeyframesStubKt.class",
         "LaunchQueueStubKt.class",
         "LaunchingApplicationStubKt.class",
+        "LayerPlacesStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
+        "ListStripStubKt.class",
         "LiveUpdateStubKt.class",
         "MarkdownFieldStubKt.class",
         "MaterialBackdropStubKt.class",
+        "MotionResultsStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
         "PageKeyframesStubKt.class",
@@ -944,6 +957,7 @@ object PlainStubParityTest {
     ] {
         fs::remove_file(android.join(file)).unwrap();
     }
+    assert!(!android.join("MotionResults.class").exists());
     assert!(!android.join("TextureHolder.class").exists());
     assert!(!android.join("TextureHolderKt.class").exists());
     assert!(!android.join("CompositionNative.class").exists());
@@ -959,6 +973,7 @@ object PlainStubParityTest {
                 keyboard_callers.push(file.clone());
             }
             for name in [
+                "motionTracks",
                 "readSceneCommands",
                 "applyFieldCommand",
                 "focusCommand",
@@ -1023,6 +1038,7 @@ object PlainStubParityTest {
                 "KeyframesStubKt",
                 "HoverLookStubKt",
                 "\0\u{22}exact/android/DialogBackdropStubKt",
+                "LayerPlacesStubKt",
                 "ScrollDragsStubKt",
                 "SwipeRowsStubKt",
                 "SnapChangesStubKt",
@@ -1050,6 +1066,7 @@ object PlainStubParityTest {
                 "\0\u{1d}exact/android/BoxShadowStubKt",
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                "\0\u{1d}exact/android/ListStripStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
                 "\0\u{1e}exact/android/ScreenTurnStubKt",
                 "\0\u{1c}exact/android/PointersStubKt",
@@ -1441,32 +1458,13 @@ fn microphone_samples_keep_their_time_across_drops_and_pauses() {
 #[test]
 #[ignore = "compiles the sound player against a stand-in library, focus and thread"]
 fn sounds_end_together_and_start_only_with_a_new_hit() {
-    let hybrid = repo_root().join("android/hybrid");
-    let mut sources = vec![
-        hybrid.join("app/src/main/java/exact/android/sounds/Sounds.kt"),
-        hybrid.join("tests/jvm/SoundSession.kt"),
-    ];
-    collect_files(&hybrid.join("tests/jvm/sounds"), "kt", None, &mut sources);
-    provider::check("SoundsTest", "exact.android", &sources);
+    provider::sounds();
 }
 
 #[test]
 #[ignore = "compiles the widgets of the home screen against a stand-in launcher"]
 fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
-    let hybrid = repo_root().join("android/hybrid");
-    let widget = hybrid.join("app/src/main/java/exact/android/widget");
-    let mut sources = vec![
-        widget.join("../CornerRadii.kt"),
-        widget.join("../LetterFeatures.kt"),
-        widget.join("WidgetViews.kt"),
-        widget.join("WidgetValues.kt"),
-        widget.join("WidgetChoices.kt"),
-        widget.join("WidgetPreviews.kt"),
-        hybrid.join("tests/jvm/DeclaredWidgets.kt"),
-        hybrid.join("tests/jvm/supabase/Json.kt"),
-    ];
-    collect_files(&hybrid.join("tests/jvm/widgets"), "kt", None, &mut sources);
-    provider::check("WidgetsTest", "exact.android", &sources);
+    provider::widgets();
 }
 
 #[test]

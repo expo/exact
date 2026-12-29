@@ -96,13 +96,15 @@ fn middle_ellipsis_refusals(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Vec<CompileError> {
-    use exact_core_plan::{cuts_middle, leaf_test, node_bindings, plain_line};
+    use exact_core_plan::{cuts_middle, leaf_test, node_bindings, plain_line, Mounts};
     let draws = matches!(target, "ios" | "macos" | "android" | "linux");
     let leaf = leaf_test(plan);
+    let mut cache = Default::default();
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
     let mut errors = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
         let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
-        if !asks || draws && plain_line(plan, NodesId(index as u32), &leaf) {
+        if !asks || draws && plain_line(&mounts, NodesId(index as u32), &leaf) {
             continue;
         }
         let message = if draws {
@@ -778,9 +780,9 @@ fn scale_pair_error(target: &str, span: Span) -> Option<CompileError> {
 }
 
 fn page_motion_error(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "android" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "android" | "ios" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("`{target}` cannot play `::view-transition-new` and `::view-transition-old` yet. Without the blocks, a route moves there as the platform moves it. Leave them out there, as in `class=(page.platform == \"{target}\" ? none : Fades)` with `page` from `exactPage()`. Android and an app of one page on the web (`web_routes.client_shell`) play them, and macOS, Linux and Windows change pages at once."),
+        message: format!("`{target}` cannot play `::view-transition-new` and `::view-transition-old` yet. Without the blocks, a route moves there as the platform moves it. Leave them out there, as in `class=(page.platform == \"{target}\" ? none : Fades)` with `page` from `exactPage()`. iOS, Android and an app of one page on the web (`web_routes.client_shell`) play them, and macOS, Linux and Windows change pages at once."),
         span,
     }.into())
 }

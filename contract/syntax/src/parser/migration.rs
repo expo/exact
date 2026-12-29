@@ -52,6 +52,7 @@ impl<'src> Parser<'src> {
             opt_seq: 0,
             cst: None,
             stop_before_strict_eq: false,
+            namespaces: BTreeMap::new(),
         }
     }
 

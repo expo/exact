@@ -222,12 +222,19 @@ pub(super) fn product_styles(
     }
 }
 
-pub(super) fn math_source(d: &super::Declaration) -> Option<super::style::math::Source> {
-    if let super::Declaration::Set(super::StyleValue::Math(id)) = d {
-        Some(super::style::math::Source::Dimension(*id))
-    } else {
-        None
-    }
+/// The calculations of a declaration: one, or the two axes of a `translate`.
+pub(super) fn math_sources(d: &super::Declaration) -> Vec<super::style::math::Source> {
+    let ids: &[u32] = match d {
+        super::Declaration::Set(super::StyleValue::Math(id)) => std::slice::from_ref(id),
+        super::Declaration::Paint(op) => match &op.value {
+            super::paint::PaintValue::Math(ids) => ids,
+            _ => &[],
+        },
+        _ => &[],
+    };
+    ids.iter()
+        .map(|&id| super::style::math::Source::Dimension(id))
+        .collect()
 }
 
 pub(super) fn named_reader(named: bool, lengths: bool, body: bool, scalar: bool) -> &'static str {
@@ -335,6 +342,7 @@ pub fn enable_plan_updates(links: &mut String) {
         NATIVE_SLOTS,
         TEXT_FIT,
         NUMERALS,
+        VIEW_TIMELINES,
         FACE_OPTIONS,
         TEXT_SIZE_LIMIT,
         DECORATION_INK,
@@ -1175,7 +1183,7 @@ pub use android::{
 pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS and macOS skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not say when a motion ends.
-pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Linux and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
+pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Android, Linux and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
 
 /// What an app can do where the host does not report `compositionstart`.
 pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android report `compositionstart`. Linux runs `input` only after a composition ends, so it needs no flag.";

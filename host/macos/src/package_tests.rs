@@ -146,3 +146,150 @@ fn a_build_reports_the_directory_it_compiled_in() {
     assert_eq!(result["bundle"], "export/Hi.app");
     assert_eq!(result["compiler_work"], "app/.exact/build/macos/work");
 }
+
+#[test]
+fn submission_passes_exactly_one_credential_to_notarytool() {
+    let key = |issuer| Notary::Key {
+        path: "test.p8".into(),
+        id: "ID".into(),
+        issuer,
+    };
+    for (credential, args) in [
+        (Notary::Profile("Local".into()), "--keychain-profile Local"),
+        (key(None), "--key test.p8 --key-id ID"),
+        (
+            key(Some("UUID".into())),
+            "--key test.p8 --key-id ID --issuer UUID",
+        ),
+    ] {
+        credential.submit(Path::new("app.zip"), |cmd, _| {
+            assert_eq!(cmd.get_program(), "/usr/bin/xcrun");
+            let expected = format!(
+                "notarytool submit app.zip {args} --wait --timeout 30m --output-format json"
+            );
+            assert!(cmd.get_args().eq(expected.split_whitespace()));
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn failed_key_submission_keeps_tool_arguments_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = Notary::Key {
+        path: dir.path().join("private-key.p8"),
+        id: "private-id".into(),
+        issuer: None,
+    };
+    let error = notarize(&dir.path().join("missing.zip"), &key).unwrap_err();
+    assert!(
+        error.contains("submit for notarization") && !error.contains("private-"),
+        "{error}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn nested_updater_signatures() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("Client.app");
+    let framework = app.join("Contents/Frameworks/Kit.framework");
+    let version = framework.join("Versions/A");
+    let updater = version.join("Updater.app");
+    let service = version.join("XPCServices/Download.xpc");
+    let tool = version.join("Install");
+    for (path, kind) in [
+        (&app, "APPL"),
+        (&framework, "FMWK"),
+        (&updater, "APPL"),
+        (&service, "XPC!"),
+    ] {
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        let base = if kind == "FMWK" {
+            version.join("Resources")
+        } else {
+            path.join("Contents")
+        };
+        fs::create_dir_all(&base).unwrap();
+        fs::write(
+            base.join("Info.plist"),
+            format!(
+                r#"<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.example.{name}</string>
+<key>CFBundleExecutable</key><string>{name}</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundlePackageType</key><string>{kind}</string></dict></plist>"#
+            ),
+        )
+        .unwrap();
+        if kind != "FMWK" {
+            fs::create_dir_all(base.join("MacOS")).unwrap();
+            fs::copy("/usr/bin/true", base.join("MacOS").join(name)).unwrap();
+        }
+    }
+    checked(
+        Command::new("xcrun")
+            .args(["clang", "-dynamiclib", "-x", "c", "/dev/null", "-o"])
+            .arg(version.join("Kit")),
+        "build Kit",
+    )
+    .unwrap();
+    symlink("A", framework.join("Versions/Current")).unwrap();
+    for name in ["Kit", "Resources", "Install", "Updater.app", "XPCServices"] {
+        symlink(format!("Versions/Current/{name}"), framework.join(name)).unwrap();
+    }
+    fs::copy("/usr/bin/true", &tool).unwrap();
+    let plist = temp.path().join("download.plist");
+    let key = "com.apple.security.network.client";
+    fs::write(
+        &plist,
+        format!(r#"<plist version="1.0"><dict><key>{key}</key><true/></dict></plist>"#),
+    )
+    .unwrap();
+    let sign = |target: &Path, extra: &[&str]| {
+        checked(
+            Command::new("/usr/bin/codesign")
+                .args(["-fs", "-"])
+                .args(extra)
+                .arg(target),
+            "seed signature",
+        )
+        .unwrap();
+    };
+    sign(&service, &["--entitlements", plist.to_str().unwrap()]);
+    sign(&updater, &[]);
+    sign(&framework, &[]);
+    sign(&app, &[]);
+    sign(&tool, &["--identifier", "org.example.install"]);
+    assert!(verify(&app).is_err());
+    let app_key = "com.apple.security.device.camera";
+    fs::write(
+        &plist,
+        format!(r#"<plist version="1.0"><dict><key>{app_key}</key><true/></dict></plist>"#),
+    )
+    .unwrap();
+    let build = || sign_app(&app, "org.example.Client", None, Some("-"), Some(&plist));
+    build().unwrap();
+    for path in [&app, &framework, &service, &updater, &tool] {
+        let display = |args: &[&str]| {
+            checked(
+                Command::new("/usr/bin/codesign").args(args).arg(path),
+                "read signature",
+            )
+            .unwrap()
+        };
+        let info = display(&["-dvv"]);
+        assert!(
+            String::from_utf8_lossy(&info.stderr).contains("runtime"),
+            "{}",
+            path.display()
+        );
+        let rights = display(&["-d", "--entitlements", "-"]);
+        let xml = String::from_utf8_lossy(&rights.stdout);
+        assert_eq!(xml.contains(key), path == &service);
+        assert_eq!(xml.contains(app_key), path == &app);
+    }
+    symlink(temp.path(), version.join("escape")).unwrap();
+    assert!(build().unwrap_err().contains("escape"));
+}

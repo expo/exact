@@ -37,6 +37,14 @@ const PAGING_FIXTURE: &str = concat!(
         row width=500 height=40:
           for i in range(5) key=i:
             column width=100 height=40 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop=(stage == 0 || (stage == 1 && (i == 1 || i == 3)) ? "always" : "normal")
+      row height=64 flex-shrink=0:
+        scroll width=120 height=64 scroll-snap-type="y mandatory":
+          for i in range(5) key=i:
+            view height=(stage == 2 && i == 1 ? "200%" : "100%") flex-shrink=0 scroll-snap-align=(stage == 1 && i == 1 ? "none" : "start") scroll-snap-stop="always"
+        list width=140 height=64 listStyle="none" virtualized=true estimated-item-height=64 scroll-snap-type="y mandatory":
+          for i in range(200) key=i:
+            row height=(stage == 2 && i == 1 ? 128 : 64) scroll-snap-align="start" scroll-snap-stop=(stage == 1 ? "normal" : "always"):
+              text `Page ${i}`
 "#
 );
 
@@ -100,6 +108,10 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
                     failures.len()
                 );
                 if seed == "css-snap" {
+                    for kind in ["scroll", "list"] {
+                        let wrong = format!("stage 0 vertical {kind} paging selection");
+                        assert!(failures.iter().any(|failure| failure == &wrong), "{row}");
+                    }
                     for destination in [100, 300] {
                         let wrong = format!("stage 0 page at {destination}.0 expected 200.0");
                         assert!(failures.iter().any(|failure| failure == &wrong), "{row}");
@@ -110,7 +122,7 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
                     }
                 }
                 if expected.is_empty() {
-                    assert_eq!(row["comparisons"], 165, "{row}");
+                    assert_eq!(row["comparisons"], 177, "{row}");
                     assert!(failures.is_empty(), "{row}");
                 } else {
                     assert!(

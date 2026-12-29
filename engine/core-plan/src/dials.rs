@@ -169,6 +169,9 @@ pub(crate) fn has_colour(field: F) -> bool {
         | F::TimelineScope
         | F::ScrollTimelineName
         | F::ScrollTimelineAxis
+        | F::ViewTimelineName
+        | F::ViewTimelineAxis
+        | F::ViewTimelineInset
         | F::DragTimeline
         | F::Cursor
         | F::StrokeDasharray
@@ -198,6 +201,7 @@ pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
             | V::Rem(_)
             | V::Percent(_)
             | V::Concentric(_)
+            | V::Math(_)
             | V::Display(_) => {}
         },
         Declaration::PlaceholderColour(pair) => pair.iter_mut().for_each(visit),

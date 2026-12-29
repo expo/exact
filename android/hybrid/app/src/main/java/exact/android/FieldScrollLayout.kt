@@ -91,7 +91,7 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
                     portScale = scale
                     portScaleY = scaleY
                 }
-                x -= (node.scrollX * density).roundToInt() / density
+                x -= (scene.shownScrollX(node) * density).roundToInt() / density
                 y -= (scene.shownScrollY(node) * density).roundToInt() / density
                 intersect(0f, 0f, node.shownWidth, node.shownHeight)
             } else if (node.clipEnabled) {

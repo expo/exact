@@ -1,6 +1,6 @@
 import UIKit
 
-#if BACK_GUARDS && !NAV_CHROME
+#if !NAV_CHROME
   extension UINavigationItem {
     var leadingButtons: [UIBarButtonItem]? { leftBarButtonItems }
     var routeBackAction: UIAction? {
@@ -9,6 +9,12 @@ import UIKit
     }
   }
 #endif
+
+extension UINavigationItem {
+  var allowsPopGesture: Bool {
+    routeBackAction == nil && (!hidesBackButton || leadingButtons?.first?.isEnabled == true)
+  }
+}
 
 #if BACK_GUARDS
   private func backIdentifierBar<T: UIView>(_: T.Type) -> UINavigationBar.Type? { nil }
@@ -83,8 +89,7 @@ import UIKit
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       guard let nav = stack, nav.needsPopDelegate,
         nav.transitionCoordinator == nil, nav.presentedViewController == nil,
-        let item = nav.topViewController?.navigationItem, item.routeBackAction == nil,
-        !item.hidesBackButton || item.leadingButtons?.first?.isEnabled == true
+        nav.topViewController?.navigationItem.allowsPopGesture == true
       else { return false }
       if gestureRecognizer === nav.interactivePopGestureRecognizer { return true }
       guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else {

@@ -42,7 +42,8 @@ members = [
     "auth/door",
     "auth/oauth",
     "auth/test-idp",
-    "uniform",
+    # A pattern, because a plain path would undo the exclusion of `uniform/linux` below.
+    "unifor[m]",
     "uniform/text",
     "canvas",
     "canvas-painter",
@@ -243,6 +244,8 @@ exclude = [
     "gpu",
     "game",
     "uniform/checks",
+    "uniform/linux",
+    "uniform/windows",
     "canvas-painter/checks",
     "js/test262",
 ]

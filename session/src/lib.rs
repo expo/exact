@@ -200,6 +200,10 @@ pub trait Carries: Engine {
     fn reread(&mut self) -> bool;
     /// Read `persist` state from `store` at the first open, as a relaunched app does.
     fn keep_settings(&mut self, _store: std::sync::Arc<dyn exact_core_plan::RootSettings>) {}
+    /// The engine, if its window can keep `restore` states for an authored test.
+    fn windowed(&mut self) -> Option<&mut CoreEngine> {
+        None
+    }
     /// Drain the calls released since the last drain.
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>>;
     /// Dispatch a development carrier's typing and report the accepting field's policy.
@@ -354,6 +358,10 @@ impl Carries for CoreEngine {
 
     fn keep_settings(&mut self, store: std::sync::Arc<dyn exact_core_plan::RootSettings>) {
         self.set_root_settings(store)
+    }
+
+    fn windowed(&mut self) -> Option<&mut CoreEngine> {
+        Some(self)
     }
 
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
@@ -524,6 +532,7 @@ struct Begun {
     app: Option<PathBuf>,
     verifier: Option<Verifier>,
     test_faults: Option<test_faults::Faults>,
+    test_window: Option<Arc<test_driver::Settings>>,
     compile_mode: CompileMode,
     dir: PathBuf,
     hosts: Hosts,
@@ -565,6 +574,7 @@ impl Begun {
         if let Some(faults) = &self.test_faults {
             state.enable_test_work(&faults.lock());
         }
+        state.test_window.clone_from(&self.test_window);
         state.board_config = Some((self.dir.join("board"), self.hosts.clone()));
         Box::new(Local {
             state,
@@ -793,6 +803,7 @@ where
         app,
         verifier: None,
         test_faults: None,
+        test_window: None,
         compile_mode: CompileMode::Development,
         dir,
         hosts,

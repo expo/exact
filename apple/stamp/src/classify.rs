@@ -256,6 +256,16 @@ pub(crate) fn classify_and_compile(
                 format!("Contract compile failed: {messages}"),
             )
         })?;
+    classify_compiled(req, manifest, compiled, reasons)
+}
+
+fn classify_compiled(
+    req: &ClassifyRequest<'_>,
+    manifest: contract::Manifest,
+    compiled: PortCompiled,
+    mut reasons: Vec<NativeReason>,
+) -> Result<ClassifiedCompiled, StampError> {
+    let contract_path = req.app_dir.join("app.contract");
     let (plan, map, is_collection, account) = match compiled {
         PortCompiled::Ordinary(p, m) => (p, m, false, false),
         PortCompiled::Collection(c) => {
@@ -374,7 +384,7 @@ pub(crate) fn classify_and_compile(
         template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
     );
     let development = flavor == Flavor::Development;
-    let plist = options_from_manifest(
+    let mut plist = options_from_manifest(
         &manifest,
         req.overrides,
         template.map_or(&manifest.name, |t| &t.executable_name),
@@ -420,9 +430,15 @@ pub(crate) fn classify_and_compile(
     {
         entitlements.enable_apple_sign_in();
     }
-    if packages
-        .values()
-        .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
+    let remote_notification = local::ios_remote_notification(&manifest.json, &plan)
+        .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
+    if remote_notification {
+        plist.add_background_modes([local::REMOTE_NOTIFICATION.into()]);
+    }
+    if remote_notification
+        || packages
+            .values()
+            .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
     {
         entitlements.enable_push(development || req.sdk == SdkTarget::Simulator);
     }
@@ -455,6 +471,7 @@ pub(crate) fn classify_and_compile(
         .iter()
         .any(|name| req.app_dir.join(name).is_file());
     let needs_link = local
+        || remote_notification
         || links_writer
         || needs_entitlements
         || custom_scheme
@@ -484,8 +501,17 @@ pub(crate) fn classify_and_compile(
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
         }
+        if local::push_messages(&plan) {
+            standalone("push_unsupported", "support for `pushmessage`");
+        }
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
+        }
+        if local::hears_reminders(&plan).is_some() {
+            standalone(
+                "reminder_path_unsupported",
+                "support for `notificationshow`",
+            );
         }
         if local::notification_clicks(&plan) {
             standalone(
@@ -914,12 +940,21 @@ fn module_link(
     {
         return false;
     }
-    let background = Some("/host/ios/backgroundModes");
     reasons.iter().all(|r| {
-        module_supplies(r, local, app_code)
-            && (r.key.as_deref() != background
-                || local::ios_background_audio(manifest, packages.values().copied(), false)
-                    == Ok(true))
+        if !module_supplies(r, local, app_code) {
+            return false;
+        }
+        if r.key.as_deref() != Some("/host/ios/backgroundModes") {
+            return true;
+        }
+        match local::ios_background_audio(manifest, packages.values().copied(), false) {
+            Ok(true) => true,
+            Ok(false) => {
+                local::requests_remote_notification(manifest)
+                    && local::refused_background_modes(manifest).next().is_none()
+            }
+            Err(_) => false,
+        }
     })
 }
 
@@ -950,7 +985,7 @@ fn contract_reason(out: &mut Vec<NativeReason>, kind: &str, detail: impl Into<St
     push(out, kind, detail, Some("app.contract"), None);
 }
 
-pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action` value. "auto" leaves scrolling to UIKit, "none" blocks it, "pan-x" allows left and right, and "pan-y" allows up and down."#;
+pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action`. "auto" leaves scrolling to UIKit and "none" blocks it. Choose "pan-x", "pan-left" or "pan-right" for horizontal scrolling and "pan-y", "pan-up" or "pan-down" for vertical scrolling. You can combine one from each axis."#;
 
 pub const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph. In a button, that is a `text` inside it.";
 
@@ -958,6 +993,14 @@ pub fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<BindingsId> {
     let style = StyleId::from_name(name)?;
     let ids = plan.node(NodesId(site)).bindings;
     ids.iter().find(|&id| plan.binding(id).is_style(style))
+}
+
+fn uikit_carries(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
+    if binding.is_style(StyleId::TouchAction) && binding.direct_text(plan) == Some("manipulation") {
+        // A zoomable scroll uses this value to turn off double-tap zoom.
+        return node_bindings(plan, node).any(|b| b.is_prop(exact_schema::PropId::MaxZoom));
+    }
+    exact_core_plan::presentation::carries(plan, binding)
 }
 
 /// Keep the binding so a host refusal can replace the engine's generic computed-style error.
@@ -970,11 +1013,10 @@ pub fn touch_action_refusal(
     if style != action.name() {
         return None;
     }
-    let id = plan.node(NodesId(node)).bindings.iter().find(|&id| {
+    let node = plan.node(NodesId(node));
+    let id = node.bindings.iter().find(|&id| {
         let b = plan.binding(id);
-        b.kind == BindingKind::Style
-            && b.id == action as u16
-            && !exact_core_plan::presentation::carries(plan, &b)
+        b.kind == BindingKind::Style && b.id == action as u16 && !uikit_carries(plan, &node, &b)
     })?;
     let b = plan.binding(id);
     if let Some(value) = exact_core_plan::literal_value(plan, &b) {
@@ -1283,3 +1325,6 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
         }
     }
 }
+
+#[cfg(test)]
+mod push_tests;

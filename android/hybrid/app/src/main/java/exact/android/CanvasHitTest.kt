@@ -51,6 +51,7 @@ internal class CanvasHitResult(
     /** The ways that `touch-action` leaves to the scrollers around the point, and those that it can still close. */
     private var open = PAN_ALL
     private var closable = PAN_ALL
+    private var pinches = true
     private class Candidate(node: SceneNode, var open: Int) {
         val id = node.id
         private val generation = node.generation
@@ -83,7 +84,11 @@ internal class CanvasHitResult(
         if (KEY_SURFACES) meetKeys(node)
         if (CONTEXT_MENUS && contextId == 0 && node.asksContext) contextId = node.id
         if (POINTER_EVENTS) meetPointer(node)
-        if (!(CANVAS_SCROLL && wheel)) open = open and ((node.motion?.closed ?: 0) and closable).inv()
+        if (!(CANVAS_SCROLL && wheel)) {
+            val closes = (node.motion?.closed ?: 0) and closable
+            open = open and closes.inv()
+            if (SCROLL_ZOOM && closes != 0 && node.motion!!.policy and MANIPULATION == 0) pinches = false
+        }
         if (node.hasGesture || node.isReorderHandle) gestures.add(node.id)
         includeScroll(node)
         if (LAYOUT_PANS) includePan(this, node, candidates.size, x, y, height)
@@ -91,13 +96,15 @@ internal class CanvasHitResult(
 
     private fun includeScroll(node: SceneNode) {
         if (!node.isScrollable) return
-        // As in Pointer Events, `touch-action` counts up to the nearest scroller of each axis.
-        if (node.canScrollX) closable = closable and PAN_X.inv()
-        if (node.canScrollY) closable = closable and PAN_Y.inv()
-        if (open == 0 || open and PAN_Y == 0 && !node.canScrollX) return
         // A list too short to scroll can still be pulled to refresh.
         val pulls = PULL_REFRESH && node.flags and FLAG_REFRESH != 0
-        if (open and PAN_X == 0 && !node.canScrollY && !pulls) return
+        // As in Pointer Events, `touch-action` counts up to the nearest scroller of each axis.
+        if (node.canScrollX) closable = closable and PAN_X.inv()
+        if (node.canScrollY || pulls) closable = closable and PAN_Y.inv()
+        val shut = open == 0 || open and PAN_Y == 0 && !node.canScrollX ||
+            open and PAN_X == 0 && !node.canScrollY && !pulls
+        // `pinch-zoom` leaves the pinch to a scroller that zooms.
+        if (shut && !(SCROLL_ZOOM && pinches && node.zooms)) return
         candidates.add(Candidate(node, open))
         scrollables.add(node.id)
         if (scrollId == 0) scrollId = node.id
@@ -316,10 +323,11 @@ private fun hitTestNode(
         return true
     }
     if (INLINE_CONTROLS && inside && !clipped && out.pressInline(scene, node, sx, sy, nx, ny, effH)) return true
-    val childX = if (node.isScrollable) nx + node.scrollX else nx
+    val scrollX = if (node.isScrollable) scene.shownScrollX(node) else 0f
+    val childX = nx + scrollX
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
     val childY = ny + scrollY
-    val childSx = if (node.isScrollable) sx - node.scrollX else sx
+    val childSx = sx - scrollX
     val childSy = sy - scrollY
     for (i in node.children.size - 1 downTo 0) {
         if (clipped && !onFieldPath || INLINE_CONTROLS && node.kind == KIND_TEXT) break

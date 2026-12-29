@@ -549,7 +549,8 @@ component Notes:
     };
     refuse(&bundled, "bundled `app.ibc`");
     let window = "supports plain windows";
-    let inputs = "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from";
+    let inputs =
+        "Remove delivery.json, app.ts, worlds, surfaces, shader canvases and host.macos.store from";
     let native = "supports plain text";
     for file in ["delivery.json", "app.ts"] {
         refuse(&[account[0], account[1], (file, b"")], inputs);

@@ -100,6 +100,7 @@ pub(crate) struct Scope {
     pub(crate) ordered: bool,
     pub(crate) page: bool,
     pub(crate) timer_clock: bool,
+    pub(crate) timer_gate: bool,
     /// The body runs for a caller that is not the person, so it leaves their view alone.
     pub(crate) tool: bool,
     pub(crate) root_background: bool,
@@ -143,6 +144,7 @@ pub(crate) struct Scope {
     /// Whether the active compiled-once component def receives `$a` (action props) or `$s` (slot).
     pub(crate) component_def_has_actions: bool,
     pub(crate) component_def_has_slot: bool,
+    pub(crate) enclosing_list: Option<std::rc::Rc<str>>,
     pub(crate) enclosing_kept: Option<std::rc::Rc<str>>,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
@@ -206,6 +208,31 @@ impl Condition {
 }
 
 impl Entry {
+    // A known result can still wrap a binding that must run. Only a bare
+    // literal can be discarded when printing a timer gate.
+    fn literal_bool(&self) -> Option<bool> {
+        match self.js.as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        }
+    }
+
+    fn literal_text(&self) -> Option<&str> {
+        let text = self.value.as_ref()?.as_str()?;
+        (self.js == quote(text)).then_some(text)
+    }
+
+    fn selected_arm(&self, scope: &Scope) -> Option<bool> {
+        if scope.timer_gate {
+            self.literal_bool()
+        } else if scope.finite_items || scope.string_choices {
+            self.value.as_ref()?.as_bool()
+        } else {
+            None
+        }
+    }
+
     fn condition_identity(&self) -> &str {
         self.condition_key.as_deref().unwrap_or(&self.js)
     }

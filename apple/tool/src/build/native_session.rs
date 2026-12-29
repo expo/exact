@@ -7,10 +7,9 @@
 //! `controlPress(_:value:)`), registry and transport.
 //!
 //! Declare the presenters that you link. The emitter refuses a plan that needs one you
-//! did not declare. It neither binds nor refuses a presenter that [Host] has no method
-//! for, such as a select, slider, switch, picker, video or motion. Your host admits only
-//! plans without them, observes wall-clock changes if a plan reads the time, and checks
-//! the final link. It refuses `format`, since it does not bind the Markdown editor.
+//! did not declare, as well as `format` and route animations. Your host must exclude
+//! selects, sliders, switches, pickers, video and element animations. It also observes
+//! wall-clock changes if a plan reads the time and checks the final link.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
 //! [Bindings::required_flags]. For a plan with drawings, embed [Bindings::vectors] as
@@ -165,6 +164,12 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        super::wakelock::reject_unlinked_orientation(plan).map_err(Failure::check)?;
+        if exact_core_plan::page_motion::has_page_motion(plan) {
+            return Err(Failure::check(
+                "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
+            ));
+        }
         if selection::tab_presentation(plan) {
             return Err(Failure::check("Read `tabBarPlacement` and `isTabBarShowingSections` in a standalone app or always show the page shortcuts."));
         }
@@ -311,6 +316,7 @@ impl Host {
         let drains = commands.field_drain
             || commands.documents
             || commands.share
+            || commands.show_file
             || commands.open_url
             || commands.flash
             || commands.player
@@ -401,6 +407,7 @@ impl Host {
         hooks.numerals = selection::numerals(plan);
         hooks.face_options = selection::face_options(plan);
         hooks.scroll_zoom = exact_core_plan::max_zoom(plan);
+        hooks.image_fade = exact_core_plan::image_fade(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
         hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
@@ -428,6 +435,9 @@ impl Host {
             .vector_data(plan, false, false)
             .map_err(Failure::check)?;
         hooks.vectors = vectors.is_some();
+        if commands.show_file {
+            sources.push(crate::root().join("apple/image-pipeline/ExactAppFiles.swift"));
+        }
         let number = hooks.field && selection::number_field(plan);
         let mut bindings = Bindings {
             vectors,
@@ -448,6 +458,7 @@ impl Host {
                     "exact_tile_reorder",
                 ),
                 (commands.share_results, "exact_share_results"),
+                (commands.show_file, "exact_show_file"),
                 (commands.url_results, "exact_url_results"),
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
@@ -457,6 +468,7 @@ impl Host {
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
+                (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
@@ -545,10 +557,14 @@ impl Host {
         hooks.gesture_companions(plan, false, files);
         files.element_actions();
         files.swift(hooks.list_rotors, "accessibility/ListRotors");
-        let scroll_policy = hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards;
-        files.swift(scroll_policy, "swift/GestureScroll");
+        // A later plan can restrict scrolling above a nested scroll view.
+        let scroll = flags.back_guards || (hooks.transform && hooks.scroll);
+        hooks.scroll_policy(plan, scroll, files, swift);
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
+        if hooks.image_fade {
+            super::images::emit_image_fade(false, header, swift);
+        }
         if hooks.scroll_zoom {
             super::scroll_zoom::emit(false, header, swift);
             files.swift(true, "scroll/ScrollZoom");

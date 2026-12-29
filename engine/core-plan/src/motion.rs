@@ -116,6 +116,12 @@ impl Rotation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Timeline {
     Source(u32),
+    #[cfg(exact_view_timelines)]
+    ViewName(u32),
+    #[cfg(exact_view_timelines)]
+    ViewHorizontal(bool),
+    #[cfg(exact_view_timelines)]
+    ViewInset([u32; 2], u8),
     Horizontal(bool),
     /// The translation a gesture gives this node, and whether it reads the horizontal one.
     Drag(u32, bool),
@@ -127,6 +133,12 @@ pub enum Timeline {
 #[derive(Default)]
 pub struct TimelineInputs<'a> {
     pub source: u32,
+    #[cfg(exact_view_timelines)]
+    pub view_name: u32,
+    #[cfg(exact_view_timelines)]
+    pub view_horizontal: bool,
+    #[cfg(exact_view_timelines)]
+    pub view_inset: ([f32; 2], u8),
     pub horizontal: bool,
     pub drag: bool,
     pub scope: &'a [u32],
@@ -137,6 +149,12 @@ pub struct TimelineInputs<'a> {
 impl Timeline {
     pub(super) fn apply<'a>(&'a self, out: &mut TimelineInputs<'a>) {
         match self {
+            #[cfg(exact_view_timelines)]
+            Self::ViewName(id) => out.view_name = *id,
+            #[cfg(exact_view_timelines)]
+            Self::ViewHorizontal(x) => out.view_horizontal = *x,
+            #[cfg(exact_view_timelines)]
+            Self::ViewInset(edges, mask) => out.view_inset = (edges.map(f32::from_bits), *mask),
             Self::Source(id) => out.source = *id,
             Self::Horizontal(x) => out.horizontal = *x,
             // `none` leaves the element to its scroll timeline.

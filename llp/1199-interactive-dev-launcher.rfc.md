@@ -64,7 +64,7 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
 - **Flags:**
   - `--pick`: open an interactive iOS Simulator picker on a TTY before launching iOS (refused with `dev.refused` when non-interactive, `--once`, `--json`, or `host = web`).
   - `--no-interactive`: disable TTY single-key controls and interactive pickers.
-  - `--lan` shares the web preview with devices on a trusted private IPv4 network. The local browser still opens the loopback URL. On another device, replace `127.0.0.1` with the development computer's private IPv4 address. The native Linux host has no web server and refuses this flag.
+  - `--lan` shares the web preview with devices on a trusted private IPv4 network. The local browser opens the loopback URL by default. On another device, replace `127.0.0.1` with the development computer's private IPv4 address. The native Linux host has no web server and refuses this flag.
   - `--once` builds once for the selected host, defaulting to web. For iOS, run interactive preflight, resolve the simulator and build the app in a temporary directory. Save an explicit simulator choice and report success only after the build succeeds. Discard the bundle on exit. Skip the web build, simulator boot, installation and launch.
 - **Named arguments:**
   - `--port` accepts an HTTP port from 0 to 65535. Omit it to scan `8765..=8864` for the first free port or pass 0 for an OS-assigned port.
@@ -75,7 +75,7 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
   - `cancellation = "instant"` (note: stopping `exact dev` leaves web build cache directories and leaves any booted user simulator running)
   - `refusals = ["dev.no-app", "dev.refused"]`
 - **Output schema (`result`):**
-  - `url`: string or null (`http://127.0.0.1:<port>/`, or `null` under `--once`)
+  - `url`: the parsed `EXACT_DEV_PUBLIC_URL` or the default `http://127.0.0.1:<port>/`. Return `null` when no web server starts, including under `--once`.
   - `host` names the requested host or is `null` when omitted.
   - `rebuilds` counts completed builds. A successful `--once` reports one.
   - `simulator`: `{ "udid": string, "name": string, "runtime": string }` or `null`
@@ -181,9 +181,10 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
   - Advances a run-unique revision token (`"<run-id>-<gen>"`) on **both** successful builds and failed builds (so restarting `exact dev` or introducing/fixing a compile error always notifies open browser tabs).
 - **Serving and `routes.json` resolution:**
   - Bind to `127.0.0.1` by default. With `--lan`, listen on all IPv4 interfaces and accept connections only from loopback, private (RFC 1918) and link-local IPv4 addresses.
+  - Behind a reverse proxy, set `EXACT_DEV_PUBLIC_URL` to the HTTP or HTTPS URL to print, open and return in the result. Trim surrounding whitespace and use the serialized URL. A blank or unset value uses loopback. Refuse invalid URLs and values that are not UTF-8. The listener and request checks stay the same. Configure the proxy to send the upstream `Host`. If a request includes `Origin`, verify it against the public origin before rewriting it to the upstream HTTP origin.
   - Accept `localhost`, `127.0.0.1` and `[::1]` as loopback aliases. With `--lan`, also accept private and link-local IPv4 literals in `Host`. Using literals avoids DNS rebinding. Any `Origin` must use HTTP and match the host. Both headers must name the bound port, which browsers may omit on port 80.
   - Development and release pages take route, request and tab IDs from `Math.random()`, because browsers offer `crypto.randomUUID` only in [secure contexts](https://w3c.github.io/webappsec-secure-contexts/). The IDs only tell apart the requests of one document, the history entries of one tab and the tabs of one app, so they need not be secret. The browser APIs available to app code stay the same. Check the Notes preview with `cargo test -p exact-web-routes-check --test routes routes_notes_hostless_emitted`.
-  - Serve documents and assets from the active generation. A document can request its inspector table, activation or recovery script after a rebuild. If the active build lacks the script or failed, serve it from either of the two most recent successful builds when its bytes match the digest in its `/regions/` URL. Keep exact routes and redirects ahead of file lookup.
+  - Serve documents and assets from the active generation. A document can request its inspector table, activation or recovery script after a rebuild. If the active build lacks the script or failed, serve it from either of the two most recent successful builds when its bytes match the digest in its `/regions/` URL. Limit each retained script snapshot to 256 MiB. Keep exact routes and redirects ahead of file lookup.
   - Stream active files from the open handle so a large film or page needs only a bounded buffer. For a successful asset GET, serve one byte range with 206 and `Content-Range` so playback can seek before the download finishes. Return 416 with the file size for an unsatisfiable range. Ignore malformed, multiple and conditional ranges. HEAD reports the full length without a body. HTML always includes the reload script in its length.
   - Reads `routes.json` (`[{ pattern, document, status?, redirect? }]`, per `web/src/routes.rs:555-593`) from the active generation:
     1. Match an exact route or redirect first.

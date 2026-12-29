@@ -39,6 +39,10 @@ mod hover_look {
 mod scroll_zoom {
     include!(concat!(env!("OUT_DIR"), "/scroll_zoom.rs"));
 }
+#[cfg(exact_image_fade)]
+mod image_fade {
+    include!(concat!(env!("OUT_DIR"), "/image_fade.rs"));
+}
 #[cfg(exact_box_edges)]
 mod box_edges {
     include!(concat!(env!("OUT_DIR"), "/box_edges.rs"));
@@ -58,6 +62,10 @@ mod keyboard_context {
 #[cfg(all(exact_native, exact_list_rotors))]
 mod list_rotors {
     include!(concat!(env!("OUT_DIR"), "/list_rotors.rs"));
+}
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion {
+    include!(concat!(env!("OUT_DIR"), "/route_motion.rs"));
 }
 #[cfg(exact_motion_transaction)]
 mod motion_transaction {

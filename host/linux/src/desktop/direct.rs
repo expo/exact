@@ -183,6 +183,8 @@ struct Model {
     desk: desk::Desk,
     keyboard_focus: bool,
     offsets: HashMap<Target, f64>,
+    /// How far the worker knows the page to have scrolled.
+    told_top: i32,
     placed: Vec<Placed>,
     /// Something scrolled since the controls were placed. They keep their
     /// places until the next paint, so a click lands on what the page shows.
@@ -251,6 +253,7 @@ impl Model {
             desk,
             keyboard_focus: false,
             offsets: HashMap::new(),
+            told_top: 0,
             placed: Vec::new(),
             moved: false,
             labels: RefCell::default(),

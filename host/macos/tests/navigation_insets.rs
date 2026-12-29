@@ -643,8 +643,7 @@ fn image_extension_links_only_for_authored_edges() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
+fn image_sources() -> String {
     let mut source = exact_apple_tool::build::image_loader_swift(true, true);
     source.push_str(concat!(
         include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
@@ -659,11 +658,32 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         include_str!("../../../apple/image-pipeline/SymbolVariantStub.swift"),
         include_str!("../../../apple/image-pipeline/EdgeBands.swift"),
         include_str!("../../../apple/image-pipeline/ImageEdges.swift"),
-        include_str!("ImageEdges.swift"),
         include_str!("../../../apple/share-files/ShareCopies.swift"),
         include_str!("images/AppImageFiles.swift"),
+    ));
+    source
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
+    let source = image_sources()
+        + "final class SessionView: NSView {}\n"
+        + include_str!("../../../apple/image-pipeline/ImageArrival.swift")
+        + include_str!("ImageEdges.swift");
+    run_swift(&source, Some(exact_scene_images::C_HEADER));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn image_results_follow_the_upright_source() {
+    let mut source = image_sources();
+    source += exact_apple_tool::build::images::load_size_swift(true);
+    source.push_str(concat!(
         include_str!("../../../apple/swift/ImageLoad.swift"),
         include_str!("../swift/ImageEvents.swift"),
+        include_str!("../swift/ImageLoadSVG.swift"),
+        include_str!("../../../apple/tool/tests/images/LoadPhoto.swift"),
         include_str!("ImageResults.swift"),
     ));
     run_swift(&source, Some(exact_scene_images::C_HEADER));

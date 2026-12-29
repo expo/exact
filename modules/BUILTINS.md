@@ -21,7 +21,7 @@ nothing.
 | `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| [`showFile`](#show-a-file) | With an app module | No | Standalone only | Standalone only | No | No |
+| [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
@@ -77,6 +77,10 @@ component App:
   `if page.platform == "web" && wide:`. To name two hosts, join two
   comparisons with `||`, as in
   `page.platform == "ios" || page.platform == "macos"`.
+
+  To reuse a comparison, put it in
+  [a function that takes the page](../docs/site/pages/contract.md#use-another-file-on-one-platform)
+  and write `if onApple(page):`.
 
   Use this for [a package that some hosts lack](PACKAGES.md#call-a-package-on-some-platforms-only).
 
@@ -148,8 +152,8 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web, Android, Linux | `["coarse"]` on iOS, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
-| `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
-| `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
+| `orientationType` | `string` | Web, Android, iOS, macOS | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android, iOS, macOS | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
@@ -209,7 +213,22 @@ component App:
 does. They tell the two landscapes apart, which `width` and `height` cannot.
 In browsers without `screen.orientation`, the display's dimensions give
 `"landscape-primary"` or `"portrait-primary"` and the angle is 0.
-Android uses the rotation and natural shape of the display. On a phone
+Android uses the rotation and natural shape of the display. macOS uses the
+display that contains the window. A tall window on a wide, unrotated display
+still reports `"landscape-primary"` and 0. On a naturally wide display, a
+rotation of 90° gives `"portrait-primary"` and 270° gives `"portrait-secondary"`.
+
+On iOS and macOS, these fields require a standalone app without collections.
+`exact check` refuses them in apps with local or account collections. The
+embedded UIKit view also refuses them. In those apps, compare `width` and
+`height` to tell whether the window is wide.
+
+An iOS update can use either field if the installed app already reads one
+of them. To add the first orientation read, ship a new binary.
+
+iOS reports the window scene’s interface orientation. As in Safari, on iPad
+the angles for landscape-primary, portrait-primary, landscape-secondary and
+portrait-secondary are 0, 90, 180 and 270 degrees respectively. On a phone
 whose natural position is portrait, the four positions are
 
 | Position | `orientationType` | `orientationAngle` |
@@ -614,15 +633,18 @@ component App:
   action send:
     share(title="Weekly report", files=["#report"], preview="#chart")
   view:
-    column id="report" background-color="-exact-secondary-grouped-background":
-      view id="chart" width=120 height=120 background-color="AccentColor"
-      text "12 reviewed"
+    column:
+      column id="report" padding=12:
+        view id="chart" width=120 height=120 background-color="AccentColor"
+        text "12 reviewed"
       button "Share" press=send
 ```
 
-Both elements must be on screen, and each needs something of its own to draw,
-such as a `background-color`. The web and Android refuse `preview=` in a
-call that can run there.
+Both elements must be on screen. On iOS and macOS, a column can be the
+picture or the preview even without a background. The report includes its
+12 points of transparent padding. The Share button sits outside the report,
+so it stays out of the picture. The web and Android refuse `preview=` in
+a call that can run there.
 
 Android links picture sharing when a `share` call with `files=` can run
 on Android, including inside `if page.canSharePictures`. An app that shares
@@ -707,7 +729,7 @@ component App:
     button "Open the plan" press=open
 ```
 
-On macOS and Android, add a read grant to `app.json` for the folder of the file.
+On iOS, macOS, Android and Windows, add a read grant to `app.json` for the folder of the file.
 
 ```json
 {
@@ -716,9 +738,14 @@ On macOS and Android, add a read grant to `app.json` for the folder of the file.
 }
 ```
 
-Use a standalone app. `exact check macos` and `exact check android` refuse a literal path that
+On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
+
+On iOS and macOS, use a standalone app without a Rust world or surface, and on iOS
+without a Canvas drawer. Quick Look reads a private copy and Exact removes it on close.
+The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
+opens over the page or sheet.
 
 On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
 same window. The arrow keys go to the control that had focus when the preview opened. If you
@@ -757,8 +784,12 @@ not report when the other app is done with it.
 On the web, [your `app.ts` answers with the file](../web/DATA.md#show-a-file). A PDF, a plain
 text, a picture, audio or video opens in a new tab. Other types are saved as a download.
 
-`exact check` refuses `showFile` on iOS, Linux and Windows. On iOS, a module of your app can
-[open Quick Look](../docs/site/pages/platforms/ios.md#preview-a-document).
+On Windows, call `showFile` from a press for a PDF, plain text, raster picture,
+audio or video under `app:/data/`. Windows keeps the copy until the app window closes.
+On iOS and Windows the limit is 16 MiB. If the title cannot name a file, Exact tries
+the original filename.
+
+Linux and the terminal refuse `showFile`.
 
 ## Copy text
 
@@ -778,12 +809,12 @@ iOS refuses `copyText` with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
-`local/*` modules and `app.ts`. With `app.ts` it can have no HTTP requests or
-remote images. It can also have a device-local `collection`, but then no HTTP
-requests, remote images or `local/*` modules. `exact check linux` refuses
-`copyText` beside an account collection, Rust queries, reminders, motion,
-`openWindow`, `exactPage()`, live activities, signed updates and games.
-Without a collection it also refuses controls such as `select` or a checkbox.
+`local/*` modules, reminders and `app.ts`. With `app.ts` it can have no HTTP
+requests or remote images. It can also have a `collection`, but then no HTTP
+requests of its own, remote images or `local/*` modules. `exact check linux`
+refuses `copyText` beside Rust queries, motion, `openWindow`, live activities,
+signed updates and games. Beside reminders it also refuses controls such as
+`select` or a checkbox, and beside reminders or a collection `exactPage()`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -807,7 +838,7 @@ component App:
 
 ## Copy a picture
 
-To copy an image file on Android, Linux or the web, use
+To copy an image file on Android, Linux, Windows or the web, use
 [`writeImage`](PACKAGES.md#copy-a-picture-by-its-address).
 
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
