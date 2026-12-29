@@ -380,7 +380,13 @@ has_native_views=0
 has_local_calls=0
 has_app_http=0
 rust_queries=0
+has_motion_results=1
+gestures=0
 {flags}
+if grep -q MotionResultsNative "$stage/jni.map"; then
+    echo "a motion with no gesture player exported its track reader" >&2
+    exit 1
+fi
 set -u
 android_lock="$storage/android.lock"
 world_lock="$storage/world.lock"
@@ -404,7 +410,7 @@ if "build-queries" in sys.argv:
     assert sys.argv[1:4] == ["--android-tool", "exact-android-tool", "build-queries"]
     # Cargo runs in the data crate, but the target belongs to the caller.
     assert Path(sys.argv[4]) / "data" / sys.argv[6] == Path.cwd() / "target/custom build"
-    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-queries.map"]
+    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-motion-results-queries.map"]
     assert "exact_rust_sources" in flags
     assert "link-arg=-Wl,--icf=all" in flags
     assert "link-arg=-Wl,--pack-dyn-relocs=android+relr" in flags
@@ -434,8 +440,10 @@ chmod +x probe.py
 (
 export CARGO_TARGET_DIR="target/custom build"
 rust_queries=1
+gestures=1
 set +u
 {flags}
+grep -q MotionResultsNative "$stage/jni.map"
 set -u
 query_library
 )

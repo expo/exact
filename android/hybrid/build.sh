@@ -757,7 +757,7 @@ for option in \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
-    "$has_motion_results:motion-results:Java_exact_android_MotionResultsNative_*;" \
+    "$((has_motion_results * gestures)):motion-results:Java_exact_android_MotionResultsNative_*;" \
     "$has_page_keyframes:page-keyframes:Java_exact_android_PageKeyframesNative_sample;" \
     "$rust_queries:queries:Java_exact_android_RustSources_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
