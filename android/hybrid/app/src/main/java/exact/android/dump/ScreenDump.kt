@@ -55,7 +55,7 @@ internal fun ExactActivity.dumpScreen(writer: PrintWriter, args: Array<String>?)
         owner.perform { pressElement(args[1], args.getOrNull(2), windows) }
     } else listOf("background")
     writer.println("  press " + answer[0])
-    for (line in answer.drop(1)) writer.println("  press-detail " + line.oneLine())
+    for (i in 1 until answer.size) writer.println("  press-detail " + answer[i].oneLine())
 }
 
 /** Writes what every window of the app shows, one element a line, also while the page keeps changing. */
