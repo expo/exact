@@ -764,6 +764,7 @@ pub enum Reply {
 pub mod call_tables;
 #[cfg(exact_app_library)]
 pub use call_tables::RawCallArgs;
+mod call;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call<C> {
@@ -777,31 +778,6 @@ pub struct Call<C> {
     #[cfg(exact_app_library)]
     #[serde(skip)]
     pub raw_args: Option<RawCallArgs>,
-}
-
-impl<C> Call<C> {
-    pub fn new(capability: C, target: String, source: String, args: Vec<u8>) -> Self {
-        Self {
-            capability,
-            target,
-            source,
-            args,
-            #[cfg(exact_app_library)]
-            raw_args: None,
-        }
-    }
-
-    pub fn map_capability<D>(self, wrap: impl FnOnce(C, &str) -> D) -> Call<D> {
-        let capability = wrap(self.capability, &self.target);
-        Call {
-            capability,
-            target: self.target,
-            source: self.source,
-            args: self.args,
-            #[cfg(exact_app_library)]
-            raw_args: self.raw_args,
-        }
-    }
 }
 /// Why an app source's function gave no value; what the app's resource or send then shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
