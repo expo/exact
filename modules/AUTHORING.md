@@ -118,6 +118,7 @@ Then read the part you need:
 - [Implement the same member on each host](#implement-the-same-member-on-each-host): the entry file, libraries and resources for each host.
 - [Pin Swift dependencies](#pin-swift-dependencies): one lock for every module's Swift packages.
 - [Reuse a Swift package result](#reuse-a-swift-package-result): convert a package's type to the module's.
+- [Test a Swift provider](#test-a-swift-provider) through its generated adapter on a Mac.
 - [Build for a phone](#build-for-a-phone): preview builds and development signing.
 - [Build a widget](#build-a-widget): a native view with props and events.
 - [Ask for access](#ask-for-access): grants, permission prompts and location.
@@ -200,6 +201,8 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | `system-audio` | macOS 14.2+ | `device.system-audio-recording` | `NSAudioCaptureUsageDescription` |
+| [`watch-pulse`](#show-apple-watch-heart-rate-on-iphone) | Standalone iOS | None | None |
+| [`watch-workout`](#show-apple-watch-heart-rate-on-iphone) | watchOS 26+ | `device.health-read`, `device.workout-processing` | `NSHealthShareUsageDescription` |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 | [`window-resize`](https://exact.expo.dev/docs/learn/windows#window-size-and-relaunch) | Standalone iOS 26+, macOS | None | None |
 
@@ -1163,6 +1166,121 @@ means the peripheral acknowledged the write. The readings arrive separately
 on its notification characteristic. A disconnect fails pending writes.
 A command still pending after ten seconds fails with `Timeout` and closes
 that connection.
+
+## Show Apple Watch heart rate on iPhone
+
+Start and stop a workout on Apple Watch. While both apps are active, an open
+iPhone page can show the same reading, for example beside a camera preview.
+The watch runs the workout on its own if the phone leaves.
+
+From your app directory, install both providers.
+
+```sh
+exact module install watch-workout
+exact module install watch-pulse
+```
+
+Keep the two `local/` packages the commands add to `app.json`. Merge these
+settings into the same file.
+
+```json
+{
+  "watch": { "source": "watch.contract", "component": "Workout" },
+  "grants": ["device.health-read", "device.workout-processing"],
+  "apple": {
+    "permissions": {
+      "NSHealthShareUsageDescription": "Show your heart rate on the watch and paired iPhone during a workout."
+    }
+  }
+}
+```
+
+Only the watch needs HealthKit and the workout background mode. Leave out
+`watch.sync`. The two features each need the single WatchConnectivity
+delegate. The live providers use [immediate messages](https://developer.apple.com/documentation/watchconnectivity/wcsession)
+and keep only the latest reading in memory. They never queue readings for
+offline delivery.
+
+Put the controls in `watch.contract`. Start requests permission to read heart
+rate and begins a [HealthKit workout](https://developer.apple.com/documentation/healthkit/running-workout-sessions)
+of type `other`. Stop cancels a pending start or ends the session without
+saving a workout. If the permission sheet is still open, another Start uses
+the same sheet. To change the activity type, edit
+`modules/watch-workout/watchos/Workout.swift`.
+
+```contract
+use startWorkout, stopWorkout, workoutPulse, PulseReading from "local/watch-workout"
+
+component Workout:
+  resource pulse = workoutPulse() as shape PulseReading
+  action start:
+    startWorkout()
+  action stop:
+    stopWorkout()
+  view:
+    column padding=6 gap=16:
+      if pulse.state == "live":
+        text `${pulse.bpm} bpm`
+      elif pulse.state == "stale":
+        text `Last ${pulse.bpm}, ${pulse.ageSeconds} s ago`
+      else:
+        text pulse.state
+      if pulse.state == "idle" || pulse.state == "stopped" || pulse.state == "failed":
+        button "Start" press=start
+      else:
+        button "Stop" press=stop
+```
+
+In `app.contract`, open the stream while the page is visible. For an app with
+several routes, include the condition that shows the camera in the same
+`when`. Hiding the page releases the subscription. The phone never starts a
+workout or asks for HealthKit access.
+
+```contract
+use watchPulse, PulseReading from "local/watch-pulse"
+
+type Page = { visibilityState: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource pulse = watchPulse() when page.visibilityState == "visible" as shape PulseReading else empty()
+  action reconnect:
+    refresh pulse
+  view:
+    column padding=24 gap=12:
+      if current(pulse):
+        if pulse.state == "live":
+          text `${pulse.bpm} bpm`
+        elif pulse.state == "stale":
+          text `Last ${pulse.bpm} bpm, ${pulse.ageSeconds} s ago`
+        else:
+          text pulse.state
+        if pulse.state == "disconnected" || pulse.state == "stopped" || pulse.state == "failed":
+          button "Reconnect" press=reconnect
+```
+
+Run `exact check ios --strict` and
+[build and install both apps](../contract/reference/APP-JSON.md#an-apple-watch-app).
+Use a standalone iPhone app and its paired companion on an arm64 watch running
+watchOS 26 or later. Simulators can run the views. Check authorization and
+sensor readings on a physical pair with HealthKit in the watch profile.
+
+1. Open both apps and tap Start on the watch. Allow heart rate access. The
+   watch shows `waiting` until HealthKit supplies a sample. If it stays there,
+   check heart rate access in Health. The app cannot tell a denied read from
+   an empty result.
+2. Check that both show the latest beats per minute. A sample replaces the
+   last one only if its measurement time is later. Age in whole seconds
+   starts at measurement on the watch. At 10 seconds the state becomes
+   `stale` even if no new sample arrives. Show the age beside that last value.
+3. Lower your wrist or move out of reach. The phone clears the number and
+   ends the stream with `disconnected` when it loses contact or goes 12
+   seconds without a reply. The 12 seconds start when the page opens the
+   stream and restart with each reply. Bring both apps back to the foreground
+   and tap Reconnect to read the current workout.
+4. Tap Stop on the watch. The connected phone clears the number and ends
+   with `stopped`. A workout error ends it with `failed`. To try again, start
+   on the watch and tap Reconnect on the phone.
 
 ## Run a command-line tool
 
@@ -3112,7 +3230,7 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
 
-The product that [`host.ios.widgetBundle`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+The product that [`host.ios.widgetBundle`](../contract/reference/APP-JSON.md#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget
 a product without one.
 
@@ -3609,7 +3727,7 @@ and the entry to add. Native code runs with every permission of the app.
 An app with native code from a library or a
 [Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
 refuses that code when it builds for `armeabi-v7a`. Leave out
-[`host.android.abis`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#identity-and-install),
+[`host.android.abis`](../contract/reference/APP-JSON.md#identity-and-install),
 or set it to the default, `["arm64-v8a"]`.
 
 The builder skips a library's files for other processors, and `prefab/`,
@@ -4490,6 +4608,56 @@ it twice. In `Words.swift`, replace `import Lexicon` with
 `import WordReader` and replace the method body with
 `try await WordReader.lookup(id: args.id, as: WordReply.self)`. Rebuild
 the framework when the query or its dependencies change.
+
+## Test a Swift provider
+
+On a Mac with Xcode, run `exact module test words` from the app directory.
+Exact builds the modules selected by the Mac app and links their generated
+bindings, Swift packages and frameworks into a fresh Swift Testing target.
+Tests can use the same package macros as the provider. The app doesn't
+launch. A module listed in `packages` alone doesn't qualify. Use
+a call from `local/words` in the app or select the module with `link`.
+
+Suppose `insert(id:)` adds a word with no reading to a store owned by the
+provider. Its `lookup(id:)` returns a record with a nullable `reading`
+or throws `LookupError.missing` from the provider's `Lexicon` package.
+Put these tests in `modules/words/tests/Words.swift`.
+
+```swift
+import Foundation
+import Lexicon
+import LocalWords
+import Testing
+
+@Test @MainActor func nullableReading() async throws {
+  try await withModule { call in
+    let args = #"{"id":"1"}"#
+    _ = try await call("insert", args)
+    let data = try await call("lookup", args)
+    let word = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(word["reading"] is NSNull)
+  }
+}
+
+@Test @MainActor func emptyStore() async throws {
+  try await withModule { call in
+    await #expect(throws: LookupError.missing) {
+      _ = try await call("lookup", #"{"id":"1"}"#)
+    }
+  }
+}
+```
+
+Each `withModule` creates a provider and an `ExactModuleContext`, then
+closes the context and destroys the provider when the block ends. Supply
+a separate in-memory database per test if the provider uses shared storage.
+The call takes an operation name and JSON text. It returns the adapter's
+reply bytes. Checking for `NSNull` fails if the key is absent.
+
+Keep Swift test files directly in `tests/`. The command tests Swift calls
+on macOS. It supplies a foreground app call without a user gesture, window
+or device services. Use `exact dev macos` for a window and `answer call`
+in a Contract test to check how the page handles a given reply.
 
 ## Build for a phone
 

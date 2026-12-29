@@ -1,0 +1,18 @@
+check = "bun test web/tests/visit-visible-browser.test.mjs"
+measured_ms = 6000
+budget_ms = 12000
+linux_budget_ms = 12000
+
+builds = "The script publishes each page through Cargo."
+
+exclusive = ["build-directory", "browser"]
+
+gate = false
+
+platform = "linux"
+
+package = "exact-static-web"
+
+paths = ["web", "engine", "contract", "plan", "tools/browser/launch.mjs"]
+
+reason = "A real browser covers, hides and shows pages under a virtual clock and reads which of their timers and requests go on."

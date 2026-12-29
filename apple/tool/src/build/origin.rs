@@ -255,6 +255,9 @@ fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static st
     if plan.router.is_some() {
         return Some("`routes`");
     }
+    if archive.frame_counts {
+        return Some("`exactFrames()`");
+    }
     if archive.page {
         return Some("`exactPage()`");
     }

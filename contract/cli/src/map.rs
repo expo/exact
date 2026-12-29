@@ -26,8 +26,8 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub(crate) use admission_sites::check_saved_host_support;
 pub use admission_sites::{binding_declarations, by_message, cache_only_image, unheeded_uses};
+pub(crate) use admission_sites::{check_saved_host_support, reorder_refusals};
 pub use component_locations::ComponentLocations;
 pub use development_table::{DevelopmentLocation, DevelopmentTable};
 

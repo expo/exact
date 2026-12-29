@@ -510,6 +510,8 @@ final class SessionView: SessionViewBase {
     drainMacWorldCommands(self)
     drainAppWindowIntents(self)
     guard !retired else { return }
+    // A turn can change a desktop widget without changing the window.
+    saveWidgetValues(session)
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)

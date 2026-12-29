@@ -783,8 +783,8 @@ component App
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
 - A new key in `Card() key=x` restarts state and timers. A keyed row keeps them
   as it moves. A child hidden by `if` or `match` stops its timer, not its state.
-- On native hosts, a screen with state can own a timer. `when visitVisible()`
-  pauses it while covered. On the web, keep both in the root and `inject` them.
+- A screen with state can own a timer. `when visitVisible()` pauses it while
+  another page covers the screen.
 
 More: `contract vocab timers timer-in-a-component`
 

@@ -17,7 +17,7 @@ nothing.
 |---|---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
-| [`exactFrames`](#count-late-screen-updates) | No | No | Yes (0 before Android 12) | No | No | No |
+| [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
 | `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
@@ -366,8 +366,11 @@ component App:
 
 ## Count late screen updates
 
-An Android app can count how many updates its window drew and how many
-finished late. This works in distribution builds.
+On iOS 18 or later and Android 12 or later, an app can count how many
+updates its window drew and how many finished late. This works in
+distribution builds. Earlier versions, the web, macOS, Linux and Windows
+return 0 for both counts. `exact check linux` refuses the resource in a
+game.
 
 ```contract
 type Frames = { updates: number, late: number }
@@ -389,7 +392,7 @@ component App:
 ```
 
 - `updates` counts what the window drew since the app opened it, and `late`
-  counts those that finished after Android's deadline. Several changes can
+  counts those that finished after the platform's deadline. Several changes can
   appear in one update. To measure part of a visit, tap **Read** and then
   **Start here** at the start. Tap **Read** again at the end.
 - The app gets new counts when an action runs `refresh frames`, when the person
@@ -400,22 +403,25 @@ component App:
   task that runs when [`visibilityState`](#page-fields) changes to `"hidden"`
   reads the new counts. They hold no content, screen names or times.
 
-An update is late when its
-[total duration](https://developer.android.com/reference/android/view/FrameMetrics#TOTAL_DURATION)
-exceeds its
-[deadline](https://developer.android.com/reference/android/view/FrameMetrics#DEADLINE).
-Each platform sets its own deadline, so do not compare these counts with the
-[report of an iOS app](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios).
+Each platform sets its own deadline. Keep the two sets of counts separate.
 
-- Both counts stay 0 before Android 12 (API 31), which has no deadline to read.
-- App actions run on a separate thread. A slow action can delay its result
-  without making a screen update late.
-- When the phone is too busy to report every update, Android gives the number
-  that it left out. They count in `updates`, never in `late`.
-- A sheet, a popover or a picker with a window of its own is not counted.
+- On iOS, [UIUpdateLink](https://developer.apple.com/documentation/uikit/uiupdatelink)
+  reports each update. An update is late if its last commit finishes after
+  UIKit’s completion deadline. Build the app from source so Exact can link
+  the counter. The local collection host cannot supply `exactFrames()`.
+  A signed update can read the counts if the installed binary already
+  links the counter. The [four-finger report](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios)
+  is a separate development option. Clearing it leaves the app’s counts intact.
+- On Android, an update is late when its
+  [total duration](https://developer.android.com/reference/android/view/FrameMetrics#TOTAL_DURATION)
+  exceeds its [deadline](https://developer.android.com/reference/android/view/FrameMetrics#DEADLINE).
+  If the phone is too busy to report every update, Android gives the number
+  it left out. Those count in `updates` only. App actions run on a separate
+  thread, so a slow action can delay its result without making an update late.
 
-Declare the resource in the app's root component. `exact check` refuses it for
-the other hosts. An app without it has no counter.
+Declare the resource in the app's root component. A separate window, such as
+a picker’s, has its own updates. An app without the resource links no counter
+unless it requests the development report.
 
 ## Read the app's release
 

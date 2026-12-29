@@ -48,7 +48,7 @@ struct BetaSlice3Spec {
     web_declared_refusal: Option<&'static str>,
 }
 
-const MEDIA_WEB_REFUSAL: &str = "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.";
+const MEDIA_WEB_REFUSAL: &str = "Use startVideoRecording and stopVideoRecording on iOS, macOS or Android. Use setVideoRecordingMuted on iOS or macOS. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.";
 
 const SLICE3_SPECS: &[BetaSlice3Spec] = &[
     BetaSlice3Spec {
