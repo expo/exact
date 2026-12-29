@@ -75,7 +75,7 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
   - `cancellation = "instant"` (note: stopping `exact dev` leaves web build cache directories and leaves any booted user simulator running)
   - `refusals = ["dev.no-app", "dev.refused"]`
 - **Output schema (`result`):**
-  - `url`: string or null (`http://127.0.0.1:<port>/`, or `null` under `--once`)
+  - `url`: the parsed `EXACT_DEV_PUBLIC_URL` or the default `http://127.0.0.1:<port>/`. Return `null` when no web server starts, including under `--once`.
   - `host` names the requested host or is `null` when omitted.
   - `rebuilds` counts completed builds. A successful `--once` reports one.
   - `simulator`: `{ "udid": string, "name": string, "runtime": string }` or `null`
@@ -180,7 +180,7 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
   - Advances a run-unique revision token (`"<run-id>-<gen>"`) on **both** successful builds and failed builds (so restarting `exact dev` or introducing/fixing a compile error always notifies open browser tabs).
 - **Serving and `routes.json` resolution:**
   - Bind to `127.0.0.1` by default. With `--lan`, listen on all IPv4 interfaces and accept connections only from loopback, private (RFC 1918) and link-local IPv4 addresses.
-  - Behind a reverse proxy, set `EXACT_DEV_PUBLIC_URL` to the HTTP or HTTPS URL to print, open and return in the result. Trim surrounding whitespace. A blank or unset value uses loopback. The listener and request checks stay the same. Configure the proxy to send the upstream `Host`. If a request includes `Origin`, verify it against the public origin before rewriting it to the upstream HTTP origin.
+  - Behind a reverse proxy, set `EXACT_DEV_PUBLIC_URL` to the HTTP or HTTPS URL to print, open and return in the result. Trim surrounding whitespace and use the serialized URL. A blank or unset value uses loopback. Refuse invalid URLs and values that are not UTF-8. The listener and request checks stay the same. Configure the proxy to send the upstream `Host`. If a request includes `Origin`, verify it against the public origin before rewriting it to the upstream HTTP origin.
   - Accept `localhost`, `127.0.0.1` and `[::1]` as loopback aliases. With `--lan`, also accept private and link-local IPv4 literals in `Host`. Using literals avoids DNS rebinding. Any `Origin` must use HTTP and match the host. Both headers must name the bound port, which browsers may omit on port 80.
   - Development and release pages take route, request and tab IDs from `Math.random()`, because browsers offer `crypto.randomUUID` only in [secure contexts](https://w3c.github.io/webappsec-secure-contexts/). The IDs only tell apart the requests of one document, the history entries of one tab and the tabs of one app, so they need not be secret. The browser APIs available to app code stay the same. Check the Notes preview with `cargo test -p exact-web-routes-check --test routes routes_notes_hostless_emitted`.
   - Serve documents and assets from the active generation. A document can request its inspector table, activation or recovery script after a rebuild. If the active build lacks the script or failed, serve it from either of the two most recent successful builds when its bytes match the digest in its `/regions/` URL. Limit each retained script snapshot to 256 MiB. Keep exact routes and redirects ahead of file lookup.

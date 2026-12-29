@@ -1,6 +1,47 @@
 use super::*;
 
 #[test]
+fn dev_server_reads_public_url_from_environment() {
+    const EXPECTED: &str = "EXACT_TEST_EXPECTED_PUBLIC_URL";
+    if let Ok(expected) = std::env::var(EXPECTED) {
+        let dir = tempfile::tempdir().unwrap();
+        let result = DevServer::bind(dir.path().into(), Some(0), false);
+        if expected.is_empty() {
+            assert!(result
+                .err()
+                .is_some_and(|e| e.contains("EXACT_DEV_PUBLIC_URL")));
+        } else {
+            assert_eq!(result.unwrap().url(), expected);
+        }
+        return;
+    }
+
+    let check = |value: &std::ffi::OsStr, expected: &str| {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("dev_server_reads_public_url_from_environment")
+            .env("EXACT_DEV_PUBLIC_URL", value)
+            .env(EXPECTED, expected)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{value:?}: {stdout}"
+        );
+    };
+    check(
+        "  https://localhost:8888/  ".as_ref(),
+        "https://localhost:8888/",
+    );
+    check("file:///tmp/index.html".as_ref(), "");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        check(std::ffi::OsStr::from_bytes(b"\xff"), "");
+    }
+}
+
+#[test]
 fn dev_public_url_override_trims_and_falls_back_to_loopback() {
     assert_eq!(
         public_url_for(8444, None).unwrap(),
@@ -11,8 +52,8 @@ fn dev_public_url_override_trims_and_falls_back_to_loopback() {
         "http://127.0.0.1:8444/"
     );
     assert_eq!(
-        public_url_for(8444, Some("  https://localhost:8888/  ")).unwrap(),
-        "https://localhost:8888/"
+        public_url_for(8444, Some("  https://localhost:8888/a b  ")).unwrap(),
+        "https://localhost:8888/a%20b"
     );
 }
 
@@ -49,6 +90,17 @@ fn dev_server_recovers_a_large_script_after_a_failed_build() {
     assert!(matches!(
         resolve_request(&state, &format!("/{path}")),
         Resolved::Inline(200, JAVASCRIPT, body) if body.len() == size
+    ));
+
+    // SHA-256 of 256 MiB plus one zero byte, so only the size check rejects it.
+    let oversized = "regions/2mzodVFRrNBRldtn684-4PtfQBLnHoIcxXUPMwTq9B4.js";
+    fs::File::create(dir.path().join(oversized))
+        .unwrap()
+        .set_len(256 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(matches!(
+        resolve_request(&state, &format!("/{oversized}")),
+        Resolved::Inline(500, HTML, body) if body == b"Build failed"
     ));
 }
 

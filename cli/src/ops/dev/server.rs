@@ -107,10 +107,16 @@ impl DevServer {
         let bound = listener
             .local_addr()
             .map_err(|e| format!("read bound address: {e}"))?;
-        let public_url = public_url_for(
-            bound.port(),
-            std::env::var("EXACT_DEV_PUBLIC_URL").ok().as_deref(),
-        )?;
+        let override_url = match std::env::var("EXACT_DEV_PUBLIC_URL") {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(
+                    "Set EXACT_DEV_PUBLIC_URL to a UTF-8 URL or unset it to use loopback.".into(),
+                );
+            }
+        };
+        let public_url = public_url_for(bound.port(), override_url.as_deref())?;
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("configure listener: {e}"))?;
@@ -966,14 +972,15 @@ fn public_url_for(port: u16, override_url: Option<&str>) -> Result<String, Strin
     let Some(value) = override_url.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(format!("http://127.0.0.1:{port}/"));
     };
-    if !url::Url::parse(value).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
-        || value.chars().any(char::is_control)
-    {
-        return Err(
-            "Set EXACT_DEV_PUBLIC_URL to an HTTP or HTTPS URL, or unset it to use loopback.".into(),
-        );
-    }
-    Ok(value.to_owned())
+    url::Url::parse(value)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https") && !value.chars().any(char::is_control)
+        })
+        .map(String::from)
+        .ok_or_else(|| {
+            "Set EXACT_DEV_PUBLIC_URL to an HTTP or HTTPS URL, or unset it to use loopback.".into()
+        })
 }
 
 #[cfg(test)]
