@@ -357,13 +357,19 @@ fn window_command(name: &str, argc: u64) -> bool {
 
 /// Only a bare focus() brings a window forward. Named focus targets a field.
 pub fn plan_uses_window_commands(p: &Plan) -> bool {
-    plan_closes_window(p) || exact_core_plan::any_command(p, window_command)
+    exact_core_plan::any_command(p, |name, argc| {
+        window_command(name, argc) || closes_window(name, argc)
+    })
+}
+
+fn closes_window(name: &str, argc: u64) -> bool {
+    name == "close" && argc == 0
 }
 
 /// Whether an action closes its window. `close("id")` closes a dialog instead. Only a Mac takes
 /// this from its host commands.
 pub fn plan_closes_window(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, argc| name == "close" && argc == 0)
+    exact_core_plan::any_command(p, closes_window)
 }
 
 /// Host commands share one ordered drain (LLP 1258.001 D3).
@@ -384,7 +390,7 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
 }
 
 pub fn plan_restarts_session(plan: &Plan) -> bool {
-    exact_core_plan::any_command(plan, |name, _| name == "restartSession")
+    exact_core_plan::calls_command(plan, "restartSession")
 }
 
 /// Whether `p` invokes `setScheme(...)`.
