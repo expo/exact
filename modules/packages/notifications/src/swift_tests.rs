@@ -604,8 +604,8 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
             "a foreign notification opened a page",
         ),
         (
-            "|| response.exactReminderPath != nil,",
-            "|| request.content.userInfo[\"exact.tapUrl\"] != nil,",
+            "|| response.exactReminderPath != nil",
+            "|| request.content.userInfo[\"exact.tapUrl\"] != nil",
             "`onTap` missed a response",
         ),
         (
@@ -657,4 +657,35 @@ fn a_tap_opens_its_page_on_a_mac() {
         error.contains("a hidden run asked for the permission"),
         "{error}"
     );
+}
+
+#[test]
+#[ignore = "compiles the notification delegate with swiftc"]
+fn clicks_wait_for_their_session_and_keep_repeated_answers() {
+    let (doubles, _) = include_str!("../tests/ReminderTapProbe.swift")
+        .split_once("  static func main() async {")
+        .unwrap();
+    let doubles = doubles
+        .replace(
+            "var session: String? = \"/imports/42?tab=cards\"",
+            "var identity: UInt64 = 7\n  var answers: [[String: String]] = []",
+        )
+        .replace(
+            "final class SessionView {",
+            "final class SessionView: NSObject {",
+        );
+    let probe = format!("{doubles}}}\n{}", include_str!("../tests/ClickProbe.swift"));
+    let clicks = include_str!("../swift/NotificationClicks.swift")
+        .replace("import ExactNotifications", "")
+        .replace("import UIKit", "")
+        .replace("#if os(iOS)", "#if true")
+        .replace("#if os(macOS)", "#if false");
+    let sources = format!("{}\n{clicks}", tap_sources());
+    run_slice_probe("local", &sources, &probe, "clicks").unwrap();
+    let seeded = sources.replace(
+        "pending.append(click)",
+        "if views.count > 0 { pending.append(click) }",
+    );
+    let error = run_slice_probe("local", &seeded, &probe, "lost-click").unwrap_err();
+    assert!(error.contains("early answer lost"), "{error}");
 }

@@ -302,3 +302,32 @@ fn quiet_push_requires_routes_and_push_registration() {
     package.link_notifications(true, &plan, false, &mut registry, &mut sources);
     assert!(sources.is_empty() && registry.is_empty());
 }
+
+#[test]
+fn reminder_click_links_the_delegate_without_a_route() {
+    let app = root().join("modules/packages/notifications/tests/clicks");
+    let entry = app.join("app.contract");
+    for host in ["ios", "macos"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, host).unwrap()
+        else {
+            panic!()
+        };
+        let packages = if host == "ios" {
+            ios(&plan, &app)
+        } else {
+            macos(&plan, &app)
+        }
+        .unwrap();
+        assert!(packages.reminder_paths && !packages.can_register());
+        let mut sources = vec![];
+        packages.link_notifications(true, &plan, false, &mut String::new(), &mut sources);
+        assert!(sources
+            .iter()
+            .any(|s| s.ends_with("NotificationClicks.swift")));
+    }
+    let errors = contract::compile_path_ported_for_target(&entry, "web")
+        .err()
+        .unwrap();
+    assert!(format!("{errors:?}").contains("notificationclick"));
+}

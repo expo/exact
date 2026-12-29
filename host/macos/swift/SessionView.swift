@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@MainActor private func readyForClicks(_: some NSView) {}
+
 @inline(__always) private func refreshSelectionColours<T>(_: T) {}
 
 @inline(__always) func refreshNavigationInsets<T: NSView>(_: T, route: UInt32? = nil) {}
@@ -392,6 +394,7 @@ final class SessionView: SessionViewBase {
     publishWindowPage(self)
     if isPrimaryWindow { startMacControlServerIfRequested(self) }
     take()
+    readyForClicks(self)
   }
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
@@ -407,6 +410,7 @@ final class SessionView: SessionViewBase {
     publishWindowPage(self)
     startMacControlServerIfRequested(self)
     take()
+    readyForClicks(self)
   }
 
   override func layout() {

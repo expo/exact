@@ -2,6 +2,10 @@ import ExactNotifications
 import UIKit
 import UserNotifications
 
+private func reminderClick(_: some NSObject) -> (@MainActor @Sendable (NSObject, Bool) -> Void)? {
+  nil
+}
+
 // PushPresentation.swift supplies the concrete overload.
 private func pushTapPath(_: some NSObject) -> String? { nil }
 
@@ -45,6 +49,10 @@ final class ReminderTap: Sendable {
   -> String?
 {
   let app = UIApplication.shared.delegate as? AppDelegate
+  if let app, let response = options.notificationResponse, let click = reminderClick(response) {
+    click(app, true)
+    return nil
+  }
   let tap = ReminderTap(options.notificationResponse) ?? app?.waitingReminder
   app?.waitingReminder = nil
   return tap?.take(in: scene)
@@ -69,8 +77,13 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
   ) {
     let tap = ReminderTap(response)
     let target = response.targetScene
+    let click = reminderClick(response)
     Task { @MainActor in
       defer { completion() }
+      if let click {
+        click(self, false)
+        return
+      }
       guard let tap else { return }
       guard
         let scene = target ?? notificationScene(),
