@@ -625,6 +625,28 @@ live_world! {
         }
     }
 
+    /// # Safety
+    /// The handle must be null or live. On success the receiver owns the context
+    /// and must accept one call on any thread, with null pixels on cancellation.
+    #[cfg(feature = "capture")]
+    unsafe fn exact_world_capture(&session, context: usize, receive: extern "C" fn(usize, u32, u32, *const u8)) -> bool {
+        struct Answer(usize, extern "C" fn(usize, u32, u32, *const u8));
+        impl Drop for Answer {
+            fn drop(&mut self) {
+                (self.1)(self.0, 0, 0, std::ptr::null());
+            }
+        }
+        if session.ended() {
+            return false;
+        }
+        let answer = Answer(context, receive);
+        session.capture(Box::new(move |width, height, bytes| {
+            let answer = std::mem::ManuallyDrop::new(answer);
+            (answer.1)(answer.0, width, height, bytes.as_ptr());
+        }));
+        true
+    }
+
     /// Takes the oldest message that a surface sent; see `exact_world_surface.h`.
     ///
     /// # Safety
@@ -1267,6 +1289,63 @@ mod tests {
             ends_after_a_refusal(Seed::SilentEnd),
             (false, Some("refused".into()))
         );
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn capture_calls_back_once_unless_the_handle_has_ended() {
+        type Answers = std::sync::Mutex<Vec<(u32, u32, bool)>>;
+        extern "C" fn receive(context: usize, width: u32, height: u32, pixels: *const u8) {
+            // SAFETY: The test keeps the answers alive until all handles have closed.
+            let answers = unsafe { &*(context as *const Answers) };
+            answers
+                .lock()
+                .unwrap()
+                .push((width, height, pixels.is_null()));
+        }
+        let answers = Answers::default();
+        let context = std::ptr::addr_of!(answers) as usize;
+        let capture = |handle| unsafe { exact_world_capture(handle, context, receive) };
+
+        // The fixture has no surface drawer, so the test takes its queued read.
+        let live = mounted(&FIXTURE, Seed::None, None);
+        let session = unsafe { &*live }.live_session().unwrap();
+        assert!(capture(live));
+        session.link.take_captures().pop().unwrap()(2, 1, &[0; 8]);
+        session.link.pause_captures(true);
+        assert!(capture(live));
+        close_joined(live);
+
+        let refused = WorldRow {
+            surface: "refused",
+            make: refuses,
+            saves: false,
+        };
+        let ended = mounted(&refused, Seed::None, None);
+        until(Duration::from_secs(3), || {
+            unsafe { exact_world_ended(ended) }.then_some(())
+        })
+        .unwrap();
+        let accepted = capture(ended);
+        close_joined(ended);
+        assert!(!accepted);
+
+        let missing = unsafe {
+            super::mount_in(
+                &[],
+                None,
+                None,
+                std::ptr::null_mut(),
+                [1, 1],
+                1.0,
+                0,
+                None,
+                None,
+            )
+        };
+        assert!(!capture(missing));
+        close_joined(missing);
+        assert_eq!(answers.into_inner().unwrap(), [(2, 1, false), (0, 0, true)]);
     }
 
     #[test]

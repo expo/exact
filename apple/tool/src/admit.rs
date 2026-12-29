@@ -479,6 +479,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
     pub picture: bool,
     pub background: bool,
@@ -500,7 +501,12 @@ impl Playback {
 
     /// Whether a host that several apps share lacks this playback.
     pub(crate) fn needs_own_app(self) -> bool {
-        self.audio || self.video_policy || self.part || self.picture || self.drives_video()
+        self.audio
+            || self.video_policy
+            || self.part
+            || self.poster
+            || self.picture
+            || self.drives_video()
     }
 }
 
@@ -562,6 +568,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
     reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
     if picture.is_some() {
@@ -599,6 +606,7 @@ pub(crate) fn playback(
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),
         picture: picture.is_some() || button,
         background,

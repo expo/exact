@@ -189,6 +189,12 @@ fn pictures_are_written_a_part_at_a_time() {
     while let Some(frame) = host.renderer.feed() {
         assert!(frame.bytes.len() <= 2 << 20);
         for command in &frame.commands {
+            if let Command::CreateTextureView(_, texture) = command {
+                assert!(
+                    rows.contains_key(&texture.index),
+                    "view before first upload"
+                );
+            }
             if let Command::WriteTexture(texture, region, ..) = command {
                 let region = [region.width, region.y, region.y + region.height];
                 rows.entry(texture.index).or_default().push(region);

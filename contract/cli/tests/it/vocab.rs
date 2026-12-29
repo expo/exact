@@ -338,6 +338,8 @@ fn header_states_when_it_is_the_navigation_bar() {
     for part in [
         "the route's first child",
         "exactly one heading",
+        "single-choice `select`",
+        "buttons, links and selects trail",
         "lower-header-no-bar",
         "lower-header-unplaced",
     ] {

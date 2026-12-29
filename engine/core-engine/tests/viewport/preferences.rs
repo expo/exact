@@ -317,6 +317,8 @@ component App:
     }
 }
 
+// AppKit does not report this preference.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn prefetch_uses_the_current_resource_preference_at_a_fixed_size() {
     let plan = compile(

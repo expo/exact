@@ -26,6 +26,7 @@ mod counts;
 pub(crate) mod described;
 pub(crate) mod first_page;
 mod fixed_beside;
+mod fixed_text;
 mod geometry;
 mod header_bar;
 mod idle_button;
@@ -280,6 +281,7 @@ pub(crate) fn with_text_styles(
     unheard_failure::check(checked, &mut out);
     unshown_app::check(checked, &mut out);
     byte_bound::check(checked, &mut out);
+    fixed_text::check(checked, cx.named_host, &mut out);
     shared_then::check(checked, &mut out);
     shared_twice::check(&root.view, &checked.file.styles, &mut out);
     lowest_param::check(checked, &mut out);

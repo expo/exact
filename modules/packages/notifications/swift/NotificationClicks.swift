@@ -39,7 +39,8 @@ private struct Click: Sendable {
     }
     delivery = "\(notification.date.timeIntervalSinceReferenceDate):\(request.identifier)"
     let fields = [
-      "id": id, "action": action == UNNotificationDefaultActionIdentifier ? "" : action,
+      "id": id, "title": request.content.title, "body": request.content.body,
+      "action": action == UNNotificationDefaultActionIdentifier ? "" : action,
       "reply": (response as? UNTextInputNotificationResponse)?.userText ?? "", "data": "{}",
     ]
     guard let bytes = try? JSONEncoder().encode(fields) else { return nil }

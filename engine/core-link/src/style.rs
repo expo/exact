@@ -607,14 +607,29 @@ fn set(
             .map(Declaration::Paint);
     }
     let box_property = super::style_operand(id).filter(|&p| box_values::supports(p));
-    // Read a computed percentage from its original text before the row setter
-    // narrows it to f32. Authored dimensions still go through box_values.
-    if box_property.is_some()
-        && id.codec() == exact_kernel_style::StyleCodec::Dimension
-        && value.as_str().is_some_and(|s| s.trim_end().ends_with('%'))
-        && super::binding_closed_values(plan, binding, |_| Some(())).is_none()
+    if let Some(p) =
+        box_property.filter(|_| id.codec() == exact_kernel_style::StyleCodec::Dimension)
     {
-        return super::parse_scalar_open(plan, binding, value);
+        // A nonnegative point length needs no temporary style row. A theme
+        // may assign a different length to the same spelling.
+        let points = match value {
+            Value::Number(n) => Some(*n),
+            _ if plan.theme.is_empty() => value.as_str().and_then(|s| {
+                exact_num::css_f64(s.strip_suffix("px")?)
+                    .filter(|_| !exact_kernel_style::style::theme::names(s))
+            }),
+            _ => None,
+        };
+        if let Some(n) = points.filter(|n| (0.0..=f64::from(f32::MAX)).contains(n)) {
+            let d = exact_kernel_style::Dimension::Points(n as f32);
+            return box_values::dimension(p, d, value).map(Declaration::Set);
+        }
+        // Read a computed percentage before the row setter narrows it to f32.
+        if value.as_str().is_some_and(|s| s.trim_end().ends_with('%'))
+            && super::binding_closed_values(plan, binding, |_| Some(())).is_none()
+        {
+            return super::parse_scalar_open(plan, binding, value);
+        }
     }
     let keyword: Option<fn(&StyleProps) -> u16> = match id {
         K::WhiteSpace => Some(|p| p.white_space as u16),

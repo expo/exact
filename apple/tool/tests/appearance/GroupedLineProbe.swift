@@ -351,6 +351,9 @@ final class List: UIScrollView {
       painter.apply(host, scene, [2, 3], [])
       precondition(fill.sublayers?.count == 1)
       refreshSidebar(host, primary, detail, force: false)
+      precondition(home.view.backgroundColor == .red && home.view.isOpaque)
+      scene.marks[9] = 1 << 13
+      refreshSidebar(host, primary, detail, force: false)
       precondition(home.view.backgroundColor == .clear && !home.view.isOpaque)
       precondition(host.backgrounds == [1: 0, 9: 0, 10: 0])
       precondition(fill.sublayers?.isEmpty != false)

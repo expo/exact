@@ -685,10 +685,14 @@ impl Loader<'_, '_> {
         });
         // The whole program needs the declarations of every arm.
         let judged = target.filter(|_| selected.is_none());
-        let written = self.calls(&mut imports, primary, &names, clipboard, judged);
+        let (written, mut placements) =
+            self.calls(&mut imports, primary, &names, clipboard, judged);
+        let mut leaves_out_slots = false;
         let run = selected.map(|mut selected| {
             self.exchange(&mut selected);
-            let run = self.calls(&mut imports, primary, &names, clipboard, target);
+            let (run, placed) = self.calls(&mut imports, primary, &names, clipboard, target);
+            leaves_out_slots = placed != placements;
+            placements = placed;
             self.exchange(&mut selected);
             run
         });
@@ -700,7 +704,28 @@ impl Loader<'_, '_> {
                 *error = sources.resolve(error.clone());
             }
         }
-        EntryCalls { written, run }
+        for (tag, (name, span)) in placements {
+            let Some(view) = self.sources.views.get(&tag).filter(|v| v.declared.slot) else {
+                continue;
+            };
+            for host in crate::preflight::selected_targets(&manifest.json, target) {
+                if !matches!(host, "ios" | "macos") {
+                    self.declaration_diagnostics
+                        .push(PreflightDiagnostic::unsupported_slot(
+                            self.sources.path(span),
+                            span,
+                            &name,
+                            &view.package,
+                            host,
+                        ));
+                }
+            }
+        }
+        EntryCalls {
+            written,
+            run,
+            leaves_out_slots,
+        }
     }
 
     /// The package calls that the entry's components reach, with the declarations of the views and
@@ -712,9 +737,10 @@ impl Loader<'_, '_> {
         names: &[String],
         clipboard: bool,
         target: Option<&str>,
-    ) -> Calls {
+    ) -> (Calls, BTreeMap<String, (String, Span)>) {
         let (roots, reached) = self.reached(imports.as_ref(), primary, names);
         let mut tags = Calls::new();
+        let mut placements = BTreeMap::new();
         let functions = std::cell::LazyCell::new(|| {
             let mut bodies = HashMap::new();
             for (unit, source) in self.units.iter().enumerate() {
@@ -730,6 +756,7 @@ impl Loader<'_, '_> {
                 let Node::Element {
                     tag,
                     positional,
+                    children,
                     span,
                     ..
                 } = node
@@ -740,6 +767,11 @@ impl Loader<'_, '_> {
                 // `map` has no hyphen, and is the package's view only with its `use`.
                 if contract_lower::is_module_tag(tag) || self.sources.views.contains_key(view) {
                     tags.entry(view.to_owned()).or_insert(*span);
+                    if !children.is_empty() {
+                        placements
+                            .entry(view.to_owned())
+                            .or_insert_with(|| (tag.clone(), *span));
+                    }
                 }
                 if !primary || tag != "image" {
                     continue;
@@ -803,7 +835,7 @@ impl Loader<'_, '_> {
         for (tag, span) in tags.into_iter().chain(linked) {
             calls.entry(tag).or_insert(span);
         }
-        calls
+        (calls, placements)
     }
 
     // Match admission's reachable, unshadowed copyText and copyImage calls before allocating plan names.
@@ -1009,10 +1041,13 @@ impl Loader<'_, '_> {
             if roots.contains(&(unit, index)) && !events.is_empty() {
                 first(
                     &mut calls,
-                    crate::module_events::outer_event_names(component)
-                        .map(|attr| scoped(imports, unit, super::Kind::Call, attr))
-                        .filter(|name| events.contains(*name))
-                        .map(|name| (name.to_owned(), Span::default())),
+                    crate::module_events::outer_attributes(component)
+                        .map(|attr| {
+                            let name = scoped(imports, unit, super::Kind::Call, &attr.name);
+                            (name, attr.span)
+                        })
+                        .filter(|(name, _)| events.contains(*name))
+                        .map(|(name, span)| (name.to_owned(), span)),
                 );
             }
             let members: Vec<_> = loaded

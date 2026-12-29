@@ -13,7 +13,7 @@ final class SceneVideoView: UIView {
   private let story = StoryPlayback()
   let playerLayer = AVPlayerLayer()
   private(set) var player: AVQueuePlayer?
-  private var controls: UIViewController?
+  private(set) var controls: UIViewController?
   private var wantsControls = false
   private var looper: AVPlayerLooper?
   private var foregroundObserver: NSObjectProtocol?
@@ -157,6 +157,7 @@ final class SceneVideoView: UIView {
     let seeks = positioned || part != nil
 
     (self.volume, authoredRate, self.position) = (volume, rate, position)
+    if seeks && !sourceChanged { movePoster(self) }
     if sourceChanged || positioned {
       requested =
         position >= 0 ? CMTime(seconds: Double(position), preferredTimescale: 600) : .invalid
@@ -168,9 +169,11 @@ final class SceneVideoView: UIView {
     self.isMuted = muted
 
     if sourceChanged {
+      forgetPoster(self)
       self.source = source
       self.isBundled = bundled
       rebuildPlayer(seekTo: position > 0 ? requested : nil, notify: position > 0)
+      if position > 0 { movePoster(self) }
     } else if relooped && !source.isEmpty && (player == nil || playsPart(self)) {
       rebuildPlayer(
         seekTo: seeks ? requested : resumeAt,
@@ -226,6 +229,7 @@ final class SceneVideoView: UIView {
 
   /// Moves the player each time it is asked. A paused or a finished video waits there for Play.
   func seek(to seconds: Double, notify: Bool = true) {
+    if notify { movePoster(self) }
     guard let player else { return }
     if player.rate == 0 && isAtEnd() && !playsAfterSeek { waitsForPlay = true }
     requested = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
@@ -321,6 +325,7 @@ final class SceneVideoView: UIView {
   }
 
   func stop(keepingDisplay: Bool = false) {
+    forgetPoster(self, keepingDisplay: keepingDisplay)
     unwatchVideo(self)
     unload(keepingDisplay: keepingDisplay)
   }
@@ -447,6 +452,7 @@ final class SceneVideoView: UIView {
       if playerLayer.superlayer !== layer { layer.addSublayer(playerLayer) }
       if playerLayer.player !== player { playerLayer.player = player }
     }
+    placePoster(self)
     CATransaction.commit()
   }
 
@@ -611,6 +617,10 @@ private func presentVideoControls<T: UIView>(
   _ host: T, _ current: UIViewController?, _ player: AVPlayer?, _ picture: AVPlayerLayer
 ) -> UIViewController? { nil }
 
+@MainActor private func forgetPoster<T: UIView>(_: T, keepingDisplay: Bool = false) {}
+@MainActor private func placePoster<T: UIView>(_: T) {}
+@MainActor private func movePoster<T: UIView>(_: T) {}
+
 // VideoReports.swift replaces these in an app that handles a playback event of a video.
 @MainActor
 private func watchVideo<T: UIView>(_: T, _: AVPlayer?, _: String, _: AVPlayerLooper?) {}
@@ -633,6 +643,7 @@ private func watchVideo<T: UIView>(_: T, _: AVPlayer?, _: String, _: AVPlayerLoo
 @MainActor private func videoFloats<T: UIView>(_: T) -> Bool { false }
 
 extension SessionView {
+  @inline(__always) private func syncPoster<T>(_: T, _: UInt32, _: UInt32) {}
   @inline(__always) private func reportVideo<T>(_: T, _: UInt32) {}
   @inline(__always) private func readyPicture<T>(_: T, _: UInt32, _: UInt32) {}
   @inline(__always) private func keepsPicture<T>(_: T) -> Bool { false }
@@ -660,6 +671,7 @@ extension SessionView {
       volume: row?.volume ?? 1,
       rate: row?.rate ?? 1,
       position: row?.position ?? -1)
+    syncPoster(view, id, row?.fit ?? 0)
     view.ensurePlaybackAudioSessionIfAudible()
   }
 
