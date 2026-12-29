@@ -188,6 +188,7 @@ impl Features {
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
+        flags.extend(link::plan_uses_box_lists(plan).then_some("--cfg=exact_box_transforms"));
         let transforms = link::plan_uses_android_transforms(plan);
         flags.extend(transforms.then_some("--cfg=exact_transforms"));
         // A sound has a time on the session's clock.

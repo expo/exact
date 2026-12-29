@@ -267,7 +267,24 @@ component App:
         }
         for host in ["android", "windows"] {
             let out = check(host, &list);
+            if host == "android" && !list.contains("keyframes") && !list.contains("transition=") {
+                assert_eq!(out.exit_code, 0, "{list}: {:?}", out.findings);
+                continue;
+            }
             assert_ne!(out.exit_code, 0, "{host}: {list}");
+            if host == "android" {
+                let reason = if list.contains("transition=") {
+                    "cannot transition `transform`".to_owned()
+                } else {
+                    format!("Android draws {named} only at rest")
+                };
+                assert!(
+                    out.findings.iter().any(|f| f.message.contains(&reason)),
+                    "{:?}",
+                    out.findings
+                );
+                continue;
+            }
             let refusal =
                 format!("{named} is not drawn on `{host}`, only on the web, iOS, macOS and Linux");
             assert!(

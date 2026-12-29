@@ -19,6 +19,8 @@ pub struct TransformTail {
     pub whole: bool,
     pub removals: Vec<u32>,
     pub upserts: Vec<(u32, [f32; 6])>,
+    /// Six CSS coefficients followed by the origin relative to the centre.
+    pub lists: Vec<(u32, [f32; 8])>,
 }
 
 /// Encode incremental or whole `Table::Transform` rows into `buf`.
@@ -38,6 +40,13 @@ pub(crate) fn encode_transform_tail(
         [tr.tx, tr.ty, tr.tx_pct, tr.ty_pct, tr.tz, angle % 360.]
     };
 
+    let active = |_tr: &Transform, row: [f32; 6]| {
+        #[cfg(exact_box_transforms)]
+        if _tr.has_list != 0 {
+            return true;
+        }
+        row != [0.; 6]
+    };
     if whole {
         live_transforms.clear();
     } else if let Some(rev) = rev {
@@ -45,7 +54,7 @@ pub(crate) fn encode_transform_tail(
             let id = changed.node;
             if let Some((tr, _)) = snapshot.row::<Transform>(id) {
                 let row = values(tr);
-                if row == [0.; 6] {
+                if !active(tr, row) {
                     live_transforms.remove(&id);
                 } else {
                     live_transforms.insert(id);
@@ -75,7 +84,7 @@ pub(crate) fn encode_transform_tail(
         }
         if let Some((tr, _)) = snapshot.row::<Transform>(id) {
             let row = values(tr);
-            if row != [0.; 6] {
+            if active(tr, row) {
                 live_transforms.insert(id);
                 upserts.insert(id, row);
             }
@@ -88,7 +97,15 @@ pub(crate) fn encode_transform_tail(
     buf.extend_from_slice(&TRANSFORM_TAIL_MAGIC.to_le_bytes());
     // A translation-only frame keeps its five-column wire layout.
     let angles = upserts.values().any(|row| row[5] != 0.);
-    buf.push(u8::from(whole) | (u8::from(angles) << 1));
+    #[cfg(exact_box_transforms)]
+    let lists = upserts.keys().any(|&id| {
+        snapshot
+            .row::<Transform>(id)
+            .is_some_and(|(t, _)| t.has_list != 0)
+    });
+    #[cfg(not(exact_box_transforms))]
+    let lists = false;
+    buf.push(u8::from(whole) | (u8::from(angles) << 1) | (u8::from(lists) << 2));
     buf.extend_from_slice(&(removals.len() as u32).to_le_bytes());
     for id in removals {
         buf.extend_from_slice(&id.to_le_bytes());
@@ -99,16 +116,26 @@ pub(crate) fn encode_transform_tail(
         for value in &row[..if angles { 6 } else { 5 }] {
             buf.extend_from_slice(&value.to_le_bytes());
         }
+        #[cfg(exact_box_transforms)]
+        if lists {
+            let (t, _) = snapshot.row::<Transform>(id).unwrap();
+            buf.extend_from_slice(&t.has_list.to_le_bytes());
+            for value in t.matrix.into_iter().chain([t.pivot_x, t.pivot_y]) {
+                buf.extend_from_slice(&value.to_le_bytes());
+            }
+        }
     }
 }
 
 /// Decode an `EXTF` tail starting at its 4-byte magic. Returns `None` on mismatch or truncation.
 pub fn decode_transform_tail(bytes: &[u8]) -> Option<TransformTail> {
     let mut reader = crate::wire::tagged(bytes, TRANSFORM_TAIL_MAGIC)?;
-    let flags = reader.u8().ok().filter(|&flags| flags <= 3)?;
+    let flags = reader.u8().ok().filter(|&flags| flags <= 7)?;
     let columns = if flags & 2 == 0 { 5 } else { 6 };
     let removals = crate::wire::rows(&mut reader, 4, usize::MAX, |row| row.u32().ok())?;
-    let upserts = crate::wire::rows(&mut reader, 4 * (columns + 1), usize::MAX, |row| {
+    let mut lists = Vec::new();
+    let stride = 4 * (columns + 1) + if flags & 4 != 0 { 36 } else { 0 };
+    let upserts = crate::wire::rows(&mut reader, stride, usize::MAX, |row| {
         let id = row.u32().ok()?;
         let mut values = [0.; 6];
         for value in &mut values[..columns] {
@@ -117,12 +144,26 @@ pub fn decode_transform_tail(bytes: &[u8]) -> Option<TransformTail> {
                 return None;
             }
         }
+        if flags & 4 != 0 {
+            let active = row.u32().ok().filter(|&n| n <= 1)?;
+            let mut matrix = [0.; 8];
+            for value in &mut matrix {
+                *value = f32::from_bits(row.u32().ok()?);
+                if !value.is_finite() {
+                    return None;
+                }
+            }
+            if active != 0 {
+                lists.push((id, matrix));
+            }
+        }
         Some((id, values))
     })?;
     Some(TransformTail {
         whole: flags & 1 != 0,
         removals,
         upserts,
+        lists,
     })
 }
 

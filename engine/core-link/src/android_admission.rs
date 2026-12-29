@@ -209,6 +209,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
     enum Gap {
         Transition(Property),
+        ListTransition,
         OpenTransition,
         OpenAnimation,
         PivotTracks,
@@ -388,6 +389,13 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             };
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
+                if rows
+                    .0
+                    .iter()
+                    .any(|row| row.property == exact_motion::TransitionProperty::Transform)
+                {
+                    record(Gap::ListTransition, site);
+                }
                 use Property::{Opacity, Rotate, Scale, Translate, Visibility};
                 for property in [Translate, Opacity, Rotate, Scale, Visibility] {
                     if !plays(property) && rows.matching(property).is_some_and(|row| row.starts()) {
@@ -415,6 +423,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     format!("Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin`. On such a photo, write the lengths of `translate` in px, not as a percentage."),
                 )
             }
+            Gap::ListTransition => (
+                "host.android.transition.transform".into(),
+                "Android cannot transition `transform`.".into(),
+                "Transition `translate`, `rotate` and `scale` by name.".into(),
+            ),
             Gap::OpenAnimation => (
                 "host.android.animation".into(),
                 "Android cannot read every value of this animation.".into(),

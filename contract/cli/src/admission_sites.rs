@@ -661,7 +661,7 @@ pub(crate) fn check_saved_host_support(
         errors.extend(scale_pair_error(target, Span::default()));
     }
     if let Some(name) = saved_transform(plan, &rules) {
-        errors.extend(transform_list_error(target, name, Span::default()));
+        errors.extend(transform_list_error(plan, target, name, Span::default()));
     }
     for (span, message) in backdrops::refusals(target, plan, &backdrops::saved(plan)) {
         errors.push(
@@ -761,11 +761,27 @@ fn saved_transform(plan: &Plan, rules: &[Keyframes]) -> Option<Option<&'static s
     Some(lists.flatten().next())
 }
 
-fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Option<CompileError> {
+fn transform_list_error(
+    plan: &Plan,
+    target: &str,
+    function: Option<&str>,
+    span: Span,
+) -> Option<CompileError> {
     let drawn = match function {
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
+    if target == "android" {
+        let animated = plan.keyframes.iter().any(|rule| {
+            Keyframes::parse(plan.str(rule.css))
+                .is_ok_and(|frames| frames.transforms().next().is_some())
+        });
+        return animated.then(|| contract_lower::LowerError {
+            id: "lower-keyframes",
+            message: format!("Android draws {drawn} only at rest. Animate the individual `translate`, `rotate` and `scale` properties."),
+            span,
+        }.into());
+    }
     (!matches!(target, "web" | "linux" | "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),

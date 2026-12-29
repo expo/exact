@@ -384,7 +384,7 @@ impl SourceMap {
                 .and_then(|span| scale_pair_error(target, span)),
         );
         if let Some((span, name)) = &sites.transform {
-            errors.extend(transform_list_error(target, name.as_deref(), *span));
+            errors.extend(transform_list_error(full, target, name.as_deref(), *span));
         }
         errors.extend(
             sites

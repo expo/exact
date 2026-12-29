@@ -10,7 +10,10 @@ use exact_plan::input::{PlanInput, PlanRef};
 use exact_plan::Plan;
 
 // The linked keyframes name `alloc::borrow::Cow`.
-#[cfg(all(exact_core_product, any(exact_android_keyframes, exact_exit_motion)))]
+#[cfg(all(
+    exact_core_product,
+    any(exact_android_keyframes, exact_exit_motion, exact_box_transforms)
+))]
 extern crate alloc;
 
 #[cfg(exact_core_product)]
