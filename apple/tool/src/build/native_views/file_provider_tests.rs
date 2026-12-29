@@ -1,4 +1,5 @@
 use super::*;
+use local::vision::PACKAGE_ID;
 use std::process::Command;
 
 #[test]
@@ -125,7 +126,7 @@ fn vision_pins_only_single_line_read_grants() {
         let build = |grants: &[&str]| {
             let manifest = serde_json::json!({
                 "app": {"id":"dev.exact.labels", "name":"Labels"},
-                "packages":["@exact/vision"], "grants":grants
+                "packages":[PACKAGE_ID], "grants":grants
             });
             fs::write(app.join("app.json"), manifest.to_string()).unwrap();
             let pkg = packages_for(app, target);
@@ -140,7 +141,7 @@ fn vision_pins_only_single_line_read_grants() {
         assert_eq!(other, names);
         for changed in [vec![cache], vec![cache, "fs.read app:/data"]] {
             let update = build(&changed).0;
-            assert!(linked.check(&update).unwrap_err().contains("@exact/vision"));
+            assert!(linked.check(&update).unwrap_err().contains(PACKAGE_ID));
             assert!(!update
                 .delivery_capabilities()
                 .is_subset(&linked.delivery_capabilities()));
@@ -166,7 +167,7 @@ fn vision_selects_only_the_requested_detector() {
         fs::write(
             app.join("app.contract"),
             format!(
-                r#"use detect{name}, Detected{name} from "@exact/vision"
+                r#"use detect{name}, Detected{name} from "{PACKAGE_ID}"
 component App:
   mutation found as shape Detected{name}
   action scan:
