@@ -246,6 +246,7 @@ selection_flags! {
         reader_selection: false,
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
+        mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
         mac_table: false,
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
@@ -360,6 +361,7 @@ selection_flags! {
         file_error: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Error)),
         slider_text: true derived(base.own_spinbutton || base.range_text),
+        list_rotors: true [hint] from exact_core_plan::list_rotors(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
         suggestions: true derived(base.slider_marks || base.field_suggestions),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),

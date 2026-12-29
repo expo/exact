@@ -31,7 +31,8 @@ import AppKit
         }
       }
       if exact_session_update_view_geometry(
-        session, scene.header.revision, id, nil, nil, nil, visible ? 0x50 : 0) > 0
+        session, scene.header.revision, id, nil, nil, nil,
+        visible ? (sidebar?.hasSections == true ? 0xd0 : 0x50) : 0) > 0
       {
         changed = true
       }

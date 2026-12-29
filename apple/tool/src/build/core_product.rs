@@ -269,7 +269,7 @@ impl Selected {
         self.config.button_hints = selection::control_hints(plan);
         self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
-        self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
+        self.config.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.focus_pairs = plan.reads_focus_pairs();
@@ -284,8 +284,12 @@ impl Selected {
         self.config.uikit.route_motion = exact_core_plan::page_motion::has_page_motion(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.date_metrics = per_app && exact_apple_stamp::kinds::date_button(plan);
-        self.config.uikit.button_metrics =
-            self.config.uikit.date_metrics || per_app && super::button_metrics::sized(plan);
+        self.config.uikit.checkbox = exact_core_plan::needs_checkbox(plan);
+        self.config.uikit.button_metrics = per_app
+            && (self.config.uikit.date_metrics
+                || self.config.uikit.checkbox
+                || exact_core_plan::needs_popup(plan)
+                || super::button_metrics::sized(plan));
         self.config.uikit.remote_tab_icons =
             per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
@@ -318,6 +322,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_reader(plan) {
             reject_if!(!per_app => message.into());
             self.config.reader = true;
+            self.config.reader_edges = exact_core_link::reader::covered(plan);
             self.config.reader_selection = exact_core_link::reader::selection(plan);
             self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
             self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()

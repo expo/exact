@@ -245,6 +245,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(header; selected.uniform => ["#include \"Uniform.h\"\n"]);
 
     crate::calls::emit(selected, &mut header, &mut swift);
+    if selected.archive_plan.list_rotors {
+        exact_apple_tool::build::CoreArchivePlan::emit_list_rotor(false, &mut header, &mut swift);
+        swift.push_str(include_str!("../swift/ListRotors.swift"));
+    }
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
     emit_feature_flags_and_rows(selected, &mut swift);

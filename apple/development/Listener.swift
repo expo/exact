@@ -218,17 +218,17 @@ final class HostListener {
           state, host.session, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
       }
       guard accepted else {
-        send(["applied": false])
+        send(["applied": false, "reason": host.sessionError()])
         return disconnect()
       }
       let frame = OpenPresentation()
       host.takeOpening(frame)
       settled { [self] in
         guard connection == receivedOn else { return }
-        if case .presented? = frame.end {
-          send(["applied": true])
-        } else {
-          send(["applied": false])
+        switch frame.end {
+        case .presented?: send(["applied": true])
+        case .refused(let reason)?: send(["applied": false, "reason": reason])
+        case nil: send(["applied": false])
         }
         disconnect()
       }
