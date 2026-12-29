@@ -619,9 +619,7 @@ impl View {
 #[cfg(all(test, exact_focus_look))]
 #[test]
 fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
-    use exact_scene::{
-        FocusFeedback, HoverFeedback, Item, Node, Producer, Side, Tables, motion::hover_flag,
-    };
+    use exact_scene::{FocusFeedback, Item, Node, Producer, Side, Tables, motion::hover_flag};
     let mut page = Tables::default();
     page.roots.push(1);
     page.items.push(Item {
@@ -632,12 +630,17 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
         },
         children: vec![],
     });
-    let hover = HoverFeedback {
-        node: 1,
-        flags: hover_flag::HAS_OPACITY,
-        opacity: 0.25,
-        ..Default::default()
-    };
+    #[cfg(exact_hover_look)]
+    {
+        use exact_scene::HoverFeedback;
+        let hover = HoverFeedback {
+            node: 1,
+            flags: hover_flag::HAS_OPACITY,
+            opacity: 0.25,
+            ..Default::default()
+        };
+        HoverFeedback::of_mut(&mut page.sides).insert(1, (hover, String::new()));
+    }
     let focus = FocusFeedback {
         node: 1,
         flags: hover_flag::HAS_OPACITY | hover_flag::HAS_BG,
@@ -646,7 +649,6 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
         bg_dark: 0x854d0eff,
         ..Default::default()
     };
-    HoverFeedback::of_mut(&mut page.sides).insert(1, (hover, String::new()));
     FocusFeedback::of_mut(&mut page.sides).insert(1, (focus, String::new()));
     let mut scene = Snapshot::default();
     scene
@@ -661,6 +663,7 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
     assert_eq!(
         looks(&scene),
         [
+            #[cfg(exact_hover_look)]
             expected(State::Over, Other::Opacity(0.25)),
             expected(
                 State::Keyed,

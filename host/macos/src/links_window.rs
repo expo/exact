@@ -634,7 +634,15 @@ func macMouseGesture(_: Snapshot, _: UInt32) -> Bool { true }
 }
 "#);
     if selected.archive_plan.hover_look || selected.archive_plan.focus_look {
-        exact_apple_tool::build::hover_look::emit(false, header, swift);
+        use exact_apple_tool::build::hover_look;
+        if selected.archive_plan.hover_look {
+            hover_look::emit(false, header, swift);
+        } else {
+            hover_look::emit_paint(header, swift);
+            swift.push_str(
+                "func hoverLook(_: Snapshot, _: UInt32) -> ExactSceneHoverFeedback? { nil }\n",
+            );
+        }
         swift.push_str(include_str!("../swift/HoverLook.swift"));
         hooks! { swift, selected.hover;
             @MainActor "macLookPath(_ host: SessionView) -> [ExactSceneTarget]" => ["{ host.hoverPath }"], "[]";

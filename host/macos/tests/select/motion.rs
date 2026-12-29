@@ -305,7 +305,15 @@ fn a_focus_look_needs_no_pointer_tracking_or_focus_events() {
         );
         assert_eq!(header.contains("exact_snapshot_focus_look"), paints);
         assert_eq!(links.contains("exact_snapshot_focus_look"), paints);
-        assert_eq!(selected.hover, look.starts_with(":hover:"));
+        let hover = look.starts_with(":hover:");
+        assert_eq!(selected.hover, hover);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_hover_look")),
+            hover,
+            "{look}"
+        );
+        assert_eq!(header.contains("exact_snapshot_hover_look"), hover);
+        assert_eq!(links.contains("exact_snapshot_hover_look"), hover);
         assert!(!selected.focus_events);
         if paints {
             assert!(selected.native_hints);

@@ -1035,7 +1035,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.shared_labels, "exact_shared_labels"),
         (plan.box_edges, "exact_box_edges"),
         (plan.scroll_clip, "exact_scroll_clip"),
-        (plan.hover_look || plan.focus_look, "exact_hover_look"),
+        (plan.hover_look, "exact_hover_look"),
         (plan.focus_look, "exact_focus_look"),
         (plan.scroll_zoom, "exact_scroll_zoom"),
         (plan.image_fade, "exact_image_fade"),

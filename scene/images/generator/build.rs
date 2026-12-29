@@ -1077,6 +1077,13 @@ fn generate(table: &Value, suffix: &str) {
     let all = tables.len();
     tables.retain(|r| r["sparse_extension"] != true || optional::keeps(r));
     literal["reserved_arrays"] = (all - tables.len()).into();
+    // The two looks share a paint record. Only a hover needs its table.
+    if optional::named("focus_look") && !optional::named("hover_look") {
+        if let Some(row) = list(&table["tables"]).iter().find(|row| row["feature"] == "hover_look")
+        {
+            literal["records"].as_array_mut().unwrap().push(row.clone());
+        }
+    }
     generate_catalogue(&literal, suffix, false);
     if scene_colours() {
         generate_catalogue(table, suffix, true);

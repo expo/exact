@@ -3,6 +3,7 @@ use exact_scene::HoverFeedback;
 
 /// # Safety
 /// The caller holds the snapshot unchanged until it has copied the row.
+#[cfg(exact_hover_look)]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_hover_look(
     raw: *const c_void,

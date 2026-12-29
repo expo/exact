@@ -1472,6 +1472,7 @@ impl<const SELECT: u32> Sites<SELECT> {
 pub(crate) mod helpers;
 #[cfg(any(
     exact_hover_look,
+    exact_focus_look,
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
 ))]
 #[path = "publication/hover.rs"]
