@@ -347,7 +347,10 @@ impl SwiftHooks {
         sources.swift(focus, "accessibility/AccessFocus");
         sources.group("", &selection::element_access(plan, reloadable));
         if self.accessibility_acceptance {
-            sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
+            sources.group(
+                "tool/tests/accessibility",
+                &["Checks", "Reading", "Reference", "Tree"],
+            );
         }
         Ok(())
     }
@@ -463,6 +466,9 @@ impl SwiftHooks {
                 | "collection-items"
                 | "system-actions"
                 | "page-turn"
+                | "page-turn-manual"
+                | "page-turn-delay"
+                | "page-turn-routes"
                 | "a-rotor"
                 | "a-rotor-pages"
                 | "input-labels"

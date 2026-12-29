@@ -566,6 +566,46 @@ fn reading_turns_once_and_stops_at_the_last_page() -> Result<()> {
 }
 
 #[test]
+#[ignore = "taps Next without asking UIKit for a fresh tree on a simulator"]
+fn reading_keeps_the_mark_current_after_a_tap() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("page-turn-manual")?,
+        serde_json::json!([
+            {"last":"Last line of page 1", "marked":true},
+            {"last":"Last line of page 2", "marked":true},
+            {"last":"Last line of page 3", "marked":false},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "turns from a pushed page and an undimmed sheet on a simulator"]
+fn reading_turns_in_the_front_page() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("page-turn-routes")?,
+        serde_json::json!([
+            {"first":"Reader 2", "scrolled":true, "settled":true},
+            {"first":"Sheet 2", "scrolled":true, "settled":true},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "loads a page while a clock updates the scene on a simulator"]
+fn reading_waits_for_the_page_through_a_clock_tick() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("page-turn-delay")?,
+        serde_json::json!([
+            {"first":"Page 2", "scrolled":true, "settled":true},
+            {"first":"Page 3", "scrolled":true, "settled":true},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "resolves Magic Tap and Escape in a presented UIKit stack"]
 fn system_actions_follow_the_presentation() -> Result<()> {
     assert_eq!(

@@ -3,14 +3,34 @@ import UIKit
 
 @MainActor private final class PageTurn {
   static let key = unsafeBitCast(PageTurn.self, to: UnsafeRawPointer.self)
-  weak var marked: UITextView?
-  weak var pending: UIView?
+  weak var marked: UIView?
+  var pending: Request?
+
+  struct Paragraph: Equatable {
+    let node: UInt32
+    let generation: UInt32
+    let words: String
+  }
+
+  final class Request {
+    weak var source: UIView?
+    let button: UInt32
+    let before: [Paragraph]
+    enum Press { case requested, queued, finished }
+    var press = Press.requested
+
+    init(_ source: UIView, _ button: UInt32, _ before: [Paragraph]) {
+      self.source = source
+      self.button = button
+      self.before = before
+    }
+  }
 
   static func held(by host: SessionView) -> PageTurn? {
     objc_getAssociatedObject(host, key) as? PageTurn
   }
 
-  func mark(_ paragraph: UITextView?) {
+  func mark(_ paragraph: UIView?) {
     if marked !== paragraph {
       marked?.accessibilityTraits.remove(.causesPageTurn)
       marked = paragraph
@@ -37,13 +57,15 @@ extension SessionView {
     guard acknowledgement == nil, !applyingRevision, PageTurn.held(by: self)?.pending == nil,
       let scene = snapshot, let target = nextPageTarget(from: source, in: scene)
     else { return false }
+    let before = readingPage(source, scene)
+    guard !before.isEmpty else { return false }
     let turn = pageTurn()
-    turn.pending = source
-    let before = scene.header.revision
+    let request = PageTurn.Request(source, target.node, before)
+    turn.pending = request
     dispatchPress(target.node, generation: target.generation, snapshot: scene)
-    // A press that writes nothing has no frame to acknowledge.
-    DispatchQueue.main.async { [weak self] in
-      if self?.snapshot?.header.revision == before { turn.pending = nil }
+    if request.press == .requested {
+      turn.pending = nil
+      return false
     }
     return true
   }
@@ -54,22 +76,48 @@ extension SessionView {
     objc_setAssociatedObject(self, PageTurn.key, turn, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return turn
   }
+
+  fileprivate func paragraphs(_ scene: Snapshot, _ visit: (ExactSceneNode, UIView) -> Bool) {
+    let covered = coveredControllerRoots(self)
+    for id in scene.order.reversed() {
+      guard let view = views[id], let node = scene.node(id), node.kind == SceneKind.text.rawValue,
+        view.isAccessibilityElement, accessReachable(id, in: scene, covered: covered)
+      else { continue }
+      if let text = view as? UITextView {
+        guard text.isSelectable, !text.isEditable, text.hasText else { continue }
+      } else if !(view is UILabel && showsSelection(view)) {
+        continue
+      }
+      if visit(node, view) { return }
+    }
+  }
+
+  // Scrolling a paragraph into view on the same page does not turn it.
+  fileprivate func readingPage(_ source: UIView, _ scene: Snapshot) -> [PageTurn.Paragraph] {
+    var page = [PageTurn.Paragraph]()
+    paragraphs(scene) { node, view in
+      if view.isDescendant(of: source) {
+        let words = (view as? UITextView)?.text ?? view.accessibilityLabel ?? ""
+        page.append(.init(node: node.node, generation: node.generation, words: words))
+      }
+      return false
+    }
+    return page
+  }
 }
 
-// UIKit can ask again after scrolling or changing presentations without a new scene.
+// TextSelection supplies the concrete overload for a label with inline controls.
+private func showsSelection(_: some UIView) -> Bool { false }
+
 @MainActor func refreshPageTurn(_ host: SessionView) {
   guard let scene = host.snapshot else { return }
-  let covered = coveredControllerRoots(host)
-  var last: UITextView?
-  for id in scene.order.reversed() {
-    guard let text = host.views[id] as? UITextView, text.isSelectable, !text.isEditable,
-      text.isAccessibilityElement, text.hasText,
-      scene.node(id)?.kind == SceneKind.text.rawValue,
-      let window = text.window, text.showsSystemAction(in: window),
-      host.accessReachable(id, in: scene, covered: covered)
-    else { continue }
-    if host.nextPageTarget(from: text, in: scene) != nil { last = text }
-    break
+  var last: UIView?
+  host.paragraphs(scene) { _, view in
+    guard let window = view.window, let front = window.actionContainer,
+      view.isDescendant(of: front), view.showsSystemAction(in: window)
+    else { return false }
+    if host.nextPageTarget(from: view, in: scene) != nil { last = view }
+    return true
   }
   if let last {
     host.pageTurn().mark(last)
@@ -78,18 +126,45 @@ extension SessionView {
   }
 }
 
+// A wake can take a frame before the press runs. The press itself may only start a load.
+@MainActor func pagePressCompletion(_ host: SessionView, _ target: ExactSceneTarget)
+  -> ((Bool) -> Void)?
+{
+  guard let request = PageTurn.held(by: host)?.pending,
+    request.press == .requested, request.button == target.node
+  else { return nil }
+  request.press = .queued
+  return { [weak host] accepted in
+    guard let host, PageTurn.held(by: host)?.pending === request else { return }
+    request.press = .finished
+    if host.acknowledgement == nil { settlePageTurn(host, accepted) }
+  }
+}
+
 @MainActor func settlePageTurn(_ host: SessionView, _ accepted: Bool) {
-  guard let turn = PageTurn.held(by: host), let source = turn.pending else { return }
-  turn.pending = nil
-  guard accepted, let front = source.window?.actionContainer, source.isDescendant(of: front) else {
+  guard let turn = PageTurn.held(by: host), let request = turn.pending else { return }
+  guard accepted, let source = request.source, let front = source.window?.actionContainer,
+    source.isDescendant(of: front), let scene = host.snapshot
+  else {
+    turn.pending = nil
     return
   }
-  refreshPageTurn(host)
-  postReadingPage(host, .pageScrolled)
+  guard request.press == .finished, host.acknowledgement == nil else { return }
+  let page = host.readingPage(source, scene)
+  guard !page.isEmpty, page != request.before else { return }
+  turn.pending = nil
+  postReadingPage(host, source, .pageScrolled)
+}
+
+@MainActor func stopPageTurn(_ host: SessionView) {
+  guard let turn = PageTurn.held(by: host) else { return }
+  turn.mark(nil)
+  turn.pending = nil
+  objc_setAssociatedObject(host, PageTurn.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 
 @MainActor private func postReadingPage(
-  _: some UIView, _ notification: UIAccessibility.Notification
+  _: some UIView, _: UIView, _ notification: UIAccessibility.Notification
 ) {
   UIAccessibility.post(notification: notification, argument: nil)
 }

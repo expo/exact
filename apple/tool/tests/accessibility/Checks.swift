@@ -6,11 +6,13 @@ import UIKit
 // the tree of the hand-built screen (Reference.swift) in the same window, and no element that
 // shows a node is replaced by a state change. Writes Documents/accessibility.json.
 
-@MainActor func postReadingPage(_ host: SessionView, _ notification: UIAccessibility.Notification) {
-  guard CommandLine.arguments.contains("--page-turn") else {
+@MainActor func postReadingPage(
+  _ host: SessionView, _ source: UIView, _ notification: UIAccessibility.Notification
+) {
+  guard CommandLine.arguments.contains(where: { $0.hasPrefix("--page-turn") }) else {
     return UIAccessibility.post(notification: notification, argument: nil)
   }
-  let first = host.accessibilityElements?.first as? UITextView
+  let first = source.accessibilityElements?.first as? UITextView
   host.announcements.append([
     "first": first?.text ?? "", "scrolled": notification == .pageScrolled,
     "settled": host.acknowledgement == nil && !host.applyingRevision,
@@ -85,6 +87,11 @@ final class AccessibilityChecks {
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
     if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
+    if CommandLine.arguments.contains("--page-turn-delay") { return checkDelay(host, snapshot) }
+    if CommandLine.arguments.contains("--page-turn-routes") {
+      return checkReadingRoutes(host, snapshot)
+    }
+    if CommandLine.arguments.contains("--page-turn-manual") { return checkManual(host, snapshot) }
     if CommandLine.arguments.contains("--page-turn") { return checkPageTurn(host, snapshot) }
     if CommandLine.arguments.contains("--system-actions") {
       return checkActionsInPage(host, snapshot)

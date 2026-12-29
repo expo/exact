@@ -500,12 +500,20 @@ component App:
         button "Next page" press=nextPage -exact-accessibility-action="page-next"
 ```
 
-The last visible selectable paragraph tells iOS when to turn. The button's
-`press` should put the next page in reading order, starting with its first
-line. If you mount pages ahead of time, set `aria-hidden=true` on each
-inactive page and clear it when that page comes into view. On macOS,
-Android, the web, Linux and Windows, omit `-exact-accessibility-action`
-and keep the button for manual turns.
+Only the last visible selectable paragraph in the front page or sheet
+tells iOS to turn. This works with `user-select="text"` on the paragraph
+or its `article`, including paragraphs with inline links or symbols.
+Keep controls and clocks outside the selectable text.
+
+Have `press` replace the selectable paragraphs or change their text. If the
+next page takes time to load, keep the current paragraphs in place until
+the new ones are ready. iOS gets one notification when the new page
+appears. Put its first line first in reading order. If you mount pages
+ahead of time, set `aria-hidden=true` on each inactive page and clear it
+when that page comes into view.
+
+On macOS, Android, the web, Linux and Windows, omit
+`-exact-accessibility-action` and keep the button for manual turns.
 
 - **Reorder.** A row that can be dragged by a handle also gets "Move up" and "Move down" on iOS, macOS and Android. iOS and Android add "Move to" for each other list that takes the row. The host announces the move.
 - **Swipe to delete.** Give the row or [card](interactions.md#let-people-swipe-a-card-to-delete-it) a visible delete button too. The web, Linux and Windows refuse `delete` on either.

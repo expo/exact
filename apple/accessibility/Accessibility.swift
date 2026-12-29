@@ -821,6 +821,7 @@ import UIKit
     #endif
     func clearAccessibilityState() {
       stopAccessFocus(self)
+      stopPageTurn(self)
       accessObjects.removeAll()
       presentedStates.removeAll()
       liveRegionCadence.removeAll()
@@ -832,6 +833,7 @@ import UIKit
     }
   }
   private func stopAccessFocus(_: some UIView) {}
+  private func stopPageTurn(_: some UIView) {}
   func disposeAccess(_ view: SessionView) { view.clearAccessibilityState() }
   #if STATUS_ANNOUNCEMENTS
     @MainActor func announceBanner(_ view: SessionView, _ id: UInt32) { view.announceOpened(id) }
