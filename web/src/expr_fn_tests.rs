@@ -236,13 +236,28 @@ fn within(glyph: string) -> string = [
 ].filter(x => x.glyph == glyph).map(x => x.icon).join(",")
 
 type Row = { id: string }
+type Group = { title: string, items: Row[] }
+
+fn groups() -> Group[] = [
+  Group(title="North entrance of the station by the ticket office and platform", items=[Row(id="a"), Row(id="b")]),
+  Group(title="West entrance of the station by the taxi stand and bus terminal", items=[Row(id="c"), Row(id="d")])
+]
+
 source load() -> Row[]:
   url "https://expr.example/rows"
+source save() -> string:
+  url "https://expr.example/save"
+  method "POST"
 
 component App:
   resource rows = load() as shape Row[] else empty()
+  mutation saved as shape string
+  action submit:
+    send saved = save()
   derive on = rows.length > 1
   derive q = on ? "a" : "d"
+  derive group = groups().filter(x => x.items.map(y => y.id).includes(q)).map(x => x.title).join(",")
+  derive titles = groups().map(x => x.title + q).join(",")
   derive r1 = icons().filter(x => x.glyph == q).map(x => x.icon).join(",")
   derive r2 = icons().filter(x => x.filled && x.glyph != q).map(x => x.icon).join(",")
   derive r3 = icons().map(x => `${x.glyph == q}:${x.note ?? "-"}`).join(",")
@@ -253,7 +268,10 @@ component App:
   derive b2 = [!on ? "a branch supplies the first item, this one" : "a branch supplies the first item, that one", "the second item is long enough to be a constant list on its own", "and so is the third item"].map(x => q + x).join(",")
   view:
     column:
+      button "Save" press=submit
       if on:
+        text group testId="group"
+        text titles testId="titles"
         text r1 testId="r1"
         text r2 testId="r2"
         text r3 testId="r3"
@@ -275,9 +293,21 @@ component App:
         assert_eq!(html.matches(text).count(), copies, "{text}\n{html}");
     }
     assert!(html.matches("$list0").count() >= 4, "{html}");
-    let ids = ["r1", "r2", "r3", "one", "in1", "in2", "b1", "b2"].map(String::from);
+    let ids = [
+        "r1", "r2", "r3", "one", "in1", "in2", "b1", "b2", "group", "titles",
+    ]
+    .map(String::from);
     let expected = engine(source, &ids);
     assert_eq!(expected["r1"], "person.crop.circle");
+    assert!(expected["group"].starts_with("North"));
+    let unchecked = source
+        .replace(
+            "  mutation saved as shape string\n  action submit:\n    send saved = save()\n",
+            "",
+        )
+        .replace("      button \"Save\" press=submit\n", "");
+    let plain = build(&unchecked).unwrap();
+    assert_eq!(plain.matches("North entrance").count(), 1);
     let [shown] = pages(&[html], &ids).try_into().unwrap();
     assert_eq!(shown, expected);
 }

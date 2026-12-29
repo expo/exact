@@ -3,7 +3,7 @@
 use super::{swift_hooks::SwiftHooks, CapturedInputs, SwiftFiles};
 use crate::swift_sources;
 use exact_core_plan::BindingKey;
-use exact_pkg_webview::artifact_jail::{ARTIFACT_SANDBOX_CSP, IOS_WK_BLOCK_ALL_RULE_LIST_JSON};
+use exact_pkg_webview::artifact_jail::{WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES};
 use exact_plan::{EventKind, Plan};
 use exact_schema::{NodeType, PropId};
 use std::{fmt::Write, fs, path::Path, path::PathBuf};
@@ -194,17 +194,13 @@ impl Reader {
             *prepared => ["    prepared: host.readerPreparation.next.take,\n"];
         }
         let passive =
-            ARTIFACT_SANDBOX_CSP.replace("script-src 'unsafe-inline'", "script-src 'none'");
+            WEBKIT_DOCUMENT_CSP.replace("script-src 'unsafe-inline'", "script-src 'none'");
         let csp = if scripted {
-            format!("scripted ? {ARTIFACT_SANDBOX_CSP:?} : {passive:?}")
+            format!("scripted ? {WEBKIT_DOCUMENT_CSP:?} : {passive:?}")
         } else {
             format!("{passive:?}")
         };
-        writeln!(
-            swift,
-            "    csp: {csp}, rules: {IOS_WK_BLOCK_ALL_RULE_LIST_JSON:?})"
-        )
-        .unwrap();
+        writeln!(swift, "    csp: {csp}, rules: {WEBKIT_DOCUMENT_RULES:?})").unwrap();
     }
 }
 
