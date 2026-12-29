@@ -1501,7 +1501,10 @@ key disables narrowing for the whole kept loop or window. Among
 siblings, numbered duplicate occurrences keep ordinary invalidation.
 The first occurrence and unique keys still use their typed identities.
 While a panel waits, sites that can contain a node the tab selection reads
-render again. If one call fills a shared component's slot with a tab, a list
+render again. A role matters if it can be `tab`, `tablist` or `tabpanel`. An unknown
+value can be any role. Selection reads `aria-controls` only on a tab or a
+node with `aria-selected`.
+If one call fills a shared component's slot with a tab, a list
 that calls the same component can render again even with a plain text fill.
 Unrelated sites can stand (`rows_stand_while_a_tab_waits`). A panel that
 starts to wait takes one complete pass first. Each selection pass reads the
@@ -1568,6 +1571,11 @@ skips eight labels until the enclosing item changes under the same key
 (`a_guarded_component_reuses_rows_until_the_enclosing_item_changes`).
 A window that can affect tab selection still supplies its rows’
 panel facts. Check reachable component definitions and slot fills at mount.
+Each row keeps the five text properties used for tab selection as Contract
+values. Copying them into the selection tree reuses inline or shared text
+without allocating (`copying_tab_properties_keeps_inline_and_shared_text_without_allocating`).
+A panel fact occupies 144 bytes on 64-bit hosts
+(`a_tab_fact_has_no_window_path_storage`).
 
 A mounted window row can recheck up to 16 bindings and conditions in the
 row’s scope. Reuse requires equal values, the same cell reads and no
@@ -2324,6 +2332,8 @@ The AppKit engine resolves `scrollIntoView` in the ordered host command stream. 
 Native key input is limited to 256 UTF-8 bytes at decode and queue entry, including sessions without a key receiver. An Apple key event names one shown target. On AppKit and UIKit, collect enabled listeners from the live target up to its modal boundary. Deliver `keycapture` from outermost to innermost, then `keydown` from the target outwards. A scalar shortcut owns the key. A handler that takes a keyboard record or contains an event command lets the key continue unless a committed action calls `stopPropagation()`. Resolve the key and record after any bound arguments. Recheck the target generation and availability after each action. Keeping one event preserves the original field's recording policy for the key and all writes in the turn. `secure_key_captured_by_parent_is_absent_from_the_recorder` checks this on a password field.
 
 Publication is separate from turn commit. Taking a revision freezes its core epoch. When the pending delta only updates nodes in place, the adapter rebuilds those nodes' rows beside its last projection and reads one row per updated node; a created, removed or moved node and a route change are published from the delta's records, child lists and the router's entries (C9.2). A recovery, native navigation chrome and the changes C9.2 names walk the reader, since their rows depend on nodes the delta does not name. A native catalogue's scene producer takes whole tables and compares them with the previous ones, so there a property-only revision still costs that comparison and a copy of the tables in proportion to the published nodes; a receipt input to `exact-scene` that takes the delta's rows removes it. A revision the producer refuses numbers no host node: numbering runs on a staged copy. Acknowledgement releases that epoch, even if a newer turn has committed. Refusal abandons that publication without acknowledging it or reclaiming slots from it. The next take is a fresh whole snapshot of the latest committed reader. A receipt for a different session or document generation is refused before either publisher changes.
+
+The native tab bar reads a node by its host number and the position of its slot in the same projection. A splice updates those positions before the bar reads them. Rebuilding the bar needs no index over the contents of the pages it skips.
 
 A plan that calls `setRootFontSize` keeps the host's body size and the app's preference separately. A positive number fixes the size in points, a positive percentage follows the host and `medium` restores the host's size. The last valid command in a turn determines layout and inherited scene fonts in that revision. A refused turn keeps both prior values. A root-relative length reads the body even below a fixed-size parent. Resolve signed `rem` letter spacing against that body before measurement and inheritance. A descendant inherits the resulting distance in points. In a calculated font size, `rem` reads the session body font, percentages read the parent font, and viewport units read the current viewport in points. A resize or body-font change reevaluates the expressions that read that input and propagates changed sizes to their descendants. Box lengths that combine `rem` inside CSS math with the command still refuse at admission because their evaluator uses a fixed basis.
 

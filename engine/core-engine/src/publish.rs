@@ -387,9 +387,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         let tables = &mut next.tables;
                         let items = Some(tables.items.as_slice());
                         sites.publish_scene_wide(core, &numbers, items, &mut tables.sides);
-                        if let Some(nav) = native::with_bar::<SELECT, _>(next.nav.as_ref()) {
-                            sites.publish_tab_bars(&core.reader(), &numbers, tables, nav.tabbed);
-                        }
+                        sites.publish_tab_bars(core, &numbers, &mut next);
                         if let Some(fresh) = fresh_stacking {
                             sites.update_stacking_inputs(&mut next, &removed_slots, fresh);
                         } else {

@@ -820,7 +820,7 @@ component Recipe(name: string):
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
 - To edit a draft on a second screen, indent its route under the editor. In the editor, [provide](#provide-and-inject) the draft and its edit action. In the second screen, inject them as `draft: string` and `change: action(string)`, then write `input value=draft input=change aria-label="Meaning"`. Open it with `nav = push(nav, path("meaning"))`. For a link, set `navigate=follow` on the navigation root and have `follow(url: string)` call `nav = push(nav, url)` to stay in the same session. Each edit reaches the editor immediately. Back keeps the draft until the editor itself closes.
 - The outlet uses the parent’s bindings when the child or a component inside it needs an input that has no default and no other provider. The parent must be able to open on its own. If a push or replacement opens the child without its parent immediately below it, the child gets a fresh draft. It uses the editor’s query defaults and cannot edit a card farther down the stack.
-- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep [tasks](#timers) and resources that read another resource in the root (`syntax-child-request-place`, `syntax-child-request-state`).
+- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep resources that read another resource in the root, and [tasks](#timers) there or in [a component on the screen](#pause-while-a-page-is-covered) (`syntax-child-request-place`, `syntax-child-request-state`).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound render=build` shows a "Page not found" screen for a path that no route matches. `notfound render=build MyNotFound` shows your own component. The web needs `render=build` on this line. Without the line, the app opens no screen for such a path, and the web answers with a plain "Not found".
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
@@ -971,7 +971,7 @@ A component can also ask with its own state in three places:
 
 A component in a `for` row, or under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
 
-A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. A route's screen cannot own one.
+A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. A route's screen cannot own one, but [a component on it can](#pause-while-a-page-is-covered), except on the web.
 
 `resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
 
@@ -1702,7 +1702,7 @@ A component in a tab panel can own a task when all of these are true:
 
 Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
 
-A route's screen and an optional `match` arm cannot own a task (`syntax-child-request-place`). The timer runs in the root, which cannot read the state of one screen in the stack.
+A route's screen cannot own a task, and neither can a component in an optional `match` arm of the root (`syntax-child-request-place`). A component that the screen shows can own one if it declares a `state`: see [Pause while a page is covered](#pause-while-a-page-is-covered). The web refuses that task.
 
 When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 
@@ -1784,6 +1784,70 @@ component App:
 `performanceNow()` is the time in milliseconds since the app started, so a timer stores it in state, and a derive that reads that state updates on each tick. Run `contract vocab timers` for timer options, and `exact check` to see whether a host runs them.
 
 On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that the device sleeps. On iOS and Android, a timer that comes due during sleep runs once when the app returns to the front, and on macOS when the Mac wakes. On Linux and in most browsers, `performanceNow()` and the timers stand still during sleep. To measure across sleep on every host, for example to lock an app that was left for a minute, compare two readings of the [current time](#the-date).
+
+### Pause while a page is covered
+
+A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux and Windows. The web refuses it.
+
+```contract
+routes nav:
+  library "/" Library:
+    reader "/reader" Reader:
+      note "/note" Note
+
+component App:
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main(navigationKey=`${top(nav).id}`, navigate=follow, width="100%", height="100%"):
+      outlet
+
+component Library:
+  view:
+    column(position="absolute", inset=0, padding=16):
+      link(href="/reader"):
+        text("Open the book")
+
+component Reader:
+  view:
+    column(position="absolute", inset=0, padding=16):
+      row(role="timer"):
+        ReadingTime()
+      link(href="/note"):
+        text("Open the note")
+
+component ReadingTime:
+  state seconds = 0
+  action count:
+    seconds = seconds + 1
+  task clock when visitVisible():
+    every(1000, count)
+  view:
+    text(`${seconds} s`)
+
+component Note:
+  view:
+    column(position="absolute", inset=0, padding=16):
+      text("Note")
+```
+
+`visitVisible()` is false while:
+
+- another page covers this one, including a `fullscreen` page
+- a narrow window or the person hides the page's pane of a [`split`](navigation.md)
+- another tab is selected
+
+A sheet leaves the page below it on screen, so the value stays true. While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
+
+The visit goes on while the page is covered. Its state, scroll position and the tasks and requests without `visitVisible()` continue. When the page is back, an `every` task starts a new interval and does not make up for missed calls. A request asks when the page is first on screen, and asks again each time the page is back.
+
+- Write the call in a component that a route shows, or in one that such a component uses. Elsewhere it is refused (`type-visit-visible`, `syntax-visit-visible`). A request can be in the route's own component. A task must be in a component below it that has a `state`.
+- The component of the task cannot have a `role` that depends on its place, such as `timer` or `status`. Put the `role` on an element around the call, as here.
+- To count in the screen's own state, pass an action to the small component: `task clock` calls an action of its own, which calls that one.
+- `visitVisible()` does not tell whether the window is on screen. To pause when the window is minimized too, read [`exactPage()`](../../@main/modules/BUILTINS.md) in the root, `provide` it, and write `when visitVisible() && page.visibilityState == "visible"`.
+- Each window decides for its own pages.
+- Android refuses it in an app with a `split` (`route-split-target`). On iOS such an app needs [the standalone `core` build](platforms/ios.md#build-the-app).
+- On the web, keep the timer and its state in the root and compare the route, as in `task clock when top(nav).name == "reader"`.
 
 ### The date
 

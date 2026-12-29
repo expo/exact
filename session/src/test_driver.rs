@@ -371,7 +371,8 @@ pub fn check_calls(
             }
             let modules = crate::test_faults::module_calls(plan);
             if let Some((span, why)) = undeclared_call(std::slice::from_ref(step), plan, modules) {
-                return Err(format!("{span}: {why}"));
+                let on = crate::test_faults::platforms_with_call(step, app);
+                return Err(format!("{span}: {why}{on}"));
             }
         }
     }
