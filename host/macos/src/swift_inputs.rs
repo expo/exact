@@ -121,6 +121,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
                 || s.audio
                 || s.drag_files
                 || s.archive_plan.mac_show_file
+                || s.archive_plan.share_files
                 || s.archive_plan.app_upload
                 || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",
@@ -134,6 +135,8 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             s.archive_plan.playback.audio_level,
             "apple/video/AudioLevel.swift",
         ),
+        (s.video, "apple/video/VideoResolution.swift"),
+        (s.video_start, "apple/video/VideoStart.swift"),
         (s.video_poster, "apple/video/VideoPoster.swift"),
         (
             s.video_poster && s.video_controls,

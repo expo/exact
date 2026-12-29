@@ -132,13 +132,19 @@ pub enum Failure {
 /// The answer to a call, in the plan's value encoding.
 pub type Answer = Result<Vec<u8>, Failure>;
 
-/// The status and body of an HTTP reply, or why there is none.
-pub type Reply = Result<(u16, Table), String>;
+/// The status, headers and body of an HTTP reply.
+#[derive(Clone)]
+pub struct Reply {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Table,
+}
 
 #[derive(Clone)]
 pub struct Request {
     pub method: String,
     pub url: String,
+    pub headers: Vec<(String, String)>,
     pub body: Option<Table>,
 }
 
@@ -150,7 +156,7 @@ impl fmt::Debug for Request {
 
 impl Request {
     fn writes(&self) -> bool {
-        !matches!(self.method.as_str(), "GET" | "HEAD")
+        !self.method.eq_ignore_ascii_case("GET") && !self.method.eq_ignore_ascii_case("HEAD")
     }
 }
 
@@ -172,7 +178,7 @@ pub trait Services: Send {
 pub(crate) enum Message {
     Ask(Asked),
     Drop(u64),
-    Reply(Token, Reply),
+    Reply(Token, Result<Reply, String>),
     Wake(u64),
     Close,
 }
@@ -191,7 +197,7 @@ pub struct Replies(Sender<Message>);
 
 impl Replies {
     /// A reply that nobody waits for any more is dropped.
-    pub fn give(&self, token: Token, reply: Reply) {
+    pub fn give(&self, token: Token, reply: Result<Reply, String>) {
         let _ = self.0.send(Message::Reply(token, reply));
     }
 }

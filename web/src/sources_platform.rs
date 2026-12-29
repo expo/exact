@@ -8,6 +8,7 @@ pub(crate) fn platform(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) 
         plan.str(row.source),
         exact_plan_analysis::viewport::SOURCE
             | crate::wall_time::SOURCE
+            | exact_plan::FRAMES
             | exact_plan_analysis::page::SOURCE
             | "exactGeometry"
             | "exactNativeChain"

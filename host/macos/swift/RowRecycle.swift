@@ -165,7 +165,7 @@ struct MacTextImageKey: Hashable {
   let size: CGSize
   let scale: CGFloat
   let space: CGColorSpace
-  var inlineDark = false, centered = false
+  var dark = false, centered = false
 }
 
 typealias MacRowImages = MacImageClockCache<MacTextImageKey>
@@ -179,7 +179,9 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
   func makeKey() -> MacTextImageKey {
     MacTextImageKey(
       label: label, ink: ink, size: view.bounds.size, scale: scale, space: space,
-      inlineDark: label.runs.joined != nil && macViewIsDark(view), centered: centered)
+      dark: (label.runs.joined != nil || label.lineInk.changesWithAppearance)
+        && macViewIsDark(view),
+      centered: centered)
   }
   if macCoreOffMain, !centered, let list = view.enclosingScrollView as? SceneScrollView {
     guard utf8Count <= 64 else { return draw() }

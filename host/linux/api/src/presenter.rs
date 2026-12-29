@@ -51,6 +51,8 @@ pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection
 
 pub(super) const SCROLL_BY_REFUSAL: &str = "A Linux window that shows a collection cannot run `scrollBy` yet. Remove it from this entry. Its scrollers still answer `scrollMetrics` and send `scroll`.";
 
+pub const OPEN_REPAIR: &str = "On Linux only an app with an `iframe` runs `openURL`. In an app without one, use a link with the address in `href`, which opens in the browser.";
+
 pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pages of an `iframe`.
@@ -94,6 +96,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     for hint in missing.keys().filter_map(|key| match key.as_str() {
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
+        "command.openURL" => Some(OPEN_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         _ => None,
@@ -458,6 +461,8 @@ impl Provider {
             Self::TimedCommands => Self::TimedFacts,
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => Self::Reads,
             Self::Transfer => Self::Commands,
             Self::DataTransfer(window) => window.identity().0.presenter(false).base(),
             Self::MotionWindow(window) => window.identity().0.base(),
@@ -621,6 +626,8 @@ impl Provider {
             Self::Plain => "plain-v2",
             Self::Commands => "commands-v8",
             Self::Local => "local-v1",
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => "picture-cache-v1",
             Self::Reads => "reads-v1",
             Self::Sends => "sends-v1",
             Self::LocalCommands => "local-commands-v5",
@@ -684,6 +691,8 @@ impl Provider {
             Self::Plain => "exact-linux-desktop",
             Self::Commands => "exact-linux-commands",
             Self::Local => "exact-linux-local",
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => "exact-linux-picture-cache",
             Self::Reads => "exact-linux-reads",
             Self::Sends => "exact-linux-sends",
             Self::LocalCommands => "exact-linux-local-commands",
@@ -780,6 +789,7 @@ impl App {
         for source in plan.sources.iter() {
             match plan.str(source.name) {
                 "exactViewport" => viewport = true,
+                exact_plan::FRAMES => window = true,
                 "exactGeometry" if list_geometry(plan) => window = true,
                 "exactPage" => {}
                 "exactSurface" if self.surfaces.is_some() => {}
@@ -815,7 +825,12 @@ impl App {
         {
             select(Provider::Sends, DataWindow::Sends)
         } else {
-            select(Provider::Reads, DataWindow::Reads)
+            let reads = select(Provider::Reads, DataWindow::Reads);
+            #[cfg(feature = "picture-cache")]
+            if self.images.cache.is_some() && reads == Provider::Reads {
+                return Provider::CachedReads;
+            }
+            reads
         }
     }
 }

@@ -169,6 +169,9 @@ pub(super) fn subject(r: &Request, client: &Client) -> Result<Subject, Diagnosti
     if let Some(target) = &r.target {
         return Ok(Subject::named(target));
     }
+    if r.host == Some("macos") {
+        return Err(explained(ids::SESSION_NO_TARGET, "give a test id on macos"));
+    }
     if r.host.is_some_and(crate::is_ios) {
         return Err(explained(ids::SESSION_NO_TARGET, "give a test id on ios"));
     }

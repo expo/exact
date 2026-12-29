@@ -1,0 +1,26 @@
+plugins {
+    id 'com.android.library' version '9.4.1'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.21'
+}
+
+dependencyLocking { lockAllConfigurations() }
+
+android {
+    namespace = 'exact.local.card.sdk'
+    compileSdk = 36
+    defaultConfig { minSdk = 29 }
+    buildFeatures { compose = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// The app has the standard library of the compiler that builds it.
+kotlin { coreLibrariesVersion = '2.2.21' }
+dependencies {
+    constraints {
+        api('org.jetbrains.kotlin:kotlin-stdlib') { version { strictly '2.2.21' } }
+    }
+    implementation 'androidx.compose.material3:material3:1.4.0'
+}

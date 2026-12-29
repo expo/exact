@@ -52,7 +52,12 @@ impl Letter {
                 };
                 (!shape.is_empty()).then(|| {
                     let key = RasterKey::new(*picture, [1, 1], Fit::Fill, &shape, scale);
-                    Item::Image(Image { key, shape, group })
+                    Item::Image(Image {
+                        key,
+                        enlarged: None,
+                        shape,
+                        group,
+                    })
                 })
             }
         }

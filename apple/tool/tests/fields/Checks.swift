@@ -868,7 +868,8 @@ final class FieldChecks {
     address.setMarkedText("に", selectedRange: NSRange(1..<1))
     check(address.markedTextRange != nil, "marked text")
     check(
-      host.textView(address, shouldChangeTextIn: address.selectedRange, replacementText: "\n"),
+      address.delegate?.textView?(
+        address, shouldChangeTextIn: address.selectedRange, replacementText: "\n") == true,
       "the input method owns Return during composition")
     address.insertText("日")
     press("Width")
@@ -879,14 +880,16 @@ final class FieldChecks {
       guard let locked = area(label) else { return failures.append("missing \(label)") }
       let before = locked.selectedRange
       check(
-        !host.textView(locked, shouldChangeTextIn: NSRange(1..<2), replacementText: "x\ny")
+        locked.delegate?.textView?(
+          locked, shouldChangeTextIn: NSRange(1..<2), replacementText: "x\ny") == false
           && locked.text == "kept" && locked.selectedRange == before, "\(label) replacement")
       locked.insertText("x\ny")
       check(locked.text == "kept" && locked.selectedRange == before, "\(label) insert")
     }
     code.becomeFirstResponder()
     check(
-      !host.textView(code, shouldChangeTextIn: code.selectedRange, replacementText: "\nabcd!")
+      code.delegate?.textView?(
+        code, shouldChangeTextIn: code.selectedRange, replacementText: "\nabcd!") == false
         && code.text == "abcd" && code.selectedRange == NSRange(4..<4),
       "delegate maxlength \(code.text.debugDescription)")
     code.selectedRange = NSRange(0..<code.text.utf16.count)
@@ -1107,6 +1110,21 @@ final class FieldChecks {
     select(note, kept)
     await ask("Word", gone, "a note under the open dialog")
     check(note.selectedRange == kept, "moved \(note.selectedRange) under a dialog")
+    press("Done")
+
+    // The selection of an edit is an input of its own. The app must keep up with both.
+    let letters = "the green by the old mill road"
+    let line = host.views.values.compactMap { $0 as? UITextField }.first
+    for field in [line, note] as [TextInputView?] {
+      guard let field, field.becomeFirstResponder() else { return failures.append("missing field") }
+      select(field, NSRange(location: 0, length: field.textInputText.utf16.count))
+      for letter in letters {
+        field.insertText(String(letter))
+        try? await Task.sleep(nanoseconds: 5_000_000)
+      }
+    }
+    press("Save")
+    await expect("every letter") { shows("\(letters)/\(letters)") }
   }
 
   @MainActor private func checkStarts(_ host: SessionView) async {

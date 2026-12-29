@@ -153,7 +153,9 @@ impl Server {
                             thread::sleep(Duration::from_millis(10));
                         }
                     }
-                    if path.ends_with("/slow") || (reuse.is_some() && path.ends_with("/abort") && attempt == 2) {
+                    if path == "/arrival/photo" {
+                        thread::sleep(Duration::from_secs(1));
+                    } else if path.ends_with("/slow") || (reuse.is_some() && path.ends_with("/abort") && attempt == 2) {
                         thread::sleep(Duration::from_millis(700));
                     } else if reuse.is_none() {
                         thread::sleep(Duration::from_millis(200));

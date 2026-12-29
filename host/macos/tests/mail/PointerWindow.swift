@@ -345,7 +345,7 @@ extension ExactMacAppDelegate {
     send(.leftMouseDragged, origin.x + 12, y: origin.y + 4, at: t + 0.0625)
     until("the first move narrows the band without ending the pan") {
       text("pan-state") == "12/4/M/" && midpoint(thumb).x == origin.x + 12
-        && thumb.pointerTarget.touch >> 8 != 0
+        && thumb.pointerTarget.touch.panStartLength > 0
     }
     send(.leftMouseDragged, origin.x + 15, y: origin.y + 6, at: t + 0.09375)
     send(.leftMouseDragged, origin.x + 20, y: origin.y + 8, at: t + 0.125)

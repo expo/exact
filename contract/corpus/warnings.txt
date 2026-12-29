@@ -640,6 +640,14 @@ component App:
   view:
     image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)" alt="Add"
 ---
+== lower-surface-unknown
+type Hud = { score: number }
+component App:
+  resource hud = exactSurface("wrold") as shape Hud
+  view:
+    canvas surface=world() width="100%" height="100%":
+      text `${hud.score}`
+---
 == lower-symbol-unknown
 type Action = { label: string, icon: string }
 component App:

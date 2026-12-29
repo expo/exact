@@ -79,6 +79,12 @@ impl TerminalCompanion {
         })
     }
 
+    /// Whether the styles hide this node. A transition can still show it.
+    pub fn unseen(&self, scene: &Snapshot, node: u32) -> bool {
+        let own = |id| self.node(id)?.motion.as_ref()?.visible;
+        ancestors(scene, node).any(|id| own(id) == Some(false))
+    }
+
     /// The box that the `position-anchor` of this menu names.
     pub fn anchor(&self, menu: u32) -> Option<u32> {
         self.nodes.get(&menu)?.popover.as_ref()?.anchor

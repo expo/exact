@@ -16,6 +16,26 @@ use contract_syntax::{DesignSource, Span};
 use exact_forma as forma;
 use std::path::Path;
 
+/// A host can tint a template only if every path takes its colour from the caller.
+pub fn current_color_symbol(text: &str) -> Result<String, String> {
+    let svg = crate::icon_svg::read(text)?;
+    if let Some(reason) = svg.not_template {
+        return Err(format!("{reason}. To fix it, {}", svg.fix));
+    }
+    if !svg.current_color {
+        return Err("set fill=\"currentColor\" on every path".into());
+    }
+    Ok(exact_kernel_style::Icon {
+        sf: "",
+        view_box: &svg.view_box,
+        path: &svg.path,
+        svg: "",
+        role: None,
+        even_odd: svg.even_odd,
+    }
+    .form())
+}
+
 /// An icon as the build resolved it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Resolved {
@@ -53,9 +73,6 @@ pub(crate) fn is_refused(cx: &LowerCx, name: &str) -> bool {
 
 /// The SVG subset drawn as a tinted path ([`crate::icon_svg`]'s template).
 pub(crate) const TEMPLATE: &str = "filled `<path>`s in one opaque colour under the `<svg>`'s viewBox, all by one `fill-rule` (nonzero or evenodd), with no stroke, transform, opacity or other element";
-
-/// An icon's SVG's most bytes.
-const MAX_SVG: usize = 64 * 1024;
 
 /// Whether a target draws SF Symbols.
 fn apple(target: &str) -> bool {
@@ -219,9 +236,8 @@ fn svg_of(
     }
     String::from_utf8(bytes)
         .map_err(|e| e.to_string())
-        .and_then(|t| Ok((t.len(), crate::icon_svg::read(&t)?)))
-        .and_then(|(len, svg)| match &svg.not_template {
-            None if len > MAX_SVG => Err(format!("it is over {} KiB", MAX_SVG / 1024)),
+        .and_then(|t| crate::icon_svg::read(&t))
+        .and_then(|svg| match &svg.not_template {
             Some(why) if home.package.is_some() => Err(format!(
                 "a package's pictures are one-colour templates in v1 ({TEMPLATE}), and this is not ({why}). To fix it, {}",
                 svg.fix

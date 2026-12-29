@@ -10,7 +10,7 @@
 | Id | Statement | Check | Status |
 |---|---|---|---|
 | `1060/single-locale-manifest` | Supported locales are declared once in `app.json` (`locales`); native builds derive bundle localizations, `supportsRtl`, and Android locale config from that declaration, and single-locale apps ship zero locale tables (`P9`). | — | unmeasured |
-| `1060/core-locale` | Initializers read the launch table, and each accepted place change updates live translations and the resolved locale together (§2). | `cargo test -p exact-core-plan --test localized` | holds |
+| `1060/core-locale` | Initializers read the launch table, and each accepted place change updates live translations and the resolved locale together (§2). | `cargo test -p exact-core-plan --test all localized::` | holds |
 | `1060/session-language` | The session settles the catalog, format tag and resolved time locale together, or keeps the previous choice if the action fails (§2). | `cargo test -p exact-core-engine --test all locale::` | holds |
 | `1060/compile-time-catalog-audit` | One JSON catalog per locale backs `t("key", name=value)` and is checked at compile time for missing keys, unused keys, placeholder mismatches, and untranslated accessibility labels. | `cargo test -p exact-plan --lib i18n::tests::catalog_audit_catches_missing_unused_mismatch_and_untranslated_ax_labels` | holds |
 | `1060/pre-pixel-plural-select` | A plural or select message compiles at build time into one plain text per arm and a choice of key by CLDR's rules, the same on every host. | `cargo test -p exact-core-engine --test all locale::a_plural_follows_the_count_in_the_language_of_its_table` | holds |

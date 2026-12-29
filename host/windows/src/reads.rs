@@ -93,6 +93,7 @@ pub(crate) fn provider<C: Sources>(
     calls: &C,
     _http: &Carrier,
     _wake: std::sync::Weak<impl Fn() + Send + Sync + 'static>,
+    #[cfg(feature = "artwork")] detail: crate::detail::Detail,
 ) -> Result<Option<Install<C>>, String> {
     if let Some(preview) = calls.preview().cloned() {
         return Ok(Some(Box::new(move |host| {
@@ -102,7 +103,6 @@ pub(crate) fn provider<C: Sources>(
     }
     #[cfg(feature = "artwork")]
     if let Some(artwork) = calls.artwork().cloned() {
-        let detail = crate::detail::Detail::default();
         let web = match web_pictures(_plan, calls) {
             true => Some(crate::web_pictures::open(
                 artwork.codec.clone(),

@@ -161,7 +161,7 @@ internal fun ExactActivity.captureCanvases() {
         scene,
         captureGrants,
         files = { AppFiles.forApp(filesDir, cacheDir) },
-        viewOf = { dialogHost.sheetCanvasFor(it) ?: canvasView },
+        viewOf = ::canvasOf,
     ) { revision, node, generation, value ->
         owner.execute {
             val h = sessionHandle

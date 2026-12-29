@@ -10,6 +10,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     let dialogs_path = tmp.path().join("Dialogs.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("dialog_anchor");
+    fs::write(tmp.path().join("ExactShareReads.json"), r#"["app:/data"]"#).unwrap();
 
     fs::write(
         &anim_path,

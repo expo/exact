@@ -295,19 +295,21 @@ fn project_stacks_small_and_large_route_tables_preserve_last_duplicate_and_split
 
     small_router.tabs[0].stack.pop();
     let root = project_stacks_for_viewport(&table, &small_router, &[], &splits, wide);
-    let layout = exact_route::active_split_layout(
-        &small_router,
-        &root,
-        splits[..].into(),
-        wide,
-        0,
-        1024,
-        false,
-        true,
-    );
-    assert_eq!(layout.placeholder, Some((1, 1)));
-    assert_eq!(layout.columns[0].width_px, 280);
-    assert_eq!(layout.columns[1].width_px, 744);
+    for (placeholder, widths) in [(Some((1, 1)), &[280, 744][..]), (None, &[1024])] {
+        let layout = exact_route::active_split_layout(
+            &small_router,
+            &root,
+            splits[..].into(),
+            wide,
+            0,
+            1024,
+            false,
+            placeholder.is_some(),
+        );
+        assert_eq!(layout.placeholder, placeholder);
+        let actual: Vec<_> = layout.columns.iter().map(|c| c.width_px).collect();
+        assert_eq!(actual, widths);
+    }
 
     let large_stack: Vec<Entry> = (0..12)
         .map(|i| {

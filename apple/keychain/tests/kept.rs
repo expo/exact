@@ -396,3 +396,16 @@ fn a_rust_data_source_reads_and_keeps_only_the_secrets_it_names() {
     let storage = absent.give(Need::Storage("{}".into()));
     assert!(matches!(storage, Given::Refused(why) if why.contains("has no storage")));
 }
+
+#[test]
+fn widget_read_before_the_first_write_never_adds_a_lease_mark() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let store = store(&ops, dir.path());
+    let missing = store.read_only("token");
+    assert!(ops.items.lock().unwrap().is_empty());
+    assert!(missing.unwrap_err().starts_with("secret EUNAVAILABLE: "));
+    assert_eq!(store.read("token"), Ok(None));
+    assert_eq!(store.read_only("token"), Ok(None));
+    store.write("token", None, Some(KEY)).unwrap();
+    assert_eq!(store.read_only("token"), Ok(Some(KEY.into())));
+}

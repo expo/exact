@@ -184,7 +184,7 @@ component Quote(points: number):
     assert_eq!(style("Percentage"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'%;')");
     assert_eq!(
         style("Padding"),
-        r#"'padding-left:'+(((String($p[0])+"%"))===0?'0':((String($p[0])+"%"))+'px')+';'"#
+        "('padding-left:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid padding-left');return v})($p[0])+'%;')"
     );
 
     let invalid = source.replace(

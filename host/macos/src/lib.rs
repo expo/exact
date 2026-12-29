@@ -140,7 +140,7 @@ pub struct MacosAppConfig {
     pub version: String,
     pub build_number: String,
     pub minimum_os: String,
-    /// The manifest's language, and the development region of the bundle.
+    /// The manifest's language, used as the development region when the bundle lists no languages.
     pub lang: String,
     pub start_url: String,
     pub window: WindowConfig,

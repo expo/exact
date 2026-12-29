@@ -422,6 +422,7 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
                 // a roster function (`LLP 1235` D1). A `fn` in another file that this file
                 // did not `use` never captures an external data source name (`scope_review.rs`).
                 match (&*field.name, &mut field.value) {
+                    ("default", _) => {}
                     ("pages", Expr::Call(source, args, span))
                         if !r.scope.names.contains_key(&(Kind::Call, source.clone()))
                             && !r.scope.roster.is_some_and(|f| f(source))

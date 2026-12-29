@@ -583,8 +583,18 @@ impl<R> Rows<R> {
         if self.is_empty() {
             return None;
         }
-        let (block, at) = self.find(*key).ok()?;
-        Some(&self.block(block)[at].1)
+        self.look_up(*key)
+    }
+
+    #[inline(never)]
+    fn look_up(&self, key: u64) -> Option<&(R, String)> {
+        let block = match &self.repr {
+            Repr::Empty => return None,
+            Repr::Flat(v) => v,
+            Repr::Chunked(c) => c.chunks.get(c.seek(key))?.as_slice(),
+        };
+        let at = search(block, key).ok()?;
+        Some(&block[at].1)
     }
 
     #[inline]

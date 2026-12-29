@@ -309,14 +309,19 @@ struct ImageLoadMain {
     let snap = host.snapshot!
     let view = SceneImageView()
     var last: UInt32 = 20
-    func rebind(_ source: String, kind: UInt32 = 2, font: UIFont? = nil) {
+    func rebind(_ source: String, kind: UInt32 = 2, font: UIFont? = nil, scale: UInt32 = 0) {
       let next = last + 1
       snap.nodes[next] = ExactSceneNode(node: next, generation: 1)
       snap.names[next] = "Delete"
       snap.fonts[next] = font
+      snap.styles[next] = ExactSceneImageStyle(symbol_rendering: scale << 3)
       snap.setSource(next, kind: kind, source: source)
       view.imageBlur = (4, { _, _, _ in nil })
       host.resetRecycledImage(last, view, next: next)
+      if scale != 0 {
+        let sameScale = snap.styles[last]?.symbol_rendering == scale << 3
+        check((view.displayedImage != nil) == sameScale, "the recycled star ignored its scale")
+      }
       // The host's common reset clears the leaving item's name.
       (view.accessibilityLabel, view.isAccessibilityElement) = (nil, false)
       last = next
@@ -343,6 +348,11 @@ struct ImageLoadMain {
     check(drawn != nil, "the symbol was not drawn")
     rebind("star")
     check(view.layer.contents.map { $0 as AnyObject } === drawn, "the same symbol was drawn again")
+    rebind("star", scale: 1)
+    let small = host.pendingImageSizes[last]!.0.width
+    rebind("star", scale: 3)
+    check(host.pendingImageSizes[last]!.0.width > small, "a recycled star kept the small width")
+    rebind("star", scale: 3)
     let star = view.image
     rebind("heart")
     check(view.image != nil && view.image != star, "the leaving item's symbol stayed")
@@ -442,6 +452,15 @@ struct ImageLoadMain {
     symIds = [100, 1]
     check(!host.buttonSymbolUpdate(snap, &symIds, symBtn), "unchanged buttonSymbolUpdate must skip")
     check(symBtn.symbolImage === initialImg, "unchanged update replaced button symbol")
+    snap.styles[1] = ExactSceneImageStyle(symbol_rendering: 1 << 3)
+    symIds = [100, 1]
+    check(host.buttonSymbolUpdate(snap, &symIds, symBtn), "button ignored a change of scale")
+    check(symBtn.symbolConfig == UIImage.SymbolConfiguration(scale: .small),
+      "button lost the small scale")
+    snap.styles[1] = nil
+    symIds = [100, 1]
+    check(host.buttonSymbolUpdate(snap, &symIds, symBtn) && symBtn.symbolConfig == nil,
+      "button kept the small scale")
     if #available(iOS 17.0, *) {
       host.traitOverrides.userInterfaceStyle = .light
       host.traitOverrides.legibilityWeight = .regular
@@ -929,6 +948,7 @@ struct ImageLoadMain {
     checkImageJump()
     checkRecycledSymbol()
     checkVariableSymbol()
+    checkSymbolScale()
     checkAbandonedDownloads()
     print("IMAGE_LOAD_RUNTIME_PASSED")
     exit(0)
@@ -1021,10 +1041,14 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         String::from_utf8_lossy(&nm_all.stdout)
     );
     for forbidden in [
+        "scaledSymbol",
+        "symbolScale",
         "variableSymbol",
         "variableButtonSymbol",
         "updateAssetPriority",
         "loadCachedRemote",
+        "ImageArrival",
+        "CATransition",
         "ImageLoadHost",
         "notifyImageLoadedHook",
         "notifyImageFailedHook",
@@ -1071,10 +1095,11 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         fs::write(
             &harness_path,
             format!(
-                "{}\n{}\n{}\n{}\n{}\nfinal class SceneButton: UIButton {{ var symbolImage: UIImage?; var symbolKey: AnyHashable?; var symbolTint: UIColor?; var symbolPainted = false; var symbolConfig: UIImage.SymbolConfiguration? }}\n{}",
+                "{}\n{}\n{}\n{}\n{}\n{}\nfinal class SceneButton: UIButton {{ var symbolImage: UIImage?; var symbolKey: AnyHashable?; var symbolTint: UIColor?; var symbolPainted = false; var symbolConfig: UIImage.SymbolConfiguration? }}\n{}",
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../image-pipeline/SymbolPaint.swift"),
                 include_str!("../../image-pipeline/SymbolValue.swift"),
+                include_str!("../../image-pipeline/SymbolScale.swift"),
                 include_str!("images/VariableSymbol.swift"),
                 include_str!("../../image-pipeline/ButtonSymbol.swift"),
                 IMAGE_LOAD_HARNESS_SWIFT
@@ -1113,6 +1138,7 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
                     "image-pipeline/BoxEdges.swift",
                     "image-pipeline/ImageEdges.swift",
                     "share-preview/None.swift",
+                    "share-files/NoFiles.swift",
                     "swift/Share.swift",
                     "swift/ShareRequest.swift",
                 ]

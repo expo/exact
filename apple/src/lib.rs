@@ -75,10 +75,14 @@ pub use settings::store as root_settings;
 mod box_edges;
 #[cfg(exact_hover_look)]
 mod hover_look;
+#[cfg(exact_image_fade)]
+mod image_fade;
 #[cfg(exact_inset_clip)]
 mod inset_clip;
 #[cfg(all(exact_native, exact_keyboard_context))]
 mod keyboard_context;
+#[cfg(exact_text_line_ink)]
+mod line_ink;
 #[cfg(all(exact_native, exact_list_rotors))]
 mod list_rotors;
 #[cfg(exact_mac_meter)]
@@ -848,42 +852,8 @@ pub unsafe extern "C" fn exact_session_take_clipboard(
     }
 }
 
-/// The session's committed wake result, which an Apple host reads after each take
-/// (LLP 1172.008.001 D2). `incarnation` and `revision` order deliveries, so the host can
-/// skip intermediate ones and drop stale or repeated ones.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WakeRecord {
-    pub incarnation: u64,
-    pub revision: u64,
-    pub held: bool,
-}
-
-#[cfg(all(any(exact_wakelock, test), not(exact_apple_canvas)))]
-impl WakeRecord {
-    pub fn read(engine: &CoreEngine) -> Self {
-        let state = engine.wakelock();
-        Self {
-            incarnation: state.incarnation,
-            revision: state.revision,
-            held: state.held,
-        }
-    }
-}
-
-/// # Safety
-/// The session is live and `out` is writable. Returns false, leaving `out` as it was,
-/// where the session has no engine.
-#[cfg(all(any(exact_wakelock, test), not(exact_apple_canvas)))]
-#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
-pub unsafe extern "C" fn exact_session_wakelock(raw: *const Session, out: *mut WakeRecord) -> bool {
-    let (Some(loaded), Some(out)) = (raw.as_ref().and_then(|s| s.engine.as_ref()), out.as_mut())
-    else {
-        return false;
-    };
-    *out = WakeRecord::read(&loaded.engine);
-    true
-}
+mod window_requests;
+pub use window_requests::*;
 
 /// A scene supplies its allowed directions and actual interface orientation together.
 /// Zero is an unknown observation. All masks use the plan's orientation bit order.
@@ -1227,8 +1197,10 @@ fn take_facts<T>(
 }
 #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
 mod activities;
-#[cfg(any(exact_page, all(test, not(exact_core_product))))]
+#[cfg(any(exact_page, exact_scene_capture, all(test, not(exact_core_product))))]
 mod page;
+#[cfg(any(exact_frame_counts, not(exact_core_product)))]
+pub use exact_core_plan::host_facts::FrameCounts;
 #[cfg(all(
     target_vendor = "apple",
     any(exact_widget_values, all(test, not(exact_core_product)))
@@ -1236,6 +1208,39 @@ mod page;
 pub mod widget_values;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
+
+/// Returns the trackpad threshold, or a negative value for a gesture without a pinch.
+///
+/// # Safety
+/// The bytes must be readable for the duration of the call.
+#[cfg(all(
+    exact_host_appkit,
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_pinch)
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_pinch_threshold(bytes: *const u8, len: usize) -> f64 {
+    read(bytes, len)
+        .ok()
+        .and_then(exact_core_plan::presentation::pinch_threshold)
+        .unwrap_or(-1.)
+}
+
+/// Whether a gesture row in a pinch app also tracks the primary mouse button.
+///
+/// # Safety
+/// The bytes must be readable for the duration of the call.
+#[cfg(all(
+    exact_host_appkit,
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_pinch)
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -> bool {
+    read(bytes, len).is_ok_and(|spec| {
+        exact_core_plan::presentation::appkit_clauses(spec) != (false, false, false)
+    })
+}
 
 /// # Safety
 /// The caller owns the live AppKit session exclusively for this turn.
@@ -1355,7 +1360,7 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
 #[cfg(exact_native)]
-pub use exact_core_plan::lists::SECTION_REORDER;
+pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
 #[cfg(exact_host_appkit)]
 pub use exact_core_plan::ListRows;
 #[cfg(not(exact_core_no_std))]

@@ -1,5 +1,5 @@
-prepare = "cargo build -p exact-cli --bins && cargo test -p exact-session --test handles_ios --no-run"
-check = "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --test handles_ios -- --ignored --nocapture"
+prepare = "cargo build -p exact-cli --bins && cargo test -p exact-session --test all --no-run"
+check = "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --test all handles_ios:: -- --ignored --nocapture"
 
 builds = "Preparation compiles shared artifacts or selects generated inputs consumed by this check."
 

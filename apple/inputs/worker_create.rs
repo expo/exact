@@ -1,4 +1,4 @@
-//! Start a worker session from a plan, with the text measurer that the host gives it.
+//! Start a worker session from a plan, with the text measurer that the host gives it, and end it.
 use super::*;
 
 /// # Safety
@@ -89,4 +89,22 @@ pub unsafe extern "C" fn exact_worker_create_styled_inputs(
         links,
         move || Box::new(PlatformStyledMeasure(measure)),
     )
+}
+
+impl Drop for WorkerSession {
+    fn drop(&mut self) {
+        let old_wake = {
+            let mut m = self.meta.0.lock().unwrap();
+            m.closed = true;
+            self.meta.1.notify_all();
+            m.wake.take()
+        };
+        // Dropping the handle signals stop. The AppKit worker owns every
+        // callback context, so the window never needs to wait for the join.
+        #[cfg(not(exact_host_appkit))]
+        if let Some(worker) = self.worker.take() {
+            worker.stop_and_join();
+        }
+        drop(old_wake);
+    }
 }

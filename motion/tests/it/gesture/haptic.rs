@@ -82,7 +82,7 @@ fn a_swipe_plays_the_cues_it_chooses_and_changes_them_under_the_finger() {
 }
 
 #[test]
-fn only_a_change_of_cues_keeps_the_registration() {
+fn a_swipe_can_change_without_replacing_its_recognizers() {
     let mut runtime = GestureRuntime::new();
     let kept = "tap(taps=2); swipe(both, knee=64, haptic=none); simultaneous(0, 1)";
     runtime.register_dsl(1, kept).unwrap();
@@ -95,13 +95,58 @@ fn only_a_change_of_cues_keeps_the_registration() {
         ("tap(taps=2); swipe(both, haptic=both)", false),
         (
             "tap(taps=2); swipe(both, knee=65); simultaneous(0, 1)",
+            true,
+        ),
+        ("tap(taps=2); swipe(left); simultaneous(0, 1)", true),
+        (
+            "tap(taps=2); swipe(both, scroll=block); simultaneous(0, 1)",
             false,
         ),
-        ("tap(taps=2); swipe(left); simultaneous(0, 1)", false),
         ("tap(taps=3); swipe(both); simultaneous(0, 1)", false),
         ("swipe(both, haptic=loud)", false),
         ("", false),
     ] {
         assert_eq!(runtime.retune(1, kept, to), expected, "{to}");
+    }
+}
+
+#[test]
+fn a_held_swipe_keeps_the_original_width_and_uses_the_new_bounds() {
+    use PointerPhase::{Down, Move, Up};
+    for sign in [-1., 1.] {
+        let (mut engine, mut runtime) = (Engine::new(), GestureRuntime::new());
+        let original = "swipe(both, knee=64)";
+        let side = if sign > 0. { "right" } else { "left" };
+        let short = format!("swipe({side}, knee=20%, haptic=both, resistance=0.5)");
+        runtime.register_host(&mut engine, 7, original).unwrap();
+        runtime.measure(7, 200.);
+        let mut t = 0.;
+        let mut step = |runtime: &mut GestureRuntime, engine: &mut Engine, phase, dx: f64| {
+            t += 0.1;
+            let input = PointerSample::new(1, phase, dx * sign, 0., t);
+            runtime.step_host(input, &[7], engine).unwrap()
+        };
+        let shown = |engine: &Engine| engine.value(7, Property::Translate).unwrap().x * sign;
+        step(&mut runtime, &mut engine, Down, 0.);
+        step(&mut runtime, &mut engine, Move, 5.);
+        step(&mut runtime, &mut engine, Move, 53.);
+        runtime.measure(7, 400.);
+        assert!(runtime.retune(7, original, &short));
+        assert_eq!(shown(&engine), 48.);
+        for (x, expected, cues) in [(53., 48., 0), (63., 53., 0), (33., 36., 1)] {
+            let events = step(&mut runtime, &mut engine, Move, x);
+            assert_eq!(shown(&engine), expected);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, GestureProgramEvent::Haptic(_)))
+                    .count(),
+                cues
+            );
+        }
+        let events = step(&mut runtime, &mut engine, Up, 33.);
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, GestureProgramEvent::Commit(_))));
     }
 }

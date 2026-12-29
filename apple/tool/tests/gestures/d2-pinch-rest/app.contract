@@ -1,0 +1,16 @@
+component App:
+  state columns = 3
+  state releases = 0
+  action zooming(scale: number, x: number, y: number):
+    columns = round(3 / scale)
+  action settled(scale: number, x: number, y: number):
+    if x > 100 && y > 220 && round(3 / scale) == 2:
+      releases = releases + 1
+  view:
+    column padding-top=100:
+      text `${columns} columns, ${releases} releases`
+      scroll width=300 height=400 testId="grid" gesture="pinch(min-delta=0.05)" pinch=zooming pinchrelease=settled:
+        row flex-wrap="wrap":
+          for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] key=n:
+            text `Tile ${n}` width=`${100 / columns}%` height=100
+        button "Last" press=zooming(1, 0, 0)

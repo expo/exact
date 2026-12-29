@@ -1,0 +1,4 @@
+module:
+  requires notifications.push
+  view probe-view:
+    prop title: string = "Probe"

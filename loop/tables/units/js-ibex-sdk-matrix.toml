@@ -9,7 +9,7 @@ cd "$work/js/ibex/sdk-matrix"
 bun install --frozen-lockfile --ignore-scripts
 bun bundle.mjs "$work/bundles"
 '''
-check = 'S2_BUNDLES="$EXACT_HOURLY_PRODUCTS/bundles" cargo test --locked --release -p exact-js-ibex --test sdk_matrix_15 -- --ignored --exact pinned_sdk_matrix_on_ibex3 --nocapture'
+check = 'S2_BUNDLES="$EXACT_HOURLY_PRODUCTS/bundles" cargo test --locked --release -p exact-js-ibex --test all -- --ignored --exact sdk_matrix_15::pinned_sdk_matrix_on_ibex3 --nocapture'
 
 builds = "Cargo builds the release matrix test against bundles prepared in the private product directory."
 exclusive = ["build-directory"]
