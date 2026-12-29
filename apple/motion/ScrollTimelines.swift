@@ -53,17 +53,11 @@ import UIKit
         self, selector: #selector(preferenceChanged(_:)),
         name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
-    let resolve = timelineResolver(rows, snapshot)
+    let resolve = timelineResolver(rows, snapshot, session)
     targets.removeAll(keepingCapacity: true)
     withoutMotionActions {
       for (id, row) in rows where row.timeline.consumer != 0 {
-        let name = row.timeline.consumer
-        let resolved = resolve(id, name)
-        let subject = resolved ?? id
-        let timeline = rows[subject]?.timeline
-        let named = timeline?.view?.name == name && timeline?.source != name
-        let view = ViewTimeline(name, subject, named ? timeline?.view : nil, session, snapshot)
-        guard let source = view?.source ?? (named ? nil : resolved) else {
+        guard let (source, view) = resolve(id, row.timeline.consumer) else {
           host.seek(id, specs: row.specs, progress: nil, on: session)
           continue
         }
@@ -109,16 +103,7 @@ import UIKit
     guard session.views[id] === scroll, let consumers = targets[id] else { return }
     let visible = scroll.bounds.inset(by: scroll.adjustedContentInset)
     let content = scroll.contentSize
-    let offset: CGFloat
-    let extent: CGFloat
-    if rows[id]?.timeline.horizontal == true {
-      extent = content.width - visible.width
-      offset = scrollsLeft(session, id) ? extent - visible.minX : visible.minX
-    } else {
-      extent = content.height - visible.height
-      offset = visible.minY
-    }
-    let named = (min(max(0, Double(offset)), Double(extent)), Double(extent))
+    let named = ScrollProgress(visible, content, rows[id]?.timeline, scrollsLeft(session, id))
     for (node, view) in consumers {
       guard let row = rows[node] else { continue }
       let t = row.timeline
@@ -127,11 +112,7 @@ import UIKit
         continue
       }
       guard rows[id]?.timeline.drag != true else { continue }
-      let (at, extent) = named
-      let a = Double(t.start) * (t.percentMask & 1 == 0 ? 1 : extent / 100)
-      let b = Double(t.end) * (t.percentMask & 2 == 0 ? 1 : extent / 100)
-      let progress = b > a ? (at - a) / (b - a) : (at < a ? -1.0 : 1.0)
-      host.seek(node, specs: row.specs, progress: extent > 0 ? progress : nil, on: session)
+      host.seek(node, specs: row.specs, progress: named.progress(t), on: session)
     }
   }
 }

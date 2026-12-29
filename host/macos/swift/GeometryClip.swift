@@ -23,6 +23,7 @@ class MacGeometryClip: NSClipView {
 
   private func changed(_ fields: UInt8) {
     guard let scroll = superview as? SceneScrollView, let host = scroll.host else { return }
+    sampleMacScrollTimeline(scroll)
     host.scrollGeometry.schedule(host, node: scroll.nodeId, fields: fields)
   }
 }

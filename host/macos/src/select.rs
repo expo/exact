@@ -670,6 +670,9 @@ selection_flags! {
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        timelines: false,
+        view_timelines: false,
+        scroll_timelines: false,
         drag_timelines: false from exact_core_link::plan_uses_drag_timelines(plan),
         press_look: true [hint] from exact_core_link::plan_uses_press_feedback(plan),
         press_cues: true [hint] from selection::press_haptics(plan),
@@ -1076,6 +1079,13 @@ pub(crate) fn select_with_modules(
     account: bool,
 ) -> SelectedPlan {
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
+    if s.fades {
+        let (named, view) = exact_apple_tool::build::timelines(plan);
+        s.timelines = named || view;
+        s.view_timelines = view;
+        s.scroll_timelines =
+            s.scroll && (view || named && has_style(plan, StyleId::ScrollTimelineName));
+    }
     // The account view posts a press. Core resolves the window target itself.
     // AppKit's href handler would send a native event this view cannot take.
     if account && s.hrefs && s.multi_window && !s.external_links && only_blank_links(plan) {

@@ -984,6 +984,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   @objc private func handleBoundsDidChange(_ notification: Notification) {
+    sampleMacScrollTimeline(self)
     if settlingDocument { return }
     if deferredDisplays != nil,
       !preparedBand.contains(shownBand.insetBy(dx: -60, dy: -120))

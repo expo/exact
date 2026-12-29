@@ -1,5 +1,6 @@
 import AppKit
 
+func sampleMacScrollTimeline(_: NSView?) {}
 let macosHasSnap = true
 
 let macosHasVisualEffects = false
