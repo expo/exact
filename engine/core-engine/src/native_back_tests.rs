@@ -813,6 +813,37 @@ component App:
     }
 }
 
+#[cfg(exact_host_appkit)]
+#[test]
+fn hidden_window_commands_leave_the_native_toolbar() {
+    let mut host = presented(
+        r#"component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="mail" display=(step == 2 ? "none" : "flex") testId="bar":
+        button "Archive" id="archive" press=next
+        button "Share" id="share" press=next display=(step == 1 ? "none" : "flex")
+      button "Next" press=next testId="next"
+"#,
+    );
+    let bar = host.node("bar");
+    let mut states = Vec::new();
+    for step in 0..4 {
+        if step != 0 {
+            assert!(host.apply(&Op::Press("next")).contains("Accepted"));
+            host.apply(&Op::Present);
+        }
+        states.push((
+            host.scene.rows::<ChromeItem>().len(),
+            host.scene.row::<exact_scene::Covered>(bar).is_some(),
+        ));
+    }
+    assert_eq!(states, [(2, true), (1, true), (0, false), (2, true)]);
+}
+
 #[test]
 fn named_bar_actions_keep_their_group_and_disabled_state() {
     use exact_scene::{state, Authored, Label};

@@ -290,6 +290,8 @@ pub(crate) struct ViewIndex {
         OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
 }
 
+pub(crate) type NumberChecks = OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>;
+
 #[derive(Default)]
 pub(crate) struct Facts {
     pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
@@ -427,7 +429,7 @@ pub(crate) struct Facts {
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
     pub(crate) guarded: OnceCell<bool>,
-    pub(crate) finite_writes: OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>,
+    pub(crate) finite_writes: NumberChecks,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
@@ -496,6 +498,7 @@ pub(crate) struct Facts {
     pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
     pub(crate) image_sources:
         RefCell<HashMap<(Option<ArmsId>, Code), crate::projection::props::artwork::Sources>>,
+    pub(crate) live_images: RefCell<HashMap<(Option<ArmsId>, Code), bool>>,
     /// Whether the app's data names a symbol.
     pub(crate) data_symbols: bool,
 }

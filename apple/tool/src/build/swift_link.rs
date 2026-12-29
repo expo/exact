@@ -644,6 +644,8 @@ pub(super) fn select_opt_in_hosts(
     let sections = sidebar && (reloadable || link::plan_uses_sidebar_sections(plan));
     let compact = hooks.native_tab_bar && (reloadable || exact_core_plan::compact_tabs(plan));
     sources.swift(sections, "tabs/SidebarSections");
+    hooks.sidebar_content = sections && (reloadable || link::plan_uses_sidebar_content(plan));
+    sources.swift(hooks.sidebar_content, "tabs/SidebarContent");
     sources.swift(sections || compact, "tabs/TabPages");
     sources.swift(compact, "tabs/CompactTabs");
     hooks.tab_placement =
@@ -657,7 +659,9 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(menus, "tabs/TabMenus");
     let presentation = hooks.native_tab_bar && (reloadable || selection::tab_presentation(plan));
     sources.swift(presentation, "tabs/TabPresentation");
-    sources.sidebar_delegate(menus || presentation);
+    let visibility = presentation || hooks.sidebar_content;
+    sources.swift(visibility, "tabs/SidebarVisibility");
+    sources.sidebar_delegate(menus || visibility);
     let context = hooks.native_tab_bar && (reloadable || selection::tab_contexts(plan));
     let drops = hooks.native_tab_bar
         && (reloadable

@@ -701,7 +701,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         ] else "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n";
         hooks.hrefs && hooks.spring_links => [include_str!("../../../swift/SpringLinks.swift")]
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
-        arranged || detail => [include_str!("../../../panes/ContentPane.swift")];
+        arranged || detail || hooks.sidebar_content => [include_str!("../../../panes/ContentPane.swift")];
         arranged || route_bar => [include_str!("../../../panes/ArrangementBar.swift")];
         actions && !hooks.test_identifiers => ["typealias IdentifiedNavigationBar = UINavigationBar\n"];
         actions => [include_str!("../../../accessibility/NavigationActions.swift")];

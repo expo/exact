@@ -601,21 +601,6 @@ fn check_report(
                 None
             }
         }?;
-        let untold = match host {
-            "ios" if is_origin => Some("An iPhone app with a collection"),
-            "macos" if account => Some("A Mac app with an account collection"),
-            _ => None,
-        };
-        if let Some(app) = untold {
-            let ctx = admit::AdmissionContext {
-                plan: &plan,
-                map: &map,
-                // The loop below reads the files of these findings from the app's folder.
-                cwd: map.compiled_app_root(),
-                host,
-            };
-            target_findings.extend(admit::untold_languages(&ctx, app));
-        }
         if host == "macos"
             && (!direct_profile(request) || request.flags.get("unsigned") == Some(&true))
         {

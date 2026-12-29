@@ -1324,3 +1324,17 @@ fn projector() -> exact_apple_tool::Result<()> {
     }
     device.delete()
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "switches Swift stores in a simulator window"]
+fn restart_words() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "w2-restart-apple",
+        "native_views/restart/app.contract",
+        "testRestartWords",
+        &include_str!("native_views/streams/Observe.swift")
+            .replace("testTwoReadersShareAnObservation", "testRestartWords")
+            .replace("STEPS", include_str!("native_views/restart/steps.swift")),
+    )
+}

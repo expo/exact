@@ -377,15 +377,13 @@ pub fn add_compute_keys(
     Ok(())
 }
 
+/// The half form to bake beside `source`. Every target checks the rules of the
+/// alias. A target without variants, or a shader that never uses it, bakes one form.
 fn shading(name: &str, source: &str, variants: bool) -> Result<Option<String>, String> {
-    let half = if variants {
-        half_precision(source)
-    } else {
-        None
-    };
-    exact_gpu_bake::check_shading(source, half.as_deref())
+    let half = half_precision(source);
+    let used = exact_gpu_bake::check_shading(source, half.as_deref())
         .map_err(|why| format!("shader `{name}`: {why}"))?;
-    Ok(half)
+    Ok(half.filter(|_| variants && used))
 }
 
 fn add_half(
