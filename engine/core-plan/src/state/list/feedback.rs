@@ -441,6 +441,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((slot, top + f64::from(port.padding[0]), bottom - top))
     }
 
+    /// The top of a row, and the offsets that show the row at the start and at the end of its
+    /// list, clear of scroll padding and with the scroll margin of a mounted row.
+    pub fn row_edges(
+        &self,
+        list_id: &str,
+        key: &Value,
+        outer: Option<&Value>,
+    ) -> Option<(SlotId, f64, [f64; 2])> {
+        let (slot, list, pos, inside) = self.locate_row(list_id, key, outer)?;
+        let index = list.index.borrow();
+        let place = inside.as_ref().map(|(at, _)| *at);
+        let within = inside.as_ref().map(|(at, section)| (*at, section));
+        let padding = f64::from(self.list_port(slot)?.padding[0]);
+        let span = list.span(&index, pos, within)?.map(|edge| edge + padding);
+        let margins = self.row_slot(slot, pos, place).map_or([0.; 2], |row| {
+            self.clearance(row, true, list.options.across())
+        });
+        Some((slot, span[0], self.edges(slot, span, margins)?))
+    }
+
+    fn row_slot(&self, list: SlotId, pos: usize, inside: Option<section::Place>) -> Option<SlotId> {
+        let list = self.list(list)?;
+        let mut rows = list.mounted.iter();
+        let row = rows.find(|m| m.child == Child::Row(pos))?.slot?;
+        match inside {
+            Some(at) => list.section(pos)?.slot(&self.core, row, at),
+            None => Some(row),
+        }
+    }
+
     /// The list and the row that a key names. A key can also name a row inside a section,
     /// whose own key `outer` can give.
     fn locate_row(
@@ -575,15 +605,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let offset = offset.or(raw.then_some(0.));
         let nearest = !force && offset.is_none() && block == "nearest";
         let start = self.clip_start(list);
-        let mounted = |session: &Self| {
-            let list = session.list(slot)?;
-            let mut rows = list.mounted.iter();
-            let row = rows.find(|m| m.child == Child::Row(pos))?.slot?;
-            match inside {
-                Some(at) => list.section(pos)?.slot(&session.core, row, at),
-                None => Some(row),
-            }
-        };
+        let mounted = |session: &Self| session.row_slot(slot, pos, inside);
         let target = |session: &Self| {
             let list = session.list(slot)?;
             let index = list.index.borrow();
