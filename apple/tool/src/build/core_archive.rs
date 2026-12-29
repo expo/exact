@@ -324,6 +324,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, SELECTS),
         (true, DYNAMIC),
         (true, "exact_layout_pan"),
+        (true, "exact_pinch"),
         (true, "exact_selection_events"),
         (true, "exact_scroll_drags"),
         (true, "exact_snap_changes"),
@@ -403,6 +404,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_language"),
         (true, "exact_inset_clip"),
         (true, "exact_text_size_limit"),
+        (true, "exact_text_line_ink"),
         (true, "exact_key_routes"),
         (true, "exact_pointer_events"),
         (true, "exact_pointer_samples"),
@@ -712,6 +714,7 @@ pub struct CoreArchivePlan {
     pub title_segments: bool,
     pub invokers: bool,
     pub layout_pan: bool,
+    pub pinch: bool,
     pub interest: bool,
     pub file_picker: bool,
     pub show_picker: bool,
@@ -759,6 +762,7 @@ pub struct CoreArchivePlan {
     pub swipe_toggles: bool,
     pub text_language: bool,
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub forget: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
@@ -839,6 +843,7 @@ impl CoreArchivePlan {
         self.suggestions = hooks.suggestions;
         self.uikit.inset_clip = hooks.inset_clip;
         self.text_size_limit = hooks.text_size_limit;
+        self.text_line_ink = hooks.text_line_ink;
         self.date_picker = hooks.date_picker.any();
         self.uikit.multiple_dates = hooks.date_picker.multiple;
         self.color_well = hooks.color_well;
@@ -874,6 +879,7 @@ impl CoreArchivePlan {
             gaps,
         )?;
         self.restoration_state = plan.has_restoration_state();
+        self.pinch = exact_core_plan::pinches(plan);
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
@@ -1010,11 +1016,13 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
         (plan.page_scroll, "exact_page_scroll"),
+        (plan.pinch || plan.development, "exact_pinch"),
         (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
         (plan.uikit.inset_clip, "exact_inset_clip"),
         (plan.text_size_limit, "exact_text_size_limit"),
+        (plan.text_line_ink, "exact_text_line_ink"),
         (plan.slider_limits, "exact_slider_limits"),
         (plan.uikit.keyboard_context, "exact_keyboard_context"),
         (plan.suggestions, "exact_suggestions"),

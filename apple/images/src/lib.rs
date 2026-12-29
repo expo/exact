@@ -75,6 +75,10 @@ mod motion_transaction {
 mod suggestions {
     include!(concat!(env!("OUT_DIR"), "/suggestions.rs"));
 }
+#[cfg(exact_text_line_ink)]
+mod line_ink {
+    include!(concat!(env!("OUT_DIR"), "/line_ink.rs"));
+}
 #[cfg(exact_text_size_limit)]
 mod text_sizes {
     include!(concat!(env!("OUT_DIR"), "/text_sizes.rs"));

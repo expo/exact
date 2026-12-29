@@ -59,11 +59,12 @@ const OWN_BUILD_ONLY: [(&str, &str); 18] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 12] = [
+const STAND_INS: [&str; 13] = [
     "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
     "apple/fonts/FaceOptionsStub.swift",
     "apple/image-pipeline/SymbolVariantStub.swift",
+    "apple/motion/NoPinchFrames.swift",
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",

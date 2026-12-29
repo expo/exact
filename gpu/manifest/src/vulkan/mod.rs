@@ -271,7 +271,7 @@ fn fallback_note(key: ShaderKey) -> [u32; 20] {
     let mut bytes = [0; 76];
     bytes[..10].copy_from_slice(b"exact-f32 ");
     let hex = b"0123456789abcdef";
-    for (pair, byte) in bytes[10..].chunks_exact_mut(2).zip(key.0) {
+    for (pair, byte) in bytes[10..].as_chunks_mut::<2>().0.iter_mut().zip(key.0) {
         pair[0] = hex[usize::from(byte >> 4)];
         pair[1] = hex[usize::from(byte & 15)];
     }

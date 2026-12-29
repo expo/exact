@@ -27,6 +27,7 @@ pub(super) struct SessionArchive {
     pub motion_results: bool,
     pub motion_transaction: bool,
     pub layout_pan: bool,
+    pub pinch: bool,
     pub ibex_carrier: bool,
     pub update_script: bool,
     pub app_http: bool,
@@ -41,6 +42,7 @@ pub(super) struct SessionArchive {
     pub suggestions: bool,
     pub inset_clip: bool,
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub button_subtitles: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
@@ -107,6 +109,7 @@ impl SessionArchive {
                         && plan.field_index(row.ty, PRODUCTION).is_some()
                 }) || app.join("delivery.json").is_file()
             }),
+            pinch: development_app.is_some() || exact_core_plan::pinches(plan),
             layout_pan: development_app.is_some()
                 || exact_core_plan::presentation::conditional_pan(plan),
             field_defaults: !plan.declared_defaults().is_empty(),
@@ -141,6 +144,7 @@ impl SessionArchive {
             suggestions: crate::selection::suggestions(plan),
             inset_clip: exact_core_plan::inset::inset_clip(plan),
             text_size_limit: exact_core_plan::text_size_limit(plan),
+            text_line_ink: exact_core_plan::decoration_ink(plan),
             button_subtitles: exact_core_plan::button_subtitles(plan),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
@@ -279,6 +283,7 @@ impl SessionArchive {
                 "-layout-pan",
                 "exact_layout_pan",
             ),
+            (self.pinch, "-pinch", "exact_pinch"),
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.access_options, "-access", "exact_access_options"),
@@ -344,6 +349,7 @@ impl SessionArchive {
             (self.image_fade, "-image-fade", "exact_image_fade"),
             (self.inset_clip, "-inset-clip", "exact_inset_clip"),
             (self.text_size_limit, "-text-size", "exact_text_size_limit"),
+            (self.text_line_ink, "-line-ink", "exact_text_line_ink"),
             (
                 self.button_subtitles,
                 "-subtitles",

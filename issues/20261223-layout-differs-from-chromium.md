@@ -380,7 +380,8 @@ This is a gap and not a choice. It shows where such a text is narrower than its 
 
 - Here Exact follows Chromium and not the specification. A grid with `max-height: 60px` holds an item with
   `min-height: 30px` around a box 200px high. CSS Grid 2 §12.6 grows the row to 60px only, Chromium and Exact to
-  200px. They keep to the 60px if the item holds vertical text or a wrapping column whose width it asks for.
+  200px. They keep to the 60px if the item holds vertical text, a wrapping column, a picture or a box with a ratio
+  whose width it asks for and whose height follows the row.
 - `height: 50%` on vertical text in an automatic block that is an item of a column or of a grid 200px high: Chromium
   gives half of the page's height. Exact and Firefox give a quarter, since the item's own height, half of the page's,
   is definite once it is laid out (CSS Flexbox §9.8).
