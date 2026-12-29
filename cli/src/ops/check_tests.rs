@@ -1128,6 +1128,25 @@ type NextProps = { set: string }
 }
 
 #[test]
+fn native_hosts_accept_fixed_and_computed_touch_callout() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state on = false
+  view:
+    column -webkit-touch-callout="none":
+      text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    )
+    .unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+    }
+}
+
+#[test]
 fn restart_session_needs_a_presenter_that_can_replace_the_session() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
