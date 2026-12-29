@@ -59,33 +59,33 @@ fn check_update_kinds(canvas: bool) {
     let bad = page("Unsupported", "      input aria-label=\"Name\"\n");
     let good = page("Updated", "");
     let installed = page("Embedded", "");
-    check_release(
+    let app = install(
         dir.path(),
         name,
-        [&installed, &bad, &good],
-        "node.TextInput",
+        &installed,
+        [(&bad, None), (&good, None)],
         entry,
         canvas,
     );
+    check_release(app, "node.TextInput");
 }
 
-fn check_release(
-    dir: &Path,
-    name: &str,
-    [installed, bad, good]: [&str; 3],
-    kind: &str,
-    entry: &str,
-    canvas: bool,
-) {
-    let (mut journey, origin, [bad, good]) =
-        install(dir, name, installed, [bad, good], entry, canvas);
+fn check_release((mut journey, origin, [bad, good]): (Journey, Origin, [Release; 2]), kind: &str) {
+    let scripted = journey.app.bundle.join("app.ibc").is_file();
+    let launch = |journey: &mut Journey, label: &str| {
+        if scripted {
+            journey.launch_with(&["--main-stall-probe", label])
+        } else {
+            journey.launch()
+        }
+    };
     origin.serve(bad.json());
-    let first = journey.launch();
+    let first = launch(&mut journey, "Embedded");
     first.screen("Embedded");
     journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
     journey.stop(&first);
     origin.serve(good.json());
-    let kept = journey.launch();
+    let kept = launch(&mut journey, "Embedded");
     let refusal = journey.logged(&kept, "refused the update");
     eprintln!("{refusal}");
     assert!(refusal.contains(kind), "{refusal}");
@@ -93,7 +93,7 @@ fn check_release(
     journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
     journey.stop(&kept);
     origin.serve(Vec::new());
-    let updated = journey.launch();
+    let updated = launch(&mut journey, "Updated");
     updated.screen("Updated");
     journey.stop(&updated);
 }
@@ -107,21 +107,22 @@ fn a_search_toggle_cannot_report_a_swipe() {
         .replace("delete=go", "delete=go toggle=changed")
         .replace("Embedded", "Unsupported");
     let good = installed.replace("Embedded", "Updated");
-    check_release(
+    let app = install(
         dir.path(),
         "search-updates",
-        [installed, &bad, &good],
-        "handlers.swipe-toggle",
+        installed,
+        [(&bad, None), (&good, None)],
         "exact_delivery_is_staged",
         false,
     );
+    check_release(app, "handlers.swipe-toggle");
 }
 
 fn install<const N: usize>(
     dir: &Path,
     name: &str,
     installed: &str,
-    updates: [&str; N],
+    updates: [(&str, Option<&[u8]>); N],
     entry: &str,
     canvas: bool,
 ) -> (Journey, Origin, [Release; N]) {
@@ -138,13 +139,21 @@ fn install<const N: usize>(
     fs::write(dir.join("app.json"), app.to_string()).unwrap();
     let source = dir.join("app.contract");
     let mut seq = 1;
-    let releases = updates.map(|text| {
+    let mut blobs = BTreeMap::new();
+    let releases = updates.map(|(text, script)| {
         seq += 1;
         fs::write(&source, text).unwrap();
         let plan = contract::compile_path(&source).unwrap().encode();
-        keys.release(seq, base + 10 * seq, &plan)
+        let extra = script.map(|bytes| {
+            blobs.insert(encode_hex(sha256(bytes)), bytes.to_vec());
+            ("app.ibc", bytes)
+        });
+        let release = keys.release_of(seq, base + 10 * seq, &plan, &[], extra);
+        let (digest, bytes) = release.blob.clone();
+        blobs.insert(digest, bytes);
+        release
     });
-    let origin = Origin::start(releases.iter().map(|r| r.blob.clone()).collect());
+    let origin = Origin::start(blobs);
     write_bootstrap(
         dir,
         &keys.root(base),
@@ -182,7 +191,7 @@ fn an_update_can_add_a_row_toggle_when_another_row_reports_swipes() {
         dir.path(),
         "swipe-updates",
         &installed,
-        [&next],
+        [(&next, None)],
         "exact_delivery_is_staged",
         false,
     );
@@ -199,4 +208,38 @@ fn an_update_can_add_a_row_toggle_when_another_row_reports_swipes() {
             "XCTAssertEqual(log.label, \"Updated\")\n    var expected: [String: [String]] = [:]",
         );
     ui::run_xctest(&journey.device, "testSwipeState", &observer).unwrap();
+}
+
+#[test]
+#[ignore = "runs signed TypeScript updates on a Simulator"]
+fn a_script_cannot_add_an_unlisted_keychain_store() {
+    use exact_js_ibex_compile::{compile_bundle, compile_module, BundleInput};
+    let dir = tempfile::tempdir().unwrap();
+    let page = "component App:\n  resource title = label() as shape string else empty()\n  view:\n    text title\n";
+    fs::write(
+        dir.path().join("app.ts"),
+        "export function label(): string { return 'Embedded' }",
+    )
+    .unwrap();
+    let source = r#"import { read } from "exact:secrets"
+async function label() { return await read("example") }
+export { label };"#;
+    let range = source.find("export {").unwrap()..source.len();
+    let bindings = [("label".to_string(), "label".to_string())];
+    let input = BundleInput::admit(source, range.clone(), &bindings)
+        .unwrap()
+        .with_secrets();
+    let kept = compile_bundle("app.mjs", &input, Some(range))
+        .unwrap()
+        .with_secret_grants(&["secret.keep example".into()]);
+    let good = compile_module("app.ts", "export function label() { return 'Updated' }").unwrap();
+    let app = install(
+        dir.path(),
+        "script-updates",
+        page,
+        [(page, Some(&kept.bytes)), (page, Some(&good.bytes))],
+        "exact_ibex_update_loads",
+        false,
+    );
+    check_release(app, "exact:secrets");
 }
