@@ -290,9 +290,14 @@ fn weights(count: u32, (shape, whole): ([f32; 2], [f32; 2]), pixels: u32) -> Vec
             let to = (part * shown * ONE as f32 + 0.5) as u16;
             to - std::mem::replace(&mut given, to)
         });
-        let parts = parts.collect();
+        let mut parts: Vec<u16> = parts.collect();
+        // Most of the outer pixels have a part that rounds to nothing.
+        let end = parts.iter().rposition(|part| *part > 0);
+        parts.truncate(end.map_or(0, |last| last + 1));
+        let none = parts.iter().take_while(|part| **part == 0).count();
+        parts.drain(..none);
         Weights {
-            first: first as usize,
+            first: first as usize + none,
             parts,
         }
     };
