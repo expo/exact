@@ -4,11 +4,13 @@ pub use crate::paint::rotates;
 pub use crate::swipes::*;
 pub use crate::translate::UIKIT_GROUPED_ROW_INSET;
 
+mod css_transitions;
 mod gestures;
 pub mod literals;
 pub use crate::code::VIEWPORT_GUARD;
 use crate::sites::{enclosing, literal_prop, node_bindings, BindingKey};
 use crate::{code::scalar_choice, AdmissionHost, Declaration, StyleLink, BOUND_STYLE, GUARD_CALLS};
+pub use css_transitions::*;
 use exact_motion::{Property, Transition, TransitionProperty, Transitions};
 use exact_plan::{
     BindingKind, BindingsId, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId, Value,
@@ -256,118 +258,10 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
     (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
 }
 
-/// Sorted by property after applying the last declaration for each property.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CssList(pub Cow<'static, [(u32, TransitionTiming)]>);
-
-// The literal parser rejects non-finite timing components.
-impl Eq for CssList {}
-
-impl CssList {
-    fn compatible(&self, other: &Self) -> bool {
-        let delays = |&(bit, timing): &(u32, TransitionTiming)| (bit, timing.delay);
-        self.0.iter().map(delays).eq(other.0.iter().map(delays))
-    }
-
-    pub fn apply(&self, policy: &mut Presentation) {
-        for &(bit, timing) in self.0.iter() {
-            match bit {
-                64 => policy.background = timing,
-                128 => policy.rotate = timing,
-                _ => policy.timing[bit.trailing_zeros() as usize] = timing,
-            }
-            policy.transitions |= bit;
-        }
-    }
-}
-
-pub(crate) fn transitions(text: &str) -> Option<Transitions> {
-    if !cfg!(exact_transitions) {
-        return None;
-    }
-    Transitions::parse(text).ok()
-}
-
-/// The flag of a property that a box can transition.
-fn box_transition(property: TransitionProperty) -> Option<u32> {
-    use TransitionProperty::Property as Named;
-    Some(match property {
-        Named(Property::Scale) => 1,
-        Named(Property::Opacity) => 2,
-        Named(Property::Translate) => 4,
-        Named(Property::Height) => 8,
-        Named(Property::BackgroundColor) => 64,
-        Named(Property::Rotate) => 128,
-        _ => return None,
-    })
-}
-
-fn is_svg_transition(property: TransitionProperty) -> bool {
-    matches!(property, TransitionProperty::Property(p) if p.is_svg())
-}
-
-pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
-    let mut timings = BTreeMap::new();
-    for row in transitions(transition_text(value)?)?.0 {
-        // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
-        if is_svg_transition(row.property) {
-            continue;
-        }
-        let bit = box_transition(row.property)?;
-        timings.insert(bit, Presentation::timing(&row)?);
-    }
-    Some(Declaration::Transition(CssList(Cow::Owned(
-        timings.into_iter().collect(),
-    ))))
-}
-
-/// The CSS names in a refused transition that a box cannot transition. An `svg` can own the
-/// drawing properties, so they are named only when nothing else explains the refusal.
-pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static str> {
-    let (mut refused, mut drawing, mut timed) = (Vec::new(), Vec::new(), true);
-    crate::binding_closed_values(plan, binding, |value| {
-        for row in transitions(transition_text(&value)?)?.0 {
-            timed &= Presentation::timing(&row).is_some();
-            let names = match row.property {
-                p if is_svg_transition(p) => &mut drawing,
-                p if box_transition(p).is_none() => &mut refused,
-                _ => continue,
-            };
-            if !names.contains(&row.property.css_name()) {
-                names.push(row.property.css_name());
-            }
-        }
-        Some(())
-    });
-    if refused.is_empty() && timed {
-        return drawing;
-    }
-    refused
-}
-
-/// Whether a list that the binding can choose names a value of a drawing.
-pub(crate) fn names_svg(plan: &Plan, binding: &BindingsRow) -> bool {
-    names(plan, binding, Property::is_svg)
-}
-
-/// Whether a box animates its `height`.
-pub fn uses_height_transition(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.is_style(StyleId::Transition) && names(plan, &b, |p| matches!(p, Property::Height))
-    })
-}
-
-fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
-    let mut named = false;
-    crate::binding_closed_values(plan, binding, |value| {
-        let list = transitions(transition_text(&value)?)?;
-        named |= list
-            .0
-            .iter()
-            .any(|t| matches!(t.property, TransitionProperty::Property(p) if wanted(p)));
-        Some(())
-    });
-    named
+/// The matrix of a `transform` list.
+#[cfg(not(exact_core_product))]
+pub fn list_matrix(text: &str) -> Option<[f32; 6]> {
+    exact_motion::transform::TransformList::parse(text).map(|list| list.matrix())
 }
 
 impl Presentation {
@@ -953,7 +847,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 row.style(plan, &b, parse);
                 if ANDROID && canvas && b.is_style(StyleId::TouchAction) {
                     if let Some(open) = b.direct_text(plan).and_then(open_pans) {
-                        row.touch = pan_policy(open);
+                        // Bit 5 tells `pinch-zoom` from `none` for a `scroll` that zooms.
+                        row.touch = pan_policy(open) | u32::from(open == 0) << 5;
                     }
                 }
                 if canvas && b.is_style(StyleId::Transition) {
@@ -1244,7 +1139,8 @@ const ANDROID: bool = cfg!(any(not(exact_core_product), exact_android_canvas));
 
 /// The directions in which the page may scroll from an element with this `touch-action`: 1 for
 /// left, 2 for right, 4 for up and 8 for down. They name the way the page goes, so `pan-right` is
-/// a finger that moves left. None when the value names no direction. `pinch-zoom` narrows nothing.
+/// a finger that moves left. `pinch-zoom` alone leaves none. None when the value has no `pan-` word
+/// or `pinch-zoom`.
 pub fn open_pans(touch_action: &str) -> Option<u32> {
     let mut open = 0;
     for word in touch_action.split(' ') {
@@ -1258,7 +1154,7 @@ pub fn open_pans(touch_action: &str) -> Option<u32> {
             _ => 0,
         };
     }
-    (open != 0).then_some(open)
+    (open != 0 || touch_action == "pinch-zoom").then_some(open)
 }
 
 /// The bits of [`Presentation::touch`] for a set of [`open_pans`]. Bit 0 closes right, and bit 1

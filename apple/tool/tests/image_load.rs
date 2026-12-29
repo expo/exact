@@ -80,7 +80,7 @@ extension Snapshot {
 }
 
 private final class EventLog {
-  var events: [(UInt32, UInt32, UInt64, SceneNativeEvent, Int)] = []
+  var events: [(UInt32, UInt32, UInt64, SceneNativeEvent, Int, String)] = []
   var onRunPosted: ((UInt32, UInt64) -> Void)?
 }
 
@@ -100,7 +100,7 @@ extension SessionView {
     return created
   }
 
-  var eventLog: [(UInt32, UInt32, UInt64, SceneNativeEvent, Int)] { logBox.events }
+  var eventLog: [(UInt32, UInt32, UInt64, SceneNativeEvent, Int, String)] { logBox.events }
   var onRunPosted: ((UInt32, UInt64) -> Void)? {
     get { logBox.onRunPosted }
     set { logBox.onRunPosted = newValue }
@@ -111,7 +111,7 @@ extension SessionView {
     reportError: Bool = true
   ) -> Bool {
     logBox.events.append(
-      (input.target.node, input.target.generation, input.target.revision, kind, sizeReports.count))
+      (input.target.node, input.target.generation, input.target.revision, kind, sizeReports.count, value))
     let node = input.target.node
     let rev = input.target.revision
     DispatchQueue.main.async { [weak self] in
@@ -122,36 +122,6 @@ extension SessionView {
 }
 
 @MainActor func tabShowsImage(_: SessionView, _ id: UInt32) -> Bool { id == 90 }
-
-// Mirror exact generated Links.swift hooks for `image_load = true`.
-@MainActor @inline(__always) func syncImageLoadSourceHook(
-  _ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String
-) {
-  ImageLoadHost.syncSource(view, id: id, generation: generation, kind: kind, source: source)
-}
-@MainActor @inline(__always) func notifyImageLoadedHook(
-  _ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String,
-  _ imageView: UIView?
-) {
-  ImageLoadHost.notify(
-    view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .load)
-}
-@MainActor @inline(__always) func notifyImageFailedHook(
-  _ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String,
-  _ imageView: UIView?
-) {
-  ImageLoadHost.notify(
-    view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .imageerror)
-}
-@MainActor @inline(__always) func resetImageLoadHook(_ view: SessionView, _ id: UInt32) {
-  ImageLoadHost.reset(view, id: id)
-}
-@MainActor @inline(__always) func resumeImageLoadHost(_ view: SessionView) {
-  ImageLoadHost.resume(view)
-}
-@MainActor @inline(__always) func closeImageLoadHost(_ view: SessionView) {
-  ImageLoadHost.detach(from: view)
-}
 
 @main
 @MainActor
@@ -634,6 +604,7 @@ struct ImageLoadMain {
     check(
       host.eventLog.filter { $0.0 == 5 && $0.1 == 7 && $0.3 == .load }.count == 1,
       "row-raster natural size must fire load once")
+    check(host.eventLog.last?.5 == "64.0,64.0", "lost the row image size")
     // Duplicate report for same generation/source must not re-fire.
     host.reportNaturalImageSize(
       id: 5, generation: 7, kind: 1, source: "thumb.png", size: CGSize(width: 64, height: 64))
@@ -689,17 +660,21 @@ struct ImageLoadMain {
     check(host.sizeReports.count == sizeCount, "failed asset published a size")
 
     let cached = URL(string: "https://cards.example/\(UUID())")!
-    let sample = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
-      $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+    let portrait = cached.appendingPathComponent("portrait")
+    for (url, data) in [
+      (portrait, loadPhoto(width: 4032, height: 3024, orientation: 6)),
+      (cached, loadPhoto(width: 40, height: 20, orientation: 1)),
+    ] {
+      let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+        headerFields: ["Cache-Control": "max-age=300"])
+      host.imageLoader.diskCache.store(url, response: response, data: data)
     }
-    let response = HTTPURLResponse(url: cached, statusCode: 200, httpVersion: nil,
-      headerFields: ["Cache-Control": "max-age=300"])
-    host.imageLoader.diskCache.store(cached, response: response, data: sample)
     host.views[18] = SceneImageView()
     snap.nodes[18] = ExactSceneNode(node: 18, generation: 1)
-    for (url, event) in [
-      (cached, SceneNativeEvent.load), (cached, .imageerror),
-      (cached.appendingPathComponent("miss"), .imageerror),
+    snap.nodes[18]!.frame.size = CGSize(width: 100, height: 100)
+    for (url, event, value) in [
+      (portrait, SceneNativeEvent.load, "3024.0,4032.0"), (cached, .load, "40.0,20.0"),
+      (cached, .imageerror, ""), (cached.appendingPathComponent("miss"), .imageerror, ""),
     ] {
       if url == cached && event == .imageerror {
         host.imageLoader.diskCache.remove(cached)
@@ -716,6 +691,7 @@ struct ImageLoadMain {
       check(
         host.eventLog.count == before + 1 && host.eventLog.last?.0 == 18
           && host.eventLog.last?.3 == event, "wrong cache-only event after resize or source change")
+      check(host.eventLog.last?.5 == value, "image result expected \(value), got \(host.eventLog.last!.5)")
       check(((host.views[18] as? SceneImageView)?.image != nil) == (event == .load),
         "cache-only miss kept a thumbnail")
     }
@@ -1061,7 +1037,13 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         );
     }
 
-    let enabled = exact_apple_tool::build::image_loader_swift(false, true);
+    let mut enabled = exact_apple_tool::build::image_loader_swift(false, true);
+    enabled += exact_apple_tool::build::images::load_size_swift(true);
+    exact_apple_tool::build::ImageEvents {
+        load: true,
+        error: true,
+    }
+    .emit(&mut enabled);
     fs::write(
         &stubs_path,
         format!("{COMMON_STUBS_SWIFT}\n{enabled}\n{raster}\n{variants}"),
@@ -1119,6 +1101,7 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
                 app_files.to_str().unwrap(),
                 image_pixels.to_str().unwrap(),
                 harness_path.to_str().unwrap(),
+                "tests/images/LoadPhoto.swift",
                 "-o",
                 bin_path.to_str().unwrap(),
             ])
@@ -1154,7 +1137,7 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
 
     // W1 seed 1: dropping notifyImageLoadedHook from ImageHost.swift must fail.
     let seeded_no_hook = image_host_src.replacen(
-        "notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view)",
+        "notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view, size)",
         "",
         1,
     );
@@ -1184,8 +1167,8 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
     );
 
     let swapped = image_load_src.replace(
-        "sessionView.postImageResult(applied, id, entry.event)",
-        "sessionView.postImageResult(applied, id, .load)",
+        "sessionView.postImageResult(applied, id, entry.result)",
+        "sessionView.postImageResult(applied, id, ImageLoadResult(.load, nil))",
     );
     assert_ne!(swapped, image_load_src);
     let bin_swapped = compile(

@@ -495,7 +495,7 @@ impl App for Careless {
     fn call(
         self: Rc<Self>,
         source: &str,
-        _: Vec<exact_app::Value>,
+        args: Vec<exact_app::Value>,
         tables: Vec<exact_app::Table>,
     ) -> Answering {
         let source = source.to_owned();
@@ -542,6 +542,13 @@ impl App for Careless {
                     number(0)
                 }
                 "large" => Ok(exact_app::Value::Text("x".repeat(abi::limit::BYTES))),
+                "as large as a batch" => {
+                    let Some(exact_app::Value::Number(less)) = args.first() else {
+                        unreachable!("the test passes a number")
+                    };
+                    let text = "x".repeat(abi::limit::BYTES - *less as usize);
+                    Ok(exact_app::Value::Text(text))
+                }
                 "large post" => {
                     let body = vec![0; abi::limit::BYTES];
                     let sent = http::post("https://notes.test/", body).send().await;
@@ -623,6 +630,19 @@ impl Drop for Careless {
             *READ_AT_CLOSE.lock().unwrap() = Some(read.is_ok());
         }
     }
+}
+
+/// A batch has some bytes of its own around its one answer.
+#[test]
+fn an_answer_that_no_batch_can_hold_fails_at_every_size() {
+    let session = careless();
+    let answers =
+        (80..112).map(|less| session.ask("as large as a batch", vec![Value::Number(less.into())]));
+    let sent = answers
+        .map(|answer| value(&answer).is_ok())
+        .collect::<Vec<_>>();
+    assert!(!sent[0] && sent[31] && sent.is_sorted(), "{sent:?}");
+    session.carrier.close();
 }
 
 fn careless() -> Session {

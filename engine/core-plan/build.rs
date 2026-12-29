@@ -393,6 +393,34 @@ fn main() {
     let mut format: Value = serde_json::from_slice(&fs::read(schema).unwrap()).unwrap();
     assert_eq!(format["formatVersion"], 7);
     let mut out = format!("pub const KERNEL_DIGEST: u64 = {SCHEMA_DIGEST};\n");
+    // The native provider and the test clock both deliver the notification event slice.
+    let notifications = "../../modules/registry/declarations/notifications.json";
+    println!("cargo:rerun-if-changed={notifications}");
+    let package: Value = serde_json::from_slice(&fs::read(notifications).unwrap()).unwrap();
+    let mut emitted = Vec::new();
+    for (name, stream) in package["streams"].as_object().unwrap() {
+        let contract = &stream["contract"];
+        if contract["kind"] != "event" {
+            continue;
+        }
+        let slice = &package["slices"][stream["slice"].as_str().unwrap()];
+        let supports = |host: &str| {
+            package["targetRefusals"][host].is_null() && slice["targetRefusals"][host].is_null()
+        };
+        emitted.push((
+            package["name"].as_str().unwrap(),
+            name,
+            contract["hold"].as_u64().unwrap(),
+            supports("ios"),
+            supports("macos"),
+        ));
+    }
+    writeln!(
+        out,
+        "#[cfg(any(not(exact_core_product), feature = \"app-modules\"))]\n\
+         pub const EMITTED: &[(&str, &str, u32, bool, bool)] = &{emitted:?};"
+    )
+    .unwrap();
     // Only names are needed at admission. The links already carry each column's values.
     let bases: Vec<_> = exact_schema::SCALE.iter().map(|row| row.name).collect();
     writeln!(out, "pub const BASE_LENGTHS: &[&str] = &{bases:?};").unwrap();

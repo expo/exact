@@ -943,6 +943,27 @@ component App:
 }
 
 #[test]
+fn reminder_show_alone_links_window_visibility() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Reminder");
+    let entry =
+        std::path::Path::new("../../modules/packages/notifications/tests/shows/app.contract");
+    let mut plan = contract::compile_path(entry).unwrap();
+    for expected in [true, false] {
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (header, _) = exact_macos::links::emit_links(&selected);
+        assert_eq!(header.contains("exact_mac_window_page("), expected);
+        assert_eq!(
+            selected
+                .archive_plan
+                .product_rustflags()
+                .contains(&"exact_module_emissions"),
+            expected
+        );
+        plan.module_events.clear();
+    }
+}
+
+#[test]
 fn a_live_read_links_the_page_that_says_when_the_window_is_away() {
     let config = exact_macos::MacosAppConfig::defaults_for("Room");
     let live = r#"

@@ -31,11 +31,11 @@ const REQUIRED_EXPORTS: &[(&str, ExternalKind)] = &[
     ("exact_close", ExternalKind::Func),
 ];
 
-/// Caches the compiled `.wasm` across `exact dev web` rebuilds so edits outside `app.rs`
-/// do not invoke Cargo.
+/// Keeps the compiled `.wasm` between the builds of `exact dev web`, so that an edit to none of the
+/// files it was compiled from does not start Cargo.
 #[derive(Default)]
 pub(crate) struct Cache {
-    last: Option<([u8; 32], bool, Vec<u8>)>,
+    last: Option<(Vec<(PathBuf, [u8; 32])>, bool, Vec<u8>)>,
     builds: usize,
 }
 
@@ -79,14 +79,6 @@ pub(crate) fn read_and_parse_sources(app: &Path) -> Result<(Vec<u8>, Vec<String>
     let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "app.rs must be valid UTF-8".to_owned())?;
     let sources = exact_library_build::sources_in(text)?;
-    let mut seen = BTreeSet::new();
-    for name in &sources {
-        if !seen.insert(name.as_str()) {
-            return Err(format!(
-                "app.rs exports `{name}` more than once in exact_app::export!; list each source once."
-            ));
-        }
-    }
     Ok((bytes, sources))
 }
 
@@ -311,36 +303,43 @@ fn work_dir(app: &Path) -> PathBuf {
     app.join(".exact/app-code-web")
 }
 
-/// Compiles `app.rs` to WebAssembly, reusing `cache` when `app.rs` is unchanged.
+fn digest(file: &Path) -> Option<[u8; 32]> {
+    Some(Sha256::digest(fs::read(file).ok()?).into())
+}
+
+/// Compiles `app.rs` to WebAssembly, unless `cache` holds the result for the same files.
 pub(crate) fn compile_wasm(
     app: &Path,
-    app_rs_bytes: &[u8],
     release: bool,
     cache: Option<&mut Cache>,
 ) -> Result<Vec<u8>, String> {
-    let digest: [u8; 32] = Sha256::digest(app_rs_bytes).into();
-    if let Some(cache) = cache.as_deref() {
-        if let Some((prev_digest, prev_release, wasm)) = &cache.last {
-            if *prev_digest == digest && *prev_release == release {
-                return Ok(wasm.clone());
-            }
+    if let Some((files, of_release, wasm)) = cache.as_deref().and_then(|c| c.last.as_ref()) {
+        let same = |(file, was): &(PathBuf, _)| digest(file).as_ref() == Some(was);
+        if *of_release == release && files.iter().all(same) {
+            return Ok(wasm.clone());
         }
     }
-    let root = exact_root();
-    let work = work_dir(app);
-    let wasm_path = Package {
+    let built = Package {
         app,
-        root: &root,
-        work: &work,
+        root: &exact_root(),
+        work: &work_dir(app),
         target: TARGET,
         crate_type: CrateType::Cdylib,
         env: &[],
     }
     .build(release)?;
-    let wasm = fs::read(&wasm_path).map_err(|e| format!("{}: {e}", wasm_path.display()))?;
+    let library = &built.library;
+    let wasm = fs::read(library).map_err(|e| format!("{}: {e}", library.display()))?;
     check_wasm(&wasm)?;
     if let Some(cache) = cache {
-        cache.last = Some((digest, release, wasm.clone()));
+        // A file that changed while Cargo ran has no digest here, so the next build compiles again.
+        let compiled = fs::metadata(library).and_then(|file| file.modified()).ok();
+        let files = built.files.into_iter().map(|file| {
+            let changed = fs::metadata(&file).and_then(|file| file.modified()).ok();
+            let of = digest(&file).filter(|_| changed <= compiled);
+            (file, of.unwrap_or_default())
+        });
+        cache.last = Some((files.collect(), release, wasm.clone()));
         cache.builds += 1;
     }
     Ok(wasm)

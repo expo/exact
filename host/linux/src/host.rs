@@ -102,6 +102,13 @@ impl SliderValue {
     }
 }
 
+/// What a press asks another application to open.
+#[cfg(feature = "web-links")]
+pub enum Launch<'a> {
+    Web(&'a str),
+    File { path: &'a str, title: &'a str },
+}
+
 /// The app's own functions, which answer the sources its plan asks as calls.
 pub trait Calls {
     /// A durable worker needs the final queued inputs and their replies before close.
@@ -384,7 +391,7 @@ pub struct Host<
     #[cfg(feature = "copy-output")]
     copy: Option<Box<dyn Fn(&str)>>,
     #[cfg(feature = "web-links")]
-    browse: Option<Box<dyn Fn(&str)>>,
+    browse: Option<Box<dyn Fn(Launch<'_>)>>,
     /// The app's own choice, over the system's.
     #[cfg(feature = "web-links")]
     scheme: Option<bool>,
@@ -784,11 +791,11 @@ impl<
             let called = self.run_streams() || called;
             #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
             if press && turn == 0 {
-                for (earlier, text) in self.engine.take_ordered_clipboard_writes(&mut calls) {
-                    for call in &earlier {
+                for write in self.engine.take_ordered_clipboard_writes() {
+                    for call in &write.take_earlier(&mut calls) {
                         self.ask(call, true);
                     }
-                    self.calls.write_text(&text);
+                    self.calls.write_text(&write.text);
                 }
             }
             #[cfg(any(
@@ -885,6 +892,7 @@ impl<
             }
             #[cfg(feature = "web-links")]
             if press && turn == 0 {
+                self.preview_file(&commands);
                 let asked = commands.iter().find(|(name, _)| name == "openURL");
                 if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
                     self.browse(address);

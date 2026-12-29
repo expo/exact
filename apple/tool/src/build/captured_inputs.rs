@@ -45,6 +45,7 @@ impl CapturedInputs {
             || exact_core_plan::snap_changes(plan)
             || exact_core_plan::presentation::has_swipe_toggles(plan)
             || super::sharing::uses_share(plan)
+            || exact_core_plan::show_file_required(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
             || ["Color", "Field", "Range", "Stepper", "Switch"]

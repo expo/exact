@@ -328,6 +328,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
     }
   }
   if let scrollSurface { return scrollSurface }
+  if isShaderCanvas(view) { return nil }
   if let drop = localDropHit(view, clipped: clipped) { return inside && drop ? view : nil }
   func hitSelf() -> UIView? { inside && cssCanReceive(view) ? view : nil }
   func ignoresTouch(_ node: ExactSceneNode) -> Bool {
@@ -1155,6 +1156,7 @@ private func notifyScrollRebalanceImages(_: some UIView) {}
 private func uniformScrollHook(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func isNativeViewContainer(_: some UIView) -> Bool { false }
+private func isShaderCanvas(_: some UIView) -> Bool { false }
 private func isInlineLabel(_: some UIView) -> Bool { false }
 
 // A paragraph with an element that hears the pointer links the concrete overload.

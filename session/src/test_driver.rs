@@ -42,8 +42,8 @@ mod request;
 pub(crate) mod secrets;
 pub(crate) mod unarranged;
 
-pub use calls::action_button;
 use calls::*;
+pub use calls::{action_button, ambiguous_action, disabled_action, unoffered_action};
 
 /// The source records kept by the hostless test session.
 #[derive(Clone, Copy)]
@@ -546,7 +546,12 @@ pub(super) struct Case {
 }
 
 impl Case {
-    pub(super) fn prepare(self, app: &AppPlan, launch: &[Step]) -> Result<Self, String> {
+    pub(super) fn prepare(
+        self,
+        app: &AppPlan,
+        launch: &[Step],
+        platform: Option<&str>,
+    ) -> Result<Self, String> {
         let mut table = self.faults.lock();
         let plan = match app {
             AppPlan::Ordinary(plan, map) => {
@@ -576,11 +581,17 @@ impl Case {
                 return Err(format!("{at} is unsupported for collection apps"));
             };
             let text = stored(plan, name, value, &at)?;
+            let restored = launch::restored(plan, name);
+            if restored {
+                if let Some(why) = launch::starts_empty(plan, platform) {
+                    return Err(format!("{at} {why}"));
+                }
+            }
             let store = self
                 .settings
                 .as_ref()
                 .expect("a stored step creates a store");
-            store.seed(name, text);
+            store.seed(name, text, restored.then_some(at));
         }
         table.active_step = opening;
         table.prepare_calls(plan)?;

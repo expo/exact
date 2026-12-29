@@ -196,7 +196,6 @@ pub(crate) struct WorkerCensusDelta {
     local_turn: bool,
     input: bool,
     events_multiple: bool,
-    mode_children: bool,
     editable_button_layout: bool,
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
@@ -342,7 +341,6 @@ impl Census {
             local_turn: self.local_turn,
             input: self.input,
             events_multiple: self.events_multiple,
-            mode_children: self.mode_children,
             editable_button_layout: self.editable_button_layout,
             emitted_handlers: self.emitted_handlers,
             route_selectors: self.route_selectors,
@@ -370,7 +368,6 @@ impl Census {
         self.local_turn |= other.local_turn;
         self.input |= other.input;
         self.events_multiple |= other.events_multiple;
-        self.mode_children |= other.mode_children;
         self.editable_button_layout |= other.editable_button_layout;
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);

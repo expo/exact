@@ -1,8 +1,10 @@
 //! `app.rs` beside `app.contract`, as one library (LLP 1279 D1, D2). A development build opens it
 //! as the app starts, so an edit compiles no host. A release links it.
 use super::*;
-pub use exact_library_build::{file, sources, FILE};
+pub use exact_library_build::{file, sources};
+use exact_library_build::{run, write_changed, Built, CrateType, Package};
 use std::{process::Command, result::Result};
+
 /// Its place in a development app.
 pub const BUNDLED: &str = "Contents/Frameworks/AppCode.dylib";
 
@@ -13,8 +15,7 @@ pub const HEADER: &str =
     "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
 
 /// A release calls the entry that is linked into it.
-pub const LINKED: &str = r#"let macHasAppCode = true
-func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
+pub const LINKED: &str = r#"func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
   exact_app_libraries_install(worker, exact_app_libraries())
 }
 "#;
@@ -42,7 +43,7 @@ pub const NONE: &str =
 pub fn sends(manifest: &serde_json::Value) -> bool {
     grants(manifest)
         .lines()
-        .any(|line| line.starts_with("net.fetch "))
+        .any(|line| line.split_whitespace().next() == Some("net.fetch"))
 }
 
 fn grants(manifest: &serde_json::Value) -> String {
@@ -64,28 +65,31 @@ pub struct Build<'a> {
 
 impl Build<'_> {
     /// Puts the library into a development app after that was signed, so that an edit of `app.rs`
-    /// leaves the signed program as it is. The linker signs the library.
-    pub fn bundle(&self, bundle: &Path) -> Result<(), String> {
-        let archive = self.cargo(false)?;
+    /// leaves the signed program as it is. The linker signs the library. Returns the files that the
+    /// library was compiled from.
+    pub fn bundle(&self, bundle: &Path) -> Result<Vec<PathBuf>, String> {
+        let built = self.cargo(false)?;
         let library = bundle.join(BUNDLED);
         let folder = library.parent().expect("a folder in the bundle");
         fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let mut link = self.clang();
         link.args(["-dynamiclib", "-O1"])
             .arg(self.entry()?)
-            .arg(archive)
+            .arg(&built.library)
             .args([
+                "-Wl,-adhoc_codesign",
                 "-Wl,-dead_strip",
                 "-Wl,-exported_symbol,_exact_app_libraries",
             ])
             .args(["-install_name", "@rpath/AppCode.dylib", "-o"])
             .arg(&library);
-        run(link, "link app.rs")
+        run(link, "link app.rs")?;
+        Ok(built.files)
     }
 
     /// The objects for the link of a release. The one from Rust hides every name except its entry.
     pub fn objects(&self) -> Result<[PathBuf; 2], String> {
-        let archive = self.cargo(true)?;
+        let archive = self.cargo(true)?.library;
         let entry = self.work.join("entry.o");
         let mut compile = self.clang();
         compile.args(["-c", "-Os"]).arg(self.entry()?);
@@ -106,14 +110,14 @@ impl Build<'_> {
         clang
     }
 
-    fn cargo(&self, release: bool) -> Result<PathBuf, String> {
-        let root = root();
-        exact_library_build::Package {
+    fn cargo(&self, release: bool) -> Result<Built, String> {
+        Package {
             app: self.app,
-            root: &root,
-            work: &self.work,
+            root: &root(),
+            // Cargo does not compile again for another minimum.
+            work: &self.work.join(self.minimum),
             target: self.target,
-            crate_type: exact_library_build::CrateType::StaticLib,
+            crate_type: CrateType::StaticLib,
             env: &[("MACOSX_DEPLOYMENT_TARGET", self.minimum)],
         }
         .build(release)
@@ -134,17 +138,9 @@ impl Build<'_> {
             grants.len()
         );
         let file = self.work.join("entry.c");
-        exact_library_build::write_changed(&file, &text)?;
+        write_changed(&file, &text)?;
         Ok(file)
     }
-}
-
-fn run(mut command: Command, what: &str) -> Result<(), String> {
-    let out = command.output().map_err(|e| format!("{what}: {e}"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    Err(format!("{what}:\n{}", String::from_utf8_lossy(&out.stderr)))
 }
 
 #[cfg(test)]

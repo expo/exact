@@ -65,6 +65,8 @@ final class ImageLoader {
   private var assetFlights: [NSString: AssetFlight] = [:]
   var failureBackoff = ImageFailureBackoff()
   var priorityRebalancePending = false
+  /// The views that wait for a picture, or ask for theirs once they are near.
+  let waiting = NSHashTable<UIView>.weakObjects()
   private(set) var delivered: NSMutableSet?
   private var decoded: [NSString: (image: LoadedImage, source: PictureSource)] = [:]
   private var decodedOrder: [NSString] = []

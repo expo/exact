@@ -641,7 +641,7 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Ios,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "dismiss".into(), "push".into(), "badge".into(), "settings".into()],
+                    vec!["local".into(), "dismiss".into(), "push".into(), "badge".into(), "settings".into(), "show".into()],
                 ),
                 limited(
                     Target::Android,
@@ -656,7 +656,7 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Macos,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "dismiss".into(), "badge".into(), "settings".into()],
+                    vec!["local".into(), "dismiss".into(), "badge".into(), "settings".into(), "show".into()],
                 ),
                 limited(
                     Target::Linux,

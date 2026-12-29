@@ -22,17 +22,24 @@ pub fn sources(app: &Path) -> Result<Vec<String>, String> {
     sources_in(&text)
 }
 
-/// Parse the source names from an `app.rs` text.
+/// The same from the text of an `app.rs`.
 pub fn sources_in(text: &str) -> Result<Vec<String>, String> {
-    let rest = text.strip_prefix("exact_app::export!(").or_else(|| {
-        text.split_once("\nexact_app::export!(")
-            .map(|(_, rest)| rest)
-    });
-    let names = rest
-        .and_then(|rest| rest.split_once(':')?.1.split_once(");"))
-        .ok_or("app.rs names its sources in one line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
-    let names = names.0.split(',').map(str::trim);
-    Ok(names.filter(|n| !n.is_empty()).map(str::to_owned).collect())
+    let text = format!("\n{text}");
+    let names = text
+        .split_once("\nexact_app::export!(")
+        .and_then(|(_, rest)| rest.split_once(");")?.0.rsplit_once(':'))
+        .map(|(_, names)| names.split(',').map(str::trim))
+        .ok_or("app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
+    let mut sources: Vec<String> = Vec::new();
+    for name in names.filter(|name| !name.is_empty()) {
+        if sources.iter().any(|source| source == name) {
+            return Err(format!(
+                "app.rs names `{name}` twice in exact_app::export!. Name each source once."
+            ));
+        }
+        sources.push(name.to_owned());
+    }
+    Ok(sources)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,8 +78,14 @@ pub struct Package<'a> {
     pub env: &'a [(&'a str, &'a str)],
 }
 
+pub struct Built {
+    pub library: PathBuf,
+    /// Every file that it was compiled from.
+    pub files: Vec<PathBuf>,
+}
+
 impl Package<'_> {
-    pub fn build(&self, release: bool) -> Result<PathBuf, String> {
+    pub fn build(&self, release: bool) -> Result<Built, String> {
         let package = self.work.join("package");
         fs::create_dir_all(&package).map_err(|e| e.to_string())?;
         let path = |path: &Path| toml::Value::try_from(path).map_err(|e| e.to_string());
@@ -103,17 +116,35 @@ impl Package<'_> {
             .arg("--manifest-path")
             .arg(&file)
             .arg("--target-dir")
-            .arg(&target);
+            .arg(&target)
+            // Cargo then takes no flag or wrapper from the author's own configuration, such as one
+            // that ends the app at a panic.
+            .env("CARGO_ENCODED_RUSTFLAGS", "")
+            .env("RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "");
         for &(key, value) in self.env {
             cargo.env(key, value);
         }
         run(cargo, "compile app.rs")?;
         let profile = if release { "release" } else { "debug" };
-        Ok(target
+        let library = target
             .join(self.target)
             .join(profile)
-            .join(self.crate_type.artifact(self.target)))
+            .join(self.crate_type.artifact(self.target));
+        let record = library.with_extension("d");
+        let text = fs::read_to_string(&record).map_err(|e| format!("{}: {e}", record.display()))?;
+        let files = depends(&text);
+        Ok(Built { library, files })
     }
+}
+
+/// The files in a record that Cargo writes in the form of a Makefile, with `\ ` for a space.
+fn depends(record: &str) -> Vec<PathBuf> {
+    let files = record.split_once(": ").map_or("", |(_, files)| files);
+    let files = files.lines().next().unwrap_or_default();
+    let files = files.replace("\\ ", "\0");
+    let files = files.split_whitespace();
+    files.map(|file| file.replace('\0', " ").into()).collect()
 }
 
 pub fn write_changed(file: &Path, text: &str) -> Result<(), String> {
@@ -123,7 +154,7 @@ pub fn write_changed(file: &Path, text: &str) -> Result<(), String> {
     fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-fn run(mut command: Command, what: &str) -> Result<(), String> {
+pub fn run(mut command: Command, what: &str) -> Result<(), String> {
     let out = command.output().map_err(|e| format!("{what}: {e}"))?;
     if out.status.success() {
         return Ok(());
@@ -164,14 +195,14 @@ impl App for Notes {
     }
 
     #[test]
-    fn sources_parses_export_line_and_rejects_comments() {
+    fn the_export_line_names_the_sources_of_app_rs() {
         assert_eq!(sources_in(APP).unwrap(), ["notes", "addNote"]);
-        assert_eq!(
-            sources_in("exact_app::export!(Notes: notes);").unwrap(),
-            ["notes"]
-        );
         let wrapped = APP.replace("notes, addNote", "\n    notes,\n    addNote,\n");
         assert_eq!(sources_in(&wrapped).unwrap(), ["notes", "addNote"]);
+        let first = "exact_app::export!(crate::Notes: notes);";
+        assert_eq!(sources_in(first).unwrap(), ["notes"]);
+        let twice = sources_in(&APP.replace("addNote", "notes")).unwrap_err();
+        assert!(twice.contains("`notes` twice"), "{twice}");
         let commented = APP.replace("\nexact_app::export!", "\n// exact_app::export!");
         let refusal = sources_in(&commented).unwrap_err();
         assert!(refusal.contains("exact_app::export!(Notes: notes, addNote);"));
@@ -194,11 +225,13 @@ impl App for Notes {
             env: &[],
         };
         let wasm = pkg.build(false).unwrap();
-        let bytes = fs::read(&wasm).unwrap();
-        assert!(bytes.starts_with(b"\0asm"), "expected wasm header");
+        assert!(fs::read(&wasm.library).unwrap().starts_with(b"\0asm"));
+        let app_rs = app.path().canonicalize().unwrap().join(FILE);
+        let files = wasm.files.iter().map(|file| file.canonicalize().unwrap());
+        assert!(files.into_iter().any(|file| file == app_rs));
 
         fs::write(app.path().join(FILE), APP.replace("Value::Unit", "missing")).unwrap();
-        let error = pkg.build(false).unwrap_err();
+        let error = pkg.build(false).err().unwrap();
         assert!(
             error.starts_with("compile app.rs:\nerror[E0425]"),
             "{error}"

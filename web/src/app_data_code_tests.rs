@@ -128,7 +128,7 @@ fn check_wasm_accepts_valid_library_and_refuses_bad_imports_or_exports() {
         Some(SIMPLE_APP_RS),
         None,
     );
-    let wasm = compile_wasm(&app, SIMPLE_APP_RS.as_bytes(), false, None).unwrap();
+    let wasm = compile_wasm(&app, false, None).unwrap();
     check_wasm(&wasm).expect("valid compiled app.rs wasm");
 
     assert!(check_wasm(b"not wasm").is_err());
@@ -577,6 +577,16 @@ fn dev_session_caches_wasm_across_contract_edits_and_rebuilds_on_app_rs_edit() {
         .find(|n| n.ends_with(".wasm"))
         .unwrap();
     assert_ne!(wasm1, wasm5);
+
+    // Edit a file that app.rs includes -> recompiles too.
+    let with_part = format!("{edited_rs}\nconst _: &str = include_str!(\"part.txt\");\n");
+    fs::write(app.join("app.rs"), &with_part).unwrap();
+    for (part, builds, out) in [("one", 3, "b7"), ("two", 4, "b8"), ("two", 4, "b9")] {
+        fs::write(app.join("part.txt"), part).unwrap();
+        let out = build(&mut session, out);
+        assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+        assert_eq!(session.app_code_builds(), builds, "{part}");
+    }
 
     // Compiler error in app.rs -> refused with web.app-code diagnostic ID.
     fs::write(

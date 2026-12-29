@@ -350,7 +350,11 @@ impl Host {
     const VIEW: Handle<TextureView> = Handle::new(90, 1);
 
     fn new() -> Self {
-        let mut table = ResourceTable::new(1, Capabilities::default());
+        Self::having(Capabilities::default())
+    }
+
+    fn having(capabilities: Capabilities) -> Self {
+        let mut table = ResourceTable::new(1, capabilities);
         let size = Size {
             width: 64,
             height: 64,
@@ -379,7 +383,7 @@ impl Host {
         );
         Self {
             table,
-            renderer: Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1),
+            renderer: Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1).on(capabilities),
         }
     }
 
@@ -488,6 +492,34 @@ fn drawn(frame: &Frame) -> Vec<(u32, u32)> {
         _ => None,
     };
     frame.commands.iter().filter_map(draw).collect()
+}
+
+#[test]
+fn a_box_draws_with_any_texture_and_the_instances_are_bound_once() {
+    let [box_, text] = [boxed(filled()), written("Hi", &FontStyle::default())];
+    let nodes = [
+        box_.clone(),
+        pictures::image((10., 20., 32., 32.), 1),
+        box_,
+        text,
+    ];
+    let known = pictures::having(&pictures::halves(4, 2));
+    let page = lower(&nodes, &[], &known, &Vectors::default(), Scheme::Light, 1.).unwrap();
+    let binds = |has: Capabilities| {
+        let mut host = Host::having(has);
+        host.show(&page, 0);
+        pictures::give(&mut host, 0);
+        let frame = host.draw(0);
+        [
+            count(&frame, |it| matches!(it, Command::SetBindGroup(..))),
+            count(&frame, |it| matches!(it, Command::SetVertexBuffer(..))),
+        ]
+    };
+    // Those of the picture and the text.
+    assert_eq!(binds(Capabilities::BASE_INSTANCE), [2, 1]);
+    let [textures, buffers] = binds(Capabilities::default());
+    assert_eq!(textures, 2);
+    assert!(buffers > 1);
 }
 
 #[test]
@@ -927,6 +959,44 @@ fn passes(drawings: &[Drawing]) -> (Page, usize) {
         matches!(command, Command::BeginRenderPass(_))
     });
     (page, passes)
+}
+
+/// A page keeps all but what a node of its own that is refused would draw, and says why once.
+#[test]
+fn what_is_refused_leaves_nothing_of_it_in_the_page() {
+    let control = Drawing {
+        node: 8,
+        drawn_by_role: Some(exact_painted::RoleDrawing {
+            role: Role::Checkbox,
+            flags: 0,
+        }),
+        ..boxed(filled())
+    };
+    let shadow = Drawing {
+        node: 9,
+        unread: Some(exact_painted::SHADOW),
+        ..boxed(filled())
+    };
+    // Its background is drawn before the border is refused.
+    let dashed = Drawing {
+        node: 10,
+        patterns: 1,
+        faded: faded(10, 0.5, None),
+        ..boxed(Paint {
+            background_light: 0x1122_33ff,
+            ..bordered(2.)
+        })
+    };
+    let (page, refused) = lower_rest(
+        vec![boxed(filled()), control, shadow, dashed],
+        &[],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    );
+    assert_eq!((page.items.len(), page.fades.len()), (2, 0));
+    assert!(matches!(&refused[..], [why] if why.starts_with("node 10:")));
 }
 
 #[test]

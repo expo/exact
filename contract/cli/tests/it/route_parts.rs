@@ -134,9 +134,9 @@ fn the_check_refuses_what_a_page_cannot_do() {
     .unwrap();
 }
 
-/// A saved plan is refused as its source is.
+/// Every host accepts the blocks with or without a source map.
 #[test]
-fn only_ios_refuses_the_blocks() {
+fn every_host_accepts_the_blocks() {
     let path = std::path::Path::new("app.contract");
     let source = app("class=Fades", "");
     let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
@@ -144,12 +144,7 @@ fn only_ios_refuses_the_blocks() {
     for target in ["web", "ios", "android", "macos", "linux", "windows"] {
         for map in [Some(&map), None] {
             let told = contract::check_plan_target(&saved, target, map, path);
-            let told = told.err().unwrap_or_default();
-            let refused = told
-                .iter()
-                .any(|e| e.message.contains("page.platform == \"ios\""));
-            assert_eq!(refused, target == "ios", "{target}: {told:?}");
-            assert_eq!(told.len(), usize::from(refused), "{target}: {told:?}");
+            assert!(told.is_ok(), "{target}: {told:?}");
         }
     }
 }

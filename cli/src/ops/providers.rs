@@ -22,6 +22,25 @@ pub(super) struct Stage {
 }
 
 impl Stage {
+    pub fn app_icon(&mut self, schema: &ModuleSchema, host: &str) -> Result<(), String> {
+        let source = local::app_icon::DESKTOP;
+        let module = format!("use {host} as host;\n{source}");
+        self.files
+            .insert("src/fixed_icon.rs".into(), module.into_bytes());
+        self.files.insert(
+            "src/icon.json".into(),
+            serde_json::to_vec(schema).map_err(|e| e.to_string())?,
+        );
+        Ok(())
+    }
+
+    pub fn link_icon(&self, modules: &mut String, packages: &mut String) {
+        if self.files.contains_key("src/fixed_icon.rs") {
+            modules.push_str("mod fixed_icon;\n");
+            packages.push_str("fixed_icon::package(include_bytes!(\"icon.json\"))?, ");
+        }
+    }
+
     /// Put the app's `lib.rs` for `schema` beside its generated interface.
     pub fn add(
         &mut self,

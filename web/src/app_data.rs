@@ -404,7 +404,7 @@ fn specialize_app_code(
     }
 
     let release = !development && !check_only;
-    let wasm = code::compile_wasm(app, &app_rs_bytes, release, code_cache).map_err(|why| {
+    let wasm = code::compile_wasm(app, release, code_cache).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,
             why,

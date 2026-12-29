@@ -98,7 +98,10 @@ pub fn run(request: &Request) -> Outcome {
         let first = server.rebuild();
         eprintln!("exact dev: serving {}", server.url());
         if lan {
-            eprintln!("exact dev: replace 127.0.0.1 with this computer's LAN IPv4 address");
+            eprintln!(
+                "exact dev: on the LAN, use http://<this computer's IPv4 address>:{}/",
+                server.port()
+            );
         }
         report_build(inputs, first);
         Ok(server)
@@ -138,7 +141,7 @@ pub fn run(request: &Request) -> Outcome {
     let mut macos = MacosRunner::new(app.clone());
     macos.preview = preview.map(str::to_owned);
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
-        open_browser(&s.url());
+        open_browser(s.url());
     }
     let launch = match host {
         Some("ios") => {
@@ -181,7 +184,7 @@ pub fn run(request: &Request) -> Outcome {
                         if let Some(s) = server.as_ref() {
                             let url = s.url();
                             eprintln!("exact dev: opening {url}");
-                            open_browser(&url);
+                            open_browser(url);
                         }
                     }
                     b'r' => manual = true,
@@ -255,7 +258,7 @@ pub fn run(request: &Request) -> Outcome {
     ios.stop_logs();
     macos.stop();
     drop(term);
-    let url = server.as_ref().map(DevServer::url);
+    let url = server.as_ref().map(|s| s.url().to_owned());
     let rebuilds = server
         .as_ref()
         .map_or(macos.generation + ios.generation, DevServer::rebuilds);
@@ -825,10 +828,8 @@ impl MacosRunner {
         // macOS checks a program that it has not run yet for half a second. After an edit to
         // app.rs alone, the same program starts again beside the new library.
         if let (Some(running), Some(new)) = (&self.running, &built) {
-            let bundle = self
-                .current_bundle
-                .clone()
-                .filter(|_| running.host == new.host);
+            let swaps = running.host == new.host && running.code.is_some() && new.code.is_some();
+            let bundle = self.current_bundle.clone().filter(|_| swaps);
             if let Some(bundle) = bundle {
                 let from = product.bundle.join(app_code::BUNDLED);
                 fs::rename(&from, bundle.join(app_code::BUNDLED))
@@ -846,7 +847,9 @@ impl MacosRunner {
         {
             Ok(c) => c,
             Err(e) => {
-                Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+                if self.current_bundle.as_ref() != Some(&product.bundle) {
+                    Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+                }
                 return Err(format!("launch {}: {e}", product.executable.display()).into());
             }
         };
