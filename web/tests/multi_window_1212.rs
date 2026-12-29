@@ -808,7 +808,7 @@ component NotFound
           disconnect() {{}}
         }};
         const makeEl = (tag) => {{
-          const props = new Map(), attrs = new Map(), listeners = new Map();
+          const props = new Map(), attrs = new Map(), events = new EventTarget();
           const el = {{
             tagName: tag.toUpperCase(),
             dataset: {{}},
@@ -826,18 +826,10 @@ component NotFound
             }},
             setAttribute(k, v) {{ attrs.set(k, String(v)); }},
             getAttribute(k) {{ return attrs.get(k) ?? null; }},
-            addEventListener(type, fn) {{
-              if (!listeners.has(type)) listeners.set(type, []);
-              listeners.get(type).push(fn);
-            }},
-            removeEventListener(type, fn) {{
-              const arr = listeners.get(type);
-              if (!arr) return;
-              const idx = arr.indexOf(fn);
-              if (idx >= 0) arr.splice(idx, 1);
-            }},
+            addEventListener: events.addEventListener.bind(events),
+            removeEventListener: events.removeEventListener.bind(events),
             dispatch(type, ev) {{
-              for (const fn of [...(listeners.get(type) || [])]) fn(ev);
+              events.dispatchEvent(Object.assign(new Event(type), ev));
             }},
             appendChild(child) {{
               child.remove();
@@ -938,10 +930,15 @@ component NotFound
         const dragRight = (name, pointerId) => {{
           const sep = sepFor(name);
           sep.dispatch('pointerdown', {{ button: 0, pointerId, clientX: gripX(sep), preventDefault() {{}} }});
+          const before = gripX(sep);
+          sep.dispatch('pointermove', {{ pointerId: pointerId + 1, clientX: 1800, buttons: 1 }});
+          if (gripX(sep) !== before) throw Error('a second pointer moved the separator');
           sep.dispatch('pointermove', {{ pointerId, clientX: 2000, buttons: 1 }});
           checkDetail(`drag ${{name}}`);
         }};
+        const start = gripX(sepFor('notes'));
         dragRight('notes', 1);
+        if (gripX(sepFor('notes')) <= start) throw Error('the captured pointer did not move the separator');
         sepFor('notes').dispatch('pointerup', {{ pointerId: 1 }});
         dragRight('folders', 2);
 
