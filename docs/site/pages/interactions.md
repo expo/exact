@@ -941,9 +941,17 @@ An action opens and closes one too. `showPopover("details", source="details-butt
 **Point at a word in an image or a native view.** On iOS, iPadOS and macOS, pass `sourceRect` to `showPopover` or `togglePopover` with the ID of the view in `source`. Measure the rectangle in points from the view's top left, with y increasing downwards. A web page in an `iframe` works too.
 
 ```contract
-action define(word: string, x: number, y: number, w: number, h: number):
-  entry = word
-  showPopover("definition", source="page", sourceRect=DOMRect(x=x, y=y, width=w, height=h))
+component App:
+  state entry = ""
+  action define(word: string, x: number, y: number):
+    entry = word
+    showPopover("definition", source="page", sourceRect=DOMRect(x=x, y=y, width=48, height=20))
+  view:
+    column:
+      box id="page" height=300:
+        button "Define" press=define("tide", 40, 120)
+      column id="definition" popover="auto":
+        text entry
 ```
 
 The arrow follows the visible part of the rectangle when a sidebar or the window changes size. If the view scrolls its own content, call `showPopover` again with the new rectangle. The panel moves without closing. A compact iOS window shows a sheet.
@@ -1905,39 +1913,12 @@ component App:
             Count(value=open)
 ```
 
-- `Count` works on the web, Android, iOS and macOS. `exact check` refuses it on Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
+- `Count` works on all six hosts. The web, Android, iOS and macOS show plain digits in the secondary colour. Linux and Windows show the badge of their own sidebars: a grey one as in libadwaita, and an accent one as WinUI's info badge. A Windows contrast theme shows the digits without the fill.
 - `Count` can stand in an `if` or a `match` whose other arm is empty or has a `Count` too.
 - Zero takes no space and is not spoken.
 - In a narrow list the title is cut with an ellipsis and the number keeps every digit.
 - The accessible name of the link is the title and the number. An `aria-label` on the link replaces both.
 - To show a zero, or a label in a colour of your own, use [`Badge`](controls.md#content-helpers).
-
-An app for every platform chooses by `page.platform`:
-
-```contract
-use Count from "exact:content"
-
-type Page = { platform: string }
-
-routes nav:
-  home "/" render=build
-  notes "/notes" render=build
-
-component App:
-  resource page = exactPage() as shape Page
-  state unread = 128
-  view:
-    list listStyle="inset-grouped":
-      section:
-        link href="/notes":
-          text "Notes"
-          if page.platform != "linux" && page.platform != "windows":
-            Count(value=unread)
-          else:
-            if unread > 0:
-              text `${unread}`
-            image "symbol:forward-chevron" alt=""
-```
 
 ### Confirm before removing a row
 
