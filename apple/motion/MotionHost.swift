@@ -1002,14 +1002,15 @@ final class MotionHost: NSObject {
 
     // A delayed or immediately completed spec requires a new sample of the committed pose.
     func attach(
-      _ idx: Int, at time: Double, to state: inout AnimState, layers: [CALayer],
+      _ idx: Int, at time: Double, reattaching: Bool = false, to state: inout AnimState,
+      layers: [CALayer],
       backgroundLayer: CALayer, basis: KeyframeBasis, background: CGColor?
     ) -> Bool {
       let spec = state.enterSpecs[idx]
       let outcome = attachSingleKeyframeSpec(
         spec, index: idx, initialLocalTime: time, nodeId: id, runToken: state.runToken,
         layers: layers, bgLayer: backgroundLayer, basis: basis, restingBg: background,
-        isDark: isDark, isExit: false)
+        isDark: isDark, isExit: false, reattaching: reattaching)
       let holdsPose: Bool
       switch outcome {
       case .running(let added):
@@ -1142,7 +1143,8 @@ final class MotionHost: NSObject {
               var poseChanged = false
               for (idx, time) in toAttach {
                 if attach(
-                  idx, at: time, to: &existing, layers: layers, backgroundLayer: primaryBg,
+                  idx, at: time, reattaching: !oldSpecs[idx].paused, to: &existing, layers: layers,
+                  backgroundLayer: primaryBg,
                   basis: rest, background: background)
                 {
                   poseChanged = true

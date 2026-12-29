@@ -1233,9 +1233,11 @@ func runProbe() {{
   check(pausedAlpha1 > 0.15 && pausedAlpha1 < 0.85, "pausing mid-flight must hold elapsed progress (not jump back to 0), got \(pausedAlpha1)")
   usleep(60_000)
   check(abs(ptView.alpha - pausedAlpha1) < 0.001, "paused progress must remain frozen while paused")
+  beginMotionResults(session)
   // Unpause -> must resume from elapsed progress (beginTime in the past, NOT t=0)!
   snap.keyframeWires[ptId] = Array(pauseToggleRunningWire.utf8)
   session.syncMotionApply([ptId])
+  check(results.groups[ptId] != nil, "unpausing must join the new update before the old stop arrives")
   let resumedAnim = ptView.layer.animation(forKey: "exact.keyframe.0.opacity") as? CAKeyframeAnimation
   let layerNow = ptView.layer.convertTime(CACurrentMediaTime(), from: nil)
   check(resumedAnim != nil && resumedAnim!.beginTime > 0 && resumedAnim!.beginTime < layerNow,
