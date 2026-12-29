@@ -987,7 +987,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
-            matches!(target, "android" | "linux")
+            matches!(target, "android" | "linux" | "windows")
         }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
@@ -1166,6 +1166,16 @@ pub fn clipboard_provider(
         ],
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;
+    if target == Target::Windows {
+        // Windows links only the image slice. Other targets can name omitted slices.
+        for row in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
+            for rule in &mut row.predicates {
+                if rule.field == crate::SLICE_PREDICATE {
+                    rule.allowed_values.retain(|s| s == IMAGE);
+                }
+            }
+        }
+    }
     let items = schema.slices.iter().any(|s| s.name == ITEMS);
     for slice in &mut schema.slices {
         let calls = || schema.operations.iter().filter(|op| op.slice == slice.name);

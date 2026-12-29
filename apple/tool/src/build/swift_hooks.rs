@@ -527,6 +527,7 @@ pub(super) struct SwiftHooks {
     pub native_tab_bar: bool,
     pub tab_placement: bool,
     pub tab_customization: bool,
+    pub sidebar_content: bool,
     pub compact_tabs: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
@@ -727,7 +728,7 @@ pub(super) fn launch_hooks(
         out += "@inline(__always) func readLaunchAudit(_ view: SessionView) {}\n";
     }
     if !transport {
-        out += r#"@inline(__always) func prepareAppTransport(_ screen: ScreenController) {}
+        out += r#"@inline(__always) func prepareAppTransport(_ screen: ScreenController, restartingAt: String? = nil) {}
 @inline(__always) func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 @inline(__always) func pumpAppTransport(_ view: SessionView) {}
 "#;

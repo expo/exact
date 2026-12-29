@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "photos")]
 mod copied;
 #[cfg(feature = "photos")]
-pub use copied::copied_png;
+pub use copied::{copied_png, copied_raster};
 
 const MIB: usize = 1024 * 1024;
 

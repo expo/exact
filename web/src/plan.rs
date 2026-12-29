@@ -498,6 +498,7 @@ pub(crate) struct Facts {
     pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
     pub(crate) image_sources:
         RefCell<HashMap<(Option<ArmsId>, Code), crate::projection::props::artwork::Sources>>,
+    pub(crate) live_images: RefCell<HashMap<(Option<ArmsId>, Code), bool>>,
     /// Whether the app's data names a symbol.
     pub(crate) data_symbols: bool,
 }
