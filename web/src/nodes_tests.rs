@@ -617,38 +617,6 @@ if(ids[0]===ids[1]||$ids.length||calls!==4)throw Error([ids,calls]);"#
 }
 
 #[test]
-fn a_missing_scroll_offset_leaves_the_axis_alone() {
-    let raw = contract::compile(
-        "component App:\n  view:\n    scroll height=100 scrollTop=0 scrollLeft=0\n",
-    )
-    .unwrap();
-    let plan = crate::plan::Plan::new(&raw);
-    let project = |axis, value: &str, kept: &str| {
-        props::expression_scoped(
-            &plan,
-            0,
-            axis,
-            raw.binding(exact_plan::BindingsId(0)).expr,
-            value,
-            "div",
-            nodes::HTML,
-            &Default::default(),
-            &mut Default::default(),
-            |_, _| {
-                assert!(!value.is_empty());
-                Ok(kept.into())
-            },
-        )
-        .unwrap()
-    };
-    for axis in [P::ScrollTop, P::ScrollLeft] {
-        assert_eq!(project(axis, "", "kept()"), "...{}");
-        assert_eq!(project(axis, "1", ""), "...{}");
-        assert_eq!(project(axis, "0", "0"), format!("'{}':0", axis.name()));
-    }
-}
-
-#[test]
 fn seeded_property_hooks_refuse_missing_and_duplicate_anchors() {
     let plan =
         contract::compile(include_str!("../../apps/web-fixture/wprops/app.contract")).unwrap();

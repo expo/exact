@@ -324,6 +324,38 @@ for (const record of [false, true]) {
   }, 60000);
 }
 
+test('a leave that a new target causes cannot cancel its entry', async () => {
+  await published(`component App:
+  state log = ""
+  action cancel(id: string, step: string):
+    preventDefault()
+    log = log + " " + step + " " + id
+  action note(id: string, step: string):
+    log = log + " " + step + " " + id
+  view:
+    column:
+      Zone(id="first", moved=cancel("first"))
+      Zone(id="second", moved=note("second"))
+      text log testId="log"
+component Zone(id: string, moved: action(string)):
+  view:
+    column testId=id dropAccept="text/plain" dragenter=moved("enter") dragleave=moved("leave") drop=moved("drop"):
+      text id
+`, async page => {
+    const canceled = await page.evaluate(() => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData('text/plain', 'text');
+      return ['first', 'second', 'first'].map(id => !document.querySelector(`[data-testid=${id}]`)
+        .dispatchEvent(new DragEvent('dragenter', {dataTransfer, bubbles: true, cancelable: true})));
+    });
+    expect(canceled).toEqual([true, false, true]);
+    expect(await page.getByTestId('log').textContent())
+      .toBe(' enter first leave first enter second leave second enter first');
+  }, undefined, [
+    ['$f[0](p0);})("leave")', '$f[0](p0,e);})("leave")'],
+  ]);
+}, 60000);
+
 test('a file drag enters and leaves each drop target once, and a drop leaves only the others', async () => {
   await published(`component App:
   state log = ""

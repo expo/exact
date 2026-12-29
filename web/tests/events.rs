@@ -271,6 +271,30 @@ fn native_scroll_drags_leave_no_script_or_listeners_on_the_web() {
 }
 
 #[test]
+fn a_refusal_after_native_scroll_drags_names_its_own_element() {
+    let source = r#"component App:
+  state moving = false
+  action grab:
+    moving = true
+  action heard(within: bool):
+    moving = within
+  view:
+    scroll height=100 scrolldragstart=grab scrolldragend=grab:
+      text (moving ? "Moving" : "Still")
+      column accessibilityfocuschange=heard:
+        text "Refused"
+"#;
+    let (_site, result) = build_source(source);
+    let refused = (result.findings.iter())
+        .find(|d| d.message.contains("screen reader focus"))
+        .unwrap_or_else(|| panic!("{:?}", result.findings));
+    let range = refused.range.as_ref().expect("a place in the source");
+    let place = &source[range.start..range.end];
+    assert!(place.contains("accessibilityfocuschange"), "{place}");
+    assert!(!place.contains("scrolldragstart"), "{place}");
+}
+
+#[test]
 fn wheel_observer_publishes_without_commands_or_resources() {
     let html = published_html(
         r#"component App:
