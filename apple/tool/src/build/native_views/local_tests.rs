@@ -375,7 +375,13 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     assert_eq!(providers.providers.len(), 2);
     assert!(providers.independent_providers());
     let sibling = root.join("modules/other/ios/Provider.swift");
-    fs::write(&sibling, "import LocalFirst").unwrap();
+    assert!(!providers.may_embed_controller());
+    fs::write(
+        &sibling,
+        "import LocalFirst\noverride var viewController: UIViewController? { dictionary }",
+    )
+    .unwrap();
+    assert!(providers.may_embed_controller());
     assert!(!providers.independent_providers());
     fs::remove_file(&sibling).unwrap();
     assert!(!providers.independent_providers());

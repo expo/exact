@@ -390,6 +390,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.app_modules,
             crate::build::native_views::calls::notice(self.development),
         );
+        out.when(
+            self.native_controllers,
+            "@inline(__always) func embedsControllers(_: NativeMount.Type) -> Bool { true }\n",
+        );
         crate::build::native_views::calls::pump(
             self.app_modules,
             (self.ibex_carrier, self.rust_queries),

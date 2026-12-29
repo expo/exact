@@ -11,6 +11,8 @@ import QuartzCore
   // A provider can register its own scene accessory. Keep the system configuration for it.
   @MainActor func ownsScene(_ scene: UISceneSession) -> Bool { scene.role == .windowApplication }
 
+  @MainActor private func nativeViewOwner(_: some UIView, _: UInt32) -> UIViewController? { nil }
+
   func isNativeViewContainer(_ view: UIView) -> Bool { view is SceneNativeViewContainer }
 
   @MainActor
@@ -61,7 +63,18 @@ final class SceneNativeViewContainer: ExactNativeView {
     #endif
   }
 
-  func updateFrames() { mount.events?.updateFrames() }
+  func updateFrames() {
+    #if os(iOS)
+      syncController()
+    #endif
+    mount.events?.updateFrames()
+  }
+
+  #if os(iOS)
+    private func syncController() {
+      mount.contain(in: session.flatMap { nativeViewOwner($0, nodeId) })
+    }
+  #endif
 
   #if canImport(UIKit)
     private weak var session: SessionView?
@@ -140,7 +153,7 @@ final class SceneNativeViewContainer: ExactNativeView {
   #endif
 
   func fitChild() {
-    if let child = instance?.view, child.frame != bounds {
+    if let child = mount.child, child.frame != bounds {
       child.frame = bounds
     }
   }
@@ -183,6 +196,9 @@ final class SceneNativeViewContainer: ExactNativeView {
         else { return }
         sessionView.deliverNativeViewEvent(nodeId: nodeId, kind: kind, value: value)
       })
+    #if os(iOS)
+      syncController()
+    #endif
   }
 
   // Factories and setProps can measure while a revision is being applied.

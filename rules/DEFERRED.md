@@ -418,6 +418,8 @@ than the beta still needs that reason answered.
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
+  Under the same waiver the owner released child view controllers in
+  app-owned iOS views, including dictionary lookups inside a Contract sheet.
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

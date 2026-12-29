@@ -320,6 +320,9 @@ final class MaskModule: ExactModule {
         if props["fail"] == "1" { throw TestError() }
         return MaskedInstance(props, events)
       },
+      "panel": ExactNativeFactory(for: MaskModule.self) { _, _, events in
+        PanelInstance(events: events)
+      },
       "plain": ExactNativeFactory(for: MaskModule.self) { _, _, events in
         PlainInstance(events: events)
       },
@@ -357,6 +360,21 @@ final class MaskedInstance: ExactNativeInstance, ExactTouchOwner {
   }
 }
 
+func embedsControllers(_: NativeMount.Type) -> Bool { true }
+
+final class PanelInstance: ExactNativeInstance {
+  final class Panel: UIViewController {
+    var moves: [String] = []
+    override func didMove(toParent parent: UIViewController?) {
+      super.didMove(toParent: parent)
+      moves.append(parent == nil ? "removed" : "added")
+    }
+  }
+  let panel = Panel()
+  override var viewController: UIViewController? { panel }
+  override func destroy() { panel.moves.append("destroyed") }
+}
+
 final class PlainInstance: ExactNativeInstance {
   private let surface = UIView()
   override init(events: ExactNativeEvents) { super.init(events: events) }
@@ -364,7 +382,7 @@ final class PlainInstance: ExactNativeInstance {
 }
 
 @MainActor func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? {
-  tag == "masked" || tag == "plain" ? (MaskModule.self, tag) : nil
+  ["masked", "plain", "panel"].contains(tag) ? (MaskModule.self, tag) : nil
 }
 
 @main
@@ -485,6 +503,29 @@ struct ContainerMaskMain {
     check(mount.instance == nil && instance.view.superview == nil, "departure kept the native instance")
     check(container.subviews.count == 1 && !container.subviews[0].isUserInteractionEnabled,
           "departure lost the native picture or left it interactive")
+
+    let first = UIViewController()
+    let next = UIViewController()
+    let box = UIView(frame: container.bounds)
+    first.view.addSubview(box)
+    try! mount.configure(owner: owner, parent: box, node: 4, generation: 1, payload: "panel") { _, _ in }
+    let panel = (mount.instance as! PanelInstance).panel
+    mount.contain(in: nil)
+    check(box.subviews.isEmpty, "installed a view without a parent controller")
+    mount.contain(in: first)
+    box.removeFromSuperview()
+    mount.contain(in: nil)
+    check(panel.parent === first && panel.view.superview === box, "a temporary detachment retired the child")
+    first.view.addSubview(box)
+    mount.contain(in: first)
+    check(panel.moves == ["added"], "reattaching to the same page repeated containment")
+    next.view.addSubview(box)
+    mount.contain(in: next)
+    check(first.children.isEmpty && panel.parent === next && panel.view.frame == box.bounds,
+          "the controller did not follow its container")
+    host.applied(false)
+    check(panel.moves == ["added", "removed", "added", "removed", "destroyed"]
+          && next.children.isEmpty && box.subviews.isEmpty, "rollback left a child mounted")
 
     let clock = host.module(MaskModule.self)!.context
     await clock.checkFrames(owner)
@@ -834,6 +875,14 @@ final class PanelView: UIView, UISceneDelegate {
     let product = build()?;
     let symbols = fs::read_to_string(product.bundle.with_file_name("symbols.txt"))?;
     let index = SymbolIndex::parse(&symbols)?;
+    for selector in [
+        "addChildViewController:",
+        "didMoveToParentViewController:",
+        "willMoveToParentViewController:",
+        "removeFromParentViewController",
+    ] {
+        assert!(!symbols.contains(selector), "plain view linked {selector}");
+    }
     for name in [
         "UIUpdateLink",
         "UIColorPickerViewController",

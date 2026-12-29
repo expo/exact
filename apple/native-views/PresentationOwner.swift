@@ -2,6 +2,10 @@ import UIKit
 
 typealias PresentationMount = (node: UInt32, generation: UInt32)
 
+@MainActor func nativeViewOwner(_ host: SessionView, _ node: UInt32) -> UIViewController? {
+  host.presentationOwner(node, starting: false)
+}
+
 extension SessionView {
   func presentationOrigin(_ node: UInt32, _ generation: UInt32) -> (Bool) -> UIViewController? {
     var path: [PresentationMount] = []
@@ -42,7 +46,7 @@ extension SessionView {
     }
   }
 
-  private func presentationOwner(_ node: UInt32, starting: Bool) -> UIViewController? {
+  fileprivate func presentationOwner(_ node: UInt32, starting: Bool) -> UIViewController? {
     var at = Int64(node)
     while let id = UInt32(exactly: at) {
       if let resolve = dialogPresentationOwner(self, id, starting) { return resolve() }

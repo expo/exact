@@ -5335,6 +5335,51 @@ On iOS, `bind` on a list needs a standalone app. To try this in Simulator, run
 Siri also needs your entity type in the app's App Intents metadata, which Exact
 does not extract from a module yet.
 
+### Embed a child controller on iOS
+
+To put the system dictionary inside a Contract sheet, create a local
+`lookup` module with this `module.contract`.
+
+```text
+module:
+  view word-lookup:
+    prop term: string
+```
+
+Add `"local/lookup"` to `packages` in `app.json`. Import
+`use word-lookup from "local/lookup"` and put
+`word-lookup term=word width="100%" flex=1` in the sheet's column.
+In `modules/lookup/ios/Lookup.swift`, return the controller that supplies
+the view.
+
+```swift
+import ExactAppModules
+import UIKit
+
+final class LookupModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Lookup.tag: Lookup.factory { _, events in Lookup(events: events) }]
+  }
+}
+
+private final class Lookup: LocalLookup_WordLookup {
+  private var dictionary: UIReferenceLibraryViewController?
+  override var viewController: UIViewController? { dictionary }
+
+  override func update(_ props: Props) {
+    if dictionary == nil {
+      dictionary = UIReferenceLibraryViewController(term: props.term)
+    }
+  }
+}
+```
+
+The first update runs before Exact asks for the controller. Keep one
+controller per mount. This example looks up one word per sheet visit.
+Closing the route removes the child before `destroy()`. Opening it again
+creates a fresh controller for the new word. Exact handles containment
+and sizing. UIKit forwards appearance callbacks.
+
 ### Show a hosted page on iOS
 
 For a hosted checkout, use an app-owned widget in place of `iframe`.

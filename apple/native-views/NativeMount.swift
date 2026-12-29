@@ -84,13 +84,74 @@ func queueNativeViewTurn(
   #endif
 }
 
+#if os(iOS)
+  // Links.swift supplies the NativeMount overload for providers that can embed a controller.
+  @inline(__always) private func embedsControllers(_: Any.Type) -> Bool { false }
+#endif
+
 @MainActor
 final class NativeMount {
-  private struct Attachment {
-    weak var parent: ExactNativeView?
-    let child: ExactNativeView
-    let instance: ExactNativeInstance?
+  private enum Content {
+    case view(ExactNativeView)
+    #if os(iOS)
+      case controller(UIViewController)
+    #endif
+
+    @MainActor init(_ instance: ExactNativeInstance) {
+      #if os(iOS)
+        if embedsControllers(NativeMount.self), let controller = instance.viewController {
+          self = .controller(controller)
+          return
+        }
+      #endif
+      self = .view(instance.view)
+    }
   }
+
+  @MainActor private struct Attachment {
+    weak var parent: ExactNativeView?
+    let content: Content
+    let instance: ExactNativeInstance?
+
+    var child: ExactNativeView? {
+      switch content {
+      case .view(let view): return view
+      #if os(iOS)
+        case .controller(let controller): return controller.viewIfLoaded
+      #endif
+      }
+    }
+
+    func detach() {
+      #if os(iOS)
+        if embedsControllers(NativeMount.self), case .controller(let controller) = content,
+          controller.parent != nil
+        {
+          controller.willMove(toParent: nil)
+          child?.removeFromSuperview()
+          controller.removeFromParent()
+          return
+        }
+      #endif
+      if let parent, let child, child.superview === parent { child.removeFromSuperview() }
+    }
+  }
+
+  var child: ExactNativeView? { attachment?.child }
+
+  #if os(iOS)
+    // A covered page can lose its window without losing ownership of the mount.
+    func contain(in owner: @autoclosure () -> UIViewController?) {
+      guard embedsControllers(NativeMount.self), let attachment,
+        case .controller(let controller) = attachment.content,
+        let container = attachment.parent, let owner = owner(), controller.parent !== owner
+      else { return }
+      if controller.parent != nil { attachment.detach() }
+      owner.addChild(controller)
+      install(controller.view, in: container)
+      controller.didMove(toParent: owner)
+    }
+  #endif
 
   private var attachment: Attachment?
   private(set) var events: ExactNativeEvents?
@@ -277,37 +338,40 @@ final class NativeMount {
       created.destroy()
       return
     }
-    let child = created.view
-    child.frame = parent.bounds
-    #if os(macOS)
-      child.autoresizingMask = [.width, .height]
-    #else
+    #if !os(macOS)
       syncContainerMask(parent, created.containerAutoresizingMask)
-      child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     #endif
-    parent.addSubview(child)
+    let content = Content(created)
+    if case .view(let view) = content { install(view, in: parent) }
     self.host = host
     self.identifier = identifier
     self.node = node
     self.generation = generation
     tag = String(name)
     propsJSON = json
-    attachment = Attachment(parent: parent, child: child, instance: created)
+    attachment = Attachment(parent: parent, content: content, instance: created)
     if let identifier { unbind = host.bind(created, tag: tag, id: identifier) }
+  }
+
+  private func install(_ child: ExactNativeView, in parent: ExactNativeView) {
+    child.frame = parent.bounds
+    #if os(macOS)
+      child.autoresizingMask = [.width, .height]
+    #else
+      child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    #endif
+    parent.addSubview(child)
   }
 
   private func presentFailure(_ parent: ExactNativeView) {
     #if os(macOS)
       let label = NSTextField(labelWithString: "Native view unavailable")
-      label.autoresizingMask = [.width, .height]
     #else
       let label = UILabel()
       label.text = "Native view unavailable"
-      label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     #endif
-    label.frame = parent.bounds
-    parent.addSubview(label)
-    attachment = Attachment(parent: parent, child: label, instance: nil)
+    install(label, in: parent)
+    attachment = Attachment(parent: parent, content: .view(label), instance: nil)
   }
 
   func teardown(keepingDisplay: Bool = false) {
@@ -325,17 +389,17 @@ final class NativeMount {
     #endif
     guard let attachment else { return }
     self.attachment = nil
-    if let parent = attachment.parent, attachment.child.superview === parent {
-      #if !os(macOS)
-        // A module can clear its view in destroy(). Leave UIKit the last presented frame.
-        if keepingDisplay, let picture = attachment.child.snapshotView(afterScreenUpdates: false) {
-          picture.frame = attachment.child.frame
-          picture.isUserInteractionEnabled = false
-          parent.addSubview(picture)
-        }
-      #endif
-      attachment.child.removeFromSuperview()
-    }
+    #if !os(macOS)
+      // A module can clear its view in destroy(). Leave UIKit the last presented frame.
+      if keepingDisplay, let parent = attachment.parent, let child = attachment.child,
+        child.superview === parent, let picture = child.snapshotView(afterScreenUpdates: false)
+      {
+        picture.frame = child.frame
+        picture.isUserInteractionEnabled = false
+        parent.addSubview(picture)
+      }
+    #endif
+    attachment.detach()
     attachment.instance?.destroy()
   }
 

@@ -82,6 +82,8 @@ final class Second: Observer {}
     open(false)
     let opens = host.presentationOrigin(2, 1)
     open(true)
+    precondition(nativeViewOwner(host, 4) === panel, "attached a child behind its dialog")
+    precondition(nativeViewOwner(host, 2) === page, "moved a page's child into the front dialog")
     precondition(opens(true) === panel, "left the question under the dialog of the same press")
     let inside = host.presentationOrigin(4, 1)
     let closes = host.presentationOrigin(4, 1)
@@ -90,6 +92,7 @@ final class Second: Observer {}
     precondition(inside(false) == nil, "kept the question of a replaced button in a dialog")
     host.snapshot?.generations[4] = 1
     open(false)
+    precondition(nativeViewOwner(host, 4) == nil, "moved a closed dialog's child onto the page")
     precondition(opens(false) == nil, "a closed dialog kept its question")
     precondition(closes(true) === page, "refused a press that closed its own dialog")
     precondition(closes(false) === page, "retired the question with the closed dialog")

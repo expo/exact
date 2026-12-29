@@ -793,6 +793,22 @@ impl Packages {
         packages.any(|name| name == local::sensors::PACKAGE_ID)
     }
 
+    /// A prebuilt host can take a later provider, and a Swift macro can supply the override.
+    /// For plain Swift, rule it out only if no selected source names the property.
+    pub(in crate::build) fn may_embed_controller(&self) -> bool {
+        self.views
+            && (self.installed_abi
+                || self.has_swift_packages()
+                || self
+                    .providers
+                    .iter()
+                    .flat_map(|p| &p.sources)
+                    .chain(&self.legacy)
+                    .any(|path| {
+                        fs::read_to_string(path).map_or(true, |s| s.contains("viewController"))
+                    }))
+    }
+
     pub fn local_views(&self) -> bool {
         self.installed_abi || !self.bindings.is_empty()
     }

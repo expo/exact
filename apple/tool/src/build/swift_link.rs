@@ -479,6 +479,7 @@ pub(super) fn select_opt_in_hosts(
         accent_follows_dial: link::accent_follows_dial(plan),
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
+        native_controllers: own.packages.may_embed_controller(),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -944,11 +945,13 @@ pub(super) fn compile_and_link(
             root().join("apple/development/Host.h").display()
         );
     }
-    if ctx.own.packages.calls {
+    if ctx.own.packages.calls || hooks.native_controllers {
         sources.push(root().join("apple/native-views/PresentationOwner.swift"));
         if hooks.alerts {
             sources.push(root().join("apple/native-views/DialogPresenter.swift"));
         }
+    }
+    if ctx.own.packages.calls {
         bridge.push_str(native_views::calls::HEADER);
         bridge.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
         if hooks.ibex_carrier {
