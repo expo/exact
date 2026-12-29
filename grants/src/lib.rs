@@ -552,6 +552,28 @@ impl GrantSet {
         }
         out
     }
+
+    /// Whether the set allows plain HTTP to loopback or a local-network address (LLP 1133.036 D5).
+    /// An address there needs a grant of its own, so a name or scheme alone reaches neither.
+    pub fn allows_plain_http(&self) -> bool {
+        let plain = |origin: &Origin| {
+            let address = origin
+                .host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>();
+            origin.scheme == "http" && address.is_ok() && is_local_network(&origin.host, true)
+        };
+        self.iter().any(|grant| match grant {
+            Grant::Fetch(origin) => plain(origin),
+            Grant::FetchLocalNetwork { .. } => true,
+            Grant::FetchMethods { target, .. } => match target {
+                FetchTarget::Origin(origin) => plain(origin),
+                FetchTarget::LocalNetwork { .. } => true,
+                _ => false,
+            },
+            _ => false,
+        })
+    }
 }
 
 impl GrantSet {

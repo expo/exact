@@ -100,13 +100,19 @@ final class FieldProbe: ExactNativeInstance {
     if let first = switches.first, abs(first.minY - child.bounds.maxY - 20) > pixel {
       failures.append("switch top \(first.minY) expected \(child.bounds.maxY + 20)")
     }
-    failures += checkDates("first", window, "2026-09-28", "en")
-    // Each step changes one input of the date measurements.
+    failures += checkControls("first", window, "2026-09-28", "en")
+    // Compare the same mounted controls after each change.
     let steps: [(String, String, String, () -> Void)] = [
       ("value", "2026-05-01", "en", { press("later") }),
+      ("check", "2026-05-01", "en", { press("check") }),
+      ("label", "2026-05-01", "en", { press("check-label") }),
+      ("accessibility", "2026-05-01", "en", { press("check", nil) }),
       ("language", "2026-05-01", "ar", { press("translate") }),
       ("text size", "2026-05-01", "ar", {
         window.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+      }),
+      ("bold", "2026-05-01", "ar", {
+        window.traitOverrides.legibilityWeight = .bold
       }),
       ("locale", "2026-05-01", "ar", {
         UserDefaults.standard.set("de_DE", forKey: "AppleLocale")
@@ -116,17 +122,19 @@ final class FieldProbe: ExactNativeInstance {
           CFNotificationName("AppleDatePreferencesChangedNotification" as CFString), nil, nil, true)
       }),
     ]
-    func press(_ name: String) {
+    func press(_ name: String, _ event: UIControl.Event? = .touchUpInside) {
       func find(_ view: UIView) {
         if view.accessibilityIdentifier == name {
-          (view as? UIControl)?.sendActions(for: .touchUpInside)
+          if let event { (view as? UIControl)?.sendActions(for: event) }
+          else if !view.accessibilityActivate() { failures.append("activation refused") }
         }
         view.subviews.forEach(find)
       }
       find(window)
     }
+    let deadline = DispatchTime.now() + 10
     func run(_ index: Int) {
-      guard index < steps.count else {
+      guard index < steps.count, failures.isEmpty else {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try? (failures.isEmpty ? "visible" : failures.joined(separator: ", ")).write(
           to: dir.appendingPathComponent("result"), atomically: true, encoding: .utf8)
@@ -134,24 +142,47 @@ final class FieldProbe: ExactNativeInstance {
       }
       let (name, day, tongue, change) = steps[index]
       change()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-        failures += self.checkDates(name, window, day, tongue)
-        if name == "locale", Locale.current.identifier != "de_DE" { failures.append("no locale") }
+      func checkFrame() {
+        window.layoutIfNeeded()
+        var pending = self.checkControls(name, window, day, tongue)
+        if name == "text size", window.traitCollection.preferredContentSizeCategory != .accessibilityLarge {
+          pending.append("no text size change")
+        }
+        if name == "bold", window.traitCollection.legibilityWeight != .bold { pending.append("no bold text change") }
+        if name == "locale", Locale.current.identifier != "de_DE" { pending.append("no locale change") }
+        if !pending.isEmpty && DispatchTime.now() < deadline {
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { checkFrame() }
+          return
+        }
+        failures += pending
         run(index + 1)
       }
+      DispatchQueue.main.async { checkFrame() }
     }
     run(0)
   }
-  private func checkDates(_ step: String, _ window: UIWindow, _ iso: String, _ tongue: String)
+  private func checkControls(_ step: String, _ window: UIWindow, _ iso: String, _ tongue: String)
     -> [String]
   {
     var failures = [String]()
+    var menus = [String: UIButton]()
+    var wheel: UIPickerView?
+    var boxes = [String: UIButton]()
+    var presses: String?
     var dates = [String: UIButton]()
     var calendars = [CGSize]()
     func visit(_ view: UIView) {
       if view is UICalendarView { return calendars.append(view.bounds.size) }
+      if let text = (view as? UILabel)?.text, text.hasPrefix("Presses ") { presses = text }
+      if let name = view.accessibilityLabel, name == "Agree" || name == "Fixed check" {
+        boxes[name] = view as? UIButton
+      }
+      if let picker = view as? UIPickerView { wheel = picker }
+      if let name = view.accessibilityLabel, name == "Choice" || name == "Limited choice" {
+        menus[name] = view as? UIButton
+      }
       if let date = view as? UIButton, let name = date.accessibilityLabel,
-        ["Day", "Empty", "Arabic", "Sized", "Spoken", "Narrow"].contains(name)
+        ["Day", "Empty", "Arabic", "Sized", "Spoken", "Narrow", "Limited", "Limited empty"].contains(name)
       {
         dates[name] = date
         return
@@ -160,21 +191,83 @@ final class FieldProbe: ExactNativeInstance {
     }
     visit(window)
     let pixel = 1 / window.screen.scale
-    if dates.count != 6 { failures.append("\(step) dates \(dates.keys)") }
+    if dates.count != 8 { failures.append("\(step) dates \(dates.keys)") }
     // The calendar of several days keeps its own size.
     if calendars != [CGSize(width: 164, height: 360)] {
       failures.append("\(step) calendars \(calendars)")
     }
     let category = window.traitCollection.preferredContentSizeCategory
+    let count = ["first": 0, "value": 0, "check": 1, "label": 2][step] ?? 3
+    if presses != "Presses \(count)" { failures.append("\(step) read \(presses ?? "-"), expected \(count) presses") }
+    if boxes.count != 2 { failures.append("\(step) checkboxes \(boxes.keys)") }
+    for (name, box) in boxes {
+      let fixed = name == "Fixed check"
+      let on = fixed || !count.isMultiple(of: 2)
+      let traits = box.accessibilityTraits
+      if !box.isAccessibilityElement || !traits.contains([.button, .toggleButton])
+        || traits.contains(.selected) != on
+      { failures.append("\(step) \(name) traits \(traits.rawValue)") }
+      let native = UIButton(type: .system)
+      child.addSubview(native)
+      defer { native.removeFromSuperview() }
+      native.updateTraitsIfNeeded()
+      var face = UIButton.Configuration.plain()
+      face.image = UIImage(systemName: on ? "checkmark.square.fill" : "square")
+      native.configuration = face
+      let expected = fixed ? CGSize(width: 70, height: 44)
+        : native.sizeThatFits(CGSize(width: 4096, height: 4096))
+      native.bounds.size = expected
+      native.layoutIfNeeded()
+      if fixed && box.imageView?.bounds.size != native.imageView?.bounds.size {
+        failures.append("\(step) symbol \(box.imageView?.bounds.size ?? .zero) expected \(native.imageView?.bounds.size ?? .zero)")
+      }
+      if box.isEnabled == fixed || box.isSelected != on || box.configuration?.image?.isSymbolImage != true
+        || (category == .large && box.configuration?.image != face.image)
+        || abs(box.bounds.width - expected.width) > pixel
+        || abs(box.bounds.height - expected.height) > pixel
+      {
+        failures.append("\(step) \(name) \(box.bounds.size) selected \(box.isSelected) enabled \(box.isEnabled) symbol \(box.configuration?.image?.isSymbolImage == true) expected \(expected) selected \(on)")
+      }
+    }
+    if let wheel {
+      if wheel.numberOfRows(inComponent: 0) != 2 || wheel.selectedRow(inComponent: 0) != (step == "first" ? 0 : 1) {
+        failures.append("\(step) wheel lost its choices")
+      }
+    } else { failures.append("\(step) missing wheel") }
+    if menus.count != 2 { failures.append("\(step) menus \(menus.keys)") }
+    for (name, choice) in menus {
+      let limited = name == "Limited choice"
+      let popup = UIButton(type: .system)
+      if limited { popup.maximumContentSizeCategory = .large }
+      child.addSubview(popup)
+      defer { popup.removeFromSuperview() }
+      popup.updateTraitsIfNeeded()
+      var face = UIButton.Configuration.plain()
+      face.contentInsets = .zero
+      face.titleLineBreakMode = .byTruncatingTail
+      face.indicator = .popup
+      face.buttonSize = !limited && count.isMultiple(of: 2) ? .medium : .mini
+      // The wider option must set the frame even before it is selected.
+      face.title = "Beta group"
+      popup.configuration = face
+      let expected = popup.sizeThatFits(CGSize(width: 4096, height: 4096))
+      if choice.currentTitle != (step == "first" ? "Alpha" : "Beta group")
+        || choice.titleLabel?.font.pointSize != popup.titleLabel?.font.pointSize
+        || abs(choice.bounds.width - expected.width) > pixel
+        || abs(choice.bounds.height - expected.height) > pixel
+      {
+        failures.append("\(step) \(name) \(choice.bounds.size) font \(choice.titleLabel?.font.pointSize ?? 0) \(choice.currentTitle ?? "-") expected \(expected) font \(popup.titleLabel?.font.pointSize ?? 0)")
+      }
+    }
     for (name, date) in dates {
       let native = UIButton(type: .system)
-      native.traitOverrides.preferredContentSizeCategory = category
+      native.traitOverrides.preferredContentSizeCategory = name.hasPrefix("Limited") ? min(category, .large) : category
       native.updateTraitsIfNeeded()
       let tag = name == "Arabic" ? "ar" : name == "Spoken" ? tongue : nil
       native.semanticContentAttribute =
         name == "Arabic" ? .forceRightToLeft : .forceLeftToRight
       var face = UIButton.Configuration.gray()
-      if name == "Empty" {
+      if name == "Empty" || name == "Limited empty" {
         face.image = UIImage(systemName: "calendar")
       } else {
         let calendar = Calendar(identifier: .gregorian)

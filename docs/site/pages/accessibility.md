@@ -736,7 +736,7 @@ component App:
 
 - First try stacking the controls when `accessibilityTextSize` is true. Use a limit only when people can read the same words and use the same controls at full size elsewhere, as in the expanded player. Never limit body text or forms.
 - The value is `none`, `x-small`, `small`, `medium`, `large`, `x-large`, `xx-large`, `xxx-large` or `accessibility-1` to `accessibility-5`. `large` is the size of a new iPhone, and `xxx-large` is the largest one outside the accessibility sizes. A state can supply the value. Setting it to `none` removes the local limit immediately.
-- Named fonts, `rem` lengths and the line heights that depend on them use the group’s text size. So do symbols sized with a font and the titles of native buttons. A size in points stays fixed.
+- Named fonts, `rem` lengths and the line heights that depend on them use the group’s text size. So do symbols sized with a font and the titles of native buttons. In an iOS source build, the checkbox, pop-up menu and single-date button also take their size from the group. A size in points stays fixed.
 - An element inside can only lower the limit. `accessibility-3` or `none` inside a group at `xxx-large` changes nothing.
 - `accessibilityTextSize` still reports the size that the reader chose.
 - `exact check macos` warns that Exact ignores the limit because it uses a fixed body size on macOS. `exact check` refuses the property for the web, Android, Linux and Windows.

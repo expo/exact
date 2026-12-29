@@ -13,7 +13,7 @@ impl CoreLayoutDriver {
     /// Each option can become the title without changing the pop-up's size. The line under a title
     /// shows in the menu only.
     pub(super) fn option_labels(&self, id: SlotId, kind: LayoutKind) -> Option<Rc<str>> {
-        if kind != LayoutKind::Select || !self.native_button_sizing {
+        if !kind.is_select() || !self.native_button_sizing {
             return None;
         }
         let select = self.nodes.find(&crate::slot_key(id))?;
@@ -44,6 +44,44 @@ impl CoreLayoutDriver {
 }
 
 impl CoreLeaf {
+    /// Reserve the largest native face of the mounted options. An option supplied
+    /// at runtime may be absent from the snapshot and then uses text measurement.
+    #[cfg(exact_button_metrics)]
+    pub(super) fn fit_popup(&self, style: &ComputedStyle) {
+        use exact_core::layout_seam::{
+            measured_button_size, ButtonRequest, SELECT_FACE, SELECT_RTL_FACE,
+        };
+        let source = self.measurer.borrow();
+        let Some(metrics) = source.buttons() else {
+            return;
+        };
+        let size = measured_button_size(
+            style.button_configuration()[1] as u8,
+            style.text_limit() as u8,
+        );
+        let popup = if style.direction == exact_core::style_ir::Direction::Rtl {
+            SELECT_RTL_FACE
+        } else {
+            SELECT_FACE
+        };
+        let mut largest = Measurement::default();
+        for title in self.reservation().unwrap_or_default().lines() {
+            let Ok(face) = metrics.button_receipt(ButtonRequest {
+                configuration: [0, u32::from(popup) | size],
+                title,
+                symbol: [0; 2],
+                width: None,
+            }) else {
+                return;
+            };
+            largest.width = largest.width.max(face.width);
+            largest.height = largest.height.max(face.height);
+        }
+        if largest.height > 0 {
+            self.intrinsic.set(Some((largest, None)));
+        }
+    }
+
     pub(super) fn select_size(
         &self,
         default: [i32; 2],

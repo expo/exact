@@ -361,6 +361,7 @@ impl SwiftHooks {
             (self.stepper, "stepper", "Stepper", None, Control),
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
+            (self.checkbox, "checkbox", "Checkbox", system, Picker),
             (self.file_picker, "file", "FilePicker", None, Picker),
             (self.color_well, "color", "ColorWell", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
