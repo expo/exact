@@ -138,6 +138,17 @@ public final class ExactModuleContext {
   #if os(macOS)
     public weak var displayView: NSView?
 
+    /// The folder selected by `exact dev macos --data-dir`. Providers opt in before opening files.
+    public var developmentDataDirectory: URL? {
+      #if EXACT_MAC_DEVELOPMENT
+        ProcessInfo.processInfo.environment["EXACT_MAC_DEVELOPMENT_DATA"].map {
+          URL(fileURLWithPath: $0, isDirectory: true)
+        }
+      #else
+        nil
+      #endif
+    }
+
     /// Mount one rooted route in an empty provider view. Passing nil releases it.
     public func setRoute(_ path: String?, in container: ExactNativeView) throws {
       guard active, let host = displayView as? ExactRouteHost else {

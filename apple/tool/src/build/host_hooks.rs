@@ -66,6 +66,10 @@ impl SwiftHooks {
                 swift(self.alerts, include_str!("../../../accessibility/BannerActions.swift"),
                     "extension UIControl { fileprivate func inActionBanner(over container: UIView) -> Bool { false } }\n")
             ];
+            self.page_turn => [
+                include_str!("../../../accessibility/PageTurn.swift"),
+                swift(self.scene_content, include_str!("../../../accessibility/PageScroll.swift"), "")
+            ];
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
