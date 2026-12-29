@@ -28,6 +28,10 @@ use lines::run_lines;
 pub type NativeAnswers =
     Box<dyn Fn(LocalRequest) -> Result<Vec<u8>, exact_engine_api::CallFailure> + Send>;
 
+/// Answers a package call that Contract makes itself, by its source and encoded arguments.
+/// `None` leaves the call pending.
+pub type DirectAnswers = Arc<dyn Fn(&str, &[u8]) -> Option<exact_engine_api::Reply> + Send + Sync>;
+
 mod calls;
 pub(crate) mod clock;
 mod cookies;

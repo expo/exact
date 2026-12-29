@@ -434,3 +434,76 @@ fn a_focus_that_moves_without_a_scene_change_is_drawn() {
     assert_eq!(app.0.focused(), Some(app.node("top")));
     assert_ne!(app.0.generation, drawn);
 }
+
+#[test]
+fn closedby_decides_whether_escape_and_a_click_outside_close_a_dialog() {
+    let source = r#"component App:
+  state log = ""
+  state saving = false
+  action cancel:
+    log = `${log}cancel;`
+  action finish:
+    log = `${log}close;`
+  action save:
+    saving = !saving
+  view:
+    column width="100%" height="100%":
+      button "Open" id="open" commandfor="edit" command="show-modal"
+      text `none ${log}` id="state"
+      dialog id="edit" closedby=(saving ? "none" : "closerequest") cancel=cancel close=finish width="30ch" height="4lh" aria-label="Edit":
+        button "Save" id="save" press=save
+        button "Any" id="any-open" commandfor="any" command="show-modal"
+        button "Done" id="done" commandfor="edit" command="request-close"
+      dialog id="any" closedby="any" width="30ch" height="3lh" aria-label="Any":
+        button "Top" id="top"
+"#;
+    let mut app = App::of(source);
+    app.enter("open");
+    app.enter("save");
+    app.key("Escape");
+    app.is(&["edit"], "save", "none");
+    app.click("none");
+    app.is(&["edit"], "save", "none");
+    // The rule of the top dialog counts, not that of the one under it.
+    let ways: [fn(&mut App); 2] = [|app| app.key("Escape"), |app| app.click("none")];
+    for close in ways {
+        app.enter("any-open");
+        app.click("Top");
+        app.is(&["edit", "any"], "top", "none");
+        close(&mut app);
+        app.is(&["edit"], "any-open", "none");
+    }
+    app.enter("save");
+    app.click("none");
+    app.is(&["edit"], "save", "none");
+    app.key("Escape");
+    app.is(&[], "open", "none cancel;close;");
+    // A button of the dialog can still ask it to close.
+    app.enter("open");
+    app.enter("save");
+    app.enter("done");
+    app.is(&[], "open", "none cancel;close;cancel;close;");
+}
+
+#[test]
+fn a_dialog_takes_the_focus_when_another_element_has_its_id() {
+    let source = r#"component App:
+  view:
+    column width="100%" height="100%":
+      text "Namesake" id="twin"
+      button "Open" id="open" commandfor="twin" command="show-modal"
+      text "none" id="state"
+      dialog id="twin" width="30ch" height="3lh" aria-label="Twin":
+        button "One" id="one"
+        button "Two" id="two"
+"#;
+    let mut app = App::of(source);
+    app.enter("open");
+    app.is(&["twin"], "one", "none");
+    assert_eq!(app.0.layer_rows(), Some(3));
+    app.key("Tab");
+    app.click("Two");
+    assert_eq!(app.0.focused(), Some(app.node("two")));
+    app.key("Escape");
+    app.is(&[], "open", "none");
+}

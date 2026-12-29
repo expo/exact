@@ -114,6 +114,8 @@ pub struct World {
     pub(crate) unanswered: BTreeSet<String>,
     /// Sources that native code answers. `answers` runs only the app's own functions.
     pub(crate) module_sources: BTreeSet<String>,
+    /// Answers calls that Contract makes to native code.
+    pub(crate) direct: Option<exact_session::test_driver::DirectAnswers>,
     pub(crate) accounts: std::collections::HashMap<String, Reply>,
     answers: Option<Box<dyn Answers>>,
     /// By source, arguments and, where the reply depends on it, target.
@@ -343,6 +345,10 @@ impl World {
         let cache_stateful = false;
         if let Some(reply) = self.accounts.get(&call.source) {
             return Ok(Some(reply.clone()));
+        }
+        let direct = self.direct.as_ref().and_then(|answer| answer(&call.source, &call.args));
+        if direct.is_some() {
+            return Ok(direct);
         }
         let Some(answers) =
             self.answers.as_mut().filter(|_| !self.module_sources.contains(&call.source))
