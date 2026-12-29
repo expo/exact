@@ -14,7 +14,8 @@ extension ExactMacAppDelegate {
     let host = sessionView!
     let sample = "「今日は、ABCを読む。」"
     func id(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
-    for size: CGFloat in [17, 34] {
+    var horizontal: [CGFloat] = []
+    for size: CGFloat in [17, 34, 17] {
       let deadline = Date().addingTimeInterval(10)
       func preview() -> SceneTextView? {
         id("preview").flatMap { host.views[$0] as? SceneTextView }
@@ -26,6 +27,10 @@ extension ExactMacAppDelegate {
       require(runs.label!.runs.joined != nil && MacParagraph.reader(runs) == nil)
       runs.updateLayer()
       require(runs.layer!.contents != nil)
+      let padded = host.views[id("padded")!] as! SceneTextView
+      require(MacParagraph.reader(padded) != nil)
+      let hit = macCharacterRange(padded, padded.convert(CGPoint(x: 84, y: 49), to: nil))
+      require(hit == ",2,3", "padded A returned \(hit)")
       require(host.views[id("empty")!]!.bounds.size == .zero)
       let view = preview()!
       let label = view.label!
@@ -49,8 +54,22 @@ extension ExactMacAppDelegate {
       let paragraph = host.views[id("reader")!] as! SceneTextView
       let reader = MacParagraph.reader(paragraph)!
       let range = NSRange(location: 1, length: 6)
+      if !horizontal.isEmpty {
+        compareColumns(host.views[id("later")!] as! SceneTextView)
+      }
       let original = NSRange(location: 2, length: 3)
       if size == 17 {
+        let rows = (0..<sample.utf16.count).map {
+          reader.firstRect(forCharacterRange: NSRange(location: $0, length: 1), actualRange: nil)
+            .minY
+        }
+        require(reader.layoutOrientation == .horizontal && Set(rows).count == 3)
+        if !horizontal.isEmpty {
+          require(reader.selectedRange() == range)
+          require(rows == horizontal, "wrap changed from \(horizontal) to \(rows)")
+          break
+        }
+        horizontal = rows
         reader.setSelectedRange(original)
         require(host.performAccessiblePress(id("size")!))
         continue
@@ -86,6 +105,7 @@ extension ExactMacAppDelegate {
       NSApp.postEvent(mouse(.leftMouseDragged, 60, 26), atStart: true)
       reader.mouseDown(with: mouse(.leftMouseDown, 84, 11))
       require(reader.selectedRange() == range, "drag selected \(reader.selectedRange())")
+      require(host.performAccessiblePress(id("size")!))
     }
   }
 
@@ -119,7 +139,7 @@ extension ExactMacAppDelegate {
             y += j * alpha
           }
         }
-        require(ink > 0, "column \(column), plain \(plain)")
+        require(ink > 0, "\(text.string) column \(column), plain \(plain)")
         return CGPoint(x: CGFloat(x) / CGFloat(4 * ink), y: CGFloat(y) / CGFloat(4 * ink))
       }
     }

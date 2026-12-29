@@ -84,7 +84,7 @@ fn vertical_preview_remeasures_its_columns() {
     if e.rects.length == 2 && (second?.x ?? -1) + 24 == (first?.x ?? -1) && (first?.width ?? 0) == 24 && (second?.width ?? 0) == 24:
       report = `${e.start}:${e.end}:${e.text}`
   action enlarge():
-    large = true
+    large = !large
   view:
     column:
       text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" align-self="flex-start" font-size=(large ? 34 : 17) line-height="40px" testId="preview"
@@ -93,7 +93,12 @@ fn vertical_preview_remeasures_its_columns() {
           text "今日"
           strong "ABC"
       text "" writing-mode="vertical-rl" align-self="flex-start" testId="empty"
-      text "「今日は、ABCを読む。」" lang="ja" height=130 width=96 font-size=20 line-height="24px" user-select="text" writing-mode=(large ? "vertical-rl" : "horizontal-tb") selectionchange=read contextmenu=inspect testId="reader"
+      row:
+        text "「今日は、ABCを読む。」" lang="ja" height=130 width=96 font-size=20 line-height="24px" user-select="text" writing-mode=(large ? "vertical-rl" : "horizontal-tb") selectionchange=read contextmenu=inspect testId="reader"
+        text (large ? "一二三四五六「今日" : "一二三四五\n「今日") white-space="pre-wrap" lang="ja" height=130 width=96 font-size=20 line-height="24px" user-select="text" writing-mode="vertical-rl" testId="later"
+        text writing-mode="vertical-rl" height=130 width=96 font-size=20 line-height="24px" user-select="text" testId="padded":
+          text "今日"
+          strong "ABC" padding-left=6
       text report testId="report"
       button press=enlarge testId="size":
         text "Font size"

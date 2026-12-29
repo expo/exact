@@ -115,18 +115,8 @@ fn vertical_conflicts(plan: &Plan, style: StyleId) -> BTreeSet<AdmissionSite> {
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = NodesId(i as u32);
         if let Some(key) = mode(id) {
-            let boundary = |at, _, _| {
-                style == StyleId::UserSelect
-                    && plan
-                        .node(at)
-                        .bindings
-                        .iter()
-                        .any(|k| plan.binding(k).is_style(style))
-            };
-            if mounts
-                .ancestors_until(Some(id), None, None, boundary)
-                .into_iter()
-                .any(|at| (style != StyleId::UserSelect || at != id) && applies(at))
+            if (style != StyleId::UserSelect && applies(id))
+                || mounts.ancestors(&node).into_iter().any(applies)
             {
                 sites.insert(AdmissionSite::Binding(key));
             }

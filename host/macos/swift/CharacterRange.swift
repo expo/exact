@@ -139,7 +139,7 @@ func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String {
       let rect = label.contentRect(text.bounds)
       guard let (line, x) = columnHit(label, source, rect, text.convert(location, from: nil))
       else { return nil }
-      return cluster(in: line, of: source.string as NSString, at: x)
+      return written(source, cluster(in: line, of: source.string as NSString, at: x))
     }
     if let reader = MacParagraph.reader(text) {
       return written(

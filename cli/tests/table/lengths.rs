@@ -314,12 +314,17 @@ fn writing_mode_on_mac_allows_selection_but_refuses_decoration() {
 fn writing_mode_checks_ancestors_and_runs_on_mac() {
     for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
         let attr = format!(r#"{name}="{value}""#);
-        for (parent, child) in [(&*attr, ""), ("", &*attr), ("", "")] {
+        for (parent, block, child) in [
+            (&*attr, "", ""),
+            (&*attr, &*attr, ""),
+            ("", "", &*attr),
+            ("", "", ""),
+        ] {
             let source = format!(
                 r#"component Preview:
   view:
     article {parent}:
-      text writing-mode="vertical-rl":
+      text writing-mode="vertical-rl" {block}:
         text "今日"
         strong "ABC" {child}
 "#

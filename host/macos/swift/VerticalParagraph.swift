@@ -37,6 +37,7 @@ func drawColumns(
     reader.textContainer?.widthTracksTextView = !vertical
     reader.textContainer?.heightTracksTextView = !vertical
     if reader.frame != rect { reader.frame = rect }
+    if !vertical { reader.textContainer?.size = rect.size }
   }
   // AppKit rotates the bounds. Tracking the physical width would shorten each column.
   if vertical, let container = reader.textContainer, container.size.width != rect.height {
@@ -49,28 +50,44 @@ func drawColumns(
 @MainActor func readerPunctuation(_ source: NSAttributedString, _ reader: NSTextView)
   -> NSAttributedString
 {
-  guard reader.layoutOrientation == .vertical, let first = source.string.unicodeScalars.first,
-    first.properties.generalCategory == .openPunctuation,
-    let font = source.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+  guard reader.layoutOrientation == .vertical,
+    source.string.unicodeScalars.contains(where: {
+      $0.properties.generalCategory == .openPunctuation
+    }),
+    let font = source.attribute(.font, at: 0, effectiveRange: nil) as? NSFont,
+    let container = reader.textContainer
   else { return source }
-  let range = (source.string as NSString).rangeOfComposedCharacterSequence(at: 0)
-  let prefix = source.attributedSubstring(from: range)
-  let layout = VerticalText(prefix, font, nil, 0, .infinity)
-  guard let line = layout.lines.first, let run = (CTLineGetGlyphRuns(line) as! [CTRun]).first
-  else { return source }
-  let face = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as! CTFont
-  var glyph = CGGlyph()
-  CTRunGetGlyphs(run, CFRange(location: 0, length: 1), &glyph)
-  let full = CTFontGetAdvancesForGlyphs(face, .vertical, &glyph, nil, 1)
-  guard abs(layout.advance - full / 2) < 0.5 else { return source }
-  let descriptor = CTFontDescriptorCreateWithAttributes(
-    [
-      kCTFontFeatureSettingsAttribute: [
-        [kCTFontOpenTypeFeatureTag: "vhal", kCTFontOpenTypeFeatureValue: 1]
-      ]
-    ] as CFDictionary)
-  let result = NSMutableAttributedString(attributedString: source)
-  result.addAttribute(
-    .font, value: CTFontCreateCopyWithAttributes(font, 0, nil, descriptor), range: range)
-  return result
+  let length = container.lineBreakMode == .byClipping ? CGFloat.infinity : container.size.width
+  let layout = VerticalText(source, font, nil, 0, length)
+  var result: NSMutableAttributedString?
+  for line in layout.lines {
+    let start = CTLineGetStringRange(line).location
+    let range = (source.string as NSString).rangeOfComposedCharacterSequence(at: start)
+    let prefix = source.attributedSubstring(from: range)
+    guard prefix.string.unicodeScalars.first?.properties.generalCategory == .openPunctuation,
+      let base = prefix.attribute(.font, at: 0, effectiveRange: nil) as? NSFont,
+      let runs = CTLineGetGlyphRuns(line) as? [CTRun],
+      let run = runs.first, CTRunGetGlyphCount(run) > 0,
+      let face = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as? NSFont
+    else { continue }
+    var glyph = CGGlyph()
+    CTRunGetGlyphs(run, CFRange(location: 0, length: 1), &glyph)
+    let full = CTFontGetAdvancesForGlyphs(face, .vertical, &glyph, nil, 1)
+    let advance = VerticalText(prefix, base, nil, 0, .infinity).advance
+    guard abs(advance - full / 2) < 0.5 else { continue }
+    let descriptor = CTFontDescriptorCreateWithAttributes(
+      [
+        kCTFontFeatureSettingsAttribute: [
+          [kCTFontOpenTypeFeatureTag: "vhal", kCTFontOpenTypeFeatureValue: 1]
+        ]
+      ] as CFDictionary)
+    if result == nil { result = NSMutableAttributedString(attributedString: source) }
+    // Disable automatic kerning at a soft wrap so TextKit uses the half advance once.
+    if prefix.attribute(.kern, at: 0, effectiveRange: nil) == nil {
+      result?.addAttribute(.kern, value: 0, range: range)
+    }
+    result?.addAttribute(
+      .font, value: CTFontCreateCopyWithAttributes(base, 0, nil, descriptor), range: range)
+  }
+  return result ?? source
 }
