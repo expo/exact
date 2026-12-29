@@ -241,6 +241,9 @@ pub fn compile(
             if !manifest.data_actor().is_empty() {
                 return Err("Remove dataActor to use Rust queries.".into());
             }
+            if let Some(line) = contract::data_grants(app)?.lines().next() {
+                return Err(format!("A watch app cannot serve `{line}` to its Rust data source. Leave out the watch app, or answer its resources without the grant."));
+            }
             exact_engine_carrier::live::resource_queries(app, package, plan, false)
         },
         |plan, id| modules.select(app, plan, id),
