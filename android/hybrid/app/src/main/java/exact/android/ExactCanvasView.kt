@@ -723,7 +723,9 @@ class ExactCanvasView(
         val hasOverlayDescendant = hasVideoDescendant || hasNativeViewDescendant
         val isOverlayLeaf = isOverlayLeaf(node, wPx, hPx)
         // The view behind a hole is placed from the layout, and the platform rounds the baseline of a text itself.
-        val snaps = !isOverlayLeaf && !hasOverlayDescendant && node.kind != KIND_TEXT
+        val list = if (BOX_LISTS) scene.transforms.list(node.id) else null
+        if (BOX_LISTS && list != null && !list.visible) return
+        val snaps = list == null && !isOverlayLeaf && !hasOverlayDescendant && node.kind != KIND_TEXT
         val grid = primitives.grid
         // Its place at rest: a group that an animation moves keeps its recording.
         val gridX = pastPixel(grid.x + if (snaps) (node.x + dx) * density + colOffsetXPx else layoutX)
@@ -749,7 +751,7 @@ class ExactCanvasView(
         if (NATIVE_CONTROLS && buttons?.drawSwitch(canvas, node, xPx, yPx) == true) return
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty() && !holdsExit) return
         if (!UNIFORM && !(NATIVE_CONTROLS && (node.isPressable || node.nativeControl)) && !holdsExit && !(APP_SURFACES && hasSurface(node)) &&
-            tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
+            list == null && tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
         if (nativeViewsEnabled && gt != null && gt.opacity <= 0f && (isOverlayLeaf || hasNativeViewDescendant)) return
 
         if (MATERIAL_BACKDROPS) node.updateBackdropLayer(scene, minOf(opacity, gt?.opacity ?: 1f))
@@ -784,13 +786,13 @@ class ExactCanvasView(
             val save = canvas.save()
             if (gt != null && gt.hasNonIdentity()) {
                 canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
-                if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, wPx * 0.5f, hPx * 0.5f)
-                if (gt.scaled) canvas.scale(gt.scale, gt.scaleY, wPx * 0.5f, hPx * 0.5f)
+                applyBox(canvas, gt, node, wPx, hPx)
                 if (gt.opacity < 0.999f) {
                     primitives.saveLayer(canvas, scene, node, wPx, hPx, gt.opacity)
                 }
             } else {
                 canvas.translate(xPx, yPx)
+                if (list != null) applyBox(canvas, null, node, wPx, hPx)
             }
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
@@ -842,8 +844,7 @@ class ExactCanvasView(
         val save = canvas.save()
         if (gt != null && gt.hasNonIdentity()) {
             canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
-            if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, wPx * 0.5f, hPx * 0.5f)
-            if (gt.scaled) canvas.scale(gt.scale, gt.scaleY, wPx * 0.5f, hPx * 0.5f)
+            applyBox(canvas, gt, node, wPx, hPx)
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
@@ -853,6 +854,7 @@ class ExactCanvasView(
             }
         } else {
             canvas.translate(xPx, yPx)
+            if (list != null) applyBox(canvas, null, node, wPx, hPx)
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
@@ -867,6 +869,21 @@ class ExactCanvasView(
             )
         }
         canvas.restoreToCount(save)
+    }
+
+    private fun applyBox(canvas: Canvas, gt: GestureTransform?, node: SceneNode, w: Float, h: Float) {
+        if (BOX_LISTS) {
+            val matrix = scene.transforms.list(node.id)?.matrix(gt, node.shownWidth, h / density)
+            if (matrix != null) {
+                canvas.scale(density, density)
+                canvas.concat(matrix)
+                canvas.scale(1f / density, 1f / density)
+                return
+            }
+        }
+        if (gt == null) return
+        if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, w * 0.5f, h * 0.5f)
+        if (gt.scaled) canvas.scale(gt.scale, gt.scaleY, w * 0.5f, h * 0.5f)
     }
 
     internal fun drawChildren(
@@ -898,11 +915,12 @@ class ExactCanvasView(
             val cdy = scene.transforms.dy(child) + (cgt?.ty ?: 0f)
             val ch = cgt.heightOr(child.shownHeight)
             val nvBranch = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(child.id) == true
-            if (!nvBranch && !isRotatedOverlayChild(child, cgt) && child.canCull(scene, cgt) &&
+            val listed = BOX_LISTS && scene.transforms.list(child.id) != null
+            if (!listed && !nvBranch && !isRotatedOverlayChild(child, cgt) && child.canCull(scene, cgt) &&
                 ((cullX && (child.shownX + cdx + child.shownWidth < clipLeftDp || child.shownX + cdx > clipRightDp)) ||
                     (cullY && (child.shownY + cdy + ch < clipTopDp || child.shownY + cdy > clipBottomDp)))
             ) continue
-            val invCull = cgt != null && (cgt.rotateDeg != 0f || cgt.scaled)
+            val invCull = listed || cgt != null && (cgt.rotateDeg != 0f || cgt.scaled)
             drawNode(
                 canvas, child, canCache = canCache, cacheDepth = cacheDepth,
                 clipLeftDp = if (cullX && !invCull) clipLeftDp - (child.shownX + cdx) else Float.NEGATIVE_INFINITY,

@@ -199,7 +199,8 @@
 "member-request-release" = [551, 238]
 "member-retire-resource-release" = [636, 12264] # The script checks arguments in bytecode order and settles cancelled edits.
 # A page whose leaving elements can hold a draft removes them after the last write (+37 bytes).
-"member-retire-window-release" = [294, 267, 14144] # The script checks arguments in bytecode order and settles cancelled edits.
+# A list keeps every row in its map until a write is done, so a refused one can be undone (+6 bytes).
+"member-retire-window-release" = [294, 267, 14150] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-routed-count-release" = [639, 13280]
 "member-routed-release" = [638, 13165] # The script checks arguments in bytecode order and settles cancelled edits.
