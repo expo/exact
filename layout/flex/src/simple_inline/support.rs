@@ -405,8 +405,8 @@ pub(super) fn reveal_held_bases(
             continue;
         }
         let info = ctx.tree.node_info(it.node);
-        // The offer of the row limits the base size of a `fit-content` item too.
-        if m.a == 1 || over && is_fit_content(info.style.size[0]) {
+        // The row's width limits the base size of a `fit-content` item too.
+        if m.a == 1 || is_fit_content(info.style.size[0]) {
             return None;
         }
         let input = IntrinsicInput {
@@ -863,7 +863,7 @@ fn only_stretches_ratios(ctx: &StepContext<'_>, id: FragmentId) -> bool {
         // Lanes stretch and align their last items to it.
         style.display == Display::GridLanes
             || own_reads_block_basis(style, false, tree.calc_table())
-            || (tree.children(node).iter()).any(|&child| tree.deps(child).reads_basis(1, false))
+            || holds_percentage_height(tree, node)
     };
     let stands = |child: &PlacedChild| {
         let (node, proof) = ctx.arena.with(child.fragment, |f| (f.node, f.proof));

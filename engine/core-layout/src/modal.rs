@@ -14,6 +14,16 @@ pub(crate) fn viewport_style(space: Constraints) -> BoxStyle {
 }
 
 impl CoreLayoutDriver {
+    pub(crate) fn viewport_box_style(&mut self, space: Constraints) -> Rc<BoxStyle> {
+        if space == Constraints::default() {
+            self.default_viewport
+                .get_or_insert_with(|| Rc::new(viewport_style(space)))
+                .clone()
+        } else {
+            Rc::new(viewport_style(space))
+        }
+    }
+
     pub(crate) fn document(&self, mut id: SlotId) -> Option<(SlotId, Constraints)> {
         loop {
             let meta = self.nodes.find(&slot_key(id))?;
@@ -31,6 +41,9 @@ impl CoreLayoutDriver {
         kind: LayoutKind,
         space: Constraints,
     ) -> Result<(), CoreFault> {
+        if !OUT_OF_FLOW {
+            return Err(CoreFault::LayoutRefused(LayoutRefusalKey::UnlinkedSolver));
+        }
         let positioned = out.position == Position::Absolute;
         let dialog = kind == LayoutKind::Dialog;
         if !dialog {
@@ -364,7 +377,7 @@ fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior>
     if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
         || cfg!(any(exact_native, feature = "field-insets"))
             && matches!(kind, LayoutKind::Field | LayoutKind::TextArea)
-        || cfg!(all(exact_native, exact_select_control)) && kind == LayoutKind::Select
+        || cfg!(all(exact_native, exact_select_control)) && kind.is_select()
     {
         let b = geometry.border;
         let edges = [

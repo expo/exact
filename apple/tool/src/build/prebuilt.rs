@@ -205,7 +205,11 @@ impl Recipe {
             (true, "exact_typography"),
             (true, "exact_native"),
             (shared || app.button_subtitles, "exact_button_subtitles"),
-            (shared || app.button_hints, "exact_advisory"),
+            (
+                shared || app.button_hints || app.pointer_titles,
+                "exact_advisory",
+            ),
+            (shared || app.pointer_titles, "exact_pointer_titles"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
             (
@@ -274,7 +278,8 @@ impl Recipe {
                 !canvas || app.localized || app.wall_clock,
                 "exact_wall_clock",
             ),
-            (shared || app.page, "exact_page"),
+            (shared || app.page || app.frame_counts, "exact_page"),
+            (app.frame_counts, "exact_frame_counts"),
             (app.activities, "exact_activities"),
             (app.widget_values, "exact_widget_values"),
             (!canvas || app.localized, "exact_localized"),
@@ -639,7 +644,15 @@ fn step(name: &str, status: BuildStatus, reason: impl Into<String>, started: Ins
 pub(super) fn stamp(session: &str, out: &Path, source: &Path) -> Result<Publication> {
     let data_app = source.parent().ok_or("app source needs a directory")?;
     let claim = || Output::claim(out);
-    stamp_with(session, claim, source, data_app, false, |_| Ok(()), None)
+    stamp_with(
+        session,
+        claim,
+        source,
+        data_app,
+        Mode::Session,
+        |_| Ok(()),
+        None,
+    )
 }
 
 pub(super) struct Edit<'a> {
@@ -648,12 +661,17 @@ pub(super) struct Edit<'a> {
     pub input: Option<BuildInput>,
 }
 
+pub(super) enum Mode<'a> {
+    Session,
+    Live(Option<&'a str>),
+}
+
 pub(super) fn stamp_with<'a>(
     session: &str,
     output: impl FnOnce() -> Result<Output<'a>>,
     source: &Path,
     data_app: &Path,
-    interactive: bool,
+    mode: Mode<'_>,
     mut stage: impl FnMut(&str) -> Result<()>,
     edit: Option<Edit<'_>>,
 ) -> Result<Publication> {
@@ -664,7 +682,11 @@ pub(super) fn stamp_with<'a>(
     if previous.is_none() {
         resident::Resident::validate(session, app)?;
     }
-    let manifest = resident::admit_manifest(app)?;
+    let preview = matches!(mode, Mode::Live(Some(_)));
+    let mut manifest = resident::read_manifest(app)?;
+    if !preview {
+        resident::check_manifest(&manifest)?;
+    }
     reject_if!(previous.is_some_and(|old| old.manifest().declared) && !manifest.declared =>
         "captured app.json is missing; restore it or close and reopen the iOS host");
     let plan_started = Instant::now();
@@ -683,13 +705,22 @@ pub(super) fn stamp_with<'a>(
             .map(|e| crate::failure::check_failed(e.to_string(), &["exact", "build", "ios"]));
         Failure::Admission(checks.collect())
     };
-    let target = origin::Target::Resident;
+    let interactive = matches!(mode, Mode::Live(_));
+    let target = match mode {
+        Mode::Live(Some(name)) => origin::Target::Preview(name),
+        _ => origin::Target::Resident,
+    };
     let ((plan, map), _) =
         origin::compile_for_build(compile_session, source, target, false, failure)?;
     if previous.is_some() {
         resident::Resident::validate(session, app)?;
     }
-    resident::check_swift(app, &manifest, &plan, &map)?;
+    if preview {
+        manifest = resident::preview_manifest(&map)?;
+        resident::check_manifest(&manifest)?;
+    }
+    let uses_app_code = !preview || exact_core_plan::has_app_sources(&plan);
+    resident::check_swift(app, &manifest, &plan, &map, uses_app_code)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
     let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None, interactive)?;
     let output = output()?;
@@ -707,9 +738,14 @@ pub(super) fn stamp_with<'a>(
         plan_started,
     );
     plan_step.inputs.extend(input);
-    let (mut recipe, mut app_code, mut rust_code) = (Recipe::new(kind), None, None);
-    if interactive && !kind.draws() {
-        recipe = Recipe::LIVE;
+    let live = interactive && !kind.draws();
+    let recipe = if live {
+        Recipe::LIVE
+    } else {
+        Recipe::new(kind)
+    };
+    let (mut app_code, mut rust_code) = (None, None);
+    if live && uses_app_code {
         if app_code::file(data_app).is_some() {
             app_code::check_ios(data_app, &manifest, false, false).map_err(Failure::check)?;
             let work = output

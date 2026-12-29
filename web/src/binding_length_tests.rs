@@ -428,7 +428,7 @@ fn width(value: &str) -> (tempfile::TempDir, crate::Build) {
 
 #[test]
 fn a_numeric_slot_takes_the_units_its_row_accepts() {
-    for unit in ["em", "rem", "vw", "dvh"] {
+    for unit in ["em", "rem", "vw", "dvh", "cqw", "lh"] {
         let (_temp, request) = width(&format!("${{size}}{unit}"));
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
@@ -450,7 +450,7 @@ fn a_numeric_slot_takes_the_units_its_row_accepts() {
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(html.contains("cqw"), "{value}");
     }
-    for value in ["${size}qu", "${size}vb", "${size}cqw", "${size}${size}em"] {
+    for value in ["${size}qu", "${size}vb", "${size}${size}em"] {
         let (_temp, request) = width(value);
         refused(&request, "width needs a number or a numeric slot");
     }

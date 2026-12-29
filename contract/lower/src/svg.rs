@@ -407,7 +407,7 @@ impl Lowerer<'_> {
                         errors.push(LowerError {
                             id: "lower-keyframe-property",
                             message: format!(
-                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function",
+                                "`{}` cannot animate: keyframes take opacity, visibility, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function",
                                 a.name
                             ),
                             span: a.span,
@@ -527,18 +527,26 @@ impl Lowerer<'_> {
         attrs: &[Attr],
     ) -> Result<(), LowerError> {
         let in_svg = in_svg(self.svg_depth > 0, parent_tag);
-        check_svg_attrs_with(tag, in_svg, attrs, &|a| {
-            if matches!(a.name.as_str(), "animation" | "-exact-exit-animation") {
-                self.check_animation_names(tag, &a.value)?;
-            }
-            if a.name == "animation" && timeline_bound(attrs) {
-                self.check_timeline_rows(&a.value)?;
-            }
-            if a.name == "-exact-exit-animation" {
-                exit_ends(&a.value)?;
-            }
-            Ok(())
-        })
+        check_svg_attrs_with(tag, in_svg, attrs, &|a| self.check_animation(tag, a, attrs))
+    }
+
+    /// The names and the end of the animations in `a`, one of the element's `attrs`.
+    pub(crate) fn check_animation(
+        &self,
+        tag: &str,
+        a: &Attr,
+        attrs: &[Attr],
+    ) -> Result<(), LowerError> {
+        if matches!(a.name.as_str(), "animation" | "-exact-exit-animation") {
+            self.check_animation_names(tag, &a.value)?;
+        }
+        if a.name == "animation" && timeline_bound(attrs) {
+            self.check_timeline_rows(&a.value)?;
+        }
+        if a.name == "-exact-exit-animation" {
+            exit_ends(&a.value)?;
+        }
+        Ok(())
     }
 
     fn check_animation_names(&self, tag: &str, value: &Expr) -> Result<(), LowerError> {

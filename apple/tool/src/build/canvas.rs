@@ -20,6 +20,7 @@ pub(super) struct Configuration {
     pub(super) localized: bool,
     pub(super) wall_clock: bool,
     pub(super) page: bool,
+    pub(super) frame_counts: bool,
     pub(super) activities: bool,
     pub(super) widget_values: bool,
     pub(super) system_spacing: bool,
@@ -33,6 +34,7 @@ pub(super) struct Configuration {
     pub(super) app_secrets: bool,
     pub(super) button_subtitles: bool,
     pub(super) button_hints: bool,
+    pub(super) pointer_titles: bool,
     pub(super) access_options: bool,
     pub(super) list_rotors: bool,
     pub(super) route_motion: bool,
@@ -173,6 +175,7 @@ impl Configuration {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
             page: resident || exact_core_plan::host_facts::reads_window_visibility(plan),
+            frame_counts: exact_core_plan::host_facts::reads_frames(plan),
             widget_values: false,
             activities: !resident && exact_core_plan::uses_activities(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
@@ -187,6 +190,7 @@ impl Configuration {
             live_queries: false,
             button_subtitles: resident || exact_core_plan::button_subtitles(plan),
             button_hints: crate::selection::control_hints(plan),
+            pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
@@ -226,6 +230,7 @@ impl Configuration {
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
+            self.pointer_titles = true;
             self.access_options = true;
             self.list_rotors = true;
             self.route_motion = true;

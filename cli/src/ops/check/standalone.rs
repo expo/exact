@@ -25,6 +25,11 @@ pub(super) fn check_standalone(
     let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = is_standalone(request, host);
+    if host == "ios" && linked && !standalone && exact_core_plan::host_facts::reads_frames(plan) {
+        return Err(
+            "`exactFrames()` needs a window counter. Build from source without a host pack.".into(),
+        );
+    }
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();
@@ -166,11 +171,12 @@ pub(super) fn check_standalone(
         if !standalone || !direct {
             return Err("The iPhone app embeds its watch app only in a build from an Exact checkout. Run `exact build ios` there with the direct profile and no host pack, or remove `watch` from app.json.".into());
         }
+        manifest.admit_watch_sync(map.collection_source().is_some())?;
         if arg("sign-identity").is_some() {
             let id = exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
-            return Err(format!("The watch app `{id}.watchkitapp` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
+            let watch = manifest.watch_bundle_id(id);
+            return Err(format!("The watch app `{watch}` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
         }
-        manifest.admit_watch_sync(map.collection_source().is_some())?;
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(host == "ios" && source_ios)?;

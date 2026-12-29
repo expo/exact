@@ -232,6 +232,9 @@ pub(crate) fn framed_candidate<'a>(
                 if tag == "text" && holds() {
                     return Err("paragraph-children");
                 }
+                if strict && crate::attrs::sizing::sets_size(tag, attrs, styles) && holds() {
+                    return Err("styled-children");
+                }
                 // A `scroll` among the children needs the values that the caller gives the box.
                 if strict && crate::scroll_bounds::sized_by_call(c, attrs) && holds() {
                     return Err("sized-children");
@@ -897,7 +900,9 @@ pub(crate) fn prune_nested_dag(
                     has_children_slot(c)
                         || !inlineable_pure_child(target)
                         || by_name.get(target.as_str()).is_some_and(|child| {
-                            crate::components_svg_tint::has_inline_unproved_svg_tint(child, args)
+                            crate::components_svg_tint::has_inline_unproved_svg_tint(
+                                file, child, args,
+                            )
                         })
                 }
                 _ => false,
@@ -1336,30 +1341,13 @@ pub(crate) fn is_non_literal_symbol_expr(
     }
 }
 
-/// Whether every prop/derive referenced by a `StyleSyntax::Sides` attribute (`border-radius=radius`,
-/// `padding=pad`) is strictly `Ty::Number` (no string/template multi-value splitting possible).
-pub(crate) fn is_numeric_only_sides_expr(
-    value: &Expr,
-    props: &BTreeMap<&str, &Ty>,
-    read_names: &BTreeSet<&str>,
-) -> bool {
-    let no_strings = !value
-        .walk()
-        .any(|e| matches!(e, Expr::Str(..) | Expr::Template(..)));
-    no_strings
-        && !read_names.is_empty()
-        && read_names
-            .iter()
-            .all(|name| props.get(name).is_some_and(|ty| **ty == Ty::Number))
-}
-
 pub(crate) fn style_results(value: &Expr) -> impl Iterator<Item = &Expr> {
     scoped_style_results(value).map(|(result, _)| result)
 }
 
 /// Only the result arms supply a style value. Keep their local bindings
 /// separate from props and derives with the same name.
-fn scoped_style_results(value: &Expr) -> impl Iterator<Item = (&Expr, Vec<&str>)> {
+pub(crate) fn scoped_style_results(value: &Expr) -> impl Iterator<Item = (&Expr, Vec<&str>)> {
     let mut pending = vec![(value, Vec::new())];
     std::iter::from_fn(move || {
         while let Some((value, mut bound)) = pending.pop() {
@@ -1375,10 +1363,22 @@ fn scoped_style_results(value: &Expr) -> impl Iterator<Item = (&Expr, Vec<&str>)
                     bound.push(var.as_str());
                     pending.push((some, bound));
                 }
+                Expr::EnumMatch { arms, .. } => {
+                    for arm in arms.iter().rev() {
+                        let mut bound = bound.clone();
+                        if let contract_syntax::MatchPattern::Variant { bindings, .. } =
+                            &arm.pattern
+                        {
+                            bound.extend(bindings.iter().map(String::as_str));
+                        }
+                        pending.push((&arm.body, bound));
+                    }
+                }
                 Expr::Let { name, body, .. } => {
                     bound.push(name.as_str());
                     pending.push((body, bound));
                 }
+                Expr::Typed(inner, ..) => pending.push((inner, bound)),
                 _ => return Some((value, bound)),
             }
         }

@@ -29,7 +29,15 @@ fn lower_frames_and_inline(
     Result<Plan, contract_lower::LowerError>,
     Result<Plan, contract_lower::LowerError>,
 ) {
-    let file = parse_with_design(src, design);
+    lower_file(parse_with_design(src, design))
+}
+
+fn lower_file(
+    file: contract_syntax::File,
+) -> (
+    Result<Plan, contract_lower::LowerError>,
+    Result<Plan, contract_lower::LowerError>,
+) {
     let checked = contract_types::check(&file, contract_lower::is_module_tag).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let frames = contract_lower::lower_at_tier(
@@ -694,5 +702,640 @@ fn with_style_reaches_a_component_used_under_it() {
         let [framed, inline] =
             [framed, inline].map(|plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap()));
         assert_eq!(framed, inline, "{src}");
+    }
+}
+
+/// Two calls of a `Card(v, on)` whose view is `view`, after `derives`.
+fn two_cards((ty, one, two): (&str, &str, &str), derives: &str, view: &str) -> String {
+    format!("style Timed\n  animation-timeline=\"--drag\"\nkeyframes fade\n  from opacity=0\n  to opacity=1\nfn pad(n: number) -> string = n == 1 ? \"4px\" : \"8px\"\ncomponent App\n  view\n    column\n      Card(v={one}, on=true)\n      Card(v={two}, on=false)\ncomponent Card(v: {ty}, on: bool)\n{derives}  view\n    {view}\n")
+}
+
+/// Whether the two calls share a body, which must then draw what expansion does.
+fn shares(
+    name: &str,
+    (framed, inline): (
+        Result<Plan, contract_lower::LowerError>,
+        Result<Plan, contract_lower::LowerError>,
+    ),
+) -> bool {
+    let (framed, inline) = match (framed, inline) {
+        (Ok(framed), Ok(inline)) => (framed, inline),
+        (framed, inline) => {
+            let [framed, inline] =
+                [framed, inline].map(|plan| plan.map(|_| ()).map_err(|e| (e.id, e.span)));
+            assert_eq!(framed, inline, "{name}");
+            return false;
+        }
+    };
+    let shared = !framed.component_defs.is_empty();
+    let [framed, inline] =
+        [framed, inline].map(|plan| boot(plan.redecode().unwrap()).map(|r| snap_tree(&r)));
+    assert_eq!(framed, inline, "{name}");
+    shared
+}
+
+/// A box shorthand with one value for every side, and a `flex` whose results are literals, need no
+/// expansion. Any other value stays inline, where it is split or refused.
+#[test]
+fn a_shorthand_that_a_derive_supplies_shares_the_body_when_lowering_can_split_it() {
+    const N: (&str, &str, &str) = ("number", "1", "2");
+    const S: (&str, &str, &str) = ("string", r#""1px 2px""#, r#""3px""#);
+    const O: (&str, &str, &str) = ("option<string>", r#"some("1px 2px")"#, "none");
+    for (props, derives, rows, shared) in [
+        (
+            N,
+            "  derive t = on ? \"12px\" : \"4px\"\n",
+            "border-radius=t",
+            true,
+        ),
+        (N, "", "padding=`${v}px`", true),
+        (N, "", "padding=pad(v)", true),
+        (N, "  derive t = \"1\" + \"2px\"\n", "padding=t", true),
+        (
+            N,
+            "  derive t = on ? \"12px 2px\" : \"4px\"\n",
+            "border-radius=t",
+            false,
+        ),
+        (
+            N,
+            "  derive t = on ? \"10px / 4px\" : \"4px\"\n",
+            "border-radius=t",
+            false,
+        ),
+        (
+            N,
+            "  derive t = on ? \"12zz\" : \"4px\"\n",
+            "border-radius=t",
+            false,
+        ),
+        (
+            N,
+            "",
+            "border-radius=(on ? `${v}%` : \"calc(1ch + 2px)\")",
+            true,
+        ),
+        (N, "", "padding=`${v}px 2px`", false),
+        // The web prints no other template with a live number.
+        (N, "", "padding=`calc(${v}rem + 1px)`", false),
+        (N, "", "padding=`1${v}px`", false),
+        // A shared page stops at a padding below zero, and an expanded one ignores it.
+        (("number", "-1", "2"), "", "padding=`${v}px`", false),
+        (S, "", "padding=v", false),
+        (S, "  derive t = on ? v : \"3px\"\n", "padding=t", false),
+        (S, "  state own = \"1px\"\n", "padding=own", false),
+        (
+            O,
+            "  derive t = \"4px\"\n",
+            "padding=(match v { case some(t) => t, case none => \"2px\" })",
+            false,
+        ),
+        (N, "  derive t = \"0 1 auto\"\n", "flex=t", true),
+        (
+            N,
+            "  derive t = \"0 1 auto\"\n",
+            "flex=(on ? t : \"1\")",
+            true,
+        ),
+        (N, "  derive t = 2\n", "flex=t", true),
+        (N, "  derive t = -2\n", "flex=t", false),
+        (N, "  derive t = \"nope\"\n", "flex=t", false),
+        (
+            N,
+            "  derive t = on ? \"1\" : \"0 1 auto\"\n",
+            "flex=t",
+            false,
+        ),
+        (
+            O,
+            "  derive t = \"1\"\n",
+            "flex=(match v { case some(t) => t, case none => \"2\" })",
+            false,
+        ),
+        // A name of a `keyframes` and the literal regions are checked where they are expanded.
+        (
+            N,
+            "  derive t = on ? \"nofade 1s\" : \"none\"\n",
+            "animation=t",
+            false,
+        ),
+        (
+            N,
+            "  derive t = \"none\"\n",
+            "-exact-safe-area-ignore=t",
+            false,
+        ),
+    ] {
+        let source = two_cards(props, derives, &format!("column {rows}\n      text \"x\""));
+        let name = format!("{derives}{rows}");
+        assert_eq!(
+            shares(&name, lower_frames_and_inline(&source, None)),
+            shared,
+            "{name}"
+        );
+    }
+    let hidden =
+        "column\n      for t in [v] key=t\n        column flex=t padding=t\n          text \"x\"";
+    let source = two_cards(("number", "3", "4"), "  derive t = \"1\"\n", hidden);
+    assert!(!shares(
+        "a loop hides the derive",
+        lower_frames_and_inline(&source, None)
+    ));
+}
+
+/// A page with a call that has a key compiles again and shares more bodies. The other calls keep
+/// the words, the animations and the tokens that only expansion, or a native host, can read.
+#[test]
+fn a_page_that_keeps_keyed_calls_still_expands_what_needs_a_literal() {
+    let design = "forma app\n\ntheme\n  duration.fast = 120ms\n  card-min = 90px\n";
+    for (one, two, view, shared) in [
+        (
+            "1px",
+            "2px",
+            "column outline-width=v\n      text \"x\"",
+            true,
+        ),
+        // A host refuses this word, and must see it.
+        (
+            "self-start",
+            "center",
+            "column align-items=v\n      text \"x\"",
+            false,
+        ),
+        // Only a literal selects the renderer that can justify the text.
+        ("justify", "center", "text \"x\" text-align=v", false),
+        (
+            "pan-x",
+            "none",
+            "column touch-action=v\n      text \"x\"",
+            false,
+        ),
+        ("flex", "none", "column display=v\n      text \"x\"", false),
+        (
+            "sticky",
+            "relative",
+            "column position=v\n      text \"x\"",
+            false,
+        ),
+        (
+            "scroll",
+            "hidden",
+            "column overflow-y=v height=40\n      text \"x\"",
+            false,
+        ),
+        (
+            "fade 1s",
+            "none",
+            "column animation=v\n      text \"x\"",
+            false,
+        ),
+        (
+            "opacity duration.fast",
+            "none",
+            "column transition=v\n      text \"x\"",
+            false,
+        ),
+        (
+            "minmax(card-min, 1fr) 1fr",
+            "1fr",
+            "column display=\"grid\" grid-template-columns=v\n      text \"x\"",
+            false,
+        ),
+    ] {
+        let source = two_cards(
+            ("string", &format!("{one:?}"), &format!("{two:?}")),
+            "",
+            view,
+        );
+        let mut file = parse_with_design(&source, Some(design));
+        file.names.vnext_mut().keep_keyed_calls = true;
+        assert_eq!(shares(view, lower_file(file)), shared, "{view}");
+    }
+}
+
+/// A call with a key keeps its frame where the component reads motion or grid tracks from a prop,
+/// and checks the strings that it supplies.
+#[test]
+fn a_call_with_a_key_supplies_motion_and_tracks() {
+    let design = "forma app\n\ntheme\n  duration.fast = 120ms\n  card-min = 90px\n";
+    let svg = "svg width=10 height=10 viewBox=\"0 0 10 10\"\n      path d=\"M0 0h9\" transition=`opacity ${v}`";
+    for (one, view, refusal) in [
+        (
+            "opacity 120ms",
+            "column transition=v\n      text \"x\"",
+            None,
+        ),
+        ("120ms", svg, None),
+        ("fade 1s", "column animation=v\n      text \"x\"", None),
+        (
+            "40px 1fr",
+            "column display=\"grid\" grid-template-columns=v\n      text \"x\"",
+            None,
+        ),
+        (
+            "nofade 1s",
+            "column animation=v\n      text \"x\"",
+            Some(("lower-animation-name", "keyframes nofade")),
+        ),
+        (
+            "fade 1s infinite",
+            "column animation=v class=Timed\n      text \"x\"",
+            Some(("lower-timeline-endless", "")),
+        ),
+        (
+            "wide 1s",
+            "column transition=v\n      text \"x\"",
+            Some(("lower-attr-value", "`wide`")),
+        ),
+        (
+            "opacity duration.fast",
+            "column transition=v\n      text \"x\"",
+            Some(("lower-attr-value", "Write \"opacity 120ms\"")),
+        ),
+        (
+            "duration.fast",
+            svg,
+            Some(("lower-attr-value", "Write \"120ms\"")),
+        ),
+        (
+            "minmax(card-min, 1fr)",
+            "column display=\"grid\" grid-template-columns=v\n      text \"x\"",
+            Some(("lower-attr-value", "Write \"minmax(90px, 1fr)\"")),
+        ),
+        // A call can choose the part of a template that its component writes.
+        (r#"(wide ? "90ms" : "120ms")"#, svg, None),
+        (
+            r#"(wide ? "120ms" : "duration.fast")"#,
+            svg,
+            Some(("lower-attr-value", "Write \"120ms\"")),
+        ),
+        (
+            "duration.fast",
+            "column transition=`opacity ${v} linear ${wait}ms`\n      text \"x\"",
+            Some(("lower-attr-value", "Write \"120ms\"")),
+        ),
+        (
+            "minmax(card-min, 1fr)",
+            "column display=\"grid\" grid-template-columns=`${v} ${wait}px`\n      text \"x\"",
+            Some(("lower-attr-value", "Write \"minmax(90px, 1fr)\"")),
+        ),
+        (
+            r#"(wide ? "fade" : "nofade")"#,
+            "column animation=`${v} 1s`\n      text \"x\"",
+            Some(("lower-animation-name", "keyframes nofade")),
+        ),
+        // `transform` lowers to rows that depend on what the `transition` names.
+        (
+            "transform 1s",
+            "column transform=\"translate(4px, 0)\" transition=v\n      text \"x\"",
+            Some(("lower-component-key", "")),
+        ),
+    ] {
+        let one = if one.starts_with('(') {
+            one.to_owned()
+        } else {
+            format!("{one:?}")
+        };
+        let source = two_cards(("string", &one, &one), "  state wait = 40\n", view).replacen(
+            "  view\n",
+            "  state wide = true\n  view\n",
+            1,
+        );
+        let lower = |source: &str| {
+            let mut file = parse_with_design(source, Some(design));
+            file.names.vnext_mut().keep_keyed_calls = true;
+            lower_file(file)
+        };
+        let keyed = lower(
+            &source
+                .replace("on=true)", "on=true) key=1")
+                .replace("on=false)", "on=false) key=2"),
+        )
+        .0;
+        match (keyed, refusal) {
+            (Ok(keyed), None) => {
+                assert_eq!(keyed.component_uses.len(), 2, "{view}");
+                // The core that these tests boot draws no computed tracks.
+                if !view.contains("grid") {
+                    let inline = lower(&source).1.unwrap();
+                    let [keyed, inline] =
+                        [keyed, inline].map(|plan| snap_tree(&boot(plan).unwrap()));
+                    assert_eq!(keyed, inline, "{view}");
+                }
+            }
+            (Err(e), Some((id, words))) => {
+                assert_eq!(e.id, id, "{view}: {e}");
+                assert!(e.message.contains(words), "{e}");
+            }
+            (keyed, _) => panic!("{one} {view}: {:?}", keyed.map(|_| ())),
+        }
+    }
+}
+
+/// A call with a key keeps its frame when a derive chooses how a box is placed or clipped.
+#[test]
+fn a_call_with_a_key_keeps_a_box_that_a_derive_chooses() {
+    let mut compared = 0;
+    for (row, yes, no) in [
+        ("position", "absolute", "relative"),
+        ("overflow-x", "scroll", "hidden"),
+        ("overflow-y", "hidden", "visible"),
+        ("display", "none", "flex"),
+    ] {
+        for word in [format!("{yes:?}"), format!("on ? {yes:?} : {no:?}")] {
+            let source = two_cards(
+                ("number", "1", "2"),
+                &format!("  derive word = {word}\n"),
+                &format!("column {row}=word\n      text \"x\""),
+            );
+            let lower = |source: &str| {
+                let mut file = parse_with_design(source, None);
+                file.names.vnext_mut().keep_keyed_calls = true;
+                lower_file(file)
+            };
+            let keyed = source
+                .replace("on=true)", "on=true) key=1")
+                .replace("on=false)", "on=false) key=2");
+            let keyed = lower(&keyed)
+                .0
+                .unwrap_or_else(|e| panic!("{row}={word}: {e}"));
+            assert_eq!(keyed.component_uses.len(), 2, "{row}={word}");
+            // The core that these tests boot refuses to compute some of these rows.
+            if let Ok(keyed) = boot(keyed) {
+                compared += 1;
+                assert_eq!(
+                    snap_tree(&keyed),
+                    snap_tree(&boot(lower(&source).1.unwrap()).unwrap()),
+                    "{row}={word}"
+                );
+            }
+        }
+    }
+    assert!(compared > 0);
+}
+
+#[test]
+fn aria_bools_and_literal_choices_share_a_body() {
+    // Each element and whether its component's calls can share a body.
+    for (element, shared) in [
+        (r#"button "x" aria-pressed=(on ? "true" : "mixed")"#, true),
+        (r#"button "x" aria-current=(on ? "page" : "")"#, true),
+        (r#"button "x" aria-sort=(on ? "ascending" : "none")"#, true),
+        (
+            r#"button "x" aria-pressed=(on ? "mixed" : spoken(on))"#,
+            true,
+        ),
+        (r#"button "x" aria-hidden=(count > 1)"#, true),
+        (r#"button "x" aria-expanded=opened"#, true),
+        (
+            r#"button "x" aria-expanded=(match open { case some(v) => v, case none => false })"#,
+            true,
+        ),
+        (
+            r#"button "x" aria-pressed=(match kind { case On => "true", case Off => "false" })"#,
+            true,
+        ),
+        (r#"button "x" aria-live=(on ? "polite" : "off")"#, true),
+        (r#"button "x" aria-live=word"#, false),
+        (r#"button "x" tabindex=(on ? 0 : -1)"#, true),
+        (
+            r##"view background-color=(match kind { case On => "#112233", case Off => "#445566" })"##,
+            true,
+        ),
+        (
+            r#"button "x" backgroundMaterial=(on ? "glass" : "none")"#,
+            true,
+        ),
+        (
+            r#"image "/a.png" alt="" decoding=(on ? "SYNC" : "async")"#,
+            true,
+        ),
+        (
+            r#"image "/a.png" alt="" loading=(on ? "lazy" : "eager")"#,
+            true,
+        ),
+        (r#"button "x" outline-style=(on ? "none" : "unset")"#, false),
+    ] {
+        let src = format!(
+            r#"enum Kind = On | Off
+fn spoken(on: bool) -> string:
+  on ? "true" : "false"
+component App:
+  view:
+    column:
+      Item(on=true, open=some(true), word="polite", count=1, kind=Kind.On)
+      Item(on=false, open=none, word="off", count=2, kind=Kind.Off)
+component Item(on: bool, open: bool?, word: string, count: number, kind: Kind):
+  state opened = false
+  view:
+    column:
+      {element}
+"#
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let (framed, inline) = (framed.expect(element), inline.expect(element));
+        assert_eq!(!framed.component_defs.is_empty(), shared, "{element}");
+        let tree = |plan: Plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap());
+        assert_eq!(tree(framed), tree(inline), "{element}");
+    }
+}
+
+/// An authored test runs without a presenter and does not read the outline.
+#[test]
+fn a_computed_outline_style_starts_in_an_authored_test() {
+    use exact_core_plan::{native_tables::NativeTables, StyleColumn};
+    let src = r#"component App:
+  view:
+    column:
+      Item(on=true)
+      Item(on=false)
+component Item(on: bool):
+  view:
+    column:
+      button "x" outline-style=(on ? "none" : "unset")
+"#;
+    let (framed, inline) = lower_frames_and_inline(src, None);
+    for plan in [framed.unwrap(), inline.unwrap()] {
+        let plan = plan.redecode().unwrap();
+        let links = exact_core_link::development(&plan, StyleColumn::Ios, false);
+        let mut links = exact_core_link::lenient(links);
+        links.native = Some(&NativeTables::UNPAINTED);
+        exact_core_plan::boot_selected(plan, 1, Default::default(), "/", 0., links).unwrap();
+    }
+}
+
+#[test]
+fn a_word_from_the_caller_keeps_the_inline_refusal() {
+    for element in [
+        "image \"/a.png\" alt=\"\" loading=word",
+        "button \"x\" aria-pressed=word",
+        "button \"x\" aria-live=word",
+        "button \"x\" backgroundMaterial=word",
+    ] {
+        let src = format!(
+            r#"component App:
+  view:
+    column:
+      Item(on=true, word="bogus")
+      Item(on=false, word="bogus")
+component Item(on: bool, word: string):
+  view:
+    {element}
+"#
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let refusal = inline.expect_err(element);
+        assert_eq!(refusal.id, "lower-attr-value", "{element}");
+        assert_eq!(framed.expect_err(element), refusal, "{element}");
+    }
+}
+
+#[test]
+fn a_view_binding_does_not_read_as_the_bool_prop_it_hides() {
+    let src = r#"component App:
+  view:
+    column:
+      Row(flag=true, label=some("true"))
+      Row(flag=false, label=some("mixed"))
+component Row(flag: bool, label: string?):
+  view:
+    column:
+      match label:
+        case some(flag):
+          button "x" aria-pressed=flag
+        case none:
+          text "none"
+"#;
+    let (framed, inline) = lower_frames_and_inline(src, None);
+    let (framed, inline) = (framed.unwrap(), inline.unwrap());
+    assert!(framed.component_defs.is_empty());
+    let tree = |plan: Plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap());
+    assert_eq!(tree(framed), tree(inline));
+}
+
+/// A shared page refuses a bad size as it starts, and an expanded page can ignore it. A body
+/// is shared when each value of the `bool`s and enums that its number reads is a good one.
+#[test]
+fn a_number_chosen_by_a_bounded_input_shares_a_body_when_every_choice_is_valid() {
+    let sizes = [r#"size="ok""#, r#"size="odd""#];
+    let all = |value: &str| {
+        let flags: Vec<_> = "abcdef".chars().map(|c| format!("{c}={value}")).collect();
+        flags.join(", ")
+    };
+    let (on, off) = (all("true"), all("false"));
+    let flags = "a: bool, b: bool, c: bool, d: bool, e: bool, f: bool";
+    let sum: Vec<_> = "abcdef".chars().map(|c| format!("({c} ? 1 : 2)")).collect();
+    let sum = sum.join(" + ");
+    let text = |value: &str| format!("  view:\n    text \"a\" font-size={value}\n");
+    let derive = |value: &str| format!("  derive px = {value}\n{}", text("px"));
+    // The inputs, what two calls pass, the body, and how many calls share it.
+    for (inputs, calls, body, shared) in [
+        ("size: Size", sizes, text("good(size)"), 2),
+        ("size: Size", sizes, derive("good(size)"), 2),
+        ("size: Size", sizes, text("bad(size)"), 0),
+        ("size: Size", sizes, derive("bad(size)"), 0),
+        // No call passes the word whose number is refused.
+        ("size: Size", [sizes[0]; 2], text("bad(size)"), 0),
+        (
+            "size: Size",
+            sizes,
+            "  view:\n    text \"a\" z-index=(good(size) / 32)\n".into(),
+            0,
+        ),
+        ("large: bool", ["large=true", "large=false"], derive("large ? 24 : 16"), 2),
+        ("n: number", ["n=1", "n=5"], derive("n > 3 ? 24 : 16"), 2),
+        // A constant that the row refuses.
+        ("n: number", ["n=1", "n=5"], derive("4 - 8"), 0),
+        // A style's argument is a typed local.
+        (
+            "size: Size",
+            sizes,
+            "  view:\n    text \"a\" style=[Sized(size)]\n".into(),
+            2,
+        ),
+        // The state multiplies the choices of the prop.
+        (
+            "size: Size",
+            sizes,
+            "  state on = false\n  action go:\n    on = !on\n  view:\n    button \"a\" press=go font-size=(good(size) + (on ? 1 : 0))\n".into(),
+            2,
+        ),
+        // The item `px` hides the derive.
+        (
+            "size: Size",
+            sizes,
+            "  derive px = good(size)\n  view:\n    column:\n      for px in [16, -4] key=px:\n        text \"a\" font-size=px\n".into(),
+            0,
+        ),
+        // Sixty-four combinations are checked, and more are not.
+        (flags, [&on, &off], text(&format!("({sum})")), 2),
+        (
+            &format!("{flags}, size: Size"),
+            [&format!("{on}, {}", sizes[0]), &format!("{off}, {}", sizes[1])],
+            text(&format!("({sum} + good(size))")),
+            0,
+        ),
+    ] {
+        let src = format!(
+            r#"enum Size = "ok" | "odd"
+fn good(size: Size) -> number = size == "ok" ? 16 : 24
+fn bad(size: Size) -> number = size == "ok" ? 16 : -4
+style Sized(size: Size):
+  font-size=good(size)
+component App:
+  view:
+    column:
+      Glyph({})
+      Glyph({})
+component Glyph({inputs}):
+{body}"#,
+            calls[0], calls[1]
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let (framed, inline) = (framed.expect(&src), inline.expect(&src));
+        assert_eq!(framed.component_uses.len(), shared, "{src}");
+        let [framed, inline] = [framed, inline].map(|plan| {
+            let page = boot(plan.redecode().unwrap());
+            page.map(|page| snap_tree(&page)).ok()
+        });
+        assert_eq!(framed, inline, "{src}");
+    }
+}
+
+/// `Icon` reads its size from a record, so it has no shared body of its own. `Card` holds a copy.
+#[test]
+fn a_shared_body_copies_an_svg_that_omits_its_defaulted_tint() {
+    let omitted = r##"type Box = { w: number }
+component App:
+  view:
+    column:
+      Card(box=Box(w=24))
+      Card(box=Box(w=16))
+component Card(box: Box):
+  view:
+    row:
+      Icon(box=box)
+      text "card"
+component Icon(box: Box, tint: string = "currentColor"):
+  view:
+    svg viewBox="0 0 24 24" width=box.w height=24 color=tint aria-hidden=true:
+      path d="M0 0 L24 24" stroke="currentColor" fill="none"
+"##;
+    let (framed, inline) = lower_frames_and_inline(omitted, None);
+    let (framed, inline) = (framed.unwrap(), inline.unwrap());
+    assert_eq!(framed.component_uses.len(), 2);
+    assert_eq!(
+        snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
+        snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
+    );
+    let supplied = omitted.replace("Icon(box=box)", r#"Icon(box=box, tint="currentColor")"#);
+    let (supplied, _) = lower_frames_and_inline(&supplied, None);
+    assert_eq!(framed.encode(), supplied.unwrap().encode());
+
+    // A default that is not one color is refused where the expanded page refuses it.
+    for bad in ["#111 #222", "-#111"] {
+        let src = omitted.replace(r#"= "currentColor""#, &format!("= \"{bad}\""));
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        assert_eq!(framed.expect_err(bad), inline.expect_err(bad));
     }
 }

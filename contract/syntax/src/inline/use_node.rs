@@ -314,6 +314,21 @@ fn finish_use(
                 }
             }
         }
+        // Every visit stays mounted, so a key that names the open one is on all of them at once.
+        let open = Node::walk(&body)
+            .filter_map(|node| match node {
+                Node::Element { attrs, .. } => attrs.iter().find(|a| a.name == "navigationKey"),
+                _ => None,
+            })
+            .filter(|a| (a.value.walk()).any(|e| matches!(e, Expr::Call(f, ..) if f == "top")))
+            .map(|a| a.span);
+        for span in open.collect::<Vec<_>>() {
+            ctx.refuse(
+                "syntax-outlet-key",
+                "Remove `navigationKey` from this screen. `outlet` gives each screen the ID of its own visit. `top(nav).id` is the ID of the open screen, so every screen would claim to be open, and a tab could show another tab's screen. Write it on the root element alone.",
+                span,
+            );
+        }
     }
     body
 }

@@ -69,6 +69,10 @@ impl DialogSlot {
                 self.root.add_overlay(&card);
                 // Menus and notices can already be above the page.
                 card.insert_after(&self.root, Some(page));
+                let over = card.downgrade();
+                keep_unread(page.upcast_ref(), move || {
+                    over.upgrade().is_some_and(|card| card.get_visible())
+                });
                 DialogWidgets {
                     card,
                     content,
@@ -244,10 +248,44 @@ pub(super) struct Native {
     /// None until the control first says whether it is expanded.
     expanded_state: Option<bool>,
     described: bool,
+    /// What the player shows of its `visibility` hides it.
+    pub unseen: bool,
+    /// Whether the app hides it from a screen reader, from the first time that it does.
+    unread: Option<Rc<Cell<bool>>>,
     widget_facts: Option<Box<exact_core_engine::WidgetFacts>>,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
     tint: Option<gtk4::CssProvider>,
+}
+
+/// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers,
+/// and the editor of a text area, which is in a scroller.
+pub(super) fn spoken(widget: &Widget) -> Widget {
+    let text = || Some(inline::label(widget)?.clone().upcast());
+    let field = editor(widget).map(|field| field.upcast());
+    field.or_else(text).unwrap_or_else(|| widget.clone())
+}
+
+/// GTK takes the hidden state away from a widget right after its `map` signal. Set it again before
+/// the frame is drawn.
+fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
+    let unread = Rc::new(unread);
+    widget.connect_map(move |widget| {
+        let (widget, unread) = (widget.downgrade(), unread.clone());
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            if let Some(widget) = widget.upgrade().filter(|_| unread()) {
+                spoken(&widget).update_state(&[State::Hidden(true)]);
+            }
+            glib::ControlFlow::Break
+        });
+    });
+}
+
+/// Whether the player hides this widget or a box around it now. It takes `can-focus` away for that
+/// time.
+pub(super) fn concealed(widget: &Widget) -> bool {
+    let mut around = std::iter::successors(Some(widget.clone()), |w| w.parent());
+    around.any(|w| !w.can_focus())
 }
 
 fn label(halign: gtk4::Align) -> Label {
@@ -888,6 +926,8 @@ impl Native {
             pressed_state: false,
             expanded_state: None,
             described: false,
+            unseen: false,
+            unread: None,
             widget_facts: None,
             applying,
             edit,
@@ -1038,7 +1078,7 @@ impl Native {
         }
         if !drawn {
             hover::apply(&mut self.background, w, c, properties, tinted);
-        } else if let Some(p) = c.background.filter(|_| pressable.is_some()) {
+        } else if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
             // The ring around the focus has the box's corners.
             let mut corners = String::new();
             push_radii(&mut corners, &p);
@@ -1074,15 +1114,17 @@ impl Native {
         });
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
-        // A screen reader reads the label of a paragraph, whose own text has its spacers.
-        let text = inline::label(w).map(|text| text.upcast_ref::<Widget>());
-        let accessible = text.unwrap_or(w).upcast_ref::<gtk4::Accessible>();
-        content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
+        if let Some(unread) = &self.unread {
+            unread.set(c.hidden);
+        } else if c.hidden {
+            let unread = Rc::new(Cell::new(true));
+            self.unread = Some(unread.clone());
+            keep_unread(w, move || unread.get());
+        }
+        let hidden = c.hidden || self.unseen;
+        let spoken = &spoken(w);
+        content::set_flags(spoken.upcast_ref(), hidden, c.state & state::BUSY != 0);
         let described = c.meta.described_by.is_some();
-        // A text area is an editor in a scroller. A screen reader reads the editor.
-        let area = editor(w);
-        let field = area.as_ref().map(|field| field.upcast_ref());
-        let spoken = field.or(text).unwrap_or(w);
         if std::mem::replace(&mut self.described, described) && !described {
             spoken.reset_property(gtk4::AccessibleProperty::Description);
         }
@@ -1230,12 +1272,12 @@ impl Native {
                     self.tint = Some(css);
                 }
             }
-        } else if let Some(field) = &area {
+        } else if let Some(field) = &editor(w) {
             field.set_editable(field_state(field, c));
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
-            field.update_property(&[Property::Label(name), Property::MultiLine(true)]);
+            field.update_property(&[Property::MultiLine(true)]);
             let edit = self.edit.as_ref().unwrap();
             edit.limit.set(c.meta.maxlength());
             #[cfg(feature = "commands")]
@@ -1289,6 +1331,6 @@ impl Native {
             }
         }
         // Setting a label's text can replace its accessible name.
-        content::set_name(accessible, name);
+        content::set_name(spoken.upcast_ref(), name);
     }
 }

@@ -1,6 +1,6 @@
 //! Acceptance A: the notes slice over a client of a session on a Unix socket holds exactly
 //! as it does over the interim engine directly. The seeds of the transport live here too.
-mod support;
+use crate::support;
 
 use exact_engine_slice::Report;
 use exact_session::client::Client;

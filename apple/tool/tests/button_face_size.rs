@@ -153,11 +153,11 @@ final class SceneImageView: UIView {
   var displayedImage: UIImage?
   func resetRecycledImage() {}
   func keepRecycledSymbol() {}
-  func shows(symbol: String, _ font: UIFont?) -> Bool { false }
+  func shows(symbol: String, _ font: UIFont?, _ scale: UInt32) -> Bool { false }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
     loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?, symbolValue: UInt32,
-    onNatural: @escaping (CGSize?) -> Void
+    symbolScale: UInt32, onNatural: @escaping (CGSize?) -> Void
   ) {
     if symbolFace.superview == nil { addSubview(symbolFace) }
     if symbolSource != source || symbolFont != nil {

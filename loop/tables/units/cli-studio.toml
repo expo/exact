@@ -1,5 +1,5 @@
 prepare = "cargo build -p exact-cli"
-check = "cargo test -p exact-cli --test studio -- --test-threads=1"
+check = "cargo test -p exact-cli --test all studio:: -- --test-threads=1"
 measured_ms = 676
 budget_ms = 1400
 
@@ -11,6 +11,6 @@ quiet = true
 
 gate = false
 
-paths = ["cli/tests/studio.rs", "cli/src", "cli/tables/operations.toml", "session/src", "session/api", "session/host", "studio/src", "studio/api"]
+paths = ["cli/tests/all.rs", "cli/tests/studio.rs", "cli/src", "cli/tables/operations.toml", "session/src", "session/api", "session/host", "studio/src", "studio/api"]
 
 reason = "The built Studio command walks a private copy of notes on the engine host, including all six refusal fixtures and four refused behavioural seeds. It has no apps/notes selection."
