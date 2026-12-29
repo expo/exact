@@ -544,6 +544,7 @@ extension SessionView {
       placementIds.append(contentsOf: updates.lazy.filter { !newSet.contains($0) })
     }
 
+    updateSlotHeights(self, revision)
     var parentCache: [UInt32: (NSView, CGPoint, CGPoint)] = [:]
     func resolveParent(_ pid: UInt32) -> (NSView, CGPoint, CGPoint) {
       if let cached = parentCache[pid] { return cached }
@@ -563,8 +564,10 @@ extension SessionView {
         return placement(id, in: snapshot)
       }
       let (parent, local, abs) = resolveParent(pid)
+      var frame = node.frame.offsetBy(dx: local.x, dy: local.y)
+      let target = nativeSlot(self, id, parent, &frame) ?? parent
       return (
-        parent, node.frame.offsetBy(dx: local.x, dy: local.y),
+        target, frame,
         CGPoint(x: CGFloat(node.x) + abs.x, y: CGFloat(node.y) + abs.y), grid
       )
     }
@@ -664,6 +667,7 @@ extension SessionView {
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
+    refreshHoverLook(self)
     press.refresh(self)
     let reordered = !reorderedParents.isEmpty
     syncAppMenuCommands(
@@ -1125,7 +1129,7 @@ extension SessionView {
       box.isDisabled = disabled || inert
       box.isPressable = pressable
       box.isFocusableNode = focusable || pressable
-      box.listensHover = (node.flags & SceneFlag.nativeHover) != 0
+      box.listensHover = (node.flags & SceneFlag.nativeHover) != 0 || hasHoverLook(snapshot, id)
       box.listensKey = (node.flags & SceneFlag.fieldKey) != 0
       box.hitSlop =
         (snapshot.row(id, .slop) as ExactSceneSlop?).map {
@@ -1288,6 +1292,7 @@ extension SessionView {
 
   func refreshAllAppearances() {
     refreshAppearances(in: views.keys)
+    refreshHoverLook(self)
     press.refresh(self)
     syncAppCaret(self)
   }
@@ -1418,3 +1423,7 @@ private func retirePhotoZoom(_: some NSView) {}
 private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
 private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32])
 {}
+
+private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
+@MainActor private func refreshHoverLook<T>(_: T) {}
+@inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}

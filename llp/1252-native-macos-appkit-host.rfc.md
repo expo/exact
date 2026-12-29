@@ -158,11 +158,18 @@ when no override is set. An explicit selection takes precedence over the default
 The iOS readiness check and the Mac development snapshot follow the same rule.
 A plan without navigation chrome has no dependency on the covered-header scene table.
 The engine with native properties takes the header of a page with a `navigationKey` out
-of the page. A button, a link, a search field or a tab list in that header therefore
+of the page. A button, a link, a select, a search field or a tab list in that header therefore
 selects the toolbar too. A page at the root of the app has no outlet, and its route entry has no
 node, so the toolbar takes the page from the rows of its own buttons.
 `header_buttons_show_without_navigation_chrome` presses such buttons in a window and its
 sheet.
+
+A single-choice `select` in a route header uses an `NSPopUpButton`. When the
+window narrows, the toolbar’s overflow menu offers the same choices in a
+submenu. Both show the published selection and disable unavailable options.
+An empty select is disabled. The label names both the pop-up and its submenu.
+`mail::header_select_in_the_window_toolbar` checks both controls, a refused
+pick and an external write with each session owner.
 
 A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
 directly under its root. Give each button a distinct literal `id` and a `press`
@@ -192,6 +199,7 @@ toolbar, restores Add and checks that only Add reaches both saved toolbars.
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.
+
 The content layout rectangle bounds pointer hits while a toolbar is visible,
 including while AppKit installs it. An empty toolbar in a transparent title bar
 only makes room for the window buttons, so full-size content owns the controls it

@@ -11,4 +11,4 @@ package = "exact-static-web"
 
 paths = ["web", "tools/browser/launch.mjs"]
 
-reason = "Chrome decodes the WOFF2 file a build encodes from a TTF face, reports it loaded, and draws text in it pixel for pixel as it draws the TTF, at two weights."
+reason = "Chrome decodes the WOFF2 files a build encodes from a TTF face, asks for the file of a script only when it draws that script, and draws text pixel for pixel as it draws the TTF, at two weights."
