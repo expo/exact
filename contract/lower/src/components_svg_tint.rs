@@ -101,6 +101,12 @@ fn proved_tint_expr(expr: &Expr) -> bool {
                 {
                     return false;
                 }
+                if !text.is_empty()
+                    && (text.trim_start().starts_with('-')
+                        || exact_kernel_style::style::sides::values(text).len() != 1)
+                {
+                    return false;
+                }
             }
             _ => return false,
         }
@@ -108,8 +114,23 @@ fn proved_tint_expr(expr: &Expr) -> bool {
     true
 }
 
+/// Resolve `prop` on a `Node::Use` to its explicit argument expression, or to the
+/// component's declared default (`file.prop_default(name, prop)`) when omitted.
+pub(crate) fn resolved_use_arg<'a>(
+    file: &'a contract_syntax::File,
+    name: &str,
+    args: &'a [Attr],
+    prop: &str,
+) -> Option<(&'a Expr, bool)> {
+    if let Some(arg) = args.iter().find(|a| a.name == prop) {
+        return Some((&arg.value, true));
+    }
+    file.prop_default(name, prop).map(|d| (d, false))
+}
+
 /// Whether all admitted SVG tint props of `name` have proved caller argument expressions in `args`.
 pub(crate) fn use_tint_proved(
+    file: &contract_syntax::File,
     name: &str,
     args: &[Attr],
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
@@ -118,9 +139,7 @@ pub(crate) fn use_tint_proved(
         return true;
     };
     required.iter().all(|prop| {
-        args.iter()
-            .find(|a| a.name == *prop)
-            .is_some_and(|a| proved_tint_expr(&a.value))
+        resolved_use_arg(file, name, args, prop).is_some_and(|(expr, _)| proved_tint_expr(expr))
     })
 }
 

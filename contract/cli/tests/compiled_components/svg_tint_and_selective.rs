@@ -696,3 +696,52 @@ fn with_style_reaches_a_component_used_under_it() {
         assert_eq!(framed, inline, "{src}");
     }
 }
+
+#[test]
+fn svg_tint_uses_declared_default_and_rejects_multi_value_or_negative_literals() {
+    let positive = r##"component App:
+  view:
+    column:
+      Icon()
+      Icon(tint="#112233")
+      Icon()
+component Icon(tint: string = "currentColor"):
+  view:
+    svg viewBox="0 0 24 24" width=24 height=24 color=tint aria-hidden=true:
+      path d="M0 0 L24 24" stroke="currentColor" fill="none"
+"##;
+    let (framed, inline) = lower_frames_and_inline(positive, None);
+    let (framed, inline) = (
+        framed.expect("positive framed"),
+        inline.expect("positive inline"),
+    );
+    assert_eq!(
+        framed.component_uses.len(),
+        3,
+        "omitted tint prop with valid default should frame"
+    );
+    assert_eq!(
+        snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
+        snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
+    );
+
+    // Negative: multi-value tint literal keeps that caller inline while valid callers share.
+    let multi = positive.replace("Icon(tint=\"#112233\")", "Icon(tint=\"#111 #222\")");
+    let (fm, im) = lower_frames_and_inline(&multi, None);
+    assert_eq!(
+        fm.as_ref().err(),
+        im.as_ref().err(),
+        "multi-value tint matches inline refusal"
+    );
+    if let (Ok(fp), Ok(ip)) = (fm, im) {
+        assert_eq!(
+            fp.component_uses.len(),
+            2,
+            "multi-value caller stays inline while valid defaults share"
+        );
+        assert_eq!(
+            snap_tree(&boot(fp.redecode().unwrap()).unwrap()),
+            snap_tree(&boot(ip.redecode().unwrap()).unwrap()),
+        );
+    }
+}
