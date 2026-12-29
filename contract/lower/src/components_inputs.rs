@@ -95,6 +95,7 @@ pub(crate) const PAGE_STATE: &str = "@provided:";
 pub(crate) fn nested_inputs(
     file: &contract_syntax::File,
     types: &contract_types::Types,
+    expanded: &contract_syntax::Component,
     keep: &mut BTreeSet<String>,
 ) -> BTreeMap<Span, Vec<Attr>> {
     let components = file.components.iter().zip(&types.components).skip(1);
@@ -122,7 +123,8 @@ pub(crate) fn nested_inputs(
         .iter()
         .map(|b| (b.name.as_str(), &b.expr))
         .collect();
-    let states: BTreeMap<_, _> = root
+    // A routed page's types also cover the states that expansion puts before its own.
+    let states: BTreeMap<_, _> = expanded
         .states
         .iter()
         .zip(&types.components[0].slots)
@@ -473,13 +475,16 @@ struct StyleCheck<'a> {
 }
 
 /// Expansion can expose a literal symbol through a chain of props, a default or
-/// a template. Keep its alias rewrite and validation at the image. A computed
-/// source would also retain every icon in the design for a literal file path.
+/// a template. Keep its alias rewrite and validation at the image, and the ink of
+/// a symbol whose role is computed. A computed source would also retain every icon
+/// in the design for a literal file path.
 fn image_needs_caller(value: &Expr, icons: bool) -> bool {
     style_results(value).any(|e| match e {
         Expr::Str(s, _) => icons || s.starts_with("symbol:"),
         Expr::Template(parts, _) => {
-            icons || crate::symbols::constant(parts).is_some_and(|s| s.starts_with("symbol:"))
+            icons
+                || crate::symbols::symbol(e)
+                || crate::symbols::constant(parts).is_some_and(|s| s.starts_with("symbol:"))
         }
         Expr::Typed(inner, ..) => image_needs_caller(inner, icons),
         _ => false,

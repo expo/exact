@@ -327,6 +327,8 @@ component Badge(label: string):
     );
     let press = "test \"change\":\n  tap \"change\"\n";
     shares_alike("page state", &format!("{root}{press}"), both);
+    let routed = format!("routes nav:\n  home \"/\"\n{root}{press}");
+    shares_alike("page state beside a router", &routed, both);
     let override_title = root.replace("      Card(label=\"b\")", "      Pane()")
         + r#"component Pane:
   provide:
@@ -427,6 +429,11 @@ component Photo(src: string):
     shares_alike("forwarded symbol", page, &[]);
     let template = page.replace(r#""symbol:gear""#, r#"`symbol:${"gear"}`"#);
     shares_alike("template", &template, &[]);
+    let tinted = page
+        .replace("App:\n", "App:\n  state role = \"search\"\n")
+        .replace(r#""symbol:gear""#, "`symbol:${role}`")
+        .replace("image src", "image src color=\"red\"");
+    shares_alike("computed role", &tinted, &[]);
     let unknown = page.replace("symbol:gear", "symbol:gearr");
     super::assert_both_refused(
         super::compile_both_source(&unknown).unwrap(),

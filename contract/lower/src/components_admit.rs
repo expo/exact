@@ -918,7 +918,7 @@ pub(crate) fn prepare_with_expanded_tier(
         copied.remove(refused);
         if keep.remove(refused) {
             if let Some(cs) = census.as_deref_mut() {
-                cs.drop_candidate(refused, "expanded-style-refusal");
+                cs.drop_candidate(refused, "expanded-input-refusal");
             }
         }
     }
@@ -944,7 +944,8 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut nested_inputs = BTreeMap::new();
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
-        nested_inputs = crate::components_inputs::nested_inputs(file, types, &mut keep);
+        nested_inputs =
+            crate::components_inputs::nested_inputs(file, types, &expanded.root, &mut keep);
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(
