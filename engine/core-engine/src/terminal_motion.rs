@@ -1,6 +1,6 @@
 //! What a host that moves or fades boxes itself reads from one mounted node.
 use exact_core_plan::{
-    lists, node_bindings, paint::Offset, paint::PaintInputs, presentation, vocab::NodeType,
+    lists, node_bindings, paint::Calculation, paint::PaintInputs, presentation, vocab::NodeType,
     vocab::StyleId, BindingKey, Session,
 };
 use exact_plan::{NodesId, NodesRow, Plan};
@@ -12,9 +12,9 @@ pub struct MotionStyle {
     pub scale: [f32; 2],
     /// Pixels across and down, then percentages of the box.
     pub translate: [f32; 4],
-    /// The calculation that gives the pixels. While it stays, new pixels follow the viewport or
-    /// the box and play no transition.
-    pub offset: Option<Offset>,
+    /// What gives the pixels. While it stays, new pixels follow the viewport or the box and play
+    /// no transition.
+    pub calculation: Calculation,
     pub degrees: f32,
     /// The text of its `transform` list, `"none"` while the declaration has no value, and
     /// `None` when the node declares none.
@@ -176,7 +176,7 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     let style = MotionStyle {
         scale: paint.and_then(|p| p.scale).unwrap_or([1.; 2]),
         translate: [x, y, across, down],
-        offset: paint.and_then(PaintInputs::offset),
+        calculation: paint.map_or_else(Default::default, PaintInputs::calculation),
         degrees: turn.and_then(presentation::planar_degrees).unwrap_or(0.),
         list,
         origin: [ox, oy, ow, oh],

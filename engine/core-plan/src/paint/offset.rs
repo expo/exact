@@ -28,13 +28,34 @@ impl Offset {
     }
 }
 
-impl super::PaintInputs<'_> {
-    /// The calculation that gives `translate`, if any.
-    pub fn offset(&self) -> Option<Offset> {
+/// Which calculation gives a `translate`, if any, for a host that plays its transition. It has no
+/// size in a product without one, and else four bytes, which the records of a host have free.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Calculation(#[cfg(exact_translate_math)] Option<core::num::NonZeroU32>);
+
+impl Calculation {
+    /// Whether this is the calculation `before`, so that only the viewport or the box changed.
+    pub fn stays(self, before: Self) -> bool {
         #[cfg(exact_translate_math)]
-        return self.offset;
+        return self.0.is_some() && self == before;
         #[cfg(not(exact_translate_math))]
-        None
+        {
+            let _ = before;
+            false
+        }
+    }
+}
+
+impl super::PaintInputs<'_> {
+    pub fn calculation(&self) -> Calculation {
+        #[cfg(exact_translate_math)]
+        return Calculation(self.offset.and_then(|offset| {
+            // Past 65,535 calculations a resize plays the transition, as in a browser.
+            let [x, y] = offset.ids.map(|id| u16::try_from(id).ok());
+            core::num::NonZeroU32::new(u32::from(x?) << 16 | u32::from(y?))
+        }));
+        #[cfg(not(exact_translate_math))]
+        Calculation()
     }
 }
 

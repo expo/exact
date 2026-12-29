@@ -579,6 +579,8 @@ pub(super) fn parse(
     ) {
         use exact_kernel_style::style::offset::Offset;
         if let Some(offset) = v.as_str().and_then(Offset::read) {
+            // The slot of a computed value holds numbers, so it cannot take a calculation.
+            binding_closed_values_with::<GUARD_CALLS>(p, b, true, |_| Some(()))?;
             let axes = offset.ok()?.axes;
             return match f {
                 PaintField::Translate => super::math::offset(axes),

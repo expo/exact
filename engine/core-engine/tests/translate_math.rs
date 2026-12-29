@@ -4,6 +4,7 @@
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::StyleColumn;
 use exact_engine_api::{Answered, Engine, Event, Question, StyledPlatform, Verdict, Viewport};
+use exact_kernel_style::style::Dimension;
 use exact_scene::{Acknowledgement, Metrics, Snapshot, Transform};
 
 struct Text;
@@ -50,12 +51,16 @@ struct App {
 
 impl App {
     fn open(viewport: Viewport) -> Self {
+        Self::boot(APP, viewport)
+    }
+
+    fn boot(source: &str, viewport: Viewport) -> Self {
         let host = HostInputs {
             column: StyleColumn::Ios,
             platform: Box::new(Text),
             viewport,
         };
-        let mut engine = CoreEngine::new(contract::compile(APP).unwrap(), 1, host).unwrap();
+        let mut engine = CoreEngine::new(contract::compile(source).unwrap(), 1, host).unwrap();
         engine.open("/").unwrap();
         let scene = Snapshot::default();
         let mut app = Self { engine, scene };
@@ -152,4 +157,46 @@ fn a_computed_viewport_length_leaves_translate_unset() {
     app.press("raise");
     assert!(app.scene.row::<Transform>(node).is_none());
     assert_eq!(app.scene.item(node).unwrap().node.width, 20.);
+}
+
+#[test]
+fn a_changing_viewport_length_is_not_kept() {
+    // No other test has viewport lengths this long.
+    let app = APP.replace("share = 20", "share = share + 1");
+    let app = app.replace("share = 10\n", "share = 90001\n");
+    let mut app = App::boot(&app, window(400., 500.));
+    for _ in 0..1000 {
+        app.press("raise");
+    }
+    let table = (1..).map_while(exact_core_link::math_dimension);
+    let kept = table.filter(|length| matches!(length, Dimension::Viewport(_, n) if *n > 90000.));
+    assert_eq!(kept.count(), 0);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_resize_compares_each_moved_box_a_fixed_number_of_times() {
+    let compared = |boxes: usize| {
+        // The row changes its size too, so the core has an edit of it between two moved boxes.
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      for i in range({boxes}) key=i:
+        view testId=`row-${{i}}` width="50%" height=10 translate="0 1vh":
+          view width=10 height=10 translate="0 10vh"
+"#
+        );
+        let mut app = App::boot(&source, window(400., 500.));
+        let before = app.engine.table_work().unwrap().keys_compared;
+        app.resize(300., 900.);
+        assert_eq!(app.offset(&format!("row-{}", boxes - 1)).0, [0., 9.]);
+        let last = app.find(&format!("row-{}", boxes - 1));
+        let inner = app.scene.item(last).unwrap().children[0];
+        assert_eq!(app.scene.row::<Transform>(inner).unwrap().0.ty, 90.);
+        app.engine.table_work().unwrap().keys_compared - before
+    };
+    let (few, many) = (compared(200), compared(400));
+    assert!(few >= 400, "{few} comparisons are not those of the merge");
+    assert!(many <= 2 * few, "{few} comparisons became {many}");
 }

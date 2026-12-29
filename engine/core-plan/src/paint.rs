@@ -180,7 +180,7 @@ mod display;
 pub use concentric::{Concentric, Corners, Declared, Following};
 pub use display::DisplayRadius;
 mod offset;
-pub use offset::{Offset, OffsetReader};
+pub use offset::{Calculation, Offset, OffsetReader};
 #[path = "gradients.rs"]
 mod gradients;
 #[cfg(any(

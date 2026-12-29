@@ -90,16 +90,30 @@ impl<const SELECT: u32> Sites<SELECT> {
         last: &Projection,
         changed: &mut Vec<TextNode>,
     ) {
-        for (row, now) in self.offset_rows(core) {
+        let boxes = self.offset_rows(core);
+        if boxes.is_empty() {
+            return;
+        }
+        // Both lists are in slot order.
+        let mut rest = core::mem::take(changed).into_iter().peekable();
+        for (row, now) in boxes {
+            let compare = |other: &TextNode| {
+                core.table_work().count(|c| c.keys_compared += 1);
+                other.id.cmp(&row.id)
+            };
+            while let Some(before) = rest.next_if(|other| compare(other).is_lt()) {
+                changed.push(before);
+            }
+            if rest.peek().is_some_and(|other| compare(other).is_eq()) {
+                continue;
+            }
             // A node can have its number before it is published.
             let node = (numbers.held(row.id)).filter(|_| last.rows.index(row.id).is_some());
-            if node.is_some_and(|node| shown(&last.tables.sides, node.into()) != now)
-                && changed.iter().all(|other| other.id != row.id)
-            {
+            if node.is_some_and(|node| shown(&last.tables.sides, node.into()) != now) {
                 changed.push(row);
             }
         }
-        exact_core::SmallSort::small_sort_by_key(changed.as_mut_slice(), |row| row.id);
+        changed.extend(rest);
     }
 
     /// Do not play the `translate` transition of a box that only the viewport or its own size

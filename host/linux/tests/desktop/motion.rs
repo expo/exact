@@ -1,6 +1,6 @@
 //! Boxes on their way to a new style, in a window whose clock the test steps.
 use super::*;
-use crate::desktop::motion::{player, Player};
+use crate::desktop::motion::{player, Motion, Moved, Player};
 use gtk4::{graphene::Point, PickFlags};
 
 #[path = "drags.rs"]
@@ -190,6 +190,17 @@ fn seeded_transition_moves_a_box_and_its_press_together() {
     stage.expect(start);
     assert_eq!(stage.player.step(20.5), None);
     assert_eq!(stage.state.fixed.child_transform(&stage.widget()), place);
+}
+
+/// The calculation of a `translate` takes bytes that these records have free without it.
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn a_calculated_translate_adds_nothing_to_the_records_of_a_box() {
+    let style = size_of::<exact_core_engine::MotionStyle>();
+    assert_eq!(
+        [style, size_of::<Motion>(), size_of::<Moved>()],
+        [152, 304, 1000]
+    );
 }
 
 #[gtk4::test]
