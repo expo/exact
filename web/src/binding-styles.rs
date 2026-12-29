@@ -397,6 +397,14 @@ impl Site<'_> {
         }
         let declares =
             |id| mode::style(plan, &plan.node(exact_plan::NodesId(node_site as u32)), id).is_some();
+        // A split template can load without this view's declarations.
+        let share = plan.facts.release_single_session
+            && !plan.facts.tx_split
+            && !census.data_regions
+            && scope.flat
+            && !shaped
+            && !shadow_binding(b)
+            && !exact_plan::bytecode::is_literal(plan, plan.code(b.expr));
         let mut leaf = |value: &exact_plan::Value| {
             // A choice can carry its option on each arm. Only a present arm sets a style.
             let value = match value {
@@ -453,7 +461,12 @@ impl Site<'_> {
             {
                 css.push_str(&artwork::tint(&css));
             }
-            Ok(quote(&css))
+            let css = quote(&css);
+            Ok(if share {
+                census.view_functions.literal(&css)
+            } else {
+                css
+            })
         };
         let css = if let Some(dyn_css) =
             crate::component_factories::dynamic_style(plan, b, scope, &mut leaf)?
@@ -467,6 +480,13 @@ impl Site<'_> {
         if declares_defaults {
             declared.set(style);
         }
+        // A folded choice is still a static declaration. Only live alternatives
+        // take their strings from the view.
+        let css = if css.starts_with('\0') {
+            css.trim_matches('\0').to_owned()
+        } else {
+            css
+        };
         let literal = serde_json::from_str::<String>(&css).is_ok();
         if let Some(edit) = &mut census.shadow_edit {
             if shadow_binding(b) {

@@ -34,6 +34,33 @@ fn document(app: &tempfile::TempDir, development: bool) -> String {
 }
 
 #[test]
+fn live_choices_share_their_colours_across_different_conditions() {
+    let mut source = String::from(
+        r#"component App:
+  state query = ""
+  action edit(next: string):
+    query = next
+  view:
+    column:
+      input type="text" value=query input=edit aria-label="Filter"
+      for i in range(1) key=i:
+        text query
+"#,
+    );
+    for i in 0..48 {
+        source.push_str(&format!(
+            "      text \"Row {i}\" color=(query == \"k{i}\" ? \"#113355\" : \"#bbccdd\")\n"
+        ));
+    }
+    let page = document(&app(&source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("color:#113355").count(), 1);
+    assert_eq!(js.matches("color:#bbccdd").count(), 1);
+    assert!(js.contains("\"k47\""));
+    assert!(!page.contains('\0'));
+}
+
+#[test]
 fn shared_action_captures_the_event_and_argument_but_not_names_in_text() {
     let source = r#"component App:
   state label = ""
