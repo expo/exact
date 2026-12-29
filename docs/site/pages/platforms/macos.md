@@ -38,7 +38,18 @@ To open one component with sample data, pass the exact name of a Contract `previ
 
 The Mac window uses its own size and system settings. To check the example at its declared size, appearance and text scale, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
 
-The development copy keeps its data where the built app does, in `$HOME/Library/Application Support/<app.id>`.
+By default the development copy shares `$HOME/Library/Application Support/<app.id>` with the built app.
+
+To try a migration, put a copy of the database in a separate folder. From the app directory, run `exact dev macos --data-dir "data copy"`. Before opening the database, have the Swift provider choose its folder in `init(context:)`.
+
+```swift
+let folder = context.developmentDataDirectory ?? installedFolder
+let file = folder.appendingPathComponent("words.sqlite")
+```
+
+Writes to the copy don’t trigger a rebuild. Keep the folder separate from the app’s sources. Quit and run the same command to reopen the migrated copy. Exact checks that the folder exists and can be read and written before launching. A failed check stops the launch. If opening the copy fails, report the error and leave the installed database closed.
+
+Only providers that use this URL change where they store files. The flag leaves settings, Origin and other providers alone. It requires a Mac launch, so omit `--once`. The property is `nil` without the flag and in release builds.
 
 ## Window and system version
 
@@ -390,6 +401,12 @@ exact build macos --release --profile direct \
 Exact checks a Mac App Store profile in the same way.
 
 To sign externally, inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+
+### Add a desktop widget
+
+Declare [a widget in app.json](../../../@main/contract/reference/APP-JSON.md#mac-widgets) and write its component in Contract. The Mac build generates a WidgetKit extension for the desktop and Notification Center. Include at least one system family, such as `systemSmall`.
+
+Set `refresh` to a root value to publish changes from the running app. The app and extension need a shared App Group. To calculate a timeline independently of the app, export a function of the same name from a grant-free `app.ts`. A signed-in refresh needs `requiresSecrets` and profiles for both the app and the extension. Run `exact check macos` to check the component and the timeline.
 
 ### Keep a secret on the Mac
 

@@ -58,7 +58,7 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
-    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.archive_plan.accessibility_actions => [include_str!("../swift/ShownNodes.swift")]);
+    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.archive_plan.accessibility_actions || selected.archive_plan.list_rotors => [include_str!("../swift/ShownNodes.swift")]);
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }

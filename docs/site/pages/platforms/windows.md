@@ -415,10 +415,10 @@ $to.Dispose(); $copy.Dispose()
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
-| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app |
+| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `transition="none"`, and [`scale`](../motion.md#animate-a-change-with-transition) with one factor or one for each axis, which changes at once | Animations, other transitions, `translate`, `rotate`, `transform`, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
-| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
+| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture` |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. | Native views and other `@exact/` package operations |
@@ -427,9 +427,13 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
-If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The picture stays in memory while its resource holds it.
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install its program from the clone. `exact setup` does not ask for it.
 
-To keep the picture on the disk instead, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
+```sh
+cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
+```
+
+For a file you manage yourself, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 
 ```ts
 import { fetch } from "exact:http";
@@ -499,7 +503,7 @@ component App:
       iframe src="pages/terms.html" sandbox="" load=loaded width=480 aria-label="Terms of use"
 ```
 
-With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
+With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
 The check refuses `opacity`, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
 

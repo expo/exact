@@ -122,6 +122,31 @@ fn the_uniform_renderer_draws_what_an_engine_on_its_own_thread_says() {
 }
 
 #[test]
+#[ignore = "asks a list rotor for a heading before reading the window"]
+fn list_rotor_reads_drawn_headings() {
+    let page = r#"component Page:
+  view:
+    list testId="list" height=120 -exact-rotor=Rotor(name="Topics", keys=["Alpha", "Beta"]):
+      for topic in ["Alpha", "Beta"] key=topic:
+        column:
+          text topic role="heading" aria-level=2 testId=topic
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.topics", "name": "Topics"});
+    let manifest = json!({"name": "Topics", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = workspace_root().join("target/macos-rotor-headings");
+    crate::exercise_window(
+        app.path(),
+        &out,
+        "Topics",
+        include_str!("RotorHeadings.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "builds a release app and asks its window for what a reader and a press need"]
 fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
     let page = r#"component Page:

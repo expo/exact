@@ -249,15 +249,14 @@ fn only_uikit_with_a_canvas_drawer_admits_a_canvas() {
 
 #[test]
 fn appkit_inherits_native_controls_and_adds_desktop_controls() {
-    assert!(!Kind::Checkbox.presented(Host::Uikit));
     for host in [Host::Uikit, Host::Appkit] {
         assert!(Role::Switch.presented(host));
         assert!(Role::Checkbox.presented(host));
+        assert_eq!(Kind::Checkbox.presented(host), Kind::Switch.presented(host));
         assert_eq!(Kind::Switch.presented(host), Kind::Select.presented(host));
         assert_eq!(Kind::Range.presented(host), Kind::Select.presented(host));
         assert_eq!(Role::Slider.presented(host), Kind::Range.presented(host));
     }
-    assert!(Kind::Checkbox.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
     for host in [Host::Uikit, Host::Appkit] {
         assert_eq!(Kind::WebView.presented(host), Kind::Video.presented(Host::Uikit));

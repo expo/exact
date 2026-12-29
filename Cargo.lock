@@ -785,6 +785,7 @@ dependencies = [
  "exact-layout-block",
  "exact-layout-flex",
  "exact-layout-grid",
+ "exact-library-build",
  "exact-module-schema",
  "exact-motion",
  "exact-num",
@@ -1497,6 +1498,7 @@ dependencies = [
  "base64",
  "contract",
  "contract-types",
+ "exact-app",
  "exact-collection-door",
  "exact-core",
  "exact-core-engine",
@@ -1513,6 +1515,8 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-value",
  "exact-layout",
+ "exact-library-abi",
+ "exact-library-session",
  "exact-loader",
  "exact-markdown",
  "exact-motion",
@@ -1633,6 +1637,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-library-build",
  "exact-loader",
  "exact-module-schema",
  "exact-native-cache",
@@ -1884,7 +1889,7 @@ dependencies = [
  "exact-js-value",
  "exact-kernel-style",
  "exact-layout",
- "exact-library-carrier",
+ "exact-library-session",
  "exact-loader",
  "exact-location",
  "exact-markdown",
@@ -1983,6 +1988,7 @@ dependencies = [
  "exact-engine-slice",
  "exact-grants",
  "exact-image-api",
+ "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
@@ -2478,6 +2484,8 @@ name = "exact-core-plan"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-syntax",
+ "contract-types",
  "exact-color",
  "exact-core",
  "exact-core-data",
@@ -3311,6 +3319,16 @@ dependencies = [
  "ibex-value",
  "ibex-vm",
  "libc",
+]
+
+[[package]]
+name = "exact-library-session"
+version = "0.1.0"
+dependencies = [
+ "exact-engine-api",
+ "exact-grants",
+ "exact-js-ibex",
+ "exact-library-carrier",
 ]
 
 [[package]]

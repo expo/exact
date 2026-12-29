@@ -31,6 +31,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ]
         };
     }
+    let pulse = include_str!("install/watch-pulse/Pulse.swift");
     Ok(match name {
         "audio" => vec![
             ("module.contract".into(), include_str!("install/audio/module.contract").into()),
@@ -94,6 +95,19 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ));
             files
         }
+        "watch-pulse" => {
+            let mut files = apple!("watch-pulse", "ios");
+            files.push(("ios/Pulse.swift".into(), pulse.into()));
+            files.push(("ios/Subscription.swift".into(), include_str!("install/watch-pulse/Subscription.swift").into()));
+            files
+        }
+        "watch-workout" => {
+            let mut files = apple!("watch-workout", "watchos");
+            files.push(("watchos/Pulse.swift".into(), pulse.into()));
+            files.push(("watchos/Feed.swift".into(), include_str!("install/watch-workout/Feed.swift").into()));
+            files.push(("watchos/Workout.swift".into(), include_str!("install/watch-workout/Workout.swift").into()));
+            files
+        }
         "window-resize" => apple!("window-resize"),
         "contacts" => apple!("contacts"),
         "desktop-accessibility" => apple!("desktop-accessibility", "macos"),
@@ -125,7 +139,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/documents/Documents.kt").into(),
             ),
         ],
-        "global-pointer" => apple!("global-pointer", "macos"),
+        "global-pointer" => {
+            let mut files = apple!("global-pointer", "macos");
+            files.push(("windows/lib.rs".into(), include_str!("install/global-pointer/lib.rs").into()));
+            files
+        }
         "global-shortcuts" => windows!("global-shortcuts"),
         "maps" => vec![
             (
@@ -246,7 +264,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
+                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
                     .into(),
             )
         }

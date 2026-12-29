@@ -21,6 +21,8 @@ use std::collections::BTreeSet;
 pub enum Runner {
     Plain,
     Standard,
+    #[cfg(feature = "picture-cache")]
+    PictureCache,
     Script,
     /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
     Web,
@@ -31,7 +33,8 @@ pub enum Runner {
 }
 
 impl Runner {
-    pub const ALL: [Self; 6] = [
+    /// What `exact setup` asks for. `PictureCache` is installed only for the apps that name it.
+    pub const GENERAL: [Self; 6] = [
         Self::Plain,
         Self::Standard,
         Self::Script,
@@ -44,6 +47,8 @@ impl Runner {
         match self {
             Self::Plain => "plain",
             Self::Standard => "standard",
+            #[cfg(feature = "picture-cache")]
+            Self::PictureCache => "picture-cache",
             Self::Script => "script",
             Self::Web => "web",
             Self::Streams => "streams",
@@ -418,6 +423,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("preventDefault", 0),
     ("stopPropagation", 0),
     ("scrollIntoView", 4),
+    ("scrollBy", 2),
+    ("scrollBy", 3),
     ("showModal", 1),
     ("close", 0),
     ("close", 1),
@@ -476,6 +483,7 @@ const STANDARD: &[&str] = &[
     "pictures that a source answers",
     "what a scaled box holds",
     "inputmode on a surface",
+    "scrollMetrics",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -1304,7 +1312,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             && !(plan.type_(resource.ty).fields.len == 1
                 && exact_core_plan::visible_rows(plan, &resource).is_some())
             && !(cfg!(feature = "surfaces") && name == "exactSurface" && !plan.surfaces.is_empty())
-            && !["exactTime", "exactPage", "exactViewport"].contains(&name)
+            && ![
+                "exactTime",
+                "exactPage",
+                "exactViewport",
+                exact_plan::FRAMES,
+            ]
+            .contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
             if exact_core_plan::geometry_tab_presentation(plan, &resource) {
@@ -1409,6 +1423,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             );
         }
     }
+    #[cfg(feature = "picture-cache")]
+    if let Err(message) = app.check_picture_cache(plan, calls, frames) {
+        report.refuse(message, None);
+    }
     if let Err(message) = app.check_id(plan) {
         report.refuse(message, None);
     }
@@ -1427,11 +1445,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     // The engine's own checks cover expressions, sources and layout. Only the
     // standard program links data sources and the host's facts.
-    let links = exact_core_link::dynamic(StyleColumn::Neutral);
+    const PLAIN: exact_core_plan::Links = exact_core_link::dynamic(StyleColumn::Neutral);
     let bare = exact_core_plan::Links {
+        native: Some(&const { PLAIN.native.unwrap().with_windows_display(false) }),
         data: None,
         fetches: None,
-        ..links.with_windows_events()
+        ..PLAIN.with_windows_events()
     };
     let supported = |admission: Result<_, String>| {
         admission.and_then(|a| exact_core_plan::require_supported::<{ u32::MAX }>(&a))
@@ -1473,6 +1492,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),
+        #[cfg(feature = "picture-cache")]
+        Ok(()) if app.picture_cache.is_some() => Ok(Runner::PictureCache),
         Ok(()) => Ok(Runner::Standard),
         Err(message) => {
             let mut found = Vec::new();

@@ -52,23 +52,36 @@ pub(super) fn engine<C: crate::Sources>(
     #[cfg(feature = "copy-text")]
     let press = {
         let current = std::rc::Rc::new(std::cell::Cell::new(None));
+        // A report of an `iframe` brings the press of its link, which the message does not have.
+        let press = {
+            let message = current.clone();
+            #[cfg(feature = "web")]
+            let targets = targets.clone();
+            move || {
+                let press = message.get();
+                #[cfg(feature = "web")]
+                let press = targets.told_press().or(press);
+                press
+            }
+        };
         #[cfg(feature = "text-export")]
         if C::TEXT_EXPORT {
-            let turn = current.clone();
+            let press = press.clone();
             let copies = targets.copies.clone();
             display.host.on_text_export(move |name, text| {
                 copies
                     .lock()
                     .unwrap()
-                    .offer(turn.get(), name, text, || unsafe {
+                    .offer(press(), name, text, || unsafe {
                         PostMessageW(handle as HWND, save::PICK, 0, 0) != 0
                     });
             });
         }
-        let turn = current.clone();
+        #[cfg(feature = "outside")]
+        let file_press = press.clone();
         let copies = targets.copies.clone();
         let queue = move |output| {
-            let queued = copies.lock().unwrap().queue(turn.get(), output, || unsafe {
+            let queued = copies.lock().unwrap().queue(press(), output, || unsafe {
                 PostMessageW(handle as HWND, WRITE, 0, 0) != 0
             });
             if !queued {
@@ -91,12 +104,11 @@ pub(super) fn engine<C: crate::Sources>(
                     }
                 })
             });
-            let press = current.clone();
             use display::host::Launch;
             display.host.on_launch(move |request| match request {
                 Launch::Web(address) => queue(copies::Output::Open(address.into())),
                 Launch::File { path, title } => {
-                    let (Some(worker), Some(token)) = (&show, press.get()) else {
+                    let (Some(worker), Some(token)) = (&show, file_press()) else {
                         return eprintln!("showFile: no current press or file viewer");
                     };
                     if !worker.offer((token, path.to_owned(), title.to_owned())) {

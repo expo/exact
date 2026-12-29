@@ -30,7 +30,22 @@ The sample uses the Simulator’s size, appearance and text settings. Run `contr
 
 Previews that need a separate native link, such as a local Swift provider or `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout. Swift provider setup is unsupported.
 
-In a single-window Contract app on the prebuilt host without a canvas or `app.ts`, try changing `text "Hello world"` to `text "Hello again"`. On save the new text appears in the running session. If the change needs a rebuild, the terminal tells you and the app stays on the current screen. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes.
+In a single-window Contract app on the prebuilt Simulator host without a canvas or `app.ts`, save a change to `text "Hello world"` or to the words a condition displays. In this example, change `review` to `rating` in both branches, save, then tap One.
+
+```contract
+component Reviews:
+  state count = 2
+  action one:
+    count = 1
+  view:
+    column:
+      text (count == 1 ? "1 review" : `${count} reviews`)
+      button "One" press=one
+```
+
+The label changes from “2 reviews” to “2 ratings” when you save. Tapping One shows “1 rating.” Your selected tab, scroll position and field contents stay in the running session.
+
+Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes. Live saves work only in the Simulator. On a physical iPhone, build and install the app again. `--lan` shares the web preview.
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator. An app that Exact [links whole](#link-the-whole-app-from-a-checkout) keeps the ID in `app.json`, and replaces an app that `exact build ios` installed with it.
 
@@ -50,6 +65,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 
 - An HTTP data source or `app.ts` in an app that draws a canvas. An app linked whole runs the `app.ts`, but no iOS build sends requests from such an app yet.
 - Swift files outside a declared module.
+- A module of the app that requires `fs.read` or `fs.write`.
 - A [`gesture`](../motion.md#gestures), a drag handle or a reorder list in an app that uses no Swift or Rust provider.
 - [Declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in an app that uses a Swift or Rust provider, including one from a standard package.
 - `scheduleLocal` with [`tapUrl`](../../../@main/modules/PACKAGES.md#exactnotifications), which opens a page of the app from a reminder.

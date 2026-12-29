@@ -41,6 +41,13 @@ pub(super) fn recover_extent(
     if space.orthogonal_flow {
         return None;
     }
+    // The space of a box at its greatest width does not tell how much wider the area is.
+    let held = tree.hints(node).held_width().filter(|_| axis == 0);
+    if held.is_some_and(|held| {
+        space.percent_basis[0] == Some(held) || space.available[0] == Available::Definite(held)
+    }) {
+        return None;
+    }
     if let Some(size) = space.percent_basis[axis] {
         return Some(size);
     }
@@ -194,7 +201,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             let (cid, crun, _) = cold.layout_child(
                 self.ctx,
                 (ch, cinfo),
-                mgeo.space,
+                &mgeo.space,
                 None,
                 Some(old_frag),
                 budget,
@@ -254,7 +261,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                     cold.note_measured(measured, run);
                 }
                 let prev = Some(old_frag);
-                cold.layout_child(self.ctx, (ch, cinfo), fgeo.space, slot, prev, budget)?
+                cold.layout_child(self.ctx, (ch, cinfo), &fgeo.space, slot, prev, budget)?
             };
             (id, run, in_slot, arena.read_child(id, cs)?)
         } else {

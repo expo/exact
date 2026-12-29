@@ -51,8 +51,17 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
-[target.'cfg(target_os = "android")'.dependencies]
+[target.'cfg(any(target_os = "android", exact_app_library))'.dependencies]
 libc = { version = "0.2", default-features = false }
+
+[target.'cfg(all(exact_app_library, not(exact_app_http)))'.dependencies]
+exact-library-session = { path = "../../app-library/session" }
+
+[target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["http"] }
+
+[target.'cfg(exact_app_http)'.dependencies]
+exact-js-ibex = { path = "../../js/ibex", default-features = false }
 
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
@@ -86,7 +95,7 @@ getrandom = "0.4"
 exact-origin-state = { path = "../../engine/origin-state" }
 
 [target.'cfg(exact_app_download)'.dependencies]
-exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
+exact-js-ibex = { path = "../../js/ibex", default-features = false, features = ["reply-files"] }
 
 [target.'cfg(exact_activities)'.dependencies]
 exact-js-value = { path = "../../js/value" }
@@ -101,6 +110,8 @@ exact-plan-observe = { path = "../../plan/observe" }
 [dev-dependencies]
 base64 = "0.23"
 exact-grants = { path = "../../grants" }
+exact-app = { path = "../../app-library/sdk" }
+exact-library-abi = { path = "../../app-library/abi" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
@@ -254,6 +265,8 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
   'cfg(exact_no_module_calls)',
+  'cfg(exact_app_library)',
+  'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',
   'cfg(exact_app_download)',

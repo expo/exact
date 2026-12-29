@@ -105,6 +105,8 @@ use crate::{settings, Http};
 use announce::announce;
 use exact_linux_api as api;
 use exact_scene::Kind;
+#[cfg(all(feature = "reads", feature = "picture-cache"))]
+pub use folders::cached_reads;
 pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
@@ -358,6 +360,7 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            dialog.listen(modal, &self.input);
             match &self.motion {
                 Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
                 _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
@@ -615,6 +618,7 @@ impl WindowState {
                 && c.modal == frame.dialog.is_some()
                 && c.kind == Kind::Field
                 && c.meta.preferences.as_ref().is_some_and(|p| p.autofocus)
+                && !native::concealed(&native.widget)
             {
                 autofocus = Some(
                     native::editor(&native.widget)
@@ -638,6 +642,7 @@ impl WindowState {
                 && focus.is_none()
                 && c.modal
                 && native.widget.is_focusable()
+                && !native::concealed(&native.widget)
             {
                 focus = Some(native.widget.clone());
             }
@@ -904,6 +909,7 @@ async fn session(
         .map(|spec| workspace::Workspace::new(&window, &fixed, input.clone(), spec));
     #[cfg(feature = "commands")]
     let page = options.commands.as_ref().is_some_and(|p| p.page);
+    inline::copy_keys(&window, &editors);
     #[cfg(feature = "commands")]
     let commands = options.commands.map(|policy| {
         commands::Menus::attach(

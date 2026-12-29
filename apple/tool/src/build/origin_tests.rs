@@ -316,6 +316,14 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
             "images or vector drawings",
         ),
         (
+            "frames",
+            child("text `${frames.late}`").replace(
+                "component App:",
+                "type Frames = { late: number }\ncomponent App:\n  resource frames = exactFrames() as shape Frames",
+            ),
+            "`exactFrames()`",
+        ),
+        (
             "page",
             ORIGIN
                 .replace(
@@ -1191,22 +1199,26 @@ fn search_and_arrangement_share_one_pane_controller_when_needed() {
 
 #[test]
 fn a_hidden_checkbox_still_needs_a_uikit_presenter() {
-    let app = App::new(
-        "hidden-checkbox",
-        r#"component App
-  view
-    column
-      Panel(shown=false)
-component Panel(shown: bool)
-  view
+    let plan = contract::compile(
+        r#"component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column:
+      button "Show" press=show
+      Panel(shown=shown)
+component Panel(shown: bool):
+  view:
     if shown:
       input type="checkbox" aria-label="Agree"
     else:
       text "Ready"
 "#,
-    );
-    let error = build_preparing(OPTIONS, &app.source(), no_catalogue).unwrap_err();
-    assert!(error.to_string().contains("checkbox"), "{error}");
+    )
+    .unwrap();
+    crate::admit_ios_plan(&plan, &root().join("apps/hello"), false).unwrap();
+    assert!(exact_core_plan::needs_checkbox(&plan));
 }
 
 #[test]

@@ -62,6 +62,8 @@ exact-core-link = { path = "../core-link" }
 exact-kernel-style = { path = "../../kernel/style" }
 exact-motion = { path = "../../motion" } # used via include!("../../core-link/src/style.rs") in src/tests.rs
 contract = { path = "../../contract/cli" }
+contract-syntax = { path = "../../contract/syntax" }
+contract-types = { path = "../../contract/types" }
 serde_json = "1"
 tempfile = "3"
 

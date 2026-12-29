@@ -908,12 +908,16 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     })
 }
 
-/// The box of a control. Only a date input for one day shows the button that the host measures.
+/// Keep calendars and selects with other presentations out of button measurement.
 pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     let kind = form_control(p, n)?;
     let days = cfg!(exact_date_metrics)
         && kind == LayoutKind::Date
         && node_bindings(p, n).any(|b| b.is_prop(PropId::Multiple));
+    #[cfg(exact_button_metrics)]
+    if kind == LayoutKind::Select && !popup_button(p, n) {
+        return Some(LayoutKind::SelectList);
+    }
     Some(if days { LayoutKind::Dates } else { kind })
 }
 
@@ -926,6 +930,26 @@ fn controls_of_kind(p: &Plan, kind: LayoutKind) -> impl Iterator<Item = NodesId>
         .iter()
         .enumerate()
         .filter_map(move |(i, n)| (form_control(p, &n) == Some(kind)).then_some(NodesId(i as u32)))
+}
+
+pub fn popup_button(p: &Plan, n: &NodesRow) -> bool {
+    form_control(p, n) == Some(LayoutKind::Select)
+        && literal_text(p, n, PropId::ToolbarPlacement) != Some("search")
+        && !node_bindings(p, n)
+            .any(|b| b.is_prop(PropId::SelectWheel) || b.is_prop(PropId::NavigationPresentation))
+}
+
+pub fn needs_popup(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| popup_button(p, &n))
+}
+
+pub(super) fn checkbox_button(p: &Plan, n: &NodesRow) -> bool {
+    form_control(p, n) == Some(LayoutKind::Checkbox)
+        && literal_text(p, n, PropId::Type) == Some("checkbox")
+}
+
+pub fn needs_checkbox(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| checkbox_button(p, &n))
 }
 
 pub fn needs_switch(p: &Plan) -> bool {

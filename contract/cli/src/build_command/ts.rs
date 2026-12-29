@@ -90,6 +90,7 @@ pub(super) fn build(
     module: &Path,
     types: &str,
     secret_headers: std::collections::BTreeSet<String>,
+    excluding: &[String],
 ) -> Result<BuiltTs, CompileError> {
     let manifest = map.admitted_manifest().map(|(manifest, _)| manifest);
     if let Some(manifest) = manifest {
@@ -128,6 +129,7 @@ pub(super) fn build(
         "contract_reads": map.api_bases().keys().collect::<Vec<_>>(),
         "sources": plan.sources.iter().map(|row| plan.str(row.name)).filter(|name|
             !exact_plan::host_owned_source(name)
+            && !excluding.iter().any(|own| own == name)
             && plan.module_named(name).is_none() && plan.fetch_named(name).is_none()
         ).collect::<Vec<_>>(),
         "dep_root": options.dep_root,

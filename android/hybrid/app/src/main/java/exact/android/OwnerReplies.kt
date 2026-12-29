@@ -6,7 +6,8 @@ import exact.android.images.readPicture
 /** Take the answers of workers, and a sign-out or a saved setting of other windows. */
 internal fun ExactActivity.wakeSession(h: Long): Boolean {
     val answered = APP_HTTP && wakeAppHttp(h, nowMs())
-    return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h, nowMs())) || answered
+    val coded = APP_CODE && wakeAppCode(h, nowMs())
+    return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h, nowMs())) || answered || coded
 }
 
 internal fun ExactActivity.syncAuthFenceAsync() {

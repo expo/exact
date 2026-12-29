@@ -57,7 +57,7 @@ function device(module = { RingDevice, testAccess }) {
   const raw = { lost: new Promise(() => {}), pushErrorScope() {}, popErrorScope: async () => null,
     limits: {}, queue: { writeBuffer() { writes++; } }, destroy() {} };
   const d = new module.RingDevice(raw), access = module.testAccess(d);
-  access.objects.set('Buffer', new Map([[1, { generation: 1, value: {} }]]));
+  access.objects.set('Buffer', new Map([[1, { generation: 1, value: {}, desc: { size: 4096n, usage: 2 } }]]));
   return { d, access, raw, writes: () => writes };
 }
 const write = (length, tail = []) => encodeFrame({ commands: [{ name: 'WriteBuffer', buffer: { index: 1, generation: 1 }, offset: 0n, bytes: { offset: 0, length } }, ...tail], bytes: new Uint8Array(64) });
@@ -131,7 +131,7 @@ test('the retained previous link seed exceeds the same two-plan bound', async ()
 test('the unchecked payload length seed is refused by the upload acceptance', async () => {
   const { d, access, writes } = device();
   access.arena = (frame, range) => frame.bytes.subarray(range.offset, range.offset + range.length);
-  const replies = await submit(d, access, mark(write(65), 64));
+  const replies = await submit(d, access, mark(write(68), 64));
   const accepted = replies.some(r => ['Refused', 'Fault'].includes(r.body.name)) && writes() === 0;
   expect(accepted).toBe(false); d.free();
 });

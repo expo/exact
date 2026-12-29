@@ -2,6 +2,11 @@ import AppKit
 
 /// What the session and the surfaces of one check have heard, in place of the C functions.
 struct Heard {
+  var shown: Bool?
+  var now = 100.0
+  var active = true
+  var reduced = false
+  var clock = [Double]()
   var reads = 0
   var scheme: UInt64 = 0
   var accent: UInt64 = 0
@@ -31,7 +36,15 @@ func exact_session_surface_args(
   pans.pointee = node == 1 ? 13 : 2
   return given.withUnsafeBufferPointer { $0.baseAddress }
 }
+// swift-format-ignore: AlwaysUseLowerCamelCase
+func exact_world_set_visible(_ handle: OpaquePointer, _ shown: Bool) { heard.shown = shown }
 func exact_world_set_args(_ handle: OpaquePointer, _ args: UnsafePointer<UInt8>, _ length: Int) {
+  if length >= 24 {
+    let bytes = UnsafeRawBufferPointer(start: args, count: length)
+    heard.clock = [24, 16, 8].map {
+      bytes.loadUnaligned(fromByteOffset: length - $0, as: Double.self)
+    }
+  }
   heard.args[handle] = String(
     decoding: UnsafeBufferPointer(start: args, count: length), as: UTF8.self)
 }

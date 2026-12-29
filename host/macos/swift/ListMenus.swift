@@ -35,6 +35,15 @@ private func commandList(
   return scene.node(focused)
 }
 
+private func selectedCommandList(
+  _ host: SessionView, _ scene: Snapshot, _ id: UInt32
+) -> ExactSceneNode? {
+  guard let list = commandList(host, scene, id), holdsSelection(scene, list.node) else {
+    return nil
+  }
+  return list
+}
+
 /// Whether the open menu of the bar has the keys for this command.
 private func opened(
   _ menus: MacMenuHost, _ host: SessionView, _ scene: Snapshot, _ id: UInt32
@@ -49,7 +58,7 @@ private func opened(
 func macListAllows(_ menus: MacMenuHost, _ scene: Snapshot, _ id: UInt32) -> Bool {
   guard takesListKeys(scene, id), let host = menus.host else { return true }
   return opened(menus, host, scene, id)
-    || commandList(host, scene, id).map { holdsSelection(scene, $0.node) } == true
+    || selectedCommandList(host, scene, id) != nil
 }
 
 /// Called right before a press, so the engine reads the two in order. A result ends the press:
@@ -61,9 +70,7 @@ func macListAllows(_ menus: MacMenuHost, _ scene: Snapshot, _ id: UInt32) -> Boo
   guard takesListKeys(scene, id) else { return nil }
   guard let menus = host.menuHostStorage as? MacMenuHost else { return false }
   if menus.lists.chosen == id { return nil }
-  guard let list = commandList(host, scene, id), holdsSelection(scene, list.node) else {
-    return false
-  }
+  guard let list = selectedCommandList(host, scene, id) else { return false }
   if shortcut && host.shortcutInput.holdPress(host, id, command.generation) { return true }
   return menus.captureKeys(of: list, scene) ? nil : false
 }
