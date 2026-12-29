@@ -45,6 +45,15 @@ internal object NativeOcclusionTest {
             "collectAx hides button fully covered by overflowing opaque child of zero-height wrapper: ${ax1.exposedVirtualIds()}"
         }
 
+        // A long row of transparent siblings still leaves the wrapper's child in front.
+        val gaps = IntArray(48) { addNode(s1, it + 5, parentId = 1).id }
+        s1.nodes.getValue(1).children = intArrayOf(2) + gaps + 3
+        s1.revision++
+        requireTrue(2 !in ax1.exposedVirtualIds()) { "a distant nested cover still hides the button" }
+        s1.nodes.getValue(4).bgColor = 0
+        s1.revision++
+        requireTrue(2 in ax1.exposedVirtualIds()) { "a transparent cover releases the button" }
+
         // 2. A zero factor rejected consistently across hitTest, collectAx, hitVirtualAt,
         // NativeViewGeometry, and resolveNativeBackdropPlan.
         for (badScale in listOf(0f to 1f, 1f to 0f)) {
