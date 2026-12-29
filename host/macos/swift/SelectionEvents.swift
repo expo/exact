@@ -15,9 +15,11 @@ import AppKit
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: node.node, generation: node.generation)
     revision += 1
-    guard postAppNativeEventWithRequest(session, target, event.rawValue, revision, record, scene)
-    else { return }
-    host.take()
+    if postAppNativeEventWithRequest(session, target, event.rawValue, revision, record, scene)
+      || !macCoreOffMain
+    {
+      host.take()
+    }
   }
 }
 

@@ -357,6 +357,12 @@ func test_resting_offset() -> Double
 
 final class TestScroll: CompletionScroll {
   override var animatingOffset: Bool { requestedAnimation }
+  var requests: [(name: String, reply: (RowRasterReply) -> Void)] = []
+  var cancelled: [String] = []
+  var backedOff: String?
+  var sizes: [String] = []
+  var failures = 0
+  var reads = 0
   var listGesture = false
   var simulatedTrack = false
   override var isTracking: Bool { simulatedTrack }
@@ -421,6 +427,43 @@ func rowRasterNeedsImageView(_ view: SessionView, _ snapshot: Snapshot, _ id: UI
   id == 6
 }
 
+func rowRasterPendingAsset(
+  _ view: SessionView, _ scene: Snapshot, _ id: UInt32, _ generation: UInt32, _ rect: CGRect,
+  _ scale: CGFloat
+) -> RowRasterPendingAsset? {
+  guard scene.node(id)?.kind == imageKind else { return nil }
+  (view.views[2] as? TestScroll)?.reads += 1
+  let name = scene.text(id)
+  let local = name.hasPrefix("assets/") || name.hasPrefix("app:/")
+  return RowRasterPendingAsset(nodeId: id, nodeGeneration: generation,
+    kind: local ? 1 : 0, name: name, pixels: rect.size, fit: 3,
+    scale: scale, mode: .aspectFill, cornerRadius: 0)
+}
+
+func rowRasterWarmAsset(
+  _ view: SessionView, _ asset: RowRasterPendingAsset, onScreen: Bool,
+  _ done: @escaping (RowRasterReply) -> Void
+) -> (NSString, UUID)? {
+  (view.views[2] as! TestScroll).requests.append((asset.name, done))
+  return (asset.name as NSString, UUID())
+}
+
+func rowRasterCancelAsset(_ view: SessionView, _ key: NSString, _ ticket: UUID) {
+  (view.views[2] as! TestScroll).cancelled.append(key as String)
+}
+
+func rowRasterBackedOff(_ view: SessionView, _ asset: RowRasterPendingAsset) -> Bool {
+  (view.views[2] as! TestScroll).backedOff == asset.name
+}
+
+func rowRasterReportNaturalSize(_ view: SessionView, _ asset: RowRasterPendingAsset, _ size: CGSize) {
+  (view.views[2] as! TestScroll).sizes.append(asset.name)
+}
+
+func rowRasterReportFailure(_ view: SessionView, _ asset: RowRasterPendingAsset, _ error: Error) {
+  (view.views[2] as! TestScroll).failures += 1
+}
+
 func collectRasterHostViews(in root: UIView) -> [RasterRowHostView] {
   var result: [RasterRowHostView] = []
   func walk(_ v: UIView) {
@@ -436,6 +479,114 @@ func hasButtonCaptions(_: Snapshot) -> Bool { true }
 
 @main
 struct RowRasterHostSimTests {
+  @MainActor
+  static func checkPhotoReplacements(_ view: SessionView, _ image: CGImage) {
+    let host = RowRasterHost.ensure(on: view)
+    let scene = view.snapshot!
+    let scroll = TestScroll(frame: view.bounds)
+    scroll.tag = 2
+    let saved = view.views[2]
+    view.views[2] = scroll
+    defer { view.views[2] = saved }
+    func reply(_ name: String, _ result: RowRasterReply) {
+      guard let request = scroll.requests.last(where: { $0.name == name }) else {
+        return check(false, "no request for \(name)")
+      }
+      request.reply(result)
+    }
+    func mount(_ id: UInt32) -> RowRasterHost.CapturedRow {
+      let row = host.captureRowIfEligible(rowId: id, rowNode: scene.node(id)!, view: view,
+        snapshot: scene, scale: host.currentScale(view))!
+      host.installTile(row, image, view, scene)
+      return row
+    }
+
+    let box = CGRect(x: 0, y: 0, width: 120, height: 80)
+    setNode(14, kind: .box, frame: box, parent: 2)
+    test_scene_set_paint(14, SceneTable.paint.rawValue, 0x010203ff, 0)
+    test_scene_set_node(15, 1, imageKind, 0, 0, 0, 80, 80, 14, 0, "old")
+    test_scene_set_node(16, 1, imageKind, 0, 80, 0, 40, 40, 14, 0, "assets/missing")
+    _ = mount(14)
+    let sibling = host.warmingAssets[14]?[16]
+    test_scene_set_node(15, 1, imageKind, 0, 0, 0, 80, 80, 14, 0, "new")
+    let pair = mount(14)
+    check(sibling != nil && host.warmingAssets[14]?[16] === sibling &&
+      scroll.cancelled == ["old"] && scroll.requests.count == 3,
+      "replacing one photo cancelled or restarted its sibling")
+
+    reply("assets/missing", .failure(URLError(.fileDoesNotExist)))
+    host.scheduleAssetWarm(pair, view: view)
+    check(host.outcomes[16]?.retryAfter == .infinity && scroll.requests.count == 3,
+      "a missing local image did not wait for a new request")
+    scroll.backedOff = "new"
+    reply("new", .failure(URLError(.timedOut)))
+    host.scheduleAssetWarm(pair, view: view)
+    check(scroll.requests.count == 3, "the row retried during transport backoff")
+    scroll.backedOff = nil
+    host.scheduleAssetWarm(pair, view: view)
+    check(scroll.requests.count == 4 && host.warmingAssets[14]?[15] != nil,
+      "the row did not resume when transport backoff ended")
+
+    setNode(17, kind: .box, frame: box.offsetBy(dx: 0, dy: 80), parent: 2)
+    test_scene_set_paint(17, SceneTable.paint.rawValue, 0x010203ff, 0)
+    test_scene_set_node(18, 1, imageKind, 0, 0, 0, 60, 60, 17, 0, "other")
+    let other = mount(17)
+    // Charge the remaining bytes with one pinned key without allocating a screen-sized image.
+    let shelf = host.shelf
+    shelf.trimUnpinnedForRefill(neededBytes: shelf.maxBytes)
+    let filler = RowRasterKey(contentDigest: 0, envEpoch: shelf.envEpoch,
+      widthPx: 4, heightPx: Int32((shelf.maxBytes - shelf.totalChargedBytes) / 16))
+    shelf.storeRendered(key: filler, image: image)
+    shelf.pin(filler)
+    check(shelf.maxBytes - shelf.totalChargedBytes < 16, "the shelf has room for another tile")
+    let ready = RowRasterReply.success((image, box.size))
+    reply("new", ready)
+    reply("other", ready)
+    check(host.uncachedRedraw && host.deferredAssetRepaints[14] == nil &&
+      host.deferredAssetRepaints[17] != nil && host.activeTiles[17]?.key == other.snapshot.key,
+      "a full shelf must allow exactly one visible replacement")
+    func waitForRedraw() {
+      let deadline = Date().addingTimeInterval(10)
+      while host.uncachedRedraw {
+        check(Date() < deadline, "a visible replacement did not finish")
+        _ = RunLoop.main.run(mode: .default, before: deadline)
+      }
+    }
+    waitForRedraw()
+    for (row, node) in [(UInt32(14), UInt32(15)), (17, 18)] {
+      let tile = host.activeTiles[row]!
+      check(tile.decodedImages[node]?.image === image && shelf.cachedImage(for: tile.key) == nil,
+        "row \(row) did not replace its placeholder outside the full shelf")
+    }
+    test_scene_set_node(16, 1, imageKind, 0, 80, 0, 40, 40, 14, 0, "assets/found")
+    _ = mount(14)
+    check(scroll.requests.count == 6 && host.warmingAssets[14]?[16] != nil,
+      "the previous local failure blocked a new source")
+    reply("assets/found", .failure(URLError(.cancelled)))
+
+    test_scene_set_node(16, 1, imageKind, 0, 80, 0, 40, 40, 14, 0, "app:/tmp/photo.png")
+    let file = mount(14)
+    reply("app:/tmp/photo.png", .failure(URLError(.fileDoesNotExist)))
+    host.scheduleAssetWarm(file, view: view)
+    check(host.warmingAssets[14]?[16] != nil, "a failed read blocked a new file at the same path")
+    reply("app:/tmp/photo.png", ready)
+
+    // Another row can publish a shared tile while the file occupies the redraw slot.
+    test_scene_set_node(18, 1, imageKind, 0, 0, 0, 60, 60, 17, 0, "shared")
+    _ = mount(17)
+    reply("shared", ready)
+    guard case .raster(let key) = host.deferredAssetRepaints[17]?.wait else {
+      return check(false, "expected a second row waiting for a tile")
+    }
+    shelf.unpin(filler)
+    shelf.storeRendered(key: key, image: image)
+    host.flushDeferredAssetRepaints(view: view)
+    check(host.uncachedRedraw && host.activeTiles[17]?.key == key,
+      "a cached tile waited for an unrelated redraw")
+    waitForRedraw()
+    check(host.activeTiles[14]?.decodedImages.count == 2, "loading an app file lost a sibling")
+  }
+
   @MainActor
   static func main() {
     test_scene_reset()
@@ -988,10 +1139,111 @@ struct RowRasterHostSimTests {
     setNode(5, kind: .box, frame: rect, parent: 2)
     test_scene_set_node(6, 1, imageKind, 0, 0, 0, 80, 80, 5, 0, nil)
     let thumb = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(rect) }
-    host.warmDecodedImages[5] = [6: (1, thumb.cgImage!, .fill, 0)]
+    let policy = rowRasterPendingAsset(view, scene, 6, 1, rect, 1)!
+    host.warmDecodedImages[5] = [6: (policy, thumb.cgImage!)]
     let captured = host.captureRowIfEligible(
       rowId: 5, rowNode: scene.node(5)!, view: view, snapshot: scene, scale: 1)
     check(captured == nil, "cache-only row reused a smaller bitmap after a resize")
+
+    setNode(12, kind: .box, frame: rect, parent: 2)
+    test_scene_set_paint(12, SceneTable.paint.rawValue, 0x010203ff, 0)
+    func capturePhoto(_ name: String) -> RowRasterHost.CapturedRow {
+      test_scene_set_node(13, 1, imageKind, 0, 0, 0, 80, 80, 12, 0, name)
+      return host.captureRowIfEligible(rowId: 12, rowNode: scene.node(12)!, view: view,
+        snapshot: scene, scale: host.currentScale(view))!
+    }
+    let first = capturePhoto("first")
+    check(first.pendingAssets.first?.name == "first", "missing first request")
+    host.warmDecodedImages[12] = [13: (first.pendingAssets[0], thumb.cgImage!)]
+    let second = capturePhoto("second")
+    check(second.pendingAssets.first?.name == "second" && second.decodedImages.isEmpty,
+      "a new source inherited the previous bitmap at the same generation")
+
+    view.views[2] = scroll
+    scroll.contentSize.height = 2000
+    func fling() {
+      let now = CACurrentMediaTime()
+      scroll.contentOffset.y = 200
+      RowRasterHost.materializeApproachingRows(view, scroll: scroll, at: now - 0.004)
+      scroll.contentOffset.y = 0
+      RowRasterHost.materializeApproachingRows(view, scroll: scroll, at: now)
+    }
+    RowRasterHost.setScrollerActive(view, scrollId: 3, active: true)
+    RowRasterHost.setScrollerActive(view, scrollId: 2, active: true)
+    fling()
+    host.installTile(second, thumb.cgImage!, view, scene)
+    check(scroll.requests.isEmpty && host.deferredAssetRepaints[12] != nil, "fling lost a photo")
+    RowRasterHost.setScrollerActive(view, scrollId: 2, active: false)
+    check(scroll.requests.count == 1 && host.shelf.isScrolling, "another scroll blocked the photo")
+    RowRasterHost.setScrollerActive(view, scrollId: 3, active: false)
+    let failed = RowRasterReply.failure(URLError(.cannotDecodeContentData))
+    let ready = RowRasterReply.success((thumb.cgImage!, rect.size))
+    scroll.requests[0].reply(failed)
+    host.scheduleAssetWarm(second, view: view)
+    check(scroll.failures == 1 && scroll.requests.count == 1 && host.warmingAssets[12] == nil,
+      "a failed decode held a slot or retried immediately")
+    host.outcomes[13]?.retryAfter = 0
+    host.scheduleAssetWarm(second, view: view)
+    scroll.requests[0].reply(ready)
+    check(scroll.requests.count == 2 && scroll.sizes.isEmpty, "a retired request reported a size")
+
+    let third = capturePhoto("third")
+    host.installTile(third, thumb.cgImage!, view, scene)
+    scroll.requests[1].reply(failed)
+    check(scroll.requests.count == 3 && scroll.failures == 1, "a replaced source reported failure")
+    host.warmDecodedImages[12] = [13: (third.pendingAssets[0], thumb.cgImage!)]
+    let shared = capturePhoto("third")
+    host.warmDecodedImages[12] = nil
+    guard case .admitted(let job) = host.shelf.reserve(node: 20, nodeGeneration: 1, key: shared.snapshot.key)
+    else { return check(false, "another row could not reserve the shared tile") }
+    scroll.requests[2].reply(ready)
+    let reads = scroll.reads
+    host.flushDeferredAssetRepaints(view: view, scroll: scroll)
+    check(scroll.reads == reads && host.deferredAssetRepaints[12] != nil,
+      "a visible row recaptured a shared tile still being rendered")
+    scroll.contentOffset.y = rect.maxY + 10
+    host.shelf.finishWorker(stamp: job, image: thumb.cgImage!, currentNodeGeneration: 1)
+    host.flushDeferredAssetRepaints(view: view)
+    check(host.activeTiles[12]?.key == shared.snapshot.key && scroll.sizes == ["third"],
+      "the completed tile did not replace the placeholder in overscan")
+    scroll.contentOffset.y = 0
+
+    // Keep the second list’s last slow sample fresh through the first list’s stop callback.
+    let slow = TestScroll(frame: scroll.frame)
+    slow.tag = 3
+    let priorScroll = view.views[3]
+    view.views[3] = slow
+    slow.contentSize.height = 2000
+    let deadline = Date().addingTimeInterval(10)
+    let sampleTime = CACurrentMediaTime() + deadline.timeIntervalSinceNow
+    for (index, y) in [0, 12, 13, 14, 15, 16].enumerated() {
+      slow.contentOffset.y = CGFloat(y)
+      RowRasterHost.materializeApproachingRows(view, scroll: slow,
+        at: sampleTime + 0.02 * Double(index))
+    }
+    let crawl = host.currentScrollVelocity(3)
+    check(crawl > 0 && crawl < 100, "expected a slow programmatic scroll")
+    fling()
+    host.installTile(capturePhoto("fourth"), thumb.cgImage!, view, scene)
+    check(host.outcomes[13] == nil && scroll.requests.count == 3, "replacement kept an old size")
+    while scroll.requests.count == 3 {
+      check(Date() < deadline, "programmatic scrolling stranded a visible photo")
+      _ = RunLoop.main.run(mode: .default, before: deadline)
+    }
+    check(host.currentScrollVelocity(3) == crawl, "a slow scroll settled while still moving")
+    RowRasterHost.setScrollerActive(view, scrollId: 3, active: false)
+    view.views[3] = priorScroll
+    setNode(12, kind: .box, frame: rect, parent: 3)
+    scroll.requests[3].reply(ready)
+    check(scroll.sizes == ["third"] && host.warmingAssets[12] == nil,
+      "a moved row accepted its former owner's reply")
+    host.reportSize(view, policy, rect.size)
+    test_scene_set_node(6, 1, imageKind, 0, 0, 0, 80, 80, 5, 0, "native")
+    touched = [6]
+    RowRasterHost.prepareApply(view, snapshot: scene, touched: &touched, gates: &gates,
+      geometry: &geometry, replaced: &replaced, reordered: &reordered, moved: &moved, removed: [])
+    check(host.outcomes[6] == nil, "a native image retained the old source in its size report")
+    view.views[2] = saved
 
     setNode(7, kind: .box, frame: rect, parent: 2)
     test_scene_set_paint(7, SceneTable.paint.rawValue, 0x0102_03ff, 0)
@@ -1012,6 +1264,8 @@ struct RowRasterHostSimTests {
       }
       check(ink.r == red / 255, "row ink missed the contrast")
     }
+
+    checkPhotoReplacements(view, thumb.cgImage!)
 
     // 5. Dispose tears down RowRasterHost cleanly.
     view.dispose()

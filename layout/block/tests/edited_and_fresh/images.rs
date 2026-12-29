@@ -32,6 +32,11 @@ pub const fn drawing(width: i32, height: i32) -> i32 {
     4 * UNEVEN + loaded(width, height)
 }
 
+/// The source of a video, which has this size where nothing gives another, and no ratio.
+pub const fn video(width: i32, height: i32) -> i32 {
+    5 * UNEVEN + loaded(width, height)
+}
+
 /// [`Words`], [`Uneven`], [`after_resizes::Offered`] or [`after_resizes::Plain`] ones, or an image from [`UNLOADED`] on.
 pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     if let Some(uneven) = Uneven::of(n) {
@@ -57,7 +62,7 @@ pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
         (1, [w, h]) => w / h * (1. + 1e-7),
         (_, [w, h]) => w / (h + 0.01),
     };
-    image.ratio = (n != UNLOADED).then(ratio);
+    image.ratio = (kind < 5 && n != UNLOADED).then(ratio);
     if kind == 4 {
         image.size = [LayoutUnit::ZERO; 2];
         image.contributions = image.size.map(MinMaxSizes::fixed);
