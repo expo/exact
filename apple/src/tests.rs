@@ -1361,23 +1361,32 @@ fn app_intent_returns_the_count_it_presents_once() {
         r#"component App:
   state count = 0
   state last = ""
+  state sampled = 0
   tool addNote writes additive "Add a note by title." = addNote
     returns count
     fails when count == 2
   action addNote(title: string):
     count = count + 1
     last = title
+    sampled = performanceNow()
     haptic("success")
   view:
     main:
-      text `${count} ${last}`
+      text `${count} ${last} ${sampled}`
 "#,
     )
     .unwrap();
     let tool = plan.tools.pop().unwrap();
     let result = tool.returns.unwrap().0;
     let mut session =
-        Session::boot::<true>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
+        Session::boot::<false>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
+
+    let loaded = session.engine().unwrap();
+    assert_eq!(
+        loaded.engine.live_clock(Box::new(|| 5000.)),
+        Verdict::Accepted
+    );
+    loaded.open("/").unwrap();
 
     let mut ignored = 0.;
     let mut failed = false;
@@ -1430,7 +1439,7 @@ fn app_intent_returns_the_count_it_presents_once() {
             assert!(session.open("exact3:///"));
         }
         if n >= 2 {
-            assert_eq!(drawn(&presented(&mut session)), format!("{n} {title}"));
+            assert_eq!(drawn(&presented(&mut session)), format!("{n} {title} 5000"));
         }
     }
 }
