@@ -40,12 +40,18 @@ pub(crate) struct InstallHttp {
 }
 
 /// The host services the app's capabilities reach.
+#[cfg(feature = "direct")]
+enum DirectBinding {
+    Libraries(Vec<exact_library_carrier::Library>),
+    Stub,
+}
+
 #[derive(Default)]
 struct Services {
     http: Option<std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>>,
     secrets: Option<crate::capsec_secrets::Bind>,
     #[cfg(feature = "direct")]
-    direct: Option<Vec<exact_library_carrier::Library>>,
+    direct: Option<DirectBinding>,
 }
 
 /// By import and operation: the package the plan links, the options and the reply.
@@ -275,6 +281,26 @@ impl IbexAppCarrier {
         carrier.verify_exports(native)
     }
 
+    /// As [`Self::verify_sending_and_keeping`], for a host with compiled app code (`exact:app` and
+    /// `exact:table`) whose target library cannot be loaded on the build host.
+    #[cfg(feature = "direct")]
+    pub fn verify_sending_with_direct(
+        plan: &Plan,
+        ibc_bytes: &[u8],
+        native: &[String],
+        keeps: bool,
+    ) -> Result<(), String> {
+        let mut carrier =
+            Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
+        carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
+        if keeps {
+            carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
+        }
+        carrier.services.direct = Some(DirectBinding::Stub);
+        carrier.install_services(None)?;
+        carrier.verify_exports(native)
+    }
+
     fn verify_exports(self, native: &[String]) -> Result<(), String> {
         let mut carrier = self;
         for name in native {
@@ -331,7 +357,7 @@ impl IbexAppCarrier {
         mut self,
         libraries: Vec<exact_library_carrier::Library>,
     ) -> Result<Self, String> {
-        self.services.direct = Some(libraries);
+        self.services.direct = Some(DirectBinding::Libraries(libraries));
         self.install_services(None)?;
         Ok(self)
     }
@@ -349,7 +375,7 @@ impl IbexAppCarrier {
             Vec::new()
         };
         #[cfg(feature = "direct")]
-        let direct_mints = if let Some(libraries) = &self.services.direct {
+        let direct_mints = if let Some(binding) = &self.services.direct {
             if module.direct.is_empty() {
                 None
             } else {
@@ -357,7 +383,10 @@ impl IbexAppCarrier {
                     .ok_or_else(|| {
                         "Invalid direct-function metadata in app.ibc. Rebuild the app.".to_owned()
                     })?;
-                Some(crate::capsec_direct::bind(&trailer, libraries)?)
+                Some(match binding {
+                    DirectBinding::Libraries(libs) => crate::capsec_direct::bind(&trailer, libs)?,
+                    DirectBinding::Stub => crate::capsec_direct::bind_stub(&trailer),
+                })
             }
         } else {
             None

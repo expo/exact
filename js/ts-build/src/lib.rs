@@ -13,7 +13,7 @@ pub use maps::{MapWriter, SourceMap};
 mod native;
 pub use native::{
     actor_product, native_product, native_product_with_map, stateless_product,
-    stateless_product_keeping_secrets,
+    stateless_product_keeping_secrets, stateless_product_with_direct,
 };
 mod snapshot;
 mod web;
@@ -1059,7 +1059,9 @@ fn bundle(
     let undeclared: Vec<_> = actual.difference(&expected).map(|n| n.as_str()).collect();
     if !undeclared.is_empty() {
         let hint = match req.entry_file {
-            "app.ts" => "remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract",
+            "app.ts" => {
+                "remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract"
+            }
             _ => "export only the declared functions",
         };
         let source = fs::read_to_string(snapshot::input(stage, req.entry_file)?)?;

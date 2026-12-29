@@ -41,6 +41,17 @@ pub fn stateless_product_keeping_secrets(
     product(req, env, Publication::Stateless, None, Some(reserved), None)
 }
 
+/// As [`stateless_product_keeping_secrets`], also exposing `app.rs` direct functions and Contract
+/// tables to `app.ts`.
+pub fn stateless_product_with_direct(
+    req: &BuildRequest<'_>,
+    env: &PublicEnv,
+    reserved: Option<&exact_js_admit::secrets::Reservations>,
+    direct: Option<&direct::DirectSurface>,
+) -> Result<Product, BuildError> {
+    product(req, env, Publication::Stateless, None, reserved, direct)
+}
+
 type Product = (Option<String>, String, Vec<u8>);
 
 pub fn native_product(
@@ -102,7 +113,9 @@ pub(super) fn product(
             let who = if actor { "dataActor" } else { "app.ts" };
             return Err(BuildError::new(
                 "contract-ts-admission",
-                format!("{who} needs valid `net.fetch` grants for `exact:http`. Use `export const grants = \"net.fetch https://api.example.test\"` in app.ts with your server’s origin and no path."),
+                format!(
+                    "{who} needs valid `net.fetch` grants for `exact:http`. Use `export const grants = \"net.fetch https://api.example.test\"` in app.ts with your server’s origin and no path."
+                ),
             ));
         }
         if let Some(why) = (b.sockets.as_ref())

@@ -519,8 +519,24 @@ fn bench_direct_overhead() {
             let handle = libc::dlopen(cpath.as_ptr(), libc::RTLD_NOW);
             assert!(!handle.is_null(), "dlopen failed for {path}");
             let sym = libc::dlsym(handle, c"exact_library_app".as_ptr());
-            assert!(!sym.is_null(), "missing exact_library_app symbol");
-            let entry: abi::Entry = core::mem::transmute(sym);
+            let entry: abi::Entry = if !sym.is_null() {
+                core::mem::transmute(sym)
+            } else {
+                #[repr(C)]
+                struct AppLibs {
+                    entries: *const abi::Entry,
+                    count: usize,
+                }
+                let libs_sym = libc::dlsym(handle, c"exact_app_libraries".as_ptr());
+                assert!(
+                    !libs_sym.is_null(),
+                    "missing exact_library_app or exact_app_libraries"
+                );
+                let get_libs: extern "C" fn() -> *const AppLibs = core::mem::transmute(libs_sym);
+                let libs = &*get_libs();
+                assert!(libs.count > 0 && !libs.entries.is_null());
+                *libs.entries
+            };
             Library::new(entry(&abi::Platform::NONE)).expect("Library::new")
         }
     } else {

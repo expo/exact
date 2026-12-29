@@ -73,6 +73,43 @@ pub(crate) fn bind(
     Ok((app_mint, table_mint))
 }
 
+/// Bindings for host-side export verification where the target native library cannot be dlopened
+/// on the build host (e.g. Android APK verification on macOS/Linux).
+pub(crate) fn bind_stub(trailer: &DirectTrailer) -> (Option<Mint>, Option<Mint>) {
+    let names: Arc<Vec<String>> =
+        Arc::new(trailer.functions.iter().map(|f| f.name.clone()).collect());
+    let tables = Arc::new(trailer.tables.clone());
+    let app_mint = (!names.is_empty()).then(|| {
+        Arc::new(move |vm: &mut Vm, _: &str| {
+            let mut scope = vm.root_scope();
+            let mut fns = Vec::with_capacity(names.len());
+            for name in names.iter() {
+                let n = name.clone();
+                let (js_fn, _) = scope
+                    .vm()
+                    .mint_host_cap(
+                        "exact:app.stub",
+                        Box::new(move |vm, _, _| {
+                            Err(type_err(
+                                vm,
+                                format!(
+                                    "direct function `{n}` cannot run during export verification"
+                                ),
+                            ))
+                        }),
+                    )
+                    .map_err(|_| range_err(scope.vm(), "capability table exhausted"))?;
+                fns.push((name.as_str(), scope.root(js_fn)));
+            }
+            let entries: Vec<_> = fns.iter().map(|&(n, h)| (n, scope.get(h))).collect();
+            wrap_frozen_binding(scope.vm(), &entries)
+        }) as Mint
+    });
+    let table_mint = (!tables.is_empty())
+        .then(|| Arc::new(move |vm: &mut Vm, _: &str| mint_table_binding(vm, &tables)) as Mint);
+    (app_mint, table_mint)
+}
+
 fn resolve_functions(
     trailer: &DirectTrailer,
     libraries: &[Library],
