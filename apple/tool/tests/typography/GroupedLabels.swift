@@ -1,5 +1,23 @@
 import UIKit
 
+// Measurement needs the attachment bounds, but never loads its picture or reads a scene.
+extension Snapshot { var raw: Int { fatalError() } }
+func stringBytes(_ read: (Int) -> Int) -> String { fatalError() }
+func exact_snapshot_side_text(_: Int, _: UInt32, _: UInt64, _: Int) -> Int { fatalError() }
+func readsRightToLeft(_: UIView) -> Bool { false }
+func redrawAtoms(_: UIView) { fatalError() }
+func atomColour(_: UInt32) -> UIColor { fatalError() }
+extension AtomPill {
+  func image(_: CGSize, _: UIColor?) -> UIImage? { nil }
+}
+extension UIImage {
+  func paint(_: CGRect, rtl: Bool) { fatalError() }
+}
+extension SessionView {
+  func atomSymbol(_: String, _: CGFloat, _: UIFont, _: UIColor) -> UIImage? { fatalError() }
+  func loadAtomPicture(_: AtomPaint, _: CGFloat, _: CGFloat, _: (UIImage?) -> Void) { fatalError() }
+}
+
 @main @MainActor
 final class GroupedLabels: NSObject, UITableViewDataSource {
   let heading = "Language and keyboard preferences for new recordings"
@@ -43,7 +61,7 @@ final class GroupedLabels: NSObject, UITableViewDataSource {
       _ words: String, _ width: CGFloat, _ family: UInt32, _ size: Float,
       _ expected: CGFloat?, _ native: UILabel? = nil, height: Float? = nil,
       clamp: UInt32 = 0, overflow: UInt32 = 0, white: SceneKernelWhiteSpace = .normal,
-      hyphens: SceneKernelHyphens = .manual, decoration: UInt32 = 0
+      hyphens: SceneKernelHyphens = .manual, decoration: UInt32 = 0, inlineWidth: Float? = nil
     ) async {
       let weight: UInt32 = family == 65533 ? 400 : 600
       var style = ExactSceneResolvedStyle(size: size, weight: weight, family: family)
@@ -63,6 +81,14 @@ final class GroupedLabels: NSObject, UITableViewDataSource {
           bytes.withUnsafeBufferPointer { worker.measure(runs, paragraph, $0, Float(width)) }
         }
       }.value
+      if let inlineWidth {
+        print("inline", family, main.width, background.width, "expected", inlineWidth)
+        for measured in [main.width, background.width] {
+          check(
+            abs(measured - inlineWidth) < 1, "inline width \(measured), expected \(inlineWidth)")
+        }
+        return
+      }
       view.font = .systemFont(ofSize: CGFloat(size))
       view.snapshot!.style = ExactSceneTextStyle(
         family: family, hyphens: hyphens.rawValue, weight: weight,
@@ -83,10 +109,14 @@ final class GroupedLabels: NSObject, UITableViewDataSource {
       for result in [CGFloat(main.height), CGFloat(background.height), shown.height] {
         check(abs(result - expected) < 0.02, "height \(result), expected \(expected)")
       }
-      if overflow != 0 {
+      if clamp > 0 {
+        // sizeThatFits gives a single line its natural width even when the label truncates it.
+        let visible = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: Int(clamp))
+        print("clamp", clamp, overflow, main.width, background.width, visible.width)
         check(
-          abs(CGFloat(main.width) - shown.width) < 1 && main.width == background.width,
-          "truncated width \(main.width), \(background.width), expected \(shown.width)")
+          main.width <= Float(width) && abs(CGFloat(main.width) - visible.width) <= 1 / 3
+            && main.width == background.width,
+          "clamped width \(main.width), \(background.width), expected \(visible.width)")
       }
       if let native {
         let (ours, system) = (lastLine(label), lastLine(native))
@@ -133,7 +163,12 @@ final class GroupedLabels: NSObject, UITableViewDataSource {
     await compare("About", 303, 65534, size, first)
     check(worker.cachedLabels == count, "one entry for a fitting title at two widths")
     await compare(source.heading, -0.0, 65534, size, nil)
-    await compare(source.heading, 303, 65534, size, first, clamp: 1)
+    for width: CGFloat in [303, 368] {
+      await compare(source.heading, width, 65534, size, first, clamp: 1)
+      await compare(
+        source.heading, width, 65534, size, first, clamp: 1,
+        overflow: SceneKernelTextOverflow.ellipsis.rawValue)
+    }
     await compare(source.heading, 170, 65534, size, first + pitch, clamp: 2)
     await compare(
       source.heading, 170, 65534, size, first + pitch, clamp: 2,
@@ -145,7 +180,7 @@ final class GroupedLabels: NSObject, UITableViewDataSource {
     await compare(longWords, 140, 65534, size, nil, hyphens: .auto)
     await compare(longWords, 140, 65534, size, nil)
 
-    await compare(source.heading, 330, 65534, size, large ? 350 : 72, height: large ? 70 : 36)
+    await compare(source.heading, 330, 0, size, large ? 350 : 72, height: large ? 70 : 36)
     if large {
       await compare(source.heading, 330, 65534, 17, 42 + 1 / 3)
       await compare(source.footer, 330, 65533, 13, 31 + 2 / 3)
@@ -159,6 +194,13 @@ final class GroupedLabels: NSObject, UITableViewDataSource {
         label.font == .systemFont(ofSize: 17, weight: .semibold) && label.lineBreakStrategy == [],
         "reused semibold label")
     }
+    await compare("\u{FFFC}0 40 0 ", 303, 65534, size, nil, inlineWidth: 40)
+    let mark = String(Unicode.Scalar(UInt32(0xFDD0))!)
+    let footnote = sectionFont(65533, large ? 44 : 13)!
+    let word = ("Help" as NSString).size(withAttributes: [.font: footnote]).width
+    await compare(
+      "\(mark)8 16\(mark)Help", 303, 65533, large ? 44 : 13, nil,
+      inlineWidth: Float(word) + 24)
     if !failed { print("PASS") }
   }
 }

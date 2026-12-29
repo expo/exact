@@ -76,8 +76,11 @@ func sectionMetrics(
   let font = face() as UIFont
   let white = SceneKernelWhiteSpace(rawValue: p.whitespace)!
   let (lines, mode) = paragraphSettings(p.clamp, p.overflow, p.whitespace)
+  // A one-line label clips at the edge even when its paragraph would wrap at a word.
+  let clip = lines == 1 && mode == .byWordWrapping
   let attrs = lineAttributes(
-    font, nil, textAlignment(p.alignment), .byWordWrapping, CGFloat(run.style.spacing),
+    font, nil, textAlignment(p.alignment), clip ? .byClipping : .byWordWrapping,
+    CGFloat(run.style.spacing),
     p.direction == SceneKernelDirection.rtl.rawValue ? .rightToLeft : .natural,
     hyphenate: p.hyphens == SceneKernelHyphens.auto.rawValue, section: true)
   let words = NSAttributedString(string: text(), attributes: inLanguage(attrs, run, bytes))
@@ -94,18 +97,18 @@ func sectionMetrics(
   var options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
   if mode == .byTruncatingTail { options.insert(.truncatesLastVisibleLine) }
   let box = paragraph.boundingRect(
-    with: CGSize(
-      width: lines == 1 || !width.isFinite ? .greatestFiniteMagnitude : CGFloat(width),
-      height: limit),
+    with: CGSize(width: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude, height: limit),
     options: options, context: nil)
   // TextKit includes positive leading after the last line. A table puts it only between lines.
   let scale = max(1, UITraitCollection.current.displayScale)
   let height = max(0, min(box.height, limit) - max(0, font.leading))
   let h = Float(ceil(height * scale) / scale)
   let advance = layoutAdvance(box.width)
+  let measured = lines == 1 ? min(width, advance) : advance
   let metrics = ExactSceneMetrics(
-    width: offer == 0 && width.isFinite ? width : advance, height: h,
+    width: offer == 0 && width.isFinite ? width : measured, height: h,
     baseline: clampBaseline(font.ascender, height: h))
-  let fits = box.height <= first && advance <= width
+  // A clipped line or an ellipsis can fit without revealing the text's natural advance.
+  let fits = (lines != 1 || !width.isFinite) && box.height <= first && advance <= width
   return (metrics, fits ? CGFloat(advance) : nil)
 }

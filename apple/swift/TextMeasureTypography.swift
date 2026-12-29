@@ -53,10 +53,12 @@ final class TextMeasurementResources {
         height = nil
       }
     #endif
+    let textOnly = runs.count == 1 && !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes)
     if height == nil, runs.count == 1 {
       let run = runs[0]
-      if let section = sectionMetrics(
-        run, measurementText(run, bytes), resolveFont(run.style), width, p, bytes, &breaks)
+      if textOnly,
+        let section = sectionMetrics(
+          run, measurementText(run, bytes), resolveFont(run.style), width, p, bytes, &breaks)
       {
         return section.metrics
       }
@@ -76,8 +78,7 @@ final class TextMeasurementResources {
     let rtl = p.direction == SceneKernelDirection.rtl.rawValue
     let minimum = width == 0 && width.sign == .minus
     let simple =
-      !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1
-      && runs[0].style.spacing == 0 && !rtl
+      textOnly && runs[0].style.spacing == 0 && !rtl
       && (height != nil || normalLineHeight(resolveFont(runs[0].style)) == nil)
     if simple, let run = runs.first, run.text_count > 0,
       Int(run.text_offset) + Int(run.text_count) <= bytes.count

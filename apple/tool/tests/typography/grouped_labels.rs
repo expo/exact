@@ -31,6 +31,10 @@ fn grouped_labels_follow_the_system_table() {
         &[
             &harness,
             &worker,
+            &apple.join("fonts/AtomPill.swift"),
+            &apple.join("fonts/NoAtomPress.swift"),
+            &apple.join("fonts/ShownWords.swift"),
+            &apple.join("fonts/RunRoom.swift"),
             &apple.join("fonts/NormalBox.swift"),
             &apple.join("fonts/NormalLine.swift"),
             &apple.join("fonts/GroupedLabel.swift"),

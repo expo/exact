@@ -113,13 +113,21 @@ component App:
 
 #[test]
 fn grouped_headers_leave_ios_leading_to_the_host() {
-    for (outer, local, height) in [
-        ("", "", None),
-        (r#"line-height="36px""#, "", Some(36.)),
-        (r#"line-height="36px""#, r#"line-height="38px""#, Some(38.)),
-        ("", r#"font-size="-exact-body""#, Some(22.)),
-        ("", r#"font-size="-exact-headline""#, Some(22.)),
-        ("", "font-weight=600", None),
+    use exact_core::style_ir::named::line_and_room;
+
+    for (outer, local, height, gap) in [
+        ("", "", None, 0.),
+        ("", r#"line-height="-exact-gap(4px)""#, None, 4.),
+        (r#"line-height="36px""#, "", Some(36.), 0.),
+        (
+            r#"line-height="36px""#,
+            r#"line-height="38px""#,
+            Some(38.),
+            0.,
+        ),
+        ("", r#"font-size="-exact-body""#, Some(22.), 0.),
+        ("", r#"font-size="-exact-headline""#, Some(22.), 0.),
+        ("", "font-weight=600", None, 0.),
     ] {
         let plan = compile(&format!(
             r#"
@@ -146,10 +154,18 @@ component App:
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         sync_snapshot(&mut engine, &mut scene);
-        let family = if local.contains("font-") { 0 } else { 65534 };
+        let family = if outer.is_empty() && local.is_empty() {
+            65534
+        } else {
+            0
+        };
+        let measured = || {
+            let (size, line, face) = label.1.take().unwrap();
+            (size, line.map(line_and_room).unwrap_or_default(), face)
+        };
         assert_eq!(
-            label.1.take(),
-            Some((17., height, family)),
+            measured(),
+            (17., (height, gap), family),
             "{outer} / {local}"
         );
         #[cfg(exact_typography)]
@@ -172,8 +188,8 @@ component App:
             height
         };
         assert_eq!(
-            label.1.take(),
-            Some((33., larger, family)),
+            measured(),
+            (33., (larger, gap), family),
             "{outer} / {local}"
         );
     }

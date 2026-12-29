@@ -550,7 +550,6 @@ impl TextFace {
 impl ComputedStyle {
     pub(super) fn finish_section_font(&mut self, kind: crate::layout_seam::LayoutKind) {
         use crate::layout_seam::LayoutKind::{AbsentText, Text};
-        let family = self.text.face.family;
         if !self.text.face.is_section_label() {
             return;
         }
@@ -558,16 +557,13 @@ impl ComputedStyle {
             || self.written(StylePropId::WEIGHT)
             || self.text.face.slant != 0
             || self.text.face.numeric & 7 != 0
+            || self.text.start.leading_kind != LeadingKind::Fallback
         {
             self.text.face.family = 0;
-        } else if family == SECTION_FOOTER {
+        } else if self.text.face.family == SECTION_FOOTER && matches!(kind, Text | AbsentText) {
             // A child that changes its size inherits the footer's pitch ratio.
             // Only the label using the preferred footnote takes its natural first line.
-            if self.text.start.leading_kind != LeadingKind::Fallback {
-                self.text.face.family = 0;
-            } else if matches!(kind, Text | AbsentText) {
-                self.text.start.leading = 0;
-            }
+            self.text.start.leading = 0;
         }
     }
 }

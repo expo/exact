@@ -149,7 +149,7 @@ enum SceneKernelTextBoxTrim: UInt32 { case none, trimstart, trimend, trimboth }
 enum SceneKernelTextBoxEdge: UInt32 {
   case auto, text, cap, ex, textalphabetic, capalphabetic, exalphabetic
 }
-enum SceneTable: UInt32 { case textstyle, font, fieldinsets, cliprect, fieldhints }
+enum SceneTable: UInt32 { case textstyle, font, fieldinsets, cliprect, fieldhints, markdownruns }
 struct ExactSceneFieldHints {
   var content_sizing = 1
   var markdown = 0
