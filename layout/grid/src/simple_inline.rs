@@ -12,7 +12,7 @@ use crate::geometry::*;
 use crate::no_std_prelude::*;
 use crate::sizing::{finalize_simple_tracks, AxisSizing};
 use crate::style::ContentAlign;
-use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
+use crate::tracks::{unit, Breadth, FrRemainder, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
 use placer::{search_cells, Cell, Placer};
 use room::{leaves_room, room_for_only_column};
@@ -799,14 +799,23 @@ pub(crate) fn try_answer_cold_grid(
         arena: ctx.arena,
         ids: &mut ids_buf,
     };
-    // Without a height, the flexible row takes what the other rows lack of the content of an item
-    // over them (CSS Grid 2 §12.7.1). `row_track` has made it an `auto` row.
-    let grows = match geom.basis[1] {
-        None if tall => s.grid.rows.iter().position(is_flexible),
+    // `row_track` has made the only flexible row of a grid without a height an `auto` one.
+    let flexible = match geom.basis[1] {
+        None => s.grid.rows.iter().position(is_flexible),
         _ => None,
     };
+    let factor = match flexible {
+        Some(row) => geom.written_row(s, row, calc)?.0.weight(),
+        _ => ONE_FR,
+    };
+    // Its share is divided by the factor and multiplied again, in binary32. Where that can round,
+    // the share can be less than the content, but not than the minimum.
+    let rounds = factor.count_ones() > 1;
+    // The row takes what the others lack of the content of an item over them (CSS Grid 2 §12.7.1).
+    let grows = flexible.filter(|_| tall);
     // What an item over several rows adds depends on the exact minimums of its rows.
     let exact_minimums = grows.is_some()
+        || rounds
         || tall
             && items
                 .iter()
@@ -960,7 +969,7 @@ pub(crate) fn try_answer_cold_grid(
         }
         if row_track.max == Breadth::Auto {
             // A row left without a limit would take all that an item over it and others needs.
-            row_track.limit = Some(row_track.limit().max(contrib_h));
+            row_track.limit = row_track.limit.max(Some(contrib_h));
         }
         if shared {
             let over = usize::from(it.row)..it.last_row() + 1;
@@ -1000,7 +1009,14 @@ pub(crate) fn try_answer_cold_grid(
                 return None;
             }
         }
-        (rows[row].base, rows[row].limit) = (unit(height), Some(unit(height)));
+        rows[row].limit = Some(unit(height));
+    }
+    if let Some(row) = flexible {
+        let row = &mut rows[row];
+        let height = i64::from(row.limit().raw());
+        let share = FrRemainder::default().expand(height, factor, factor, row.base);
+        // What the rounding leaves goes to the automatic rows, not to this one.
+        (row.base, row.limit, row.max) = (share, Some(share), Breadth::Fixed(share));
     }
 
     // 5. Finalize row heights and positions (matching `AxisSizing`).
