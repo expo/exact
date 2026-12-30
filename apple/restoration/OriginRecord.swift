@@ -28,8 +28,7 @@ extension OriginStartup {
   owner.waitingRecord = session.stateRestorationActivity
 }
 
-@MainActor func restoreOriginRecord(_ owner: OriginStartup, _ host: SessionView) {
-  guard let record = owner.waitingRecord else { return }
-  owner.waitingRecord = nil
-  _ = host.restoreWindowActivity(record)
+@MainActor func takeOriginRecord(_ owner: OriginStartup) -> NSUserActivity? {
+  defer { owner.waitingRecord = nil }
+  return owner.waitingRecord
 }

@@ -88,8 +88,9 @@ What to know:
   after a quit, only the window showing A has its sidebar collapsed.
   A launch link takes precedence in its window. On Apple devices, an app with
   a local collection can restore its one window. With Exact's sign-in on
-  Apple devices, and on Linux, the values last until the window closes.
-  Windows refuses `restore`. A fresh window starts with the declared
+  Apple devices, use ordinary state. A collection with a state marked
+  `restore` can fail to open. On Linux the values last until the window
+  closes. Windows refuses `restore`. A fresh window starts with the declared
   values. See [the size limits](../../../../docs/site/pages/data.md#keep-a-value-with-its-window).
 - **Closing.** Closing a window ends its session. `main` holds the app: under
   `keepRunning` or with a status item placed, closing it hides it, and a Dock
