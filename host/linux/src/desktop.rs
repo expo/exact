@@ -298,7 +298,7 @@ impl WindowState {
         let mut extent = (320, 360);
         let mut sidebar_height = 1;
         let mut mounts = Vec::new();
-        let mut order = Vec::new();
+        let mut spots = HashMap::new();
         #[cfg(feature = "transfers")]
         self.transfers.reset(frame.receipt.id);
         let ordering = !frame.parts.is_empty();
@@ -497,21 +497,10 @@ impl WindowState {
             if native.mount(&c) {
                 covered.insert(target);
             }
-            if ordering
-                && c.enabled
-                && !c.hidden
-                && !c.meta.negative_tab_index()
-                && (matches!(
-                    parts.get(&target.node),
-                    Some(exact_core_engine::ReorderPart::Handle {
-                        disabled: false,
-                        ..
-                    })
-                ) || recovery::member(c.kind)
-                    || c.kind == Kind::Field
-                    || c.kind == Kind::Box && c.meta.tab_index == Some(0))
-            {
-                order.push((u64::from(target.node), native.widget.clone()));
+            if ordering && c.enabled && !c.hidden && !c.meta.negative_tab_index() {
+                let widget = native.widget.clone();
+                let holds = native.holds();
+                spots.insert(target.node, reorder::Spot { widget, holds });
             }
             if let Some(part) = parts.remove(&target.node) {
                 mounts.push(reorder::Mount {
@@ -765,7 +754,9 @@ impl WindowState {
             &self.input,
         ));
         if let Some(update) = &self.reorder {
-            update(mounts, order, frame.receipt);
+            let order = frame.order.into_iter();
+            let order = order.filter_map(|id| Some((id.into(), spots.get(&id)?.clone())));
+            update(mounts, order.collect(), frame.receipt);
         }
         self.ground.set_size_request(extent.0, extent.1);
         #[cfg(feature = "custom-sidebar")]
