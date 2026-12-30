@@ -6,7 +6,7 @@ use super::resources::Resources;
 use crate::Result;
 use approvals::{Approvals, APP};
 use exact_module_schema::local::{self, kotlin_package};
-use exact_module_schema::{BundleContribution, ModuleSchema};
+use exact_module_schema::{android::Metadata, BundleContribution, ModuleSchema};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
@@ -300,7 +300,7 @@ impl Runtime {
                     retain(kind, &c.name);
                     if c.element == "provider" && c.name == approvals::STARTUP {
                         for (name, value) in &c.metadata {
-                            if value == "androidx.startup" {
+                            if matches!(value, Metadata::Value(v) if v == "androidx.startup") {
                                 retain("initializer", name);
                             }
                         }
@@ -554,6 +554,13 @@ impl Libraries {
             }
         }
         Ok(libs)
+    }
+
+    /// Whether a selected library declares metadata of the application with this name.
+    pub(super) fn names(&self, wanted: &str) -> bool {
+        self.approvals.selected.iter().any(
+            |item| matches!(item, BundleContribution::AndroidMetadata { name, .. } if name == wanted),
+        )
     }
 
     /// Adds a component whose class is in the Kotlin of a standard package.
@@ -1165,7 +1172,8 @@ def resources(z, source, digest, xml, jars):
     extract = base and not base.exists() and not refusals
     for e in entries:
         name = e.filename
-        if not (re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name)
+        if not (re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name)
+                or re.fullmatch(r'res/xml(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+[.]xml', name)
                 or re.fullmatch(r'res/raw(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_]+(?:[.](?:binarypb|glsl))?', name)):
             refuse(source + '!/' + name, 'unsupported Android resource path', 'Use a library with supported resource paths')
             continue
