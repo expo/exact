@@ -504,8 +504,7 @@ fn a_shared_route_builder_checks_each_segment() {
     let html = build(ROUTE_BUILDER).unwrap();
     assert_eq!(shared(&html).len(), 1);
     assert!(html.contains("PathParameter:"));
-    assert!(!html.contains("$countConcat("));
-    assert!(html.contains("$step(a.length+b.length);return a.concat(b)"));
+    assert!(html.contains("$cc($step,"));
 }
 
 #[test]
@@ -963,7 +962,7 @@ fn list_calls_share_their_code_and_charge_the_callers_counter() {
       text `${tags.length}:${total}`
 "#;
     let html = build(source).unwrap();
-    for name in ["$countIncludes", "$countSlice", "$countConcat"] {
+    for name in ["$ci", "$cs", "$cc"] {
         assert_eq!(html.matches(&format!("function {name}(")).count(), 1);
         let calls = html.replace(&format!("function {name}("), "");
         assert_eq!(calls.matches(&format!("{name}($step,")).count(), 2);

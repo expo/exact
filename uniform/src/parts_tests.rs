@@ -35,8 +35,11 @@ fn rounded(edges: [f32; 4], radius: f32) -> Quad {
 }
 
 fn drawn_of(quads: &[Quad]) -> Vec<(&'static str, u32, u32)> {
-    let items = quads.iter().copied().map(Item::Quad).collect();
-    passes(&Host::new().show(&page(items), 0))
+    let mut built = page(vec![]);
+    for quad in quads {
+        built.push_quad(*quad);
+    }
+    passes(&Host::new().show(&built, 0))
 }
 
 #[test]

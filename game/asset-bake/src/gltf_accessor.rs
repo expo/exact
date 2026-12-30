@@ -1,27 +1,27 @@
 //! Accessor bounds are established before a vertex or index is read.
 
-use crate::gltf_json::{Json, Result};
+use crate::gltf_json::{Json, Located, Result, Within};
 
 fn word(b: &[u8]) -> u32 {
     u32::from_le_bytes(b[..4].try_into().expect("checked word"))
 }
 
-pub(crate) fn chunks(bytes: &[u8]) -> Result<(Json, &[u8])> {
+pub(crate) fn chunks(bytes: &[u8]) -> Located<(Json, &[u8])> {
     if bytes.len() < 20 || bytes.len() > 128 << 20 {
-        return Err("GLB length outside 20 bytes to 128 MiB");
+        return Err("GLB length outside 20 bytes to 128 MiB".into());
     }
     if &bytes[..4] != b"glTF" || word(&bytes[4..]) != 2 {
-        return Err("expected binary glTF version 2");
+        return Err("expected binary glTF version 2".into());
     }
     if word(&bytes[8..]) as usize != bytes.len() {
-        return Err("GLB declared length differs from its bytes");
+        return Err("GLB declared length differs from its bytes".into());
     }
     let (mut at, mut json, mut bin) = (12, None, None);
     while at < bytes.len() {
         let header = bytes.get(at..at + 8).ok_or("truncated chunk header")?;
         let size = word(header) as usize;
         if !size.is_multiple_of(4) {
-            return Err("chunk length is not aligned");
+            return Err("chunk length is not aligned".into());
         }
         at += 8;
         let end = at.checked_add(size).ok_or("chunk length overflow")?;
@@ -29,21 +29,21 @@ pub(crate) fn chunks(bytes: &[u8]) -> Result<(Json, &[u8])> {
         match &header[4..8] {
             b"JSON" if json.is_none() && at == 20 => json = Some(crate::gltf_json::parse(chunk)?),
             b"BIN\0" if json.is_some() && bin.is_none() => bin = Some(chunk),
-            b"JSON" | b"BIN\0" => return Err("duplicate or misplaced chunk"),
-            _ if json.is_none() => return Err("JSON must be the first chunk"),
+            b"JSON" | b"BIN\0" => return Err("duplicate or misplaced chunk".into()),
+            _ if json.is_none() => return Err("JSON must be the first chunk".into()),
             _ => (),
         }
         at = end;
     }
     let json = json.ok_or("missing JSON chunk")?;
     let bin = bin.ok_or("missing binary chunk")?;
-    let buffers = json.get("buffers").list()?;
+    let buffers = json.get("buffers").list().within("buffers")?;
     if buffers.len() != 1 || !buffers[0].get("uri").absent() {
-        return Err("export one embedded binary buffer");
+        return Err("export one embedded binary buffer".into());
     }
-    let length = buffers[0].get("byteLength").index()?;
+    let length = (buffers[0].get("byteLength").index()).within("buffers[0].byteLength")?;
     if length > bin.len() || bin.len() - length > 3 {
-        return Err("buffer length differs from binary chunk");
+        return Err("buffer length differs from binary chunk".into());
     }
     Ok((json, &bin[..length]))
 }
@@ -54,19 +54,21 @@ struct Source<'a> {
     stride: usize,
 }
 
-fn view<'a>(json: &Json, bin: &'a [u8], i: usize) -> Result<(&'a [u8], usize)> {
-    let v = json.get("bufferViews").at(i)?;
-    if v.get("buffer").index()? != 0 {
-        return Err("buffer view names another buffer");
+pub(crate) fn view(v: &Json, bin: &[u8]) -> Located<(std::ops::Range<usize>, usize)> {
+    if v.get("buffer").index().within("buffer")? != 0 {
+        return Err("buffer view names another buffer".into());
     }
-    let at = v.get("byteOffset").index_or(0)?;
-    let n = v.get("byteLength").index()?;
+    let at = v.get("byteOffset").index_or(0).within("byteOffset")?;
+    let n = v.get("byteLength").index().within("byteLength")?;
     let end = at.checked_add(n).ok_or("buffer view overflow")?;
-    let stride = v.get("byteStride").index_or(0)?;
+    let stride = v.get("byteStride").index_or(0).within("byteStride")?;
     if stride != 0 && (!(4..=252).contains(&stride) || !stride.is_multiple_of(4)) {
-        return Err("invalid byte stride");
+        return Err("invalid byte stride".into());
     }
-    Ok((bin.get(at..end).ok_or("buffer view past buffer")?, stride))
+    if end > bin.len() {
+        return Err("buffer view past buffer".into());
+    }
+    Ok((at..end, stride))
 }
 
 fn source<'a>(
@@ -77,15 +79,19 @@ fn source<'a>(
     size: usize,
     width: usize,
     packed: bool,
-) -> Result<Source<'a>> {
-    let (bytes, declared) = view(json, bin, item.get("bufferView").index()?)?;
+) -> Located<Source<'a>> {
+    let index = item.get("bufferView").index().within("bufferView")?;
+    let (range, declared) = (json.get("bufferViews").at(index).map_err(Into::into))
+        .and_then(|v| view(v, bin))
+        .within(format_args!("bufferViews[{index}]"))?;
+    let bytes = &bin[range];
     if packed && declared != 0 {
-        return Err("sparse data cannot be interleaved");
+        return Err("sparse data cannot be interleaved".into());
     }
     let stride = if declared == 0 { size } else { declared };
-    let offset = item.get("byteOffset").index_or(0)?;
+    let offset = (item.get("byteOffset").index_or(0)).within("byteOffset")?;
     if stride < size || !offset.is_multiple_of(width) || !stride.is_multiple_of(width) {
-        return Err("misaligned accessor");
+        return Err("misaligned accessor".into());
     }
     let span = (count - 1)
         .checked_mul(stride)
@@ -110,30 +116,34 @@ pub(crate) struct Accessor<'a> {
 }
 
 impl<'a> Accessor<'a> {
-    pub fn read(json: &Json, bin: &'a [u8], i: usize) -> Result<Self> {
-        let a = json.get("accessors").at(i)?;
-        let count = a.get("count").index()?;
+    pub fn read(json: &Json, bin: &'a [u8], i: usize) -> Located<Self> {
+        (json.get("accessors").at(i).map_err(Into::into))
+            .and_then(|a| Self::of(json, bin, a))
+            .within(format_args!("accessors[{i}]"))
+    }
+    fn of(json: &Json, bin: &'a [u8], a: &Json) -> Located<Self> {
+        let count = a.get("count").index().within("count")?;
         if count == 0 || count > (128 << 20) / 4 {
-            return Err("accessor count outside its bound");
+            return Err("accessor count outside its bound".into());
         }
-        let kind = a.get("componentType").index()?;
+        let kind = a.get("componentType").index().within("componentType")?;
         let width = match kind {
             5120 | 5121 => 1,
             5122 | 5123 => 2,
             5125 | 5126 => 4,
-            _ => return Err("unknown accessor component type"),
+            _ => return Err("unknown accessor component type".into()),
         };
-        let components = match a.get("type").text()? {
+        let components = match a.get("type").text().within("type")? {
             "SCALAR" => 1,
             "VEC2" => 2,
             "VEC3" => 3,
             "VEC4" => 4,
             "MAT4" if kind == 5126 => 16,
-            _ => return Err("attribute is not a scalar or vector"),
+            _ => return Err("attribute is not a scalar or vector".into()),
         };
-        let normalized = a.get("normalized").flag()?;
+        let normalized = a.get("normalized").flag().within("normalized")?;
         if normalized && (kind == 5125 || kind == 5126) {
-            return Err("invalid normalized component type");
+            return Err("invalid normalized component type".into());
         }
         let size = width * components;
         let base = if a.get("bufferView").absent() {
@@ -145,24 +155,27 @@ impl<'a> Accessor<'a> {
         let sparse = if s.absent() {
             None
         } else {
-            let n = s.get("count").index()?;
+            let n = s.get("count").index().within("sparse.count")?;
             if n == 0 || n > count {
-                return Err("sparse count past accessor");
+                return Err("sparse count past accessor".into());
             }
             let indices = s.get("indices");
-            let w = match indices.get("componentType").index()? {
+            let w = match (indices.get("componentType").index())
+                .within("sparse.indices.componentType")?
+            {
                 5121 => 1,
                 5123 => 2,
                 5125 => 4,
-                _ => return Err("invalid sparse index component"),
+                _ => return Err("invalid sparse index component".into()),
             };
-            let indices = source(json, bin, indices, n, w, w, true)?;
-            let values = source(json, bin, s.get("values"), n, size, width, true)?;
+            let indices = source(json, bin, indices, n, w, w, true).within("sparse.indices")?;
+            let values = (source(json, bin, s.get("values"), n, size, width, true))
+                .within("sparse.values")?;
             let mut previous = None;
             for i in 0..n {
                 let index = unsigned(&indices.bytes[i * w..], w) as usize;
                 if index >= count || previous.is_some_and(|p| p >= index) {
-                    return Err("sparse indices must be ordered within accessor");
+                    return Err("sparse indices must be ordered within accessor".into());
                 }
                 previous = Some(index);
             }

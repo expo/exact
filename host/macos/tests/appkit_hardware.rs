@@ -764,7 +764,7 @@ private let macSendSplitWidth = ";
     }
     if matches!(
         name,
-        "Library" | "Forms" | "Meter" | "Goal" | "Reading" | "Slots" | "TrayBooks"
+        "Library" | "Forms" | "Meter" | "Goal" | "Actions" | "Reading" | "Slots" | "TrayBooks"
     ) {
         if name == "Slots" {
             compile.arg(ws.join("apple/native-views/NativeSlots.swift"));
@@ -784,6 +784,7 @@ private let macSendSplitWidth = ";
                 "TrayBooks" => &["-lLocalImportBar"],
                 "Meter" => &["-lLocalDesktopWindow"],
                 "Goal" => &["-lLocalGoalGauge"],
+                "Actions" => &["-lLocalFitActions"],
                 "Reading" => &["-lLocalReadingText"],
                 "Slots" => &["-lLocalCard"],
                 _ => &["-lLocalLibrary", "-lLocalProbe"],

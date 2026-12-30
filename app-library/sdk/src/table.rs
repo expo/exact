@@ -1,4 +1,8 @@
-use crate::{abi, runtime, Error};
+use crate::{
+    abi, runtime,
+    slab::{Row, Rows},
+    Error,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::ops::Deref;
 use std::{
@@ -37,6 +41,20 @@ impl Table {
     /// After the first `await` that waited, because the address was good for one turn only.
     pub fn read<T>(&self, read: impl FnOnce(&[u8]) -> T) -> T {
         self.read_range(.., read)
+    }
+
+    /// Validates this table as typed `R` rows and reads them in place without copying.
+    ///
+    /// # Panics
+    /// As `read` does.
+    pub fn rows<R: Row, T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> Result<T, Error> {
+        self.read(|bytes| {
+            // SAFETY: `Table` and `Kept` views come only from Exact's IBSL encoder, which
+            // validates UTF-8 when sealing the table.
+            let rows =
+                unsafe { Rows::<R>::open(bytes) }.map_err(|why| Error::code("E_TABLE", why))?;
+            Ok(read(rows))
+        })
     }
 
     /// Reads `range` of the table: slices in place on native hosts, copies only `range` on wasm32.
@@ -110,6 +128,17 @@ impl Kept {
         self.read_range(.., read)
     }
 
+    /// Validates this kept table as typed `R` rows and reads them in place.
+    pub fn rows<R: Row, T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> Result<T, Error> {
+        self.read(|bytes| {
+            // SAFETY: `Table` and `Kept` views come only from Exact's IBSL encoder, which
+            // validates UTF-8 when sealing the table.
+            let rows =
+                unsafe { Rows::<R>::open(bytes) }.map_err(|why| Error::code("E_TABLE", why))?;
+            Ok(read(rows))
+        })
+    }
+
     pub fn read_range<T>(
         &self,
         range: impl RangeBounds<usize>,
@@ -162,11 +191,13 @@ fn read_imported<T>(handle: u64, start: usize, end: usize, read: impl FnOnce(&[u
     if length == 0 {
         return read(&[]);
     }
-    let mut buf = vec![0u8; length];
-    // SAFETY: `buf` holds `length` writable bytes.
-    let status = unsafe { abi::wasm::read(handle, start, length, buf.as_mut_ptr()) };
+    let mut words = vec![0u64; length.div_ceil(8)];
+    // SAFETY: `words` holds at least `length` writable, 8-byte-aligned bytes.
+    let status = unsafe { abi::wasm::read(handle, start, length, words.as_mut_ptr().cast()) };
     assert_eq!(status, 0, "Exact refused to read table handle {handle}");
-    read(&buf)
+    // SAFETY: `words` was initialized to zero and written by `abi::wasm::read` for `length` bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), length) };
+    read(bytes)
 }
 
 pub(crate) unsafe fn bytes(bytes: &abi::Bytes) -> &[u8] {

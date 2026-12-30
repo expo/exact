@@ -62,7 +62,7 @@ export class LibraryFailure extends Error {
   }
 }
 
-const align8 = (n) => Math.ceil(n / 8) * 8;
+export const align8 = (n) => Math.ceil(n / 8) * 8;
 
 function asBytes(input) {
   if (input instanceof Uint8Array) return input;
@@ -409,7 +409,7 @@ function decodeWork(records, views) {
 }
 
 /** Reserves `length` bytes aligned to 8 in `instance` memory; returns 0 if refused. */
-function reserve(instance, length) {
+export function reserve(instance, length) {
   if (length < 0 || length > 0x7fffffff) return 0;
   const ptr = instance.exports.exact_reserve(length) >>> 0;
   const buf = instance.exports.memory.buffer;
@@ -465,7 +465,7 @@ function instantiateModule(module, imports) {
     : new WebAssembly.Instance(module, imports);
 }
 
-function inspectModule(module) {
+export function inspectModule(module) {
   const inert = { exact: { wake() {}, read() { return 1; } } };
   let exportKinds;
   let instance;
