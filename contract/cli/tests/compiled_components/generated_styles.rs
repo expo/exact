@@ -57,7 +57,7 @@ fn authored(property: &str) -> String {
         "stroke-linecap" | "stroke-linejoin" | "stroke-miterlimit" | "stroke-dasharray" |
         "stroke-dashoffset" | "fill-opacity" | "stroke-opacity" | "fill-rule" | "paint-order" =>
             format!("svg width=32 height=32\n      path d=\"M0 0 L15 15 L30 10 Z\" testId=id {property}=value"),
-        "object-fit" | "image-rendering" | "-exact-symbol-rendering" | "-exact-symbol-palette" | "-exact-symbol-value" | "-exact-symbol-effect" =>
+        "object-fit" | "image-rendering" | "-exact-symbol-rendering" | "-exact-symbol-palette" | "-exact-symbol-scale" | "-exact-symbol-value" | "-exact-symbol-effect" =>
             format!("column\n      image \"symbol:settings\" testId=id {property}=value"),
         "scroll-timeline" | "scroll-timeline-name" | "scroll-timeline-axis" | "scroll-snap-type" =>
             format!("view overflow=\"auto\" width=32 height=32 testId=id {property}=value\n      view width=64 height=64"),
@@ -366,4 +366,53 @@ component Badge
         panic!("inline must refuse the fractional color");
     };
     assert!(matches!(compiled, Outcome::Refused(actual) if actual == id));
+}
+
+/// Each keyword that a component keeps in a derive styles its elements as the keyword does where
+/// the call is expanded, and a native host admits the same words.
+#[test]
+fn a_keyword_in_a_derive_keeps_the_meaning_of_the_literal() {
+    let mut shared = 0;
+    for &(property, _, ref target) in STYLE_NAMES {
+        let contract_lower::tags::AttrTarget::Styles(&[row, ..]) = target else {
+            continue;
+        };
+        for word in row.enum_names() {
+            for body in [
+                "column ROW\n      text \"x\"",
+                "text \"x\" ROW",
+                "button \"x\" ROW",
+            ] {
+                let view = body.replace("ROW", &format!("{property}=word"));
+                let source = format!("component App\n  view\n    column\n      Card()\n      Card()\ncomponent Card\n  derive word = {word:?}\n  view\n    {view}\n");
+                let name = format!("{property}={word:?} in {body}");
+                // Types refuse some rows on some elements before either form lowers.
+                let Ok(pair) = compile_both_source(&source) else {
+                    continue;
+                };
+                let (Outcome::Accepted(framed), Outcome::Accepted(inline)) = &pair else {
+                    let (Outcome::Refused(framed), Outcome::Refused(inline)) = &pair else {
+                        panic!("{name}: only one form compiles");
+                    };
+                    assert_eq!(framed, inline, "{name}");
+                    continue;
+                };
+                shared += usize::from(!framed.component_defs.is_empty());
+                let [ours, theirs] = [framed, inline].map(|plan| {
+                    let host = exact_core_plan::AdmissionHost::UIKit;
+                    let admitted = exact_core_link::DYNAMIC.admit_on(host, plan, |_, _| {});
+                    let glyphs = exact_core_plan::needs_tier2_text(plan);
+                    (
+                        admitted.map(|a| a.missing.into_keys().collect::<Vec<_>>()),
+                        glyphs,
+                    )
+                });
+                assert_eq!(ours, theirs, "{name}");
+                let [framed, inline] = [framed, inline]
+                    .map(|plan| Some(snap_tree(&boot(plan.redecode().unwrap()).ok()?)));
+                assert_eq!(framed, inline, "{name}");
+            }
+        }
+    }
+    assert!(shared > 100, "{shared}");
 }

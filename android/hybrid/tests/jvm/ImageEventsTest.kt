@@ -684,9 +684,12 @@ internal object ImageEventsTest {
             drain()
             expect("${scene.revision}/1/1/$IMAGE_LOAD")
             val cover = checkNotNull(store.getOrFetch("assets/lined.png", 96, 32, FIT_COVER))
-            check(cover.width == 96 && cover.height == 96) { "${cover.width} by ${cover.height}" }
-            val ink = (0 until 96).sumOf { 255 - (cover.getPixel(it, 48) and 255) }
-            check(ink in 30..50) { "a black line covers 0.16 of a pixel, or 41 of 255: got $ink" }
+            // The uniform renderer gets the 600 pixels halved twice, and scales them itself.
+            val side = if (UNIFORM) 150 else 96
+            check(cover.width == side && cover.height == side) { "${cover.width} by ${cover.height}" }
+            val ink = (0 until side).sumOf { 255 - (cover.getPixel(it, side / 2) and 255) }
+            val whole = 255 * side / 600
+            check(ink in whole * 3 / 4..whole * 5 / 4) { "a black line covers $whole of 255: got $ink" }
 
             // One download serves a sharp picture and a blurred one.
             val halves = BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB)

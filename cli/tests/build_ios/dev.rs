@@ -178,11 +178,10 @@ component App:
     // The check names what the prebuilt hosts lack, and does not refuse the app. It names a style
     // that only a standalone app presents in a warning of its own.
     let mut linked = base.clone();
-    linked["data"] = serde_json::json!(["trip"]);
     linked["link"] = serde_json::json!(["sqlite"]);
     let balanced = source.replace("\"Read\"", "\"Read\" text-wrap-style=\"balance\"");
     for (manifest, source, keys) in [
-        (&linked, source, &["`data`", "`sqlite`"][..]),
+        (&linked, source, &["`sqlite`"][..]),
         (&base, source, &[]),
         (&base, &balanced, &[]),
     ] {

@@ -445,3 +445,134 @@ fn a_box_that_changes_its_role_keeps_the_edits_and_clicks_inside() {
     let name = "disclosure::tests::a_box_that_changes_its_role_keeps_the_edits_and_clicks_inside";
     in_window(name, plan(MOVED), move_what_is_inside());
 }
+
+const LOOSE: &str = r#"component App:
+  state grouped = false
+  state turns = 0
+  state log = "-"
+  state draft = "Oats"
+  state notes = "Two bags"
+  action turn:
+    grouped = !grouped
+    turns = turns + 1
+  action enter:
+    log = log + "F"
+  action exit:
+    log = log + "B"
+  view:
+    column width=360 height=300:
+      button "Turn" press=turn
+      text `${turns} turns, ${log}`
+      column role=(grouped ? "group" : "none") aria-label="Fields" width="100%":
+        input bind=draft focus=enter blur=exit aria-label="Draft"
+        textarea bind=notes aria-label="Notes" height=60
+"#;
+
+async fn regroup_fields() {
+    let hand = Hand::opened("0 turns, -").await;
+    let root = hand.0.clone().upcast::<Widget>();
+    let turn = labelled(&root, "Turn").unwrap();
+    let turn = turn.ancestor(Button::static_type()).unwrap();
+    let turn = turn.downcast::<Button>().unwrap();
+    let line = labelled(&root, "Oats")
+        .and_downcast::<gtk4::Text>()
+        .unwrap();
+    let notes = first::<TextView>(&root).unwrap();
+    line.grab_focus();
+    hand.key("End").await;
+    hand.run(&["type", " and"]).await;
+    hand.shows("Oats and").await;
+    line.select_region(3, 1);
+    for turns in 1..4 {
+        turn.emit_clicked();
+        // The app hears of no other focus.
+        hand.shows(&format!("{turns} turns, -F")).await;
+        assert_eq!(
+            labelled(&root, "Oats and").as_ref(),
+            Some(line.upcast_ref())
+        );
+        assert_eq!(first::<TextView>(&root).as_ref(), Some(&notes));
+        assert!(line.has_focus());
+        assert_eq!(line.selection_bounds(), Some((1, 3)));
+        assert_eq!(line.selection_bound(), 3);
+    }
+    hand.key("ctrl+z").await;
+    for _ in 0..250 {
+        if line.text() != "Oats and" {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    assert_ne!(line.text(), "Oats and");
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_field_keeps_its_edit_when_the_box_around_it_gains_a_role() {
+    let name = "disclosure::tests::a_field_keeps_its_edit_when_the_box_around_it_gains_a_role";
+    in_window(name, plan(LOOSE), regroup_fields());
+}
+
+const MISAIMED: &str = r#"component App:
+  state open = true
+  state gone = false
+  state locked = false
+  action toggled(e: ToggleEvent):
+    open = e.newState == "open"
+  action shut:
+    open = false
+    focus("words")
+  action vanish:
+    gone = true
+    focus("words")
+  action lock:
+    locked = true
+    focus("memo")
+  view:
+    column width=300:
+      text "Words" id="words"
+      details open=open toggle=toggled:
+        summary:
+          text "Notes"
+        button "Shut" press=shut
+      if !gone:
+        button "Gone" press=vanish
+      if !locked:
+        button "Lock" press=lock
+      textarea id="memo" aria-label="Memo" disabled=true height=40
+      button "Next"
+"#;
+
+/// An action that takes the focused button away and calls `focus` on a text or a disabled
+/// text area, which cannot take it.
+async fn use_a_focus_that_nothing_can_take() {
+    let hand = Hand::opened("Shut").await;
+    let button = |text: &str| {
+        let label = labelled(hand.0.upcast_ref(), text).unwrap_or_else(|| panic!("no {text}"));
+        label.ancestor(gtk4::Button::static_type()).unwrap()
+    };
+    let focus = || GtkWindowExt::focus(&hand.0);
+    let notes = button("Notes");
+    assert!(button("Shut").grab_focus());
+    hand.key("space").await;
+    // The summary gets the focus, as without the `focus`.
+    hand.eventually(|_| focus().as_ref() == Some(&notes)).await;
+    for name in ["Gone", "Lock"] {
+        assert!(button(name).grab_focus());
+        hand.key("space").await;
+        // GTK gives the focus to another control.
+        hand.eventually(|window| {
+            labelled(window.upcast_ref(), name).is_none() && focus().is_some()
+        })
+        .await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_focus_that_nothing_can_take_leaves_the_focus_on_a_control() {
+    let name = "disclosure::tests::a_focus_that_nothing_can_take_leaves_the_focus_on_a_control";
+    in_window(name, plan(MISAIMED), use_a_focus_that_nothing_can_take());
+}

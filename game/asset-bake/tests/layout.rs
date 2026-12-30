@@ -4,10 +4,8 @@
 //! larger than a layer refused, tiles kept whole, the facts asked for, and each
 //! budget refused over. Each with the seed it refuses.
 
-mod common;
-
-use common::encode::{rgba_png, wav};
-use common::game::{declared, picture};
+use crate::common::encode::{rgba_png, wav};
+use crate::common::game::{declared, picture};
 use exact_game_asset::catalogue::{Catalogue, Cells, Place};
 use exact_game_asset::record::{self, Sampling};
 use exact_game_asset::{Facts, Picture, Sound};

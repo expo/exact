@@ -31,6 +31,7 @@ use crate::generated::{StyleCodec, StyleId, StyleProps};
 use crate::style::calc::nonnegative_row;
 use crate::style::StyleValue;
 
+mod scaled;
 #[doc(hidden)]
 pub mod wire;
 
@@ -69,8 +70,10 @@ pub enum Unit {
     /// the root font size, at most the row's number of pixels, as UIKit's
     /// `UIFontMetrics.scaledFont(for:maximumPointSize:)` caps one (a
     /// calendar's day numbers stop growing at AX1, where seven columns of two
-    /// digits still fit). The one unit whose number is no factor ([`Unit::px`]).
+    /// digits still fit). See [`Unit::px`].
     TextStyleAtMost(u8),
+    /// A base point size that follows a text style's custom font metrics.
+    ScaledFont(u8),
     /// Font sizes may use percentages of the parent. Calculated line heights accept only lengths.
     FontMath(super::Comparison),
 }
@@ -100,7 +103,7 @@ impl Unit {
             Unit::TextStyle(id) => text_style_size(*id, root),
             Unit::Hairline => device,
             Unit::System => crate::spacing::BETWEEN_BOXES,
-            Unit::Concentric | Unit::LineGap => 1.0,
+            Unit::Concentric | Unit::LineGap | Unit::ScaledFont(_) => 1.0,
             Unit::Ramp(id) => crate::LENGTH_RAMPS
                 .get(usize::from(*id))
                 .map_or(0.0, |(_, sizes)| ramp(sizes, root)),
@@ -119,10 +122,18 @@ impl Unit {
         )
     }
 
-    /// The pixels `n` of this unit is: `n` times [`Unit::basis`], or for a
-    /// capped text style, the style's size held to `n`.
+    /// Resolve the length in pixels. For a capped or scaled text style,
+    /// `n` gives the cap or base size in points.
     pub fn px(&self, n: f32, root: f32, reference: f32, device: f32, env: &crate::Env) -> f32 {
         match self {
+            Unit::ScaledFont(id)
+                if crate::style::metrics::column() == crate::style::metrics::Column::Ios =>
+            {
+                crate::TEXT_STYLES.get(usize::from(*id)).map_or(n, |style| {
+                    let pitches = style.ios_pitches;
+                    scaled::points(n, ramp(pitches, root), ramp(pitches, 17.))
+                })
+            }
             Unit::TextStyleAtMost(_) => self.basis(root, reference, device, env).min(n),
             _ => n * self.basis(root, reference, device, env),
         }
@@ -139,7 +150,7 @@ pub fn device_pixel(scale: f32) -> f32 {
 /// schema's `lengths`, ASCII case-insensitively, as CSS matches keywords.
 /// @ref LLP 1115.000 D10.3
 pub fn named_length(name: &str) -> Option<Unit> {
-    let name = name.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+    let name = name.trim_ascii();
     let exact = name
         .get(..7)
         .filter(|p| p.eq_ignore_ascii_case("-exact-"))
@@ -158,8 +169,7 @@ pub fn named_length(name: &str) -> Option<Unit> {
 
 /// Whether `text` asks for the distances of SwiftUI's stacks. A product without them says so.
 pub fn is_system(text: &str) -> bool {
-    !cfg!(exact_no_system_spacing)
-        && text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']) == crate::spacing::NAME
+    !cfg!(exact_no_system_spacing) && text.trim_ascii() == crate::spacing::NAME
 }
 
 /// A text style's id by its written name: `-exact-<name>` or its WebKit
@@ -167,7 +177,7 @@ pub fn is_system(text: &str) -> bool {
 /// trailing number may follow a hyphen: `-exact-title-1` is `-exact-title1`.
 /// @ref LLP 1115 D3, LLP 1116.007 D3.2
 pub fn text_style(name: &str) -> Option<u8> {
-    let name = name.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+    let name = name.trim_ascii();
     let exact = name
         .get(..7)
         .filter(|p| p.eq_ignore_ascii_case("-exact-"))
@@ -287,6 +297,7 @@ impl Relative {
                 Unit::System => out.push(8),
                 Unit::Concentric => out.push(9),
                 Unit::LineGap => out.push(10),
+                Unit::ScaledFont(id) => out.extend_from_slice(&[11, *id]),
                 Unit::Ramp(id) => out.extend_from_slice(&[4, *id]),
                 Unit::TextStyleAtMost(id) => out.extend_from_slice(&[5, *id]),
             }
@@ -331,8 +342,24 @@ pub fn pixels_only(id: StyleId) -> bool {
 
 /// A font-relative or viewport length, a text style, or a named platform length.
 pub fn parse(text: &str) -> Option<(Unit, f32)> {
+    keyword(text).or_else(|| numeric(text.trim_ascii()))
+}
+
+// Names and aliases start with '-' and min() and max() with 'm'. Only
+// the bare concentric name accepts Unicode whitespace. Each grammar still
+// checks its own whitespace on the original text.
+fn keyword(text: &str) -> Option<(Unit, f32)> {
+    if !matches!(
+        text.trim_start().as_bytes().first(),
+        Some(b'-' | b'm' | b'M')
+    ) {
+        return None;
+    }
     if let Some(id) = text_style(text) {
         return Some((Unit::TextStyle(id), 1.0));
+    }
+    if let Some(scaled) = scaled_font(text) {
+        return Some(scaled);
     }
     if let Some(capped) = text_style_at_most(text) {
         return Some(capped);
@@ -349,29 +376,37 @@ pub fn parse(text: &str) -> Option<(Unit, f32)> {
     if let Some(px) = line_gap(text) {
         return Some((Unit::LineGap, px));
     }
-    let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
-    if let Some(crate::Dimension::Viewport(unit, n)) = super::viewport::parse(t) {
-        return Some((Unit::Viewport(unit), n));
-    }
-    let suffix = t.get(t.len().saturating_sub(3)..)?;
-    let (unit, number) = if suffix.eq_ignore_ascii_case("rem") {
-        (Unit::Rem, &t[..t.len() - 3])
-    } else if suffix
-        .get(suffix.len().saturating_sub(2)..)
-        .is_some_and(|s| s.eq_ignore_ascii_case("em"))
-    {
-        (Unit::Em, &t[..t.len() - 2])
+    None
+}
+
+fn numeric(t: &str) -> Option<(Unit, f32)> {
+    let (number, suffix) = super::viewport::split_unit(t)?;
+    let unit = if suffix.eq_ignore_ascii_case("rem") {
+        Unit::Rem
+    } else if suffix.eq_ignore_ascii_case("em") {
+        Unit::Em
     } else {
-        return None;
+        Unit::Viewport(crate::ViewportUnit::from_suffix(suffix)?)
     };
-    // A number with no sign or digit before the unit (`rem`, `-em`) is none.
-    let n = super::parse_pixel_length(&format!("{number}px"))?;
-    (!number.is_empty() && n.is_finite()).then_some((unit, n))
+    super::parse_css_f32(number).map(|n| (unit, n))
+}
+
+/// The reference style supplies only the scaling curve. A list footer uses footnote metrics.
+fn scaled_font(text: &str) -> Option<(Unit, f32)> {
+    let (function, args) = text.trim().strip_suffix(')')?.split_once('(')?;
+    if !function.eq_ignore_ascii_case("-exact-scaled") {
+        return None;
+    }
+    let (base, name) = args.split_once(',')?;
+    let px = super::parse_pixel_length(base.trim())?;
+    let style = crate::TEXT_STYLES.get(usize::from(text_style(name)?))?;
+    let index = crate::TEXT_STYLES.iter().position(|s| s.ios == style.ios)?;
+    (px.is_finite() && px > 0.).then_some((Unit::ScaledFont(index as u8), px))
 }
 
 /// `min(<text style>, <px length>)`, in either order: a capped text style.
 fn text_style_at_most(text: &str) -> Option<(Unit, f32)> {
-    let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+    let t = text.trim_ascii();
     t.get(..4).filter(|h| h.eq_ignore_ascii_case("min("))?;
     let args = t[4..].strip_suffix(')')?;
     let (a, b) = args.split_once(',')?;
@@ -396,7 +431,7 @@ const CORNERS: [StyleId; 4] = [
 /// `max(<px length>, -exact-concentric)`, in either order.
 pub fn concentric(text: &str) -> Option<f32> {
     let is_name = |s: &str| s.trim().eq_ignore_ascii_case("-exact-concentric");
-    let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+    let t = text.trim_ascii();
     if is_name(t) {
         return Some(0.0);
     }
@@ -412,7 +447,7 @@ pub fn concentric(text: &str) -> Option<f32> {
 
 /// The px of `-exact-gap(<px length>)`: the room between two lines of a text.
 pub fn line_gap(text: &str) -> Option<f32> {
-    let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+    let t = text.trim_ascii();
     t.get(..11)
         .filter(|h| h.eq_ignore_ascii_case("-exact-gap("))?;
     let px = t[11..].strip_suffix(')')?;
@@ -426,10 +461,21 @@ pub fn of(id: StyleId, value: &StyleValue) -> Result<Option<(Unit, f32)>, StyleV
     let StyleValue::Text(text) = value else {
         return Ok(None);
     };
-    let Some((unit, n)) = parse(text) else {
+    checked(id, parse(text))
+}
+
+fn checked(
+    id: StyleId,
+    length: Option<(Unit, f32)>,
+) -> Result<Option<(Unit, f32)>, StyleValueError> {
+    let Some((unit, n)) = length else {
         return Ok(None);
     };
-    if matches!(unit, Unit::TextStyle(_) | Unit::TextStyleAtMost(_)) && id != StyleId::FontSize {
+    if matches!(
+        unit,
+        Unit::TextStyle(_) | Unit::TextStyleAtMost(_) | Unit::ScaledFont(_)
+    ) && id != StyleId::FontSize
+    {
         return Err(StyleValueError::WrongKind {
             style: id,
             expected: "a length: a text style is a `font-size`",
@@ -502,7 +548,7 @@ pub(crate) fn pixels_text(
     {
         return Ok(None);
     }
-    let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+    let t = text.trim_ascii();
     let px = t.len() > 2
         && t.get(t.len() - 2..)
             .is_some_and(|u| u.eq_ignore_ascii_case("px"));
@@ -530,7 +576,7 @@ fn unitless_zero(id: StyleId, value: &StyleValue) -> Option<StyleValue<'static>>
     if id.codec() == StyleCodec::LineHeight || !(admits_relative(id) || stroke) {
         return None;
     }
-    let n = super::parse_css_number(text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']))?;
+    let n = super::parse_css_number(text.trim_ascii())?;
     (n == 0.0).then_some(StyleValue::Number(0.0))
 }
 
@@ -538,7 +584,7 @@ fn percent(value: &StyleValue) -> Option<f32> {
     let n = match value {
         StyleValue::Percent(n) => *n,
         StyleValue::Text(text) => {
-            let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+            let t = text.trim_ascii();
             super::parse_css_number(t.strip_suffix('%')?)?
         }
         _ => return None,
@@ -548,23 +594,13 @@ fn percent(value: &StyleValue) -> Option<f32> {
 
 type PreparedLength = (Option<(Unit, f32)>, Option<StyleValue<'static>>);
 
-/// Dispatch a length by its final byte, after CSS whitespace. Viewport units
-/// share final bytes with cell and pixel lengths, so those try both parsers.
+/// Read platform lengths before font math. For numeric lengths, check the
+/// suffix to distinguish pixels and cells from viewport units like vmax and vh.
 #[doc(hidden)]
 pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleValueError> {
-    // A text style is a keyword, so no last byte tells it: every name and
-    // alias begins `-` (LLP 1115 D3), which only a negative length shares.
     if let StyleValue::Text(text) = value {
-        let dashed = text
-            .trim_start_matches(['\t', '\n', '\u{c}', '\r', ' '])
-            .starts_with('-');
-        if (dashed
-            && (text_style(text).is_some() || named_length(text).is_some() || is_system(text)))
-            || text_style_at_most(text).is_some()
-            || concentric(text).is_some()
-            || line_gap(text).is_some()
-        {
-            let relative = of(id, value)?;
+        if let Some(length) = keyword(text) {
+            let relative = checked(id, Some(length))?;
             let converted = relative.as_ref().map(|r| provisional(id, r));
             return Ok((relative, converted));
         }
@@ -587,37 +623,19 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
             return Ok((Some(relative), Some(converted)));
         }
     }
-    let last = match value {
-        StyleValue::Text(text) => text
-            .trim_end_matches(['\t', '\n', '\u{c}', '\r', ' '])
-            .as_bytes()
-            .last()
-            .copied(),
-        _ => None,
+    let StyleValue::Text(text) = value else {
+        return Ok((None, None));
     };
-    match last {
-        Some(b'm' | b'M' | b'w' | b'W' | b'n' | b'N') => {
-            let relative = of(id, value)?;
+    let text = text.trim_ascii();
+    match text.as_bytes() {
+        [.., b'p' | b'P', b'x' | b'X'] => Ok((None, pixels_text(id, value)?)),
+        [.., b'c' | b'C' | b'l' | b'L', b'h' | b'H'] => Ok((None, super::cells::of(id, value)?)),
+        [.., b'm' | b'M' | b'w' | b'W' | b'n' | b'N' | b'h' | b'H' | b'x' | b'X'] => {
+            let relative = checked(id, numeric(text))?;
             let converted = relative.as_ref().map(|r| provisional(id, r));
             Ok((relative, converted))
         }
-        Some(b'h' | b'H') => {
-            let relative = of(id, value)?;
-            let converted = match &relative {
-                Some(r) => Some(provisional(id, r)),
-                None => super::cells::of(id, value)?,
-            };
-            Ok((relative, converted))
-        }
-        Some(b'x' | b'X') => {
-            let relative = of(id, value)?;
-            let converted = match &relative {
-                Some(r) => Some(provisional(id, r)),
-                None => pixels_text(id, value)?,
-            };
-            Ok((relative, converted))
-        }
-        Some(b'0'..=b'9' | b'.') => Ok((None, unitless_zero(id, value))),
+        [.., b'0'..=b'9' | b'.'] => Ok((None, unitless_zero(id, value))),
         _ => Ok((None, None)),
     }
 }
@@ -781,6 +799,8 @@ mod tests {
             "1remx",
             "1ch",
             "1.5LH",
+            "1.5vH",
+            "1.5VMax",
             "-2ch",
             "1e1lh",
             "ch",
@@ -1167,6 +1187,7 @@ mod tests {
         for (text, least) in [
             ("-exact-concentric", 0.0),
             (" -Exact-Concentric ", 0.0),
+            ("\u{a0}-exact-concentric\u{a0}", 0.0),
             ("max(24px, -exact-concentric)", 24.0),
             ("MAX( -exact-concentric , 2.5px )", 2.5),
         ] {

@@ -266,7 +266,7 @@ impl Parser<'_> {
         if !matches!(self.peek_kind(), TokenKind::Dedent) {
             return self.err(
                 "syntax-expected-expression",
-                "a `fn`'s body is `let` bindings followed by one result expression",
+                "an indented value is `let` bindings followed by one result expression",
             );
         }
         self.next(); // Dedent
@@ -543,7 +543,7 @@ impl Parser<'_> {
         let value = self.apply_physical_unit(value)?;
         self.unquoted_unit(&aname, &value)?;
         if !allow_expr {
-            let timeline = matches!(aname.as_str(), "animation-timeline" | "animationTimeline")
+            let timeline = matches!(aname.as_ref(), "animation-timeline" | "animationTimeline")
                 && matches!(value, Expr::Ident(..));
             if !timeline && !matches!(value, Expr::Number(..) | Expr::Str(..) | Expr::Bool(..)) {
                 return Err(SyntaxError {
@@ -558,7 +558,7 @@ impl Parser<'_> {
         }
         self.record_extent(aspan);
         Ok(Attr {
-            name: aname,
+            name: aname.into_owned(),
             value,
             span: aspan,
             written: true,
@@ -772,7 +772,7 @@ impl Parser<'_> {
                         loop {
                             match q.peek_kind().clone() {
                                 TokenKind::Str(s) => words.push(SourceWord::Quoted(s)),
-                                TokenKind::Ident(w) => words.push(SourceWord::Bare(w)),
+                                TokenKind::Ident(w) => words.push(SourceWord::Bare(w.into_owned())),
                                 TokenKind::Number(_) => {
                                     let spelling = q.number_spelling(q.peek().span).to_owned();
                                     words.push(SourceWord::Number(spelling));
@@ -827,7 +827,7 @@ impl Parser<'_> {
                 loop {
                     match p.peek_kind().clone() {
                         TokenKind::Str(s) => words.push(SourceWord::Quoted(s)),
-                        TokenKind::Ident(w) => words.push(SourceWord::Bare(w)),
+                        TokenKind::Ident(w) => words.push(SourceWord::Bare(w.into_owned())),
                         TokenKind::Number(_) => {
                             let spelling = p.number_spelling(p.peek().span).to_owned();
                             words.push(SourceWord::Number(spelling));
@@ -999,8 +999,10 @@ impl Parser<'_> {
     pub(super) fn parse_source_target(&mut self, owner: Span) -> R<String> {
         let first = self.source_ident(owner)?;
         if self.eat_punct(".") {
-            let (ep, _) = self.ident()?;
-            if let Some(lowered) = self
+            let (ep, at) = self.ident()?;
+            if self.namespaces.contains_key(&first) {
+                Ok(self.namespace_member(&first, ep, at))
+            } else if let Some(lowered) = self
                 .names
                 .vnext()
                 .and_then(|v| v.api_aliases.get(&(first.clone(), ep.clone())))

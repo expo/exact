@@ -91,9 +91,38 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
 }
 
 #[test]
+fn an_svg_load_uses_the_default_viewport_only_when_the_action_reads_it() {
+    let app = TempDir::new().unwrap();
+    let assets = app.path().join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    fs::write(
+        assets.join("plain.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>"#,
+    )
+    .unwrap();
+    for (parameter, pixels) in [("", (27, 27)), ("(e: ImageLoadEvent)", (900, 450))] {
+        let source = format!(
+            r#"component App:
+  state ready = false
+  action loaded{parameter}:
+    ready = true
+  view:
+    image "assets/plain.svg" load=loaded
+"#
+        );
+        let (plan, map) =
+            contract::compile_path_source_mapped(&app.path().join("app.contract"), &source)
+                .unwrap();
+        exact_apple_stamp::stamp::bake_svg_images(app.path(), &plan, &map).unwrap();
+        let png = Pixmap::load_png(app.path().join("ExactImages/assets/plain.svg.3x.png")).unwrap();
+        assert_eq!((png.width(), png.height()), pixels);
+    }
+}
+
+#[test]
 fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
     let app = TempDir::new().unwrap();
-    let (_, map) = contract::compile_path_source_mapped(
+    let (plan, map) = contract::compile_path_source_mapped(
         &app.path().join("app.contract"),
         r#"component App:
   state names = ["assets/marks/first.svg", "assets/marks/later.SVG", "assets/marks/bad.svg", "assets/marks/huge.svg"]
@@ -115,7 +144,7 @@ fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
     fs::write(dir.join("bad.svg"), "<svg bad").unwrap();
     let huge = include_str!("../marks/path.svg").replace("width=\"28\"", "width=\"4097\"");
     fs::write(dir.join("huge.svg"), huge).unwrap();
-    exact_apple_stamp::stamp::bake_svg_images(bundle.path(), &map).unwrap();
+    exact_apple_stamp::stamp::bake_svg_images(bundle.path(), &plan, &map).unwrap();
     let images = bundle.path().join("ExactImages/assets/marks");
     assert_eq!(fs::read_dir(&images).unwrap().count(), files.len());
     for name in files {
@@ -127,7 +156,7 @@ fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
 #[test]
 fn interpolated_names_do_not_select_other_staged_files() {
     let app = TempDir::new().unwrap();
-    let (_, map) = contract::compile_path_source_mapped(
+    let (plan, map) = contract::compile_path_source_mapped(
         &app.path().join("app.contract"),
         r#"component App:
   view:
@@ -141,7 +170,7 @@ fn interpolated_names_do_not_select_other_staged_files() {
     fs::create_dir_all(&icons).unwrap();
     fs::write(icons.join("a.svg"), include_str!("../marks/path.svg")).unwrap();
     fs::write(icons.join("unrelated.svg"), "<svg bad").unwrap();
-    exact_apple_stamp::stamp::bake_svg_images(app.path(), &map).unwrap();
+    exact_apple_stamp::stamp::bake_svg_images(app.path(), &plan, &map).unwrap();
     assert!(!app.path().join("ExactImages").exists());
 }
 

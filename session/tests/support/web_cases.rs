@@ -294,7 +294,9 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
     let work = include_str!("../../../session/web/work.mjs");
     fs::write(tools.join("session/web/work.mjs"), work).unwrap();
     for (name, source) in files {
-        fs::write(root.join(name), source).unwrap();
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
     }
     let scratch = root.join("scratch");
     fs::create_dir(&scratch).unwrap();
@@ -466,6 +468,14 @@ test "signed in":
   expect text "note" == "old"
   tap "sign-in"
   expect text "code" == "done"
+test "sign-in dropped by a reload":
+  answer call "exactSignIn" with {"ok":true,"code":"","message":"","retryable":false}
+  defer send opened
+  tap "sign-in"
+  reload
+  expect text "state" == "signed-out"
+  tap "sign-in"
+  expect text "state" == "signed-in"
 test "failed sign-in":
   fail call "exactSignIn" as unavailable times 1
   tap "sign-in"
@@ -528,6 +538,71 @@ test "failed sign-in":
     }
 }
 
+/// The page takes the whole account record, also for an app that declares some of its fields. The
+/// account comes from the manifest of the app, not from that of the folder the command runs in.
+#[test]
+#[ignore = "real Chrome and development publications"]
+fn web_sign_in_takes_an_account_with_some_of_its_fields() {
+    let manifest = json!({"name":"Reader","app":{"id":"example.reader","name":"Reader"},
+        "auth":{"kind":"oauth2-pkce","issuer":"https://issuer.example",
+            "authorizationEndpoint":"https://issuer.example/authorize",
+            "tokenEndpoint":"https://issuer.example/token",
+            "userInfoEndpoint":"https://issuer.example/profile",
+            "clientId":"reader","scopes":["openid"],"callback":"example.reader:/oauth",
+            "secret":"auth.access_token","web":{"kind":"cookie-session","session":"/auth/session",
+                "signIn":"/auth/sign-in","signOut":"/auth/sign-out"}}})
+    .to_string();
+    let app = r#"type Account = { state: string }
+type Outcome = { ok: bool }
+component Reader:
+  resource account = exactAccount() as shape Account
+  mutation entered as shape Outcome
+  mutation left as shape Outcome
+  action signIn:
+    send entered = exactSignIn()
+  action signOut:
+    send left = exactSignOut()
+  view:
+    column:
+      text account.state testId="state"
+      button "Sign in" press=signIn testId="sign-in"
+      button "Sign out" press=signOut testId="sign-out"
+"#;
+    let test = r#"test "in and out":
+  answer call "exactSignIn" with { "ok": true }
+  expect text "state" == "signed-out"
+  tap "sign-in"
+  expect text "state" == "signed-in"
+  tap "sign-out"
+  expect text "state" == "signed-out"
+test "answered":
+  answer call "exactAccount" with { "state": "signed-in" }
+  expect text "state" == "signed-in"
+"#;
+    let by_subject = |text: &str| {
+        text.replace("{ state: string }", "{ subject: string }")
+            .replace("account.state", "account.subject")
+            .replace("\"state\": \"signed-in\"", "\"subject\": \"fixture\"")
+            .replace("== \"signed-in\"", "== \"fixture\"")
+            .replace("== \"signed-out\"", "== \"\"")
+    };
+    std::thread::scope(|scope| {
+        for [app, test] in [[app, test].map(String::from), [app, test].map(by_subject)] {
+            let manifest = &manifest;
+            scope.spawn(move || {
+                let files = [
+                    ("app.json", r#"{"auth":7}"#),
+                    ("reader/app.json", manifest),
+                    ("reader/app.contract", &app),
+                    ("reader/app.test.contract", &test),
+                ];
+                let out = run_files("", "reader/app.test.contract", &files);
+                assert_eq!(out["exit_code"], 0, "{out}");
+            });
+        }
+    });
+}
+
 #[test]
 #[ignore = "real Chrome and development publications"]
 fn seeded_web_inputs_need_the_intended_control_and_value() {
@@ -588,6 +663,41 @@ fn seeded_web_inputs_need_the_intended_control_and_value() {
             "{out}"
         );
     }
+}
+
+#[test]
+#[ignore = "real Chrome and development publications"]
+fn seeded_web_presses_an_element_with_several_handlers() {
+    let app = r#"component Probe:
+  state hit = "none"
+  action card:
+    hit = "card"
+  action around:
+    hit = "around"
+  action key(value: string):
+    hit = value
+  view:
+    column:
+      column role="button" testId="around" press=around width="12rem" height=42:
+        column role="menuitem" testId="card" press=card keydown=key width="12rem" height=42:
+          text "Card"
+      text hit testId="hit"
+
+test "card"
+  tap "card"
+  expect text "hit" == "card"
+
+test "around"
+  tap "around"
+"#;
+    let out = run_files("", "Probe.contract", &[("Probe.contract", app)]);
+    let tests = &out["result"]["tests"];
+    assert_eq!(tests[0]["failures"], json!([]), "{out}");
+    let refusal = tests[1]["failures"][0].as_str().unwrap();
+    assert!(
+        refusal.contains("would activate nested control card"),
+        "{out}"
+    );
 }
 
 #[test]

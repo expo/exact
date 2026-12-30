@@ -89,7 +89,7 @@ fn uniforms(frames: &[Frame]) -> Vec<&[u8]> {
 fn float(bytes: &[u8], at: usize) -> f32 {
     f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }
-fn last(stage: &Stage<Canvas<Fog>>, at: usize) -> f32 {
+fn last<S: Shader>(stage: &Stage<Canvas<S>>, at: usize) -> f32 {
     float(uniforms(stage.frames()).last().unwrap(), at)
 }
 
@@ -351,4 +351,32 @@ fn a_new_device_gets_a_picture_before_the_limit_allows_the_next() {
     stage.lose();
     stage.run(SECOND / 10).unwrap();
     assert_eq!(uniforms(stage.frames()).len(), 1);
+}
+
+#[test]
+fn a_bound_clock_survives_coalesced_changes_and_a_pause() {
+    struct Bound;
+    impl Shader for Bound {
+        const ARGS: &'static [Arg] = &[Arg::number("playbackRate"), Arg::list("$clock")];
+        const PIPELINES: &'static [Pipeline] = Fog::PIPELINES;
+        const SIZE: usize = Fog::SIZE;
+        const MEMBERS: &'static [(&'static str, &'static str, usize)] = Fog::MEMBERS;
+    }
+    let mut stage = Stage::<Canvas<Bound>>::new().unwrap();
+    let bind = |at, time, rate| args(given()).with_list("$clock", vec![at, time, rate]);
+    stage.args(&bind(0., 0., 1.)).unwrap();
+    stage.run(SECOND).unwrap();
+    // Five milliseconds at 1 and five at 3 earn 20 ms before the change to 2.
+    stage.args(&bind(1.010, 1.020, 2.)).unwrap();
+    stage.run(SECOND).unwrap();
+    assert!((last(&stage, 0) - 3.).abs() < 0.04);
+    stage.args(&bind(2., 3., 0.)).unwrap();
+    stage.run(SECOND).unwrap();
+    assert_eq!(last(&stage, 0), 3.);
+    let count = stage.frames().len();
+    stage.run(SECOND).unwrap();
+    assert_eq!(count, stage.frames().len());
+    stage.args(&bind(4., 3., 1.)).unwrap();
+    stage.run(SECOND).unwrap();
+    assert!((last(&stage, 0) - 4.).abs() < 0.02);
 }

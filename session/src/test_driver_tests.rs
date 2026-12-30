@@ -17,6 +17,8 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/account_tests.rs"]
+mod account_tests;
 #[path = "test_driver_tests/activities_tests.rs"]
 mod activities_tests;
 #[path = "test_driver_tests/burst_tests.rs"]
@@ -62,6 +64,8 @@ mod mutation_guide_tests;
 mod off_screen_tests;
 #[path = "test_driver_tests/opened_http_tests.rs"]
 mod opened_http_tests;
+#[path = "test_driver_tests/script_actor_screen_tests.rs"]
+mod script_actor_screen_tests;
 #[path = "test_driver_tests/script_actor_tests.rs"]
 mod script_actor_tests;
 #[path = "test_driver_tests/script_http_tests.rs"]
@@ -70,6 +74,8 @@ mod script_http_tests;
 mod script_secrets_tests;
 #[path = "test_driver_tests/shared_stream_tests.rs"]
 mod shared_stream_tests;
+#[path = "test_driver_tests/sound_tests.rs"]
+mod sound_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
@@ -85,14 +91,20 @@ mod unusable_reply_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
+#[path = "test_driver_tests/own_file_tests.rs"]
+mod own_file_tests;
 #[path = "test_driver_tests/reload_tests.rs"]
 mod reload_tests;
 #[path = "test_driver_tests/remember_layout_tests.rs"]
 mod remember_layout_tests;
+#[path = "test_driver_tests/reminder_tests.rs"]
+mod reminder_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
 
+#[path = "test_driver_tests/answer_body_tests.rs"]
+mod answer_body_tests;
 #[path = "test_driver_tests/authored_scroll_tests.rs"]
 mod authored_scroll_tests;
 #[path = "test_driver_tests/file_input_tests.rs"]
@@ -105,6 +117,8 @@ mod picture_tests;
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
 mod select_text_tests;
+#[path = "test_driver_tests/sequence_tests.rs"]
+mod sequence_tests;
 #[path = "test_driver_tests/setting_address_tests.rs"]
 mod setting_address_tests;
 #[path = "test_driver_tests/target_tests.rs"]
@@ -1260,8 +1274,7 @@ test "second"
     }
     let build = crate::cli::AppBuilder {
         typescript: |input| build(input.app, input.declarations, input.sources),
-        rust: |_, _| Ok(None),
-        web: |_| false,
+        web: |_, _, _| false,
     };
     let mode = CompileMode::Authored;
     let plan = crate::startup::suite_source(&dir.0, mode).unwrap();

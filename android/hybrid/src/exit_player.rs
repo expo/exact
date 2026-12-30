@@ -1,6 +1,6 @@
 //! How an element looks while it plays `-exact-exit-animation` (LLP 1063).
+use crate::keyframes::wire::decode_base64_wire;
 use exact_motion::{Animations, Change, Engine, Property, Value};
-use exact_scene::motion::decode_base64_wire;
 
 const NODE: u64 = 1;
 
@@ -60,7 +60,7 @@ impl Exit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_scene::motion::{WireAnim, WireEasing, WireStop};
+    use crate::keyframes::wire::{WireAnim, WireEasing, WireStop};
 
     const EMPTY: WireStop = WireStop {
         offset: 1.,
@@ -83,9 +83,11 @@ mod tests {
             direction: 0,
             fill_mode: 0,
             easing: WireEasing::Linear,
+            transforms: Vec::new(),
+            transform_stops: 0,
             stops: vec![stop],
         };
-        let wire = exact_scene::motion::encode_base64_motion(&[], &[anim], None).unwrap();
+        let wire = crate::keyframes::wire::encode_base64_motion(&[], &[anim], None).unwrap();
         Exit::play(&wire, [100., 40.], [10., 0., 1., 1., 0., 0.8])
     }
 

@@ -1,18 +1,14 @@
-diff --git a/engine/core/src/journal.rs b/engine/core/src/journal.rs
-index 80d144e70..410d057d3 100644
+# test: exact-core all turn_laws::generated_core_turns_keep_the_turn_laws
+# expect: Cancel(33): want None, got Some(StaleSlot)
 --- a/engine/core/src/journal.rs
 +++ b/engine/core/src/journal.rs
-@@ -214,11 +214,8 @@ impl TxnJournal {
+@@ -449,7 +449,8 @@
                  }
                  Undo::MetaPage(slot) => session.arena.rows.discard_page(slot)?,
                  Undo::Meta(slot, old, previous) => {
--                    *session
--                        .arena
--                        .rows
--                        .get_mut(slot)
--                        .ok_or(CoreFault::OutOfBounds)? = old;
+-                    session.arena.rows.restore(slot, old)?;
 +                    // Seed: a refused turn keeps a slot's new metadata.
 +                    let _ = old;
-                     *self
-                         .meta_marks
-                         .get_mut(slot)
+                     self.meta_marks.restore(slot, previous)?;
+                 }
+                 Undo::NodePage(slot) => session.nodes.rows.discard_page(slot)?,

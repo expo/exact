@@ -31,8 +31,10 @@
   },
   "entry_flags": {
     "infinite": 1,
-    "paused": 2
+    "paused": 2,
+    "transforms": 4
   },
+  "max_transform_samples": 60,
   "prop_mask": {
     "opacity": 1,
     "translate": 2,
@@ -54,8 +56,16 @@
   "view_consumers": { "y": 4294967294, "x": 4294967295 },
   "timeline_axis_flags": {
     "horizontal": 1,
-    "drag": 2
+    "drag": 2,
+    "view": 4
   },
+  "view_ranges": ["cover", "contain", "entry", "exit", "entry_crossing", "exit_crossing"],
+  "view_source": [
+    ["name", "u32"],
+    ["horizontal", "u8"],
+    ["percent_mask", "u8"],
+    ["inset", "f32[2]"]
+  ],
   "timeline": [
     ["source", "u32"],
     ["consumer", "u32"],
@@ -64,7 +74,8 @@
     ["start", "f32"],
     ["end", "f32"],
     ["scope_count", "u16"],
-    ["scope", "u32[scope_count]"]
+    ["scope", "u32[scope_count]"],
+    ["view", "view_source if axis_flags.view"]
   ],
   "header": {
     "bytes": 7,

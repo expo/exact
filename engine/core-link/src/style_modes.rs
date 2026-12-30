@@ -5,6 +5,13 @@ use exact_core_plan::{modes, BindingKey};
 use exact_kernel_style::{style::theme, StyleId};
 use exact_plan::{BindingsRow, Plan, Value};
 
+/// Whether a box keeps the token of this colour and resolves it in its mode. A text inherits its
+/// colour as a token, so that each box below reads its own mode's, and a line has the colour of the
+/// box that draws it.
+fn names_token(binding: &BindingsRow) -> bool {
+    binding.is_style(StyleId::TextColor) || binding.is_style(StyleId::TextDecorationColor)
+}
+
 /// `declared` is the default mode's answer, and `read` the tokens it came from. `None` where
 /// the engine cannot carry a value for each mode.
 pub(super) fn vary(
@@ -22,7 +29,7 @@ pub(super) fn vary(
     #[cfg(exact_dials)]
     let mut dials = Vec::new();
     #[cfg(exact_dials)]
-    let follows = binding.id != StyleId::TextColor as u16 && super::dials::any(plan, read);
+    let follows = !names_token(binding) && super::dials::any(plan, read);
     #[cfg(exact_dials)]
     if follows {
         values.clear();
@@ -62,9 +69,20 @@ pub(super) fn vary(
         };
         by.push(at);
     }
-    if binding.is_style(StyleId::TextColor) {
-        // A text inherits its colour as a token, so that each box below reads its own mode's.
+    if names_token(binding) {
         let row = modes::token(plan, value.as_str()?.trim())?;
+        // The scene has no place for the role of a line's colour.
+        let role_free = |text| {
+            let ink = super::parse_with_roles(plan, &modes::INK, &Value::str(text), Roles::Scene);
+            ink.is_some_and(|ink| {
+                let role = |d: &_| matches!(d, Declaration::Set(StyleValue::ColorRole(_)));
+                !ink.in_modes().iter().any(role)
+            })
+        };
+        let token = &plan.theme[usize::from(row) - 1];
+        if !binding.is_style(StyleId::TextColor) && !modes::slices(plan, token).all(role_free) {
+            return None;
+        }
         let mut role = false;
         for value in &values {
             match value {

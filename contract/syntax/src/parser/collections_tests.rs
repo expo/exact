@@ -20,13 +20,13 @@ fn the_origin_order_census_admits_the_declared_directions_only() {
 
     let seeded = &[(None, false), (Some("asc"), false), (Some("down"), true)];
     let written = source(Some("desc"));
-    let mut parser = Parser::for_file(crate::Lexer::tokenize(&written, 1).unwrap(), &written);
+    let mut parser = Parser::for_file(crate::Lexer::source_tokens(&written, 1).unwrap(), &written);
     let error = parser.collection(seeded).unwrap_err();
     assert_eq!(error.id, "syntax-collection-order-field-count");
     assert!(error.message.contains("`order (field down)`"));
 
     let written = source(Some("down"));
-    let mut parser = Parser::for_file(crate::Lexer::tokenize(&written, 1).unwrap(), &written);
+    let mut parser = Parser::for_file(crate::Lexer::source_tokens(&written, 1).unwrap(), &written);
     parser.collection(seeded).unwrap();
     let decl = &parser.names.collections.as_ref().unwrap().declarations[0];
     assert_eq!((decl.order.as_str(), decl.descending), ("name", true));

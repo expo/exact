@@ -561,7 +561,7 @@ ${rows}`;
     for (const [engine, br] of [['firefox', firefox], ...(webkit ? [['webkit', webkit]] : [])]) {
       await expectReject(() => drive(br, publish('commit-select',mode,fixture('controlled','select')),
         page => compositionOnce(page, engine, 'select'),
-        html => seed(html, 'n._ending=n.value;', 'n._ending=false;')),
+        html => seed(html, 'n._ending=n.value;', 'n._ending=null;')),
         'composition reader count');
     }
   });
@@ -844,7 +844,7 @@ ${rows}`;
       await drive(chromium, page, page => leave(page, 'blurred'));
       // Seed: the commit reads the focused node's row instead of what its listener's attachment
       // wrote (the `_events` entry where rows carry several handlers, else `_retireBlur`).
-      const read = shape === 'handlers' ? "document.activeElement._events?.['blur:Listener']" : 'document.activeElement._retireBlur';
+      const read = shape === 'handlers' ? 'document.activeElement._events?.blur' : 'document.activeElement._retireBlur';
       const rowRead = html => seed(html, read, "document.activeElement?._row?.event?.[0]==='blur'");
       await drive(chromium, page, page => leave(page, shape === 'handlers' ? 'Bwaiting' : 'waiting'), rowRead);
     });
@@ -869,7 +869,7 @@ ${rows}`;
       await drive(chromium, page, page => leave(page, 'blurred'), null, holdClock);
       // Seed: the commit reads the focused node's row, which a row of several handlers and a
       // node with no binding do not have.
-      const read = shape === 'handlers' ? "document.activeElement._events?.['blur:Listener']" : 'document.activeElement._retireBlur';
+      const read = shape === 'handlers' ? 'document.activeElement._events?.blur' : 'document.activeElement._retireBlur';
       const rowRead = html => seed(html, read, "document.activeElement?._row?.event?.[0]==='blur'");
       await drive(chromium, page, page => leave(page, 'waiting'), rowRead, holdClock);
     });

@@ -99,3 +99,115 @@ fn seeded_closing_a_stream_frees_a_waiting_sender_and_runs_its_hooks() {
     sender.on_close(move || told.send("now").unwrap());
     assert_eq!(closed.recv_timeout(LIMIT), Ok("now"));
 }
+
+#[test]
+fn overflowing_a_reader_keeps_its_first_64_values() {
+    let (sender, line, mail) = sender(StreamContract::Lossless { capacity: 64 });
+    for i in 0..64 {
+        assert!(sender.send_or_fail(i as f64));
+    }
+    assert!(!sender.send_or_fail(64.));
+    assert!(!sender.send_or_fail(65.));
+    assert_eq!(mail.take(true).len(), 1);
+    assert_eq!(taken(&line), (1, (0..64).map(f64::from).collect()));
+    assert!(!sender.send_or_fail(66.));
+}
+
+#[cfg(feature = "services")]
+#[test]
+fn global_pointer_requires_activation_and_drains_before_overflow() {
+    use crate::providers::*;
+    use crate::{Answer, Calls};
+    use exact_module_schema::local;
+    use std::fs;
+    struct Recorder(std::sync::mpsc::Sender<Sender<Json>>);
+    impl Service for Recorder {
+        fn invoke(&mut self, ctx: &Context, method: &str, _: &Fields) -> Result<Json, String> {
+            if method == "startListening" {
+                return Ok(Json::Bool(true));
+            }
+            assert_eq!(method, "presses");
+            self.0.send(ctx.sender()?).unwrap();
+            Ok(Json::Null)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (name, contents) in local::install::files("global-pointer").unwrap() {
+        let path = root.join("modules/global-pointer").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    fs::write(
+        root.join("app.json"),
+        r#"{
+        "app":{"id":"example.guide","name":"Guide"},
+        "packages":["local/global-pointer"],
+        "grants":["device.global-pointer"]
+    }"#,
+    )
+    .unwrap();
+    let page = root.join("app.contract");
+    fs::write(
+        &page,
+        include_str!(
+            "../../../../../modules/schema/src/local/install/global-pointer/example.contract"
+        ),
+    )
+    .unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&page, "windows").unwrap()
+    else {
+        panic!()
+    };
+    let schema = local::load(root, "local/global-pointer", Target::Windows).unwrap();
+    exact_module_schema::codegen::generate_windows(&schema).unwrap();
+    let mut grants = SessionGrants::default();
+    grants.allow_capability("device.global-pointer");
+    let (send, opened) = channel();
+    let package = Package {
+        schema,
+        open: Box::new(move || Box::new(Recorder(send))),
+        library: None,
+    };
+    let mut services =
+        Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
+    let mail = Arc::<Mailbox>::default();
+    let source = services
+        .gate
+        .exports
+        .iter()
+        .find(|(_, e)| e.operation == "startListening")
+        .unwrap()
+        .0
+        .clone();
+    services.call(&source, &[], Answer::to(1, mail.clone()));
+    let Some(Mail::Called(1, Err(error))) = mail.take(true).pop() else {
+        panic!("start without a press")
+    };
+    assert!(
+        error.message.contains("UserActivationRequired"),
+        "{error:?}"
+    );
+
+    let mut host = crate::Host::boot(plan, "/", services, (), (480, 360)).unwrap();
+    let (wake, ready) = channel();
+    host.wake_with(Box::new(move || {
+        let _ = wake.send(());
+    }));
+    host.frame().unwrap();
+    host.press(host.find("record").unwrap()).unwrap();
+    ready.recv_timeout(LIMIT).unwrap();
+    host.settle().unwrap();
+    let sender = opened.recv_timeout(LIMIT).unwrap();
+    for i in 0..65 {
+        let value = serde_json::json!({"kind":"down","screenX":i,"screenY":0,"button":0,
+            "shiftKey":false,"ctrlKey":false,"altKey":false,"metaKey":false,"time":i});
+        assert_eq!(sender.send_or_fail(value), i < 64);
+    }
+    drop(sender);
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.text("steps").as_deref(), Some("Steps: 64"));
+    assert!(host.find("overflow").is_some());
+}

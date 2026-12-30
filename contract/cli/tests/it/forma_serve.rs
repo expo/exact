@@ -5,16 +5,15 @@
 //! Linux only.
 #![cfg(unix)]
 
+use crate::folder::Folder;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 const CLONE: &str = include_str!("../../../../forma/tests/fmt/bluesky-clone.forma");
 
-pub(crate) fn app(tag: &str, design: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-forma-serve-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+pub(crate) fn app(design: &str) -> Folder {
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"a\"\n",
@@ -135,7 +134,7 @@ pub(crate) fn digest(path: &std::path::Path) -> String {
 
 #[test]
 fn reads_answer_on_the_clones_design() {
-    let dir = app("reads", CLONE);
+    let dir = app(CLONE);
     let mut s = Serve::start(&dir, &[]);
     let (hello, _) = s.ask(json!({"method": "hello", "client": "test"}));
     assert_eq!(hello["ok"]["protocol"], "forma/1.18");
@@ -174,12 +173,11 @@ fn reads_answer_on_the_clones_design() {
     // Each read names the digests it read, as describe does.
     assert_eq!(resolve["ok"]["files"], describe["ok"]["files"], "{resolve}");
     assert_eq!(explain["ok"]["files"], describe["ok"]["files"], "{explain}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_transaction_writes_a_line_its_inverse_undoes_and_a_stale_digest_conflicts() {
-    let dir = app("write", CLONE);
+    let dir = app(CLONE);
     // A view naming one token, which the plan keeps (D7).
     std::fs::write(
         dir.join("app.contract"),
@@ -244,12 +242,11 @@ fn a_transaction_writes_a_line_its_inverse_undoes_and_a_stale_digest_conflicts()
     let (again, _) =
         s.ask(json!({"method": "undo", "client": "one", "inverse": done["ok"]["inverse"]}));
     assert!(again["error"].is_object());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_second_server_for_the_app_refuses_to_start() {
-    let dir = app("lock", CLONE);
+    let dir = app(CLONE);
     let mut first = Serve::start(&dir, &[]);
     first.ask(json!({"method": "hello"}));
     let second = Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -259,12 +256,11 @@ fn a_second_server_for_the_app_refuses_to_start() {
         .unwrap();
     assert!(!second.status.success());
     assert!(String::from_utf8_lossy(&second.stderr).contains("another forma server"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_commit_killed_between_its_renames_is_completed_on_restart() {
-    let dir = app("crash", CLONE);
+    let dir = app(CLONE);
     std::fs::write(
         dir.join("brand.forma"),
         "forma brand\n\ntheme\n  brand.ink = #101010\n",
@@ -301,7 +297,6 @@ fn a_commit_killed_between_its_renames_is_completed_on_restart() {
         .unwrap()
         .contains("#202020"));
     assert!(!dir.join(".exact/forma.journal").exists());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const SMALL: &str = "forma small
@@ -321,7 +316,7 @@ theme
 
 #[test]
 fn reads_name_the_chain_the_checker_resolved_and_a_residuals_fallback() {
-    let dir = app("chain", SMALL);
+    let dir = app(SMALL);
     let mut s = Serve::start(&dir, &[]);
     let (explain, _) = s.ask(json!({"method": "explain", "token": "edge"}));
     assert_eq!(explain["ok"]["names"], json!(["base", "ink"]), "{explain}");
@@ -351,13 +346,11 @@ fn reads_name_the_chain_the_checker_resolved_and_a_residuals_fallback() {
     // A read of a file that is not the design's is refused.
     let (other, _) = s.ask(json!({"method": "describe", "file": "../app.forma"}));
     assert!(other["error"].is_object());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn describe_names_each_tokens_pairs_and_the_contrast_warnings() {
     let dir = app(
-        "pairs",
         "forma t\n\ntheme\n  ground = #ffffff\n  ink = #767676  pair=ground,Canvas\n  faint = #eeeeee  pair=ground\n",
     );
     let mut s = Serve::start(&dir, &[]);
@@ -384,12 +377,11 @@ fn describe_names_each_tokens_pairs_and_the_contrast_warnings() {
             .starts_with("`faint` on `ground`"),
         "{describe}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn requests_are_typed_bounded_and_attributed() {
-    let dir = app("strict", SMALL);
+    let dir = app(SMALL);
     let file = dir.join("app.forma");
     let mut s = Serve::start(&dir, &[]);
     let seen = digest(&file);
@@ -430,12 +422,11 @@ fn requests_are_typed_bounded_and_attributed() {
     }
     let (hello, _) = s.ask(json!({"method": "hello"}));
     assert_eq!(hello["ok"]["protocol"], "forma/1.18");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn an_undo_holds_while_its_own_file_does_and_dies_with_its_server() {
-    let dir = app("undo", SMALL);
+    let dir = app(SMALL);
     std::fs::write(
         dir.join("brand.forma"),
         "forma brand\n\ntheme\n  brand.ink = #101010\n",
@@ -461,7 +452,6 @@ fn an_undo_holds_while_its_own_file_does_and_dies_with_its_server() {
     let (old, _) = s.ask(json!({"method": "undo", "inverse": second["ok"]["inverse"]}));
     assert!(old["error"].is_object(), "{old}");
     assert!(std::fs::read_to_string(&brand).unwrap().contains("#202020"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A journal by hand, and whether a server starts over it.
@@ -476,7 +466,7 @@ fn start_over(dir: &std::path::Path, journal: Value) -> std::process::Output {
 
 #[test]
 fn a_journal_that_leaves_the_app_or_lost_its_text_is_kept_and_refused() {
-    let dir = app("journal", SMALL);
+    let dir = app(SMALL);
     std::fs::create_dir_all(dir.join(".exact")).unwrap();
     let outside = dir.with_extension("outside");
     std::fs::write(&outside, "keep").unwrap();
@@ -562,7 +552,6 @@ fn a_journal_that_leaves_the_app_or_lost_its_text_is_kept_and_refused() {
     assert!(!dir.join(".exact/forma-1-0.tmp").exists());
     assert!(!dir.join(".exact/forma-2-0.tmp").exists());
     let _ = std::fs::remove_file(&outside);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -570,7 +559,7 @@ fn history_plans_param_reverts_as_writable_operations() {
     let v1 = "forma t\n\ntheme\n  ink = #000000\n\nparams\n  PostButton.radius = 8px\n";
     let v2 = v1.replace("8px", "20px");
     let v3 = v2.replace("#000000", "#111111").replace("20px", "30px");
-    let dir = app("history-params", &v3);
+    let dir = app(&v3);
     std::fs::write(
         dir.join("app.contract"),
         "use PostButton from \"./post.contract\"\n\ncomponent App\n  view\n    PostButton()\n",
@@ -617,7 +606,6 @@ fn history_plans_param_reverts_as_writable_operations() {
         );
     }
     drop(s);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// The wire's own requests (LLP 1122 T1): `compare` reads a commit's versions
@@ -628,7 +616,7 @@ fn history_plans_param_reverts_as_writable_operations() {
 fn compare_revert_plan_and_import_plan() {
     const V1: &str = "forma t\n\ntheme\n  ink = #000000\n  edge = #101010\n";
     let v2 = V1.replace("#101010", "#202020");
-    let dir = app("history", &v2);
+    let dir = app(&v2);
     let mut s = Serve::start(&dir, &[]);
     let pair = json!([{"file": "app.forma", "before": V1, "after": v2}]);
     let (compared, _) = s.ask(json!({"method": "compare", "pairs": pair}));
@@ -727,7 +715,6 @@ fn compare_revert_plan_and_import_plan() {
         std::fs::read_to_string(dir.join("app.forma")).unwrap(),
         v2.replace("#202020", "#2a2a2a")
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Live or rebuild by the edit's closure (LLP 1121 D13, stage 4): a token a
@@ -737,7 +724,7 @@ fn compare_revert_plan_and_import_plan() {
 #[test]
 fn propose_judges_live_or_rebuild_by_the_closure() {
     let design = "forma app\n\ntheme\n  brand = #c8102e\n  ink = #111111\n  Canvas = ink\n  CanvasText = #000000\n";
-    let dir = app("closure", design);
+    let dir = app(design);
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"a\" color=\"color-mix(in srgb, brand 60%, white)\"\n",
@@ -775,7 +762,6 @@ fn propose_judges_live_or_rebuild_by_the_closure() {
     // adding it leaves the plan as it is (D7's retention).
     let (added, _) = s.ask(json!({"method": "propose", "ops": [{"op": "add-token", "name": "fresh", "value": "#123456"}]}));
     assert_eq!(added["ok"]["class"], "live", "{added}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `propose` classes by the plan's retained shape, as the compiler keeps tokens (D7) and the
@@ -798,7 +784,7 @@ theme
     let add = json!({"method": "propose", "ops": [{"op": "add-token", "name": "fresh", "value": "#123456"}]});
     let when = |name: &str| json!({"method": "propose", "ops": [{"op": "set-token", "name": name, "when": [{"axis": "tone", "value": "cool"}], "value": "#0a7aff"}]});
     // Bindable: data/Cargo.toml beside app.contract.
-    let bound = app("retained-bound", design);
+    let bound = app(design);
     std::fs::write(bound.join("app.contract"), view).unwrap();
     std::fs::create_dir_all(bound.join("data")).unwrap();
     std::fs::write(
@@ -813,7 +799,7 @@ theme
     assert_eq!(varies["ok"]["class"], "rebuild", "{varies}");
     drop(s);
     // Plain: the view names `ink` alone.
-    let plain = app("retained-plain", design);
+    let plain = app(design);
     std::fs::write(plain.join("app.contract"), view).unwrap();
     let mut s = Serve::start(&plain, &[]);
     let (added, _) = s.ask(add);
@@ -834,8 +820,6 @@ theme
     let (bound_now, _) = s.ask(json!({"method": "propose", "ops": [{"op": "add-token", "name": "fresh", "value": "#123456"}]}));
     assert_eq!(bound_now["ok"]["class"], "rebuild", "{bound_now}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&bound);
-    let _ = std::fs::remove_dir_all(&plain);
 }
 
 /// A synthetic token that comes to fold is a rebuild (the plan's table
@@ -843,7 +827,7 @@ theme
 /// the next value edit is live and carries it.
 #[test]
 fn a_synthetic_token_that_comes_to_fold_is_rebuild_then_live() {
-    let dir = app("gained", "forma app\n\ntheme\n  brand = AccentColor\n");
+    let dir = app("forma app\n\ntheme\n  brand = AccentColor\n");
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"a\" color=\"color-mix(in srgb, brand 60%, white)\"\n",
@@ -860,7 +844,6 @@ fn a_synthetic_token_that_comes_to_fold_is_rebuild_then_live() {
         next["ok"]["synthetic"][0]["expr"],
         "color-mix(in srgb, brand 60%, white)"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An icon naming another in the design too, with and without params:
@@ -879,7 +862,7 @@ fn a_write_that_makes_a_role_vary_by_an_axis_is_refused_as_the_build_would() {
         ("role-axis-alias", &aliased, false),
         ("role-axis-params", &aliased, true),
     ] {
-        let dir = app(tag, design);
+        let dir = app(design);
         if params {
             std::fs::write(dir.join("app.contract"), view).unwrap();
         }
@@ -898,7 +881,6 @@ fn a_write_that_makes_a_role_vary_by_an_axis_is_refused_as_the_build_would() {
             "{tag}: {done}"
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -906,7 +888,7 @@ fn a_write_that_makes_a_role_vary_by_an_axis_is_refused_as_the_build_would() {
 /// before it lands, as the build would: not only at lowering.
 #[test]
 fn a_write_that_makes_a_base_name_a_colour_is_refused() {
-    let dir = app("base-kind", "forma t\n\ntheme\n  ink = #000000\n");
+    let dir = app("forma t\n\ntheme\n  ink = #000000\n");
     let file = dir.join("app.forma");
     let before = std::fs::read_to_string(&file).unwrap();
     let mut s = Serve::start(&dir, &[]);
@@ -928,7 +910,6 @@ fn a_write_that_makes_a_base_name_a_colour_is_refused() {
     let (ok, _) = s.ask(json!({"method": "propose", "ops": [length]}));
     assert!(ok.get("ok").is_some(), "{ok}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `uses` (LLP 1121 stage 4, commit 6): every style row that reads the
@@ -937,10 +918,7 @@ fn a_write_that_makes_a_base_name_a_colour_is_refused() {
 /// is no use.
 #[test]
 fn uses_names_every_site_through_aliases_and_synthetic_tokens() {
-    let dir = app(
-        "uses",
-        "forma app\n\ntheme\n  brand = #0a7aff\n  ink = brand\n  brand-2 = #123456\n",
-    );
+    let dir = app("forma app\n\ntheme\n  brand = #0a7aff\n  ink = brand\n  brand-2 = #123456\n");
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  state pick = \"brand\"\n  state on = false\n  view\n    column\n      text \"brand\" color=\"brand\"\n      text \"b\" color=\"ink\"\n      text \"c\" background-color=\"color-mix(in srgb, brand 60%, white)\"\n      text \"d\" color=\"brand-2\"\n      text \"e\" width=(pick == \"brand\" ? 10 : 20)\n      text \"f\" color=pick\n      text \"g\" color=(on ? \"brand\" : \"brand-2\")\n      text \"h\" font-family=\"brand sans\"\n",
@@ -975,7 +953,6 @@ fn uses_names_every_site_through_aliases_and_synthetic_tokens() {
     assert!(uses["ok"]["plan"].is_string(), "{uses}");
     let (none, _) = s.ask(json!({"method": "uses", "token": "nope"}));
     assert!(none["error"]["message"].is_string(), "{none}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `uses` follows a value into what it is stored in and compared with: an
@@ -984,7 +961,7 @@ fn uses_names_every_site_through_aliases_and_synthetic_tokens() {
 /// an element id (`url(#brand)`), are none.
 #[test]
 fn uses_follows_stores_and_skips_comparisons_and_ids() {
-    let dir = app("uses-flow", "forma app\n\ntheme\n  brand = #0a7aff\n");
+    let dir = app("forma app\n\ntheme\n  brand = #0a7aff\n");
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  state label = \"x\"\n  state ink = \"#000000\"\n  state pick = \"brand\"\n  state copy = \"#000000\"\n  state p = \"br\"\n  action set\n    label = \"brand\"\n    ink = \"#ffffff\"\n  action take\n    copy = pick\n  view\n    column\n      text \"a\" color=ink press=set role=\"button\"\n      text \"b\" color=copy press=take role=\"button\"\n      text \"c\" color=(\"brand\" == p + \"and\" ? \"#111111\" : \"#222222\")\n      text \"d\" fill=\"url(#brand)\"\n",
@@ -998,17 +975,13 @@ fn uses_follows_stores_and_skips_comparisons_and_ids() {
     assert_eq!(sites.len(), 1, "{uses}");
     assert_eq!(sites[0]["line"], 15, "{uses}");
     assert_eq!(sites[0]["via"], json!({"slot": "copy"}));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `uses` follows a value through an action's local (`let`), and reads a
 /// role override by any of its spellings.
 #[test]
 fn uses_follows_locals_and_role_spellings() {
-    let dir = app(
-        "uses-local",
-        "forma app\n\ntheme\n  brand = #0a7aff\n  secondary-label = #445566\n",
-    );
+    let dir = app("forma app\n\ntheme\n  brand = #0a7aff\n  secondary-label = #445566\n");
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  state ink = \"#000000\"\n  action set\n    let chosen = \"brand\"\n    ink = chosen\n  view\n    column\n      text \"a\" color=ink press=set role=\"button\"\n      text \"b\" color=\"secondary-label\"\n",
@@ -1027,12 +1000,11 @@ fn uses_follows_locals_and_role_spellings() {
         .unwrap_or_else(|| panic!("{role}"));
     assert_eq!(sites.len(), 1, "{role}");
     assert_eq!(sites[0]["line"], 9, "{role}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn export_gives_the_dtcg_text_and_keeps_its_baseline_for_import() {
-    let dir = app("export", CLONE);
+    let dir = app(CLONE);
     let mut s = Serve::start(&dir, &[]);
     let (refused, _) = s.ask(json!({"method": "export", "kind": "figma"}));
     assert!(refused["error"]["message"]
@@ -1080,7 +1052,7 @@ fn export_gives_the_dtcg_text_and_keeps_its_baseline_for_import() {
 #[test]
 fn describe_and_resolve_read_an_icon() {
     let design = "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  ink = #000000\n\nicons\n  icon.reply = icon(sf \"bubble.left\", material \"chat_bubble\", svg \"icons/reply.svg\")\n";
-    let dir = app("icon", design);
+    let dir = app(design);
     let mut s = Serve::start(&dir, &[]);
     let (describe, _) = s.ask(json!({"method": "describe"}));
     assert_eq!(
@@ -1102,7 +1074,7 @@ fn describe_and_resolve_read_an_icon() {
 
 #[test]
 fn transaction_conflict_reports_stale_requires_in_sorted_order() {
-    let dir = app("stale-order", "forma t\n\ntheme\n  ink = #111111\n");
+    let dir = app("forma t\n\ntheme\n  ink = #111111\n");
     let mut s = Serve::start(&dir, &[]);
     let app_digest = digest(&dir.join("app.forma"));
     let zero = "0".repeat(64);

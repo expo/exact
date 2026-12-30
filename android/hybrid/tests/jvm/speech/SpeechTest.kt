@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
@@ -13,6 +14,7 @@ data class SpeechSynthesisState(val charIndex: Double, val charLength: Double, v
 data class SpeechSynthesisEnd(val error: String?, val utterance: String)
 data class SpeechSynthesisVoice(val voiceURI: String, val name: String, val lang: String,
     val quality: String, val localService: Boolean, val default: Boolean)
+internal typealias SpeechAudioSession = String
 data class SpeechUtteranceInfo(val id: String)
 
 fun main() {
@@ -60,6 +62,11 @@ fun main() {
     Handler.drain()
     val first = replies[replies.lastIndex - 1].getOrThrow().id
     check(voice.mode == TextToSpeech.QUEUE_ADD && voice.id == replies.last().getOrThrow().id)
+    val unsupported = suspend { speak(call(), "tea", "en", null, false, audioSession = "ambient") }
+    unsupported.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
+    Handler.drain()
+    val refusal = replies.removeAt(replies.lastIndex).exceptionOrNull()
+    check(refusal is ExactCallFailure && refusal.code == "invalidArgument")
     val events = voice.listener
     expect()
     events.onStart(first)
@@ -94,8 +101,11 @@ fun main() {
     check(replies.last().isFailure && voice.id == previous)
     expect()
     readTea()
-    val stop = suspend { cancelSpeech(call()) }
-    stop.startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
+    fun stop(id: String? = null) {
+        val request = suspend { cancelSpeech(call(), id) }
+        request.startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
+    }
+    stop()
     events.onRangeStart(voice.id, 2, 3, 0)
     expect()
 
@@ -133,15 +143,28 @@ fun main() {
     events.onDone(a)
     expect(aEnd, a, null)
     expect(a)
+    stop(a)
     events.onStart(b)
     expect(b)
     readTea(queue = true)
     val c = voice.id
-    stop.startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
+    stop(c)
+    expect(b)
+    stop(b)
     events.onStart(c)
     expect()
     expect(bEnd, b, "interrupted")
     expect(ask(c), c, "canceled")
+    val waiting = say()
+    readTea(queue = true)
+    val behind = voice.id
+    stop(behind)
+    check(ask(waiting)() == null)
+    stop(waiting)
+    events.onStart(waiting)
+    expect()
+    expect(ask(waiting), waiting, "canceled")
+    expect(ask(behind), behind, "canceled")
     val slow = say(0.6)
     check(voice.rate == 0.9f) { "slow ${voice.rate}" }
     events.onStart(slow)
@@ -156,6 +179,7 @@ fun main() {
     val both = listOf(ask(whole), ask(whole))
     events.onStop(slow, true)
     events.onStart(whole)
+    stop(slow)
     events.onDone(whole)
     events.onError(whole, TextToSpeech.ERROR_NETWORK)
     both.forEach { expect(it, whole, null) }

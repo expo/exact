@@ -1,5 +1,6 @@
 //! Which routed apps split, and which cold documents keep their whole activation.
 use super::*;
+use crate::projection::props::idref::linked_part;
 use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, RUN_TIME_DIAL, TOOLS, WINDOW_MODE};
 
 pub(crate) fn can_defer(plan: &Plan) -> bool {
@@ -161,6 +162,7 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
         && plan.mutations.is_empty()
         && !crate::commands::browser(plan)
         && !crate::webmcp::enabled(plan)
+        && plan.module_events.is_empty()
         // The scalar handoff cannot carry a language choice or a pending table.
         && !crate::commands::selected(plan).locale
         && !crate::window_mode::repaints(plan)
@@ -200,6 +202,7 @@ pub(crate) fn admit_stack_entry(plan: &mut Plan) -> Result<(), Box<exact_diag::D
         // A guard reads the fragment through the refused address or the reset comparison.
         plan.facts.route_options.stack_hash = crate::routes::refusable_tabs(plan)
             || crate::routes::codec::guards_take_next(plan)
+            || (0..plan.nodes.len()).any(|site| linked_part(plan, site))
             || reads_entry_fragment(plan, inputs);
     }
     Ok(())

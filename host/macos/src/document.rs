@@ -139,6 +139,23 @@ impl MacosAppConfig {
 
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources! { swift;
+        selected.mac_file_open => [include_str!("../swift/Finder.swift")] else r#"struct MacFileOpens {}
+@inline(__always) func primaryOpensFile(_ app: ExactMacAppDelegate) -> Bool { false }
+"#;
+        selected.mac_file_open && selected.mac_file_read => [include_str!("../swift/FinderReader.swift")];
+        selected.mac_file_open && !selected.mac_file_read => [r#"
+@MainActor func prepareMacViewer(_ url: URL) async throws -> (SessionView) -> Void {
+  try await Task.detached {
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    let file = url.resolvingSymlinksInPath()
+    guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
+      FileManager.default.isReadableFile(atPath: file.path)
+    else { throw CocoaError(.fileReadNoPermission) }
+  }.value
+  return { _ in }
+}
+"#];
         selected.workspace && !selected.document => ["@MainActor func installMacDocumentCommands() { ExactTextDocument.installCommands() }\n"];
         selected.workspace && selected.document => ["@MainActor func installMacDocumentCommands() { ExactTextDocument.installCommands(); installPackageCommands() }\n"];
         !selected.workspace && selected.document => [include_str!("../swift/DocumentCommands.swift")];

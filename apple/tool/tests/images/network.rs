@@ -147,7 +147,15 @@ impl Server {
                         let _ = socket.write_all(&response);
                         return;
                     }
-                    if path.ends_with("/slow") || (reuse.is_some() && path.ends_with("/abort") && attempt == 2) {
+                    if path == "/held/rows" {
+                        let limit = std::time::Instant::now() + Duration::from_secs(50);
+                        while !seen.lock().unwrap().contains_key("/held/release") && std::time::Instant::now() < limit {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                    }
+                    if path == "/arrival/photo" {
+                        thread::sleep(Duration::from_secs(1));
+                    } else if path.ends_with("/slow") || (reuse.is_some() && path.ends_with("/abort") && attempt == 2) {
                         thread::sleep(Duration::from_millis(700));
                     } else if reuse.is_none() {
                         thread::sleep(Duration::from_millis(200));

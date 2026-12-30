@@ -3,17 +3,6 @@ import UIKit
 @inline(__always) private func hasStyledScrollEdge(_: some UIView) -> Bool { false }
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 
-@MainActor func pressEndEvents(_ host: MotionHost, _ control: UIControl) -> UIControl.Event {
-  control.addTarget(host, action: #selector(MotionHost.finishTap), for: .touchUpInside)
-  return [.touchUpOutside, .touchCancel, .touchDragExit]
-}
-
-extension MotionHost {
-  @objc fileprivate func finishTap(_ control: UIControl) {
-    setPressPhase(control, .tapped)
-  }
-}
-
 @MainActor
 func drawDisplayedExit(
   _ view: UIView, over paint: CALayer?, from presented: CALayer?, bounds: CGRect,

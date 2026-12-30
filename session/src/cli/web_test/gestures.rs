@@ -70,7 +70,7 @@ pub(super) fn read<'a>(step: &'a Step, root: &Path) -> Option<Result<Gesture<'a>
             text,
             ..
         } => return Some(Ok(edit(kind, target, json!({ "text": text })))),
-        Step::Drag { .. } => return Some(drag(step)),
+        Step::Drag { release: None, .. } => return Some(drag(step)),
         Step::Pick {
             target,
             failed: true,

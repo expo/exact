@@ -74,7 +74,7 @@ fn seeded_transfer_public_text_keeps_commands_and_rejects_a_swapped_header() {
     let app = describe(root.path(), &plan, false).unwrap();
     assert_eq!(app.provider(&plan).base(), Provider::Commands);
     let mut bytes = encode(&app, &plan).unwrap();
-    let tag = b"transfer-v5";
+    let tag = b"transfer-v6";
     let at = bytes.windows(tag.len()).position(|s| s == tag).unwrap();
     bytes[at..at + tag.len()].copy_from_slice(b"commands-v8");
     let digest = Sha256::digest(&bytes[32..]);
@@ -180,8 +180,8 @@ component App:
         assert!(decode(&bytes).is_ok());
         assert_ne!(plain.provider(&ordinary), app.provider(&plan));
         let mut older = bytes;
-        let pos = older.windows(11).position(|s| s == b"transfer-v5").unwrap();
-        older[pos + 10] = b'4';
+        let pos = older.windows(11).position(|s| s == b"transfer-v6").unwrap();
+        older[pos + 10] = b'5';
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(&older[32..]);
         older[..32].copy_from_slice(&digest);
@@ -286,7 +286,7 @@ component App:
             let runner = app.provider(plan);
             assert_eq!(runner.base(), base);
             assert_eq!(runner.runner(), format!("exact-linux-{name}-transfer"));
-            assert!(runner.protocol().ends_with(&format!("/{name}-transfer-v3")));
+            assert!(runner.protocol().ends_with(&format!("/{name}-transfer-v4")));
             let mut bytes = encode(&app, plan).unwrap();
             let (copy, decoded) = decode_desktop::<false, true>(&bytes).unwrap();
             assert_eq!(copy.provider(&decoded), runner);
@@ -323,5 +323,77 @@ component App:
         assert!(describe(dir, &plan, false).is_err());
         let app = describe(dir, &readonly, false).unwrap();
         assert!(decode(&encode(&app, &plan).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn seeded_transfer_admits_a_target_for_files_without_a_drag_source() {
+    let root = tempfile::tempdir().unwrap();
+    let source = |attributes: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state got: Picked[] = []
+  state status = ""
+  action over:
+    status = "Drop it here"
+  action receive(e: DragEvent):
+    got = e.files
+  action failed(reason: string):
+    status = reason
+  view:
+    column dragenter=over:
+      column drop=receive {attributes}:
+        text status
+"#
+        ))
+        .unwrap()
+    };
+    for attributes in [
+        r#"dropAccept="files""#,
+        r#"dropAccept="image/*, .csv" dragenter=over error=failed"#,
+    ] {
+        let plan = source(attributes);
+        let app = describe(root.path(), &plan, false).expect(attributes);
+        assert_eq!(app.provider(&plan).runner(), "exact-linux-transfer");
+        assert!(decode(&encode(&app, &plan).unwrap()).is_ok());
+    }
+    for (attributes, reason) in [
+        (r#"dropAccept="x-exact/card""#, "needs a drag source"),
+        (r#"dropAccept="text/plain""#, "a list of file types"),
+        (r#"dropAccept="x-exact/card, .csv""#, "a list of file types"),
+        (
+            r#"dropAccept="x-exact/card" error=failed"#,
+            "handlers.drop-error",
+        ),
+    ] {
+        let plan = source(attributes);
+        let refusal = describe(root.path(), &plan, false).err().expect(attributes);
+        assert!(
+            refusal.to_string().contains(reason),
+            "{attributes}: {refusal}"
+        );
+    }
+}
+
+#[test]
+fn seeded_transfer_refuses_a_file_list_that_the_compiler_does_not_write() {
+    let root = tempfile::tempdir().unwrap();
+    let mut plan = contract::compile(
+        r#"component App:
+  state got: Picked[] = []
+  action receive(e: DragEvent):
+    got = e.files
+  view:
+    column drop=receive dropAccept="image/*, .csv":
+      text "Drop it here"
+"#,
+    )
+    .unwrap();
+    let app = describe(root.path(), &plan, false).unwrap();
+    let at = plan.strings.iter().position(|s| s == "image/*, .csv");
+    for list in ["not a filter", "a/b/c", ".csv, *.png", "image/*\0"] {
+        plan.strings.set(at.unwrap(), list);
+        assert!(describe(root.path(), &plan, false).is_err(), "{list:?}");
+        assert!(decode(&encode(&app, &plan).unwrap()).is_err(), "{list:?}");
     }
 }

@@ -18,9 +18,39 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::slice;
 
+#[cfg(feature = "refusals")]
+mod refusals;
+#[cfg(feature = "refusals")]
+pub use refusals::*;
+
+#[derive(Default)]
+struct Refusals {
+    #[cfg(feature = "refusals")]
+    unsaved: Option<Option<exact_delivery::Refusal>>,
+}
+
+impl Refusals {
+    fn recover<T>(
+        &mut self,
+        session: &mut HostSession,
+        change: impl FnOnce(&mut HostSession) -> T,
+    ) -> T {
+        #[cfg(feature = "refusals")]
+        let pending = session.boot_id();
+        let result = change(session);
+        // Quarantine can commit even if reopening the fallback fails.
+        #[cfg(feature = "refusals")]
+        if pending.is_some() && session.boot_id() != pending {
+            self.unsaved = None;
+        }
+        result
+    }
+}
+
 /// Session-owned Apple delivery handle with borrowed FFI output and error buffers.
 pub struct AppleDeliveryHost {
     session: Option<HostSession>,
+    refusals: Refusals,
     reply: Vec<u8>,
     error: String,
 }
@@ -69,6 +99,7 @@ impl AppleDeliveryHost {
         let session = HostSession::launch_json(config_json, prior).map_err(|e| e.to_string())?;
         Ok(Self {
             session: Some(session),
+            refusals: Refusals::default(),
             reply: Vec::new(),
             error: String::new(),
         })
@@ -93,6 +124,7 @@ impl AppleDeliveryHost {
         .map_err(|e| e.to_string())?;
         Ok(Self {
             session: Some(session),
+            refusals: Refusals::default(),
             reply: Vec::new(),
             error: String::new(),
         })
@@ -108,9 +140,9 @@ impl AppleDeliveryHost {
 
     fn perform<T, E: Display>(
         &mut self,
-        apply: impl FnOnce(&mut HostSession) -> Result<T, E>,
+        apply: impl FnOnce(&mut HostSession, &mut Refusals) -> Result<T, E>,
     ) -> Option<T> {
-        match apply(self.session.as_mut()?) {
+        match apply(self.session.as_mut()?, &mut self.refusals) {
             Ok(value) => {
                 self.error.clear();
                 Some(value)
@@ -139,7 +171,7 @@ unsafe fn write_reply<T>(
     out_ptr: *mut *const u8,
     out_len: *mut usize,
     input: Result<T, &'static str>,
-    read: impl FnOnce(&mut HostSession, T) -> exact_delivery::Result<Vec<u8>>,
+    read: impl FnOnce(&mut HostSession, &mut Refusals, T) -> exact_delivery::Result<Vec<u8>>,
 ) -> bool {
     let Some(holder) = raw.cast::<AppleDeliveryHost>().as_mut() else {
         clear_out(out_ptr, out_len);
@@ -152,7 +184,7 @@ unsafe fn write_reply<T>(
             return holder.fail(msg);
         }
     };
-    let Some(bytes) = holder.perform(|session| read(session, input)) else {
+    let Some(bytes) = holder.perform(|session, refusals| read(session, refusals, input)) else {
         clear_out(out_ptr, out_len);
         return false;
     };
@@ -168,6 +200,7 @@ unsafe fn write_reply<T>(
 fn boxed_handle(result: Result<AppleDeliveryHost, String>) -> *mut c_void {
     Box::into_raw(Box::new(result.unwrap_or_else(|error| AppleDeliveryHost {
         session: None,
+        refusals: Refusals::default(),
         reply: Vec::new(),
         error,
     })))
@@ -245,7 +278,7 @@ pub unsafe extern "C" fn exact_delivery_status(
     out_ptr: *mut *const u8,
     out_len: *mut usize,
 ) -> bool {
-    write_reply(raw, out_ptr, out_len, Ok(()), |session, ()| {
+    write_reply(raw, out_ptr, out_len, Ok(()), |session, _, ()| {
         Ok(session.status_json().into_bytes())
     })
 }
@@ -262,7 +295,7 @@ pub unsafe extern "C" fn exact_delivery_open_asset(
     out_len: *mut usize,
 ) -> bool {
     let name = borrowed_str(name, name_len);
-    write_reply(raw, out_ptr, out_len, name, |session, name| {
+    write_reply(raw, out_ptr, out_len, name, |session, _, name| {
         session.open_asset(name)
     })
 }
@@ -286,7 +319,7 @@ unsafe fn change_session<T, E: Display>(
     if let Reply::Release = reply {
         holder.reply = Vec::new();
     }
-    holder.perform(change).is_some()
+    holder.perform(|session, _| change(session)).is_some()
 }
 
 /// # Safety
@@ -384,7 +417,11 @@ pub unsafe extern "C" fn exact_delivery_resume(raw: *mut c_void) -> bool {
 /// `raw` is live and exclusive (or null).
 #[no_mangle]
 pub unsafe extern "C" fn exact_delivery_reject_launch(raw: *mut c_void) -> bool {
-    change_session(raw, Reply::Keep, HostSession::reject_launch)
+    let Some(host) = raw.cast::<AppleDeliveryHost>().as_mut() else {
+        return false;
+    };
+    host.perform(|session, refusals| refusals.recover(session, HostSession::reject_launch))
+        .is_some()
 }
 
 /// # Safety
@@ -439,10 +476,16 @@ pub unsafe extern "C" fn exact_delivery_report_unhealthy(
     out_len: *mut usize,
 ) -> bool {
     let reason = borrowed_str(reason, reason_len);
-    write_reply(raw, out_ptr, out_len, reason, |session, reason| {
-        let next = session.report_unhealthy(reason, now_ms)?;
-        Ok(HostSession::active_release_json(next).into_bytes())
-    })
+    write_reply(
+        raw,
+        out_ptr,
+        out_len,
+        reason,
+        |session, refusals, reason| {
+            let next = refusals.recover(session, |s| s.report_unhealthy(reason, now_ms))?;
+            Ok(HostSession::active_release_json(next).into_bytes())
+        },
+    )
 }
 
 /// Phase 1 of streaming updates: verifies bounded signed metadata and returns missing blob descriptors as JSON.
@@ -459,15 +502,21 @@ pub unsafe extern "C" fn exact_delivery_stage_metadata(
     out_ptr: *mut *const u8,
     out_len: *mut usize,
 ) -> bool {
-    let metadata = match borrowed_slice(metadata, metadata_len) {
-        Ok([]) => Err("metadata JSON must be non-empty"),
-        other => other,
-    };
-    write_reply(raw, out_ptr, out_len, metadata, |session, bytes| {
-        session
-            .stage_metadata_reply_json(bytes, now_unix_secs)
-            .map(String::into_bytes)
-    })
+    let metadata = borrowed_slice(metadata, metadata_len);
+    write_reply(
+        raw,
+        out_ptr,
+        out_len,
+        metadata,
+        |session, _refusals, bytes| {
+            let result = session.stage_metadata_reply_json(bytes, now_unix_secs);
+            #[cfg(feature = "refusals")]
+            if let Err(error) = &result {
+                _refusals.failed(session, session.store().refusal(error, bytes));
+            }
+            result.map(String::into_bytes)
+        },
+    )
 }
 
 fn release_id(sequence: u64, hex: &str) -> Result<ReleaseId, &'static str> {
@@ -493,19 +542,28 @@ pub unsafe extern "C" fn exact_delivery_stage_blob_file(
     path: *const u8,
     path_len: usize,
 ) -> bool {
-    change_session(raw, Reply::Keep, |session| -> Result<(), String> {
-        let id = release_id(sequence, borrowed_str(manifest_hex, manifest_len)?)?;
-        let digest =
-            decode_hex(borrowed_str(digest_hex, digest_len)?).ok_or("invalid blob digest hex")?;
-        let path = borrowed_str(path, path_len)?;
-        if path.is_empty() {
-            return Err("blob file path must be non-empty".into());
-        }
-        let file = File::open(path).map_err(|e| format!("open staged blob {path}: {e}"))?;
-        session
-            .stage_blob_reader(id, digest, file)
-            .map_err(|e| e.to_string())
-    })
+    let Some(holder) = raw.cast::<AppleDeliveryHost>().as_mut() else {
+        return false;
+    };
+    holder
+        .perform(|session, _refusals| -> Result<(), String> {
+            let id = release_id(sequence, borrowed_str(manifest_hex, manifest_len)?)?;
+            let digest = decode_hex(borrowed_str(digest_hex, digest_len)?)
+                .ok_or("invalid blob digest hex")?;
+            let path = borrowed_str(path, path_len)?;
+            if path.is_empty() {
+                return Err("blob file path must be non-empty".into());
+            }
+            let result = File::open(path)
+                .map_err(exact_delivery::Error::Io)
+                .and_then(|file| session.stage_blob_reader(id, digest, file));
+            #[cfg(feature = "refusals")]
+            if let Err(error) = &result {
+                _refusals.failed(session, exact_delivery::Refusal::new(error, sequence));
+            }
+            result.map_err(|e| e.to_string())
+        })
+        .is_some()
 }
 
 /// The device's wall clock. Activation reads it after verifying the candidate and its
@@ -554,7 +612,19 @@ pub unsafe fn activate_with_clock(
         Err(msg) => return holder.fail(msg),
     };
     holder
-        .perform(|session| session.activate(id, now))
+        .perform(|session, _refusals| {
+            #[cfg(feature = "refusals")]
+            let before = session.store().select_launch().ok();
+            let result = session.activate(id, now);
+            #[cfg(feature = "refusals")]
+            match &result {
+                Ok(_) => _refusals.selected(session, before, id),
+                Err(error) => {
+                    _refusals.failed(session, exact_delivery::Refusal::new(error, sequence))
+                }
+            }
+            result
+        })
         .is_some()
 }
 
@@ -593,7 +663,19 @@ pub unsafe fn apply_update_with_clock(
         Err(msg) => return holder.fail(msg),
     };
     holder
-        .perform(|session| session.stage_and_activate_json(bytes, now_unix_secs, now))
+        .perform(|session, _refusals| {
+            #[cfg(feature = "refusals")]
+            let before = session.store().select_launch().ok();
+            let result = session.stage_and_activate_json(bytes, now_unix_secs, now);
+            #[cfg(feature = "refusals")]
+            match &result {
+                Ok(id) => _refusals.selected(session, before, *id),
+                Err(error) => {
+                    _refusals.failed(session, session.store().bundle_refusal(error, bytes))
+                }
+            }
+            result
+        })
         .is_some()
 }
 

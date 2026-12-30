@@ -215,6 +215,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let args = payload.into_iter().collect();
         self.send_view_event(id, &sent.event, args, writes)
     }
+
+    pub(super) fn module_handler(&self, event: &str) -> Option<ActionsId> {
+        let mut heard = self.plan.module_events.iter();
+        Some(heard.find(|e| self.plan.str(e.declared) == event)?.action)
+    }
+
+    /// The person did not cause it, so its action runs as a timer's does.
+    pub(crate) fn authored_module_event(
+        &mut self,
+        event: &str,
+        payload: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let action = self.module_handler(event).filter(|_| self.authored_test());
+        let Some((action, root)) = action.zip(self.view.sites.roots.first().copied()) else {
+            return Verdict::AppRefused;
+        };
+        // An action can leave out the event's argument.
+        let param = self.plan.action(action).params.iter().next();
+        let args = param.map(|p| {
+            let ty = self.plan.param(p).ty;
+            exact_plan_observe::decode(&self.plan, ty, payload.as_bytes())
+        });
+        let Some(args) = args.into_iter().collect::<Option<Vec<_>>>() else {
+            return Verdict::AppRefused;
+        };
+        let sample = self.prepare_input(None);
+        let session = self.session.as_mut().expect("mounted app");
+        let result = session.module_event_at(action, &args, sample);
+        self.finish_input(root, EventKind::Message, Some(action), result, writes)
+    }
 }
 
 fn coordinates(value: &mut Json, point: [f64; 2]) {

@@ -1,4 +1,4 @@
-# test: --test movement seeded_missing_jump_fails_the_landing
+# test: --test all movement::seeded_missing_jump_fails_the_landing
 --- a/game/fixtures/arena-shooter/src/fighter.rs
 +++ b/game/fixtures/arena-shooter/src/fighter.rs
 @@ -32,3 +32,3 @@

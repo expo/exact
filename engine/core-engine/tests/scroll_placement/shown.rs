@@ -43,7 +43,10 @@ impl Case {
     /// The first row of a `led` list keeps its key, as a "Loading…" row does.
     fn open(start: f64, port: u32, height: u32, options: &str, led: bool) -> Self {
         let count = if height == 80 { 60 } else { 200 };
-        let plan = contract::compile(&format!(r#"component App:
+        Self::from_source(
+            start,
+            &format!(
+                r#"component App:
   state first = 0
   state extra = 0
   state edit = 0
@@ -121,7 +124,14 @@ impl Case {
       list id="inbox" virtualized=true testId="list" width="100%" listStyle="none" estimated-item-height={height} height=(mixed ? 200 : {port}) {options}:
         for i in range({count} + extra - first) key=({led} && i == 0 ? 9999 : edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : added > 0 && i + first >= at ? (i + first < at + added ? 1000 + i : i + first - added) : i + first):
           row width="100%" height=(mixed && i + first == 20 ? 60 : swollen && i + first == 20 ? 640 : puffed && (i + first == 20 || i + first == 24) ? 58 : {height}) testId=`row-${{i + first}}`
-"#, page = if height == 80 {20} else {2})).unwrap();
+"#,
+                page = if height == 80 { 20 } else { 2 }
+            ),
+        )
+    }
+
+    fn from_source(start: f64, source: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         let mut engine = CoreEngine::new(
             &plan,
             1,
@@ -304,25 +314,24 @@ impl Case {
             ));
         }
         self.send(host, &command);
-        // Check the surviving wrappers as well as the absolute offset. A
-        // minority on the other side of a height change can move.
+        // Check the surviving wrappers as well as the absolute offset. Rows
+        // under a height change move, but the top one stands.
         if self.shown > 0. && self.shown < extent - port && self.expected != extent - port {
-            let mut survivors = vec![];
             for (id, generation, old) in visible {
                 let Some(new) = self.snapshot.item(id) else {
                     continue;
                 };
-                if new.node.generation != generation {
+                // A page leaves the "Loading…" row at the start of the list.
+                let leads = shift != 0. && new.node.y == 0.;
+                if new.node.generation != generation || leads {
                     continue;
                 }
                 let top = new.node.y as f64 - self.shown;
-                survivors.push((top - old).abs() <= 1. / 3.);
-            }
-            if !survivors.is_empty()
-                && survivors.iter().filter(|&&same| same).count() <= survivors.len() / 2
-            {
-                self.errors
-                    .push(format!("{command}: moved the majority of visible wrappers"));
+                if (top - old).abs() > 1. / 3. {
+                    self.errors
+                        .push(format!("{command}: moved the top visible wrapper"));
+                }
+                break;
             }
         }
     }
@@ -464,6 +473,24 @@ pub fn exercise(command: &mut Command) {
         BufReader::new(child.stdout.take().unwrap()),
     );
     let mut errors = vec![];
+    let short_row = r#"component App
+  state rows = range(80)
+  view
+    column width="100%" height="100%"
+      list id="messages" virtualized=true listStyle="none" estimated-item-height=40 testId="list" width="100%" height=200
+        for i in rows key=`r${i}`
+          row width="100%" height=(i == 73 ? 20 : 40)
+            text `Row ${i}` font-size=16
+"#;
+    // While held, stay inside the measured range so the replay needs no elastic return.
+    // Cross the new end with a revision in flight at release, then with one taken later.
+    for (steps, finish) in [
+        ("2975 flush drain lift queue", 2975.),
+        ("2990 flush take lift =0 queue", 2980.),
+        ("2990 lift queue", 2980.),
+    ] {
+        errors.extend(Case::from_source(0., short_row).run(&mut host, steps, finish));
+    }
     for (start, port, height, follow, steps, finish) in [
         (
             1200.,
@@ -625,8 +652,9 @@ pub fn exercise(command: &mut Command) {
         (0., 200, 40, false, "page 50 =80 lift queue", 130.),
         (0., 200, 40, false, "50 flush page =80 lift queue", 130.),
         (1., 200, 40, false, "50 page =80 lift queue", 131.),
+        // A row arrives at 600: above the reader at 640, and below one at 560.
         (400., 200, 40, false, "240 slip =40 lift queue", 680.),
-        (400., 200, 40, false, "slip 160 =40 lift queue", 600.),
+        (400., 200, 40, false, "slip 160 =0 lift queue", 560.),
         (0., 380, 80, false, "50 page =1600 lift queue", 1650.),
         (0., 200, 40, false, "50 page -50 =0 lift queue", 0.),
         (
@@ -634,11 +662,11 @@ pub fn exercise(command: &mut Command) {
             200,
             40,
             false,
-            "+slip flush 160 take =40 lift queue",
-            600.,
+            "+slip flush 160 take =0 lift queue",
+            560.,
         ),
         (0., 200, 40, false, "page begin 50 =80 lift queue", 130.),
-        (400., 200, 40, false, "slip begin 160 =40 lift queue", 600.),
+        (400., 200, 40, false, "slip begin 160 =0 lift queue", 560.),
         // A drag begins after the request to go to the end.
         (
             7800.,
@@ -750,9 +778,9 @@ pub fn exercise(command: &mut Command) {
     ] {
         errors.extend(Case::open(start, 200, 40, options, false).run(&mut host, steps, finish));
     }
-    for (options, finish) in [("", 0.), (ask, 80.)] {
-        let steps = format!("page ={finish} lift queue");
-        errors.extend(Case::open(0., 200, 40, options, true).run(&mut host, &steps, finish));
+    for (start, options, finish) in [(0., "", 0.), (0., ask, 80.), (20., ask, 100.)] {
+        let steps = format!("page ={} lift queue", finish - start);
+        errors.extend(Case::open(start, 200, 40, options, true).run(&mut host, &steps, finish));
     }
     if cfg!(exact_android_canvas) {
         // A drag can enter the added rows before it ends. UIKit resists

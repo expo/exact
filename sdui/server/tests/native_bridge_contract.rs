@@ -5,6 +5,7 @@
 //! - `sdui/android/ExactSduiBridge.kt` <-> `sdui/host/src/jni.rs` <-> `sdui/host/examples/sdui_android.rs`
 //! - Mandatory `LLP 1020` Tier 2b WebView security jail invariants on iOS and Android.
 
+use exact_pkg_webview::artifact_jail::WEBKIT_DOCUMENT_RULES;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -88,6 +89,7 @@ fn check_android_jail_source(kt: &str) -> Result<(), String> {
         "403",
         "Content-Security-Policy",
         "default-src 'none'",
+        "img-src data:; ",
         "connect-src 'none'",
         "frame-src 'none'",
         "object-src 'none'",
@@ -112,9 +114,6 @@ fn check_android_jail_source(kt: &str) -> Result<(), String> {
                 "ExactSduiBridge.kt missing Tier 2b invariant {required:?}"
             ));
         }
-    }
-    if kt.contains("data:image/svg+xml") {
-        return Err("ExactSduiBridge.kt CSP must omit data:image/svg+xml".into());
     }
     Ok(())
 }
@@ -172,6 +171,7 @@ fn kotlin_bridge_and_rust_jni_are_in_1_to_1_symbol_parity() {
         .expect("ExactSduiBridge.kt <-> ExactSduiBridge.java");
     assert!(kt.contains("ERR_QUARANTINED: Int = -6"));
     assert!(java.contains("ERR_QUARANTINED = -6"));
+    assert!(java.contains("img-src data:;"));
     assert!(example.contains("exact_sdui_host::android_sdui_jni!()"));
     assert!(cargo_toml.contains("name = \"sdui_android\""));
     assert!(cargo_toml.contains("crate-type = [\"cdylib\"]"));
@@ -181,6 +181,11 @@ fn kotlin_bridge_and_rust_jni_are_in_1_to_1_symbol_parity() {
 fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
     let root = repo_root();
     let swift = fs::read_to_string(root.join("sdui/apple/SduiBridge.swift")).unwrap();
+    let rules = swift.split_once("artifactRules = #\"\"\"").unwrap().1;
+    let rules = rules.split_once("\"\"\"#").unwrap().0;
+    let [sheet, readers] = [rules, WEBKIT_DOCUMENT_RULES]
+        .map(|rules| serde_json::from_str::<serde_json::Value>(rules).unwrap());
+    assert_eq!(sheet, readers);
     for required in [
         "WKWebsiteDataStore",
         ".nonPersistent()",
@@ -189,9 +194,9 @@ fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
         "javaScriptCanOpenWindowsAutomatically = false",
         "allowsLinkPreview = false",
         "WKContentRuleListStore.default().compileContentRuleList",
-        "\"url-filter\":\".*\"",
         "Content-Security-Policy",
         "default-src 'none'",
+        "img-src data:; ",
         "connect-src 'none'",
         "frame-src 'none'",
         "object-src 'none'",
@@ -218,11 +223,10 @@ fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
             "SduiBridge.swift missing Tier 2b invariant {required:?}"
         );
     }
-    assert!(
-        !swift.contains("data:image/svg+xml"),
-        "SduiBridge.swift CSP must omit data:image/svg+xml"
+    assert_eq!(
+        exact_sdui_server::demo::ARTIFACT_CSP,
+        exact_pkg_webview::artifact_jail::ARTIFACT_SANDBOX_CSP
     );
-
     let kt = fs::read_to_string(root.join("sdui/android/ExactSduiBridge.kt")).unwrap();
     check_android_jail_source(&kt).unwrap();
 }

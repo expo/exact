@@ -6,6 +6,7 @@ mod sampling;
 
 pub(super) use limits::{
     Formats, Minimums, check_shader_capabilities, check_shader_images, formats, minimums,
+    omit_half_variants,
 };
 pub(in crate::preflight) use limits::{
     binding, footprint, layout_totals, vertex_alignment, vertex_width,
@@ -96,7 +97,7 @@ impl ComputeChecks {
 }
 
 pub(super) struct Preflight<'a> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "linux"))]
     layers: &'a BTreeMap<u32, LayerMemory>,
     cx: &'a ffi::Context,
     formats: &'a Formats,
@@ -125,7 +126,7 @@ pub(super) struct Preflight<'a> {
 impl<'a> Preflight<'a> {
     pub fn new<M: Mode>(device: &'a GraphicsQueue<M>, frame: &'a Frame) -> Self {
         Self {
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "linux"))]
             layers: &device.layer_memory,
             cx: &device.cx,
             formats: &device.formats,
@@ -352,7 +353,11 @@ impl<'a> Preflight<'a> {
                 let shader = self.shaders.get(key).ok_or(
                     "unknown Vulkan shader key; fix: register the baked shader before creating its module",
                 )?;
-                check_shader_capabilities(&shader.artifact, self.caps)?;
+                check_shader_capabilities(
+                    &shader.artifact,
+                    self.caps,
+                    self.cx.profile.half_buffers,
+                )?;
                 self.modules.insert(h.index, *key);
             }
             CreateBuffer(h, d) => {
@@ -360,7 +365,7 @@ impl<'a> Preflight<'a> {
                 self.buffer_sizes.insert(h.index, size);
             }
             CreateTexture(_, d) => self.texture(d, 1)?,
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "linux"))]
             CreateMipTexture(h, ..) if self.layers.contains_key(&h.index) => {
                 return Err("layer memory requires CreateTexture".into());
             }

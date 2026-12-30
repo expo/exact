@@ -1,0 +1,95 @@
+use super::*;
+
+#[test]
+fn a_list_tracks_the_result_of_a_mode_test() {
+    let raw = contract::compile(
+        r#"type Settings = { mode: string, stamp: number }
+component App:
+  state mode = "small"
+  state settings = Settings(mode="small", stamp=0)
+  derive detail = mode == "detail"
+  derive plain = mode != "detail"
+  derive large = mode == "large"
+  derive label = mode
+  derive full = settings.mode == "detail"
+  derive caption = settings.mode
+  derive group = settings
+  derive shown = ["detail", "large"].includes(mode)
+  derive folded = !["detail", "large"].includes(mode)
+  derive field = ["detail", "large"].includes(settings.mode)
+  derive other = ["large", "small"].includes(mode)
+  derive position = ["detail", "large"].indexOf(mode)
+  derive names = [label, "large"].includes(mode)
+  derive phrase = "detail".includes(mode)
+  derive many = ["a","b","c","d","e"].includes(mode)
+  action show:
+    mode = "detail"
+    settings = Settings(mode="detail", stamp=1)
+  view:
+    column:
+      button "Show" press=show
+      for item in [1,2] key=item:
+        if detail:
+          text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let read = |ids: &[usize]| {
+        let scope = Scope::default();
+        let bodies = ids.iter().map(|&i| plan.derives[i].body).collect();
+        let view = inputs(&plan, bodies, &scope).unwrap();
+        let guard = vec![plan.derives[ids[0]].body];
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert_eq!(members.values, view);
+        view
+    };
+    assert_eq!(read(&[0, 1]), [r#"s0==="detail""#]);
+    assert_eq!(read(&[0, 2]), ["s0"]);
+    assert_eq!(read(&[0, 3]), ["s0"]);
+    assert_eq!(read(&[4]), [r#"s1?.[0]==="detail""#]);
+    assert_eq!(read(&[4, 5]), ["s1?.[0]"]);
+    assert_eq!(read(&[4, 6]), ["s1"]);
+    assert_eq!(read(&[7, 8]), [r#"["detail","large"].indexOf(s0)"#]);
+    assert_eq!(read(&[9]), [r#"["detail","large"].indexOf(s1?.[0])"#]);
+    assert_eq!(read(&[7, 0]), ["s0"]);
+    assert_eq!(read(&[7, 3]), ["s0"]);
+    assert_eq!(read(&[7, 10]), ["s0"]);
+    assert_eq!(read(&[9, 5]), ["s1?.[0]"]);
+    assert_eq!(read(&[7, 11]), read(&[7]));
+    for direct in [12, 13, 14] {
+        assert_eq!(read(&[direct]), ["s0"]);
+    }
+}
+
+#[test]
+fn numeric_tests_keep_the_boundary_until_another_read_needs_the_value() {
+    let raw = contract::compile(
+        r#"component App:
+  state stock = 9
+  state enabled = true
+  view:
+    column:
+      text (stock <= 5 ? "Low" : "Ready")
+      text (enabled && stock <= 5 ? "Order" : "Wait")
+      text (stock > 8 ? "Full" : "Refill")
+      text `${stock}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let reads: Vec<_> = plan
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::Text as u16
+        })
+        .map(|b| b.expr)
+        .collect();
+    let keys = |a, b| inputs(&plan, vec![reads[a], reads[b]], &Scope::default()).unwrap();
+    assert_eq!(keys(0, 1), ["s0<=5", "s1"]);
+    assert_eq!(keys(0, 2), ["s0"]);
+    assert_eq!(keys(0, 3), ["s0"]);
+}

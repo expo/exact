@@ -58,6 +58,14 @@ impl Pair {
         f.root.issued_at = now - 15;
         f.root.expires_at = now + 3600;
         f.envelope.target = target.into();
+        let mac_files = [("plan.bin", PLAN), ("vectors.bin", &b"drawings"[..])];
+        if target == "macos-arm64" {
+            let files = exact_delivery::FEATURE_HOSTS[0].plan_files(&f.manifest(&mac_files).assets);
+            f.envelope.linked_capabilities.extend(files);
+            f.envelope
+                .linked_capabilities
+                .insert(exact_delivery::MAC_HOST.into());
+        }
         let bootstrap = serde_json::to_vec(&serde_json::json!({
             "domain": f.root.domain,
             "channel": f.root.channel,
@@ -72,6 +80,14 @@ impl Pair {
             "linked_capabilities": f.envelope.linked_capabilities
         }))
         .unwrap();
+        if target == "macos-arm64" {
+            return Self::signed(
+                &f,
+                now,
+                bootstrap,
+                [(recovery_seq, &mac_files), (sequence, &mac_files)],
+            );
+        }
         let initial: &[u8] = if wrong_base {
             b"other plan"
         } else {
@@ -160,7 +176,7 @@ fn ios_check_accepts_a_forma_length_alias_to_the_base_scale() {
 #[test]
 fn the_staged_generation_opens_in_the_delivery_client() {
     assert!(exact_plan::Plan::decode(PLAN).is_err());
-    for target in ["ios-arm64", "android-arm64"] {
+    for target in ["ios-arm64", "android-arm64", "macos-arm64"] {
         let pair = Pair::at(now(), target, 1, 2, false, STATE);
         let (check, _) = super::run(CHECK, &pair.inputs());
         assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
@@ -225,7 +241,12 @@ fn the_staged_generation_opens_in_the_delivery_client() {
         }
         host.activate(id, || Some(pair.now)).unwrap();
         drop(host);
-        assert_eq!(launch().open_asset("hello.plan").unwrap(), PLAN);
+        let name = if target == "macos-arm64" {
+            "plan.bin"
+        } else {
+            "hello.plan"
+        };
+        assert_eq!(launch().open_asset(name).unwrap(), PLAN);
         let argv = command
             .split_whitespace()
             .skip(1)
@@ -385,10 +406,10 @@ component App:
         let [finding] = out.findings.as_slice() else {
             panic!("{host}: {:?}", out.findings);
         };
-        let remedy = if host == "web" {
-            "auth.web"
-        } else {
-            "partition account"
+        let (host, remedy) = match host {
+            "web" => (host, "auth.web"),
+            "android" => ("Android", "exactAccount()"),
+            _ => (host, "partition account"),
         };
         assert!(
             finding.message.contains(host)
@@ -528,11 +549,14 @@ component Notes:
     };
     refuse(&bundled, "bundled `app.ibc`");
     let window = "supports plain windows";
-    let inputs = "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from";
+    let inputs =
+        "Remove delivery.json, worlds, surfaces, shader canvases and host.macos.store from";
     let native = "supports plain text";
-    for file in ["delivery.json", "app.ts"] {
-        refuse(&[account[0], account[1], (file, b"")], inputs);
-    }
+    refuse(&[account[0], account[1], ("delivery.json", b"")], inputs);
+    refuse(
+        &[account[0], account[1], ("app.ts", b"")],
+        "Declare dataActor",
+    );
     use serde_json::json;
     for (path, value, reason) in [
         ("/host/macos/window/keepRunning", json!(true), window),
@@ -592,6 +616,7 @@ component Notes:
         &[("app.contract", opens.as_bytes()), account[1]],
     );
     assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    change("whoAmI() when", "readProfile() when", "Declare dataActor");
     change(
         column,
         &linked(""),
@@ -603,7 +628,6 @@ component Notes:
             "action signIn:\n    openURL(\"https://example.org/\")",
         ),
         ("font-weight=500", "font-family=\"Menlo\""),
-        ("whoAmI() when", "readProfile() when"),
         (
             column,
             "main navigationKey=`${top(nav).id}` navigate=typeDraft:",
@@ -641,7 +665,7 @@ fn seeded_account_typescript_call_selects_the_host_product() {
     let (mac, _) = super::run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Findings, "{:?}", mac.findings);
     let why = &mac.findings[0].message;
-    assert!(why.contains("Remove delivery.json, app.ts"), "{why}");
+    assert!(why.contains("Declare dataActor"), "{why}");
     if cfg!(target_os = "macos") {
         let (build, dir) = super::run("exact build macos --unsigned", files);
         assert_eq!(build.verdict, Verdict::Findings, "{build:?}");
@@ -1096,12 +1120,23 @@ fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
     };
     let installed = compile("count == 1", "24", "");
     let record = release_record(&installed, &bootstrap, true);
-    let mut lacking = release_record(&installed, &bootstrap, true);
+    let mut earlier = record.clone();
+    earlier.links.styles = build_record(&installed, &bootstrap).links.styles;
+    let mut lacking = record.clone();
     let names = &mut lacking.links.any_expression.as_mut().unwrap().instructions;
     names.retain(|name| name != "opcode.Lt");
+    let mut legacy = build_record(&installed, &bootstrap);
+    legacy.links.kinds = None;
     let insets = "\"env(safe-area-inset-top)\"";
     let added = "      text \"New\"\n";
+    let paints = "      text \"New\" letter-spacing=2\n".repeat(4)
+        + "      view background-image=\"linear-gradient(red, blue)\"\n";
     for (record, next, refusal) in [
+        (
+            legacy,
+            compile("count > 0 && count < 3", insets, added),
+            Some("iOS plan kinds not checked"),
+        ),
         (
             build_record(&installed, &bootstrap),
             compile("count > 0 && count < 3", "24", added),
@@ -1118,9 +1153,28 @@ fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
             None,
         ),
         (
-            record.clone(),
-            compile("count == 1", insets, ""),
+            earlier,
+            compile("count > 0 && count < 3", insets, ""),
             Some("style.value-unlinked: 1 binding"),
+        ),
+        (
+            record.clone(),
+            compile("count > 0 && count < 3", insets, ""),
+            None,
+        ),
+        (
+            record.clone(),
+            compile(
+                "count == 1",
+                r#""calc(env(safe-area-inset-bottom) + 8px)""#,
+                "",
+            ),
+            None,
+        ),
+        (
+            record.clone(),
+            compile("count == 1", insets, &paints),
+            Some("background-image at offset"),
         ),
         (
             record,
@@ -1144,7 +1198,15 @@ fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
         let (out, _) = super::run(&format!("{CHECK} {}", selected_build(&raw)), &files);
         let expressions = &out.result["ios_expressions"];
         match refusal {
-            Some(reason) => assert!(out.findings[0].message.contains(reason), "{out:?}"),
+            Some(reason) => {
+                assert!(out.findings[0].message.contains(reason), "{out:?}");
+                if record.links.kinds.is_none() && record.links.any_expression.is_none() {
+                    assert_eq!(
+                        out.result["ios_kinds"],
+                        serde_json::json!({"status": "not checked"})
+                    );
+                }
+            }
             None => {
                 assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
                 assert_eq!(expressions["status"], "checked");
@@ -1421,3 +1483,6 @@ fn check_drawings(
         }
     }
 }
+
+#[path = "ios_updates.rs"]
+mod ios_updates;

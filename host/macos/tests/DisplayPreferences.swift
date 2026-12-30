@@ -1,24 +1,4 @@
-// The app reads four of the settings and no colour scheme.
-private let readsWindowContent = false
-private let readsScreen = false
-private let readsNativeChain = false
-private let readsFullscreen = false
-private let readsScreenReader = false
-private let readsColorScheme = false
-private let macLaunchAppearance: NSAppearance? = nil
 private let readsDisplay: UInt32 = 1 | 1 << 2 | 1 << 19 | 1 << 20
-
-struct ExactWindowRect {
-  let x, y, width, height: Float
-}
-let readsAuxiliary = false
-struct ExactWindowFrames {
-  let session, content, display: ExactWindowRect
-  let content_safe: ExactSafeAreaInsets
-  let page_zoom: Double
-  let auxiliary: (ExactWindowRect, ExactWindowRect)
-  let reads_auxiliary: Bool
-}
 
 // These stand in for the settings of the Mac that runs the test.
 final class NSWorkspace: NSObject {

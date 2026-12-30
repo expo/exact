@@ -501,7 +501,7 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
             .clone()
             .find_map(|name| Some((what, name.strip_prefix(prefix)?)))
     };
-    if let Some((what, _)) = NUMBERED_TABLES.into_iter().find_map(named) {
+    if let Some((what, _)) = FIXED_TABLES.into_iter().find_map(named) {
         return Err(Error::Envelope(format!(
             "{what}, which only a new binary can change"
         )));
@@ -685,10 +685,13 @@ pub const MAC_ROUTES: &str = "host.macos.v1.routes#";
 pub const IOS_WORLDS: &str = "host.ios.v1.worlds:";
 /// The same for a Mac build.
 pub const MAC_WORLDS: &str = "host.macos.v1.worlds:";
-/// Tables that an app holds by the numbers of its own plan, and what a refusal calls them.
-const NUMBERED_TABLES: [(&str, &str); 4] = [
+/// The button, unsaved indicator, mutation and app source compiled into Mac close review.
+pub const MAC_WORKSPACE_SAVE: &str = "host.macos.v1.workspaceSave#";
+/// Bindings and tables compiled into the binary, and what a refusal calls them.
+const FIXED_TABLES: [(&str, &str); 5] = [
     ("route settings", IOS_ROUTES),
     ("route settings", MAC_ROUTES),
+    ("workspace Save binding", MAC_WORKSPACE_SAVE),
     ("canvas worlds", IOS_WORLDS),
     ("canvas worlds", MAC_WORLDS),
 ];

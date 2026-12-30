@@ -21,6 +21,7 @@ test('the delivery manifest carries each topic in its declared direction with it
     messagesOut: { edited: delta },
   });
   assert.deepEqual(bridgeSchema({}), { publications: {}, messagesIn: {}, messagesOut: {} });
+  assert.equal(bridgeSchema({}, true).shake, true);
 });
 
 test('embed commands must name a text input in the compiled game schema', () => {

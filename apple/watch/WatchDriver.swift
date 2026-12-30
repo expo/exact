@@ -63,6 +63,10 @@ enum WatchEvent: Sendable {
     /// Each state that the phone sent, by name, as the phone saved it.
     case state([String: String])
   #endif
+  #if WATCH_APP_CODE
+    /// Compiled app code answered a call on its own thread.
+    case library
+  #endif
   /// A timer may be due, or the app came to the front.
   case wake
 }
@@ -149,25 +153,77 @@ private func string(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?
   return String(decoding: UnsafeBufferPointer(start: bytes, count: length), as: UTF8.self)
 }
 
+#if WATCH_APP_CODE
+  /// Bridges a wake from the compiled library's thread to the watch model without losing a wake
+  /// that arrives during `WatchDriver.init`.
+  private final class WatchWake: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable () -> Void)?
+    private var pending = false
+
+    func fire() {
+      lock.lock()
+      let handler = self.handler
+      if handler == nil { pending = true }
+      lock.unlock()
+      handler?()
+    }
+
+    func attach(_ handler: @escaping @Sendable () -> Void) {
+      lock.lock()
+      self.handler = handler
+      let fireNow = pending
+      pending = false
+      lock.unlock()
+      if fireNow { handler() }
+    }
+  }
+#endif
+
 actor WatchDriver {
   private let plan: URL
   private let measure: ExactStyledMeasure
   private let clock: @convention(c) () -> Double
   private let date: @Sendable () -> Date
+  #if WATCH_APP_CODE
+    private let wake = WatchWake()
+  #endif
   private var session: Session?
+  /// The first frame, when `size` let the driver open its session at creation.
+  nonisolated let initial: WatchFrame?
 
   /// `date` is the device's clock. It can be corrected at any time, so the session takes it
   /// before it opens and before each turn that can run a timer.
+  ///
+  /// With a `size`, the session opens now, so the first frame is ready before the first layout.
+  /// If that fails, the session opens on the first `.size` event and reports the error there.
   init(
     plan: URL, measure: @escaping ExactStyledMeasure,
     clock: @escaping @convention(c) () -> Double = { watchClock() },
-    date: @escaping @Sendable () -> Date = { Date() }
+    date: @escaping @Sendable () -> Date = { Date() },
+    size: WatchSize? = nil
   ) {
     self.plan = plan
     self.measure = measure
     self.clock = clock
     self.date = date
+    #if WATCH_APP_CODE
+      let wake: WatchWake? = self.wake
+    #else
+      let wake: AnyObject? = nil
+    #endif
+    let opened = size.flatMap { size in
+      try? Self.open(plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake)
+    }
+    session = opened?.session
+    initial = opened?.frame
   }
+
+  #if WATCH_APP_CODE
+    nonisolated func onWake(_ handler: @escaping @Sendable () -> Void) {
+      wake.attach(handler)
+    }
+  #endif
 
   func due() -> WatchDue { session?.due() ?? WatchDue() }
 
@@ -183,19 +239,35 @@ actor WatchDriver {
     guard case .size(let size) = event else {
       throw WatchRefusal("Supply the watch viewport before input.")
     }
-    let opened = try Session(
-      data: Data(contentsOf: plan), size: size, measure: measure, clock: clock, date: date)
-    guard let frame = try opened.take() else {
+    #if WATCH_APP_CODE
+      let wake: WatchWake? = self.wake
+    #else
+      let wake: AnyObject? = nil
+    #endif
+    let opened = try Self.open(
+      plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake)
+    session = opened.session
+    return opened.frame
+  }
+
+  private static func open(
+    plan: URL, size: WatchSize, measure: @escaping ExactStyledMeasure,
+    clock: @escaping @convention(c) () -> Double, date: @escaping @Sendable () -> Date,
+    wake: AnyObject?
+  ) throws -> (session: Session, frame: WatchFrame) {
+    let session = try Session(
+      data: Data(contentsOf: plan), size: size, measure: measure, clock: clock, date: date,
+      wake: wake)
+    guard let frame = try session.take() else {
       throw WatchRefusal("Missing initial scene. Supply a compiled entry with a root view.")
     }
-    session = opened
-    return frame
+    return (session, frame)
   }
 }
 
 private final class Session {
-  #if WATCH_QUERIES
-    private let queries: UnsafeMutableRawPointer?
+  #if WATCH_APP_CODE
+    private var worker: UnsafeMutableRawPointer?
   #endif
   #if WATCH_MODULES
     private var requests: [WatchRequest] = []
@@ -207,7 +279,8 @@ private final class Session {
 
   init(
     data: Data, size: WatchSize, measure: ExactStyledMeasure,
-    clock: @escaping @convention(c) () -> Double, date: @escaping () -> Date
+    clock: @escaping @convention(c) () -> Double, date: @escaping () -> Date,
+    wake: AnyObject?
   ) throws {
     guard
       let handle = data.withUnsafeBytes({
@@ -216,23 +289,51 @@ private final class Session {
           size.width, size.height, size.font, measure, exact_links_create_deferred())
       })
     else { throw WatchRefusal("Cannot open watch session. Check the compiled entry.") }
-    #if WATCH_QUERIES
-      queries = exact_watch_queries_open()
-    #endif
     raw = handle
     snapshot = exact_snapshot_create()
     self.date = date
     self.size = size
     let error = string { exact_session_error(handle, $0) }
     if !error.isEmpty { throw WatchRefusal(error) }
+    #if WATCH_APP_CODE
+      guard let watchWake = wake as? WatchWake else {
+        throw WatchRefusal("Missing watch wake target.")
+      }
+      let context = Unmanaged.passRetained(watchWake).toOpaque()
+      guard
+        let calls = exact_mac_calls_start(
+          nil, 0, nil, 0, nil, context,
+          { raw, _ in
+            guard let raw else { return }
+            Unmanaged<WatchWake>.fromOpaque(raw).takeUnretainedValue().fire()
+          },
+          { raw in
+            guard let raw else { return }
+            Unmanaged<WatchWake>.fromOpaque(raw).release()
+          })
+      else {
+        throw WatchRefusal("Cannot start watch app code worker.")
+      }
+      worker = calls
+      #if WATCH_APP_HTTP
+        guard installLibraryHTTP(calls) else {
+          throw WatchRefusal("Cannot install watch HTTP pool.")
+        }
+      #endif
+      guard exact_app_libraries_install(calls, exact_app_libraries()) else {
+        throw WatchRefusal("Cannot open watch app code.")
+      }
+    #else
+      _ = wake
+    #endif
     guard exact_watch_clock(raw, clock), setTime(), exact_session_open(raw, "/", 1) else {
       throw WatchRefusal(string { exact_session_error(raw, $0) })
     }
   }
 
   deinit {
-    #if WATCH_QUERIES
-      exact_watch_queries_close(queries)
+    #if WATCH_APP_CODE
+      if let worker { exact_mac_calls_close(worker) }
     #endif
     exact_snapshot_free(snapshot)
     exact_session_free(raw)
@@ -283,6 +384,10 @@ private final class Session {
           NSLog("%@", string { exact_session_error(raw, $0) })
         }
     #endif
+    #if WATCH_APP_CODE
+      case .library:
+        accepted = true
+    #endif
     case .wake:
       accepted = setTime() && exact_watch_wake(raw)
     }
@@ -306,21 +411,14 @@ private final class Session {
     #if WATCH_MODULES
       requests += watchRequests(raw, activated: activated)
     #endif
-    #if WATCH_QUERIES
-      #if WATCH_MODULES
-        let answered = withUnsafeMutablePointer(to: &requests) { out in
-          exact_watch_queries_run(queries, raw, out) { context, handle in
-            guard let context, let handle else { return }
-            context.assumingMemoryBound(to: [WatchRequest].self).pointee +=
-              watchRequests(handle, activated: false)
-          }
-        }
-      #else
-        let answered = exact_watch_queries_run(queries, raw, nil, nil)
-      #endif
-      guard answered else {
-        throw WatchRefusal(string { exact_session_error(raw, $0) })
+    #if WATCH_APP_CODE
+      guard let worker, exact_mac_calls_pump(worker, raw) else {
+        let error = string { exact_session_error(raw, $0) }
+        throw WatchRefusal(error.isEmpty ? "Watch app code pump failed." : error)
       }
+      #if WATCH_MODULES
+        requests += watchRequests(raw, activated: false)
+      #endif
     #endif
     guard let revision = exact_session_take(raw) else { return nil }
     defer { exact_revision_release(revision) }
@@ -353,7 +451,7 @@ private final class Session {
     var items = [WatchItem]()
     for id in UnsafeBufferPointer(start: all, count: count) {
       let node = exact_snapshot_node(snapshot, id).pointee
-      guard exact_snapshot_node_table_mask(snapshot, id) & ~supported == 0 else {
+      guard exact_snapshot_node_table_mask(snapshot, id, ~supported) == 0 else {
         throw WatchRefusal(
           "Unsupported watch styling at node \(id). Check the entry with exact check ios.")
       }

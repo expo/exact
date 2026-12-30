@@ -119,6 +119,16 @@ impl TestIdp {
     }
 
     pub fn listen(port: u16, config: IdpConfig) -> io::Result<Self> {
+        Self::listen_with_upgrade(port, config, None)
+    }
+
+    /// Hand a WebSocket upgrade on the profile endpoint to the test only after
+    /// the provider accepted its bearer. The peer gets the stream, key and token.
+    pub fn listen_with_upgrade(
+        port: u16,
+        config: IdpConfig,
+        upgrade: Option<std::sync::mpsc::Sender<(TcpStream, String, String)>>,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         let addr = listener.local_addr()?;
         let issuer = format!("http://{addr}");
@@ -134,14 +144,27 @@ impl TestIdp {
                 let Some(current_faults) = *worker_faults.lock().expect("fixture faults") else {
                     break;
                 };
-                let Some(request) = wire::read(&stream) else {
+                let mut key = None;
+                let Some(request) = wire::read(&stream, &mut key) else {
                     continue;
                 };
                 let refresh = request.as_ref().is_some_and(protocol::is_refresh);
+                let socket = key.and_then(|key| {
+                    let req = request.as_ref()?;
+                    (req.target == "/api/me").then_some((
+                        upgrade.as_ref()?,
+                        key,
+                        req.bearer.clone()?,
+                    ))
+                });
                 let response = match request {
                     Some(request) => lock(&serving).respond(request, current_faults),
                     None => wire::bad_request(),
                 };
+                if let Some((peer, key, token)) = socket.filter(|_| response.code() == 200) {
+                    let _ = peer.send((stream, key, token));
+                    continue;
+                }
                 let Some(after) = refresh.then(|| holding.take()).flatten() else {
                     wire::write(stream, response);
                     continue;

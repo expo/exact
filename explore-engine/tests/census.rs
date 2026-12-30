@@ -23,6 +23,10 @@ const INPUTS: &[(&str, &[&str])] = &[
             "Field",
             "Key",
             "KeyboardHeight",
+            // Only an authored test sends an event of a package.
+            "Module",
+            // Only a painted desktop reports the end of a motion, and the explorer has no such host.
+            "MotionEnd",
             "MousePress",
             "Native",
             "Observed",
@@ -50,9 +54,18 @@ const INPUTS: &[(&str, &[&str])] = &[
     // No engine issues durable work, so no capability the explorer holds admits
     // Reply::Durable: both engines refuse it on the work they issue, which the
     // completion matrix's durable row tests (engine/api/tables/completions.toml).
+    // Reply::CalledTable ends the call that Reply::Called ends. That table's call row
+    // delivers both, and the explorer answers its calls with bytes.
     (
         "Reply",
-        &["Called", "Drawn", "Durable", "Failed", "Response"],
+        &[
+            "Called",
+            "CalledTable",
+            "Drawn",
+            "Durable",
+            "Failed",
+            "Response",
+        ],
     ),
 ];
 

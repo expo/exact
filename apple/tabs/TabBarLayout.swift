@@ -133,9 +133,32 @@ extension SessionView {
 }
 
 extension TabBarHost {
+  // A docked keyboard covers the bar, as in UIKit. Only the pages give up that height.
+  func keyboardCover(_ session: SessionView) -> CGFloat {
+    guard let root = session.superview, let top = openKeyboardMinY(in: root),
+      abs(session.frame.maxY - top) < 1
+    else { return 0 }
+    var area = root.safeAreaLayoutGuide.layoutFrame
+    #if VIEWPORT
+      if session.viewportCover || usesOwnerViewport(session) { area = root.bounds }
+    #endif
+    return max(0, area.maxY - top)
+  }
+
   func fitPage(_ page: UIView, in container: UIView) {
     var frame = container.bounds
-    frame.size.height = max(0, frame.height - underKeyboard)
+    var covered = underKeyboard
+    // A slot embeds its navigation controller as a child. UIKit places the child's
+    // toolbar at its bottom edge, even when the floating tab bar covers that edge.
+    if let nav = page.next as? UINavigationController, !nav.isToolbarHidden,
+      let tabs = nav.tabBarController, !tabs.tabBar.isHidden
+    {
+      let bar = tabs.tabBar.convert(tabs.tabBar.bounds, to: container)
+      if bar.width > bar.height, bar.minY > frame.midY, bar.intersects(frame) {
+        covered = max(covered, container.safeAreaInsets.bottom, frame.maxY - bar.minY)
+      }
+    }
+    frame.size.height = max(0, frame.height - covered)
     guard page.frame != frame else { return }
     // Core Animation can start an animation outside the window twice and end it once. A UI test
     // then waits for it before every step.
@@ -146,3 +169,5 @@ extension TabBarHost {
     UIView.performWithoutAnimation { page.frame = frame }
   }
 }
+
+private func usesOwnerViewport(_: some UIView) -> Bool { false }

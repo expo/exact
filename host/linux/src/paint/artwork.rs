@@ -1,5 +1,6 @@
 //! Symbols and vector drawings in the software frame (LLP 1271.003 D2).
 use super::*;
+use crate::frame::Place;
 use crate::host::artwork::{Art, Artwork, Part, Subject};
 use exact_core_engine::VectorNodeRow;
 
@@ -21,16 +22,33 @@ pub(super) fn draw(
     if size.0 == 0 || size.1 == 0 || clip.within(rect).rect.is_empty() {
         return;
     }
+    // A drawing keeps its own proportions, so draw it on equal sides and stretch the result over
+    // a grid that a `scale` made denser on one axis. Sides that only round differently are equal.
+    let (across, down) = grid.scale();
+    let sides = match across.max(down) {
+        most if most > across.min(down) * 1.5 => (
+            (size.0 as f32 * most / across).round() as u32,
+            (size.1 as f32 * most / down).round() as u32,
+        ),
+        _ => size,
+    };
     let mut art = |subject, ink| {
         let art = Art {
             subject,
             ink,
             dark: palette.dark,
-            size,
+            size: sides,
         };
         if let Some(picture) = artwork.artist.borrow_mut().draw(&art) {
-            let nearest = crate::frame::Sampling::Nearest;
-            frame.blit(&picture, dest, &[], grid.clip(clip), (alpha, 0), nearest);
+            let smooth = crate::frame::Sampling::Smooth;
+            frame.blit(
+                &picture,
+                dest,
+                &[],
+                grid.clip(clip),
+                (alpha, 0, None),
+                smooth,
+            );
         }
     };
     if let Some(symbol) = artwork.symbols.get(&id) {
@@ -57,12 +75,12 @@ pub(super) fn draw(
         art(subject, parts[0].current);
     } else if let Some(meta) = view.companion.node(id) {
         if let Some(source) = &meta.image_source {
-            // `none` draws the file at its own size.
-            let size = match meta.object_fit {
-                4 => (u32::MAX, u32::MAX),
-                _ => size,
+            let place = Place {
+                size: (rect.w, rect.h),
+                fit: meta.object_fit,
+                scale: grid.scale(),
             };
-            artwork.artist.borrow_mut().drawn(source, size);
+            artwork.artist.borrow_mut().drawn(source, place);
         }
     }
 }

@@ -5,6 +5,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::{Hyphens, StyleMask};
 use exact_plan::Value;
 
@@ -552,7 +553,7 @@ fn writing_mode_names_the_block_and_incompatible_declaration() {
 #[test]
 fn writing_mode_requires_vertical_text_in_the_terminal_too() {
     let source = "component App:\n  view:\n    text \"A\" writing-mode=\"vertical-rl\"\n";
-    let app = crate::diagnostics::App::new("terminal-writing-mode");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", source);
     let errors = contract::compile_path_terminal(&path).unwrap_err();
     assert_eq!(errors[0].id, "terminal-refused");
@@ -571,7 +572,7 @@ fn a_text_that_shrinks_names_a_limit_and_a_terminal_cuts_it_off_instead() {
         let error = contract::compile(&source(fit)).unwrap_err();
         assert!(error.message.contains("`shrink 90%`"), "{fit}: {error}");
     }
-    let app = crate::diagnostics::App::new("terminal-text-fit");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", &source("shrink 90%"));
     let errors = contract::compile_path_terminal(&path).unwrap_err();
     assert_eq!(errors[0].id, "terminal-refused");
@@ -670,7 +671,7 @@ component App:
 
 #[test]
 fn native_targets_refuse_columns_at_the_authored_line() {
-    let files = crate::diagnostics::App::new("columns-target");
+    let files = crate::diagnostics::App::new();
     let path = files.write(
         "app.contract",
         "component App:\n  view:\n    div columns=\"2\" height=100:\n      text \"one\"\n",
@@ -729,7 +730,7 @@ fn native_targets_refuse_columns_at_the_authored_line() {
 
 #[test]
 fn a_column_refusal_names_every_class_of_a_choice() {
-    let files = crate::diagnostics::App::new("columns-choice");
+    let files = crate::diagnostics::App::new();
     let path = files.write(
         "app.contract",
         r#"style Two:
@@ -781,9 +782,7 @@ fn a_clamped_text_ends_in_an_ellipsis() {
         let plan = contract::compile(&source(attrs)).unwrap();
         assert_eq!(ends(&plan), expected, "{attrs}");
     }
-    let app = std::env::temp_dir().join(format!("exact-clamp-{}.contract", std::process::id()));
-    std::fs::write(&app, source("line-clamp=1")).unwrap();
+    let app = Folder::app(&[("app.contract", &source("line-clamp=1"))]);
     let web = contract::compile_path_mapped_with_omissions(&app, false);
-    std::fs::remove_file(&app).unwrap();
     assert_eq!(ends(&web.unwrap().0), Vec::<String>::new());
 }

@@ -16,8 +16,8 @@ pub(super) fn accept(
         let calls = calls.clone();
         let paint = paint.clone();
         std::thread::spawn(move || {
-            connection(id, stream, &calls, paint.as_deref());
-            let _ = calls.send(Msg::Detach(id));
+            let owner = connection(id, stream, &calls, paint.as_deref());
+            let _ = calls.send(Msg::Detach(id, owner));
         });
     }
 }
@@ -33,26 +33,28 @@ pub(super) fn refused(seq: u64, code: Code, message: &str) -> Reply {
     }
 }
 
-/// One client: each request in turn, refused unread when out of sequence.
+/// One client: each request in turn, refused unread when out of sequence. Answers the owner
+/// of the app it attached.
 #[cfg(unix)]
 fn connection(
     id: usize,
     stream: UnixStream,
     calls: &mpsc::Sender<Msg>,
     paint: Option<&paint_requests::Ingress>,
-) {
+) -> Option<u32> {
+    let mut owner = None;
     let (Ok(mut out), Ok(closer)) = (stream.try_clone(), stream.try_clone()) else {
-        return;
+        return owner;
     };
     if calls.send(Msg::Attach(id, closer)).is_err() {
         let _ = send(&mut out, &refused(0, Code::Closed, CLOSED));
-        return;
+        return owner;
     }
     let (mut lines, mut next, mut line) = (BufReader::new(stream), 1, String::new());
     loop {
         line.clear();
         if !matches!(lines.read_line(&mut line), Ok(1..)) {
-            return;
+            return owner;
         }
         let (seq, op) = match serde_json::from_str::<Request>(&line) {
             Err(e) => (0, Err((Code::Malformed, format!("not a request: {e}")))),
@@ -64,7 +66,8 @@ fn connection(
                 if let Some(paint) = paint {
                     paint.barrier();
                 }
-                return close_connection(seq, out, lines.into_inner(), calls);
+                close_connection(seq, out, lines.into_inner(), calls);
+                return owner;
             }
             Ok(r) => {
                 next += 1;
@@ -74,10 +77,13 @@ fn connection(
         if line.capacity() > 64 * 1024 {
             line = String::new();
         }
+        if let Ok(Op::Attach(app)) = &op {
+            owner = Some(app.owner);
+        }
         let op = op.map_err(|(code, message)| Refused { code, message });
         let reply = dispatch(calls, seq, op, paint);
         if send(&mut out, &reply).is_err() {
-            return;
+            return owner;
         }
     }
 }

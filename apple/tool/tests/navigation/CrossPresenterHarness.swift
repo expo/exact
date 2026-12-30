@@ -53,7 +53,10 @@ func takeDialogCommands(
   _ session: UnsafeMutableRawPointer,
   _ ack: UnsafeMutablePointer<ExactSceneAcknowledgement>,
   _ ctx: UnsafeMutableRawPointer?,
-  _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void
+  _ recv:
+    @convention(c) (
+      UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32, UnsafePointer<Double>?
+    ) -> Void
 ) -> Bool { true }
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(
@@ -83,6 +86,7 @@ final class Snapshot {
   var paint: [UInt32: ExactScenePaint] = [:]
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   var parents: [UInt32: Int64] = [:]
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
@@ -101,7 +105,7 @@ final class Snapshot {
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
     case .paint: return paint[id] as? T
-    case .paintorder: return nil
+    case .paintorder, .nativeviewdata, .authored, .cliprect: return nil
     }
   }
 }
@@ -829,4 +833,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 @MainActor func layoutSearchPanes(_ host: SessionView) {}
 @MainActor func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect {
   frame
+}
+
+extension SceneContent {
+  func followOrigin(_ host: SessionView) {}
 }

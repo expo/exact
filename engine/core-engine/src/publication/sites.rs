@@ -9,7 +9,22 @@ use super::*;
 pub(super) type RepeatedSites =
     core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>;
 
-pub(super) type Concentric = (&'static exact_core_plan::paint::Following, Vec<SlotId>);
+#[derive(Default)]
+pub(crate) struct Concentric {
+    pub code: Option<&'static exact_core_plan::paint::Following>,
+    pub boxes: Vec<SlotId>,
+    pub window: exact_core_plan::paint::WindowCorners,
+}
+
+/// A desktop host can draw the tab row and still project an aside.
+/// Keep both choices in the byte that selects how the host shows bars.
+#[derive(Clone, Copy)]
+enum Bars {
+    Native,
+    NativeWithSidebar,
+    Drawn,
+    DrawnWithSidebar,
+}
 
 pub(crate) struct Sites<const SELECT: u32> {
     // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
@@ -39,12 +54,13 @@ pub(crate) struct Sites<const SELECT: u32> {
     #[cfg(feature = "development")]
     pub(super) unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
-    pub drawn_bars: bool,
+    bars: Bars,
     pub(crate) uikit: bool,
     #[cfg(exact_dynamic_slider_text)]
     pub(super) slider_text: bool,
     #[cfg(any(
         exact_hover_look,
+        exact_focus_look,
         not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
     ))]
     pub(super) hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
@@ -80,6 +96,9 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(super) pointer: bool,
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(crate) concentric: core::cell::Cell<Option<Box<Concentric>>>,
+    /// The boxes whose `translate` calculates with the viewport or their own size.
+    #[cfg(exact_translate_math)]
+    pub(super) offsets: core::cell::Cell<offsets::Offsets>,
     /// The style whose changes alone publish only a transform: `translate`, where the plan
     /// computes one. Snap points read the boxes that it moves.
     #[cfg(exact_native)]
@@ -115,6 +134,44 @@ impl<const SELECT: u32> Sites<SELECT> {
         && SELECT & exact_core_plan::MOUNTED_STYLE != 0
         && SELECT & exact_core_plan::BOUND_STYLE != 0;
 
+    #[cfg(exact_native)]
+    pub(crate) fn has_dialogs(&self) -> bool {
+        exact_core_plan::DIALOG_ROWS
+            && SELECT & exact_core_plan::PROPERTY_WORDS != 0
+            && self.dialogs
+    }
+
+    #[cfg(any(
+        exact_native,
+        not(exact_core_no_std),
+        exact_engine_development,
+        exact_phone_saves
+    ))]
+    pub(crate) fn drawn_bars(&self) -> bool {
+        matches!(self.bars, Bars::Drawn | Bars::DrawnWithSidebar)
+    }
+
+    pub(crate) fn custom_sidebar(&self) -> bool {
+        matches!(self.bars, Bars::NativeWithSidebar | Bars::DrawnWithSidebar)
+    }
+
+    pub(crate) fn set_drawn_bars(&mut self, drawn: bool) {
+        self.bars = match (drawn, self.custom_sidebar()) {
+            (true, true) => Bars::DrawnWithSidebar,
+            (false, true) => Bars::NativeWithSidebar,
+            (true, false) => Bars::Drawn,
+            (false, false) => Bars::Native,
+        };
+    }
+
+    // A press can arrive before the host sees the next frame. Read the live row.
+    pub(crate) fn canvas_hidden(&self, row: &TextNode) -> bool {
+        self.columns.is_some_and(|c| {
+            c.visibility()
+                && (c.state)(&row.properties).authored.0 & exact_scene::state::DISPLAYNONE != 0
+        })
+    }
+
     pub fn new(
         shared: exact_core_plan::PlanRef,
         _uses: &exact_core_plan::Counts,
@@ -130,9 +187,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let hidden_text = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
             && exact_core_plan::visibility::selected(_uses);
-        // An authored test carries `visibility`, so the node keeps its kind while hidden.
-        #[cfg(not(exact_core_product))]
-        let hidden_text = hidden_text && !links.authored();
+        // A node that carries its `visibility` keeps its kind while hidden.
+        let hidden_text = hidden_text && !links.carries_visibility();
         let order = if links.mounts_scene() {
             exact_core_plan::mount_order(plan, links.regions)
         } else {
@@ -141,7 +197,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut authored = Vec::with_capacity(order.len());
         let mut roots = Vec::new();
         for id in order {
-            let s = Site::with_styles(plan, id, None, links.clips);
+            let s = Site::with_styles::<SELECT>(plan, id, None, links.clips, stacking);
             if s.root {
                 roots.push(SlotId::initial(authored.len() as u32));
             }
@@ -151,6 +207,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         let has = |key: &str| _uses.contains_key(key);
         #[cfg(not(exact_core_no_std))]
         let focus_bubbles = has("handlers.event.focusin") || has("handlers.event.focusout");
+        #[cfg(exact_native)]
+        let dialogs =
+            SELECT & exact_core_plan::PROPERTY_WORDS != 0 && crate::native::needs_dialogs(plan);
+        #[cfg(exact_native)]
+        if dialogs && !exact_core_plan::DIALOG_ROWS {
+            return Err(
+                "dialog rows are missing. Regenerate the product links for this plan".into(),
+            );
+        }
         #[cfg(exact_native)]
         let navigation =
             has("prop.navigationKey") || has("prop.navigationBar") || has("prop.navigationScroll");
@@ -196,7 +261,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(feature = "development")]
             unsupported_colours: crate::border::unsupported_colours(plan),
             back_guards: false,
-            drawn_bars: false,
+            #[cfg(any(exact_core_product, exact_core_no_std))]
+            bars: if cfg!(all(exact_host_appkit, exact_custom_sidebar)) {
+                Bars::NativeWithSidebar
+            } else {
+                Bars::Native
+            },
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            bars: if has("prop.toolbarPlacement") && exact_core_link::plan_uses_custom_sidebar(plan)
+            {
+                Bars::NativeWithSidebar
+            } else {
+                Bars::Native
+            },
             uikit,
             #[cfg(exact_dynamic_slider_text)]
             slider_text: (cfg!(exact_slider_text) || uikit)
@@ -204,6 +281,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 || (cfg!(exact_own_spinbutton) || uikit) && exact_core_plan::own_spinbutton(plan),
             #[cfg(any(
                 exact_hover_look,
+                exact_focus_look,
                 not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
             ))]
             hovers: links
@@ -223,8 +301,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(all(exact_native, exact_host_appkit))]
             history_policy: has("prop.navigationHistory"),
             #[cfg(exact_native)]
-            dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
-                && crate::native::needs_dialogs(plan),
+            dialogs,
             #[cfg(exact_native)]
             submit: false,
             #[cfg(exact_native)]
@@ -258,6 +335,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
             pointer: crate::carried::uses_pointer(_uses),
             concentric: Default::default(),
+            #[cfg(exact_translate_math)]
+            offsets: Default::default(),
             #[cfg(exact_accent_roles)]
             accents: accents::Accents::new(plan, links).map(Box::new),
             #[cfg(exact_native)]
@@ -309,8 +388,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         // A plan that sets no property word authors no control type and no accessibility
         // role, so its nodes keep the implicit roles of their kinds and a product of one
-        // links no table of control kinds. Admission refuses a bare `Control` on
-        // `layout.control-metrics`; the native button it admits requires a `type` binding,
+        // links no table of control kinds. The compiler gives each control a `type` or a role,
         // which is a property word.
         let control = if ty != NodeType::Control {
             // A host without the system's colour picker keeps the text field.

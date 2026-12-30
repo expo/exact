@@ -1,7 +1,6 @@
 #![cfg(debug_assertions)]
 
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 use std::time::{Duration, Instant};
 

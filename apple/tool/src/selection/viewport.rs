@@ -6,12 +6,21 @@ use exact_schema::PropId;
 
 /// `scrollMetrics` leaves out what a bar covers, which only the scroll view knows.
 pub fn geometry_scroll(plan: &Plan) -> bool {
-    reads_resource(plan, "exactGeometry", &["scroll"]) || exact_core_plan::uses_scroll_metrics(plan)
+    exact_core_plan::geometry_scroll(plan) || exact_core_plan::uses_scroll_metrics(plan)
+}
+
+/// A concentric corner can reach the window when no enclosing box is round.
+pub fn window_corners(plan: &Plan) -> bool {
+    let follows = exact_core_plan::follows_box_test(plan);
+    plan.bindings.iter().any(|b| follows(&b))
 }
 
 pub fn viewport(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::ViewportFit])
-        || reads_resource(plan, "exactGeometry", &["observations"])
+    native_property(plan, &[PropId::ViewportFit]) || viewport_reads(plan)
+}
+
+fn viewport_reads(plan: &Plan) -> bool {
+    reads_resource(plan, "exactGeometry", &["observations"])
         || reads_viewport(
             plan,
             &[
@@ -42,7 +51,12 @@ pub fn appkit_window_insets(plan: &Plan) -> (bool, bool) {
 
 /// A window can receive additional insets even with its normal title bar.
 pub fn appkit_viewport(plan: &Plan) -> bool {
-    viewport(plan)
+    native_property(plan, &[PropId::ViewportFit]) || appkit_viewport_reads(plan)
+}
+
+/// A collection can extend its page under the title bar without reading the insets.
+pub fn appkit_viewport_reads(plan: &Plan) -> bool {
+    viewport_reads(plan)
         || style_reads(plan, |_, _, text| {
             reads_local_safe_area(text) || reads_window_safe_area(text) || reads_layout_region(text)
         })
@@ -97,9 +111,18 @@ pub fn viewport_preferences(plan: &Plan) -> bool {
     )
 }
 
+pub use super::inset_readers::glass_availability;
+
+pub(crate) use super::inset_readers::screen_turn;
+
 /// Opt-in foldable posture & layout-region sampling selection (LLP 1245.000 S1, P9).
 pub fn fold_env(plan: &Plan) -> bool {
-    if !plan.route_splits.is_empty() || keyboard_geometry(plan) || viewport_preferences(plan) {
+    if !plan.route_splits.is_empty()
+        || keyboard_geometry(plan)
+        || viewport_preferences(plan)
+        || glass_availability(plan)
+        || screen_turn(plan)
+    {
         return true;
     }
     if reads_viewport(
@@ -115,8 +138,8 @@ pub fn fold_env(plan: &Plan) -> bool {
         return true;
     }
     style_reads(plan, |_, _, text| {
-        text.contains("viewport-segment-")
-            || text.contains("env(-exact-")
+        exact_core_plan::presentation::grouped_margin(text)
+            || text.contains("viewport-segment-")
             || reads_layout_region(text)
     })
 }

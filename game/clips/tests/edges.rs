@@ -2,7 +2,7 @@
 //! changed through its operations, saved references, and the spring and the retarget
 //! at their edges.
 
-mod common;
+use crate::common;
 
 use common::{id, playing, Rng, Seeded};
 use exact_game_clips::{
@@ -1205,7 +1205,7 @@ fn check_absent(seeded: Seeded) -> Result<(), String> {
     ensure!(
         ClipId::of(a) == ClipId::of(b) && SpaceId::of(a) == SpaceId::of(b),
         "`{a}` and `{b}` no longer have one id: find two that do with \
-         `cargo test --release -p exact-game-clips --test edges -- --ignored`"
+         `cargo test --release -p exact-game-clips --test all edges:: -- --ignored`"
     );
     let clip = |name: &str| Clip::build(name, 10).finish().unwrap();
     let space = |name: &str| Space::line(name, &[(0.0, ClipId::of(a))]);

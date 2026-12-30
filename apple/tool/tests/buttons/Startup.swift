@@ -41,9 +41,9 @@ func checkButtonStartup() {
 }
 
 final class SessionView: UIView {
+  var observers = 0
   var session: UnsafeMutableRawPointer?
   func symbolImage(_ key: String) -> UIImage? { nil }
-  func refreshButtonAppearance() {}
   func take() {}
   func refuse(_ message: String) { fatalError(message) }
 }
@@ -124,3 +124,5 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   var count = 0
   return String(decoding: UnsafeBufferPointer(start: read(&count), count: count), as: UTF8.self)
 }
+
+@MainActor func refreshMeasuredFaces(_: SessionView) {}

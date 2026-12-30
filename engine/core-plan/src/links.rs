@@ -39,6 +39,13 @@ pub struct SourceLinks {
 }
 
 impl SourceLinks {
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub const fn with_silent_host(self) -> Self {
+        Self {
+            host_facts: Some(exact_core_data::host_facts::silent),
+            ..self
+        }
+    }
     /// Select the committed layout reader only for plans with geometry resources.
     pub const fn with_geometry(&self) -> Self {
         Self {
@@ -298,7 +305,7 @@ impl RouteLinks {
         Self {
             launch: Routes::from_launch,
             operations: state::RouteOps::selected::<DATA>(),
-            router: |_, routes, value| routes.router(value).is_some(),
+            router: |_, routes, value| routes.router_rc(value).is_some(),
             location: None,
         }
     }
@@ -527,8 +534,8 @@ pub const IMAGE_ERRORS: u32 = 32;
 pub(crate) const SURFACE_ERRORS: u32 = 1;
 /// Admission only. The executable selection derives BORDERS independently.
 pub const ORIENTATIONLOCK: u32 = 64;
-/// Admission only. A window with the Windows forms editor (LLP 1271.002).
-pub(crate) const WINDOWS_FIELDS: u32 = 1 << 28;
+/// A Windows display with routed presses (LLP 1271.002).
+pub(crate) const WINDOWS_EVENTS: u32 = 1 << 28;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;
 /// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
@@ -606,7 +613,7 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         | SURFACE_ERRORS
         | ORIENTATIONLOCK
         | TABS
-        | WINDOWS_FIELDS;
+        | WINDOWS_EVENTS;
     assert!(admission.count_ones() == 9);
     assert!(mask & admission == 0);
     let executable =

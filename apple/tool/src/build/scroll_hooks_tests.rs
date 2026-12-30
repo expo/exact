@@ -26,6 +26,10 @@ fn only_a_view_timeline_links_the_subject_geometry() {
     for (timeline, scroll, view) in [
         (r#""auto""#, false, false),
         (r#""--feed""#, true, false),
+        (r#""auto" view-timeline="none""#, false, false),
+        (r#""auto" view-timeline="NONE""#, false, false),
+        (r#""--feed" view-timeline="--unused""#, true, false),
+        (r#""--card" view-timeline="--card x""#, true, true),
         (r#""view()""#, true, true),
         (r#"(on ? "auto" : "view(x)")"#, true, true),
     ] {
@@ -149,6 +153,19 @@ component App:
     let shared_error = refused(&shared);
     assert!(shared_error.contains("the same name"), "{shared_error}");
     assert!(refused(&shared.replace("0px 64px", "0% 50%")).contains("two lengths"));
+    let view = r#"view-timeline="--grade y""#;
+    let other = format!("    box {view}\n");
+    let siblings = source.replace("  view:\n", "  view:\n   column:\n");
+    for app in [
+        siblings.replace("    box gesture", &format!("{other}    box gesture")),
+        format!("{siblings}{other}"),
+        source.replace("box gesture", &format!("box {view} gesture")),
+    ] {
+        let error = refused(&app);
+        assert!(error.contains("the same name"), "{app}\n{error}");
+        assert!(!refused(&app.replace("0px 64px", "entry")).contains("two lengths"));
+        assert_eq!(refused(&app.replace("--grade y", "--card y")), "");
+    }
 }
 
 #[test]
@@ -517,6 +534,7 @@ func suppressLayerActions(_ layer: CALayer) {}
         }
         let out = swiftc
             .arg(root.join("apple/scene/SceneReads.swift"))
+            .arg(root.join("apple/panes/SidebarSelection.swift"))
             .arg(root.join("apple/panes/SidebarList.swift"))
             .arg(root.join("apple/image-pipeline/SymbolVariantStub.swift"))
             .arg(root.join("apple/list-placement/GroupedTitle.swift"))
@@ -706,36 +724,73 @@ fn mount_order_links_for_overlays_and_recycled_containers() {
 }
 
 #[test]
-fn only_generated_grouped_surfaces_request_uikit_colours() {
-    for (style, ground, section, expected) in [
-        ("grouped", "", "", vec![32, 32, 192]),
-        ("inset-grouped", "", "", vec![32, 32, 64]),
-        ("plain", "", "", vec![]),
+fn grouped_metrics_and_named_roles_request_uikit_colours() {
+    let page = r#" background-color="-exact-grouped-background""#;
+    let card = r#" background-color="-exact-secondary-grouped-background""#;
+    let clear = r#" background-color="transparent""#;
+    let pair = r##" background-color="light-dark(#f2f2f7, #000000)""##;
+    let theme_page = "theme\n  grouped-background = \"red\"\n";
+    let theme_card = "theme\n  secondary-grouped-background = \"red\"\n";
+    let class = "style Ground:\n  background-color=\"-exact-grouped-background\"\n";
+    let red = r#" class=Ground background-color="red""#;
+    for (prefix, style, page, ground, section, card, expected) in [
+        ("", "grouped", "", "", "", "", vec![32, 32, 192]),
+        ("", "inset-grouped", "", "", "", "", vec![32, 32, 64]),
+        ("", "plain", "", "", "", "", vec![]),
+        ("", "none", page, "", "", card, vec![]),
         (
-            "grouped",
-            r##" background-color="light-dark(#f2f2f7, #000000)""##,
             "",
-            vec![32, 192],
-        ),
-        (
             "inset-grouped",
+            page,
             "",
-            r#" background-color="transparent""#,
-            vec![32, 32],
+            "",
+            card,
+            vec![32, 32, 64, 64],
         ),
+        ("", "grouped", "", pair, "", "", vec![32, 192]),
+        ("", "inset-grouped", "", "", clear, "", vec![32, 32]),
+        (
+            theme_page,
+            "inset-grouped",
+            page,
+            "",
+            "",
+            card,
+            vec![32, 64, 64],
+        ),
+        (
+            theme_card,
+            "inset-grouped",
+            page,
+            "",
+            "",
+            card,
+            vec![32, 32, 64],
+        ),
+        (
+            class,
+            "inset-grouped",
+            " class=Ground",
+            "",
+            "",
+            card,
+            vec![32, 32, 64, 64],
+        ),
+        (class, "inset-grouped", red, "", "", card, vec![32, 64, 64]),
     ] {
         let source = format!(
-            r#"routes nav:
+            r#"{prefix}routes nav:
   home "/"
 component App:
   view:
     main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
       for e in stack(nav) key=e.id:
-        column navigationKey=`${{e.id}}` navigationScroll="places" position="absolute" inset=0:
+        column navigationKey=`${{e.id}}` navigationScroll="places" position="absolute" inset=0{page}:
           list id="places" listStyle="{style}"{ground}:
             section{section}:
               row:
-                text "Trail"
+                column{card}:
+                  text "Trail"
 "#
         );
         let plan = contract::compile(&source).unwrap();
@@ -974,4 +1029,279 @@ fn snap_changes_link_only_for_a_listener_on_a_snapping_plan() {
             assert_eq!(refusal.is_some(), listens);
         }
     }
+}
+
+const SPLIT: &str = r#"routes nav:
+  library "/" split Library:
+    deck "/deck" Deck
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      outlet
+component Library:
+  view:
+    column navigationScroll="decks":
+      list id="decks" listStyle="sidebar":
+        section:
+          link "Study" href="/deck"
+component Deck:
+  view:
+    text "Study"
+"#;
+
+#[test]
+fn split_sidebar_links_without_an_inspector() {
+    // Fixed margins remove the grouped metrics that also request controller insets.
+    let source = SPLIT
+        .replace("list id", "list cardInset=12 id")
+        .replace("section:", "section margin-top=20:");
+    for (style, expected) in [("sidebar", true), ("inset-grouped", false)] {
+        let plan = contract::compile(&source.replace("sidebar", style)).unwrap();
+        let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        let path = std::path::Path::new("app.contract");
+        for host in ["ios", "macos"] {
+            contract::check_plan_target(&plan, host, None, path).unwrap();
+        }
+        for host in ["android", "web", "linux", "windows"] {
+            let result = contract::check_plan_target(&plan, host, None, path);
+            if expected {
+                let message = &result.unwrap_err()[0].message;
+                assert!(message.contains("sidebar") && message.contains("inset-grouped"));
+            } else {
+                result.unwrap();
+            }
+        }
+        use exact_core_plan::{presentation, AdmissionHost};
+        let policies = presentation::resolve_for(&plan, None, AdmissionHost::UIKit);
+        assert_eq!(
+            policies
+                .iter()
+                .any(|(_, row)| row.grouped_edges & (1 << 13) != 0),
+            expected
+        );
+        let mut hooks = SwiftHooks {
+            owner: crate::build::swift_hooks::owner_policy(&plan),
+            appearance: true,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, true, false, true, false, false);
+        let mut sources = vec![];
+        hooks.select_editors(false, false, &mut sources);
+        hooks.select_chrome_badges(
+            crate::selection::uikit_navigation_chrome(&plan),
+            &mut sources,
+        );
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert!(!hooks.owner.inspector);
+        assert_eq!(hooks.owner.enabled, expected);
+        for name in ["SidebarList.swift", "SidebarSelection.swift"] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(name)),
+                expected,
+                "{name}"
+            );
+        }
+        if expected {
+            assert!(sources.iter().any(|p| p.ends_with("Inspector.swift")));
+        }
+    }
+    for invalid in [
+        source.replace(" split Library", " Library"),
+        source.replace("id=\"decks\"", "id=\"other\""),
+        source.replace("id=\"decks\"", ""),
+        source.replace("navigationScroll=\"decks\"", ""),
+    ] {
+        match contract::compile(&invalid) {
+            Err(error) => assert_eq!(error.id, "lower-grouped-list"),
+            Ok(plan) => {
+                let errors = contract::check_plan_target(
+                    &plan,
+                    "ios",
+                    None,
+                    std::path::Path::new("app.contract"),
+                )
+                .unwrap_err();
+                assert!(errors[0].message.contains("navigationScroll"));
+            }
+        }
+    }
+}
+
+fn admit_sidebar(source: &str) {
+    let plan = contract::compile(source).unwrap();
+    contract::check_plan_target(&plan, "ios", None, std::path::Path::new("app.contract")).unwrap();
+}
+
+#[test]
+fn split_sidebar_guard() {
+    let source = SPLIT
+        .replace(
+            "routes nav:",
+            r#"type Session = { signedIn: bool }
+source getSession() -> Session:
+  url "https://notes.example/session"
+routes nav pending=Splash:"#,
+        )
+        .replace(
+            "Deck\ncomponent App:",
+            r#"Deck:
+      when ready else redirect library
+component App:
+  resource session = getSession() as shape Session else empty()
+  derive ready = session.signedIn"#,
+        )
+        + "component Splash:\n  view:\n    text \"Checking\"\n";
+    admit_sidebar(&source);
+}
+
+#[test]
+fn split_sidebar_provider() {
+    admit_sidebar(
+        &SPLIT
+            .replace(
+                "component Library:",
+                "component Library:\n  provide:\n    title = \"Study\"",
+            )
+            .replace(
+                "component Deck:",
+                "component Deck:\n  inject:\n    title: string",
+            )
+            .replace("text \"Study\"", "text title"),
+    );
+}
+
+#[test]
+fn split_sidebar_root() {
+    admit_sidebar(
+        &SPLIT
+            .replace(
+                "column navigationScroll=\"decks\":\n      list",
+                "list navigationScroll=\"decks\"",
+            )
+            .replace("        section", "      section")
+            .replace("          link", "        link"),
+    );
+}
+
+#[test]
+fn split_sidebar_item_name() {
+    for test in ["item.name == \"library\"", "\"library\" == item.name"] {
+        for guard in ["", " && ready"] {
+            let source = SPLIT
+                .replace("routes nav:", "type Item = { name: string }\nroutes nav:")
+                .replace("component Library:", "component Library:\n  chrome:\n    title = \"Library\"\n  state item = Item(name=\"library\")\n  state ready = true")
+                .replace("      list", &format!("      if {test}{guard}:\n        list"))
+                .replace("        section", "          section")
+                .replace("          link", "            link");
+            admit_sidebar(&source);
+        }
+    }
+}
+
+#[test]
+fn split_sidebar_style_errors() {
+    for (style, hint) in [("sidebar compact", "alone"), ("unknown", "sidebar")] {
+        let error = contract::compile(&SPLIT.replace("sidebar", style))
+            .err()
+            .unwrap();
+        assert!(error.message.contains(hint), "{error:?}");
+    }
+}
+
+#[test]
+fn split_sidebar_chrome() {
+    admit_sidebar(
+        &SPLIT
+            .replace(
+                "component Library:",
+                "component Library:\n  provide:\n    title = \"Study\"\n  chrome:\n    scroll-edge = primary",
+            )
+            .replace("component Deck:", "component Deck:\n  inject:\n    title: string")
+            .replace("text \"Study\"", "text title")
+            .replace(" navigationScroll=\"decks\"", "")
+            .replace(" id=\"decks\"", ""),
+    );
+}
+
+#[test]
+fn split_sidebar_platform() {
+    let conditional = SPLIT
+        .replace("      list", "      if show:\n        list")
+        .replace("        section", "          section")
+        .replace("          link", "            link");
+    let source = conditional
+        .replace(
+            "routes nav:",
+            "type Page = { platform: string }\nroutes nav:",
+        )
+        .replace(
+            "component Library:",
+            "component Library:\n  resource page = exactPage() as shape Page",
+        )
+        .replace("if show:", "if page.platform == \"ios\":");
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    if let Err(errors) = session.check_target(path, Some("macos"), &mut Default::default()) {
+        panic!("{errors:?}");
+    }
+
+    let hidden = conditional.replace(
+        "      if show:",
+        r#"      Rows(show=false)
+component Rows:
+  props:
+    show: bool
+  view:
+    column:
+      if show:"#,
+    );
+    let (plan, map) = contract::compile_path_source_mapped(path, &hidden).unwrap();
+    assert!(map.unpruned().is_some());
+    contract::check_plan_target(&plan, "macos", Some(&map), path).unwrap();
+}
+
+#[test]
+fn split_sidebar_automatic() {
+    let source = SPLIT.replace("sidebar", "plain").replace(
+        "    deck",
+        "    details \"/details\" inspector Details\n    deck",
+    );
+    let plan = contract::compile(&(source + "component Details:\n  view:\n    text \"Details\"\n"))
+        .unwrap();
+    let policies = exact_core_plan::presentation::resolve_for(
+        &plan,
+        None,
+        exact_core_plan::AdmissionHost::UIKit,
+    );
+    assert!(policies
+        .iter()
+        .any(|(_, row)| row.grouped_edges & (1 << 13) != 0));
+}
+
+#[test]
+fn split_sidebar_resident() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = app.join("app.contract");
+    std::fs::write(&source, SPLIT).unwrap();
+    let (plan, map) = contract::compile_path_mapped(&source).unwrap();
+    let error = crate::build::resident::admit(&plan, &map, app, app, None, false)
+        .err()
+        .expect("resident lacks sidebar styling")
+        .to_string();
+    assert!(
+        error.contains("sidebar") && error.contains("standalone"),
+        "{error}"
+    );
+}
+
+#[test]
+fn split_sidebar_route_scroll() {
+    admit_sidebar(
+        &SPLIT
+            .replace("split Library:", "split Library scroll=`decks-${id}`:")
+            .replace(" navigationScroll=\"decks\"", "")
+            .replace("id=\"decks\"", "id=`decks-${top(nav).id}`"),
+    );
 }

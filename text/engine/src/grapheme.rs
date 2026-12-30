@@ -17,6 +17,16 @@ pub(crate) enum GraphemeBounds {
 }
 
 impl GraphemeBounds {
+    pub(crate) async fn for_flow(flow: &crate::items::Flow, work: &mut crate::work::Work) -> Self {
+        // Phase one has normalized CRLF and lone CR to LF. Every remaining
+        // ASCII byte therefore starts a cluster.
+        if flow.is_ascii() {
+            Self::EveryByte(flow.text.len())
+        } else {
+            boundary_steps_compact(&flow.text, flow.cells.len(), Some(false), work).await
+        }
+    }
+
     #[inline]
     pub(crate) fn len(&self) -> usize {
         match self {

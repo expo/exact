@@ -51,8 +51,7 @@ fn open(source: &str, folder: &Path, size: (u32, u32)) -> Page {
     open_with(source, folder, size, None)
 }
 
-/// `codec` stands for what Windows finds installed.
-fn open_with(source: &str, folder: &Path, size: (u32, u32), codec: Option<Decode>) -> Page {
+fn linked(source: &str, folder: &Path) -> (exact_plan::Plan, exact_windows_app::Standard) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meter");
     let plan = contract::compile(source).unwrap();
     let app = App {
@@ -62,7 +61,13 @@ fn open_with(source: &str, folder: &Path, size: (u32, u32), codec: Option<Decode
     let runner = admit(&plan, &app).unwrap();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
     let linked = link(BUILT, || Ok(Vec::new()), |_| Some(folder.into()));
-    let (_, plan, mut page) = check_linked(&bytes, runner, linked).unwrap();
+    let (_, plan, page) = check_linked(&bytes, runner, linked).unwrap();
+    (plan, page)
+}
+
+/// `codec` stands for what Windows finds installed.
+fn open_with(source: &str, folder: &Path, size: (u32, u32), codec: Option<Decode>) -> Page {
+    let (plan, mut page) = linked(source, folder);
     if let Some(codec) = codec {
         let artwork = Arc::make_mut(page.artwork.as_mut().unwrap());
         artwork.codec = Codec(Arc::new(Mutex::new(codec)));
@@ -464,4 +469,251 @@ fn seeded_only_the_apps_own_heic_can_have_more_than_8_mib() {
     ] {
         open_with(&page(&address), data.path(), SIZE, Some(red)).says(told);
     }
+}
+
+#[cfg(feature = "provider-images")]
+#[test]
+#[ignore = "builds a provider with Cargo"]
+fn saved_decoder() {
+    use exact_module_schema::{local, Target};
+    use exact_windows_app::modules::Package;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "app.json",
+        br#"{"app":{"id":"test.exact.photo","name":"Photo"},"packages":["local/photo"]}"#,
+    );
+    write(
+        root,
+        "modules/photo/module.contract",
+        b"module:\n  read picture() -> string\n",
+    );
+    write(
+        root,
+        "modules/photo/rust/Cargo.toml",
+        b"[package]\nname='photo'\nversion='0.1.0'\nedition='2021'\n",
+    );
+    write(
+        root,
+        "modules/photo/rust/Cargo.lock",
+        b"version = 4\n[[package]]\nname='photo'\nversion='0.1.0'\n",
+    );
+    write(
+        root,
+        "modules/photo/rust/lib.rs",
+        br#"
+use super::api::{Context, Operations, PictureArgs, picture::{ImageDecoder, Srgb}};
+#[derive(Default)]
+pub struct Provider;
+impl Operations for Provider {
+    fn picture(&mut self, _: &Context, _: PictureArgs) -> Result<String, String> {
+        Ok("app:/data/modules/photo/a".into())
+    }
+    const IMAGE_DECODER: Option<ImageDecoder> = Some(|file, (width,height)| {
+        match file {
+            b"panic" => panic!(),
+            b"bad" => return Some(Err("torn rows".into())),
+            _ => (),
+        }
+        let color = match (width,height) {
+            (80,60) => [255,0,0,255],
+            (160,120) => [0,0,255,255],
+            _ => return Some(Err(format!("unexpected target {width} x {height}"))),
+        };
+        let mut rgba = color.repeat((width*height) as usize);
+        if file == b"short" { rgba.pop(); }
+        Some(Ok(Srgb {natural:(4000,3000),width,height,rgba}))
+    });
+}
+"#,
+    );
+    let schema = local::load(root, "local/photo", Target::Windows).unwrap();
+    let library = local::rust::desktop::Library::select(&schema, Target::Windows, "test")
+        .unwrap()
+        .unwrap();
+    let system = match std::env::consts::OS {
+        "macos" => "apple-darwin",
+        "windows" => "pc-windows-msvc",
+        _ => "unknown-linux-gnu",
+    };
+    let triple = format!("{}-{system}", std::env::consts::ARCH);
+    library
+        .build(root, &root.join("target"), &triple, root)
+        .unwrap();
+    let compiled = fs::read(root.join(library.file())).unwrap();
+    let decoder = library.image_decoder(&compiled).unwrap();
+    assert_eq!(decoder, "photo");
+    let source = r#"use picture from "local/photo"
+component App:
+  resource shot = picture() as shape string else empty()
+  state small = true
+  state told = ""
+  action loaded:
+    told = `${told}loaded.`
+  action failed(reason: string):
+    told = reason
+  action grow:
+    small = false
+  view:
+    column align-items="start":
+      if shot != "":
+        image shot width=(small ? 40 : 80) height=(small ? 30 : 60) alt="First" load=loaded error=failed
+        image shot width=40 height=30 alt="Copy" load=loaded
+      button "Grow" press=grow testId="grow"
+      text told testId="told"
+"#;
+    write(root, "app.contract", source.as_bytes());
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&root.join("app.contract"), "windows").unwrap()
+    else {
+        panic!()
+    };
+    let app = App {
+        providers: Some(BUILT.into()),
+        ..describe(root, false).unwrap()
+    };
+    let runner = admit(&plan, &app).unwrap();
+    let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let photo = include_bytes!("../../tests/files/red.heic");
+    let open = |file: &[u8], codec: Decode| {
+        write(root, "modules/photo/a", file);
+        let package = Package::library(
+            &serde_json::to_vec(&schema).unwrap(),
+            root.join(library.file()),
+            library.build,
+            None,
+        )
+        .unwrap();
+        let linked = link(BUILT, move || Ok(vec![package]), |_| Some(root.into()));
+        let (_, plan, mut page) = check_linked(&bytes, runner, linked).unwrap();
+        exact_windows_app::modules::install_decoders(&mut page, &[decoder]);
+        let art = Arc::make_mut(page.artwork.as_mut().unwrap());
+        art.codec = Codec(Arc::new(Mutex::new(codec)));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        let decoder = art.decoders.as_mut().unwrap().0.get_mut("photo").unwrap();
+        // A picture can need the library before the page calls the module.
+        assert!(decoder(photo, (80, 60)).is_some_and(|picture| picture.is_ok()));
+        let original = decoder.clone();
+        *decoder = Arc::new(move |file, size| {
+            log.lock().unwrap().push(size);
+            original(file, size)
+        });
+        let page = Page::open(|wake| Display::with_calls(plan, page, SIZE, 192, wake).unwrap());
+        (page, asked)
+    };
+    let missing: Decode = |_, _| Err("no codec".into());
+    let (mut page, asked) = open(photo, missing);
+    page.says("loaded.loaded.");
+    assert_eq!(pixel(&page.display, 1, 1), 0xff0000);
+    assert_eq!(pixel(&page.display, 1, 35), 0xff0000);
+    assert_eq!(*asked.lock().unwrap(), [(80, 60)]);
+    // The software frame is stretched to twice its size on the display.
+    let (x, y) = middle(&page.display, "grow");
+    press(&mut page.display, x * 2, y * 2);
+    assert_eq!(middle(&page.display, "grow").1, y + 30);
+    wait_for_color(&mut page, 0xff);
+    assert_eq!(*asked.lock().unwrap(), [(80, 60), (160, 120)]);
+    for (file, why) in [
+        ("bad", "torn rows"),
+        ("panic", "panicked"),
+        ("short", "wrong size"),
+    ] {
+        open(file.as_bytes(), missing).0.says(why);
+    }
+    for (file, codec) in [
+        (photo.as_slice(), red as Decode),
+        (png((1, 1), [0, 255, 0]).as_slice(), missing),
+    ] {
+        let (mut page, asked) = open(file, codec);
+        page.says("loaded.loaded.");
+        assert!(asked.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(feature = "provider-images")]
+fn wait_for_color(page: &mut Page, color: u32) {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        show(&mut page.display);
+        if pixel(&page.display, 1, 1) == color {
+            break;
+        }
+        page.woken
+            .recv_timeout(end.saturating_duration_since(std::time::Instant::now()))
+            .unwrap();
+    }
+}
+
+#[cfg(feature = "provider-images")]
+fn saved_page(folder: &Path, dpi: u32) -> (Page, std::sync::mpsc::Receiver<(u32, u32)>) {
+    let file = "modules/photo/a";
+    write(folder, file, b"DOT");
+    let source = page(&format!("app:/data/{file}"))
+        .replace("image shot", r#"image shot width="100%" height=30"#);
+    let (plan, mut page) = linked(&source, folder);
+    let art = Arc::make_mut(page.artwork.as_mut().unwrap());
+    let (report, asked) = std::sync::mpsc::channel();
+    let decoders = art.decoders.get_or_insert_with(Default::default);
+    decoders.0.insert(
+        "photo".into(),
+        Arc::new(move |_, (width, height)| {
+            report.send((width, height)).unwrap();
+            let color = match width {
+                400 => [255, 0, 0, 255],
+                500 => [0, 255, 0, 255],
+                _ => [0, 0, 255, 255],
+            };
+            let raster = Raster {
+                width,
+                height,
+                rgba: color.repeat((width * height) as usize),
+            };
+            Some(Ok((raster, (4000, 3000))))
+        }),
+    );
+    let mut page = Page::open(|wake| Display::with_calls(plan, page, SIZE, dpi, wake).unwrap());
+    page.says("1 loaded, 0 failed");
+    (page, asked)
+}
+
+#[cfg(feature = "provider-images")]
+#[test]
+fn saved_decoder_measures_the_new_layout_at_the_new_dpi() {
+    use exact_windows::Input;
+    let data = tempfile::tempdir().unwrap();
+    let (mut page, asked) = saved_page(data.path(), 192);
+    assert_eq!(asked.try_recv().unwrap(), (400, 60));
+    // Both the layout and the DPI change on this move.
+    send(&mut page.display, Input::Resize((500, 400), 96));
+    assert_eq!(
+        asked.recv_timeout(Duration::from_secs(10)).unwrap(),
+        (500, 30)
+    );
+    wait_for_color(&mut page, 0x00ff00);
+    // The logical size stays put while the DPI doubles.
+    send(&mut page.display, Input::Resize((1000, 800), 192));
+    wait_for_color(&mut page, 0x0000ff);
+    assert_eq!(asked.try_recv().unwrap(), (1000, 60));
+}
+
+#[cfg(feature = "provider-images")]
+#[test]
+fn saved_decoder_reports_a_missing_file_after_remount() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut page, _asked) = saved_page(data.path(), 96);
+    click(&mut page.display, "turn");
+    assert!(page.display.host.find("shot").is_none());
+    send(
+        &mut page.display,
+        exact_windows::Input::Resize((600, 400), 96),
+    );
+    fs::rename(
+        data.path().join("modules/photo/a"),
+        data.path().join("gone"),
+    )
+    .unwrap();
+    click(&mut page.display, "turn");
+    page.says("1 loaded, 1 failed");
 }

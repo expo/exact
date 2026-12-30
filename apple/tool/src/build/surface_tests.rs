@@ -315,7 +315,15 @@ fn an_app_that_hears_only_its_surface_links_the_native_events() {
     };
     assert!(!crate::selection::native_hints(&plan) && hooks.needs_native_hints(&plan));
     // A canvas without listeners can be the only view in an app with no native events.
-    let silent = swift_hooks("WorldView", false, "true", "send(kind)");
+    let silent = swift_hooks(
+        "WorldView",
+        false,
+        false,
+        false,
+        false,
+        "true",
+        "send(kind)",
+    );
     assert!(!silent.contains("SceneNativeEvent") && !silent.contains("send(kind)"));
 }
 
@@ -362,4 +370,59 @@ fn a_record_keeps_a_name_with_a_space_whole() {
         files,
         ["/app/src/lib.rs", "/my app/bar.wgsl"].map(Into::<PathBuf>::into)
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "boots an iOS Simulator and runs the generated surface hooks"]
+fn surface_tint_and_appearance() {
+    let dir = scratch("surface-colour");
+    let sim = crate::simulator::Simulator::fresh_named("d2a-surface-colour-rest").unwrap();
+    let source = include_str!("../../tests/SurfaceColour.swift")
+        .replace("// Palette", &surface_palette(false, true, true));
+    let main = dir.path().join("main.swift");
+    let probe = dir.path().join("probe");
+    for (hook, expected) in [(TRAITS, 0xabcdef_ffu32), ("", 0x123456_ff)] {
+        fs::write(&main, source.replace("// Appearance", hook)).unwrap();
+        assert!(std::process::Command::new("xcrun")
+            .args([
+                "--sdk",
+                "iphonesimulator",
+                "swiftc",
+                "-target",
+                "arm64-apple-ios17.0-simulator"
+            ])
+            .arg(&main)
+            .arg("-o")
+            .arg(&probe)
+            .status()
+            .unwrap()
+            .success());
+        let output = sim.run_probe(&probe).unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            expected.to_string()
+        );
+    }
+}
+
+#[test]
+fn only_a_surface_that_can_take_text_links_the_editor() {
+    for (attributes, expected) in [
+        ("", false),
+        ("inputmode=\"text\"", false),
+        ("surface=meter()", false),
+        ("surface=meter() inputmode=\"none\"", false),
+        ("surface=meter() inputmode=\"text\"", true),
+        (
+            "surface=meter() inputmode=(typing ? \"text\" : \"none\")",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state typing = false\n  view:\n    canvas {attributes} width=40 height=30\n"
+        )).unwrap();
+        assert_eq!(surface_editor(&plan), expected, "{attributes}");
+    }
 }

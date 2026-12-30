@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Face, Pictures, Scheme, Vectors, lower,
+    Face, Item, Page, Pictures, Scheme, Vectors, lower,
     tests::{run, written},
 };
 use exact_layout::FontStyle;
@@ -20,9 +20,9 @@ fn lent() -> (Drawing, LetterKey) {
     (text, key)
 }
 
-fn items(text: Drawing, pictures: &Pictures) -> Result<Vec<Item>, String> {
+fn lowered(text: Drawing, pictures: &Pictures) -> Result<Page, String> {
     let vectors = Vectors::default();
-    lower(&[text], &[], pictures, &vectors, Scheme::Light, 2.).map(|page| page.items)
+    lower(&[text], &[], pictures, &vectors, Scheme::Light, 2.)
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn a_form_of_the_platforms_font_is_drawn_from_the_pen() {
     let square = [(1., -8.), (4., -8.), (4., 0.), (1., 0.)];
     let form = std::iter::once(Seg::Move(1., 0.)).chain(square.map(|(x, y)| Seg::Line(x, y)));
     pictures.letter(key, Letter::Form(form.collect()));
-    let items = items(text, &pictures).unwrap();
+    let items = lowered(text, &pictures).unwrap().items;
     let [Item::Outlined(first), Item::Outlined(second)] = &items[..] else {
         panic!("not two outlines: {items:?}")
     };
@@ -57,10 +57,11 @@ fn a_letter_with_colours_is_a_picture_from_a_whole_pixel() {
     let mut pictures = Pictures::default();
     let number = pictures.insert("letter", [48, 48]);
     pictures.letter(key, Letter::Picture(number, [0.2, -14., 16.2, 2.]));
-    let items = items(text, &pictures).unwrap();
-    let [Item::Image(first), Item::Image(second)] = &items[..] else {
-        panic!("not two pictures: {items:?}")
+    let page = lowered(text, &pictures).unwrap();
+    let [Item::Image(first), Item::Image(second)] = &page.items[..] else {
+        panic!("not two pictures: {:?}", page.items)
     };
+    let (first, second) = (page.images[*first as usize], page.images[*second as usize]);
     // One raster serves both.
     assert_eq!((first.key, first.key.size), (second.key, [32, 32]));
     assert_eq!(second.shape.edges[0] - first.shape.edges[0], 18.);
@@ -70,8 +71,8 @@ fn a_letter_with_colours_is_a_picture_from_a_whole_pixel() {
 fn a_letter_without_ink_draws_nothing_and_one_not_given_is_refused() {
     let (text, key) = lent();
     let mut pictures = Pictures::default();
-    let why = items(text.clone(), &pictures).unwrap_err();
+    let why = lowered(text.clone(), &pictures).unwrap_err();
     assert!(why.contains("a font that the host did not give"), "{why}");
     pictures.letter(key, Letter::Form([].into()));
-    assert_eq!(items(text, &pictures).unwrap(), []);
+    assert_eq!(lowered(text, &pictures).unwrap().items, []);
 }

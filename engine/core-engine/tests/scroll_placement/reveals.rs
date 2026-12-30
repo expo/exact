@@ -75,6 +75,58 @@ fn a_reveal_out_of_view_carries_the_end_that_it_cancels() {
     assert_eq!((end.kind, end.input_epoch), (0, 1));
 }
 
+/// Two mounted pages can hold a list of the same id. The one on top takes the reveal, also when
+/// the same press opens its page.
+#[test]
+fn a_reveal_by_key_moves_the_list_of_the_page_on_top() {
+    let app = r#"routes nav:
+  home "/":
+    item "/item/:id"
+
+component App:
+  action open():
+    nav = push(nav, "/item/1")
+  action jump():
+    scrollIntoView("rows", "150")
+  action openAndJump():
+    nav = push(nav, "/item/1")
+    scrollIntoView("rows", "150")
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          button "open" press=open testId=`open-${e.name}`
+          button "jump" press=jump testId=`jump-${e.name}`
+          button "both" press=openAndJump testId=`both-${e.name}`
+          list id="rows" testId=(e.name == "home" ? "list" : "list-item") virtualized=true estimated-item-height=40 height=200:
+            for i in range(200) key=`${i}`:
+              row height=40:
+                text `${i}`
+"#;
+    for presses in [
+        &["jump-home"][..],
+        &["open-home", "jump-item"],
+        &["both-home"],
+    ] {
+        let mut lab = Lab::from_source(app, None);
+        presses.iter().for_each(|press| lab.press(press));
+        let list = lab.find(if presses == ["jump-home"] {
+            "list"
+        } else {
+            "list-item"
+        });
+        let h = lab.snapshot.header;
+        let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+        let commands = lab.engine.take_frame_reveals(shown);
+        let [HostCommand::Reveal(mut node, _)] = commands[..] else {
+            panic!("{presses:?}: {commands:?}");
+        };
+        while node != list {
+            node = lab.snapshot.parent(node).expect("another list moved");
+        }
+    }
+}
+
 #[test]
 fn an_offset_far_outside_its_row_counts_from_the_row_there() {
     for (offset, first) in [(3_000, 100), (-800, 5)] {

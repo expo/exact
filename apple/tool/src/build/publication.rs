@@ -58,7 +58,12 @@ pub(super) fn manifest_id(
     let bundle = exact_apple_stamp::plist::bundle_id_override(manifest);
     let declared = exact_apple_stamp::plist::declared_bundle_id(manifest);
     let id = match (action, declared) {
-        (BuildAction::LinkPath { .. } | BuildAction::LinkSimulatorApp, Some(id)) => id,
+        (_, Some(id)) if action.uses_app_id() => id,
+        (BuildAction::SignPath { .. }, None) => {
+            return Err(Failure::check(
+                "Set app.id to sign the app and its extensions.",
+            ));
+        }
         (BuildAction::LinkSimulatorApp, None) => {
             return Err(Failure::check(
                 "--manifest-id requires an explicit app.id in app.json",
@@ -216,7 +221,7 @@ impl Publication {
             || Output::claim(out),
             source,
             &self.data_app,
-            false,
+            prebuilt::Mode::Session,
             |_| Ok(()),
             Some(prebuilt::Edit {
                 previous: self,
@@ -227,17 +232,7 @@ impl Publication {
     }
 }
 
-/// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
-/// policy, an action calls `openWindow`, or a link asks for a new window. Gates
-/// `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
-pub(super) fn supports_multiple_scenes(plan: &exact_plan::Plan) -> bool {
-    // Without a router there is no other URL to root a second scene at. A product links no
-    // window host then; a development host does, so the plist holds it to the same answer.
-    plan.router.is_some()
-        && (!plan.route_windows.is_empty()
-            || exact_core_link::plan_uses_open_window(plan)
-            || exact_core_plan::native_tables::plan_uses_scene_links(plan))
-}
+pub(super) use exact_apple_stamp::plist::supports_multiple_scenes;
 
 /// Derive a per-app RFC-3986 URL scheme from its bundle identifier so multiple
 /// installed `exact3` iOS apps do not collide on the global `exact3://` scheme
@@ -277,7 +272,7 @@ pub(super) struct ProductNames {
 }
 
 impl ProductNames {
-    /// Derive `PRODUCT_NAME`, NFC Unicode XID Swift module name, and optional
+    /// Derive `PRODUCT_NAME`, the Swift module name, and optional
     /// `CFBundleDisplayName` for a linked Apple app. App-independent shared hosts
     /// (resident, `dev-device`, module-host, and reference builds) keep `"Hello"` and
     /// `"ExactHello"`.
@@ -296,11 +291,10 @@ impl ProductNames {
         let (display_key, declared) = exact_apple_stamp::plist::manifest_display_entry(manifest);
         exact_apple_stamp::plist::validate_plist_xml_string(display_key, declared)
             .map_err(crate::Failure::check)?;
-        let module = exact_apple_stamp::plist::product_module_name(&product);
         let display_name = (declared != product).then(|| declared.to_owned());
         Ok(Self {
             product,
-            module,
+            module: exact_apple_stamp::plist::APP_MODULE.into(),
             display_name,
         })
     }
@@ -433,7 +427,7 @@ type Extension = (
 );
 
 /// The nested bundles that need a profile and entitlements of their own.
-fn extensions(bundle: &Path) -> [Extension; 3] {
+fn extensions(bundle: &Path) -> [Extension; 4] {
     [
         (
             share_target::EXTENSION.into(),
@@ -442,8 +436,13 @@ fn extensions(bundle: &Path) -> [Extension; 3] {
         ),
         (
             widgets::EXTENSION.into(),
-            "widgets-entitlements.plist",
+            exact_apple_stamp::stamp::WIDGET_ENTITLEMENTS,
             Entitlements::widget_extension,
+        ),
+        (
+            watch::path(bundle).join(widgets::EXTENSION),
+            "watch-widget-entitlements.plist",
+            Entitlements::watch_widget_extension,
         ),
         (
             watch::path(bundle),
@@ -453,6 +452,53 @@ fn extensions(bundle: &Path) -> [Extension; 3] {
     ]
 }
 
+/// Only declarations selected for this link can authorize nested code.
+pub(super) fn declared_extensions(
+    app: &Entitlements,
+    manifest: &contract::Manifest,
+    share_reads_secrets: bool,
+    compiled: Vec<super::extensions::Compiled>,
+    sdk: exact_apple_stamp::SdkTarget,
+) -> crate::sign::Extensions {
+    use crate::sign::Extension;
+    let mut extensions = BTreeMap::new();
+    let mut generated = |path: &str, entitlements| {
+        let executable = Path::new(path)
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        extensions.insert(
+            path.into(),
+            Extension {
+                executable,
+                entitlements,
+            },
+        );
+    };
+    if manifest.json.get("share_target").is_some() {
+        let mut share = app.share_extension(manifest);
+        if share_reads_secrets {
+            share.read_keychain_of(app);
+        }
+        generated(share_target::EXTENSION, share);
+    }
+    if super::actor::has_widget_bundle(manifest) {
+        generated(widgets::EXTENSION, app.widget_extension(manifest));
+    }
+    for product in compiled {
+        let entitlements = app.compiled_extension(manifest, &product.id, sdk);
+        extensions.insert(
+            product.path,
+            Extension {
+                executable: product.executable,
+                entitlements,
+            },
+        );
+    }
+    extensions
+}
+
 pub(super) fn signing_inputs(
     bundle: &Path,
     app: &Entitlements,
@@ -460,9 +506,26 @@ pub(super) fn signing_inputs(
     share_reads_secrets: bool,
 ) -> Result<BTreeMap<PathBuf, Entitlements>> {
     let mut inputs = BTreeMap::new();
+    for name in extensions::paths(manifest, false) {
+        let file = Path::new(name)
+            .file_name()
+            .ok_or("Missing extension name")?;
+        let path = Path::new("PlugIns").join(file);
+        let info = ::plist::Value::from_file(bundle.join(&path).join("Info.plist"))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let id = info
+            .as_dictionary()
+            .and_then(|dict| dict.get("CFBundleIdentifier"))
+            .and_then(::plist::Value::as_string)
+            .ok_or_else(|| format!("Set CFBundleIdentifier in {name}/Info.plist."))?;
+        inputs.insert(
+            path,
+            app.compiled_extension(manifest, id, exact_apple_stamp::SdkTarget::Device),
+        );
+    }
     for (path, name, derive) in extensions(bundle) {
         let file = bundle.with_file_name(name);
-        if bundle.join(&path).is_dir() {
+        if !inputs.contains_key(&path) && bundle.join(&path).is_dir() {
             let mut extension = derive(app, manifest);
             if path == watch::path(bundle) {
                 watch::sign_health(&bundle.join(&path), &mut extension)?;
@@ -484,7 +547,7 @@ pub(super) fn signing_artifacts(outcome: &mut Outcome, product: &Product) -> Res
     if app.exists() {
         outcome.artifacts.push(artifact(&app)?);
         for (path, name, _) in extensions(&product.bundle) {
-            if product.bundle.join(path).is_dir() {
+            if product.bundle.join(path).is_dir() && app.with_file_name(name).is_file() {
                 outcome.artifacts.push(artifact(&app.with_file_name(name))?);
             }
         }
@@ -781,16 +844,23 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Strip the linked executable, verify any exported provider hooks survive stripping,
-/// write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
+pub(super) enum Signing<'a> {
+    Simulator,
+    External(DeviceSigning<'a>),
+    Development(Box<exact_apple_stamp::stamp::SignBundle>),
+}
+
+/// Sign only after stripping and writing the final Info.plist. Measure the signed product.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_bundle(
     out: &Path,
     bundle: PathBuf,
     executable: PathBuf,
     identifier: String,
     plist: &str,
-    device: Option<DeviceSigning<'_>>,
+    signing: Signing<'_>,
     exported_hooks: &[String],
+    app_code: Option<&app_code::Build<'_>>,
 ) -> Result<Product> {
     let exe = executable.display().to_string();
     // Bare `strip` removes global exports from an executable's dyld export trie.
@@ -802,10 +872,25 @@ pub(super) fn finalize_bundle(
     crate::run("xcrun", &strip)?;
     verify_stripped_exports(&executable, exported_hooks)?;
     fs::write(bundle.join("Info.plist"), plist)?;
-    if device.is_none() {
-        native_views::sign_frameworks(&bundle, "-", false)?;
-        sign_simulator(&bundle)?;
-    }
+    let device = match signing {
+        Signing::External(inputs) => Some(inputs),
+        Signing::Development(sign) => {
+            let name = executable
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("missing app executable")?;
+            sign(&bundle, name).map_err(actor::signing_error)?;
+            None
+        }
+        Signing::Simulator => {
+            native_views::sign_frameworks(&bundle, "-", false)?;
+            sign_simulator(&bundle)?;
+            if let Some(code) = app_code {
+                code.bundle(&bundle).map_err(Failure::check)?;
+            }
+            None
+        }
+    };
     record_product(out, bundle, executable, identifier, device)
 }
 

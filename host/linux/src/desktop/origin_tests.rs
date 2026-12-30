@@ -9,6 +9,8 @@ pub(in crate::desktop) mod clipboard;
 mod intersect;
 #[path = "origin_tests/menus.rs"]
 mod menus;
+#[path = "origin_tests/motions.rs"]
+mod motions;
 #[path = "origin_tests/pickers.rs"]
 mod pickers;
 #[path = "origin_tests/pointers.rs"]
@@ -81,6 +83,7 @@ pub(in crate::desktop) fn channels(
         streams: String::new(),
         settings: None,
         seen: Default::default(),
+        turns: None,
         entry,
         #[cfg(feature = "commands")]
         commands,
@@ -948,8 +951,12 @@ fn seeded_stale_reminder_keeps_the_collection_open() {
         |input, pages| {
             let list = page(pages);
             input.send(Action::Presented(list.receipt.id)).unwrap();
-            input.send(Action::Reminder("/removed/42".into())).unwrap();
-            input.send(Action::Reminder("/notes/42".into())).unwrap();
+            input
+                .send(Action::Reminder(reminders::Tap::Open("/removed/42".into())))
+                .unwrap();
+            input
+                .send(Action::Reminder(reminders::Tap::Open("/notes/42".into())))
+                .unwrap();
             let note = wait_for(input, pages, |f| f.url == "/notes/42");
             assert!(target(&note, "Note 42").is_some());
         },

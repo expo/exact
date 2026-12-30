@@ -1,26 +1,15 @@
 //! Resolve overflow at target admission, after the complete layout is known.
 use crate::SourceMap;
-use exact_core_plan::{AdmissionHost, Links, StyleColumn, StyleUnit};
+use exact_core_plan::{AdmissionHost, Links, StyleColumn};
 use exact_kernel_style::NodeType;
 use exact_plan::Plan;
 
 /// The engine and presenter selected by a named target check.
 pub fn target_links(host: &str, plan: &Plan) -> (Links, AdmissionHost) {
     const IMAGES: Links = exact_core_link::dynamic_images(StyleColumn::Web);
-    const WEB: StyleUnit = *IMAGES.styles.unwrap();
     let links = match host {
         "ios" => exact_core_link::ios_target(),
-        // The shared Mac host reads the web column, but has no scroll timelines.
-        "macos" => Links {
-            native: Some(
-                &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_vertical_text() },
-            ),
-            styles: Some(&StyleUnit {
-                parse: |p, b, v| (WEB.parse)(p, b, v).filter(|d| !exact_core_link::follows_view(d)),
-                ..WEB
-            }),
-            ..IMAGES
-        },
+        "macos" => exact_core_link::apple_development(true, true),
         "android" => exact_core_link::android_target(),
         _ => IMAGES,
     };
