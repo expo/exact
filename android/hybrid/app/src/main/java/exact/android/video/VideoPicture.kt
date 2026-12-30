@@ -37,12 +37,14 @@ open class PictureActivity : PlaybackLevelActivity() {
         PAGE,
         /** Android agreed to a window and has not opened it. */
         ASKED,
+        AUTOMATIC,
         OPEN,
         /** The window is gone, and only a resume or a stop tells whether it grew or closed. */
         LANDING,
     }
 
     private var phase = Phase.PAGE
+    private val pending get() = phase == Phase.ASKED || phase == Phase.AUTOMATIC
     private var node = 0
     private var generation = 0
     private var closing = false
@@ -88,11 +90,11 @@ open class PictureActivity : PlaybackLevelActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (resumed && phase == Phase.PAGE && ::videos.isInitialized && offered) {
-            videos.automaticFilm()?.let(::request)
+            videos.automaticFilm()?.let { request(it, automatic = true) }
         }
     }
 
-    private fun request(id: Int) {
+    private fun request(id: Int, automatic: Boolean = false) {
         val target = scene.nodes[id] ?: return
         if (target.inert) return
         val film = videos.film(id)
@@ -102,7 +104,11 @@ open class PictureActivity : PlaybackLevelActivity() {
             phase == Phase.LANDING -> "NotAllowedError"
             else -> null
         }
-        if (film == null || error != null) return tell(id, target.generation, FAILED, error.orEmpty())
+        if (film == null || error != null) {
+            if (!automatic) tell(id, target.generation, FAILED, error.orEmpty())
+            return
+        }
+        if (!automatic && phase == Phase.AUTOMATIC) phase = Phase.ASKED
         val away = phase != Phase.PAGE
         if (away && node == id && generation == target.generation) return
         if (phase == Phase.OPEN) tell(node, generation, LEFT, "")
@@ -110,14 +116,14 @@ open class PictureActivity : PlaybackLevelActivity() {
         generation = target.generation
         closing = false
         videos.float(id)
-        if (!away) return enter(film)
+        if (!away) return enter(film, automatic)
         if (phase == Phase.OPEN) listen()
         filmChanged(film)
         if (phase == Phase.OPEN) tell(node, generation, ENTERED, "")
     }
 
-    private fun enter(film: Film) {
-        phase = Phase.ASKED
+    private fun enter(film: Film, automatic: Boolean) {
+        phase = if (automatic) Phase.AUTOMATIC else Phase.ASKED
         holding = true
         holdSize(true)
         val error = try {
@@ -132,12 +138,13 @@ open class PictureActivity : PlaybackLevelActivity() {
     }
 
     private fun refuse(error: String) {
+        val requested = phase == Phase.ASKED
         phase = Phase.PAGE
         releaseSize()
         videos.land(closed = false)
         // The activity paused on its way to the window, and this video did not.
         if (!resumed) videos.onPause()
-        tell(node, generation, FAILED, error)
+        if (requested) tell(node, generation, FAILED, error)
     }
 
     private fun exit() {
@@ -155,7 +162,7 @@ open class PictureActivity : PlaybackLevelActivity() {
     }
 
     private fun open() {
-        if (phase != Phase.ASKED) return
+        if (!pending) return
         phase = Phase.OPEN
         listen()
         videos.film(node)?.let { setPictureInPictureParams(params(it)) }
@@ -173,7 +180,7 @@ open class PictureActivity : PlaybackLevelActivity() {
     }
 
     private fun leave() {
-        if (phase == Phase.ASKED) return refuse("NotAllowedError")
+        if (pending) return refuse("NotAllowedError")
         if (phase != Phase.OPEN) return
         phase = Phase.LANDING
         stopListening()
@@ -242,7 +249,11 @@ open class PictureActivity : PlaybackLevelActivity() {
     private fun listen() {
         stopListening()
         val receiver = Controls()
-        registerReceiver(receiver, receiver.filter, Context.RECEIVER_NOT_EXPORTED)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, receiver.filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, receiver.filter)
+        }
         controls = receiver
     }
 

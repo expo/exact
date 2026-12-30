@@ -149,7 +149,7 @@ internal class VideoPositionStore {
             positions.remove(nodeId)
             return
         }
-        if ((!spec.background && !spec.controls) || saved.authoredPaused != spec.paused) saved.userPausedOverride = null
+        if ((!VIDEO_PICTURE && !spec.background && !spec.controls) || saved.authoredPaused != spec.paused) saved.userPausedOverride = null
         if (!spec.controls || saved.authoredMuted != spec.muted) saved.userMutedOverride = null
         if (saved.authoredPosition != spec.position) spec.positionMs?.let(saved::move)
         // Play starts over only if the seek left the playhead at the end.

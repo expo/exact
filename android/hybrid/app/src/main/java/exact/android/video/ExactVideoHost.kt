@@ -421,7 +421,9 @@ internal class ExactVideoHost(
 
     fun playFilm(play: Boolean) {
         val b = floating ?: return
-        if (b.started != play) handleControlTogglePlayPause(b)
+        if (b.started == play) return
+        handleControlTogglePlayPause(b)
+        b.controls?.syncState()
     }
 
     private fun playbackChanged(binding: VideoBinding) {
@@ -1169,7 +1171,7 @@ internal class ExactVideoHost(
             completed = completed,
             ended = ended,
             durationMs = durationMs,
-            controls = spec.background || (EXACT_VIDEO_CONTROLS_ENABLED && spec.controls),
+            controls = VIDEO_PICTURE || spec.background || (EXACT_VIDEO_CONTROLS_ENABLED && spec.controls),
             userPausedOverride = binding.userPausedOverride,
             userMutedOverride = binding.userMutedOverride,
             authoredPaused = spec.paused,

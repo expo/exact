@@ -3,7 +3,9 @@ package android.content
 class Intent() {
     constructor(context: Context, type: Class<*>) : this()
     constructor(action: String) : this() { this.action = action }
-    fun setPackage(pkg: String) = this
+    var targetPackage: String? = null
+        private set
+    fun setPackage(pkg: String) = apply { targetPackage = pkg }
     var action: String? = null
         private set
     private val extras = mutableMapOf<String, Any>()

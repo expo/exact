@@ -126,7 +126,11 @@ internal object VideoPictureTest {
         manual.activity.onDestroy()
         check(manual.activity.receiver == null)
         manual.clip.host.onDestroy()
-        homeAndControls()
+        for (sdk in listOf(29, 33)) SdkLevel.at(sdk) { homeAndControls() }
+        for (controls in listOf(0, 1 shl 5)) {
+            for (close in listOf(false, true)) staysPaused(controls, close)
+        }
+        frontmost()
         expands()
         closes()
         landsUnderAnotherPage()
@@ -181,6 +185,7 @@ internal object VideoPictureTest {
         fun press(label: String, times: Int = 1) {
             val action = activity.picture!!.actions.single()
             check(action.title == label)
+            check(action.press.intent.targetPackage == activity.packageName)
             repeat(times) { activity.receiver!!.onReceive(activity, action.press.intent) }
         }
         press("Pause", 2)
@@ -195,6 +200,32 @@ internal object VideoPictureTest {
         check(activity.receiver == null)
         room.comeBack()
         room.looksSmall(false)
+    }
+
+    private fun staysPaused(flags: Int, close: Boolean) {
+        val room = Room(flags)
+        room.float()
+        val activity = room.activity
+        val pause = activity.picture!!.actions.single().press.intent
+        activity.receiver!!.onReceive(activity, android.content.Intent("pause").setPackage(activity.packageName))
+        room.clip.told("", "an unrelated broadcast")
+        activity.receiver!!.onReceive(activity, pause)
+        room.clip.told("pause", "Pause in the window")
+        if (flags != 0) check(ExactVideoControls.latest.displayedPlaying == false) { "stale controls" }
+        val original = room.clip.player
+        room.mode(false)
+        if (close) {
+            room.stop()
+            room.comeBack()
+        } else {
+            room.resume()
+            room.clip.leaveAndReturn()
+        }
+        val player = MediaPlayer.latest
+        check(player !== original)
+        player.prepare()
+        check("start" !in player.take()) { "resumed after pause, flags $flags, close $close" }
+        room.clip.host.onDestroy()
     }
 
     private fun expands() {
@@ -299,22 +330,7 @@ internal object VideoPictureTest {
         val room = Room()
         val clip = room.clip
         val first = clip.player
-        clip.scene.nodes[2] = SceneNode(2).apply {
-            kind = KIND_VIDEO
-            y = 100f
-            width = 100f
-            height = 100f
-        }
-        clip.scene.roots = intArrayOf(1, 2)
-        clip.row(PLAYING, file = "other.mp4", node = 2)
-        val view = (0 until clip.layout.childCount).map(clip.layout::getChildAt).filterIsInstance<TextureView>()
-            .single { it.surfaceTextureListener != null && it !== room.pageView }
-        view.surfaceTextureListener!!.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
-        val second = MediaPlayer.latest
-        second.width = 90
-        second.height = 160
-        second.prepare()
-        second.take()
+        val second = room.addSecond(PLAYING)
         val own = room.float()
         check(second.take() == "pause") { "the other video plays behind other apps" }
         val stale = room.activity.picture!!.actions.single().press.intent
@@ -327,6 +343,38 @@ internal object VideoPictureTest {
         room.activity.receiver!!.onReceive(room.activity, stale)
         check(second.take().isEmpty()) { "a press for the first video paused its replacement" }
         clip.host.onDestroy()
+    }
+
+    private fun frontmost() {
+        val auto = 1 shl 12
+        for ((flags, expected) in listOf(auto to 2, (auto or STAYS) to 1)) {
+            val room = Room(auto)
+            room.addSecond(flags)
+            room.activity.onUserLeaveHint()
+            room.mode(true)
+            room.hears("$expected.0 enter", "frontmost eligible video")
+            room.clip.host.onDestroy()
+        }
+    }
+
+    private fun Room.addSecond(flags: Int): MediaPlayer {
+        clip.scene.nodes[2] = SceneNode(2).apply {
+            kind = KIND_VIDEO
+            y = 100f
+            width = 100f
+            height = 100f
+        }
+        clip.scene.roots = intArrayOf(1, 2)
+        clip.row(flags, file = "other.mp4", node = 2)
+        val view = (0 until clip.layout.childCount).map(clip.layout::getChildAt).filterIsInstance<TextureView>()
+            .single { it.surfaceTextureListener != null && it !== pageView }
+        view.surfaceTextureListener!!.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
+        val second = MediaPlayer.latest
+        second.width = 90
+        second.height = 160
+        second.prepare()
+        second.take()
+        return second
     }
 
     private fun refusals() {
@@ -347,14 +395,24 @@ internal object VideoPictureTest {
             { throw IllegalStateException() } to "NotAllowedError",
             { throw IllegalArgumentException() } to "UnknownError",
         )) {
-            val room = Room()
+            val room = Room(1 shl 12)
             room.activity.answer = answer
+            room.activity.onUserLeaveHint()
+            check(room.activity.picture != null)
+            room.hears("", "automatic entry refused")
+            room.looksSmall(false)
             room.command(1)
             room.hears("1.0 error $name", "a window that Android refuses")
             room.looksSmall(false)
             room.pause()
             room.clip.told("pause", "a refused video plays behind other apps")
         }
+        val auto = Room(1 shl 12)
+        auto.activity.onUserLeaveHint()
+        auto.pause()
+        auto.mode(false)
+        auto.hears("", "automatic window that never opened")
+        auto.clip.told("pause", "automatic entry cancelled")
         val late = Room()
         late.command(1)
         late.pause()

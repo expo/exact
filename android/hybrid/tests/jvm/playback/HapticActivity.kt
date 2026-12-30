@@ -15,8 +15,14 @@ open class HapticActivity : Context() {
     open fun onUserLeaveHint() {}
     var receiver: android.content.BroadcastReceiver? = null
     fun registerReceiver(value: android.content.BroadcastReceiver, filter: android.content.IntentFilter, flags: Int) {
+        check(android.os.Build.VERSION.SDK_INT >= 33)
         check(receiver == null)
         check(flags == Context.RECEIVER_NOT_EXPORTED && filter.actions.size == 2)
+        receiver = value
+    }
+    fun registerReceiver(value: android.content.BroadcastReceiver, filter: android.content.IntentFilter) {
+        check(android.os.Build.VERSION.SDK_INT < 33)
+        check(receiver == null && filter.actions.size == 2)
         receiver = value
     }
     fun unregisterReceiver(value: android.content.BroadcastReceiver) {
