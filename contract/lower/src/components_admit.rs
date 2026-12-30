@@ -73,7 +73,7 @@ const DERIVE_DEPTH: usize = 64 - crate::sharing::MAX_SHARED_DEPTH - 1;
 
 /// Whether an attribute's lowering reads its place, or binds an event.
 fn placed(a: &Attr) -> bool {
-    PLACED_ATTRS.contains(&a.name.as_str())
+    crate::style_names::contains!(PLACED_ATTRS, a.name.as_str())
         || a.name.starts_with("navigation")
         || contract_analyze::is_handler(&a.name, &a.value)
 }
@@ -94,7 +94,7 @@ fn display_only(c: &Component, classes: bool) -> bool {
     let in_svg = root_tag == "svg";
     Node::walk(&c.view).all(|n| match n {
         Node::Element { tag, attrs, .. } => {
-            BODY_TAGS.contains(&tag.as_str())
+            crate::style_names::contains!(BODY_TAGS, tag.as_str())
                 && (in_svg || !SVG_INNER_TAGS.contains(&tag.as_str()))
                 && (!in_svg || tag == "svg" || SVG_INNER_TAGS.contains(&tag.as_str()))
                 && attrs.iter().all(|a| {
