@@ -498,9 +498,7 @@ impl Site {
                 && node.node_type == NodeType::TextInput as u8
                 && handles(p, &node, EventKind::Compositionend),
             #[cfg(exact_native)]
-            paste: crate::PASTES
-                && node.node_type == NodeType::TextInput as u8
-                && handles(p, &node, EventKind::Paste),
+            paste: crate::PASTES && handles(p, &node, EventKind::Paste),
             placeholder_colour: node_bindings(p, &node)
                 .filter(|b| b.is_style(StyleId::PlaceholderColor))
                 .last()
@@ -712,6 +710,11 @@ pub fn uses_display_corner(p: &Plan) -> bool {
 /// Whether a resource reads how the screen is turned.
 pub fn reads_orientation(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
     reads_viewport(p, r, &["orientationType", "orientationAngle"])
+}
+
+/// Whether the plan reads how the screen is turned.
+pub fn plan_reads_orientation(p: &Plan) -> bool {
+    p.resources.iter().any(|r| reads_orientation(p, &r))
 }
 
 /// Whether a resource reads which pointers the device has.

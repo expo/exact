@@ -109,6 +109,7 @@ internal fun GestureController.sampleVisuals(now: Double): Boolean {
             if (m.observesOpacity) setStyle(key, 3, m.opacityTiming.takeIf { animate }, now, slot.opacity)
             if (m.observesTranslate) setStyle(key, 0, m.translateTiming.takeIf { animate }, now, m.tx, m.ty, m.txPct, m.tyPct, node)
             if (m.observesRotate) setStyle(key, 2, m.rotateTiming.takeIf { animate }, now, m.rotate)
+            if (LIST_TRANSITIONS) m.list?.let { setList(handle, key, it, now, animate) }
             // Keyframes start with the first frame that shows them.
             slot.pending = KEYFRAMES && m.keyframes != null && !showsKeyframes(hostView, node)
             if (KEYFRAMES && !slot.pending) {
@@ -120,7 +121,7 @@ internal fun GestureController.sampleVisuals(now: Double): Boolean {
         }
         slot.active = Native.gestureSampleTransform(handle, key, now, sampled)
         // The page and its dialogs share the transform table. Only the canvas playing this row owns its sample.
-        if (BOX_LISTS && KEYFRAMES && !slot.pending) scene.transforms.list(id)?.sample(sampled)
+        if (BOX_LISTS && (KEYFRAMES || LIST_TRANSITIONS) && m.program != null && !slot.pending) scene.transforms.list(id)?.sample(sampled)
         if (slot.active && (!KEYFRAMES || m.keyframes == null || showsKeyframes(hostView, node))) active = true
         if (KEYFRAMES && m.keyframes != null) sampleFill(slot, node)
         val sample = slot.sample

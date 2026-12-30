@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.Context
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -22,6 +23,8 @@ import kotlin.concurrent.thread
 /** The host declares it beside its JNI calls. */
 interface AuthFenceWaker
 
+internal fun Context.flushSettings() = Unit
+
 /**
  * Sends large and slow bodies through [AppHttpClient] to servers of this process. The arguments name each
  * seeded copy and the case that it has to fail. The copies wait [STILL_MS] for a byte to move.
@@ -35,7 +38,10 @@ object AppHttpTest {
     private class Client(pkg: String) {
         private val type = Class.forName("$pkg.AppHttpClient")
         private val step = type.getMethod("step", Int::class.java, Long::class.java, ByteBuffer::class.java)
-        private val client = type.getDeclaredConstructor().newInstance()
+        private val client = type.getConstructor(Function0::class.java).newInstance({ settled = true })
+
+        @Volatile var settled = false
+            private set
 
         @Volatile private var written = 0
 
@@ -135,6 +141,10 @@ object AppHttpTest {
     }
 
     private val cases = mapOf<String, (Client) -> Unit>(
+        "the settings are on disk before a request" to { client ->
+            client.open("http://127.0.0.1/part", 0)
+            check(client.settled)
+        },
         "a part arrives whole, also after a refusal" to { client ->
             val size = 5 * 1024 * 1024 + 3
             for (status in listOf("503", "200")) {

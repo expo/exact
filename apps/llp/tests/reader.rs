@@ -60,10 +60,8 @@ fn llp_reader_opens_corpus_searches_and_navigates_in_vt100() {
         "filtered tree shows LLP 1211:\n{filtered}"
     );
 
-    let entry_1211 = host
-        .find_by_test_id("entry-1211")
-        .expect("entry-1211 mounted");
-    host.press_node(entry_1211).expect("open LLP 1211");
+    assert!(host.find_by_test_id("entry-1211").is_some());
+    host.handle_key(Key::Named("Enter")).expect("open LLP 1211");
     vt.render(&mut host);
     let doc_1211 = vt.text(false);
     assert!(
@@ -74,11 +72,7 @@ fn llp_reader_opens_corpus_searches_and_navigates_in_vt100() {
     // Open outline modal (`o`), verify headings, dismiss with Escape.
     host.handle_key(Key::Char('o')).expect("open outline");
     vt.render(&mut host);
-    assert!(
-        vt.text(false).contains("Outline"),
-        "outline modal shown:\n{}",
-        vt.text(false)
-    );
+    assert_eq!(host.companion().open_modals, ["outline"]);
     host.handle_key(Key::Named("Escape"))
         .expect("close outline");
     vt.render(&mut host);
