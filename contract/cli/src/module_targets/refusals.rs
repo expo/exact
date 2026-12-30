@@ -428,7 +428,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
             "android",
         )
     {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS and macOS. On `android`, `startVideoRecording` records with sound from start to end."));
+        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS, macOS and the web. On `android`, `startVideoRecording` records with sound from start to end."));
     }
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)

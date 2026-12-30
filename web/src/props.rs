@@ -1357,9 +1357,10 @@ pub(crate) fn media_runtime(plan: &Plan) -> String {
 /// streams, and the page for the pictures of sources.
 fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bool) -> String {
     let mut base = guard(pick(blob, &["blob"]));
-    if crate::modules::shows_picked(plan) {
+    let picked = crate::modules::shows_picked(plan);
+    if picked || crate::modules::plays_clips(plan) {
         base = base.replacen("(s){", "(s){s=r._picked?.get(s)??s;", 1);
-        if plan.facts.development {
+        if picked && plan.facts.development {
             let remedy =
                 "URL. For a picked file, return path: URL.createObjectURL(file) from pickFiles'";
             base = base.replacen("URL'", remedy, 1);
