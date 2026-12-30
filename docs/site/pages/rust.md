@@ -1,6 +1,6 @@
 # Write app logic in Rust
 
-An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code on a Mac, an iPhone and Android, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
+An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code on a Mac, an iPhone, Apple Watch, WidgetKit extensions, and Android, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
 Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can have both files, and each function lives in one of them.
 
@@ -377,15 +377,29 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 
 | Host | `app.rs` |
 | --- | --- |
-| Mac, iPhone, Android, web | Yes |
-| Linux, Windows | Not yet. Use [Rust data requests](rust-data.md) or `app.ts` |
-| Apple Watch | No |
+| Mac, iPhone, Apple Watch, widgets (iPhone, Apple Watch, Mac), Android, web | Yes |
+| Linux, Windows | Build-time fixed answers and Linux drawing queries; runtime desktop support follows. Use [Rust data requests](rust-data.md) or `app.ts` for other desktop runtime queries |
 | `exact test`, `exact test web` | Yes |
+
+### Widgets and Apple Watch
+
+When an app declares a `watch` entry or `widgets` with a `refresh` source exported by `app.rs`, Exact links the compiled app code library into the watch app and into the iPhone, Apple Watch, and Mac widget extensions. The watch app and widget extensions get the full library session — including `http`, tables, and concurrent calls — without artificial Exact limits.
+
+WidgetKit enforces its own operating-system limits on every widget extension:
+
+- **Reload budget:** WidgetKit caps timeline reloads per widget (typically 40–70 reloads per day under normal use) and ignores further reload requests until the budget replenishes ([Keeping a widget up to date](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date)).
+- **Execution time and networking:** Timeline reloads run briefly in the background; extensions must complete requests promptly or hand long downloads to background `URLSession` tasks ([Making network requests in a widget extension](https://developer.apple.com/documentation/widgetkit/making-network-requests-in-a-widget-extension)).
+- **Extension memory:** Widget extensions have a tight system memory limit (approximately 30 MB on iOS and watchOS); exceeding it terminates the extension ([Creating a widget extension](https://developer.apple.com/documentation/widgetkit/creating-a-widget-extension)).
+
+### Answers fixed at build time
+
+For web pages rendered at build time (`render=build` or `web.url_states`) and for first-frame baking, Exact compiles `app.rs` for the build machine and calls its pure sources natively during the build. A source that sends an HTTP request, reads the system clock, or keeps state between calls is never fixed silently: build-time web rendering refuses it with the reason, and native hosts leave it live at runtime.
+
+### Current limits
 
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 
-- collections, signed updates, `dataActor`, and a crate in `rust.module.package`
-- on an iPhone, also `background_tasks`, a canvas that Rust draws, and a prebuilt host pack
-- on the web, a page that is rendered when you build it
+- collections, signed updates, `dataActor`, and a data-query crate in `rust.module.package` (a drawing-only `export_draw!` crate for a 2D canvas is allowed beside `app.rs`)
+- on an iPhone, also `background_tasks`, a Rust 3D world, and a prebuilt host pack
 
 `exact dev` cannot run an app on an iPhone. Use the Simulator, or build for the phone.

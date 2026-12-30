@@ -46,8 +46,7 @@ fn caltrain_watch_product() {
         ),
     ] {
         let out = &Path::new("../..").join(dir);
-        let archive = selected.query_archive(true, &out.join("work")).unwrap();
-        let bundle = for_host(app_dir, &manifest, &entry, &selected, &phone, out, archive).unwrap();
+        let bundle = for_host(app_dir, &manifest, &entry, &selected, &phone, out).unwrap();
         let bytes = fs::read(bundle.join(&phone.executable_name)).unwrap();
         let stop = b"Mountain View";
         assert_eq!(bytes.windows(stop.len()).any(|s| s == stop), linked);
@@ -69,7 +68,7 @@ fn only_an_app_query_selects_compiled_app_code() {
     let mut args = Vec::new();
     product.features(&mut args);
     assert!(args.iter().any(|arg| arg.contains("exact_app_library")));
-    assert!(product.app_code && product.queries.is_none());
+    assert!(product.app_code);
 
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
@@ -83,11 +82,11 @@ fn only_an_app_query_selects_compiled_app_code() {
 
     fs::write(source, STATIONS_TITLE).unwrap();
     let plain = plan(dir, &entry).unwrap();
-    assert!(!plain.app_code && plain.queries.is_none());
+    assert!(!plain.app_code);
 }
 
 #[test]
-fn a_grant_that_a_watch_cannot_serve_is_refused_by_name() {
+fn watch_refuses_legacy_rust_data_crate_without_app_code() {
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path().join("app");
     let write = |path: &str, text: &str| {
@@ -103,26 +102,18 @@ fn a_grant_that_a_watch_cannot_serve_is_refused_by_name() {
         "watch.contract",
         "component Pulse:\n  resource rate = rate() as shape string\n  view:\n    text rate\n",
     );
-    write("logic/Cargo.toml", "[package]\nname = \"pulse-logic\"\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\npulse-data = { path = \"../data\" }\nexact-logic-abi = { path = \"../../sdk/logic/abi\" }\n");
-    write(
-        "logic/src/lib.rs",
-        "exact_logic_abi::export!(pulse_data::Heart, pulse_data::Heart);",
+    let entry = contract::Manifest::read(&app)
+        .unwrap()
+        .watch()
+        .unwrap()
+        .unwrap();
+    let errors = compile(&app, &entry).err().unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("compiled app code")),
+        "{errors:?}"
     );
-    write("data/Cargo.toml", "[package]\nname = \"pulse-data\"\n[dependencies]\nexact-data-seam = { path = \"../../sdk/data/seam\" }\n");
-    let entry = contract::Manifest::read(&app).unwrap().watch().unwrap();
-    let entry = entry.unwrap();
-    for line in ["secret.keep token", "fs.read app:/data"] {
-        write(
-            "data/src/lib.rs",
-            &format!("fn grants(&self) -> &str {{\n    \"{line}\"\n}}\n"),
-        );
-        let errors = compile(&app, &entry).err().unwrap();
-        let refusal = format!("A watch app cannot serve `{line}`");
-        assert!(
-            errors.iter().any(|e| e.message.contains(&refusal)),
-            "{errors:?}"
-        );
-    }
 }
 
 #[test]
@@ -267,7 +258,7 @@ fn watch_swift_product() {
     let product = plan(&app, &entry).unwrap();
     let phone = PlistOptions::minimal("org.example.pulse", "Pulse");
     let out = root().join("target/watch-pulse");
-    let bundle = for_host(None, &manifest, &entry, &product, &phone, &out, None).unwrap();
+    let bundle = for_host(None, &manifest, &entry, &product, &phone, &out).unwrap();
     for file in ["Keychain.entitlements", "Keychain.entitlements.der"] {
         assert!(!out.join("work").join(file).exists(), "{file}");
     }
@@ -447,7 +438,6 @@ fn watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts() {
     let product = plan(app, &entry).unwrap();
     assert!(product.app_code);
     assert!(product.app_http);
-    assert!(product.queries.is_none());
     let mut args = Vec::new();
     product.features(&mut args);
     assert!(args.iter().any(|a| a.contains("exact_app_library")));
@@ -681,7 +671,7 @@ impl App {{
     assert!(product.app_code && product.app_http);
     let phone = PlistOptions::minimal("org.example.watchtrains", "WatchTrains");
     let out = scratch.path().join("out");
-    let bundle = for_host(Some(app), &manifest, &entry, &product, &phone, &out, None).unwrap();
+    let bundle = for_host(Some(app), &manifest, &entry, &product, &phone, &out).unwrap();
 
     // 1. Verify Watch.app and embedded Watch.app/PlugIns/ExactWidgets.appex structure and symbols.
     let watch_exe = bundle.join(&phone.executable_name);

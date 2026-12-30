@@ -4,7 +4,6 @@ use crate::cli::{AppBuilder, TypeScriptInput};
 
 pub(super) const HTTP: AppBuilder = AppBuilder {
     typescript: compile,
-    rust: |_, _| Ok(None),
     web: |_, _, _| false,
 };
 

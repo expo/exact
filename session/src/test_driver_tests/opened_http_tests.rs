@@ -275,7 +275,6 @@ fn a_module_call_of_a_script_fails_with_what_the_session_lacks() {
             let module = exact_js_ibex_compile::compile_module("app.ts", body);
             module.map(|m| m.bytes).map_err(|e| e.to_string())
         },
-        rust: |_, _| Ok(None),
         web: |_, _, _| false,
     };
     let app = Opened::with(
@@ -301,18 +300,28 @@ fn a_module_call_of_a_script_fails_with_what_the_session_lacks() {
 fn an_opened_app_builds_its_answers_once() {
     let app = "component App:\n  resource code = load() as shape string\n  view:\n    text code\n";
     let build = crate::cli::AppBuilder {
-        typescript: |_| Err("no app.ts".into()),
-        rust: |app, _| {
-            let built = app.join("built");
+        typescript: |input| {
+            let built = input.app.join("built");
             let before = std::fs::read_to_string(&built).unwrap_or_default();
             std::fs::write(built, before + "x").unwrap();
-            let answer = exact_plan::Value::str("Tea").to_bytes();
-            let args = exact_plan::Value::list(vec![]).to_bytes();
-            Ok(Some([(("load".into(), args), answer)].into()))
+            let module = exact_js_ibex_compile::compile_module(
+                "app.ts",
+                "export function load() { return \"Tea\"; }",
+            );
+            module.map(|m| m.bytes).map_err(|e| e.to_string())
         },
         web: |_, _, _| false,
     };
-    let app = Opened::with(build, &[("app.contract", app)]);
+    let app = Opened::with(
+        build,
+        &[
+            ("app.contract", app),
+            (
+                "app.ts",
+                "import \"./helper\";\nexport function load() { return \"Tea\"; }",
+            ),
+        ],
+    );
     assert_eq!(app.requests(), (vec![], vec!["answered".into()]));
     let built = std::fs::read_to_string(app.app.0.join("built")).unwrap();
     assert_eq!(built, "x");

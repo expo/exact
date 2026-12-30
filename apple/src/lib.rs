@@ -456,7 +456,6 @@ impl<E: Engine> SessionState<E> {
     }
 
     #[cfg(any(
-        test,
         exact_mac_store,
         exact_live_queries,
         exact_app_library,
@@ -1355,8 +1354,6 @@ pub mod tier2_text;
 pub mod update_script;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 mod url_session;
-#[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
-mod watch_queries;
 
 macro_rules! selected_session {
     ($engine:ty) => {

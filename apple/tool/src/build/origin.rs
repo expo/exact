@@ -131,14 +131,7 @@ pub fn fixed_answers(app: &Path, plan: Plan) -> std::result::Result<Plan, String
     if let Some(folded) = rust_snapshot::fold_app_code(app, &plan)? {
         return Ok(folded);
     }
-    let_or_return!(Some(package) = rust_snapshot::fixed_package(app).map_err(|e| e.detail)? =>
-        Ok(plan));
-    rust_snapshot::apply(app, &package, &plan).map_err(|error| {
-        format!(
-            "Rust snapshot failed. {}. Prepare rust/answers.json with exact-web-bake snapshot APP.",
-            error.detail
-        )
-    })
+    Ok(plan)
 }
 
 pub(super) fn admit_mapped(

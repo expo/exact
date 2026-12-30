@@ -266,9 +266,6 @@ actor WatchDriver {
 }
 
 private final class Session {
-  #if WATCH_QUERIES
-    private let queries: UnsafeMutableRawPointer?
-  #endif
   #if WATCH_APP_CODE
     private var worker: UnsafeMutableRawPointer?
   #endif
@@ -292,9 +289,6 @@ private final class Session {
           size.width, size.height, size.font, measure, exact_links_create_deferred())
       })
     else { throw WatchRefusal("Cannot open watch session. Check the compiled entry.") }
-    #if WATCH_QUERIES
-      queries = exact_watch_queries_open()
-    #endif
     raw = handle
     snapshot = exact_snapshot_create()
     self.date = date
@@ -340,9 +334,6 @@ private final class Session {
   deinit {
     #if WATCH_APP_CODE
       if let worker { exact_mac_calls_close(worker) }
-    #endif
-    #if WATCH_QUERIES
-      exact_watch_queries_close(queries)
     #endif
     exact_snapshot_free(snapshot)
     exact_session_free(raw)
@@ -428,22 +419,6 @@ private final class Session {
       #if WATCH_MODULES
         requests += watchRequests(raw, activated: false)
       #endif
-    #endif
-    #if WATCH_QUERIES
-      #if WATCH_MODULES
-        let answered = withUnsafeMutablePointer(to: &requests) { out in
-          exact_watch_queries_run(queries, raw, out) { context, handle in
-            guard let context, let handle else { return }
-            context.assumingMemoryBound(to: [WatchRequest].self).pointee +=
-              watchRequests(handle, activated: false)
-          }
-        }
-      #else
-        let answered = exact_watch_queries_run(queries, raw, nil, nil)
-      #endif
-      guard answered else {
-        throw WatchRefusal(string { exact_session_error(raw, $0) })
-      }
     #endif
     guard let revision = exact_session_take(raw) else { return nil }
     defer { exact_revision_release(revision) }

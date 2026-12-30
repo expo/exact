@@ -55,10 +55,7 @@ impl Drop for Wake {
     }
 }
 
-#[cfg(all(exact_live_queries, target_os = "watchos"))]
-pub use crate::watch_queries::Queries;
-
-#[cfg(all(exact_live_queries, not(target_os = "watchos")))]
+#[cfg(exact_live_queries)]
 pub type Queries = Box<dyn FnMut(&str, &[u8], &dyn Fn() -> bool) -> Reply>;
 
 /// The queries that the session waits for, by ticket.

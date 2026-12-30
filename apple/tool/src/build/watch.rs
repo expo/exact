@@ -129,45 +129,6 @@ fn session(platform: &Platform, product: &Product) -> Result<PathBuf> {
     core_product::run_archive(cargo, &args, "exact_apple_session")
 }
 
-fn query_archive(
-    platform: &Platform,
-    product: &Product,
-    work: &Path,
-    selected: &queries::Selection,
-) -> Result<PathBuf> {
-    let work = std::path::absolute(work)?;
-    let directory = root().join("target/skelios/rust-watch");
-    fs::create_dir_all(&directory)?;
-    // Cargo releases its lock before we can copy the product shared by all apps.
-    let lock = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(directory.join("queries.lock"))?;
-    lock.lock()
-        .map_err(|error| format!("lock the watch archive: {error}"))?;
-    let mut args = queries::archive_args(
-        platform.target,
-        directory.to_str().ok_or("watch path is not UTF-8")?,
-    );
-    product.features(&mut args);
-    let mut cargo = queries::command(
-        &work,
-        &directory,
-        "exact-apple-session",
-        "session",
-        selected,
-        &mut args,
-    )?;
-    cargo.env("WATCHOS_DEPLOYMENT_TARGET", MINIMUM_OS);
-    let output = catalogue::run_recipe_command(&selected.data, cargo, "cargo", &args)?;
-    let archive = core_product::artifact_archive(&output, queries::LIBRARY)
-        .ok_or("Cargo reported no watch query archive")?;
-    let staged = work.join("libexact_query_product.a");
-    fs::copy(archive, &staged)?;
-    Ok(staged)
-}
-
 /// Build the watch app into the phone's bundle, before the phone's signature seals it.
 pub(super) fn package(
     ctx: &swift_link::SwiftLinkInputs<'_>,
@@ -188,15 +149,13 @@ pub(super) fn package(
     };
     let bundle = ctx.bundle.join(path(ctx.bundle));
     let work = ctx.out.join("watch");
-    let archive = watch.product.query_archive(watch.simulator, &work)?;
-    watch.build(&bundle, &work, ctx.swift_cache_root, archive)
+    watch.build(&bundle, &work, ctx.swift_cache_root)
 }
 
 pub struct Product {
     independent: bool,
     modules: modules::Modules,
     pub(crate) plan: exact_plan::Plan,
-    pub(crate) queries: Option<queries::Selection>,
     pub(crate) app_code: bool,
     pub(crate) app_http: bool,
 }
@@ -205,9 +164,6 @@ impl Product {
     fn features(&self, args: &mut Vec<String>) {
         self.modules.features(args, &self.plan);
         let mut flags = Vec::new();
-        if self.queries.is_some() {
-            flags.extend(["--cfg", "exact_live_queries"]);
-        }
         if self.app_code {
             flags.extend(["--cfg", "exact_app_library"]);
             if self.app_http {
@@ -249,16 +205,6 @@ impl Product {
         self.modules.properties(&mut properties);
         properties
     }
-
-    pub(crate) fn query_archive(&self, simulator: bool, work: &Path) -> Result<Option<PathBuf>> {
-        self.queries
-            .as_ref()
-            .map(|selected| {
-                require_target(simulator)?;
-                query_archive(&platform(simulator), self, work, selected)
-            })
-            .transpose()
-    }
 }
 
 /// The standalone build and the simulator host use the same watch admission.
@@ -274,43 +220,36 @@ pub fn compile(
         entry,
         |plan| {
             let manifest = contract::Manifest::read(app).map_err(|why| why.to_string())?;
-            if let Some((lang, _)) = app_code::detect_for(app, app_code::Host::Watchos)? {
-                let file = lang.file_name();
-                if queries::package(app, &manifest).is_some() {
-                    return Err(app_code::no_queries(file));
-                }
-                if !manifest.data_actor().is_empty() {
-                    return Err(app_code::no_data_actor(file));
-                }
-                exact_library_build::grants(&manifest.json)?;
-                let needed = exact_core_plan::app_sources(plan);
-                let exported = app_code::check_sources(app, lang, &needed)?;
-                if let Some(missing) = needed.iter().find(|name| !exported.contains(name)) {
-                    return Err(format!(
-                        "The watch entry cannot run app.ts to answer `{missing}`. Export `{missing}` from {file}."
-                    ));
-                }
-                app_code = true;
-                app_http = app_code::sends(&manifest.json);
-                return Ok(None);
+            let Some((lang, _)) = app_code::detect_for(app, app_code::Host::Watchos)? else {
+                return Err(
+                    "To answer locally on Apple Watch, export the watch sources from compiled app code (app.rs, app.c, or app.swift)."
+                        .into(),
+                );
+            };
+            let file = lang.file_name();
+            if queries::package(app, &manifest).is_some() {
+                return Err(app_code::no_queries(file));
             }
-            let package = queries::package(app, &manifest).ok_or(
-                "To answer locally, declare compiled app code (app.rs) or a live Rust data crate in rust.module.package.",
-            )?;
             if !manifest.data_actor().is_empty() {
-                return Err("Remove dataActor to use Rust queries.".into());
+                return Err(app_code::no_data_actor(file));
             }
-            if let Some(line) = contract::data_grants(app)?.lines().next() {
-                return Err(format!("A watch app cannot serve `{line}` to its Rust data source. Leave out the watch app, or answer its resources without the grant."));
+            exact_library_build::grants(&manifest.json)?;
+            let needed = exact_core_plan::app_sources(plan);
+            let exported = app_code::check_sources(app, lang, &needed)?;
+            if let Some(missing) = needed.iter().find(|name| !exported.contains(name)) {
+                return Err(format!(
+                    "The watch entry cannot run app.ts to answer `{missing}`. Export `{missing}` from {file}."
+                ));
             }
-            exact_engine_carrier::live::resource_queries(app, package, plan, false).map(Some)
+            app_code = true;
+            app_http = app_code::sends(&manifest.json);
+            Ok(())
         },
         |plan, id| modules.select(app, plan, id),
     )
-    .map(|(plan, queries)| Product {
+    .map(|(plan, _)| Product {
         independent: entry.independent,
         plan,
-        queries: queries.flatten(),
         app_code,
         app_http,
         modules,
@@ -329,11 +268,8 @@ pub(crate) fn for_host(
     product: &Product,
     phone: &PlistOptions,
     out: &Path,
-    archive: Option<PathBuf>,
 ) -> Result<PathBuf> {
-    if archive.is_none() {
-        require_target(true)?;
-    }
+    require_target(true)?;
     let out = std::path::absolute(out)?;
     let watch = Watch {
         entry,
@@ -350,7 +286,7 @@ pub(crate) fn for_host(
     if bundle.exists() {
         fs::remove_dir_all(&bundle)?;
     }
-    watch.build(&bundle, &out.join("work"), &out, archive)?;
+    watch.build(&bundle, &out.join("work"), &out)?;
     Ok(bundle)
 }
 
@@ -387,13 +323,7 @@ fn compile_icon(
 }
 
 impl Watch<'_> {
-    fn build(
-        &self,
-        bundle: &Path,
-        work: &Path,
-        swift_cache_root: &Path,
-        archive: Option<PathBuf>,
-    ) -> Result<()> {
+    fn build(&self, bundle: &Path, work: &Path, swift_cache_root: &Path) -> Result<()> {
         let Self {
             entry,
             product,
@@ -401,16 +331,8 @@ impl Watch<'_> {
             ..
         } = self;
         let platform = platform(self.simulator);
-        let Product {
-            plan,
-            queries,
-            modules,
-            ..
-        } = product;
-        let archive = match archive {
-            Some(path) => path,
-            None => session(&platform, product)?,
-        };
+        let Product { plan, modules, .. } = product;
+        let archive = session(&platform, product)?;
         let mut properties = product.properties(phone, &platform, self.manifest);
         if entry.syncs() {
             properties["ExactSend"] = json!(entry.watch_state);
@@ -489,9 +411,6 @@ impl Watch<'_> {
         let mut sources = vec!["WatchApp", "WatchDriver"];
         if images {
             args.extend(strings(&["-D", "WATCH_IMAGES"]));
-        }
-        if queries.is_some() {
-            args.extend(strings(&["-D", "WATCH_QUERIES"]));
         }
         if product.app_code {
             args.extend(strings(&["-D", "WATCH_APP_CODE"]));
