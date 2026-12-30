@@ -271,6 +271,22 @@ for(const retained of [8,64]){
 }
 
 #[test]
+fn repeated_rows_share_only_the_same_list_comparison() {
+    let bindings = form(crate::bindings::RUNTIME, &["shaped"]);
+    let lists = form(include_str!("cache-lists.js"), &["lists"]);
+    let checks = r#"
+let reads=0;
+const list=end=>Array.from({length:512},(_,i)=>i===511?end:NaN);
+const a=new Proxy(list(0),{get(t,k){if(k==='0')reads++;return t[k]}});
+const b=list(0),c=list(-0);
+for(let i=0;i<16;i++)if(!cacheEqual(a,b))throw Error('equal lists');
+for(let i=0;i<16;i++)if(cacheEqual(a,c))throw Error('changed last element');
+if(reads!==2||!cacheEqual(b,a)||cacheEqual(c,b))throw Error('comparison partners');
+"#;
+    crate::tests::run_js(&format!("{lists}{bindings}{checks}"));
+}
+
+#[test]
 fn only_explicit_columns_with_matching_operations_and_constant_arguments_share() {
     let controls = selected(LABELS);
     assert_eq!(controls.sites.len(), 6);

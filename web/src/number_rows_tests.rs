@@ -204,6 +204,35 @@ component App:
 }
 
 #[test]
+fn only_rows_reading_a_surface_record_share_list_comparisons() {
+    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},"worlds":{"world":"exact-game-plant-life"}}"#;
+    let source = r#"type Hud = { coins: number }
+component App:
+  state n = 2
+  action tick:
+    n = n + 1
+  view:
+    column:
+      button "Tick" press=tick
+      canvas surface=world() width=100 height=100 aria-label="World"
+      for x in range(n) key=x:
+        text x.toString()
+"#;
+    let reader = source
+        .replace(
+            "  state",
+            "  resource hud = exactSurface(\"world\") as shape Hud keep\n  state",
+        )
+        .replace("x.toString()", "(x + hud.coins).toString()");
+    for (page, reads) in [(source, false), (reader.as_str(), true)] {
+        let (dir, result) = crate::tests::build_app(manifest, page, false);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        assert_eq!(html.contains("function equalLists("), reads);
+    }
+}
+
+#[test]
 fn an_app_answer_calls_the_function_only_where_it_repeats_records() {
     let quote = "type Quote = { price: string }\n";
     // The timer is the last part of a page that is emitted, and here the only one that parses.

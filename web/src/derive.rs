@@ -318,6 +318,22 @@ pub(crate) fn binding_inputs(
                 .is_some_and(|suffix| suffix.starts_with("?.["))
         });
     }
+    // Shorten paths after sorting and removing covered fields so each
+    // remaining read stays in place and the calls pay for the helper.
+    if values.len() >= 4
+        && values
+            .iter()
+            .filter_map(|s| resource_field(s))
+            .nth(3)
+            .is_some()
+    {
+        crate::expr::Helper::ResourceField.require(plan);
+        for input in &mut values {
+            if let Some((id, field, rest)) = resource_field(input) {
+                *input = format!("$rf({id},{field}){rest}");
+            }
+        }
+    }
     Ok(BindingInputs {
         values,
         separate_frame: !lexical
@@ -326,6 +342,13 @@ pub(crate) fn binding_inputs(
             && scope.uses_route_frames(plan)
             && !plan.facts.development,
     })
+}
+
+// Only the first field is shared. Nested fields keep their optional access.
+fn resource_field(input: &str) -> Option<(&str, &str, &str)> {
+    let (id, path) = input.strip_prefix("resources[")?.split_once("].value?.[")?;
+    let (field, rest) = path.split_once(']')?;
+    Some((id, field, rest))
 }
 
 // A refusing input stays at the body read. Its declared dependencies still
@@ -451,14 +474,19 @@ fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String
     } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
         "?.[0]"
     } else {
-        let Some(i) = reads.next() else { return value };
-        if i.op != Opcode::Number
-            || i.number != f64::from(i.number as u32)
-            || !reads.next().is_some_and(|op| calls(&op, Stdlib::At))
-        {
+        let Some(i) = reads.next_if(|i| i.op == Opcode::Number) else {
+            return value;
+        };
+        let negative = reads.next_if(|op| op.op == Opcode::Neg).is_some();
+        if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
             return value;
         }
-        &format!("?.[{}]", i.number as u32)
+        let index = if negative { -i.number } else { i.number };
+        if index == f64::from(index as u32) {
+            &format!("?.[{}]", index as u32)
+        } else {
+            &format!("?.at({})", exact_plan::bytecode::js_number(index))
+        }
     };
     if stack {
         value.push_str(".stack");
@@ -807,7 +835,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 && !thunk
                 && frames
                 && !crate::expr::Helper::ListSteps.needed(plan)
-                && item_or_derive(plan, d.body);
+                && item_or_derive(plan, d.body)
+            || release_scalar
+                && frames
+                && plan.type_(d.ty).kind == TypeKind::String
+                && !declared.ordered
+                && plan.facts.derive_cache.get()
+                && crate::plan::decode(plan, d.body)
+                    .is_ok_and(|ops| crate::binding_elide::literal_choice(&ops));
         let checked = !uncached
             && !plan.facts.development
             && !plan.facts.test_hooks
