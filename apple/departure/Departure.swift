@@ -31,17 +31,17 @@ import UIKit
     objc_setAssociatedObject(host, key, nil, .OBJC_ASSOCIATION_ASSIGN)
     if !previous.alert.isBeingDismissed { previous.alert.dismiss(animated: false) }
   }
-  guard ticket != 0, var owner = host.window?.rootViewController else { return }
-  while let next = owner.presentedViewController { owner = next }
-  if let transition = owner.transitionCoordinator {
-    if transition.animate(
-      alongsideTransition: nil,
-      completion: { [weak host] _ in
+  guard ticket != 0, let root = host.window?.rootViewController else { return }
+  var owner = root
+  while true {
+    if owner.isBeingPresented || owner.isBeingDismissed || owner.transitionCoordinator != nil {
+      retryPresentation(owner, from: root) { [weak host] in
         if let host { syncDeparture(host) }
-      })
-    {
+      }
       return
     }
+    guard let next = owner.presentedViewController else { break }
+    owner = next
   }
   let prompt = DeparturePrompt(host, session, ticket)
   objc_setAssociatedObject(host, key, prompt, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)

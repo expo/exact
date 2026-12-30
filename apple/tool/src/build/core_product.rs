@@ -376,6 +376,7 @@ impl Selected {
             && !self.config.sounds
             && !self.config.reader
             && !(per_app && self.config.timer_delays)
+            && !(per_app && self.config.confirm_leave)
             && !self.config.uikit.button_metrics
             && !(per_app && exact_core_plan::max_zoom(plan))
             && !(per_app && exact_core_plan::text_language(plan))

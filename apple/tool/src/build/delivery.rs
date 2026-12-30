@@ -340,6 +340,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(fonts)
         .chain(placed)
         .chain(routes)
+        .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
         .chain(screen)
         .chain(controls)
@@ -427,6 +428,7 @@ const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
 const GLASS_AVAILABILITY: &str = "host.ios.v1.glass_availability";
 const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
+const CONFIRM_LEAVE: &str = "host.ios.v1.confirm_leave";
 const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
@@ -486,6 +488,11 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if needs.contains(CONFIRM_LEAVE) && !listed.contains(CONFIRM_LEAVE) {
+        return Err(format!(
+            "The update uses `-exact-confirm-leave`. Ship a binary with the departure prompt. {COPY}"
+        ));
+    }
     let has_table = |prefix: &str| {
         listed.iter().any(|name| {
             name.strip_prefix("host.ios.v1.")
