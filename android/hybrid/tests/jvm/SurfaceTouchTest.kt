@@ -54,6 +54,25 @@ object SurfaceTouchTest {
             scene.shownSurfaces = listOf(row)
         }
 
+        fun refusesPicturesWithVisibleSurfacePixels() {
+            val terminal = scene.nodes.getValue(TERMINAL)
+            val pixels = 400L * 700
+            val shared = listOf(terminal, page).filter { node ->
+                try {
+                    canvas.sharePicture(node, pixels).recycle()
+                    true
+                } catch (_: IllegalStateException) {
+                    false
+                }
+            }
+            check(shared.isEmpty()) { "Shared without the surface: ${shared.map { it.id }}" }
+            terminal.opacity = 0f
+            canvas.sharePicture(page, pixels).recycle()
+            terminal.opacity = 1f
+            terminal.y = page.height
+            canvas.sharePicture(page, pixels).recycle()
+        }
+
         /** Around the page and the surface. */
         fun surround(policy: Int) {
             scene.nodes.getValue(1).motion = CanvasMotion(0, 0, policy, 0f, 0f, 1f, null)
@@ -143,6 +162,7 @@ object SurfaceTouchTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        Trial().refusesPicturesWithVisibleSurfacePixels()
         Trial().run {
             touch(MotionEvent.ACTION_DOWN, 40)
             check(!holdsPress()) { "the page took a press" }
