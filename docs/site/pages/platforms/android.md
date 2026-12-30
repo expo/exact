@@ -1,6 +1,6 @@
 # Develop and build for Android
 
-By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. On macOS or Linux from a source checkout, `exact dev android` runs the app on a phone or emulator with live reload, and `exact build android` writes an APK. For a 32-bit Arm device, set `host.android.abis` to `["armeabi-v7a"]` and [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. `exact dev android` runs the app on a phone or emulator and reloads it when you save. `exact build android` writes an APK. For a 32-bit Arm device, use either command from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]`. First [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
 
 ## Install the tools
 
@@ -24,21 +24,29 @@ An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript
 
 ## Run the app
 
-Start an emulator (with a 64-bit Arm system image for the default ABI) or connect a phone with USB debugging enabled. On macOS or Linux, run the command in the app directory with a CLI built from an Exact checkout.
+`exact dev android` needs macOS or Linux and a CLI built from an Exact checkout. On Windows, or with an installed toolchain, [build and install the APK](#build-and-install-the-app) instead.
+
+Start an emulator or connect a phone with USB debugging enabled. An emulator needs a 64-bit Arm system image. Then run the command in the app directory.
 
 ```sh
 exact dev android
 ```
 
-`exact dev android` checks the app with `exact check android`, builds a development APK for an ABI that both the device and `host.android.abis` support (`arm64-v8a` by default), installs it with `adb install -r` and opens it. If more than one device or emulator is connected, set `ANDROID_SERIAL` to the target serial before running it. The first build from a checkout compiles the Android host, which can take 20 minutes, and prints each step as it starts. Later builds reuse the host and take seconds, because the development build carries most host features whether the app uses them or not.
+It checks the app as `exact check android` does, builds a development APK, installs it and opens the app. With several devices connected, name one in `ANDROID_SERIAL`. The APK is for the first ABI in `host.android.abis` that the device supports, or `arm64-v8a` if the app sets none.
 
-When you save an edit, Exact rebuilds and reinstalls the APK and restarts the app. If a save changes only compiled app code (`app.rs`, `app.c` or `app.kt`) without changing its exported sources or direct function signatures, Exact compiles only that library (`.so` for Rust or C, `.dex` for Kotlin), pushes it to the debuggable app and restarts the app at its current page without rebuilding the APK. Apps with compiled app code keep the current page across reloads; other apps reopen at their starting screen. On a check or build error, the terminal prints the message and keeps the previous install while watching for the next save.
+The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. If it fails, the command prints the error and ends. Later builds reuse the host and take seconds. The development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again.
 
-`exact dev android` starts no web server unless you press `w`; in a terminal, press `r` to force a full rebuild and reinstall, or `q` to quit. Pass `--once` to check and build the development APK for the first ABI in `host.android.abis` without a connected device or installing the app. Apple-only options (`--pick`, `--preview`, `--data-dir`, `--agent-input` and `--phone`) are refused with `android`. On Windows, or with an installed toolchain, `exact dev android` is refused: use `exact build android` and install the APK instead.
+When you save an edit, Exact builds and installs the APK again and restarts the app.
+
+- An app with [compiled app code](../rust.md) (`app.rs`, `app.c` or `app.kt`) reopens at the page it showed. Other apps reopen at their starting screen.
+- An edit to compiled app code alone is faster: Exact compiles only that code and sends it to the installed app. If the edit changes which functions the file exports, or the signature of one that `app.ts` calls, Exact builds the whole APK.
+- If the check or build fails, the terminal shows the error and the installed app stays as it was. Save a fix to try again.
+
+Press `r` to build and install the whole APK again, `w` to also serve the web build and open it in your browser, or `q` to quit. To build the APK without a device, pass `--once`. It uses the first ABI in `host.android.abis` and prints the path of the APK.
 
 ## Build and install the app
 
-To build and install an APK directly, run these commands in the app directory.
+To build an APK and install it yourself, start an emulator or connect a phone as above. Run the following commands in the app directory.
 
 ```sh
 exact check android
@@ -52,7 +60,7 @@ The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to wr
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+After an edit, build and install again. The first build from a source checkout compiles the host, as described above, and later builds reuse it. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
 
 ### Sign with your own key
 
