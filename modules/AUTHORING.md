@@ -2791,6 +2791,9 @@ Grant read access to temporary files in `app.json`.
 ```
 
 In `modules/dictionary/module.contract`, declare the same capability.
+Only then does `self.context` have `withFile`, `readFile` and
+`releasePickedFile`. Without `requires fs.read` the Swift compiler reports
+`value of type 'ExactModuleContext' has no member 'withFile'`.
 
 ```text
 type ImportResult = { count: int }
@@ -3938,6 +3941,26 @@ and the `<property>` of a [`specialUse` service](#run-an-android-service-from-a-
 The app gets them too. A value that a library sets has to match, so you cannot
 add a second type to its `android:foregroundServiceType`. The app gets metadata
 and intent filters only if a library declares them.
+
+A service can have the `android:label` and `android:icon` that the system
+shows for it. The label is a text or a `@string/` name. The icon is a
+`@drawable/` or `@mipmap/` name of a library, or a `@android:drawable/` name.
+Set both on a
+[Quick Settings tile](https://developer.android.com/develop/ui/views/quicksettings-tiles),
+because a tile without them shows the app's name and icon to the person who
+adds it. Declare this one in the manifest of the module `glance` and in the app's:
+
+```xml
+<service android:name="exact.local.glance.BackTile"
+         android:exported="true"
+         android:icon="@android:drawable/ic_menu_revert"
+         android:label="Go back"
+         android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+  <intent-filter>
+    <action android:name="android.service.quicksettings.action.QS_TILE"/>
+  </intent-filter>
+</service>
+```
 
 A library can write `tools:node="merge"`, which is the default, and
 `tools:ignore` and `tools:targetApi`, which only lint reads. The build refuses
