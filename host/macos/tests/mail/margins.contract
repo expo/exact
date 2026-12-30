@@ -1,0 +1,48 @@
+style Margins:
+  padding-inline="var(--exact-container-margins-inset-start, 16px) var(--exact-container-margins-inset-end, 16px)"
+
+routes nav:
+  library "/" split Library width=320 minPane=240 maxPane=400 minWidth=600:
+    article "/article" Article
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component Library:
+  action open:
+    nav = push(nav, "/article")
+  view:
+    column position="absolute" inset=0 testId="library":
+      row class=Margins:
+        text "Library" testId="heading"
+      button "Open" press=open testId="open"
+      list virtualized=true height=180 estimated-item-height=24:
+        for n in range(50) key=n:
+          row height=24:
+            text `${n}`
+
+component Article:
+  action hide:
+    hidePane("library")
+  action show:
+    showPane("library")
+  action larger:
+    setPageZoom(1.25)
+  action smaller:
+    setPageZoom(0.5)
+  view:
+    column position="absolute" inset=0 testId="article":
+      row class=Margins:
+        text "Title" testId="title" flex=1
+      column padding=10:
+        row class=Margins:
+          text "Description" testId="description" flex=1
+      column padding=40:
+        row class=Margins:
+          text "Extra" testId="extra" flex=1
+      button "Hide" press=hide testId="hide"
+      button "Show" press=show testId="show"
+      button "Larger" press=larger testId="larger"
+      button "Smaller" press=smaller testId="smaller"

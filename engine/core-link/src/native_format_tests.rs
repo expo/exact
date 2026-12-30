@@ -23,6 +23,12 @@ fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
             text == "clock.formatLocale",
             "{text}"
         );
+        let links = emit_uikit(&plain, false, false, true, false).unwrap();
+        assert_eq!(
+            links.contains(FORMAT_HOURS),
+            text == "clock.formatLocale",
+            "{text}"
+        );
         let plan = contract::compile_path_source(&app, &source).unwrap();
         let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
         assert_eq!(links.contains(FORMAT_HOURS), linked, "{text}");
@@ -122,5 +128,26 @@ fn only_an_app_that_prints_a_file_size_links_its_units() {
         assert_eq!(Archive::parse(&archive).unwrap().links(FILE_SIZES), used);
         enable_plan_updates(&mut links);
         assert_eq!(links.matches(FILE_SIZES).count(), 1, "{call}");
+    }
+}
+
+#[test]
+fn an_app_links_file_sizes_and_times_in_either_order() {
+    use exact_plan::code_links::{FILE_SIZES, FORMAT_HOURS};
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized-formats/app.contract");
+    let size = "    text formatNumber(1500000, \"file\")\n";
+    let time = "    text formatTime(0, 0, \"short\")\n";
+    for lines in [[size, time], [time, size]] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n  {}  {}",
+            lines[0], lines[1]
+        );
+        let plan = contract::compile_path_source(&app, &source).unwrap();
+        let links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert!(links.contains(FILE_SIZES), "{source}");
+        assert!(links.contains(FORMAT_HOURS), "{source}");
+        assert!(crate::archive_code(&plan).file_sizes, "{source}");
+        assert!(crate::plan_uses_format_hours(&plan), "{source}");
     }
 }

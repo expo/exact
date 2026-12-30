@@ -217,6 +217,10 @@ fn clipper(node: u32, clip: (f32, f32, f32, f32), content: f32) -> Clipper {
 /// Boxes 40 high with 10 between them, in node 5, which scrolls and is as large as the screen,
 /// and `over` it.
 fn rows(count: usize, over: &[Drawing]) -> Page {
+    rows_in(640., count, over)
+}
+
+fn rows_in(height: f32, count: usize, over: &[Drawing]) -> Page {
     let row = |at| Drawing {
         rectangle: (8., at as f32 * 50., 200., 40.),
         within: Some(5),
@@ -224,7 +228,7 @@ fn rows(count: usize, over: &[Drawing]) -> Page {
     };
     let mut drawings: Vec<_> = (0..count).map(row).collect();
     drawings.extend_from_slice(over);
-    let list = clipper(5, (0., 0., 256., 640.), count as f32 * 50.);
+    let list = clipper(5, (0., 0., 256., height), count as f32 * 50.);
     lower(
         &drawings,
         &[list],
@@ -464,6 +468,30 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
         (0..before[0].tiles.len()).map(changed).collect::<Vec<_>>(),
         [false, true, false, false, false]
     );
+}
+
+#[test]
+fn a_list_that_the_keyboard_shortens_keeps_its_tiles() {
+    let mut window = Window::new(&rows(100, &[]));
+    window.rest(0);
+    let drawn = |window: &mut Window, height| {
+        window.tiles.show(&rows_in(height, 100, &[])).unwrap();
+        window.rest(0)
+    };
+    for step in 1..=30 {
+        assert_eq!(drawn(&mut window, 640. - step as f32 * 10.), 0, "{step}");
+    }
+    for step in 1..=30 {
+        drawn(&mut window, 340. + step as f32 * 10.);
+    }
+    let long = |window: &Window| {
+        let [_, top, _, bottom] = window.layers[0].tiles[0].edges;
+        bottom - top
+    };
+    assert_eq!(long(&window), TILE);
+    // Less than half as long as a tile.
+    drawn(&mut window, 70.);
+    assert_eq!(long(&window), 70);
 }
 
 #[test]

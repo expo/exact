@@ -9,7 +9,7 @@ use crate::{
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part};
-use exact_scene::{KeyframeAnim, Kind, Revision, Snapshot, Transform, exgl};
+use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
     QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again,
@@ -309,6 +309,18 @@ impl View {
         let beneath = items.filter(|item| BENEATH.contains(&item.node.kind));
         self.beneath = beneath.map(|item| item.node.node).collect();
         self.changed();
+    }
+
+    /// Shows boxes where the host has them now, which can be between two layouts. The host gives each one
+    /// again after a revision, and once more where the layout has it.
+    pub fn place(&mut self, boxes: impl IntoIterator<Item = Placed>) {
+        let mut moved = false;
+        for placed in boxes {
+            moved |= self.scene.place(placed);
+        }
+        if moved {
+            self.changed();
+        }
     }
 
     /// Gives the app's vector drawings, as the build encodes them for Android.

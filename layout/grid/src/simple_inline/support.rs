@@ -142,17 +142,6 @@ pub(crate) fn prepare_grid_frame_for_pool(f: &mut GridFrame) -> bool {
     true
 }
 
-/// The columns of a grid in row flow. Without a template its items share one implicit
-/// column, which `grid-auto-columns` sizes (CSS Grid 2 §7.6).
-pub(super) fn grid_columns(s: &BoxStyle) -> &[GridTrackSize] {
-    const AUTO: &[GridTrackSize] = &[GridTrackSize::Auto];
-    match (&s.grid.columns[..], &s.grid_container.auto_tracks[0][..]) {
-        ([], []) => AUTO,
-        ([], [first, ..]) => core::slice::from_ref(first),
-        (columns, _) => columns,
-    }
-}
-
 /// Whether the content of a column decides its width while a grid is asked for its own: a flexible
 /// column of a factor of 1 or more, or one that is as wide as its min-content.
 pub(super) fn follows_content(track: &crate::tracks::Track) -> bool {

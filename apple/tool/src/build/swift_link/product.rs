@@ -369,6 +369,7 @@ pub(super) fn link_and_finalize(
     if ctx.manifest.json.get("share_target").is_some() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
+    extensions::package(ctx)?;
     watch::package(ctx, &opts)?;
     let product = publication::finalize_bundle(
         ctx.out,

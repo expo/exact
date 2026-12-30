@@ -47,7 +47,8 @@ class MacSegments: NSSegmentedControl {
       super.keyDown(with: event)
       return
     }
-    let step = event.keyCode == 123 ? -1 : 1
+    let leftward = userInterfaceLayoutDirection == .rightToLeft
+    let step = (event.keyCode == 123) == leftward ? 1 : -1
     var next = selection
     for _ in 1..<segmentCount {
       next = (next + step + segmentCount) % segmentCount
