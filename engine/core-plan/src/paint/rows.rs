@@ -226,7 +226,11 @@ impl PaintRows {
                 Value::Option(None) => Declaration::Clear,
                 _ => (self.parse)(plan, binding, value)?,
             };
-            self.dynamic_ops.push(Op::from(decl)?)
+            // A cleared style is one that the node has not set.
+            match decl {
+                Declaration::Clear => Some(u32::MAX),
+                decl => self.dynamic_ops.push(Op::from(decl)?),
+            }
         };
         let mut cache = self.cache.borrow_mut();
         let scalar = match value {

@@ -910,6 +910,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         self.styles.as_deref(),
                         state.theme.as_ref(),
                         region.descriptions,
+                        state.no_grid,
                         &refused_style,
                     );
                     let mut image = Image::<DATA>::new(state, &candidate.changes);

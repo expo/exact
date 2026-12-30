@@ -203,6 +203,7 @@ pub(super) fn repeated<'a, const SELECT: u32>(
     styles: Option<&'a dyn crate::baked::Operands>,
     theme: Option<&'a crate::theme::SessionTheme>,
     descriptions: Option<&'static crate::regions::DescriptionMargins>,
+    no_grid: bool,
     refused: &'a RefusedStyle,
 ) -> impl Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + Copy + 'a {
     let paint = styles.and_then(|s| s.paint());
@@ -236,11 +237,10 @@ pub(super) fn repeated<'a, const SELECT: u32>(
             return result;
         }
         let mut names = Default::default();
-        let display = match field {
-            Field::Style(StylePropId::DISPLAY, _) => value.and_then(Value::as_str),
-            _ => None,
-        };
-        let result = if display.is_some_and(|word| styles.is_some_and(|s| !s.lays_out(word))) {
+        let grid = no_grid
+            && matches!(field, Field::Style(StylePropId::DISPLAY, _))
+            && value.and_then(Value::as_str) == Some("grid");
+        let result = if grid {
             Err(CoreFault::MalformedStyle)
         } else {
             publish::<SELECT>(plan, columns, field, turn, &mut names, node, value, None)

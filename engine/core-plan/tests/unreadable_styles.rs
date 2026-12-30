@@ -159,3 +159,30 @@ component App:
         }
     }
 }
+
+#[test]
+fn a_cleared_style_is_one_that_its_view_has_not_set() {
+    for style in ["color", "background-color", "border-top-color"] {
+        let source = format!(
+            r##"component App:
+  state tone = "#ff0000"
+  action paint(next: string):
+    tone = next
+  view:
+    column:
+      text "Direct" {style}=tone
+      for id in ["row"] key=id:
+        text id {style}=tone
+"##
+        );
+        for column in COLUMNS {
+            let mut session = open(&source, column).unwrap();
+            for tone in ["unset", "nope", "#00ff00"] {
+                session
+                    .action(ActionsId(0), &[Value::str(tone)])
+                    .unwrap_or_else(|e| panic!("{style} {column:?} {tone}: {e:?}"));
+            }
+            assert!(session.action(ActionsId(0), &[Value::str("nope")]).is_err());
+        }
+    }
+}

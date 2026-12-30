@@ -60,6 +60,7 @@ fn main() {
     indexed_plans::write(&output);
     clip_choice(&output);
     every_product(&output, "saved-word");
+    every_product(&output, "saved-display");
     any_expression(&output);
 
     let engine = "../core-engine/tests/fixtures";

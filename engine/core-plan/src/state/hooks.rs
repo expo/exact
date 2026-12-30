@@ -853,6 +853,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.state
                 .as_ref()
                 .and_then(|s| s.region.as_ref()?.descriptions),
+            links.product.is_some_and(|product| !product.grid),
             &refused,
         );
         #[cfg(exact_theme_modes)]

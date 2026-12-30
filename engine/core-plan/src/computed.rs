@@ -1341,7 +1341,7 @@ pub fn flex_columns(p: &Plan) -> bool {
 }
 
 /// Whether a display keyword is laid out by the flex solver.
-pub(crate) fn flexes(word: &str) -> bool {
+fn flexes(word: &str) -> bool {
     !matches!(word, "grid" | "block" | "none")
 }
 

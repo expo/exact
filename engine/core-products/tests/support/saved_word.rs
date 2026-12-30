@@ -34,16 +34,16 @@ fn check(mut engine: impl Engine, name: &str) {
     }
 }
 
-#[test]
-fn an_unknown_saved_word_costs_its_style_and_not_the_app() {
-    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/saved-word.plan"));
-    let plan = Plan::decode(plan).unwrap();
-    let mut full = CoreEngine::new(&plan, 7, measured()).unwrap();
-    full.set_root_settings(Arc::new(Words));
-    check(full, "full");
-    macro_rules! product {
-        ($($name:literal)*) => {$({
-            const L: Links = include!(concat!(env!("OUT_DIR"), "/saved-word.", $name, ".rs"));
+macro_rules! products {
+    ($fixture:literal: $($name:literal)*) => {{
+        let plan = include_bytes!(concat!(env!("OUT_DIR"), "/", $fixture, ".plan"));
+        let plan = Plan::decode(plan).unwrap();
+        let mut full = CoreEngine::new(&plan, 7, measured()).unwrap();
+        full.set_root_settings(Arc::new(Words));
+        check(full, "full");
+        $({
+            const L: Links =
+                include!(concat!(env!("OUT_DIR"), "/", $fixture, ".", $name, ".rs"));
             let mut product = CoreEngine::<
                 { L.data.is_some() },
                 { edits(&L) },
@@ -53,7 +53,17 @@ fn an_unknown_saved_word_costs_its_style_and_not_the_app() {
             .unwrap();
             product.set_root_settings(Arc::new(Words));
             check(product, $name);
-        })*};
-    }
-    product!("generic" "android" "ios" "mac");
+        })*
+    }};
+}
+
+#[test]
+fn an_unknown_saved_word_costs_its_style_and_not_the_app() {
+    products!("saved-word": "generic" "android" "ios" "mac");
+}
+
+/// The row has no paint, so its product has no table of mounted styles.
+#[test]
+fn a_saved_display_without_a_solver_is_left_unset_in_a_row_without_paint() {
+    products!("saved-display": "generic" "android" "ios" "mac");
 }
