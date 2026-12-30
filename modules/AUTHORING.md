@@ -3968,12 +3968,19 @@ then removes one library’s permission request.
 A library query can name a package, a provider or an intent with one literal action.
 Inside `<application>`, copy a `<meta-data>` with a literal value or an
 [XML file](#name-an-xml-file-in-the-manifest), or a
-private `<activity>` with a fully qualified class name, explicit
-`android:exported="false"` and no children. An activity can also specify
-`android:configChanges`, `android:launchMode`, `android:theme`,
-`android:excludeFromRecents`, `android:stateNotNeeded` and
-`android:visibleToInstantApps`. You can leave out `android:enabled="true"`
+private `<activity>` with a fully qualified class name and no children.
+Its `android:exported` is `false` or left out. An activity can also specify
+`android:clearTaskOnLaunch`, `android:configChanges`,
+`android:excludeFromRecents`, `android:launchMode`,
+`android:screenOrientation`, `android:showWhenLocked`,
+`android:stateNotNeeded`, `android:taskAffinity`, `android:theme`,
+`android:turnScreenOn`, `android:visibleToInstantApps` and
+`android:windowSoftInputMode`. You can leave out `android:enabled="true"`
 and an activity’s `android:fitsSystemWindows`, which change nothing.
+A task affinity is empty or starts with the app’s package name. An activity with
+an intent filter must write `android:exported`. Android 16 and later
+[ignore `android:screenOrientation`](https://developer.android.com/about/versions/16/behavior-changes-16#adaptive-layouts)
+on large screens in apps that target them.
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
 [services of its own](#run-an-android-service-from-a-module), private

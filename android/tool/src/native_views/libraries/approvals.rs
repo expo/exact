@@ -223,6 +223,15 @@ impl Approvals {
                     }
                     "activity" => {
                         activities.insert(&c.name);
+                        let task = c.attributes.get("taskAffinity").map_or("", |task| task);
+                        let task = task.replace("${applicationId}", package);
+                        let own = task.strip_prefix(package);
+                        // In the task of another app, an activity can pass for that app.
+                        if !task.is_empty()
+                            && !own.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+                        {
+                            errors.push(format!("Give activity {} an empty android:taskAffinity or one that starts with {package}. {task} can be the task of another app.", c.name));
+                        }
                     }
                     "activity-alias" => aliases.push((&c.name, &c.attributes["targetActivity"])),
                     "provider" => {
@@ -343,6 +352,11 @@ impl Approvals {
                 format!(" Its {prefix}{}=\"{value}\" is not supported.", a.name())
             } else if let Some(child) = child {
                 format!(" {child}")
+            } else if tag.name() == "activity"
+                && !node.has_attribute((ANDROID, "exported"))
+                && has_filter(node)
+            {
+                " Write its android:exported, which Android 12 and later require beside an intent filter.".into()
             } else {
                 String::new()
             };
@@ -783,7 +797,13 @@ fn attribute(node: Node, a: &Attribute) -> Option<bool> {
         (ANDROID, "visibleToInstantApps") if matches!(tag, "activity" | "provider" | "service") => {
             boolean
         }
-        (ANDROID, "excludeFromRecents" | "stateNotNeeded") if tag == "activity" => boolean,
+        (
+            ANDROID,
+            "clearTaskOnLaunch" | "excludeFromRecents" | "showWhenLocked" | "stateNotNeeded"
+            | "turnScreenOn",
+        ) if tag == "activity" => boolean,
+        // `check` compares it with the final name of the package.
+        (ANDROID, "taskAffinity") if tag == "activity" => value.is_empty() || address(value),
         (ANDROID, "multiprocess") if tag == "provider" => boolean,
         (ANDROID, "stopWithTask") if tag == "service" => boolean,
         // The system shows both for a service that a person picks, such as a Quick Settings tile.
@@ -793,8 +813,8 @@ fn attribute(node: Node, a: &Attribute) -> Option<bool> {
         }
         // aapt2 refuses a word that Android does not have.
         (ANDROID, "foregroundServiceType") if tag == "service" => words(value),
-        (ANDROID, "configChanges") if tag == "activity" => words(value),
-        (ANDROID, "launchMode") if tag == "activity" => word(value),
+        (ANDROID, "configChanges" | "windowSoftInputMode") if tag == "activity" => words(value),
+        (ANDROID, "launchMode" | "screenOrientation") if tag == "activity" => word(value),
         (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
         (ANDROID, "grantUriPermissions") if tag == "provider" => {
             value == "false"
@@ -808,6 +828,10 @@ fn attribute(node: Node, a: &Attribute) -> Option<bool> {
     valid.then_some(true)
 }
 
+fn has_filter(node: Node) -> bool {
+    node.children().any(|n| n.has_tag_name("intent-filter"))
+}
+
 fn component(node: Node, tag: &str) -> Option<BundleContribution> {
     let name = node.attribute((ANDROID, "name"))?;
     if !component_name(name) {
@@ -818,6 +842,11 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
         if attribute(node, &a)? {
             attributes.insert(a.name().to_owned(), a.value().to_owned());
         }
+    }
+    if tag == "activity" && !has_filter(node) {
+        // Android's default without a filter.
+        let private = || "false".to_owned();
+        attributes.entry("exported".into()).or_insert_with(private);
     }
     let exported = attributes.get("exported")? == "true";
     let guarded = attributes.contains_key("permission")

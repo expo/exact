@@ -269,6 +269,58 @@ fn seeded_an_attribute_without_effect_needs_no_approval_and_the_others_do() {
 }
 
 #[test]
+fn seeded_the_app_approves_how_an_activity_opens() {
+    // The first is as in the manifest of zxing-android-embedded.
+    let library = r#"<activity android:name="sdk.Scan" android:clearTaskOnLaunch="true"
+            android:screenOrientation="sensorLandscape" android:windowSoftInputMode="stateAlwaysHidden"/>
+        <activity android:name="sdk.Ring" android:exported="false" android:showWhenLocked="true"
+            android:taskAffinity="" android:turnScreenOn="true"/>"#;
+    let error = approved("", &[("sdk", library)]).unwrap_err();
+    let approval = printed(&error);
+    let merged = approved(&approval, &[("sdk", library)]).unwrap();
+    assert_eq!(merged, approved(library, &[("sdk", library)]).unwrap());
+    let scan = r#"<activity android:name="sdk.Scan" android:clearTaskOnLaunch="true" android:exported="false" "#;
+    assert!(merged.contains(scan), "{merged}");
+    for (attribute, invalid) in [
+        (r#" android:clearTaskOnLaunch="true""#, "yes"),
+        (r#" android:screenOrientation="sensorLandscape""#, "0"),
+        (
+            r#" android:windowSoftInputMode="stateAlwaysHidden""#,
+            "@integer/sdk",
+        ),
+        (r#" android:showWhenLocked="true""#, "@bool/sdk"),
+        (r#" android:turnScreenOn="true""#, "@bool/sdk"),
+        (r#" android:taskAffinity="""#, "sdk/ring"),
+    ] {
+        assert_eq!(merged.matches(attribute).count(), 1, "{merged}");
+        let error = approved(&approval.replace(attribute, ""), &[("sdk", library)]).unwrap_err();
+        assert!(error.contains(attribute), "{error}");
+        let name = attribute.split('=').next().unwrap();
+        let invalid = library.replace(attribute, &format!("{name}=\"{invalid}\""));
+        let error = approved(&invalid, &[("sdk", &invalid)]).unwrap_err();
+        assert!(error.contains("unsupported"), "{error}");
+    }
+    for (task, own) in [
+        ("example.app", true),
+        ("example.app.ring", true),
+        ("${applicationId}.ring", true),
+        ("example.apps", false),
+        ("com.example.bank", false),
+    ] {
+        let named = library.replace(r#"taskAffinity="""#, &format!(r#"taskAffinity="{task}""#));
+        let result = approved(&named, &[("sdk", &named)]);
+        assert_eq!(result.is_ok(), own, "{task}: {result:?}");
+        assert!(own || result.unwrap_err().contains("another app"), "{task}");
+    }
+    let filter = r#"><intent-filter><action android:name="sdk.SCAN"/></intent-filter></activity>"#;
+    let open = library.replacen("/>", filter, 1);
+    let error = approved(&open, &[("sdk", &open)]).unwrap_err();
+    assert!(error.contains("Android 12"), "{error}");
+    let service = library.replacen("<activity", "<service", 1);
+    assert!(approved(&service, &[("sdk", &service)]).is_err());
+}
+
+#[test]
 fn seeded_only_a_component_of_a_module_changes_the_release_class() {
     use crate::native_views::libraries::release_source;
     use exact_module_schema::BundleContribution::AndroidComponent;
