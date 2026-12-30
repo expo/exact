@@ -848,6 +848,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     }
     // Moving a track alone must leave the clip's elastic position alone.
     let tracks = scrollPolicy?.offsets(safe: safe, inset: inset) ?? credit
+    let refreshTimeline = macTimelineCreditChange(self, credit)
+    defer { refreshTimeline?() }
     policyCredit = scrollPolicy == nil ? nil : credit
     if !NSEdgeInsetsEqual(scrollerInsets, tracks) { scrollerInsets = tracks }
     if policy { automaticallyAdjustsContentInsets = automatic }
@@ -990,6 +992,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   @objc private func handleBoundsDidChange(_ notification: Notification) {
+    sampleMacScrollTimeline(self)
     if settlingDocument { return }
     if deferredDisplays != nil,
       !preparedBand.contains(shownBand.insetBy(dx: -60, dy: -120))

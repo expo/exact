@@ -3369,6 +3369,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-data-actor-api",
+ "exact-data-seam",
  "exact-delivery",
  "exact-engine-api",
  "exact-engine-carrier",

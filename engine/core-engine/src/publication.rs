@@ -861,6 +861,28 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, hover);
             }
         }
+        #[cfg(exact_focus_look)]
+        if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.focus.as_ref()) {
+            if let Some(look) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
+                use exact_scene::motion::hover_flag::{HAS_BG, HAS_OPACITY, HAS_SCALE};
+                let background = if look.roles & 255 == 0 { HAS_BG } else { 0 };
+                let flags = look.flags & (HAS_OPACITY | HAS_SCALE | background);
+                if look.up == 0 && flags != 0 {
+                    side(
+                        sides,
+                        exact_scene::FocusFeedback {
+                            node,
+                            flags,
+                            opacity: look.opacity,
+                            scale_x: look.scale_x,
+                            scale_y: look.scale_y,
+                            bg_light: look.bg_light,
+                            bg_dark: look.bg_dark,
+                        },
+                    );
+                }
+            }
+        }
         let item = record(flags);
         let clips = site.clips.now(computed_style.as_deref());
         if clips || flags & super::viewport::SCROLL_OWNERS != 0 {
@@ -1455,6 +1477,7 @@ impl<const SELECT: u32> Sites<SELECT> {
 pub(crate) mod helpers;
 #[cfg(any(
     exact_hover_look,
+    exact_focus_look,
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
 ))]
 #[path = "publication/hover.rs"]
