@@ -780,3 +780,84 @@ fn a_grid_measures_its_items_by_the_layouts_that_a_resize_left() {
     let [work, _] = assert_fresh(tree, &edits);
     assert!(work[2].max(work[4]) < work[0], "{work:?}");
 }
+
+/// Two pictures share a row, and what is in them is as high as they are, so a height that is given
+/// to the row could change them. The columns around it keep heights that are not definite, and a
+/// resize lays each out once, as around a box that reads no height.
+#[test]
+fn columns_of_indefinite_height_are_laid_out_once_around_pictures() {
+    let full = || node(sized(LengthValue::Auto, LengthValue::Percent(1.)), vec![]);
+    let picture = || BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        min_size: [px(0.); 2],
+        aspect_ratio: Some(AspectRatio::new(3., 2.)),
+        ..flex(FlexDirection::Column)
+    };
+    let pictures = || {
+        row(vec![
+            node(picture(), vec![full()]),
+            node(picture(), vec![full()]),
+        ])
+    };
+    let plain = || node(sized(LengthValue::Auto, px(40.)), vec![]);
+    let column = || BoxStyle {
+        flex_shrink: 0.,
+        ..flex(FlexDirection::Column)
+    };
+    let resize = |feed: Node, columns: usize| {
+        let narrow = BoxStyle {
+            size: [px(100.), LengthValue::Auto],
+            ..column()
+        };
+        let mut page = node(narrow, vec![feed]);
+        for _ in 0..columns {
+            page = node(column(), vec![page]);
+        }
+        let page = node(wide_column(300.), vec![page]);
+        let widths = [290., 280.].map(|width| Edit::Style(0, wide_column(width)));
+        let [work, _] = assert_fresh(page, &widths);
+        work[2]
+    };
+    let around = |feed: &dyn Fn() -> Node| resize(feed(), 8) - resize(feed(), 4);
+    assert_eq!(around(&pictures), around(&plain));
+}
+
+/// So is a block around an image that reads a height, as if the image read none.
+#[test]
+fn blocks_in_a_column_of_indefinite_height_are_laid_out_once_around_images() {
+    let resize = |height, items: usize| {
+        let image = BoxStyle {
+            leaf_sizing: LeafSizing::Replaced {
+                ratio_from_host: true,
+            },
+            ..sized(LengthValue::Auto, height)
+        };
+        let item = || block(vec![Node(image.clone(), images::loaded(4, 2), vec![])]);
+        let list = node(column(), (0..items).map(|_| item()).collect());
+        let widths = [290., 280.].map(|width| Edit::Style(0, wide_column(width)));
+        let [work, _] = assert_fresh(node(wide_column(300.), vec![list]), &widths);
+        work[2]
+    };
+    let around = |height| resize(height, 8) - resize(height, 4);
+    assert_eq!(around(LengthValue::Percent(1.)), around(LengthValue::Auto));
+}
+
+/// The item is higher than its ratio makes it, and the row stretches it. Its percentage takes the
+/// height that this gives, but only once the row is laid out again at the height it has.
+#[test]
+fn a_resize_lays_out_a_row_again_around_an_item_higher_than_its_ratio() {
+    let item = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: px(0.),
+        min_size: [px(0.), LengthValue::Auto],
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        ..style(Display::Block)
+    };
+    let half = node(sized(px(20.), LengthValue::Percent(0.5)), vec![]);
+    let high = node(sized(px(20.), px(60.)), vec![]);
+    let feed = node(column(), vec![row(vec![node(item, vec![half, high])])]);
+    let page = block(vec![node(sized(LengthValue::Auto, px(200.)), vec![feed])]);
+    let widths = [150., 320.].map(|width| Edit::Style(0, sized(px(width), LengthValue::Auto)));
+    assert_fresh(page, &widths);
+}
