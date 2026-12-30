@@ -113,7 +113,8 @@ func workerTextFrame(
 }
 "#]);
     }
-    swift_sources!(swift; selected.sized_field || selected.sized_select => [r#"
+    let sized_toggle = selected.sized_switch || selected.sized_checkbox;
+    swift_sources!(swift; selected.sized_field || selected.sized_select || sized_toggle => [r#"
 func macFormSize(_ snapshot: Snapshot, _ id: UInt32) -> UInt32 {
   let row: ExactSceneButtonFace? = snapshot.row(id, .buttonface)
   return row?.control_size ?? 0
@@ -130,6 +131,16 @@ func macFormSize(_ snapshot: Snapshot, _ id: UInt32) -> UInt32 {
 }
 "#]);
     if selected.form_controls && selected.native_hints {
+        swift_sources!(swift; sized_toggle => [r#"
+@MainActor func sizeMacToggle(_ view: MacFormView, _ snapshot: Snapshot, _ id: UInt32) {
+  let size = macControlSize(macFormSize(snapshot, id))
+  if view.control.controlSize != size {
+    view.control.controlSize = size
+    view.control.layoutSubtreeIfNeeded()
+    view.needsLayout = true
+  }
+}
+"#] else "@MainActor @inline(__always) func sizeMacToggle(_: MacFormView, _: Snapshot, _: UInt32) {}\n");
         swift_sources!(swift; selected.sized_select => [r#"
 class MacMenuView: SceneSelectView {
   override func updateChoices(_ snapshot: Snapshot) {
@@ -162,6 +173,16 @@ class MacMenuView: SceneSelectView {
                 selected.sized_select,
                 ControlSample::Select,
                 "macSelectSamples",
+            ),
+            (
+                selected.sized_switch,
+                ControlSample::Switch,
+                "macSizedSwitchSamples",
+            ),
+            (
+                selected.sized_checkbox,
+                ControlSample::Checkbox,
+                "macCheckboxSamples",
             ),
         ] {
             if enabled {
@@ -216,7 +237,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         }
     }
     swift_sources!(header; settings => ["void exact_mac_prepare_probe_settings(void);\n"]);
-    swift_sources!(swift; settings => [include_str!("../swift/ProbeSettings.swift")]
+    let splits = selected.archive_plan.pane_choice || !selected.route_dividers.is_empty();
+    swift_sources!(swift; splits => [include_str!("../swift/SplitStore.swift")];
+        splits && !settings => ["func exact_mac_prepare_probe_settings() { prepareSplitDirectory() }\n"]);
+    swift_sources!(swift; settings || splits => [include_str!("../swift/ProbeSettings.swift")]
         else "@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");
     swift_sources!(swift; selected.line_room => [include_str!("../../../apple/fonts/LineRoom.swift")];
         selected.line_room && selected.worker_engine => [include_str!("../../../apple/worker/LineRoom.swift")]);
@@ -751,6 +775,8 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
     swift.push_str("func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? {\n");
     swift_sources!(swift; selected.archive_plan.switch_control => ["  _ = macSwitchSize\n"]);
     swift_sources!(swift; selected.sized_field => ["  _ = macFieldSamples\n"];
+            selected.sized_switch => ["  _ = macSizedSwitchSamples\n"];
+            selected.sized_checkbox => ["  _ = macCheckboxSamples\n"];
             selected.sized_select => ["  _ = macSelectSamples\n"];
             selected.sized_button => ["  _ = macButtonSamples\n"];
             selected.field => ["  _ = macFieldBorder\n"]);

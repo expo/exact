@@ -118,10 +118,12 @@ class MacFormView: NSView, MacFormControl {
       range.updateBounds(flags & 4 != 0 ? row : nil)
       return speakMacRange(self, snapshot)
     }
-    let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
-      box.updateState(checked, mixed: flags & 2 != 0)
+      sizeMacToggle(box, snapshot, id)
+      box.updateState(snapshot.formChecked(id, flags: flags), mixed: flags & 2 != 0)
     } else if let view = self as? SceneSwitchView {
+      sizeMacToggle(view, snapshot, id)
+      let checked = snapshot.formChecked(id, flags: flags)
       let state: NSControl.StateValue = checked ? .on : .off
       if view.toggle.state != state { view.toggle.state = state }
     }
@@ -336,6 +338,23 @@ final class MacSwitch: NSSwitch {
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 }
 
+@MainActor private func toggleSamples(_ make: () -> NSControl) -> [MacControlSample] {
+  (UInt32(1)...5).map { raw in
+    let control = make()
+    control.controlSize = macControlSize(raw)
+    // NSSwitch reports its previous intrinsic size until AppKit lays it out.
+    control.layoutSubtreeIfNeeded()
+    let fit = control.intrinsicContentSize
+    return MacControlSample(
+      inset: fit.width, height: fit.height, font: NSFont.systemFontSize(for: control.controlSize))
+  }
+}
+
+let macSizedSwitchSamples = MainActor.assumeIsolated { toggleSamples { NSSwitch() } }
+let macCheckboxSamples = MainActor.assumeIsolated {
+  toggleSamples { NSButton(checkboxWithTitle: "", target: nil, action: nil) }
+}
+
 /// A session reads this before it starts, because Core can run where no view can be made.
 let macSwitchSize = MainActor.assumeIsolated { NSSwitch().intrinsicContentSize }
 
@@ -359,6 +378,13 @@ final class SceneCheckboxView: MacFormView {
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: button, action: #selector(toggled))
+  }
+
+  override var controlFrame: NSRect {
+    let size = button.intrinsicContentSize
+    return NSRect(
+      x: (bounds.width - size.width) * 0.5, y: (bounds.height - size.height) * 0.5,
+      width: size.width, height: size.height)
   }
 
   override func resetForRecycle(newId: UInt32) {
