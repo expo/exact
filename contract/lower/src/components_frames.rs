@@ -267,8 +267,6 @@ pub(crate) fn framed_candidate<'a>(
                     in_svg = true;
                 }
             }
-            // The caller lowers `children` outside the drawing, where a shape is refused.
-            Node::Children { .. } if in_svg => return Err("svg-children"),
             // The caller lowers `children` without the body's `with style`.
             Node::WithStyle { body, .. }
                 if strict

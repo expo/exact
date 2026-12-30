@@ -316,8 +316,9 @@ fn the_web_shares_a_body_with_a_computed_drawing() {
     only_the_web_shares("an id", &named, &[]);
     let nested = svg("circle cx=5 cy=5 r=size")
         + "      Name()\ncomponent Name():\n  view:\n    text \"Name\" id=\"name\"\n";
-    only_the_web_shares("an id in a nested call", &nested, &[]);
-    // The caller lowers these shapes, and it has no `svg` around them.
+    let (web, _) = lowered_for(&nested, true);
+    assert!(uses(&web).iter().all(|(name, _)| *name != "Card"));
+    // The caller lowers these shapes outside the `svg`.
     let filled = svg("children")
         .replace(
             "size=size)\n",

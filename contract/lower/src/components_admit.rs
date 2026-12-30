@@ -795,9 +795,13 @@ pub(crate) fn prepare_with_expanded_tier(
     let signatures = std::cell::LazyCell::new(|| {
         crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
     });
-    // A browser draws the elements of an `svg`. An `id` in a shared body has no row of its own on
-    // the web, so a drawing does not bring a body that holds one into a frame.
-    let draws = |name: &str| options.web_target && !around.ids.contains(name);
+    // A browser draws the elements of an `svg`. On the web an `id` in a shared body, or in the
+    // `children` of its call, is not kept apart by row, so a drawing alone shares neither.
+    let draws = |c: &Component| {
+        options.web_target
+            && !around.ids.contains(c.name.as_str())
+            && !crate::components_frames::has_children_slot(c)
+    };
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
@@ -865,7 +869,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 &signatures,
                 classes,
                 &style_map,
-                (keyed.contains(c.name.as_str()), strict, draws(&c.name)),
+                (keyed.contains(c.name.as_str()), strict, draws(c)),
                 &around.tied,
                 &options.declared_views,
             )
