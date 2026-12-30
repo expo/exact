@@ -170,6 +170,14 @@ impl Request {
 pub struct Token {
     opening: u64,
     request: u64,
+    call: u64,
+}
+
+impl Token {
+    /// The carrier call id that issued this request.
+    pub fn call_id(self) -> u64 {
+        self.call
+    }
 }
 
 /// What the host does for the library. Both run on the library's thread and return at once.
@@ -185,6 +193,7 @@ pub(crate) enum Message {
     Drop(u64),
     Reply(Token, Result<Reply, String>),
     Wake(u64),
+    Reset(String),
     Close,
 }
 
@@ -257,6 +266,12 @@ impl Carrier {
     /// Nobody waits for this call any more. Its `answer` does not run.
     pub fn drop_call(&self, id: u64) {
         let _ = self.messages.send(Message::Drop(id));
+    }
+
+    /// Closes the current opening, stops its requests, fails any unanswered calls with `why`, and
+    /// opens a fresh library on the next call (for account changes, navigation resets, or reloads).
+    pub fn reset(&self, why: impl Into<String>) {
+        let _ = self.messages.send(Message::Reset(why.into()));
     }
 
     /// Closes the library and waits until its threads have ended.

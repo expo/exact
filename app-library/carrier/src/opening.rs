@@ -10,7 +10,7 @@ use std::{
 };
 
 /// The bytes that one library may keep.
-const KEPT: usize = 256 << 20;
+const KEPT: usize = exact_library_abi::limit::KEPT;
 
 struct Call {
     /// `None` once nobody waits for the call.
@@ -104,6 +104,11 @@ impl<S: Services> Worker<S> {
                     opening.again |= opening.number == number;
                 }
             }
+            Message::Reset(why) => {
+                self.failed = false;
+                self.ended = None;
+                self.close(&why);
+            }
             Message::Close => return false,
         }
         true
@@ -196,9 +201,13 @@ impl<S: Services> Worker<S> {
                 if !dropped.is_empty() {
                     opening.calls.retain(|id, _| !dropped.contains(id));
                     let stopped = |_: &u64, call: &mut u64| dropped.contains(call);
-                    for (request, _) in opening.requests.extract_if(.., stopped) {
+                    for (request, call) in opening.requests.extract_if(.., stopped) {
                         let opening = opening.number;
-                        self.services.stop(Token { opening, request });
+                        self.services.stop(Token {
+                            opening,
+                            request,
+                            call,
+                        });
                     }
                 }
                 if reopen {
@@ -220,9 +229,13 @@ impl<S: Services> Worker<S> {
         let Some(opening) = self.opening.take() else {
             return;
         };
-        for request in opening.requests.into_keys() {
+        for (request, call) in opening.requests {
             let opening = opening.number;
-            self.services.stop(Token { opening, request });
+            self.services.stop(Token {
+                opening,
+                request,
+                call,
+            });
         }
         // SAFETY: `app` is open, and nothing uses it after this call. What the library kept is
         // freed after it, with `opening`.
@@ -358,6 +371,7 @@ impl Opening {
             Token {
                 opening,
                 request: number,
+                call: id,
             },
             request,
         );

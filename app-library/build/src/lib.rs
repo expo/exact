@@ -1,9 +1,11 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.swift`, `app.kt`) beside
 //! `app.contract` (LLP 1279 D2, D5, D6).
 mod c;
+pub mod capabilities;
 mod cargo_toml;
 pub mod codegen;
 pub mod direct;
+mod host_test;
 mod kotlin;
 pub mod rust_naming;
 mod swift;
@@ -13,7 +15,9 @@ mod tests;
 mod typed_tests;
 
 pub use c::c_headers;
+pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
+pub use host_test::{build_host_library, BuiltHostLibrary};
 pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
 
 use oxc_allocator::Allocator;
@@ -28,14 +32,6 @@ use std::{
 };
 
 pub const FILE: &str = "app.rs";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Host {
-    Macos,
-    Ios,
-    Android,
-    Web,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -56,6 +52,15 @@ struct ExportForm {
 
 impl Language {
     pub const ALL: [Self; 4] = [Self::Rust, Self::C, Self::Swift, Self::Kotlin];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::C => "c",
+            Self::Swift => "swift",
+            Self::Kotlin => "kotlin",
+        }
+    }
 
     pub const fn file_name(self) -> &'static str {
         match self {
@@ -103,24 +108,10 @@ impl Language {
         }
     }
 
-    /// Refuses a language on a host that does not support it with one actionable sentence.
+    /// Refuses a language on a host that does not support it with the sentence from
+    /// `app-library/tables/capabilities.toml` (P15).
     pub fn check_host(self, host: Host) -> Result<(), String> {
-        let (host_name, alt) = match (self, host) {
-            (Self::Kotlin, Host::Macos) => ("macOS", "app.swift, app.rs, app.c or app.ts"),
-            (Self::Kotlin, Host::Ios) => ("iOS", "app.swift, app.rs, app.c or app.ts"),
-            (Self::Swift, Host::Android) => ("Android", "app.kt, app.rs, app.c or app.ts"),
-            (Self::Swift, Host::Web) => ("The web", "app.kt, app.rs, app.c or app.ts"),
-            _ => return Ok(()),
-        };
-        let file = self.file_name();
-        let on = if host == Host::Web {
-            "the web"
-        } else {
-            host_name
-        };
-        Err(format!(
-            "{host_name} cannot build {file} yet; remove {file} or use {alt} on {on}."
-        ))
+        capabilities::check_capability("resource", self.id(), host)
     }
 
     /// The exported source names declared in the text of this language's app file. The export
@@ -382,10 +373,8 @@ pub fn uses_direct(app: &Path) -> bool {
 }
 
 pub(crate) fn refuse_non_rust_direct(lang: Language) -> String {
-    format!(
-        "{} cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts.",
-        lang.file_name()
-    )
+    capabilities::check_capability("direct", lang.id(), Host::Hostless)
+        .expect_err("non-Rust direct capability is refused in capabilities.toml")
 }
 
 fn collect_ts_direct_imports(
@@ -816,6 +805,36 @@ pub(crate) fn write_depfile<'a>(
     line.push('\n');
     let dep = library.with_extension("d");
     fs::write(&dep, line.as_bytes()).map_err(|e| format!("{}: {e}", dep.display()))
+}
+
+/// The shared build folder that `exact check` and `exact test` reuse for compiled app code
+/// (LLP 1279 D5, LLP 1279.000 D6).
+pub fn check_work_dir(app: &Path) -> PathBuf {
+    for apps in app.ancestors().filter(|p| p.ends_with("apps")) {
+        let Some(root) = apps.parent() else { continue };
+        if root.join("loop/tables/units.toml").is_file()
+            && root.join("cli/tables/operations.toml").is_file()
+        {
+            if let Ok(rel) = app.strip_prefix(root) {
+                return root.join("target/app-code-check").join(rel);
+            }
+        }
+    }
+    app.join(".exact/app-code-check")
+}
+
+/// The Rust/Clang target triple for the machine running `exact check` or `exact test`.
+pub fn host_target() -> String {
+    format!(
+        "{}-{}",
+        std::env::consts::ARCH,
+        match std::env::consts::OS {
+            "macos" => "apple-darwin",
+            "linux" => "unknown-linux-gnu",
+            "windows" => "pc-windows-msvc",
+            _ => "unknown-unknown",
+        }
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

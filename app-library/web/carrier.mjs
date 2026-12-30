@@ -1,15 +1,16 @@
 // Runs one plain WebAssembly app library for one session, in turns (LLP 1279 D1, D2; LLP 1279.000 D3).
 
-const VERSION = 1;
 const LIBRARY_SIZE = 40;
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
-
-const LIMIT_RECORDS = 4096;
-const LIMIT_BYTES = 16 << 20;
-const LIMIT_KEPT = 256 << 20;
 const DEEPEST = 64;
+
+// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)
+const VERSION = 1;
+const LIMIT_RECORDS = 4096;
+export const LIMIT_BYTES = 16777216;
+const LIMIT_KEPT = 268435456;
 
 const EXPORT_SOURCE = 1;
 const EXPORT_FUNCTION = 2;
@@ -37,6 +38,7 @@ const TAG_NONE = 4;
 const TAG_SOME = 5;
 const TAG_LIST = 6;
 const TAG_RECORD = 7;
+// END GENERATED
 
 const REQUIRED_EXPORTS = [
   ['memory', 'memory'],

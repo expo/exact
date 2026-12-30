@@ -1,0 +1,44 @@
+test "slow server holds one reply while another source answers":
+  answer fetch "https://api.example.test/slow" with 200 "arrived"
+  defer fetch "https://api.example.test/slow"
+  expect text "fast" == "fast:0"
+  tap "start-slow"
+  expect request GET "https://api.example.test/slow"
+  expect text "slow" == "none"
+  tap "bump"
+  expect text "fast" == "fast:1"
+  expect no requests
+  release fetch "https://api.example.test/slow"
+  expect text "slow" == "arrived"
+  expect no failures
+
+test "refuses a bad call while another source still answers":
+  tap "refuse-slow"
+  expect tree has "slow-failed"
+  expect text "err-code" == "E_REFUSED"
+  tap "bump"
+  expect text "fast" == "fast:1"
+
+test "cancels a waiting call without blocking later calls":
+  answer fetch "https://api.example.test/slow" with 200 "too-late"
+  defer fetch "https://api.example.test/slow"
+  tap "start-slow"
+  expect request GET "https://api.example.test/slow"
+  tap "toggle"
+  tap "bump"
+  expect text "fast" == "fast:1"
+  tap "toggle"
+  expect text "slow" == "none"
+
+test "account change closes waiting call and lets later calls run":
+  answer call "exactSignIn" with { "ok": true }
+  answer fetch "https://api.example.test/slow" with 200 "late"
+  defer fetch "https://api.example.test/slow"
+  tap "sign-in"
+  expect text "acct" == "signed-in"
+  tap "start-slow"
+  tap "sign-out"
+  expect text "acct" == "signed-out"
+  expect text "slow" == "none"
+  tap "bump"
+  expect text "fast" == "fast:1"

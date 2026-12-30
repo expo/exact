@@ -52,23 +52,27 @@ enum Step {
     Fetched(FetchReply),
 }
 
+/// The grant check needs an address. A `.local` name gets one of the local network, and any
+/// other that is not this machine's a public one.
+pub(crate) fn resolve_hostless_ips(host: &str) -> Result<Vec<IpAddr>, String> {
+    let literal = host.trim_start_matches('[').trim_end_matches(']');
+    Ok(match literal.parse() {
+        Ok(ip) => vec![ip],
+        Err(_) if host == "localhost" || host.ends_with(".localhost") => {
+            vec![Ipv6Addr::LOCALHOST.into(), Ipv4Addr::LOCALHOST.into()]
+        }
+        Err(_) if host.trim_end_matches('.').ends_with(".local") => {
+            vec![Ipv4Addr::new(169, 254, 1, 1).into()]
+        }
+        Err(_) => vec![Ipv4Addr::new(93, 184, 216, 34).into()],
+    })
+}
+
 struct Transport(Sender<Step>);
 
 impl HttpTransport for Transport {
-    /// The grant check needs an address. A `.local` name gets one of the local network, and any
-    /// other that is not this machine's a public one.
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
-        let literal = host.trim_start_matches('[').trim_end_matches(']');
-        Ok(match literal.parse() {
-            Ok(ip) => vec![ip],
-            Err(_) if host == "localhost" || host.ends_with(".localhost") => {
-                vec![Ipv6Addr::LOCALHOST.into(), Ipv4Addr::LOCALHOST.into()]
-            }
-            Err(_) if host.trim_end_matches('.').ends_with(".local") => {
-                vec![Ipv4Addr::new(169, 254, 1, 1).into()]
-            }
-            Err(_) => vec![Ipv4Addr::new(93, 184, 216, 34).into()],
-        })
+        resolve_hostless_ips(host)
     }
 
     fn open_file(&self, path: &str) -> Result<upload::AppFile, String> {
@@ -139,6 +143,7 @@ impl Script {
         local: Option<Local>,
         secrets: KeptSecrets,
         zone: Option<Arc<tz::TimeZoneRef<'static>>>,
+        direct: Vec<exact_library_session::Library>,
     ) -> Result<Self, String> {
         let (commands, received) = channel::<Command>();
         let (step, steps) = channel();
@@ -163,6 +168,12 @@ impl Script {
                 Ok(carrier) => carrier,
                 Err(why) => return drop(opened.send(Err(why))),
             };
+            if !direct.is_empty() {
+                carrier = match carrier.with_direct_libraries(direct) {
+                    Ok(carrier) => carrier,
+                    Err(why) => return drop(opened.send(Err(why))),
+                };
+            }
             if let Some(zone) = zone {
                 carrier = carrier.with_test_zone(zone);
             }
@@ -289,6 +300,8 @@ pub(crate) trait Door {
     fn publish(&mut self, ticket: Ticket, read: ActorRead) -> bool;
     /// It grows with each reset of navigation, which ends the actor.
     fn epoch(&self) -> u64;
+    /// It grows with each sign-in, sign-out, or account identity change.
+    fn account_epoch(&self) -> u64;
     fn now_ms(&self) -> f64;
     /// The reply to a request, or `None` while the session holds it.
     fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply>;
@@ -432,7 +445,7 @@ impl Scripts {
     }
 
     /// End the functions whose calls are not `live`. The actor goes on without a caller.
-    fn end(&mut self, live: impl Fn(Ticket) -> bool) {
+    pub(crate) fn end(&mut self, live: impl Fn(Ticket) -> bool) {
         if let Some((call, _, reply)) = self.parked.take_if(|(call, ..)| !live(call.ticket())) {
             drop(reply);
             self.script.abandon();
@@ -460,7 +473,7 @@ impl Scripts {
     }
 
     /// Run calls in order until one waits for a reply that the session holds.
-    fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
+    pub(crate) fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
         let mut budget = exact_core_plan::TIMER_FIRE_LIMIT;
         while self.parked.is_none() {
             match self.queue.pop_front() {
@@ -498,7 +511,7 @@ impl Scripts {
     }
 
     /// Reset the actor when navigation was reset.
-    fn follow_navigation(&mut self, epoch: u64, faults: Option<&Faults>) {
+    pub(crate) fn follow_navigation(&mut self, epoch: u64, faults: Option<&Faults>) {
         let same = std::mem::replace(&mut self.actor.epoch, epoch) == epoch;
         if !same && !self.actor.sources.is_empty() {
             self.reset_actor(faults);
@@ -673,7 +686,13 @@ impl Scripts {
         (self.hear)(Heard::Answered(Answered { key, reply }));
     }
 
-    fn answer(&mut self, request: u64, reply: Reply, door: &mut dyn Door, faults: Option<&Faults>) {
+    pub(crate) fn answer(
+        &mut self,
+        request: u64,
+        reply: Reply,
+        door: &mut dyn Door,
+        faults: Option<&Faults>,
+    ) {
         if let Some((call, _, waiting)) = self.parked.take_if(|(_, id, _)| *id == request) {
             let _ = waiting.send(reply);
             self.follow(call, door, faults);
@@ -712,5 +731,28 @@ impl Scripts {
         });
         let actor = self.actor.calls.values().map(|(call, _)| call);
         parked.chain(queued).chain(actor).map(Call::ticket)
+    }
+
+    pub(crate) fn wait_state(
+        &self,
+    ) -> (
+        std::collections::BTreeSet<Ticket>,
+        std::collections::BTreeSet<u64>,
+        Option<f64>,
+    ) {
+        let parked = self.parked.as_ref().map(|(_, id, _)| *id);
+        let requests = self.actor.fetches.keys().copied().chain(parked).collect();
+        let actor = &self.actor;
+        let timer = actor
+            .timer
+            .into_iter()
+            .chain(actor.sockets.due())
+            .reduce(f64::min)
+            .filter(|_| self.parked.is_none());
+        (self.unanswered().collect(), requests, timer)
+    }
+
+    pub(crate) fn take_cancelled(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.cancelled)
     }
 }

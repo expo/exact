@@ -105,6 +105,8 @@ pub struct TypeScriptInput<'a> {
     pub secrets: Option<ReservedSecrets>,
     /// The sources that share the session actor.
     pub actor: &'a [String],
+    /// Whether `app.ts` imports direct functions or tables from `app.rs`.
+    pub direct: bool,
 }
 
 /// The names `exact:secrets` cannot use.

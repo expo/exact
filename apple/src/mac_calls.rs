@@ -591,9 +591,18 @@ impl Worker {
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {
         #[cfg(exact_app_library)]
         {
-            let engine = &session.engine()?.engine;
+            let engine = &mut session.engine()?.engine;
+            let fenced = engine.sync_auth_fence();
             if !self.libraries.has_plan() {
                 self.libraries.set_plan(engine.plan());
+                self.libraries
+                    .init_account(engine.navigation_epoch(), engine.account_seal());
+            } else {
+                self.libraries.sync_account(
+                    engine.navigation_epoch(),
+                    engine.account_seal(),
+                    fenced,
+                );
             }
             self.libraries.retain(|cap| engine.accepts_reply(cap));
         }
@@ -654,6 +663,16 @@ impl Worker {
                 if before != loaded.engine.next_turn_index() {
                     settle(loaded);
                 }
+            }
+            #[cfg(exact_app_library)]
+            {
+                let engine = &mut session.engine()?.engine;
+                let fenced = engine.sync_auth_fence();
+                _worker.libraries.sync_account(
+                    engine.navigation_epoch(),
+                    engine.account_seal(),
+                    fenced,
+                );
             }
             #[cfg(feature = "data-actor")]
             {

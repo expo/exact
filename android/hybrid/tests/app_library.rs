@@ -451,6 +451,175 @@ mod network {
     }
 
     #[test]
+    fn an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request() {
+        #[derive(Default)]
+        struct Server {
+            seen: Mutex<(usize, usize)>,
+            changed: Condvar,
+        }
+        impl Server {
+            fn wait(&self, done: impl Fn(&(usize, usize)) -> bool) -> bool {
+                let seen = self.seen.lock().unwrap();
+                let waited = self.changed.wait_timeout_while(seen, LIMIT, |s| !done(s));
+                !waited.unwrap().1.timed_out()
+            }
+
+            fn step(&self, step: Step) -> Option<Vec<u8>> {
+                match step {
+                    Step::Open => self.seen.lock().unwrap().0 += 1,
+                    Step::Close => self.seen.lock().unwrap().1 += 1,
+                    Step::Head => {
+                        assert!(
+                            self.wait(|s| s.1 > 0),
+                            "account change did not close request"
+                        );
+                        return None;
+                    }
+                    _ => return Some(Vec::new()),
+                }
+                self.changed.notify_all();
+                None
+            }
+        }
+
+        let source = r#"routes nav
+  home "/" Home
+    secret "/secret" Home window=reuse
+      when signedIn else redirect login
+  login "/login" Login
+  notfound Login
+
+component App
+  state signedIn = true
+  action signOut
+    signedIn = false
+    nav = reset(nav, "/login")
+  provide
+    signOut = signOut
+  view
+    main width="100%" height="100%"
+      outlet
+
+component Home
+  inject
+    signOut: action
+  state run = 0
+  state ask = false
+  resource seen = count(run) when run > 0 as shape number
+  resource added = add("http://127.0.0.1:4799/notes") when ask as shape string
+  action start
+    ask = true
+  action again
+    run = run + 1
+  view
+    column
+      text `seen=${seen}`
+      text `${added}`
+      button "Start" press=start testId="start"
+      button "Again" press=again testId="again"
+      button "Sign out" press=signOut testId="sign-out"
+
+component Login
+  state ready = false
+  resource after = count(99) when ready as shape number
+  action check
+    ready = true
+  view
+    column
+      button "Check" press=check testId="check"
+      text `after=${after}`
+"#;
+        let plan = contract::compile(source).unwrap().encode();
+        let app = exact_android::window::AndroidApp::from_bytes(&plan).unwrap();
+        let vp = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut primary = Session::new_in_app(
+            &app,
+            1,
+            true,
+            false,
+            "/",
+            None,
+            vp,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            || {},
+        )
+        .unwrap();
+        let mut secondary = Session::new_in_app(
+            &app,
+            2,
+            false,
+            true,
+            "/",
+            None,
+            vp,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            || {},
+        )
+        .unwrap();
+        let (tx, wakes) = mpsc::channel::<()>();
+        let tx = Mutex::new(tx);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        let server = Arc::<Server>::default();
+        let srv = server.clone();
+        secondary.install_app_http(Arc::new(move |step, _, _| srv.step(step)), wake.clone());
+        let entries: &'static [abi::Entry] = &[probe_entry as abi::Entry];
+        let libs = AppLibraries::linked(entries, "net.fetch http://127.0.0.1:4799");
+        // SAFETY: `entries` and `Platform::NONE` live for `'static`.
+        unsafe {
+            secondary
+                .install_app_libraries(&libs, &abi::Platform::NONE, wake, 0)
+                .unwrap();
+        }
+        primary.install_no_app_libraries(0);
+        let mut primary_mirror = Mirror::default();
+        if let Some(delta) = primary.take_and_acknowledge_delta() {
+            primary_mirror.apply(&delta);
+        }
+        let mut sec_mirror = Mirror::default();
+        if let Some(delta) = secondary.take_and_acknowledge_delta() {
+            sec_mirror.apply(&delta);
+        }
+        let mut window = Window {
+            session: secondary,
+            mirror: sec_mirror,
+            wakes,
+        };
+        window.press("again");
+        window.wait_text("seen=1");
+        window.press("again");
+        window.wait_text("seen=2");
+
+        // Start a compiled HTTP call that blocks on the server, then sign out from the sibling.
+        window.press("start");
+        assert!(server.wait(|s| s.0 == 1), "request did not start");
+
+        let sign_out = primary_mirror.by_test_id("sign-out").unwrap();
+        let sign_out_gen = primary_mirror.nodes[&sign_out].generation;
+        assert!(primary.press(primary_mirror.revision, sign_out, sign_out_gen, 10));
+        assert_eq!(app.auth_epoch(), 1);
+
+        assert!(window.session.sync_auth_fence_at(20));
+        if let Some(delta) = window.session.take_and_acknowledge_delta() {
+            window.mirror.apply(&delta);
+        }
+        assert!(
+            server.wait(|s| s.1 == 1),
+            "account change did not cancel the in-flight compiled HTTP request"
+        );
+        // The library closed and reopened fresh: `count` starts from 1 again, not 3.
+        window.press("check");
+        window.wait_text("after=1");
+    }
+
+    #[test]
     fn panic_between_write_and_reply_gives_e_unknown_one_write_and_working_next_call() {
         let writes = Arc::new(AtomicUsize::new(0));
         let reads = Arc::new(Mutex::new(std::collections::BTreeSet::<u64>::new()));

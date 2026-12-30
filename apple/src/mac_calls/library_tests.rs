@@ -695,6 +695,107 @@ mod network {
         window.until("code", &exact_plan::Value::str("E_NETWORK"));
     }
 
+    /// As `SEEN`, for the account-change test.
+    static ACCOUNT_SEEN: Seen = Seen::NONE;
+
+    unsafe extern "C" fn cancel_on_account(task: *mut c_void, resume: bool) {
+        end(task, resume);
+        ACCOUNT_SEEN.see(usize::from(!resume));
+    }
+
+    #[test]
+    fn an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request() {
+        let app = r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when run != 99 else redirect login
+  login "/login"
+component App:
+  state run = 1
+  state ask = false
+  resource seen = count(run) as shape number
+  resource added = add("http://127.0.0.1:9/notes") when ask as shape string
+  action start:
+    ask = true
+  action again:
+    run = run + 1
+  view:
+    column:
+      button "Start" press=start testId="start"
+      button "Again" press=again testId="again"
+      text `${seen} ${added}`
+"#;
+        let plan = contract::compile(app).unwrap();
+        let encoded = plan.encode();
+        let shared = exact_core_engine::ExactApp::new(&plan);
+        let mut engine = crate::core_engine(
+            &encoded,
+            1,
+            Box::new(crate::tests::Measured),
+            crate::DEFAULT_VIEWPORT,
+        )
+        .unwrap();
+        engine.attach_app(shared.clone(), false, || {});
+        let session = Session::prepared::<true>(engine).unwrap();
+        let mut sibling_engine = crate::core_engine(
+            &encoded,
+            2,
+            Box::new(crate::tests::Measured),
+            crate::DEFAULT_VIEWPORT,
+        )
+        .unwrap();
+        sibling_engine.attach_app(shared.clone(), true, || {});
+        let mut sibling = Session::prepared::<true>(sibling_engine).unwrap();
+
+        let (send, wakes) = channel::<()>();
+        let context = Box::into_raw(Box::new(send)).cast();
+        let worker = unsafe {
+            let worker = exact_mac_calls_start(
+                encoded.as_ptr(),
+                encoded.len(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                context,
+                notify,
+                release,
+            );
+            assert!(!worker.is_null());
+            let entries = [exact_library_app as abi::Entry];
+            let libs = library::AppLibraries::linked(
+                Box::leak(Box::new(entries)),
+                "net.fetch http://127.0.0.1:9",
+            );
+            assert!(exact_app_libraries_install(worker, &libs));
+            assert!(exact_http_sender_install(worker, never, cancel_on_account));
+            worker
+        };
+        let mut window = Window {
+            session,
+            worker,
+            wakes,
+        };
+        window.until("seen", &NUMBER(1.));
+        crate::tests::pressed(&mut window.session, "again");
+        window.until("seen", &NUMBER(2.));
+
+        // Start an HTTP call that waits in flight, then fence the account from the sibling.
+        crate::tests::pressed(&mut window.session, "start");
+        window.pump();
+        ACCOUNT_SEEN.until(0, 1);
+
+        assert_eq!(
+            sibling.engine().unwrap().engine.reset("/"),
+            exact_engine_api::Verdict::Accepted
+        );
+        assert_eq!(shared.auth_epoch(), 1);
+        window.pump();
+        ACCOUNT_SEEN.until(1, 1);
+
+        // The library closed and reopened fresh: `count` starts from 1 again, not 3.
+        window.until("seen", &NUMBER(1.));
+    }
+
     /// As `SEEN`, for the test that runs beside.
     static PANIC_SEEN: Seen = Seen::NONE;
 

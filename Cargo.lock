@@ -1950,6 +1950,7 @@ dependencies = [
  "exact-core-plan",
  "exact-grants",
  "exact-js-admit",
+ "exact-library-build",
  "exact-module-schema",
  "exact-op",
  "exact-plan",
@@ -3309,6 +3310,7 @@ dependencies = [
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
+ "serde",
  "serde_json",
  "syn 2.0.119",
  "tempfile",
@@ -3369,6 +3371,7 @@ dependencies = [
  "exact-service-authority",
  "exact-service-http",
  "exact-slab",
+ "libloading",
 ]
 
 [[package]]
@@ -4294,6 +4297,8 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-value",
  "exact-kernel-style",
+ "exact-library-build",
+ "exact-library-session",
  "exact-location",
  "exact-op",
  "exact-origin-start",

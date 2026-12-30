@@ -660,6 +660,17 @@ mod immediate {
             self
         }
 
+        /// Bind `exact:app` direct functions and `exact:table` shared tables from opened compiled
+        /// libraries.
+        #[cfg(feature = "direct")]
+        pub fn with_direct_libraries(
+            mut self,
+            libraries: Vec<exact_library_carrier::Library>,
+        ) -> Result<Self, String> {
+            self.carrier = self.carrier.with_direct_libraries(libraries)?;
+            Ok(self)
+        }
+
         /// The app a session actor starts its calls with.
         pub fn app(&self) -> &IbexAppCarrier {
             &self.carrier

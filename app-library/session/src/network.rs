@@ -14,11 +14,16 @@ const AT_ONCE: usize = 16;
 pub type MakeTransport =
     dyn Fn(Weak<HttpCalls<()>>) -> Result<Arc<dyn HttpTransport>, String> + Send + Sync;
 
+/// As [`MakeTransport`], also passing the [`Token`] of the request (whose `call_id` identifies
+/// the calling source invocation).
+pub type MakeTokenTransport =
+    dyn Fn(Weak<HttpCalls<()>>, Token) -> Result<Arc<dyn HttpTransport>, String> + Send + Sync;
+
 pub struct Network(Arc<Shared>);
 
 struct Shared {
     session: CapSecSession,
-    transport: Arc<MakeTransport>,
+    transport: Arc<MakeTokenTransport>,
     replies: Replies,
     state: Arc<Mutex<State>>,
 }
@@ -56,6 +61,13 @@ impl Network {
     pub fn new(
         grants: &str,
         transport: Arc<MakeTransport>,
+    ) -> Result<(impl FnOnce(Replies) -> Self, Closes), String> {
+        Self::with_token(grants, Arc::new(move |call, _| transport(call)))
+    }
+
+    pub fn with_token(
+        grants: &str,
+        transport: Arc<MakeTokenTransport>,
     ) -> Result<(impl FnOnce(Replies) -> Self, Closes), String> {
         // Other grants, such as the ones of modules, are not for requests.
         let fetch: Vec<_> = grants
@@ -127,7 +139,7 @@ impl Shared {
                 continue;
             };
             drop(state);
-            let reply = self.fetch(&call, request);
+            let reply = self.fetch(&call, token, request);
             let wanted = self.state.lock().unwrap().wanted.remove(&token);
             if wanted.is_some() {
                 self.replies.give(token, reply);
@@ -135,8 +147,13 @@ impl Shared {
         }
     }
 
-    fn fetch(&self, call: &Weak<HttpCalls<()>>, request: Request) -> Result<Reply, String> {
-        let sender = (self.transport)(call.clone())?;
+    fn fetch(
+        &self,
+        call: &Weak<HttpCalls<()>>,
+        token: Token,
+        request: Request,
+    ) -> Result<Reply, String> {
+        let sender = (self.transport)(call.clone(), token)?;
         let body = request
             .body
             .map_or_else(Vec::new, |body| body.bytes().to_vec());
