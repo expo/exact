@@ -60,7 +60,7 @@ component App:
 ```
 
 ```rust app.rs
-use exact_app::{Error, State, Table};
+use exact_app::{Error, State, Table, TableBuilder};
 use exact_types::{Saved, Summary, Trip};
 
 exact_app::export!(App: trips, summarize, addTrip);
@@ -71,34 +71,34 @@ struct App {
 }
 
 impl App {
-    async fn trips(&self) -> Result<Vec<Trip>, Error> {
-        let mut trips = vec![trip("Harbor", 4.0, 14.0), trip("Forest", 18.0, 52.0)];
-        trips.extend(self.added.get());
-        Ok(trips)
+    async fn trips(&self) -> Result<Table<Trip>, Error> {
+        let mut out = TableBuilder::new();
+        out.push(trip("Harbor", 4.0, 14.0))?;
+        out.push(trip("Forest", 18.0, 52.0))?;
+        out.extend(self.added.get())?;
+        Ok(out.finish())
     }
 
     async fn summarize(&self, trips: Table<Trip>, least: f64) -> Result<Summary, Error> {
-        Ok(trips.rows(|rows| {
-            let mut summary = Summary {
-                count: 0.0,
-                km: 0.0,
-                fastest: "none".into(),
-            };
-            let mut best = 0.0;
-            for trip in rows {
-                if trip.km() < least {
-                    continue;
-                }
-                summary.count += 1.0;
-                summary.km += trip.km();
-                let speed = trip.km() / trip.minutes();
-                if speed > best {
-                    best = speed;
-                    summary.fastest = trip.name().into();
-                }
+        let mut summary = Summary {
+            count: 0.0,
+            km: 0.0,
+            fastest: "none".into(),
+        };
+        let mut best = 0.0;
+        for trip in trips.iter() {
+            if trip.km() < least {
+                continue;
             }
-            summary
-        }))
+            summary.count += 1.0;
+            summary.km += trip.km();
+            let speed = trip.km() / trip.minutes();
+            if speed > best {
+                best = speed;
+                summary.fastest = trip.name().into();
+            }
+        }
+        Ok(summary)
     }
 
     async fn add_trip(&self, name: String, km: f64) -> Result<Saved, Error> {
@@ -159,10 +159,9 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 | `T?` | `Option<T>` |
 | `type Trip = { .. }` | `struct Trip`, with the same fields in Rust's spelling |
 | `enum Size = Small \| Large` | `enum Size { Small, Large }` |
-| `T[]` as a result | `Vec<T>` |
-| `T[]` as a parameter | `Table<T>` if `T` is a record of numbers, booleans and strings, otherwise `Vec<T>` |
+| `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans and strings, otherwise `Vec<T>` |
 
-A `Table` is a list that Exact shares without making a Rust value for each row. `trips.rows(|rows| ..)` lends you the rows, and `trips.to_vec()` copies them. The rows are gone at the next `.await`. To use them after it, call `trips.keep().await?`, which keeps the same memory until you drop it.
+A `Table<T>` is a reference-counted, thread-safe (`Send + Sync + Clone`) table of flat records shared without copying rows on native hosts (and copied once out of WebAssembly on the web). Read rows in place with `trips.iter()`, `trips.get(i)` or `trips.to_vec()`. Keep a received `Table<T>` across `.await` points, across turns in `State<Table<T>>`, or on another thread; Exact holds the backing memory until the last clone drops. Build a `Table<T>` on any thread with `TableBuilder<T>`, `Table::from(vec)`, `iter.collect()`, or `table.edit()` (which edits in place without copying when holding the sole reference). Returning an incoming `Table<T>` passes the handle through with no copy. On native hosts a table is bounded only by IBSL v1's 32-bit offsets (4 GiB) and host memory; on the web WebAssembly caps one batch at 16 MiB and kept tables at 256 MiB.
 
 ## Keep values between calls
 
@@ -216,7 +215,7 @@ component App:
 ```
 
 ```rust app.rs
-use exact_app::{http, Error};
+use exact_app::{http, Error, Table};
 use exact_types::Note;
 
 exact_app::export!(App: notes, addNote);
@@ -227,7 +226,7 @@ const NOTES: &str = "http://127.0.0.1:4801/notes";
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Vec<Note>, Error> {
+    async fn notes(&self) -> Result<Table<Note>, Error> {
         http::get(NOTES).send().await?.json()
     }
 
@@ -307,7 +306,7 @@ On the web, `app.rs` runs on the page's own thread, without threads or sockets. 
 
 ## Call Rust from TypeScript
 
-`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:`. It takes numbers, booleans, strings and rows, and returns a number, a boolean, or a record of them.
+`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:`. It takes numbers, booleans, strings, `Rows<'_, T>` or `Table<T>`, and returns a number, a boolean, a record of them, or a `Table<T>` (handed back to `app.ts` as the same zero-copy table handle `exact:table` reads).
 
 ```json app.json
 {

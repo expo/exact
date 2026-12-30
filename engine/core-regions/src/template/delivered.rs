@@ -176,7 +176,7 @@ impl Forest {
                     }
                 }
                 if seen.is_empty() {
-                    if keyed.iter().any(|(_, k)| k.identity == identity) {
+                    if keyed.iter().any(|(_, k)| &*k.identity == identity) {
                         return None;
                     }
                 } else {
@@ -187,14 +187,14 @@ impl Forest {
                     });
                     let mut slot = hash as usize & mask;
                     while seen[slot] != 0 {
-                        if keyed[(seen[slot] - 1) as usize].1.identity == identity {
+                        if &*keyed[(seen[slot] - 1) as usize].1.identity == identity {
                             return None;
                         }
                         slot = (slot + 1) & mask;
                     }
                     seen[slot] = (keyed.len() + 1) as u32;
                 }
-                identity
+                alloc::rc::Rc::from(identity)
             } else {
                 kept.identity(index, &raw)?
             };

@@ -85,12 +85,12 @@ impl Rows {
         all_runs.extend_from_slice(runs);
         let mut inserted = Vec::new();
         for (idx, k) in keyed {
-            match self.at.get(k.identity.as_str()) {
+            match self.at.get(&*k.identity) {
                 Some(&old_idx) => {
                     kept_tracker.visit();
                     all_runs.push((old_idx, *idx, 1));
                 }
-                None => inserted.push((*idx, Rc::from(k.identity.as_str()))),
+                None => inserted.push((*idx, k.identity.clone())),
             }
         }
         all_runs.small_sort_by_key(|&(_, n, _)| n);
@@ -173,7 +173,7 @@ impl Rows {
     ) {
         let survivors: Vec<_> = items
             .iter()
-            .map(|k| self.at.get(k.identity.as_str()).copied())
+            .map(|k| self.at.get(&*k.identity).copied())
             .collect();
         let mut kept_old = vec![false; self.kept.len()];
         for &j in survivors.iter().flatten() {
@@ -216,7 +216,7 @@ impl Rows {
                 .zip(&survivors)
                 .map(|(k, old)| match old {
                     Some(j) => self.kept[*j].identity.clone(),
-                    None => Rc::from(k.identity.as_str()),
+                    None => k.identity.clone(),
                 })
                 .collect(),
         );
@@ -255,9 +255,9 @@ fn mark_subsequence(back: &[usize], mut at: Option<usize>) -> Vec<bool> {
 
 impl exact_core_regions::template::Kept for Recurring<'_> {
     /// Reads the occurrence `stands` read at the same index, so it counts no visit.
-    fn identity(&self, index: usize, key: &Value) -> Option<String> {
+    fn identity(&self, index: usize, key: &Value) -> Option<Rc<str>> {
         let k = self.0.kept.get(index)?;
-        equivalent(&k.key, key).then(|| String::from(&*k.identity))
+        equivalent(&k.key, key).then(|| k.identity.clone())
     }
     fn stands(&self, index: usize, item: &Value) -> Option<usize> {
         let k = self.0.kept.get(index)?;

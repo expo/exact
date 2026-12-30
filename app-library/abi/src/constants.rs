@@ -5,13 +5,14 @@ pub const VERSION: u32 = 1;
 /// Cause of a request that belongs to the library rather than to a single call (LLP 1279.000 D3).
 pub const SESSION: u64 = 0;
 
-/// Batch and memory limits derived from `capabilities.toml`.
-pub mod limit {
-    /// The most records one batch of work holds. More ends the library, so split with EXACT_AGAIN.
+/// WebAssembly batch and memory limits derived from `capabilities.toml`.
+/// Native hosts impose no batch or kept-table limit of Exact's own.
+pub mod wasm_limit {
+    /// The most records one WebAssembly batch of work holds. More ends the library, so split with EXACT_AGAIN.
     pub const RECORDS: usize = 4096;
-    /// The most bytes of records and all views together in one batch.
+    /// The most bytes of records and all views together in one WebAssembly batch.
     pub const BYTES: usize = 16777216;
-    /// The most bytes one open library may keep at a time.
+    /// The most bytes one open WebAssembly library may keep at a time.
     pub const KEPT: usize = 268435456;
 }
 
@@ -50,6 +51,10 @@ pub mod work {
     pub const AGAIN: u8 = 6;
     /// close this library, and open a new one at the next call. Of the same batch, only answers and failures still count
     pub const REOPEN: u8 = 7;
+    /// call, place of the table
+    pub const ANSWER_VIEW: u8 = 8;
+    /// call, handle of a table Exact holds
+    pub const ANSWER_HANDLE: u8 = 9;
 }
 
 pub mod tag {

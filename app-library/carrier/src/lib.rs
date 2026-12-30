@@ -54,11 +54,14 @@ impl Library {
         // SAFETY: the caller's; the version and the size are this crate's.
         let table = unsafe { &*table };
         let (data, length) = (table.exports.data, table.exports.length);
-        if data.is_null() || length > abi::limit::BYTES {
+        if (length > 0 && data.is_null()) || length > isize::MAX as usize {
             return Err("the library gave no exports".into());
         }
         // SAFETY: the caller's.
-        let exports = unsafe { std::slice::from_raw_parts(data, length) };
+        let exports = match length {
+            0 => &[],
+            _ => unsafe { std::slice::from_raw_parts(data, length) },
+        };
         let exports = exports_of(exports).ok_or("the library's exports do not decode")?;
         let functions = exports.iter().filter(|export| export.function).count();
         let given = match table.functions.is_null() {
@@ -99,6 +102,11 @@ impl Library {
         let address = unsafe { *self.table.functions.add(at) };
         (!address.is_null()).then_some(address)
     }
+
+    /// Releases a nonzero work-view handle returned by this library.
+    pub fn drop_view(&self) -> Option<unsafe extern "C" fn(u64)> {
+        self.table.drop_view
+    }
 }
 
 fn exports_of(bytes: &[u8]) -> Option<Vec<Export>> {
@@ -135,8 +143,25 @@ pub enum Failure {
     Unknown(String),
 }
 
-/// The answer to a call, in the plan's value encoding.
-pub type Answer = Result<Vec<u8>, Failure>;
+/// The value returned by a source call: either plan-encoded bytes or an IBSL v1 table shared
+/// without a copy.
+#[derive(Clone)]
+pub enum AnswerValue {
+    Bytes(Vec<u8>),
+    Table(Table),
+}
+
+impl AnswerValue {
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Bytes(bytes) => bytes,
+            Self::Table(table) => table.bytes(),
+        }
+    }
+}
+
+/// The answer to a call: plan-encoded bytes, a shared IBSL v1 table, or a failure.
+pub type Answer = Result<AnswerValue, Failure>;
 
 /// The status, headers and body of an HTTP reply.
 #[derive(Clone)]

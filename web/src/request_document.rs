@@ -245,7 +245,9 @@ pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) ->
         }
         Reply::Response { status, .. } => json!({"status": status}),
         Reply::Failed { kind, .. } => json!({"kind": format!("{kind:?}")}),
-        Reply::Called(_) | Reply::Durable(_) => unreachable!("a request reads over HTTP"),
+        Reply::Called(_) | Reply::CalledTable(_) | Reply::Durable(_) => {
+            unreachable!("a request reads over HTTP")
+        }
     }
 }
 

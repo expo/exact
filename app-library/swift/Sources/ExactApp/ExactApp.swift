@@ -192,7 +192,8 @@ public func makeLibrary(
       open: open,
       turn: exactTurnCallback,
       release: exactReleaseCallback,
-      close: exactCloseCallback
+      close: exactCloseCallback,
+      drop_view: exactDropViewCallback
     )
   )
   return LibraryTable(pointer: UnsafePointer(table))

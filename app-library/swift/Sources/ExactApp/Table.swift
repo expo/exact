@@ -72,11 +72,19 @@ public struct Table: @unchecked Sendable {
 
 /// A kept table that any thread can read in place. The library does not finish closing before the
 /// last copy is gone.
-public struct Kept: Sendable {
+public struct Kept: Sendable, Equatable {
   private let hold: Hold
 
   internal init(hold: Hold) {
     self.hold = hold
+  }
+
+  internal var handle: UInt64 {
+    hold.handle
+  }
+
+  public static func == (lhs: Kept, rhs: Kept) -> Bool {
+    lhs.hold === rhs.hold
   }
 
   public var count: Int {

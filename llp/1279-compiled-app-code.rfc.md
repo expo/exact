@@ -84,6 +84,7 @@ typedef struct {
     int32_t (*turn)(void *app, const exact_batch *events, exact_batch *work);
     void (*release)(void *app);
     void (*close)(void *app);
+    void (*drop_view)(uint64_t handle); /* any thread, also after close. May be NULL */
 } exact_library;
 
 typedef struct {
@@ -94,7 +95,7 @@ typedef struct {
 
 - **`records` is the batch,** in the plan's encoding. A record names a table or bytes by its place in `views`.
 - **What lives how long.** `open` copies `host`, and returns `NULL` if it cannot start. The events are valid until `turn` returns. The work is valid until `release`, which Exact calls once after
-  each turn that returned 0, also when it refuses the work. A turn that returned anything else leaves nothing to release.
+  each turn that returned 0, also when it refuses the work. A turn that returned anything else leaves nothing to release. A view in work with a nonzero `handle` is library-owned memory that Exact borrows past `release` until it calls `drop_view(handle)` once, from any thread, including after `close`; the library's code is never unloaded, so that memory outlives the opening. Handle 0 in work is copied by Exact before `release`.
 - **One thread.** Exact makes all of these calls on one thread, which it keeps for this library in this session. It is not the main one, so slow app code never holds a frame.
 - **`close` waits for the threads that the app's code started** before it returns. Exact frees what the library kept only after that. A thread that never ends keeps its library from closing, and so from opening again, but it does not hold the session.
 - **`wake` takes the number of the opening,** and Exact ignores one that names a closed library. So a thread that a library left behind can call it at any time. The turn that follows sees what the thread wrote before its call. The `context` leads to the session, so that Exact needs no table of
@@ -109,9 +110,9 @@ typedef struct {
   Exact does not open one from which nothing is taken.
 
 **A function is called directly.** The build generates its C declaration and a typed import for `app.ts`. It takes records and
-views. It returns a value of fixed size, or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
+views. It returns a value of fixed size, a borrowed `exact_view` for a `Table<T>` (released once through `drop_view` when the JavaScript handle is collected), or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
 Two threads can call it at once, so it keeps nothing between calls. A number other than 0 as its result code becomes an exception in TypeScript.
-On macOS, iOS, Android, and the web, direct functions come from `app.rs` only (`app.c`, `app.swift`, and `app.kt` beside an `app.ts` that imports `"exact:app"` or `"exact:table"` are refused): record types are declared once in `app.contract` (or a file it `use`s), `app.rs` exports direct functions through `exact_app::export!(App: ...; fn_name)` (or `exact_app::export!(direct: fn_name)`) taking `Rows<'_, R>` borrowed for the call so the Rust compiler refuses keeping a view, and `app.ts` imports them from `"exact:app"` alongside `"exact:table"` (re-entering the same table constructor from a row getter on native hosts throws an error). Direct entry validates the IBSL v1 header, schema hash, stride, and length in O(1) while encoders enforce finiteness, bounds, and UTF-8; panics are caught before C (and on the web trap and reopen the Wasm instance on the next call, refusing handles from before the trap); and the SHA-256 digest of each function's canonical types is checked at build time and again when the library opens.
+On macOS, iOS, Android, and the web, direct functions come from `app.rs` only (`app.c`, `app.swift`, and `app.kt` beside an `app.ts` that imports `"exact:app"` or `"exact:table"` are refused): record types are declared once in `app.contract` (or a file it `use`s), `app.rs` exports direct functions through `exact_app::export!(App: ...; fn_name)` (or `exact_app::export!(direct: fn_name)`) taking `Rows<'_, R>` (borrowed for the call) or owned `Table<R>` (reusing the reference count in O(1) when passed back from the same library) and returning scalars, fixed-size records, or `Table<R>`, and `app.ts` imports them from `"exact:app"` alongside `"exact:table"` (re-entering the same table constructor from a row getter on native hosts throws an error). Direct entry validates the IBSL v1 header, schema hash, stride, and length in O(1) while encoders enforce finiteness, bounds, and UTF-8; panics are caught before C (and on the web trap and reopen the Wasm instance on the next call, refusing handles from before the trap); and the SHA-256 digest of each function's canonical types is checked at build time and again when the library opens.
 The limit of 1 µs holds for a native library that is called without JNI. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
 the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls between languages, and this is an exception to it.
 
@@ -235,17 +236,16 @@ shared data outside all of them.
 | Tables of rows | A handle. Reading a row makes one object | Read in place | A copy of the range it asks for |
 | Images, files and long replies | A handle, or a read-only array | Read in place | A copy of the range it asks for |
 
-- **Sealing copies once.** A library fills rows in its own memory and returns them. Exact copies them once and gives back a handle. From then on
-  nobody can change the table and everyone can read it.
+- **Zero-copy handoff on native hosts.** A native library fills rows in its own memory on any thread, seals the buffer into a reference-counted immutable table, and returns it with a nonzero `view.handle` (`EXACT_ANSWER_VIEW` for a source answer, or `exact_view` from a direct function). Exact borrows that memory directly without copying until it calls `drop_view(handle)` once from any thread, including after `close`. A view with `handle` 0 is copied once by Exact before `release`. On the web, the bytes are copied out of WebAssembly memory once. A library that received an Exact-owned table handle can pass it straight back through `EXACT_ANSWER_HANDLE` without a copy.
 - **Viewing.** A view holds the handle, the address and the length. The address is good until the turn or the direct call ends.
 - **Keeping.** Code that needs the data for longer asks to keep it in the work of a turn. The next turn says whether Exact did. From then until the release, the
   address that the view had is good in native code on any thread of the library. Exact keeps a handle once, however often a turn asks, and one release ends it, so a language's package counts its own holders. Closing the library releases everything it kept.
-- **Limits.** In WebAssembly, kept bytes count toward one limit for each session. Native code keeps what memory allows. Until step 3, a native library can keep 256 MB.
-- **The format** is version 1 of Ibex's table, as in `js/value/src/slab.rs`. A row has at most 64 fields: numbers, booleans and strings, any of which can be empty.
+- **Limits.** On native hosts Exact adds no size limit of its own on batches, tables, or kept bytes: a table is bounded only by IBSL v1's 32-bit offsets (4 GiB) and host memory (JVM `ByteBuffer` caps a single direct view at 2 GiB). On the web, WebAssembly linear memory caps one batch at 16 MiB and 4,096 records and total kept bytes per open library at 256 MiB, failing with a `WebAssembly memory limit` error.
+- **The format** is version 1 of Ibex's table, as in `app-library/slab/`. A row has at most 64 fields: numbers, booleans and strings, any of which can be empty.
   A list or a record inside a row needs a second table, and bytes need a handle of their own.
 - **Ordinary JavaScript objects and strings are not shared.** Ibex moves them, so they are converted. Put large data
   in a table or in bytes.
-- **Screen lists.** A call carries its arguments in one form: the plan's bytes. The library session (and its web carrier) turns a flat-record list parameter from those bytes straight into a table in one pass before handing the call to compiled code, leaving `app.ts` calls untouched. A list that contains a non-finite number fails that call through the same error reply as any other library failure, and until step 3 so does a list over 16 MiB.
+- **Screen lists.** A call carries its arguments in the plan's bytes, and the library session (and its web carrier) turns a flat-record list parameter straight into an IBSL v1 table in one pass before handing the call to compiled code, leaving `app.ts` calls untouched. When a source answers a Contract resource with a table (`EXACT_ANSWER_VIEW` or `EXACT_ANSWER_HANDLE`), the engine decodes the IBSL v1 table directly into `exact_plan::Value` in one pass without intermediate plan encoding or a second conformance walk. Non-finite numbers or malformed tables fail that call through the same error reply as any other library failure.
 
 **A trial shows that native code in each language can read a table in place.** Ibex held 4,096 rows. TypeScript passed the table in a direct
 call to the same function in seven languages, each built by its own compiler. The function added price times quantity over the active rows. The test
@@ -270,8 +270,22 @@ The other languages read the same rows when called from C, on the same Mac and w
 Kotlin was in neither trial. In Ibex's own measurements on a Pixel, handing over
 a finished table of 4,096 messages and reading 15 took 12.9 µs with Kotlin and 11.5 µs with Rust.
 
-*Settled by:* a table of 4,096 messages made in Rust, of which TypeScript shows 15, on both phones. Count the bytes
-copied and the objects made. Give the format up if the plan's encoding is as fast.
+**D4 readings on a Mac** (`--release`, 5-field `Message` record, 125 B/row in IBSL v1, `uptime` load 16.70; median of 7 runs at 4,096 rows, 3 at 1,000,000, 1 at 10,000,000, `capsec_direct::tests::bench_d4_tables_vs_plan_vs_arc`):
+
+| Size | Path | Build | Handoff + read 15 | Total | Bytes copied | JS objects made |
+|---|---|---|---|---|---|---|
+| 4,096 rows (512 KiB) | IBSL v1 `Table<Message>` → TS 15 rows | 0.327 ms | 3.92 µs | 0.331 ms | 0 B (+915 B 15-row strings) | 15 (2,504 B JS heap) |
+| 4,096 rows | Plain Rust `Arc<[Message]>` across threads | 0.333 ms | 6.50 µs | 0.340 ms | 0 B | — |
+| 4,096 rows | Plan encoding → JS array → TS 15 rows | 0.483 ms | 0.335 ms dec + 0.888 ms JS | 1.706 ms | 377 KB wire | 4,096 (849 KB JS heap) |
+| 1,000,000 rows (125 MB) | IBSL v1 `Table<Message>` → TS 15 rows | 79.02 ms | 22.96 µs | 79.04 ms | 0 B (+915 B 15-row strings) | 15 (2,504 B JS heap) |
+| 1,000,000 rows | Plain Rust `Arc<[Message]>` across threads | 88.25 ms | 15.67 µs | 88.27 ms | 0 B | — |
+| 1,000,000 rows | Plan encoding → JS array → TS 15 rows | 130.49 ms | 90.59 ms dec + 288.52 ms JS | 509.60 ms | 92.0 MB wire | 1,000,000 (228.8 MB JS heap) |
+| 10,000,000 rows (1.25 GB) | IBSL v1 `Table<Message>` → TS 15 rows | 973.43 ms | 34.83 µs | 973.47 ms | 0 B (+915 B 15-row strings) | 15 (2,870 B JS heap) |
+| 10,000,000 rows | Plain Rust `Arc<[Message]>` across threads | 929.25 ms | 22.46 µs | 929.27 ms | 0 B | — |
+
+**Resource answer decode and 15-of-100,000 screen cost** (same Mac, `--release`, load 16.70, `table_decode::tests::bench_goal4_decode_and_100k_screen`): one-pass IBSL decoding into `exact_plan::Value` takes 0.181 ms for 4,096 rows (against 0.286 ms for `Value::from_bytes` + `conforms`, and 0.573 ms with intermediate plan encoding) and 4.456 ms for 100,000 rows (against 6.770 ms and 14.190 ms). Delivering a 100,000-row table to a virtualized Contract screen showing 15 rows takes 11.26 ms total (3.93 ms decode, 7.27 ms keying and `SizeIndex`, 0.06 ms frame) for ordered numeric keys and 13.81 ms total for shuffled keys, without adding a second list representation to `exact_plan::Value`.
+
+*Settled by:* the readings above on Mac and the same release app on both phones. Plan encoding is 5.2× to 6.5× slower and allocates up to 91,000× more JS heap than IBSL v1 tables, so IBSL v1 stays.
 
 ### D5. An edit compiles the app's code, and disk use has a limit
 

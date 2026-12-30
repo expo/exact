@@ -2120,3 +2120,11 @@
 {"command":"set -e\nexport RUSTFLAGS=\"--cfg exact_canvas_draw --cfg exact_app_calls\"\nfeatures=\"transfers,web-links,canvas-trial,glass-trial,clipboard,clipboard-image,clipboard-paste,origin,script,signed-updates\"\nxvfb-run -a cargo test --locked -p exact-linux --lib --features \"$features\" -- --ignored --test-threads=1 --skip seeded_a_window_fills_its_display\nxvfb-run -a sh -ec '\nxfwm4 --compositor=off &\nuntil xprop -root _NET_SUPPORTING_WM_CHECK | grep -q \"window id\"; do kill -0 $!; sleep 0.1; done\nexec \"$@\"\n' sh cargo test --locked -p exact-linux --lib --features \"$features\" seeded_a_window_fills_its_display -- --ignored\n","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-library-build --test capabilities","seconds":0.417,"build_seconds":0.0,"evidence":"measured"}
 {"command":"prepare: bun install --frozen-lockfile && bun -e 'import { chromium } from \"./tools/browser/launch.mjs\"; const { unavailable } = chromium(); if (unavailable) throw Error(unavailable)'\ncheck: cargo test -p exact-cli --test all app_code_suite:: -- --ignored","seconds":42.107,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p exact-slab","seconds":0.353,"build_seconds":0.399,"evidence":"measured"}
+{"command":"cargo test -p exact-app","seconds":0.726,"build_seconds":1.698,"evidence":"measured"}
+{"command":"cargo test -p exact-library-carrier","seconds":0.967,"build_seconds":3.027,"evidence":"measured"}
+{"command":"cargo test -p exact-library-session --lib","seconds":0.623,"build_seconds":1.697,"evidence":"measured"}
+{"command":"cargo test -p exact-js-ibex --features direct --lib capsec_direct","seconds":0.769,"build_seconds":5.036,"evidence":"measured"}
+{"command":"cargo test -p exact-static-web --lib app_data::code::","seconds":11.123,"build_seconds":50.304,"evidence":"measured"}
+{"command":"cargo test -p exact-library-build --test capabilities","seconds":0.366,"build_seconds":2.558,"evidence":"measured"}
+{"command":"prepare: bun install --frozen-lockfile && bun -e 'import { chromium } from \"./tools/browser/launch.mjs\"; const { unavailable } = chromium(); if (unavailable) throw Error(unavailable)'\ncheck: cargo test -p exact-cli --test all app_code_suite:: -- --ignored","seconds":83.82,"build_seconds":0.0,"evidence":"measured"}

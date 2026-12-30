@@ -22,6 +22,9 @@ pub struct AppDirectSurface {
     pub tables: Vec<TableSchema>,
     pub functions: Vec<DirectFunction>,
     pub(crate) fallible: Vec<bool>,
+    /// Parallel to `functions[i].params`: `true` when Rust takes owned `Table<R>`, `false` for
+    /// borrowed `Rows<'_, R>` or scalar parameters.
+    pub(crate) owned_table_params: Vec<Vec<bool>>,
 }
 
 pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
@@ -397,7 +400,8 @@ fn inspect_sources_with_shapes(
         })
         .collect();
     let table_map: BTreeMap<_, _> = shapes.tables.iter().map(|t| (t.name.as_str(), t)).collect();
-    let (mut functions, mut fallible) = (Vec::new(), Vec::new());
+    let (mut functions, mut fallible, mut owned_table_params) =
+        (Vec::new(), Vec::new(), Vec::new());
 
     for name in &decl.direct {
         if is_reserved_direct_fn_name(name) {
@@ -425,16 +429,14 @@ fn inspect_sources_with_shapes(
             ));
         }
         let mut params = Vec::with_capacity(f.sig.inputs.len());
+        let mut owned_flags = Vec::with_capacity(f.sig.inputs.len());
         for input in &f.sig.inputs {
             let syn::FnArg::Typed(pat_ty) = input else {
                 return Err(sig_err(name, "in app.rs cannot take `self`."));
             };
-            params.push(parse_param(
-                name,
-                &pat_ty.ty,
-                &table_map,
-                &shapes.unit_fields,
-            )?);
+            let (param, owned) = parse_param(name, &pat_ty.ty, &table_map, &shapes.unit_fields)?;
+            params.push(param);
+            owned_flags.push(owned);
         }
         let (ret, is_fallible) =
             parse_return(name, &f.sig.output, &table_map, &shapes.unit_fields)?;
@@ -444,11 +446,13 @@ fn inspect_sources_with_shapes(
             ret,
         });
         fallible.push(is_fallible);
+        owned_table_params.push(owned_flags);
     }
     Ok(AppDirectSurface {
         tables: shapes.tables.clone(),
         functions,
         fallible,
+        owned_table_params,
     })
 }
 
@@ -457,7 +461,7 @@ fn parse_param(
     ty: &syn::Type,
     tables: &BTreeMap<&str, &TableSchema>,
     unit_fields: &BTreeMap<String, String>,
-) -> Result<DirectParam, String> {
+) -> Result<(DirectParam, bool), String> {
     match ty {
         syn::Type::Path(p) => {
             let seg = p
@@ -466,11 +470,11 @@ fn parse_param(
                 .last()
                 .ok_or_else(|| sig_err(fn_name, "has an unsupported parameter type."))?;
             match seg.ident.to_string().as_str() {
-                "f64" if seg.arguments.is_empty() => Ok(DirectParam::Number),
-                "bool" if seg.arguments.is_empty() => Ok(DirectParam::Bool),
+                "f64" if seg.arguments.is_empty() => Ok((DirectParam::Number, false)),
+                "bool" if seg.arguments.is_empty() => Ok((DirectParam::Bool, false)),
                 "Rows" => {
                     let row = rows_row_ident(&seg.arguments)
-                        .ok_or_else(|| sig_err(fn_name, "must write table parameters as `Rows<'_, RecordName>`."))?;
+                        .ok_or_else(|| sig_err(fn_name, "must write table parameters as `Rows<'_, RecordName>` or `Table<RecordName>`."))?;
                     if let Some(field) = unit_fields.get(row.as_str()) {
                         return Err(format!(
                             "Record `{row}` has `unit` field `{field}`, which flat tables do not support."
@@ -479,18 +483,31 @@ fn parse_param(
                     let schema = tables.get(row.as_str()).ok_or_else(|| {
                         sig_err(fn_name, &format!("takes `Rows<'_, {row}>`, which is not a flat record type in app.contract."))
                     })?;
-                    Ok(DirectParam::Table((*schema).clone()))
+                    Ok((DirectParam::Table((*schema).clone()), false))
                 }
-                _ => Err(sig_err(fn_name, "parameter type is not supported; use `Rows<'_, Record>`, `f64`, `bool`, or `&str`.")),
+                "Table" => {
+                    let row = table_row_ident(&seg.arguments)
+                        .ok_or_else(|| sig_err(fn_name, "must write owned table parameters as `Table<RecordName>`."))?;
+                    if let Some(field) = unit_fields.get(row.as_str()) {
+                        return Err(format!(
+                            "Record `{row}` has `unit` field `{field}`, which flat tables do not support."
+                        ));
+                    }
+                    let schema = tables.get(row.as_str()).ok_or_else(|| {
+                        sig_err(fn_name, &format!("takes `Table<{row}>`, which is not a flat record type in app.contract."))
+                    })?;
+                    Ok((DirectParam::Table((*schema).clone()), true))
+                }
+                _ => Err(sig_err(fn_name, "parameter type is not supported; use `Rows<'_, Record>`, `Table<Record>`, `f64`, `bool`, or `&str`.")),
             }
         }
         syn::Type::Reference(r) if r.mutability.is_none() => match r.elem.as_ref() {
-            syn::Type::Path(p) if p.path.is_ident("str") => Ok(DirectParam::String),
+            syn::Type::Path(p) if p.path.is_ident("str") => Ok((DirectParam::String, false)),
             _ => Err(sig_err(fn_name, "reference parameter must be `&str`.")),
         },
         _ => Err(sig_err(
             fn_name,
-            "parameter type is not supported; use `Rows<'_, Record>`, `f64`, `bool`, or `&str`.",
+            "parameter type is not supported; use `Rows<'_, Record>`, `Table<Record>`, `f64`, `bool`, or `&str`.",
         )),
     }
 }
@@ -502,7 +519,7 @@ fn parse_return(
     unit_fields: &BTreeMap<String, String>,
 ) -> Result<(DirectReturn, bool), String> {
     let syn::ReturnType::Type(_, ty) = output else {
-        return Err(sig_err(fn_name, "must return `f64`, `bool`, a flat record of numbers and booleans, or `Result<T, i32>`."));
+        return Err(sig_err(fn_name, "must return `f64`, `bool`, `Table<Record>`, a flat record of numbers and booleans, or `Result<T, i32>`."));
     };
     let (inner_ty, is_fallible) = match ty.as_ref() {
         syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Result") => {
@@ -528,20 +545,39 @@ fn parse_return(
     let syn::Type::Path(p) = inner_ty else {
         return Err(sig_err(
             fn_name,
-            "must return `f64`, `bool`, or a flat record of numbers and booleans.",
+            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
         ));
     };
-    let seg = p
-        .path
-        .segments
-        .last()
-        .filter(|s| s.arguments.is_empty())
-        .ok_or_else(|| {
+    let seg = p.path.segments.last().ok_or_else(|| {
+        sig_err(
+            fn_name,
+            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+        )
+    })?;
+    if seg.ident == "Table" {
+        let row = table_row_ident(&seg.arguments)
+            .ok_or_else(|| sig_err(fn_name, "must write table returns as `Table<RecordName>`."))?;
+        if let Some(field) = unit_fields.get(row.as_str()) {
+            return Err(format!(
+                "Record `{row}` has `unit` field `{field}`, which flat tables do not support."
+            ));
+        }
+        let schema = tables.get(row.as_str()).ok_or_else(|| {
             sig_err(
                 fn_name,
-                "must return `f64`, `bool`, or a flat record of numbers and booleans.",
+                &format!(
+                    "returns `Table<{row}>`, which is not a flat record type in app.contract."
+                ),
             )
         })?;
+        return Ok((DirectReturn::Table((*schema).clone()), is_fallible));
+    }
+    if !seg.arguments.is_empty() {
+        return Err(sig_err(
+            fn_name,
+            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+        ));
+    }
     let ret = match seg.ident.to_string().as_str() {
         "f64" => DirectReturn::Number,
         "bool" => DirectReturn::Bool,
@@ -567,6 +603,23 @@ fn parse_return(
         }
     };
     Ok((ret, is_fallible))
+}
+
+fn table_row_ident(args: &syn::PathArguments) -> Option<String> {
+    let syn::PathArguments::AngleBracketed(angle) = args else {
+        return None;
+    };
+    if angle.args.len() != 1 {
+        return None;
+    }
+    let syn::GenericArgument::Type(syn::Type::Path(p)) = &angle.args[0] else {
+        return None;
+    };
+    p.path
+        .segments
+        .last()
+        .filter(|s| s.arguments.is_empty())
+        .map(|s| s.ident.to_string())
 }
 
 fn rows_row_ident(args: &syn::PathArguments) -> Option<String> {

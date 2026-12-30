@@ -8,20 +8,24 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 
 | Capability | What it does | Grant | Limits |
 | --- | --- | --- | --- |
-| Answer a resource | Answer a declared Contract resource from app code. | `none` | **4,096 records per turn:** Exact copies and checks a whole batch before starting any work; SDKs split larger bursts with EXACT_AGAIN. **16 MiB per turn:** Exact copies and checks one batch of records and views before starting any work; larger data travels as a handle or in parts. |
-| Answer an action | Answer a Contract mutation sent by an action from app code. | `none` | **4,096 records per turn:** Exact copies and checks a whole batch before starting any work; SDKs split larger bursts with EXACT_AGAIN. **16 MiB per turn:** Exact copies and checks one batch of records and views before starting any work; larger data travels as a handle or in parts. |
+| Answer a resource | Answer a declared Contract resource from app code. | `none` | **WebAssembly batch limits:** Native hosts have no batch size or record-count limit of Exact's own; WebAssembly caps each turn batch at 4,096 records and 16 MiB because batches copy across linear memory. |
+| Answer an action | Answer a Contract mutation sent by an action from app code. | `none` | **WebAssembly batch limits:** Native hosts have no batch size or record-count limit of Exact's own; WebAssembly caps each turn batch at 4,096 records and 16 MiB because batches copy across linear memory. |
 | Several calls waiting | Keep one or more calls waiting for replies without delaying other calls of the same app. | `none` | **One turn thread per library:** App state is single-threaded so turns never race; calls interleave at await points. |
-| Send HTTP | Send HTTP requests from a resource or action through Exact under declared net.fetch grants. | `net.fetch <origin>` | **Concurrent requests:** On native hosts no limit of Exact's own; up to 100 connections per host to an HTTP/1.1 server on Apple and older Android (API 29–30), and the browser's connection pool on the web. **16 MiB per reply on the web:** On native hosts replies have no limit of Exact's own (bounded only by memory); web replies stay capped at 16 MiB until step 5 streams replies in parts. Request bodies travel inside one 16 MiB turn batch until step 5. **No redirects on the web:** Browsers follow redirects before page code can check the destination against net.fetch grants. **No net.fetch local-network on the web:** A web page cannot resolve addresses to identify hosts on the local network. |
+| Send HTTP | Send HTTP requests from a resource or action through Exact under declared net.fetch grants. | `net.fetch <origin>` | **Concurrent requests:** On native hosts no limit of Exact's own; up to 100 connections per host to an HTTP/1.1 server on Apple and older Android (API 29–30), and the browser's connection pool on the web. **16 MiB per reply on the web:** On native hosts request and reply bodies have no limit of Exact's own (bounded only by host memory); web caps turn batches and replies at 16 MiB for WebAssembly memory until step 5 streams bodies in parts. **No redirects on the web:** Browsers follow redirects before page code can check the destination against net.fetch grants. **No net.fetch local-network on the web:** A web page cannot resolve addresses to identify hosts on the local network. |
 | Direct functions | Call a synchronous compiled function from app.ts over typed records and tables without a turn. | `none` | **At most 8 parameters:** Direct C trampolines pass a fixed stack array of DirectArg slots. **No session state or host I/O:** Direct functions run on the caller's thread without a turn so they cannot re-enter TypeScript or hold a session. |
-| Tables | Read flat-record Contract lists in place through IBSL v1 table views and keep handles across awaits. | `none` | **At most 64 columns per row:** IBSL v1 encodes column nullability in a 64-bit mask per row. **256 MiB kept per session:** Temporary per-session cap on kept handles until step 3 replaces it with platform memory. **16 MiB per flat-record list argument:** Temporary cap on one-pass plan-to-table encoding until step 3 moves tables outside turn batches. |
+| Tables | Build, edit, share without a copy, return, and keep flat-record IBSL v1 tables across turns and threads. | `none` | **At most 64 columns per row:** IBSL v1 encodes column nullability in a 64-bit mask per row. **4 GiB per table:** IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no limit of Exact's own beyond host memory. **16 MiB per table and 256 MiB kept on the web:** WebAssembly linear memory is 32-bit and browser tabs cap memory; web copies tables across linear memory once. |
+| Keep a table past a turn | Keep a received IBSL v1 table alive across later turns and release it cleanly on close. | `none` | **256 MiB kept on the web:** Native hosts keep whatever memory allows; WebAssembly caps total kept bytes per open library at 256 MiB. |
+| Tables larger than 16 MiB | Send and return IBSL v1 tables larger than 16 MiB without any Exact size limit on native hosts. | `none` | **4 GiB per table on native hosts:** IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no cap of Exact's own beyond host memory. **16 MiB per WebAssembly batch:** WebAssembly linear memory is 32-bit and shared with the library; batches exceeding 16 MiB fail with a WebAssembly memory limit error. |
 
-## Batch and memory limits
+## WebAssembly memory limits
+
+Native hosts impose no batch size, record count, or kept-table limit of Exact's own; tables are limited only by IBSL v1's 32-bit offsets (4 GiB) and host memory.
 
 | Limit | Value | Reason |
 | --- | --- | --- |
-| `EXACT_RECORDS` | 4096 | Exact copies and checks a whole batch before starting any work; language SDKs split larger bursts across turns with EXACT_AGAIN. |
-| `EXACT_BYTES` | 16777216 | Exact copies and checks a whole batch before starting any work; larger data travels in parts, from a file, or as a handle. |
-| `EXACT_KEPT_BYTES` | 268435456 | Temporary per-session cap on kept tables until step 3 replaces it with platform memory. |
+| `EXACT_WASM_RECORDS` | 4096 | WebAssembly copies a batch across linear memory; splitting bursts with EXACT_AGAIN keeps WebAssembly scratch allocations bounded. |
+| `EXACT_WASM_BYTES` | 16777216 | WebAssembly linear memory is 32-bit and shared with the library; capping one batch bounds copies through exact_reserve. |
+| `EXACT_WASM_KEPT_BYTES` | 268435456 | Browser tabs cap heap and WebAssembly memory; bounding kept tables stops a page from exhausting browser memory. |
 
 ## Hosts and languages
 
@@ -136,6 +140,49 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 
 - `app.ts` on Linux (2026-12-30): Linux exact:table support is in progress on the desktop lane.
 - `app.ts` on Windows (2026-12-30): Windows exact:table support is in progress on the desktop lane.
+- `app.rs` on Linux (2026-12-30): Linux host carrier for app.rs is in progress on the desktop lane.
+- `app.rs` on Windows (2026-12-30): Windows host carrier for app.rs is in progress on the desktop lane.
+- `app.c` on Linux (2026-12-30): Linux host carrier for app.c is in progress on the desktop lane.
+- `app.c` on Windows (2026-12-30): Windows host carrier for app.c is in progress on the desktop lane.
+
+### Keep a table past a turn
+
+| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on exact test (2026-12-30): Ordinary app.ts keeps no state between calls outside dataActor.
+- `app.ts` on macOS (2026-12-30): Ordinary app.ts keeps no state between calls on macOS outside dataActor.
+- `app.ts` on iOS (2026-12-30): Ordinary app.ts keeps no state between calls on iOS outside dataActor.
+- `app.ts` on Android (2026-12-30): Ordinary app.ts keeps no state between calls on Android outside dataActor.
+- `app.ts` on Web (2026-12-30): Ordinary app.ts forbids top-level mutable state on the web outside dataActor.
+- `app.ts` on Linux (2026-12-30): Ordinary app.ts keeps no state between calls on Linux outside dataActor.
+- `app.ts` on Windows (2026-12-30): Ordinary app.ts keeps no state between calls on Windows outside dataActor.
+- `app.rs` on Linux (2026-12-30): Linux host carrier for app.rs is in progress on the desktop lane.
+- `app.rs` on Windows (2026-12-30): Windows host carrier for app.rs is in progress on the desktop lane.
+- `app.c` on Linux (2026-12-30): Linux host carrier for app.c is in progress on the desktop lane.
+- `app.c` on Windows (2026-12-30): Windows host carrier for app.c is in progress on the desktop lane.
+
+### Tables larger than 16 MiB
+
+| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on Linux (2026-12-30): Linux host carrier for large tables is in progress on the desktop lane.
+- `app.ts` on Windows (2026-12-30): Windows host carrier for large tables is in progress on the desktop lane.
 - `app.rs` on Linux (2026-12-30): Linux host carrier for app.rs is in progress on the desktop lane.
 - `app.rs` on Windows (2026-12-30): Windows host carrier for app.rs is in progress on the desktop lane.
 - `app.c` on Linux (2026-12-30): Linux host carrier for app.c is in progress on the desktop lane.

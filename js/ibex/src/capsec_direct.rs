@@ -7,13 +7,10 @@ use exact_js_api::direct::{
     ReturnScalar, TableScalar, TableSchema, MAX_DIRECT_PARAMS,
 };
 use exact_library_abi as abi;
-use exact_library_carrier::Library;
-use exact_slab::{MAX_BYTES, SLAB_DIR_ENTRY_BYTES, SLAB_HEADER_BYTES};
+use exact_library_carrier::{Library, Table as CarrierTable};
+use exact_slab::{ColKind, Header, RowLayout, SlabWriter};
 use ibex_heap::{ArrayCell, CellHeader, CellKind, ProxyCell};
-use ibex_seam::slab::{
-    RegisteredSlabShape, SlabError, SlabFieldKind, StringOffsetMode, TypedSlab, TypedSlabBuilder,
-    TypedSlabSchema,
-};
+use ibex_seam::slab::{RegisteredSlabShape, SlabFieldKind, TypedSlabSchema};
 use ibex_seam::views::as_str_cow;
 use ibex_seam::{RegisteredRecordShape, RowWriter};
 use ibex_value::{HeapPtr32, Value as JsValue};
@@ -29,18 +26,22 @@ use std::sync::Arc;
 
 pub(crate) type Mint = Arc<dyn Fn(&mut Vm, &str) -> Result<JsValue, JsValue> + Send + Sync>;
 
-/// Backing payload attached to a JS `Table<Row>` wrapper; GC drops this and releases the slab.
+/// Backing payload attached to a JS `Table<Row>` wrapper; GC drops this and releases the table
+/// (calling `drop_view` once when borrowed from a compiled library).
 pub(crate) struct TableHandle {
-    pub(crate) slab: TypedSlab,
-    pub(crate) schema_id: u64,
+    pub(crate) table: CarrierTable,
+    pub(crate) header: Header,
+    pub(crate) layout: RowLayout,
     pub(crate) reg: Rc<RegisteredSlabShape>,
 }
 
 struct BoundDirectFn {
     spec: DirectFunction,
     fn_ptr: abi::DirectFn,
+    drop_view: Option<unsafe extern "C" fn(u64)>,
     param_schemas: Vec<Option<u64>>,
     ret_layout: ReturnLayout,
+    ret_table_layout: Option<RowLayout>,
 }
 
 /// Checks that `libraries` offer every direct function in `ibc_bytes` with the exact SHA-256 type
@@ -131,9 +132,12 @@ fn resolve_functions(
         .functions
         .iter()
         .map(|spec| {
-            let raw = libraries
+            let (raw, drop_view) = libraries
                 .iter()
-                .find_map(|lib| lib.function(&spec.name, &spec.digest()))
+                .find_map(|lib| {
+                    lib.function(&spec.name, &spec.digest())
+                        .map(|ptr| (ptr, lib.drop_view()))
+                })
                 .expect("verified by check_direct_exports");
             // SAFETY: `check_direct_exports` and `Library::function` matched the SHA-256 digest.
             let fn_ptr: abi::DirectFn = unsafe { core::mem::transmute(raw) };
@@ -145,11 +149,17 @@ fn resolve_functions(
                     _ => None,
                 })
                 .collect();
+            let ret_table_layout = match &spec.ret {
+                DirectReturn::Table(s) => Some(s.row_layout()),
+                _ => None,
+            };
             BoundDirectFn {
                 ret_layout: spec.ret.c_layout(),
                 spec: spec.clone(),
                 fn_ptr,
+                drop_view,
                 param_schemas,
+                ret_table_layout,
             }
         })
         .collect())
@@ -171,7 +181,12 @@ fn non_neg_int(v: JsValue) -> Option<usize> {
         .and_then(|n| usize::try_from(n as u64).ok())
 }
 
-fn mint_table_binding(vm: &mut Vm, schemas: &[TableSchema]) -> Result<JsValue, JsValue> {
+fn ensure_table_proto(vm: &mut Vm) -> Result<u32, JsValue> {
+    let proto_slot = vm.roots.atoms.intern_internal("ExactTableProto");
+    let global = JsValue::from_object(vm.roots.intrinsics.global_obj);
+    if get_prop_by_atom(vm, global, proto_slot).as_ptr().is_some() {
+        return Ok(proto_slot);
+    }
     let mut scope = vm.root_scope();
     let (get_fn, _) = scope
         .vm()
@@ -183,27 +198,122 @@ fn mint_table_binding(vm: &mut Vm, schemas: &[TableSchema]) -> Result<JsValue, J
                     .copied()
                     .and_then(non_neg_int)
                     .ok_or_else(|| range_err(vm, "table.get(index) index out of range"))?;
-                let (slab, reg) = {
+                let (table, header, layout, reg) = {
                     let Some((h, _)) = vm.host_data::<TableHandle>(this) else {
                         return Err(type_err(vm, "table.get must be called on a Table"));
                     };
-                    if index >= h.slab.row_count() {
+                    if index >= h.header.row_count {
                         return Err(range_err(vm, "table.get(index) index out of range"));
                     }
-                    (h.slab.clone(), h.reg.clone())
+                    (h.table.clone(), h.header, h.layout.clone(), h.reg.clone())
                 };
-                slab.materialize_row_to_js(vm, &reg, index)
-                    .map_err(|e| type_err(vm, e))
+                materialize_row_to_js(vm, table.bytes(), header, &layout, &reg, index)
             }),
         )
         .map_err(|_| range_err(scope.vm(), "capability table exhausted"))?;
     let proto = wrap_frozen_binding(scope.vm(), &[("get", get_fn)])?;
     let h_proto = scope.root(proto);
-    let proto_slot = scope.vm().roots.atoms.intern_internal("ExactTableProto");
-    let global = scope.vm().roots.intrinsics.global_obj;
+    let global_obj = scope.vm().roots.intrinsics.global_obj;
     let live_proto = scope.get(h_proto);
-    put_own_prop_with_attrs(scope.vm(), global, proto_slot, live_proto, 0)
+    put_own_prop_with_attrs(scope.vm(), global_obj, proto_slot, live_proto, 0)
         .map_err(|_| range_err(scope.vm(), "out of memory"))?;
+    Ok(proto_slot)
+}
+
+fn wrap_table_handle(
+    vm: &mut Vm,
+    proto_slot: u32,
+    table: CarrierTable,
+    header: Header,
+    layout: RowLayout,
+    reg: Rc<RegisteredSlabShape>,
+) -> Result<JsValue, JsValue> {
+    let row_count = header.row_count;
+    let global = JsValue::from_object(vm.roots.intrinsics.global_obj);
+    let proto_ptr = get_prop_by_atom(vm, global, proto_slot)
+        .as_ptr()
+        .ok_or_else(|| type_err(vm, "exact:table prototype missing"))?;
+    let mut s = vm.root_scope();
+    let obj = alloc_object_with_proto(s.vm(), proto_ptr, 2)
+        .map_err(|_| range_err(s.vm(), "out of memory"))?;
+    let h_obj = s.root(JsValue::from_object(obj));
+    let len_atom = s.vm().roots.atoms.intern("length");
+    let ptr = s.get_ptr(h_obj);
+    put_own_prop_unchecked(s.vm(), ptr, len_atom, JsValue::from_f64(row_count as f64))
+        .map_err(|_| range_err(s.vm(), "out of memory"))?;
+    let live = s.get(h_obj);
+    let attached = s
+        .vm()
+        .attach_host_data(
+            live,
+            TableHandle {
+                table,
+                header,
+                layout,
+                reg,
+            },
+            JsValue::UNDEFINED,
+        )
+        .map_err(|_| range_err(s.vm(), "capability table exhausted"))?;
+    freeze_object(s.vm(), attached.as_ptr().unwrap());
+    Ok(attached)
+}
+
+fn materialize_row_to_js(
+    vm: &mut Vm,
+    bytes: &[u8],
+    header: Header,
+    layout: &RowLayout,
+    reg: &RegisteredSlabShape,
+    index: usize,
+) -> Result<JsValue, JsValue> {
+    let row_start = header.rows_offset + index * layout.stride;
+    let row = &bytes[row_start..row_start + layout.stride];
+    let pool = &bytes[header.pool_offset..header.pool_end];
+    let res: Result<JsValue, (bool, &'static str)> = (|| {
+        let mut writer = RowWriter::new(vm, &reg.record).map_err(|_| (true, "out of memory"))?;
+        for (i, col) in layout.cols.iter().enumerate() {
+            if col.nullable && exact_slab::is_null(row, i) {
+                writer.set_null(i);
+                continue;
+            }
+            match col.kind {
+                ColKind::F64 => {
+                    let v = exact_slab::read_f64(row, col.offset);
+                    writer.set_f64(i, v).map_err(|_| (true, "out of memory"))?;
+                }
+                ColKind::Bool => {
+                    writer.set_bool(i, exact_slab::read_bool(row, col.offset));
+                }
+                ColKind::Str => {
+                    let (s, e) = exact_slab::read_str_range(row, col.offset)
+                        .ok_or((false, "table string range overflow"))?;
+                    let slice = pool
+                        .get(s..e)
+                        .ok_or((false, "table string range out of bounds"))?;
+                    let text = core::str::from_utf8(slice)
+                        .map_err(|_| (false, "table string is not valid UTF-8"))?;
+                    writer
+                        .set_str_copied(i, text)
+                        .map_err(|_| (true, "out of memory"))?;
+                }
+                _ => return Err((false, "unsupported table column kind")),
+            }
+        }
+        Ok(writer.finish())
+    })();
+    res.map_err(|(is_range, msg)| {
+        if is_range {
+            range_err(vm, msg)
+        } else {
+            type_err(vm, msg)
+        }
+    })
+}
+
+fn mint_table_binding(vm: &mut Vm, schemas: &[TableSchema]) -> Result<JsValue, JsValue> {
+    let proto_slot = ensure_table_proto(vm)?;
+    let mut scope = vm.root_scope();
 
     let mut ctors = Vec::with_capacity(schemas.len());
     for schema in schemas {
@@ -221,50 +331,19 @@ fn mint_table_binding(vm: &mut Vm, schemas: &[TableSchema]) -> Result<JsValue, J
                 .register_in_vm(scope.vm())
                 .map_err(|e| type_err(scope.vm(), e))?,
         );
-        let schema_id = schema.schema_id();
+        let layout = schema.row_layout();
         let (ctor, _) = scope
             .vm()
             .mint_host_cap(
                 "exact:table.ctor",
                 Box::new(move |vm, _cap, args| {
-                    let slab = encode_js_array_to_slab(
+                    let (table, header) = encode_js_array_to_table(
                         vm,
+                        &layout,
                         &reg,
                         args.first().copied().unwrap_or(JsValue::UNDEFINED),
                     )?;
-                    let row_count = slab.row_count();
-                    let global = JsValue::from_object(vm.roots.intrinsics.global_obj);
-                    let proto_ptr = get_prop_by_atom(vm, global, proto_slot)
-                        .as_ptr()
-                        .ok_or_else(|| type_err(vm, "exact:table prototype missing"))?;
-                    let mut s = vm.root_scope();
-                    let obj = alloc_object_with_proto(s.vm(), proto_ptr, 2)
-                        .map_err(|_| range_err(s.vm(), "out of memory"))?;
-                    let h_obj = s.root(JsValue::from_object(obj));
-                    let len_atom = s.vm().roots.atoms.intern("length");
-                    let ptr = s.get_ptr(h_obj);
-                    put_own_prop_unchecked(
-                        s.vm(),
-                        ptr,
-                        len_atom,
-                        JsValue::from_f64(row_count as f64),
-                    )
-                    .map_err(|_| range_err(s.vm(), "out of memory"))?;
-                    let live = s.get(h_obj);
-                    let attached = s
-                        .vm()
-                        .attach_host_data(
-                            live,
-                            TableHandle {
-                                slab,
-                                schema_id,
-                                reg: reg.clone(),
-                            },
-                            JsValue::UNDEFINED,
-                        )
-                        .map_err(|_| range_err(s.vm(), "capability table exhausted"))?;
-                    freeze_object(s.vm(), attached.as_ptr().unwrap());
-                    Ok(attached)
+                    wrap_table_handle(vm, proto_slot, table, header, layout.clone(), reg.clone())
                 }),
             )
             .map_err(|_| range_err(scope.vm(), "capability table exhausted"))?;
@@ -323,11 +402,12 @@ fn is_js_array(vm: &mut Vm, mut val: JsValue) -> Result<bool, JsValue> {
     Ok(false)
 }
 
-fn encode_js_array_to_slab(
+fn encode_js_array_to_table(
     vm: &mut Vm,
+    layout: &RowLayout,
     reg: &RegisteredSlabShape,
     arr_val: JsValue,
-) -> Result<TypedSlab, JsValue> {
+) -> Result<(CarrierTable, Header), JsValue> {
     if !is_js_array(vm, arr_val)? {
         return Err(type_err(
             vm,
@@ -350,15 +430,8 @@ fn encode_js_array_to_slab(
             )
         })?
     };
-    let per_row = SLAB_DIR_ENTRY_BYTES.saturating_add(reg.schema.row_stride as usize);
-    let min_bytes = len
-        .checked_mul(per_row)
-        .and_then(|n| SLAB_HEADER_BYTES.checked_add(n));
-    if min_bytes.is_none_or(|b| b > MAX_BYTES) {
-        return Err(range_err(scope.vm(), "table exceeds 16 MiB limit"));
-    }
-    let mut builder =
-        TypedSlabBuilder::new(&reg.schema, 1, len, StringOffsetMode::Utf8Bytes, MAX_BYTES);
+    let mut writer = SlabWriter::new(layout, len)
+        .ok_or_else(|| range_err(scope.vm(), "table exceeds 4 GiB IBSL v1 format limit"))?;
     for i in 0..len {
         let live_arr = scope.get(h_arr);
         let row_val = if is_direct_array && array_has_no_own_props(scope.vm(), live_arr) {
@@ -379,13 +452,18 @@ fn encode_js_array_to_slab(
                 format!("table row {i} must be an object"),
             ));
         }
-        encode_js_row(scope.vm(), reg, row_val, i, &mut builder)?;
+        encode_js_row(scope.vm(), layout, reg, row_val, i, &mut writer)?;
     }
-    let slab = builder.finish().map_err(|e| range_err(scope.vm(), e))?;
-    if slab.as_bytes().len() > MAX_BYTES {
-        return Err(range_err(scope.vm(), "table exceeds 16 MiB limit"));
-    }
-    Ok(slab)
+    let (words, total) = writer.finish_words();
+    let table = CarrierTable::from_words(words, total);
+    let header = Header::open(
+        table.bytes(),
+        layout.schema_id,
+        layout.stride,
+        layout.has_null_mask,
+    )
+    .map_err(|e| type_err(scope.vm(), e))?;
+    Ok((table, header))
 }
 
 #[inline]
@@ -403,10 +481,11 @@ fn array_has_no_own_props(vm: &Vm, arr_val: JsValue) -> bool {
 
 fn encode_js_row(
     vm: &mut Vm,
+    layout: &RowLayout,
     reg: &RegisteredSlabShape,
     row_val: JsValue,
     row_index: usize,
-    builder: &mut TypedSlabBuilder<'_>,
+    writer: &mut SlabWriter<'_>,
 ) -> Result<(), JsValue> {
     let mut scope = vm.root_scope();
     let h_row = scope.root(row_val);
@@ -417,12 +496,15 @@ fn encode_js_row(
                 && !scope.vm().shapes.has_accessor(h.extra)
         })
         .map(|(ptr, _)| ptr);
-    builder
-        .begin_row(0, 1, 0)
-        .map_err(|e| range_err(scope.vm(), e))?;
+    writer.begin_row(row_index);
 
-    for (i, ((atom, slot, _, _), field)) in
-        reg.record.fields.iter().zip(&reg.schema.fields).enumerate()
+    for (i, (((atom, slot, _, _), field), col)) in reg
+        .record
+        .fields
+        .iter()
+        .zip(&reg.schema.fields)
+        .zip(&layout.cols)
+        .enumerate()
     {
         let fv = if let Some(ptr) = fast_ptr {
             read_own_slot(scope.vm(), ptr, *slot)
@@ -432,7 +514,7 @@ fn encode_js_row(
         };
         if fv.is_null() || fv.is_undefined() || fv.is_empty() {
             if field.nullable {
-                builder.set_null(i).map_err(|e| type_err(scope.vm(), e))?;
+                writer.write_null(row_index, i);
                 continue;
             }
             return Err(type_err(
@@ -454,31 +536,31 @@ fn encode_js_row(
                 let Some(n) = fv.as_f64().filter(|n| n.is_finite()) else {
                     return Err(type_err(scope.vm(), bad("a finite number")));
                 };
-                builder.set_f64(i, n).map_err(|e| type_err(scope.vm(), e))?;
+                if !writer.write_f64(row_index, col.offset, n) {
+                    return Err(type_err(scope.vm(), bad("a finite number")));
+                }
             }
             SlabFieldKind::Bool => {
                 let Some(b) = fv.as_bool() else {
                     return Err(type_err(scope.vm(), bad("a boolean")));
                 };
-                builder
-                    .set_bool(i, b)
-                    .map_err(|e| type_err(scope.vm(), e))?;
+                writer.write_bool(row_index, col.offset, b);
             }
             SlabFieldKind::Str => {
                 let Some(s) = as_str_cow(scope.vm(), fv) else {
                     return Err(type_err(scope.vm(), bad("a string")));
                 };
-                if let Err(e) = builder.set_str(i, &s) {
-                    return Err(match e {
-                        SlabError::BudgetExceeded { .. } => range_err(scope.vm(), e),
-                        other => type_err(scope.vm(), other),
-                    });
+                if !writer.write_str_bytes(row_index, col.offset, s.as_bytes()) {
+                    return Err(range_err(
+                        scope.vm(),
+                        "table exceeds 4 GiB IBSL v1 format limit",
+                    ));
                 }
             }
             _ => return Err(type_err(scope.vm(), bad("a supported scalar"))),
         }
     }
-    builder.finish_row().map_err(|e| range_err(scope.vm(), e))
+    Ok(())
 }
 
 #[inline]
@@ -491,6 +573,7 @@ fn cell_hdr(vm: &Vm, val: JsValue) -> Option<(HeapPtr32, CellHeader)> {
 }
 
 fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue, JsValue> {
+    let proto_slot = ensure_table_proto(vm)?;
     let mut scope = vm.root_scope();
     let mut fns = Vec::with_capacity(functions.len());
 
@@ -514,13 +597,33 @@ fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue,
             }
             _ => None,
         };
+        let ret_table_reg = match &func.spec.ret {
+            DirectReturn::Table(schema) => {
+                let slab_schema = to_ibex_schema(schema).ok_or_else(|| {
+                    type_err(
+                        scope.vm(),
+                        format!(
+                            "Record `{}` has a field type that flat tables do not support.",
+                            schema.name
+                        ),
+                    )
+                })?;
+                let reg = slab_schema
+                    .register_in_vm(scope.vm())
+                    .map_err(|e| type_err(scope.vm(), e))?;
+                Some(Rc::new(reg))
+            }
+            _ => None,
+        };
 
         let fn_ptr = func.fn_ptr;
+        let drop_view = func.drop_view;
         let name = func.spec.name.clone();
         let params = func.spec.params.clone();
         let param_schemas = func.param_schemas.clone();
         let ret = func.spec.ret.clone();
         let ret_layout = func.ret_layout.clone();
+        let ret_table_layout = func.ret_table_layout.clone();
 
         let (js_fn, _) = scope
             .vm()
@@ -546,11 +649,12 @@ fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue,
                             i,
                             param,
                             param_schemas[i],
+                            drop_view,
                             args[i],
                             &mut owned_strings,
                         )?;
                     }
-                    // 64 words = 512 bytes: covers the maximum 64-field `f64` return struct.
+                    // 64 words = 512 bytes: covers the maximum 64-field `f64` return struct and `abi::View`.
                     let mut out_words = [core::mem::MaybeUninit::<u64>::uninit(); 64];
                     // SAFETY: `raw_args` views/strings stay live until after the call and
                     // `out_words` is 8-byte-aligned with at least `ret_layout.size` bytes.
@@ -564,9 +668,13 @@ fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue,
                     unsafe {
                         decode_direct_return(
                             vm,
+                            proto_slot,
                             &ret,
                             &ret_layout,
                             ret_shape.as_deref(),
+                            ret_table_layout.as_ref(),
+                            ret_table_reg.as_ref(),
+                            drop_view,
                             out_words.as_ptr().cast(),
                         )
                     }
@@ -580,6 +688,7 @@ fn mint_app_binding(vm: &mut Vm, functions: &[BoundDirectFn]) -> Result<JsValue,
     wrap_frozen_binding(scope.vm(), &entries)
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline]
 fn marshal_arg(
     vm: &mut Vm,
@@ -587,6 +696,7 @@ fn marshal_arg(
     i: usize,
     param: &DirectParam,
     expected_schema: Option<u64>,
+    drop_view: Option<unsafe extern "C" fn(u64)>,
     arg: JsValue,
     owned_strings: &mut Vec<Box<str>>,
 ) -> Result<abi::DirectArg, JsValue> {
@@ -601,13 +711,16 @@ fn marshal_arg(
             let Some((h, _)) = vm.host_data::<TableHandle>(arg) else {
                 return Err(bad(vm, "a Table"));
             };
-            if Some(h.schema_id) != expected_schema {
+            if Some(h.layout.schema_id) != expected_schema {
                 return Err(bad(vm, "a matching Table schema"));
             }
-            let bytes = h.slab.as_bytes();
+            let bytes = h.table.bytes();
+            let handle = drop_view
+                .and_then(|dv| h.table.borrowed_from(dv))
+                .unwrap_or(0);
             abi::DirectArg {
                 view: abi::View {
-                    handle: 1,
+                    handle,
                     bytes: abi::Bytes {
                         data: bytes.as_ptr(),
                         length: bytes.len(),
@@ -643,12 +756,17 @@ fn marshal_arg(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline]
 unsafe fn decode_direct_return(
     vm: &mut Vm,
+    proto_slot: u32,
     ret: &DirectReturn,
     layout: &ReturnLayout,
     shape: Option<&RegisteredRecordShape>,
+    table_layout: Option<&RowLayout>,
+    table_reg: Option<&Rc<RegisteredSlabShape>>,
+    drop_view: Option<unsafe extern "C" fn(u64)>,
     out_ptr: *const u8,
 ) -> Result<JsValue, JsValue> {
     match ret {
@@ -687,6 +805,63 @@ unsafe fn decode_direct_return(
                 }
             }
             Err(range_err(vm, "out of memory"))
+        }
+        DirectReturn::Table(_) => {
+            // SAFETY: `fn_ptr` wrote an `abi::View` at offset 0 of the 8-byte-aligned buffer.
+            let view = unsafe { out_ptr.cast::<abi::View>().read() };
+            // Wrap immediately so `drop_view(view.handle)` runs on any validation or OOM error.
+            let table = if view.handle != 0 {
+                let Some(drop_fn) = drop_view else {
+                    return Err(type_err(
+                        vm,
+                        "direct function returned a borrowed table without drop_view",
+                    ));
+                };
+                if view.bytes.length > isize::MAX as usize
+                    || (view.bytes.length > 0 && view.bytes.data.is_null())
+                {
+                    unsafe { (drop_fn)(view.handle) };
+                    return Err(type_err(
+                        vm,
+                        "direct function returned an invalid table view",
+                    ));
+                }
+                // SAFETY: `fn_ptr` handed ownership of `view.handle` to Exact until `drop_fn`.
+                unsafe {
+                    CarrierTable::borrowed(view.bytes.data, view.bytes.length, view.handle, drop_fn)
+                }
+            } else {
+                if view.bytes.length > isize::MAX as usize
+                    || (view.bytes.length > 0 && view.bytes.data.is_null())
+                {
+                    return Err(type_err(
+                        vm,
+                        "direct function returned an invalid table view",
+                    ));
+                }
+                let slice = if view.bytes.length == 0 {
+                    &[]
+                } else {
+                    unsafe { core::slice::from_raw_parts(view.bytes.data, view.bytes.length) }
+                };
+                CarrierTable::new(slice)
+            };
+            let row_layout = table_layout.expect("table return layout");
+            let header = Header::open(
+                table.bytes(),
+                row_layout.schema_id,
+                row_layout.stride,
+                row_layout.has_null_mask,
+            )
+            .map_err(|e| type_err(vm, e))?;
+            wrap_table_handle(
+                vm,
+                proto_slot,
+                table,
+                header,
+                row_layout.clone(),
+                table_reg.expect("table return reg").clone(),
+            )
         }
     }
 }

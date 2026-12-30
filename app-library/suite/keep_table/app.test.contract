@@ -1,0 +1,12 @@
+test "keeps a table past a turn and releases cleanly on reload":
+  expect text "built" == "3:v1-0:v1-2"
+  expect text "kept" == "empty"
+  tap "store"
+  expect text "remembered" == "kept:3"
+  tap "bump"
+  expect text "built" == "5:v2-0:v2-4"
+  tap "read"
+  expect text "kept" == "3:3:v1-0:v1-2"
+  reload
+  expect text "kept" == "empty"
+  expect no failures

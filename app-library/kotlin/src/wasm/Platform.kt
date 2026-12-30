@@ -42,6 +42,13 @@ internal external fun hostRead(handle: Long, from: Int, length: Int, into: Int):
 @WasmImport("./exact-host.mjs", "grow")
 internal external fun hostGrow(minBytes: Int): Int
 
+internal object PlatformLimits {
+    const val enforceWasmByteLimit: Boolean = true
+    val maxBatchBytes: Int get() = Abi.WASM_LIMIT_BYTES
+    val maxRecordsPerBatch: Int get() = Abi.WASM_LIMIT_RECORDS - 1
+    val maxKeepsPerTurn: Int get() = Abi.WASM_LIMIT_RECORDS / 2
+}
+
 /** Single-threaded no-op lock on WebAssembly. */
 internal class PlatformLock {
     inline fun <T> withLock(block: () -> T): T = block()
@@ -172,7 +179,7 @@ internal object WasmArena {
     fun align8(n: Int): Int = (n + 7) and 7.inv()
 
     fun initExports(exportsSize: Int): Boolean {
-        if (exportsSize < 0 || exportsSize > Abi.LIMIT_BYTES) return false
+        if (exportsSize < 0 || exportsSize > Abi.WASM_LIMIT_BYTES) return false
         val base = align8(EXPORTS_ADDR + exportsSize).coerceAtLeast(MIN_RESERVE_BASE)
         if (base < EXPORTS_ADDR || hostGrow(base) == 0) return false
         reserveBase = base
@@ -276,7 +283,7 @@ class WasmLibrary(
             writeLinearBytes(WasmArena.EXPORTS_ADDR, exportsBytes)
             val t = Pointer(WasmArena.TABLE_ADDR.toUInt())
             t.storeInt(Abi.VERSION)
-            (t + 4).storeInt(40) // sizeof(exact_library) on wasm32
+            (t + 4).storeInt(44) // sizeof(exact_library) on wasm32
             (t + 8).storeInt(WasmArena.EXPORTS_ADDR)
             (t + 12).storeInt(exportsBytes.size)
             (t + 16).storeInt(0) // functions pointer unused on wasm32 (resolved by export name)
@@ -285,6 +292,7 @@ class WasmLibrary(
             (t + 28).storeInt(0)
             (t + 32).storeInt(0)
             (t + 36).storeInt(0)
+            (t + 40).storeInt(0) // drop_view unused on wasm32
             tableWritten = true
         }
         return WasmArena.TABLE_ADDR
@@ -333,11 +341,11 @@ class WasmLibrary(
         if (status != 0) return status
 
         val rec = session.recordsScratch
-        val bodies = session.bodiesScratch
-        val viewsBytes = bodies.size * 16
+        val outViews = session.viewsScratch
+        val viewsBytes = outViews.size * 16
         val recAligned = WasmArena.align8(rec.size)
         var total = viewsBytes + recAligned
-        for (body in bodies) total += WasmArena.align8(body.size)
+        for (v in outViews) total += WasmArena.align8(v.bytes.size)
 
         val base = WasmArena.allocScratch(total)
         if (base == 0) return 1
@@ -347,8 +355,8 @@ class WasmLibrary(
         writeLinearBytes(outRecAddr, rec.data, rec.size)
 
         var bodyAddr = outRecAddr + recAligned
-        for (i in bodies.indices) {
-            val body = bodies[i]
+        for (i in outViews.indices) {
+            val body = outViews[i].bytes
             val vp = Pointer((outViewsAddr + i * 16).toUInt())
             vp.storeLong(0L)
             if (body.isNotEmpty()) {
@@ -365,8 +373,8 @@ class WasmLibrary(
         val wp = Pointer(workPtr.toUInt())
         wp.storeInt(if (rec.size > 0) outRecAddr else 0)
         (wp + 4).storeInt(rec.size)
-        (wp + 8).storeInt(if (bodies.isNotEmpty()) outViewsAddr else 0)
-        (wp + 12).storeInt(bodies.size)
+        (wp + 8).storeInt(if (outViews.isNotEmpty()) outViewsAddr else 0)
+        (wp + 12).storeInt(outViews.size)
         return 0
     }
 

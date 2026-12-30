@@ -202,6 +202,9 @@ fn closed_reply(reply: exact_engine_api::Reply) {
         Reply::Called(result) => {
             let _ = result;
         }
+        Reply::CalledTable(table) => {
+            let _ = table;
+        }
         Reply::Durable(completion) => {
             let _ = completion;
         }

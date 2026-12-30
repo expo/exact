@@ -575,7 +575,7 @@ impl<'a> Program<'a> {
             let width = r.nodes.len();
             widths = Some(widths.map_or(Some(width), |w| w.filter(|&w| w == width)));
             nodes.extend(r.nodes);
-            let identity: Rc<str> = Rc::from(keyed.identity);
+            let identity = keyed.identity;
             readers.change(&identity, &BTreeSet::new(), &r.reads);
             if !nested.is_empty() {
                 inner.change(&identity, &BTreeSet::new(), &nested_cells(&nested));
@@ -649,7 +649,7 @@ impl Kept {
 
     fn with_item(&self, replacement: Option<&Value>) -> Keyed {
         Keyed {
-            identity: String::from(&*self.identity),
+            identity: self.identity.clone(),
             key: self.key.clone(),
             item: replacement.unwrap_or(&self.item).clone(),
             bytes: self.key_bytes,
@@ -805,11 +805,11 @@ impl Rows {
         // turns, so that a nested region of an occurrence rebuilt or removed is not placed.
         let mut render: Vec<(Keyed, usize)> = Vec::new();
         // The occurrences whose nested regions alone a change reaches, as they stay.
-        let mut staying: BTreeMap<String, (Keyed, usize)> = BTreeMap::new();
+        let mut staying: BTreeMap<Rc<str>, (Keyed, usize)> = BTreeMap::new();
         let mut schedule = |keyed: Keyed, index, render_row| {
             if render_row {
                 render.push((keyed, index));
-            } else if inner.contains_key(keyed.identity.as_str()) {
+            } else if inner.contains_key(&*keyed.identity) {
                 staying.insert(keyed.identity.clone(), (keyed, index));
             }
         };
@@ -910,7 +910,7 @@ impl Rows {
                 );
                 let run_patch = patch.runs.as_ref().expect("runs patch");
                 for id in dirty.iter().chain(inner.keys()) {
-                    if items.keyed.iter().any(|(_, k)| k.identity == *id) {
+                    if items.keyed.iter().any(|(_, k)| &*k.identity == *id) {
                         continue;
                     }
                     let old_idx = self.position(id);
@@ -920,7 +920,7 @@ impl Rows {
                     schedule(self.kept[old_idx].keyed(), new_idx, dirty.contains(*id));
                 }
                 for (index, keyed) in items.keyed {
-                    let changed = dirty.contains(keyed.identity.as_str())
+                    let changed = dirty.contains(&*keyed.identity)
                         || self
                             .get(&keyed.identity)
                             .is_none_or(|old| !equivalent(&old.item, &keyed.item));
@@ -933,7 +933,7 @@ impl Rows {
                     && items
                         .keyed
                         .iter()
-                        .all(|(i, k)| k.identity.as_str() == &*self.kept[*i].identity);
+                        .all(|(i, k)| &*k.identity == &*self.kept[*i].identity);
                 if same {
                     // An occurrence whose key stands is its kept item; it renders when a change
                     // it read or a write under it reaches it.
@@ -947,7 +947,7 @@ impl Rows {
                         reached.insert(index, keyed);
                     }
                     for (index, keyed) in reached {
-                        let changed = dirty.contains(keyed.identity.as_str())
+                        let changed = dirty.contains(&*keyed.identity)
                             || !equivalent(&self.kept[index].item, &keyed.item);
                         schedule(keyed, index, changed);
                     }
@@ -962,7 +962,7 @@ impl Rows {
                         self.structure(turn, &items, previous.len() != 0, &mut patch);
                     for (index, (keyed, old_idx)) in items.into_iter().zip(survivors).enumerate() {
                         let changed = old_idx.is_none_or(|old| {
-                            dirty.contains(keyed.identity.as_str())
+                            dirty.contains(&*keyed.identity)
                                 || (self.positions && old != index)
                                 || !equivalent(compared(&kept, &self.kept[old]), &keyed.item)
                         });
@@ -990,7 +990,7 @@ impl Rows {
             let mut hook = hook.borrow();
             hook.released(&under);
             hook.retiring(&patch.dropped);
-            let replaced = render.iter().map(|(keyed, _)| keyed.identity.as_str());
+            let replaced = render.iter().map(|(keyed, _)| &*keyed.identity);
             let dropped = patch.kept.iter().map(|(id, _)| &**id);
             let bytes = replaced
                 .chain(dropped)
@@ -1053,7 +1053,7 @@ impl Rows {
                     scope,
                     changed,
                     previous,
-                    &inner[keyed.identity.as_str()],
+                    &inner[&*keyed.identity],
                     &keyed.identity,
                     &mut patch,
                 )? {
@@ -1173,7 +1173,7 @@ impl Rows {
                         .as_ref()
                         .and_then(|o| o.get(index))
                         .cloned()
-                        .unwrap_or_else(|| Rc::from(keyed.identity));
+                        .unwrap_or(keyed.identity);
                     let kept = make_record(id.clone(), Vec::new());
                     inserted.push((id, kept));
                 }
