@@ -16,6 +16,8 @@ typealias UniformFont =
     let root = CALayer()
     /// How much farther than the view the drawing goes to each side, for what overflows its box.
     let beyond: CGFloat
+    /// How its home last showed it.
+    var look: UniformLook?
     init(_ view: PlatformView, beyond: CGFloat = 0) {
       self.view = view
       self.beyond = beyond
@@ -40,8 +42,6 @@ typealias UniformFont =
   private(set) weak var host: SessionView?
   private var link: CADisplayLink?
   private var left = 0
-  /// The last look that a part was drawn with.
-  private var last: UniformLook?
   /// Whether the views hold a scene that is not laid out yet. They scroll while it is applied.
   private var applying = false
   /// When a scroll last refreshed the pages, and when the display link last stepped.
@@ -112,7 +112,10 @@ typealias UniformFont =
     finish()
   }
 
-  @objc private func displayChanged() { refresh() }
+  @objc private func displayChanged() {
+    for part in parts.values { part.look = nil }
+    refresh()
+  }
 
   deinit {
     for part in parts.values { part.root.removeFromSuperlayer() }
@@ -203,6 +206,7 @@ typealias UniformFont =
       let (home, corner) =
         part.beyond > 0
         ? (view, CGPoint(x: part.beyond, y: part.beyond)) : uniformHome(host, top, view)
+      if part.home !== home { part.look = nil }
       part.home = home
       if let layer = uniformLayer(home), part.root.superlayer !== layer {
         layer.insertSublayer(part.root, at: 0)
@@ -283,8 +287,8 @@ typealias UniformFont =
         .insetBy(dx: -part.beyond, dy: -part.beyond)
       let size = area.size
       if part.root.bounds.size != size { part.root.frame = area }
-      let look = uniformLook(host, part.home ?? view, last)
-      last = look
+      let look = uniformLook(host, part.home ?? view, part.look)
+      part.look = look
       // What moves has no one colour behind it.
       let ground = part.beyond > 0 ? 0 : look.ground
       let again = exact_uniform_refresh(
@@ -326,8 +330,11 @@ struct UniformLook {
   let dark: Bool
   let ground: UInt32
   var space: CGColorSpace? = nil
-  /// What `ground` was worked out from.
-  var from: [AnyObject] = []
+  /// What it was worked out from: a Mac's window, the traits or the appearance, and the colours behind
+  /// the view. It is the same with the same ones, until the window's scale or colour space changes.
+  weak var window: AnyObject? = nil
+  var traits: AnyObject? = nil
+  var behind: [PlatformColour] = []
 }
 
 /// An opaque colour as 0xRRGGBBAA.
