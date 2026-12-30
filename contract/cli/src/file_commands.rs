@@ -9,7 +9,7 @@ pub fn show_file(plan: &Plan, config: &serde_json::Value) -> Result<Vec<String>,
     )?;
     let folders = folders(config, "fs.read")?;
     let mut paths = calls.iter().filter_map(|[path, _]| *path);
-    if let Some(path) = paths.clone().find(|path| !readable(path)) {
+    if let Some(path) = paths.clone().find(|path| !contract_lower::app_file(path)) {
         return Err(format!(
             "`showFile` cannot read {path}. Name a file under app:/data, app:/cache or app:/tmp, \
              without `%`, `\\` or an empty, `.` or `..` part."
@@ -24,17 +24,6 @@ pub fn show_file(plan: &Plan, config: &serde_json::Value) -> Result<Vec<String>,
         return Err("`showFile` needs a grant for the folder of the file. Add \"fs.read app:/data\" to `grants` in app.json.".into());
     }
     Ok(staged(&folders))
-}
-
-/// Whether the running app can read a path of this form. The native readers check computed paths too.
-fn readable(path: &str) -> bool {
-    let parts: Vec<_> = path.split('/').collect();
-    let ["app:", "data" | "cache" | "tmp", names @ ..] = &parts[..] else {
-        return false;
-    };
-    !names.is_empty()
-        && !path.contains(['\0', '\\', '%'])
-        && !names.iter().any(|name| matches!(*name, "" | "." | ".."))
 }
 
 /// The folders as the host compares them with a path.

@@ -122,10 +122,12 @@ function routeSplitSyncRail(host,activeCols,w,fold){
         }
       });
       sep.addEventListener('keydown',e=>{
-        const step=(e.shiftKey?64:16)*direction();
+        if(e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.keyCode===229)return;
         let next;
-        if(e.key==='ArrowLeft')next=sep._curW-step;
-        else if(e.key==='ArrowRight')next=sep._curW+step;
+        if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+          const step=(e.shiftKey?64:16)*direction();
+          next=sep._curW+(e.key==='ArrowLeft'?-step:step);
+        }else if(e.shiftKey)return;
         else if(e.key==='Home')next=col.spec[2];
         else if(e.key==='End')next=col.spec[3];
         else if(e.key==='Enter')next=col.spec[0];

@@ -509,6 +509,23 @@ export function declaredSplitTests({ test, afterAll }) {
     await page.goto(url.href);
     for (const name of ['Detail', 'Home']) await page.getByRole('button', { name }).click();
     await check([240, 300, 460], 'the declared widths');
+    await first.focus();
+    const free = await first.evaluate(divider => [
+      { key: 'ArrowLeft', altKey: true },
+      { key: 'ArrowRight', metaKey: true },
+      { key: 'Home', ctrlKey: true },
+      { key: 'Enter', shiftKey: true },
+      { key: 'End', isComposing: true },
+    ].every(options => divider.dispatchEvent(new KeyboardEvent('keydown', { cancelable: true, ...options }))));
+    assert.ok(free, 'the divider leaves shortcuts and composition to their owners');
+    await first.evaluate(divider => {
+      const key = new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true });
+      key.preventDefault();
+      divider.dispatchEvent(key);
+    });
+    await check([240, 300, 460], 'a handled key leaves both lists in place');
+    await first.press('Shift+ArrowRight');
+    await check([304, 300, 396], 'Shift grows the list by a larger step');
     await first.press('End');
     await check([540, 220, 240], 'End');
     await first.press('Enter');
