@@ -1278,7 +1278,7 @@ The row divides its width equally after spacing the buttons 8 points apart. Set 
 
 Set `disabled` on each action. For example, use `disabled=saving` on both grades while saving, or `disabled=(saving || !canUndo)` on Undo alone. A disabled button keeps its share of the row and still counts when the row chooses titles. The native button reports that it’s disabled and sends no `activated` event.
 
-Widening the row restores the first set that fits. Each button keeps its focus and its first title as its accessible name. On macOS, Tab visits the buttons when Keyboard Navigation is enabled in the app or system settings. A press sends the action's `id` to `activated`.
+Widening the row restores the first set that fits. Each button keeps its first title as its accessible name. A focused button keeps focus while it stays enabled. On macOS, Tab visits enabled buttons when Keyboard Navigation is enabled in the app or system settings. A press sends the action's `id` to `activated`.
 
 ## Pin a header or button to the window
 

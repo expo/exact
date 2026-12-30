@@ -57,6 +57,8 @@ import UIKit
       _ = row.perform(NSSelectorFromString(action), with: button)
     }
     precondition(events.isEmpty && buttons.map(\.frame) == frames)
+    precondition(check(600, 0) == initial)
+    precondition(check(268, 1) > initial && buttons.map(\.frame) == frames)
     try instance.update(.init(items: items, spacing: 8))
     precondition(
       buttons.allSatisfy { $0.isEnabled && !$0.accessibilityTraits.contains(.notEnabled) })
@@ -65,12 +67,13 @@ import UIKit
     precondition(events.count == 1 && events[0].contains("activated") && events[0].contains("easy"))
     precondition(check(600, 0) == initial)
     let long = FitAction(
-      id: "hard", titles: ["A very long word and a lot of words to wrap here"], disabled: false,
+      id: "hard", titles: ["A very long word and a lot of words to wrap here"], disabled: true,
       symbol: "minus")
     let short = FitAction(id: "easy", titles: ["Two"], disabled: false, symbol: nil)
     try instance.update(.init(items: [long, short], spacing: 8))
     row.frame.size.width = 208
     row.layoutIfNeeded()
+    precondition(!buttons[0].isEnabled && buttons[1].isEnabled)
     let label = buttons[0].titleLabel!
     precondition(label.frame.height > initial && buttons[0].bounds.contains(label.frame))
     precondition(sizes.last?.height == buttons[0].bounds.height)

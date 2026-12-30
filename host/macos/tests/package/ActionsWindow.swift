@@ -83,7 +83,7 @@ extension ExactMacAppDelegate {
         precondition(host.performAccessiblePress(nextID))
         wait("First action still disabled") { buttons[0].isEnabled }
         precondition(window.firstResponder === buttons[1] && controls() == buttons)
-        precondition(host.snapshot?.text(picked) != "hard")
+        precondition(host.snapshot?.text(picked) == "")
         for (button, id) in zip(buttons, ["hard", "easy"]) {
           _ = button.cell?.accessibilityPerformPress()
           wait("Missing press") { host.snapshot?.text(picked) == id }
@@ -127,12 +127,31 @@ extension ExactMacAppDelegate {
     let instance = container("row")!.instance!
     let a = #"{"id":"hard","disabled":false,"titles":["One"]}"#
     let b = #"{"id":"easy","disabled":false,"titles":["Two"]}"#
-    func replace(_ records: [String]) {
+    func update(_ records: [String]) {
       try! instance.setProps(["items": "[" + records.joined(separator: ",") + "]", "spacing": "8"])
+    }
+    func replace(_ records: [String]) {
+      update(records)
       host.rebuildKeyViewLoopIfNeeded()
     }
     let disabledA = a.replacingOccurrences(of: "false", with: "true")
     let disabledB = b.replacingOccurrences(of: "false", with: "true")
+    let c = #"{"id":"again","disabled":false,"titles":["Three"]}"#
+    for back in [false, true] {
+      replace([a, b, c])
+      let third = controls()[2]
+      precondition(window.makeFirstResponder(last))
+      update([a, disabledB, c])
+      tab(back ? third : buttons[0], back: back)
+      tab(back ? buttons[0] : third, back: back)
+    }
+    replace([a, b])
+    for intermediate in [[disabledA, disabledB], [a, disabledB]] {
+      update(intermediate)
+      update([a, b])
+      host.rebuildKeyViewLoopIfNeeded()
+      precondition(last.nextKeyView === buttons[0] && buttons[0].previousKeyView === last)
+    }
     for (records, enabled) in [([disabledA, b], last), ([a, disabledB], buttons[0])] {
       replace(records)
       precondition(host.firstContentStop === enabled && macModuleExit(enabled) === enabled)

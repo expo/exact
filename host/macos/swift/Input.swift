@@ -121,6 +121,7 @@ extension SessionView {
     for (index, view) in focusables.enumerated() {
       linkMacKeyView(view, to: focusables[(index + 1) % focusables.count])
     }
+    nativeKeyViews.recordLinks()
     restoreRootResponder()
   }
 
