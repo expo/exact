@@ -1,12 +1,9 @@
 //! The Windows side of a packaged app.
-use crate::{check_linked, folder, request, Asked, Request, Standard, PACKAGE};
+use crate::{folder, load, request, Asked, Request, Standard};
 use exact_plan::Plan;
 use exact_windows::{alert, Shell, Sources, Window, WindowKind};
 use exact_windows_api::{App, Runner};
-use std::{
-    io::{Read, Write},
-    path::PathBuf,
-};
+use std::io::{Read, Write};
 
 /// Take the app's folder. When a window of the app is already open, bring it
 /// forward instead. A window that is closing frees the folder soon.
@@ -20,6 +17,10 @@ fn claim(app: &App, page: &mut Standard) -> Result<bool, String> {
             page.keep(folder, |text| alert("Exact", text))?;
             return Ok(true);
         }
+        #[cfg(feature = "login-item")]
+        if exact_windows::launched_at_login() {
+            return Ok(false);
+        }
         let process = std::fs::read_to_string(&owner).ok();
         if process.is_some_and(|id| id.parse().is_ok_and(exact_windows::raise)) {
             return Ok(false);
@@ -27,17 +28,6 @@ fn claim(app: &App, page: &mut Standard) -> Result<bool, String> {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     Err("Another copy of this app is still finishing. Try again in a moment.".into())
-}
-
-fn load(
-    runner: Runner,
-    named: Option<PathBuf>,
-    link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
-) -> Result<(App, Plan, Standard), String> {
-    let program = std::env::current_exe().map_err(|e| e.to_string())?;
-    let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    check_linked(&bytes, runner, link)
 }
 
 fn report(window: Window) {
@@ -73,6 +63,7 @@ fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), Str
 
 fn run(
     runner: Runner,
+    embedded: Option<&[u8]>,
     (request, package): Asked,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -82,7 +73,7 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
-    let (app, plan, _page) = load(runner, package, |app, plan, page| {
+    let (app, plan, _page) = load(runner, embedded, package, |app, plan, page| {
         link(request, app, plan, page)
     })?;
     let dev = request == Request::Dev;
@@ -109,11 +100,12 @@ fn run(
 
 pub fn main(
     runner: Runner,
+    embedded: Option<&[u8]>,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) {
     let request = request(std::env::args_os().skip(1));
     let person = request == Ok((Request::Open, None));
-    if let Err(error) = request.and_then(|asked| run(runner, asked, link)) {
+    if let Err(error) = request.and_then(|asked| run(runner, embedded, asked, link)) {
         eprintln!("{error}");
         if person {
             alert("This app could not start", &error);

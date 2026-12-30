@@ -21,7 +21,7 @@ fn only_a_translated_account_uses_the_session_clock_for_collection_languages() {
 }
 
 #[test]
-fn only_a_persisted_state_selects_the_preference_store() {
+fn collections_select_settings_and_restoration_independently() {
     for (root_settings, piece, kept) in [
         (true, "origin", true),
         (false, "origin", false),
@@ -29,18 +29,22 @@ fn only_a_persisted_state_selects_the_preference_store() {
         (false, "account-origin", false),
     ] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
+            restoration_state: !root_settings,
             root_settings,
             piece: piece.into(),
             catalogue: "rust-native".into(),
             ..Default::default()
         });
+        assert_eq!(flags.contains(&"exact_restoration_state"), !kept, "{piece}");
         assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
     }
 }
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 19] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 21] = [
+        (|p| p.development = true, "exact_names_issuers"),
+        (|p| p.restoration_state = true, "exact_restoration_state"),
         (|p| p.uikit.widget_values = true, "exact_widget_values"),
         (|p| p.mac_access_sets = true, "exact_access_sets"),
         (|p| p.mac_table = true, "exact_mac_table"),
@@ -63,6 +67,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
     ];
     for (select, flag) in parts {
         let mut plan = CoreArchivePlan {
+            piece: "origin".into(),
             appkit_host: true,
             catalogue: "rust-native".into(),
             ..Default::default()
@@ -266,6 +271,7 @@ fn origin_archive_matches_the_swift_readers() {
             box_edges: false,
             scroll_clip: false,
             hover_look: false,
+            focus_look: false,
             scroll_zoom: false,
             image_fade: false,
             inset_clip: false,

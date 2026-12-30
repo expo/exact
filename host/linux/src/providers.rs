@@ -10,7 +10,7 @@ use exact_module_schema::{
 use exact_plan::{Plan, Value};
 pub use serde_json::Value as Json;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -25,9 +25,16 @@ use std::{
     thread,
 };
 
+struct Folders {
+    #[cfg(feature = "providers")]
+    decoder: Mutex<Option<library::Decode>>,
+    app: PathBuf,
+    package: PathBuf,
+}
+
 pub struct Context {
     pub call: CallContext,
-    data_dir: Option<Arc<Path>>,
+    folders: Option<Arc<Folders>>,
     cancelled: Arc<AtomicBool>,
     output: Option<Arc<Output>>,
     /// The session and the key of a call that can answer later.
@@ -36,11 +43,20 @@ pub struct Context {
 }
 
 impl Context {
-    /// The package owns this directory. Merely resolving the path creates no files.
-    pub fn data_dir(&self) -> Result<&Path, String> {
-        self.data_dir
+    fn folders(&self) -> Result<&Folders, String> {
+        self.folders
             .as_deref()
             .ok_or_else(|| "this session has no folder for the app's data".into())
+    }
+
+    /// The package owns this directory. Merely resolving the path creates no files.
+    pub fn data_dir(&self) -> Result<&Path, String> {
+        Ok(&self.folders()?.package)
+    }
+
+    /// The root of app:/data for operations that check the app's file grants.
+    pub fn app_data_dir(&self) -> Result<&Path, String> {
+        Ok(&self.folders()?.app)
     }
 
     pub fn cancelled(&self) -> bool {
@@ -78,6 +94,10 @@ impl Context {
 }
 
 pub type Fields = BTreeMap<String, Json>;
+/// The byte arguments of a call, which app.ts gives beside the others.
+type Bytes = BTreeMap<String, Vec<u8>>;
+/// Only `writePng` gets bytes beside its text, so an app without it links none of their code.
+const TAKES_BYTES: bool = cfg!(feature = "clipboard-image");
 
 /// The generated adapter converts fields to the provider's native argument type.
 pub trait Service: Send {
@@ -107,6 +127,8 @@ impl Package {
 mod commands;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub(crate) use commands::*;
+#[cfg(feature = "script-worker")]
+mod arrays;
 mod later;
 mod library;
 #[cfg(feature = "nearby")]
@@ -115,7 +137,7 @@ mod nearby;
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
 mod portal_tests;
-#[cfg(all(feature = "script", feature = "providers"))]
+#[cfg(feature = "script-worker")]
 mod script;
 mod stream;
 #[cfg(test)]
@@ -126,21 +148,40 @@ use stream::Output;
 pub use stream::Sender;
 
 struct Export {
-    data_dir: Option<Arc<Path>>,
+    folders: Option<Arc<Folders>>,
     package: String,
     operation: String,
     access: LinuxAccess,
     fields: Vec<String>,
+    /// The fields that hold bytes.
+    bytes: Vec<String>,
     present: bool,
     /// The window reads and writes the clipboard. Nothing shows, so it holds no presentation's place.
     reads_clipboard: bool,
     result: Shape,
     stream: Option<StreamContract>,
+    /// The module as declared, where the door and the plan have text for each `bytes`.
+    #[cfg(feature = "script-worker")]
+    declared: Option<Arc<ModuleSchema>>,
 }
 
 impl Export {
     fn arguments(&self, args: &[Value]) -> Result<Fields, String> {
         arguments(&self.fields, args)
+    }
+
+    /// Takes the byte arguments out of `fields`, where each has its place in `given`.
+    fn take_bytes(&self, fields: &mut Fields, mut given: Vec<Vec<u8>>) -> Result<Bytes, String> {
+        let take = |name: &String| {
+            let place = fields.remove(name);
+            let index = place
+                .as_ref()
+                .and_then(|p| p.as_str()?.strip_prefix('@')?.parse().ok());
+            let bytes = index.and_then(|index: usize| given.get_mut(index));
+            let bytes = bytes.ok_or_else(|| format!("{name} takes a Uint8Array"))?;
+            Ok((name.clone(), std::mem::take(bytes)))
+        };
+        self.bytes.iter().map(take).collect()
     }
 }
 
@@ -207,6 +248,7 @@ impl Session {
         export: &Export,
         key: u64,
         arguments: Fields,
+        bytes: &Bytes,
         activated: bool,
         foreground: bool,
     ) -> Result<Job, String> {
@@ -217,9 +259,8 @@ impl Session {
         if self.pending.contains_key(&key) {
             return Err("the module call has no answer yet".into());
         }
-        let (call, admission) = self
-            .door
-            .admit_call(
+        let admitted = if !TAKES_BYTES || bytes.is_empty() {
+            self.door.admit_call(
                 &mut self.leases,
                 &export.package,
                 &export.operation,
@@ -232,14 +273,34 @@ impl Session {
                 None,
                 export.present.then_some(key),
             )
-            .map_err(|e| match e {
-                exact_module_door::DoorError::UserActivationRequired { .. }
-                    if export.package == exact_module_schema::local::app_icon::PACKAGE_ID =>
-                {
-                    "Presentation needs a foreground user action".to_owned()
-                }
-                _ => format!("{e:?}"),
-            })?;
+        } else {
+            let bytes: Vec<_> = bytes.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+            self.door.admit_call_with_bytes(
+                &mut self.leases,
+                &export.package,
+                &export.operation,
+                &arguments,
+                &bytes,
+                key,
+                CallOrigin::App,
+                activated,
+                foreground,
+            )
+        };
+        let (call, admission) = admitted.map_err(|e| match e {
+            exact_module_door::DoorError::UserActivationRequired { .. }
+                if export.package == exact_module_schema::local::app_icon::PACKAGE_ID =>
+            {
+                "Presentation needs a foreground user action".to_owned()
+            }
+            // The length is all that the door checks of bytes.
+            exact_module_door::DoorError::InvalidArgument { field, .. }
+                if TAKES_BYTES && bytes.contains_key(&field) =>
+            {
+                "PAYLOAD_TOO_LARGE".to_owned()
+            }
+            _ => format!("{e:?}"),
+        })?;
         let queued = matches!(admission, Admission::Queued(_)) && export.package == NOTIFICATIONS;
         if !queued && !matches!(admission, Admission::Acquired(_)) {
             self.door.cancel_call(&mut self.leases, call.request_id);
@@ -253,7 +314,7 @@ impl Session {
             badge: None,
             context: Context {
                 call,
-                data_dir: export.data_dir.clone(),
+                folders: export.folders.clone(),
                 cancelled: Arc::default(),
                 output: None,
                 owner: None,
@@ -422,6 +483,8 @@ pub struct Presentation {
     pub operation: String,
     pub access: LinuxAccess,
     pub arguments: Fields,
+    #[cfg(feature = "clipboard-image")]
+    pub bytes: Bytes,
     pub key: u64,
     cancelled: Arc<AtomicBool>,
     pub retired: Arc<AtomicBool>,
@@ -459,8 +522,10 @@ struct Gate {
 type Present = Box<dyn Fn(Notice) -> bool + Send>;
 
 pub struct Services {
-    #[cfg(all(feature = "script", feature = "providers"))]
+    #[cfg(feature = "script-worker")]
     script: Option<script::Script>,
+    #[cfg(all(feature = "queries", feature = "providers"))]
+    queries: Option<crate::live::Queries>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     methods: BTreeMap<String, Method>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
@@ -480,11 +545,29 @@ impl Services {
     }
 
     /// Answer the plan's other sources with app.ts, which can call the linked packages.
-    #[cfg(all(feature = "script", feature = "providers"))]
-    pub(crate) fn run_script(&mut self, plan: &Plan, module: Vec<u8>) -> Result<(), String> {
+    #[cfg(feature = "script-worker")]
+    pub fn run_script(&mut self, plan: &Plan, module: Vec<u8>) -> Result<(), String> {
         let script = script::Script::open(plan.clone(), module, self.gate.clone())?;
         self.script = Some(script);
         Ok(())
+    }
+
+    #[cfg(feature = "script-worker")]
+    pub fn runs_script(&self) -> bool {
+        self.script.is_some()
+    }
+
+    /// Answer the plan's other sources with the worker in `file`, and serve its needs from `host`.
+    /// The caller joins its supervisor once the window has dropped these services.
+    #[cfg(all(feature = "queries", feature = "providers"))]
+    pub(crate) fn run_queries(
+        &mut self,
+        file: std::path::PathBuf,
+        host: crate::live::Needs,
+    ) -> Result<std::thread::JoinHandle<()>, String> {
+        let (queries, supervisor) = crate::live::Queries::start(file, host)?;
+        self.queries = Some(queries);
+        Ok(supervisor)
     }
 
     #[cfg(feature = "providers")]
@@ -538,11 +621,32 @@ impl Services {
             }
             let streams = schema.streams.iter().map(StreamDecl::call);
             schema.operations.extend(streams.collect::<Vec<_>>());
-            let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
+            let local = schema.kind == exact_module_schema::ModuleKind::AppLocal;
+            #[cfg(feature = "script-worker")]
+            let declared = local.then(|| Arc::new(schema.clone()));
+            if local {
+                schema.bytes_as_text();
+            }
+            let package = &schema.package_id;
+            let folders = if local {
                 let slug = exact_module_schema::local::slug(package)?;
-                app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)))
+                app_dir.map(|dir| {
+                    Arc::new(Folders {
+                        #[cfg(feature = "providers")]
+                        decoder: Mutex::default(),
+                        app: dir.into(),
+                        package: dir.join("modules").join(slug),
+                    })
+                })
             } else if package == NOTIFICATIONS {
-                app_dir.map(Arc::from)
+                app_dir.map(|dir| {
+                    Arc::new(Folders {
+                        #[cfg(feature = "providers")]
+                        decoder: Mutex::default(),
+                        app: dir.into(),
+                        package: dir.into(),
+                    })
+                })
             } else {
                 None
             };
@@ -575,14 +679,18 @@ impl Services {
                     .ok_or_else(|| format!("unlinked operation {source}"))?;
                 let mut fields = op.args.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
                 fields.sort();
+                let bytes = op.args.iter();
+                let bytes =
+                    bytes.filter(|a| matches!(a.ty, exact_module_schema::TypeRef::Bytes { .. }));
                 exports.insert(
                     source.to_string(),
                     Export {
-                        data_dir: data_dir.clone(),
+                        folders: folders.clone(),
                         package: package.clone(),
                         operation: op.name.clone(),
                         access,
                         fields,
+                        bytes: bytes.map(|a| a.name.clone()).collect(),
                         // The number on the icon needs the main thread only where the toolkit shows it.
                         present: op.affinity == ExecutionAffinity::Main
                             && *package != NOTIFICATIONS,
@@ -594,6 +702,8 @@ impl Services {
                             .iter()
                             .find(|stream| stream.name == op.name)
                             .map(|stream| stream.contract),
+                        #[cfg(feature = "script-worker")]
+                        declared: declared.clone(),
                     },
                 );
             }
@@ -641,8 +751,10 @@ impl Services {
         }));
         let foreground = Arc::<Foreground>::default();
         Ok(Self {
-            #[cfg(all(feature = "script", feature = "providers"))]
+            #[cfg(feature = "script-worker")]
             script: None,
+            #[cfg(all(feature = "queries", feature = "providers"))]
+            queries: None,
             foreground: foreground.clone(),
             #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
             mounts: Mounts::default(),
@@ -696,12 +808,18 @@ impl Gate {
         &self,
         export: Option<&'a Export>,
         args: &[Value],
+        given: Vec<Vec<u8>>,
         answer: Answer,
     ) -> Option<(&'a str, Job)> {
         let key = answer.key();
         let prepare = || {
             let export = export.ok_or("unknown module operation")?;
-            let fields = export.arguments(args)?;
+            let mut fields = export.arguments(args)?;
+            let bytes = if TAKES_BYTES {
+                export.take_bytes(&mut fields, given)?
+            } else {
+                Bytes::new()
+            };
             #[cfg(feature = "notifications")]
             if export.package == NOTIFICATIONS {
                 notifications::validate(&fields, self.destinations.as_deref())?;
@@ -710,10 +828,11 @@ impl Gate {
             // thread cancels only what it finds there.
             let mut session = self.shared.lock().unwrap();
             let active = self.foreground.active();
-            let job = session.admit(export, key, fields, answer.activated, active)?;
-            Ok((export, job, session))
+            let job = session.admit(export, key, fields, &bytes, answer.activated, active)?;
+            Ok((export, job, bytes, session))
         };
-        let (export, mut job, mut session) = match prepare() {
+        #[cfg_attr(not(feature = "clipboard-image"), allow(unused_variables))]
+        let (export, mut job, bytes, mut session) = match prepare() {
             Ok(request) => request,
             Err(e) => {
                 answer.give(Err(e));
@@ -750,6 +869,8 @@ impl Gate {
                 access: export.access,
                 operation: job.operation,
                 arguments: job.arguments,
+                #[cfg(feature = "clipboard-image")]
+                bytes,
                 key,
                 cancelled: job.context.cancelled,
                 retired: self.workers.lock().unwrap()[&export.package]
@@ -807,9 +928,13 @@ impl Calls for Services {
     }
 
     fn cancel(&mut self, key: u64) {
-        #[cfg(all(feature = "script", feature = "providers"))]
+        #[cfg(feature = "script-worker")]
         if let Some(script) = &self.script {
             script.cancel(key);
+        }
+        #[cfg(all(feature = "queries", feature = "providers"))]
+        if let Some(queries) = &mut self.queries {
+            queries.cancel(key);
         }
         self.gate.cancel(key);
     }
@@ -820,12 +945,18 @@ impl Calls for Services {
         if self.methods.contains_key(source) {
             return answer.complete(Err(target_gone()));
         }
-        #[cfg(all(feature = "script", feature = "providers"))]
+        #[cfg(feature = "script-worker")]
         if let Some(script) = self.script.as_ref().filter(|_| !self.answers(source)) {
             return script.call(source, args, answer);
         }
+        #[cfg(all(feature = "queries", feature = "providers"))]
+        if !self.answers(source) {
+            if let Some(queries) = &mut self.queries {
+                return queries.call(source, args, answer);
+            }
+        }
         let export = self.gate.exports.get(source);
-        let Some((package, job)) = self.gate.admit(export, args, answer) else {
+        let Some((package, job)) = self.gate.admit(export, args, Vec::new(), answer) else {
             return;
         };
         #[cfg(feature = "notifications")]

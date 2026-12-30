@@ -27,7 +27,7 @@ pub(super) struct Presentation {
     #[cfg(exact_native)]
     identity: ShownIdentity,
     error: String,
-    output: String,
+    output: Vec<u8>,
     #[cfg(any(test, feature = "timer"))]
     clock: HostClock,
     #[cfg(feature = "startup-probe")]
@@ -91,7 +91,7 @@ impl Presentation {
             identity: started.engine.0.shown_identity(),
             started,
             error: String::new(),
-            output: String::new(),
+            output: Vec::new(),
             #[cfg(any(test, feature = "timer"))]
             clock: HostClock::default(),
             #[cfg(feature = "startup-probe")]
@@ -329,6 +329,11 @@ impl Presentation {
         engine.forget_turns(engine.next_turn_index());
     }
 
+    #[cfg(any(test, exact_restoration_state))]
+    fn can_save_window(&self) -> bool {
+        true
+    }
+
     fn shown(&mut self) -> Result<&mut ViewEngine, String> {
         Ok(&mut self.started.engine.0)
     }
@@ -362,7 +367,7 @@ entry!(exact_origin_view_widget_values(s, names: *const u8, len: usize, text: *m
         return 0;
     };
     match exact_apple_session::widget_values::snapshot(view.engine, names) {
-        Ok(value) => s.output = value,
+        Ok(value) => s.output = value.into_bytes(),
         Err(status) => return status,
     }
     (*text, *size) = (s.output.as_ptr(), s.output.len());

@@ -48,7 +48,9 @@ pub(crate) fn lower(
         ));
     }
     if let Some(call) = plan.facts.modules.command(plan, name, args)? {
-        return Ok(format!("browserCommands.push([moduleCommand,[{call}]]);"));
+        let ordered = crate::modules::copies(plan, name) && crate::commands::orders_copies(plan);
+        let run = choose(ordered, "copyCommand", "moduleCommand");
+        return Ok(format!("browserCommands.push([{run},[{call}]]);"));
     }
     let key = row_key(handler.is_some());
     let target_command = |apply: &str| {

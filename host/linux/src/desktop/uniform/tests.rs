@@ -1,5 +1,8 @@
 //! What a window of the desktop shows, against its widgets.
-use super::{super::layers::tests::in_window, Words};
+use super::{
+    super::layers::tests::{in_window, Hand},
+    Words,
+};
 use gtk4::{gdk, glib, graphene, prelude::*, ScrolledWindow, Widget, Window};
 use std::time::Duration;
 
@@ -233,6 +236,78 @@ fn a_widgets_states_change_the_page() {
         while shown() != Some(false) {
             glib::timeout_future(Duration::from_millis(25)).await;
         }
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_dialog_gives_its_first_focus_to_a_link() {
+    let source = r##"component App:
+  view:
+    column width="100%":
+      button aria-label="First" command="show-modal" commandfor="ask" appearance="none" width=101 height=51
+      dialog id="ask" aria-label="Question" width=200 height=100:
+        text "[Read](https://example.test)" markup="markdown"
+        button aria-label="Inside" commandfor="ask" command="close" appearance="none" width=60 height=30
+"##;
+    let name = "uniform::tests::a_dialog_gives_its_first_focus_to_a_link";
+    in_window(name, contract::compile(source).unwrap(), async {
+        let window = window().await;
+        sized(&window, FIRST).unwrap().activate();
+        while sized(&window, (60, 30)).is_none() {
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        let focus = gtk4::prelude::GtkWindowExt::focus(&window).unwrap();
+        assert!(focus.parent().is_some_and(|w| w.is::<Words>()), "{focus:?}");
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_ctrl_c_copies_the_selected_words_beside_a_field() {
+    let source = r##"component App:
+  view:
+    column width="100%":
+      button aria-label="First" appearance="none" width=101 height=51
+      text "Plain words" width=200 height=30
+      text "Other lines" width=201 height=30
+      input value="note" aria-label="Note" width=200 height=40
+"##;
+    let name = "uniform::tests::seeded_ctrl_c_copies_the_selected_words_beside_a_field";
+    in_window(name, contract::compile(source).unwrap(), async {
+        window().await;
+        let hand = Hand::opened("note").await;
+        let words = |width| {
+            let is = |w: &Widget| w.is::<Words>() && w.width() == width;
+            find(hand.0.upcast_ref(), &is).unwrap()
+        };
+        let twice = ["click", "--repeat", "2", "--delay", "40", "1"];
+        let select = async |width, across| hand.over(&words(width), across, &twice).await;
+        hand.0.clipboard().set_text("before");
+        select(200, 0.05).await;
+        hand.key("ctrl+c").await;
+        hand.copied("Ctrl+C", "Plain").await;
+
+        hand.click("1", "note").await;
+        hand.focused("note").await;
+        select(201, 0.05).await;
+        hand.key("ctrl+c").await;
+        hand.copied("Ctrl+C beside a field", "Other").await;
+        // What the person selects in the field ends the selection in the text.
+        hand.key("ctrl+a").await;
+        hand.key("ctrl+c").await;
+        hand.copied("Ctrl+C in the field", "note").await;
+        hand.0.clipboard().set_text("before");
+        hand.key("End").await;
+        hand.key("ctrl+c").await;
+        hand.key("x").await;
+        hand.shows("notex").await;
+        hand.copied("Ctrl+C with nothing selected", "before").await;
+        select(200, 0.05).await;
+        hand.key("ctrl+Insert").await;
+        hand.copied("Ctrl+Insert beside a field", "Plain").await;
         std::process::exit(0);
     });
 }

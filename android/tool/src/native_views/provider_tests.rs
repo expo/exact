@@ -405,6 +405,24 @@ fn an_app_links_only_the_clipboard_calls_that_it_makes() {
     let press = r#""local/@exact/clipboard/readText" -> setOf<String>()"#;
     assert!(read("calls.kt").contains(press));
     assert!(!read("calls.kt").contains("writeText"));
+    assert!(!out.join("ReadImage.kt").exists());
+    let pictures = dir.path().join("paste-picture");
+    stage_package(&app.with_file_name("paste-picture"), &pictures);
+    let calls = std::fs::read_to_string(pictures.join("calls.kt")).unwrap();
+    assert!(calls.contains(&press.replace("readText", "readImage")));
+    for file in ["ReadImage.kt", "Picture.kt", "ClipboardFiles.kt"] {
+        assert!(pictures.join(file).is_file(), "{file}");
+    }
+    for file in [
+        "WritePng.kt",
+        "Sanitizer.kt",
+        "WriteImage.kt",
+        "ReadText.kt",
+    ] {
+        assert!(!pictures.join(file).exists(), "{file}");
+    }
+    let manifest = std::fs::read_to_string(pictures.join("AndroidManifest.xml")).unwrap();
+    assert!(!manifest.contains("ClipboardPictures"));
     for writes in [
         "Write.kt",
         "WriteOptions.kt",
@@ -616,10 +634,10 @@ component App:
 #[test]
 fn only_an_app_that_hears_the_microphone_asks_to_record() {
     let dir = tempfile::tempdir().unwrap();
-    let stage = |name: &str, manifest: &str, body: &str| {
+    let stage = |name: &str, provider: &str, manifest: &str, body: &str| {
         let app = dir.path().join(name);
-        let module = app.join("modules/microphone");
-        for (file, text) in exact_module_schema::local::install::files("microphone").unwrap() {
+        let module = app.join("modules").join(provider);
+        for (file, text) in exact_module_schema::local::install::files(provider).unwrap() {
             let file = module.join(file);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
@@ -633,6 +651,7 @@ fn only_an_app_that_hears_the_microphone_asks_to_record() {
     };
     let hears = stage(
         "hears",
+        "microphone",
         r#","packages":["local/microphone"],"grants":["media.microphone"],"android":{"permissions":["android.permission.RECORD_AUDIO"]}"#,
         r#"use openMicrophone from "local/microphone"
 component App:
@@ -654,11 +673,34 @@ component App:
         r#""local/microphone/openMicrophone" -> setOf<String>("android.permission.RECORD_AUDIO")"#;
     assert!(calls.contains(prompt), "{calls}");
 
-    let silent = stage("silent", "", "component App:\n  view:\n    text \"Hi\"\n");
+    let commands = stage(
+        "commands",
+        "speech",
+        r#","packages":["local/speech"],"grants":["media.microphone","speech.recognize"],"android":{"permissions":["android.permission.RECORD_AUDIO"]}"#,
+        include_str!("../../../../modules/schema/src/local/install/speech/commands.contract"),
+    );
+    let manifest = std::fs::read_to_string(commands.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(
+        manifest
+            .matches("android.speech.RecognitionService")
+            .count(),
+        1
+    );
+    assert!(manifest.contains("android.permission.RECORD_AUDIO"));
+    assert!(!manifest.contains("TTS_SERVICE"));
+
+    let silent = stage(
+        "silent",
+        "microphone",
+        "",
+        "component App:\n  view:\n    text \"Hi\"\n",
+    );
     for entry in std::fs::read_dir(silent).into_iter().flatten() {
         let text = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
         assert!(
-            !text.contains("RECORD_AUDIO") && !text.contains("microphone"),
+            !text.contains("RECORD_AUDIO")
+                && !text.contains("microphone")
+                && !text.contains("RecognitionService"),
             "{text}"
         );
     }
@@ -782,4 +824,47 @@ component App:
     let calls = read("calls.kt");
     let prompt = r#""local/camera/requestCamera" -> setOf<String>("android.permission.CAMERA")"#;
     assert!(calls.contains(prompt), "{calls}");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn widgets_and_live_activities_compile_together() {
+    use super::tools;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = root.join("apps/caltrain");
+    let plan = android_plan(&app);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    super::stage_android_native_views(&plan, &app, &out).unwrap();
+    crate::stage_widgets(&app, &plan, &out.join("widgets")).unwrap();
+    let widget = out.join("Widget.kt");
+    std::fs::write(
+        &widget,
+        r#"package exact.android
+open class ExactWidget(kind: String, slug: String)
+class WidgetConfiguration(kind: String, title: String, parameters: List<WidgetParameter>)
+class WidgetParameter(name: String, title: String, rows: List<WidgetRow>, default: String)
+class WidgetRow(value: String, title: String)
+"#,
+    )
+    .unwrap();
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let result = kotlinc()
+        .args(["-no-stdlib", "-no-reflect", "-cp"])
+        .arg(std::env::join_paths([stdlib, tools::android_jar(36, false)]).unwrap())
+        .arg("-d")
+        .arg(out.join("classes"))
+        .arg(root.join("android/hybrid/tests/jvm/live_updates/Host.kt"))
+        .arg(root.join("android/hybrid/app/src/main/java/exact/android/activities/LiveUpdate.kt"))
+        .arg(widget)
+        .arg(out.join("widgets/Declared.kt"))
+        .arg(out.join("activities/Declared.kt"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        tools::diagnostic(&result.stderr)
+    );
 }

@@ -97,8 +97,51 @@ component App
         "writeImage",
         "createImageBitmap",
         "MAX_PIXELS",
+        "readImage",
+        "ObjectURL",
     ] {
         assert!(!clipboard.contains(unused), "{unused}: {clipboard}");
+    }
+}
+
+#[test]
+fn only_a_page_that_pastes_pictures_links_their_reader() {
+    let temp = tempfile::tempdir().unwrap();
+    let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/clipboard/tests");
+    for (sample, pastes) in [("paste-picture", true), ("paste", false)] {
+        let (app, out) = (
+            temp.path().join(sample),
+            temp.path().join("site").join(sample),
+        );
+        std::fs::create_dir(&app).unwrap();
+        std::fs::copy(
+            samples.join(sample).join("app.contract"),
+            app.join("app.contract"),
+        )
+        .unwrap();
+        let manifest = std::fs::read(samples.join(sample).join("app.json")).unwrap();
+        let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+        manifest["host"]["web"]["csp"]["img-src"] = serde_json::json!(["https://example.com"]);
+        std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let built = crate::build(&crate::tests::options(&app, &out));
+        let built = serde_json::to_string(&built).unwrap();
+        // The page shows a pasted picture under a policy that names the sources of pictures.
+        let policy = "img-src 'self' data: https://example.com";
+        assert!(built.contains(policy), "{built}");
+        let blobs = built.contains(&format!("{policy} blob:"));
+        assert_eq!(blobs, pastes, "{built}");
+        let module = addressed(&out, "exact-pkg/clipboard/*/clipboard.mjs").unwrap();
+        let module = std::fs::read_to_string(module).unwrap();
+        for part in ["readImage", "createImageBitmap", "ObjectURL"] {
+            assert_eq!(module.contains(part), pastes, "{sample}: {part}");
+        }
+        for part in ["writeImage", "writeHtml"] {
+            assert!(!module.contains(part), "{sample}: {part}");
+        }
+        let runtime = addressed(&out, "exact-modules.*.mjs").unwrap();
+        let runtime = std::fs::read_to_string(runtime).unwrap();
+        assert_eq!(runtime.contains("readImage"), pastes, "{sample}");
     }
 }
 

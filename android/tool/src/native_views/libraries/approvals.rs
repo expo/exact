@@ -1,6 +1,6 @@
 use super::{Requests, ANDROID};
-use crate::native_views::car;
-use exact_module_schema::android::{Component, BLUETOOTH_SCAN, READ_EXTERNAL_STORAGE};
+use crate::native_views::{car, catalog, wear};
+use exact_module_schema::android::{Component, Metadata, BLUETOOTH_SCAN, READ_EXTERNAL_STORAGE};
 use exact_module_schema::BundleContribution::{
     self, AndroidApplication, AndroidBluetoothScanNeverForLocation, AndroidComponent,
     AndroidFeature, AndroidMetadata, AndroidPermission, AndroidQueryAction, AndroidQueryPackage,
@@ -59,11 +59,27 @@ fn location_service(c: &Component) -> bool {
     c.element == "service" && types.is_some_and(|types| types.split('|').any(|t| t == "location"))
 }
 
+fn needs_checked_base(c: &Component) -> bool {
+    c.element == "service"
+        && c.attributes.get("exported").is_some_and(|v| v == "true")
+        && !c.attributes.contains_key("permission")
+}
+
 /// The type of a component whose class is in the Kotlin of a local module or a standard
 /// package. Only a standard package can have a receiver of its own.
 pub(super) fn module_type(c: &Component) -> Option<&'static str> {
-    if car::is_service(c) {
-        return Some(car::BASE);
+    if needs_checked_base(c) {
+        return if c.name == car::MESSAGING && *c == car::messaging_service() {
+            Some(car::MESSAGING)
+        } else if wear::is_listener(c) {
+            Some(wear::BASE)
+        } else if catalog::is_browser(c) {
+            Some(catalog::BASE)
+        } else if car::is_car(c) {
+            Some(car::BASE)
+        } else {
+            None
+        };
     }
     let standard = c.name.starts_with("exact.modules.");
     let module = standard || c.name.starts_with("exact.local.");
@@ -166,7 +182,11 @@ impl Approvals {
                     "uses-library" => c.name != crate::hybrid_verify::WINDOW_EXTENSIONS,
                     _ => true,
                 },
-                AndroidApplication { .. } => true,
+                AndroidApplication { .. }
+                | AndroidMetadata {
+                    value: Metadata::File { .. },
+                    ..
+                } => true,
                 _ => playback_permission(item),
             })
     }
@@ -198,6 +218,11 @@ impl Approvals {
         for item in &self.selected {
             match item {
                 AndroidComponent(c) => match c.element.as_str() {
+                    "service" if needs_checked_base(c) => {
+                        if module_type(c).is_none() {
+                            errors.push(format!("Service {} is exported without a permission. Add android:permission or make it private.", c.name));
+                        }
+                    }
                     "activity" => {
                         activities.insert(&c.name);
                     }
@@ -302,6 +327,9 @@ impl Approvals {
                 && node.attribute((ANDROID, "exported")) == Some("true")
                 && !node.has_attribute((ANDROID, "permission"));
             let child = refused_child(node).filter(|_| parent == "application/");
+            let attribute = node.attributes().find(|a| {
+                is_component(kind) && a.namespace() != Some(TOOLS) && attribute(node, a).is_none()
+            });
             let directive = node.attributes().find(|a| {
                 let removal = app && matches!(a.name(), "node" | "selector");
                 a.namespace() == Some(TOOLS) && !idle(a) && !removal
@@ -311,6 +339,10 @@ impl Approvals {
             } else if let Some(a) = directive {
                 let value = a.value().escape_debug();
                 format!(" Its tools:{}=\"{value}\" is not supported.", a.name())
+            } else if let Some(a) = attribute {
+                let prefix = a.namespace().map_or("", |_| "android:");
+                let value = a.value().escape_debug();
+                format!(" Its {prefix}{}=\"{value}\" is not supported.", a.name())
             } else if let Some(child) = child {
                 format!(" {child}")
             } else {
@@ -349,8 +381,26 @@ impl Approvals {
         if app && own.is_some() && tag.name() == "uses-permission" {
             return Ok(());
         }
+        let check_service = || -> Result<(), String> {
+            if kind == ("application/", "service") {
+                let claims = |action| {
+                    node.descendants().any(|child| {
+                        child.has_tag_name("action")
+                            && child.attribute((ANDROID, "name")) == Some(action)
+                    })
+                };
+                if name == car::MESSAGING || claims(car::MESSAGE_ACTION) {
+                    return Err(format!("Remove service {name} and set host.android.carMessagingService to true. Exact generates the service and filter."));
+                }
+                if claims(catalog::ACTION) {
+                    return Err(format!("Remove {} from the filters of {name}. Declare the browser with host.android.mediaBrowserService.", catalog::ACTION));
+                }
+            }
+            Ok(())
+        };
         let contribution = own.or_else(|| parse(node, kind));
         if app {
+            check_service()?;
             let contribution = contribution.ok_or_else(unsupported)?;
             if matches!(
                 contribution,
@@ -391,10 +441,14 @@ impl Approvals {
             }
         }
         if !remove {
+            check_service()?;
             let contribution = contribution.ok_or_else(unsupported)?;
             if let AndroidComponent(c) = &contribution {
                 if c.element == "provider" && c.name == STARTUP {
                     for (entry, value) in &c.metadata {
+                        let Metadata::Value(value) = value else {
+                            continue;
+                        };
                         if value.starts_with('@') {
                             return Err(format!("{STARTUP} metadata {entry} uses {value}. In the library and its approval, write the literal value."));
                         }
@@ -575,22 +629,33 @@ fn own_permission(node: Node) -> Option<BundleContribution> {
 fn identifier(name: &str) -> bool {
     !matches!(name, "EXACT_PACKAGE" | "EXACT_APP_NAME")
         && name.len() >= 2
-        && name.split('.').all(|part| {
-            part.as_bytes()
-                .first()
-                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
+        && name.split('.').all(identifier_part)
 }
+
+fn identifier_part(part: &str) -> bool {
+    part.as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn is_component((parent, tag): (&str, &str)) -> bool {
+    let tags = [
+        "activity",
+        "provider",
+        "activity-alias",
+        "receiver",
+        "service",
+    ];
+    parent == "application/" && tags.contains(&tag)
+}
+
+/// The elements whose `<meta-data>` can name an XML file.
+const NAMES_FILES: [&str; 2] = ["application", "service"];
 
 fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
     let nested = node.first_element_child().is_some();
-    if kind.0 == "application/"
-        && matches!(
-            kind.1,
-            "activity" | "provider" | "activity-alias" | "receiver" | "service"
-        )
-    {
+    if is_component(kind) {
         return component(node, kind.1);
     }
     if nested {
@@ -653,10 +718,20 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
                 filters: Vec::new(),
             })
         }
-        ("application/", "meta-data") => AndroidMetadata {
-            name,
-            value: attrs.remove("value")?,
-        },
+        ("application/", "meta-data") => {
+            let owner = node.parent_element()?.tag_name().name();
+            let value = match (attrs.remove("value"), attrs.remove("resource")) {
+                (Some(value), None) => Metadata::Value(value),
+                (None, Some(resource))
+                    if NAMES_FILES.contains(&owner)
+                        && resource.strip_prefix("@xml/").is_some_and(identifier_part) =>
+                {
+                    Metadata::File { resource }
+                }
+                _ => return None,
+            };
+            AndroidMetadata { name, value }
+        }
         _ => return None,
     };
     attrs.is_empty().then_some(contribution)
@@ -692,62 +767,70 @@ pub(super) fn component_name(name: &str) -> bool {
         )
 }
 
+/// Whether an attribute of a component says more than its default, or `None` if it is not admitted.
+fn attribute(node: Node, a: &Attribute) -> Option<bool> {
+    let tag = node.tag_name().name();
+    let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
+    let words = |value: &str| value.split('|').all(word);
+    let resource = |kinds: &[&str]| {
+        let name = kinds.iter().find_map(|kind| a.value().strip_prefix(kind));
+        name.is_some_and(identifier)
+    };
+    let value = a.value();
+    let boolean = matches!(value, "true" | "false");
+    let valid = match (a.namespace()?, a.name()) {
+        (ANDROID, "name") => return Some(false),
+        // The default of every component.
+        (ANDROID, "enabled") if value == "true" => return Some(false),
+        // The process of the app, which is the default too.
+        (ANDROID, "process") if value.is_empty() => return Some(false),
+        // Android reads it from a view or a theme, not from an activity's declaration.
+        (ANDROID, "fitsSystemWindows") if tag == "activity" && boolean => return Some(false),
+        (ANDROID, "exported" | "enabled") if boolean => true,
+        // A library can enable a component from an API level on, with a boolean of its own.
+        (ANDROID, "enabled") => resource(&["@bool/"]),
+        (ANDROID, "permission") => identifier(value) && value.contains('.'),
+        (ANDROID, "directBootAware") if matches!(tag, "provider" | "receiver" | "service") => {
+            boolean
+        }
+        (ANDROID, "visibleToInstantApps") if matches!(tag, "activity" | "provider" | "service") => {
+            boolean
+        }
+        (ANDROID, "excludeFromRecents" | "stateNotNeeded") if tag == "activity" => boolean,
+        (ANDROID, "multiprocess") if tag == "provider" => boolean,
+        (ANDROID, "stopWithTask") if tag == "service" => boolean,
+        // The system shows both for a service that a person picks, such as a Quick Settings tile.
+        (ANDROID, "label") if tag == "service" => literal(value) || resource(&["@string/"]),
+        (ANDROID, "icon") if tag == "service" => {
+            resource(&["@drawable/", "@mipmap/", "@android:drawable/"])
+        }
+        // aapt2 refuses a word that Android does not have.
+        (ANDROID, "foregroundServiceType") if tag == "service" => words(value),
+        (ANDROID, "configChanges") if tag == "activity" => words(value),
+        (ANDROID, "launchMode") if tag == "activity" => word(value),
+        (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
+        (ANDROID, "grantUriPermissions") if tag == "provider" => {
+            value == "false"
+                || value == "true" && node.attribute((ANDROID, "exported")) == Some("false")
+        }
+        (ANDROID, "authorities") if tag == "provider" => address(value),
+        (ANDROID, "targetActivity") if tag == "activity-alias" => class_name(value),
+        (ANDROID, "theme") if tag == "activity" => resource(&["@style/", "@android:style/"]),
+        _ => false,
+    };
+    valid.then_some(true)
+}
+
 fn component(node: Node, tag: &str) -> Option<BundleContribution> {
     let name = node.attribute((ANDROID, "name"))?;
     if !component_name(name) {
         return None;
     }
     let mut attributes = BTreeMap::new();
-    let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
-    let words = |value: &str| value.split('|').all(word);
     for a in node.attributes().filter(|a| !idle(a)) {
-        let value = a.value();
-        let boolean = matches!(value, "true" | "false");
-        let valid = match (a.namespace()?, a.name()) {
-            (ANDROID, "name") => continue,
-            // The default of every component.
-            (ANDROID, "enabled") if value == "true" => continue,
-            // The process of the app, which is the default too.
-            (ANDROID, "process") if value.is_empty() => continue,
-            // Android reads it from a view or a theme, not from an activity's declaration.
-            (ANDROID, "fitsSystemWindows") if tag == "activity" && boolean => continue,
-            (ANDROID, "exported" | "enabled") if boolean => true,
-            // A library can enable a component from an API level on, with a boolean of its own.
-            (ANDROID, "enabled") => value.strip_prefix("@bool/").is_some_and(identifier),
-            (ANDROID, "permission") => identifier(value) && value.contains('.'),
-            (ANDROID, "directBootAware") if matches!(tag, "provider" | "receiver" | "service") => {
-                boolean
-            }
-            (ANDROID, "visibleToInstantApps")
-                if matches!(tag, "activity" | "provider" | "service") =>
-            {
-                boolean
-            }
-            (ANDROID, "excludeFromRecents" | "stateNotNeeded") if tag == "activity" => boolean,
-            (ANDROID, "multiprocess") if tag == "provider" => boolean,
-            (ANDROID, "stopWithTask") if tag == "service" => boolean,
-            // aapt2 refuses a word that Android does not have.
-            (ANDROID, "foregroundServiceType") if tag == "service" => words(value),
-            (ANDROID, "configChanges") if tag == "activity" => words(value),
-            (ANDROID, "launchMode") if tag == "activity" => word(value),
-            (ANDROID, "initOrder") if tag == "provider" => value.parse::<i32>().is_ok(),
-            (ANDROID, "grantUriPermissions") if tag == "provider" => {
-                value == "false"
-                    || value == "true" && node.attribute((ANDROID, "exported")) == Some("false")
-            }
-            (ANDROID, "authorities") if tag == "provider" => address(value),
-            (ANDROID, "targetActivity") if tag == "activity-alias" => class_name(value),
-            (ANDROID, "theme") if tag == "activity" => identifier(
-                value
-                    .strip_prefix("@style/")
-                    .or_else(|| value.strip_prefix("@android:style/"))?,
-            ),
-            _ => false,
-        };
-        if !valid {
-            return None;
+        if attribute(node, &a)? {
+            attributes.insert(a.name().to_owned(), a.value().to_owned());
         }
-        attributes.insert(a.name().to_owned(), value.to_owned());
     }
     let exported = attributes.get("exported")? == "true";
     let guarded = attributes.contains_key("permission")
@@ -789,7 +872,7 @@ fn add_child(component: &mut Component, child: Node) -> Option<()> {
         component.filters.push(filter(child)?);
         return Some(());
     }
-    let (entries, name, value) = if child.tag_name() == "meta-data".into() {
+    let replaced = if child.tag_name() == "meta-data".into() {
         let AndroidMetadata { name, value } = parse(child, ("application/", "meta-data"))? else {
             return None;
         };
@@ -797,7 +880,7 @@ fn add_child(component: &mut Component, child: Node) -> Option<()> {
         if !name.split(':').all(class_name) {
             return None;
         }
-        (&mut component.metadata, name, value)
+        component.metadata.insert(name, value).is_some()
     } else if child.tag_name() == "property".into() {
         let types = component.attributes.get("foregroundServiceType")?;
         let name = child.attribute((ANDROID, "name"))?;
@@ -810,11 +893,12 @@ fn add_child(component: &mut Component, child: Node) -> Option<()> {
         {
             return None;
         }
-        (&mut component.properties, name.into(), value.into())
+        let (name, value) = (name.into(), value.into());
+        component.properties.insert(name, value).is_some()
     } else {
         return None;
     };
-    entries.insert(name, value).is_none().then_some(())
+    (!replaced).then_some(())
 }
 
 /// Say which child keeps a component from being admitted, if one does.

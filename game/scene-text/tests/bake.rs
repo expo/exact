@@ -3,9 +3,7 @@
 //! and for generated scenes of 1,000 and 8,000 lantern instances, stated before
 //! the run: a part's header is 33 bytes, a keyed lantern instance 110.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_game_core::data::{encode, fnv1a};
 use exact_game_scene::Bundle;
 use exact_game_scene_text::{bake, bake_within, check, Desc};

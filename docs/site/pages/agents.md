@@ -53,7 +53,7 @@ To drive the files of one platform without its host, open with `--target`, as in
 
 Write tests in `app.test.contract` and run them with `exact test`. `exact verify` walks the app's screens, URLs and requests on its own. See [Test and verify an app](testing.md).
 
-Before you report a change as done, `exact check` reports no errors, `exact test` reports 0 failed, and `exact verify` reports `verified (hostless)` or every unknown claim is explained. Then run the app on each host it ships to. `exact dev` serves it on the web, iOS, macOS and Linux. To press, type and take a picture of a Mac app from a command, [try it from a script](platforms/macos.md#try-the-app-from-a-script).
+Before you report a change as done, `exact check` reports no errors, `exact test` reports 0 failed, and `exact verify` reports `verified (hostless)` or every unknown claim is explained. Then run the app on each host it ships to. `exact dev` runs it on the web, iOS, macOS, Android, Linux and Windows. To press, type and take a picture of a Mac app from a command, [try it from a script](platforms/macos.md#try-the-app-from-a-script).
 
 If an app builds but looks or acts wrong, find what you see in [Pitfalls](pitfalls.md) or [Game pitfalls](game-pitfalls.md).
 
@@ -74,7 +74,9 @@ Add a stdio server to your MCP client that runs it on your app's directory:
 }
 ```
 
-It offers three read-only tools:
+You can also start it with `exact dev-preflight [workspace_root]`, where the directory is the current one by default. The command runs the file that `EXACT_AGENT_MCP` names. If the variable is not set or names no file, the command looks for `exact-agent-mcp` beside `exact`, in `target/release` and `target/debug` of the current directory, and on `PATH`.
+
+The server offers three read-only tools:
 
 - `check` type-checks a file in the app's directory (`app.contract` by default) and returns its diagnostics.
 - `check_source` type-checks unsaved source at a path, without writing it.

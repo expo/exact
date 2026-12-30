@@ -1,5 +1,5 @@
 //! Wall time for one fixed tick. Refill and inspection happen outside each sample.
-mod support;
+use crate::support;
 use exact_game_arena_shooter::{
     round::Round,
     weapons::{self, Rocket},

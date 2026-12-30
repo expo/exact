@@ -1,5 +1,10 @@
 use super::*;
 
+pub(crate) const CONFIRM_LEAVE_REFUSAL: (&str, &str) = (
+    "`-exact-confirm-leave` needs a standalone UIKit session.",
+    "Keep the pending move in root state and apply it on Discard.",
+);
+
 /// What a passed check says about `apple.permissions`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PurposeAdvice {
@@ -7,6 +12,14 @@ pub struct PurposeAdvice {
     pub unused: Vec<String>,
     /// The fields that [`local::Packages::short_purposes`] names, with its messages.
     pub short: Vec<(String, String)>,
+}
+
+pub(crate) fn push_wakes(plan: &Plan, standalone: bool) -> Result<bool, &'static str> {
+    let enabled = modules::push_messages(plan);
+    if enabled && (!standalone || exact_apple_stamp::plist::supports_multiple_scenes(plan)) {
+        return Err(modules::PUSH_MESSAGE_REFUSAL);
+    }
+    Ok(enabled)
 }
 
 /// Only a checked account partition has a door to fill stream headers.
@@ -17,6 +30,26 @@ pub fn check_ios_product(
     account: bool,
     check_links: bool,
     release: bool,
+) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
+    check_ios_bundles(
+        plan,
+        app_dir,
+        is_origin,
+        account,
+        check_links,
+        release,
+        None,
+    )
+}
+
+pub fn check_ios_bundles(
+    plan: &Plan,
+    app_dir: &Path,
+    is_origin: bool,
+    account: bool,
+    check_links: bool,
+    release: bool,
+    mut bundles: Option<&mut build::extensions::Bundles>,
 ) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
     let app_error = |key, message, guidance| IosAdmissionRefusal {
         key,
@@ -31,6 +64,7 @@ pub fn check_ios_product(
             Some("repair app.json before checking iOS".into()),
         )]
     })?;
+    let manifest = manifest.for_ios();
     let mut refusals = Vec::new();
     if let Err(message) = fresh_entry(plan, &manifest.json) {
         refusals.push(app_error(
@@ -77,10 +111,30 @@ pub fn check_ios_product(
     }
     let has_world = build::draws_with_gpu(&manifest, plan);
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
-    if let Err(message) = build::app_code::check_ios(app_dir, &manifest, is_origin, canvas) {
-        refusals.push(app_error(Some("app.rs".into()), message, None));
+    if let Err(message) = build::app_code::check_ios(app_dir, plan, &manifest, is_origin, canvas) {
+        let key = build::app_code::file_name_in(app_dir).to_owned();
+        refusals.push(app_error(Some(key), message, None));
     }
     let standalone = !is_origin && !canvas && !has_world;
+    if let Err(message) = push_wakes(plan, standalone) {
+        refusals.push(app_error(
+            Some(modules::PUSH_MESSAGE.into()),
+            message.into(),
+            None,
+        ));
+    }
+    if !standalone && exact_core_plan::confirms_leave(plan) {
+        refusals.push(app_error(
+            Some("prop.confirmLeave".into()),
+            CONFIRM_LEAVE_REFUSAL.0.into(),
+            Some(CONFIRM_LEAVE_REFUSAL.1.into()),
+        ));
+    }
+    if release || !standalone || build::widgets::alarms::other_widgets(&manifest) {
+        if let Err(message) = classify::alarm_countdown(app_dir, plan, false) {
+            refusals.push(app_error(Some("local/alarms".into()), message, None));
+        }
+    }
     if let Err(message) = build::widgets::check(&manifest, plan, standalone) {
         refusals.push(app_error(Some("controls".into()), message, None));
     }
@@ -95,7 +149,7 @@ pub fn check_ios_product(
     if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
-    if let Err(message) = manifest.admit_data_actor(standalone, true) {
+    if let Err(message) = manifest.admit_data_actor(shares, !release) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
     let stream =
@@ -317,6 +371,8 @@ pub fn check_ios_product(
     if background && !standalone {
         refusals.extend(
             classify::unlinked_video_poster(plan)
+                .into_iter()
+                .chain(classify::unlinked_automatic_picture(plan))
                 .map(|(key, m)| app_error(Some(key.into()), m.into(), Some(m.into()))),
         );
     }
@@ -353,7 +409,8 @@ pub fn check_ios_product(
         if let Err(message) = classify::check_protocols(app_dir, &manifest, plan) {
             refusals.push(app_error(Some("protocol_handlers".into()), message, None));
         }
-    } else if build::widgets::own::product(&manifest).is_some()
+    } else if bundles.is_some()
+        || build::widgets::own::product(&manifest).is_some()
         || !requests.hatches.is_empty()
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
@@ -369,6 +426,7 @@ pub fn check_ios_product(
             exact_module_schema::Target::Ios,
             requests,
             None,
+            bundles.as_deref_mut().map(|b| &mut b.modules),
         ) {
             Ok(mut packages) => {
                 if let Err(message) = build::widgets::check_shortcuts(
@@ -401,6 +459,9 @@ pub fn check_ios_product(
                                 .into(),
                         ),
                     ));
+                }
+                if let Some(bundles) = bundles {
+                    bundles.packages = packages;
                 }
             }
             Err(errors) => {

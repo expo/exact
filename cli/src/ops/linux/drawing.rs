@@ -1,6 +1,7 @@
 //! Build the declared GTK drawing profile (LLP 1231.000 D30).
 use super::*;
-use exact_engine_carrier::{app_patches, construct, environment, Inputs, Supply};
+use crate::ops::providers::{app_data, brought, data_inputs};
+use exact_engine_carrier::{app_patches, construct, Inputs, Supply};
 
 const HOST: &str = r#"[workspace]
 members=["data","projector"]
@@ -184,33 +185,6 @@ fn sources(root: &Path, selected: &live::Selection, projector: bool) -> Result<S
         files: files(root, selected, projector)?,
         data,
     })
-}
-
-/// What the data crate alone brings, without the crates that the build generates.
-fn data_inputs(selected: &live::Selection) -> Result<Inputs, String> {
-    let manifest = format!("[dependencies]\napp-data = {}\n", app_data(selected)?);
-    brought(selected, manifest, String::new())
-}
-
-/// The dependency on the data crate in its own folder, under the name that the build uses.
-fn app_data(selected: &live::Selection) -> Result<toml::Value, String> {
-    let dependency = std::collections::BTreeMap::from([
-        ("path", toml::Value::try_from(&selected.data).map_err(io)?),
-        ("package", selected.package.as_str().into()),
-    ]);
-    toml::Value::try_from(dependency).map_err(io)
-}
-
-fn brought(selected: &live::Selection, manifest: String, lock: String) -> Result<Inputs, String> {
-    let supply = selected.supply;
-    Inputs::read(
-        &selected.data,
-        &selected.sdk,
-        environment(supply),
-        supply,
-        manifest,
-        lock,
-    )
 }
 
 fn source_digest(inputs: &Sources, unit: &str) -> [u8; 32] {

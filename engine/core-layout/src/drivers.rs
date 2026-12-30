@@ -42,76 +42,46 @@ fn registry<const TIER2: bool, const GRID: bool>(flex: Option<SolverFactory>) ->
     reg
 }
 
-type SpareFlex = Rc<Cell<Option<Box<dyn SolverFrame>>>>;
-
-/// A button can outlive nested buttons. Only the inner solver, once finished,
-/// may lend its scratch to the next question in this driver.
-struct ButtonFlex {
-    frame: Option<Box<dyn SolverFrame>>,
-    spare: SpareFlex,
+fn measured<const GRID: bool>(flex: Option<SolverFactory>) -> CoreLayoutDriver {
+    CoreLayoutDriver::new(registry::<false, GRID>(flex))
 }
 
-impl SolverFrame for ButtonFlex {
-    fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
-        let frame = self.frame.as_mut().unwrap();
-        let step = frame.step(ctx, budget);
-        if matches!(step, FrameStep::Finish(_)) && frame.prepare_for_pool() {
-            self.spare.set(self.frame.take());
-        }
-        step
+/// Resolve the solver's margins after viewport units, host insets and CSS math have settled.
+pub fn root_margins(
+    driver: &dyn LayoutDriver,
+    id: SlotId,
+    basis: i32,
+) -> Result<[i32; 4], CoreFault> {
+    let driver = driver as &dyn core::any::Any;
+    let layout = driver
+        .downcast_ref::<CoreLayoutDriver>()
+        .ok_or(CoreFault::InvalidPlan)?;
+    let (job, key) = layout.solver_box(id).ok_or(CoreFault::StaleSlot)?;
+    let tree = job.tree();
+    let style = tree.style(key);
+    if style.display == Display::None {
+        return Ok([0; 4]);
     }
+    let bases = [Some(LayoutUnit::from_raw(basis)); 4];
+    let edges = resolve_lengths(style.margin, bases, tree.calc_table())
+        .map_err(|_| CoreFault::OutOfBounds)?;
+    Ok(edges.map(|side| side.unwrap_or_default().raw()))
 }
 
-fn measured<const GRID: bool, const BUTTONS: bool>(
-    flex: Option<SolverFactory>,
-) -> CoreLayoutDriver {
-    let mut reg = registry::<false, GRID>(flex);
-    if !BUTTONS {
-        return CoreLayoutDriver::new(reg, None);
-    }
-    let buttons: ButtonMap = Rc::default();
-    let button_boxes = buttons.clone();
-    let block = reg.block;
-    let flex_factory = reg.flex;
-    let grid_factory = reg.grid;
-    let buttons_active = buttons.clone();
-    let spare = core::cell::OnceCell::<SpareFlex>::new();
-    reg = reg.with_guarded_configured_factory(
-        move || !buttons_active.borrow().is_empty(),
-        move |q| {
-            let &(fits, inner) = button_boxes.borrow().get(&q.node)?;
-            let node = q.node;
-            let factory: SolverFactory = match inner {
-                Solver::Flex => flex_factory,
-                Solver::Grid => grid_factory,
-                _ => block,
-            };
-            let flex = (inner == Solver::Flex).then(|| spare.get_or_init(Default::default).clone());
-            Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
-                &q.kind,
-                fits,
-                move |k| {
-                    let Some(spare) = &flex else {
-                        return factory(node, k);
-                    };
-                    let mut frame = spare.take();
-                    if !frame.as_mut().is_some_and(|solver| solver.recycle(node, k)) {
-                        frame = Some(factory(node, k)?);
-                    }
-                    Ok(Box::new(ButtonFlex {
-                        frame,
-                        spare: spare.clone(),
-                    }))
-                },
-            ))))
-        },
-    );
-    CoreLayoutDriver::new(reg, Some(buttons))
+/// Refresh native measurements even where the text and its proposed width stayed the same.
+pub fn refresh_fonts(driver: &mut dyn LayoutDriver) -> Result<(), CoreFault> {
+    let driver = driver as &mut dyn core::any::Any;
+    let layout = driver
+        .downcast_mut::<CoreLayoutDriver>()
+        .ok_or(CoreFault::InvalidPlan)?;
+    layout.refresh_text_leaves::<true>();
+    layout.restyle_lines();
+    Ok(())
 }
 
 /// The full solver set as its concrete type for inspecting driver tables.
 pub fn inspectable_driver() -> CoreLayoutDriver {
-    measured::<true, true>(FlexMode::Full.factory(false))
+    measured::<true>(FlexMode::Full.factory(false))
 }
 
 // The generator needs names only. A table of function pointers would retain every solver.
@@ -120,13 +90,13 @@ macro_rules! drivers {
         $(
             pub fn $plain() -> Box<dyn LayoutDriver> {
                 let flex = const { FlexMode::$flex.factory(false) };
-                Box::new(measured::<$grid, $buttons>(flex))
+                Box::new(measured::<$grid>(flex))
             }
 
             pub fn $inline() -> Box<dyn LayoutDriver> {
                 let flex = const { FlexMode::$flex.factory(true) };
                 let reg = registry::<true, $grid>(flex);
-                inline::finish_tier2::<$buttons>(reg)
+                inline::finish_tier2(reg)
             }
         )*
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { PROVIDER_LIBRARY, SURFACE_LIBRARY, SYSTEM_LIBRARY, scanCargoManifestText, scanRepoReloadPolicy, scanSourceText } from '../policy.mjs';
+import { PROVIDER_LIBRARY, SURFACE_LIBRARY, SYSTEM_LIBRARY, UNPACKED_LIBRARY, scanCargoManifestText, scanRepoReloadPolicy, scanSourceText } from '../policy.mjs';
 
 const REPO = resolve(import.meta.dir, '../../..');
 
@@ -71,12 +71,30 @@ describe('LLP 1229 static policy & zero-release-bytes containment', () => {
     for (const close of ['dlclose(library);', 'FreeLibrary(library);']) {
       expect(kinds(changed(load, `${load}\n        ${close}`))).toEqual(['library-unload']);
     }
-    const program = 'let program = std::env::current_exe().map_err(|e| e.to_string())?;';
     for (const elsewhere of [
-      changed(program, 'let program = PathBuf::from(std::env::var("EXACT_MODULES").unwrap());'),
-      changed('program.with_file_name(file)', 'PathBuf::from(file)'),
+      changed('std::env::current_exe()', 'std::env::current_dir()'),
+      changed('.with_file_name(file)', '.join(file)'),
+      changed('let file = file.as_ref();', 'let file = Path::new(&std::env::var("EXACT_MODULES").unwrap());'),
     ]) {
       expect(kinds(elsewhere)).toEqual(['library-path']);
+    }
+  });
+
+  test('W1 seeded changes to the libraries of a single-file program are refused', () => {
+    const source = readFileSync(join(REPO, UNPACKED_LIBRARY), 'utf8');
+    const kinds = text => scanSourceText(UNPACKED_LIBRARY, text).map(v => v.kind);
+    const changed = (from, to) => {
+      expect(source.split(from).length).toBe(2);
+      return source.replace(from, to);
+    };
+    expect(kinds(source)).toEqual([]);
+    for (const unchecked of [
+      changed('if Sha256::digest(bytes)[..] != digest {', 'if bytes.is_empty() {'),
+      changed('verify_library(&path, digest).map_err(', 'std::fs::File::open(&path).map_err('),
+      changed('let (path, held) = embedded_library(name, digest, bytes)?;', 'let (path, held) = newest(name)?;'),
+      changed('std::mem::forget(held);', 'drop(held);'),
+    ]) {
+      expect(kinds(unchecked)).toEqual(['library-path']);
     }
   });
 

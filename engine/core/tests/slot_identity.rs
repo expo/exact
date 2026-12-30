@@ -296,6 +296,14 @@ fn seeded_busy_identity_scope_sequence_and_suspension() {
     let ui = ticket(&mut s, Timer);
     let scope = s.door().durable_scope(111);
     let durable = s.door().issue(scope, Resource).unwrap();
+    s.trial(|t| {
+        assert_eq!(
+            t.deliver(ui, reply(ui), |_| Ok(())),
+            Err(CoreVerdict::Door(DoorVerdict::Busy))
+        );
+        Ok(())
+    })
+    .unwrap();
     s.turn(|t| {
         assert_eq!(
             t.deliver(ui, reply(ui), |_| Ok(())),

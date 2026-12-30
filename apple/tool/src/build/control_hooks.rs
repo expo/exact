@@ -112,14 +112,15 @@ const CONTEXT: &str = "  override var textInputContextIdentifier: String? {
 pub fn standalone_search_hooks(padded_fields: bool) -> String {
     let hooks = SwiftHooks {
         field_length: true,
+        keyboard_actions: true,
         field: true,
         search_field: true,
         padded_fields,
         alerts: true,
         ..SwiftHooks::default()
     };
-    let hints = text_input_hints(false, false, false);
-    let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n{NO_SELECTION}");
+    let hints = text_input_hints(true, false, false);
+    let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n");
     hooks.emit_control_hooks(&mut out);
     out
 }
@@ -133,15 +134,17 @@ impl SwiftHooks {
         reader: bool,
         native_input: bool,
     ) {
-        sources.swift(self.fields_acceptance, "tool/tests/fields/Checks");
-        sources.swift(
-            self.fields_acceptance && !reader,
-            "selection/SelectionResult",
-        );
-        sources.swift(
-            self.fields_acceptance && !native_input,
-            "tool/tests/fields/NoNativeInput",
-        );
+        if !self.fields_acceptance {
+            return;
+        }
+        sources.swift(true, "tool/tests/fields/FieldChecks");
+        if !self.field {
+            sources.swift(true, "tool/tests/fields/Shaped");
+            return;
+        }
+        sources.swift(true, "tool/tests/fields/Checks");
+        sources.swift(!reader, "selection/SelectionResult");
+        sources.swift(!native_input, "tool/tests/fields/NoNativeInput");
     }
 
     /// Link the typing settings that a field of the app names. Returns whether the core carries
@@ -200,7 +203,7 @@ impl SwiftHooks {
             ),
             (
                 self.search_field && !self.padded_fields,
-                "final class LimitedSearchField: UISearchTextField",
+                "class LimitedSearchField: UISearchTextField",
             ),
         ];
         for (_, editor) in editors.into_iter().filter(|(linked, _)| *linked) {

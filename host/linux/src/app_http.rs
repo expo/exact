@@ -1,11 +1,12 @@
 //! Send what app.ts asks of `exact:http`, on Linux and Windows. The carrier checks the grant, the
 //! address and each redirect. This sends one request to the address that it checked.
 use crate::app_files::{AppFiles, Sending};
-use exact_js_ibex::capsec_carriers::{
+use exact_js_ibex::{download as js_download, upload as js_upload, JsHttpTransport};
+use exact_service_http::download::StagedFile;
+use exact_service_http::upload::AppFile;
+use exact_service_http::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
-use exact_js_ibex::download::{self, StagedFile};
-use exact_js_ibex::upload::{self, AppFile};
 use std::{
     io::Read,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
@@ -74,16 +75,8 @@ impl HttpTransport for Sender {
         Ok(found.map(|address| address.ip()).collect())
     }
 
-    fn file_bodies(&self) -> Result<upload::Read, &'static str> {
-        Ok(upload::read)
-    }
-
     fn open_file(&self, path: &str) -> Result<AppFile, String> {
         self.files.open(path)
-    }
-
-    fn file_replies(&self) -> Result<download::Read, &'static str> {
-        Ok(download::read)
     }
 
     fn stage_file(&self, path: &str) -> Result<Box<dyn StagedFile>, String> {
@@ -141,5 +134,15 @@ impl HttpTransport for Sender {
                 _task: task,
             }),
         })
+    }
+}
+
+impl JsHttpTransport for Sender {
+    fn file_bodies(&self) -> Result<js_upload::Read, &'static str> {
+        Ok(js_upload::read)
+    }
+
+    fn file_replies(&self) -> Result<js_download::Read, &'static str> {
+        Ok(js_download::read)
     }
 }

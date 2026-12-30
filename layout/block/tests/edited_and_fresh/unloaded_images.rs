@@ -170,6 +170,7 @@ fn an_image_that_is_shown_or_gets_another_source_changes_the_boxes_around_it() {
                     Edit::Text(i, loaded(4, 3)),
                     Edit::Text(i, video(4, 2)),
                     Edit::Text(i, drawing(4, 3)),
+                    Edit::Text(i, drawing(2, 3)),
                     Edit::Text(i, UNLOADED),
                 ];
                 assert_fresh(tree, &edits);
@@ -178,27 +179,34 @@ fn an_image_that_is_shown_or_gets_another_source_changes_the_boxes_around_it() {
     }
 }
 
-/// Its new source changes nothing outside its card, whatever stands beside that.
+/// A picture of given width, or one that filled its width before and fills it again, changes nothing
+/// outside its card, whatever stands beside that.
 #[test]
-fn an_image_of_given_width_that_gets_another_source_stays_in_the_box_around_it() {
-    let charges = [2, 40].map(|beside| {
-        let card = BoxStyle {
-            size: [px(100.); 2],
-            ..style(Display::Block)
-        };
-        let image = image(sized(px(50.), AUTO), None);
-        let card = node(card, vec![Node(image, drawing(4, 3), vec![]), words(4)]);
-        let mut items = vec![node(flex(FlexDirection::Row), vec![card])];
-        items.extend((0..beside).map(|_| words(3)));
-        let edits = [
-            Edit::Text(3, drawing(5, 3)),
-            Edit::Text(3, drawing(4, 3)),
-            Edit::Text(3, drawing(5, 3)),
-        ];
-        assert_fresh(node(column(), items), &edits)
-    });
-    let [short, long] = charges.map(|ways| ways.map(|edits| edits[1..].to_vec()));
-    assert_eq!(short, long);
+fn an_image_that_gets_another_source_stays_in_the_box_around_it() {
+    for size in [
+        sized(px(50.), AUTO),
+        sized(AUTO, AUTO),
+        sized(AUTO, px(20.)),
+    ] {
+        let charges = [2, 40].map(|beside| {
+            let card = BoxStyle {
+                size: [px(100.), px(200.)],
+                ..style(Display::Block)
+            };
+            let image = image(size.clone(), None);
+            let card = node(card, vec![Node(image, drawing(4, 3), vec![]), words(4)]);
+            let mut items = vec![node(flex(FlexDirection::Row), vec![card])];
+            items.extend((0..beside).map(|_| words(3)));
+            let edits = [
+                Edit::Text(3, drawing(5, 3)),
+                Edit::Text(3, drawing(4, 3)),
+                Edit::Text(3, drawing(5, 3)),
+            ];
+            assert_fresh(node(column(), items), &edits)
+        });
+        let [short, long] = charges.map(|ways| ways.map(|edits| edits[1..].to_vec()));
+        assert_eq!(short, long);
+    }
 }
 
 /// The rows of a grid at its maximum height follow a picture that loads, changes its size, gets or
@@ -415,4 +423,70 @@ fn an_image_outside_the_page_changes_and_goes_in_one_turn() {
     for how in [Lay::Edited, Lay::EditedInSteps] {
         assert_eq!(last(page.clone(), &edits, how), empty);
     }
+}
+
+/// The last text had a percentage height for a turn, and got longer after it. The column asks it at
+/// both widths in one run, and the edit beside it goes on from there.
+#[test]
+fn an_edit_after_two_resizes_places_the_text_beside_it_at_the_width_now() {
+    let words = |n| text(style(Display::Block), n);
+    let image = BoxStyle {
+        leaf_sizing: LeafSizing::Replaced {
+            ratio_from_host: true,
+        },
+        ..style(Display::Block)
+    };
+    let page = |last| {
+        let image = Node(image.clone(), loaded(12, 4), vec![]);
+        let list = node(column(), vec![image, words(-1), words(last)]);
+        node(column(), vec![block(vec![list])])
+    };
+    let high = BoxStyle {
+        flex_basis: px(40.),
+        ..sized(AUTO, LengthValue::Percent(1.))
+    };
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = exact_layout_flex::flex_factory;
+    registry.register_measured_leaves();
+    let (mut tree, mut all) = (SimpleTree::default(), vec![]);
+    insert(&mut tree, None, &page(-1), &mut all);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    let mut now = vec![];
+    for (edit, width) in [
+        (None, 260),
+        (Some(Edit::Style(5, text(high, 0).0)), 260),
+        (Some(Edit::Style(5, words(0).0)), 260),
+        (Some(Edit::Text(5, -4)), 260),
+        (None, 30),
+        (None, 260),
+        (Some(Edit::Text(4, -1)), 260),
+    ] {
+        job.begin_txn();
+        match edit {
+            Some(Edit::Style(i, s)) => job.txn_set_style(all[i], s),
+            Some(Edit::Text(i, n)) => job.txn_set_leaf(all[i], images::source(n)),
+            _ => {}
+        }
+        let roots = [(all[0], in_width(width), Solver::Flex)];
+        let slices = LayoutCheckpoints::default();
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let done = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
+        drop(task);
+        done.unwrap();
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let (accepted, mut placed) = (job.accepted_fragment(all[0]).unwrap(), vec![]);
+        now.clear();
+        boxes(
+            &job,
+            accepted,
+            LayoutPoint::default(),
+            &mut now,
+            &mut placed,
+        );
+    }
+    let fresh = turns(&in_width(260), &page(-4), &[], Lay::Fresh)
+        .0
+        .remove(0);
+    let sizes = |boxes: &Boxes| boxes.iter().map(|b| (b.1, b.2)).collect::<Vec<_>>();
+    assert_eq!(sizes(&now), sizes(&fresh));
 }

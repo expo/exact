@@ -6,10 +6,20 @@ component Editor:
     Reading(start=2, end=3, reading="なま"),
     Reading(start=6, end=7, reading="い"),
   ], revision=0)
+  state meaning = ""
+  action advance(value: ReadingDocument):
+    doc = value
+    focus("meaning")
   action edit(value: ReadingDocument):
     doc = value
+  action correct:
+    reading-editor.correctReading(target="sentence", revision=doc.revision, start=7, end=8, reading="せい")
   view:
-    column:
-      reading-editor(document=doc, changed=edit, width="100%", height=180)
-      text doc.text
-      text doc.readings.length.toString()
+    scroll height="100%":
+      column gap=12 padding=16:
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
+        input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
+        if doc.text == "🌱今生の声を生かす":
+          button "Change the second reading to せい" press=correct
+        text doc.text
+        text doc.readings.length.toString()

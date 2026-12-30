@@ -6,6 +6,7 @@ extern crate alloc;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use exact_layout::no_std_prelude::{self, *};
+mod box_geometry;
 mod contribution;
 mod geometry;
 mod lanes;
@@ -394,7 +395,13 @@ impl GridFrame {
         // preferred size and maximum (CSS Tables 3 §3.9–10).
         if style.display == Display::Table {
             sizing.fit.intrinsic_bounds[0] |= axis == 1 || basis.is_some();
-            sizing.table = Some(TableTracks::new(axis, sizing.count(), style, &self.kind));
+            sizing.table = Some(TableTracks::new(
+                axis,
+                sizing.count(),
+                style,
+                &self.kind,
+                retry.is_some(),
+            ));
         }
         sizing.fit_range =
             self.repeats[axis].fit_range(style.grid_container.auto_repeat[axis].as_ref());
@@ -975,12 +982,26 @@ impl GridFrame {
                 }
                 Phase::Forward(index, in_flow) => {
                     let child = self.children.get(self.children.len() - 1).unwrap();
-                    let (entry, oof_len) = ctx.arena.with(child.fragment, |fragment| {
+                    let (mut entry, oof_len) = ctx.arena.with(child.fragment, |fragment| {
                         (
                             fragment.out_of_flow[index].forwarded(child.offset, fragment, ctx.tree),
                             fragment.out_of_flow.len(),
                         )
                     });
+                    if entry.containing_block.is_none() {
+                        let mut part = ctx.arena.with(child.fragment, |fragment| fragment.node);
+                        if !in_flow && ctx.tree.style(ctx.node).display == Display::Table {
+                            // The absolute box around this one is in a cell.
+                            while let Some(up) = ctx.tree.parent(part).filter(|&up| up != ctx.node)
+                            {
+                                part = up;
+                            }
+                        }
+                        let position = ctx.tree.style(entry.node).position;
+                        if ctx.tree.style(part).is_in_row_containing(position) {
+                            entry.containing_block = self.row_container(ctx, part, position);
+                        }
+                    }
                     self.positioned.push_back(entry);
                     self.phase = if index + 1 < oof_len {
                         Phase::Forward(index + 1, in_flow)

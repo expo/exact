@@ -45,7 +45,7 @@ pub struct Presentation {
     pub layout: TransitionTiming,
     /// Bit 6 animates the native layer that paints the background.
     pub background: TransitionTiming,
-    /// Bit 7 animates the layer’s planar rotation.
+    /// Bit 7 animates planar rotation and bit 8 the mutually exclusive function list.
     pub rotate: TransitionTiming,
     /// A handle carries the distance to its ancestor, never a global id.
     pub depth: u32,
@@ -258,10 +258,24 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
     (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
 }
 
-/// The matrix of a `transform` list.
-#[cfg(not(exact_core_product))]
-pub fn list_matrix(text: &str) -> Option<[f32; 6]> {
-    exact_motion::transform::TransformList::parse(text).map(|list| list.matrix())
+/// A box whose resting style can move its pixels away from its layout.
+/// A shape inside an SVG applies its own transform in the drawing.
+pub fn transforms_box(plan: &Plan, node: &NodesRow) -> bool {
+    !crate::sites::svg_part(node) && node_bindings(plan, node).any(|b| transform_binding(&b))
+}
+
+/// Whether a binding can move a box without changing layout.
+pub fn transform_binding(b: &BindingsRow) -> bool {
+    matches!(
+        b.style_id(),
+        Some(
+            StyleId::Scale
+                | StyleId::Translate
+                | StyleId::TranslatePercent
+                | StyleId::Rotate
+                | StyleId::Transform
+        )
+    )
 }
 
 impl Presentation {
@@ -468,6 +482,21 @@ pub fn turns_flat(plan: &Plan, b: &BindingsRow) -> bool {
     angles::<ROTATION_GUARDS>(plan, b, true).is_some()
 }
 
+/// Whether only the condition refuses a rotation that chooses between literal flat angles.
+pub fn refuses_condition(plan: &Plan, site: crate::AdmissionSite) -> bool {
+    use Angles::{Moving, Still};
+    let crate::AdmissionSite::NodeBinding(node, id) = site else {
+        return false;
+    };
+    let b = plan.binding(id);
+    crate::literal_value(plan, &b).is_none()
+        && matches!(
+            angles::<ROTATION_GUARDS>(plan, &b, true),
+            Some(Moving | Still)
+        )
+        && !scalar_choice::<ROTATION_GUARDS>(plan, plan.node(node).arm, &b, true, false)
+}
+
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.kind == BindingKind::Style
         && (binding.id == StyleId::Scale as u16
@@ -561,7 +590,8 @@ pub(crate) fn transition_supported(
         policy.style(plan, binding, None)
     };
     valid.is_some()
-        && (host != AdmissionHost::AppKit || policy.transitions & !(128 | 64 | 16 | 0b1111) == 0)
+        && (host != AdmissionHost::AppKit
+            || policy.transitions & !(LIST_TRANSITION | 128 | 64 | 16 | 0b1111) == 0)
 }
 
 pub fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {
@@ -720,6 +750,20 @@ pub const GROUPED_TITLE: u32 = 1 << 31;
 /// whether the author has the edge. The scene never carries these bits.
 pub const GROUPED_ASKED: u32 = 28;
 
+fn grouped_background(plan: &Plan, binding: &BindingsRow) -> Option<u32> {
+    let role = binding.direct_text(plan)?;
+    let flag = match role {
+        "-exact-grouped-background" => 32,
+        "-exact-secondary-grouped-background" => 64,
+        _ => return None,
+    };
+    let overridden = plan
+        .theme
+        .iter()
+        .any(|row| plan.str(row.role).eq_ignore_ascii_case(role));
+    (!overridden).then_some(flag)
+}
+
 fn grouped_edges(plan: &Plan, node: &NodesRow, uikit: bool) -> u32 {
     use exact_schema::StyleId::*;
     let (mut edges, mut asked) = (1, 0);
@@ -764,11 +808,17 @@ pub(crate) fn resolve_with(plan: &Plan, parse: Option<StyleLink>) -> Policies {
     resolve_for(plan, parse, AdmissionHost::CURRENT)
 }
 
+/// The literal raster resolution of an offscreen report (LLP 1069.003).
+pub fn template_scale(plan: &Plan, node: &NodesRow) -> Option<u32> {
+    crate::sites::report_scale(crate::literal_text(plan, node, PropId::SemanticTag)?)
+}
+
 pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -> Policies {
     use exact_schema::StyleId::{BackgroundColor, BorderWidthTop, CornerShape};
     let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
     let selection = crate::uses_selection_group(plan, uikit);
+    let grouped = host == AdmissionHost::UIKit && has_grouped_rows(plan);
     let canvas = host.presenter() == AdmissionHost::AndroidCanvas;
     let mut photos = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
@@ -778,14 +828,19 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         let mut row = Presentation::default();
         let mut transition = None;
+        if uikit || host == AdmissionHost::AppKit {
+            if let Some(scale) = template_scale(plan, &node) {
+                row.grouped_edges = scale << 14;
+            }
+        }
         if uikit && list_symbol(plan, &node) {
             row.grouped_edges = 8;
         }
         for b in node_bindings(plan, &node) {
-            if uikit
+            if (uikit || host == AdmissionHost::AppKit)
                 && b.is_prop(PropId::ListStyle)
                 && (b.direct_text(plan) == Some("sidebar")
-                    || !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty())
+                    || uikit && !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty())
             {
                 row.grouped_edges |= 1 << 13;
             }
@@ -825,6 +880,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 } else {
                     grouped_edges(plan, &node, uikit)
                 };
+            } else if grouped && b.written && b.is_style(BackgroundColor) {
+                row.grouped_edges |= grouped_background(plan, &b).unwrap_or_default();
             } else if host == AdmissionHost::UIKit
                 && !b.written
                 && matches!(b.style_id(), Some(BackgroundColor | BorderWidthTop))
@@ -899,6 +956,13 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         if selection {
             let id = NodesId(i as u32);
             row.selection = crate::style_selection::selection_boundary(plan, id, uikit);
+            // An explicit AppKit reader owns its text even inside a selectable box.
+            if host == AdmissionHost::AppKit
+                && node.node_type == exact_schema::NodeType::Text as u8
+                && node_bindings(plan, &node).any(|b| crate::selection_binding(plan, &b))
+            {
+                row.selection = Some(true);
+            }
         }
         if row.styled()
             || row.smooth_scroll
@@ -925,9 +989,9 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     rows.into_iter().collect()
 }
 
-// The list presenter carries the pivot even when the resting list is identity.
-// Every choice must select it, or the scale correction could replace a translation.
-fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
+/// The list presenter carries the pivot even when the resting list is identity.
+/// Every choice must select it, or the scale correction could replace a translation.
+pub fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| {
         b.is_style(StyleId::Transform)
             || (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))

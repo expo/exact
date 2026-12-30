@@ -94,7 +94,7 @@ pub(super) fn badge(operation: &str, args: &Fields) -> Option<u32> {
 /// sender leaves the bus. <https://wiki.ubuntu.com/Unity/LauncherAPI>
 fn dock(ctx: &Context, count: u32) -> Result<(), String> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).map_err(failure)?;
-    let Some(id) = ctx.data_dir.as_deref().and_then(Path::file_name) else {
+    let Some(id) = ctx.data_dir().ok().and_then(Path::file_name) else {
         return Ok(());
     };
     let fields = BTreeMap::from([
@@ -201,7 +201,7 @@ impl Reminders {
         if let Some(bus) = &self.bus {
             return Ok(bus.clone());
         }
-        let Some(dir) = ctx.data_dir.as_deref().filter(|dir| installed(dir)) else {
+        let Some(dir) = ctx.data_dir().ok().filter(|dir| installed(dir)) else {
             return gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
                 .map_err(failure);
         };

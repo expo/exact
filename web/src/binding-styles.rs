@@ -267,7 +267,7 @@ impl Site<'_> {
         if let Some((selector, property)) = crate::projection::styles::part(style) {
             if style != StyleId::PlaceholderColor && live_choice(plan, b) {
                 let paint = BindingsRow {
-                    id: property as u16,
+                    id: crate::projection::styles::part_row(b.id, property),
                     ..*b
                 };
                 let number = census.control_number(node_site).unwrap_or(node_site);
@@ -328,7 +328,10 @@ impl Site<'_> {
                 crate::bindings::value(plan, b.expr, scope, id, length, census)?
             };
             attrs.push(format!("{name}:{length}"));
-            census.record(format!("binding {}", id.0), "script");
+            census.record(
+                crate::census::binding_key(exact_plan::NodesId(node_site as u32), id),
+                "script",
+            );
             return Ok(());
         }
         let translation = matches!(
@@ -385,7 +388,10 @@ impl Site<'_> {
             );
             *link_ink = Some(ink.clone());
             styles.push(ink);
-            census.record(format!("binding {}", id.0), "script");
+            census.record(
+                crate::census::binding_key(exact_plan::NodesId(node_site as u32), id),
+                "script",
+            );
             return Ok(());
         }
         style_scope.numeric_style = numeric(b);
@@ -418,15 +424,15 @@ impl Site<'_> {
         };
         // A direct padding or margin slot needs finite stops. A computed length
         // can use the numeric printer after that check.
-        // In a shared body, so can each other style with a unit.
-        let unit = || {
-            use crate::projection::styles::Printer::{Length, Percent, Px};
+        // In a shared body, so can each other style that takes a number.
+        let number = || {
+            use crate::projection::styles::Printer::{Length, Number, Percent, Px};
             matches!(
                 disposition(style),
-                Disposition::Print(Length | Percent | Px)
+                Disposition::Print(Length | Number | Percent | Px)
             )
         };
-        if spacing(style) || scope.component_def.is_some() && unit() {
+        if spacing(style) || scope.component_def.is_some() && number() {
             style_scope.numeric_style = Some(style);
         }
         if plan.facts.motion.enabled()
@@ -517,7 +523,7 @@ impl Site<'_> {
             })
         };
         let css = if let Some(dyn_css) =
-            crate::component_factories::dynamic_style(plan, b, scope, &mut leaf)?
+            crate::component_factories::prop_tint(plan, b, scope, &mut leaf)?
         {
             dyn_css
         } else if let Some(stops) = stops {

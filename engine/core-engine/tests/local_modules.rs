@@ -1208,7 +1208,7 @@ component App:
     let readers = [0, 1].map(|i| calls[i].capability);
     let [cap, other] = readers;
     let positions =
-        |session: &exact_core_plan::Session| [0, 1].map(|i| session.next_module_sequence(i));
+        |session: &exact_core_plan::Session| readers.map(|cap| session.next_sample(cap));
     assert!(session
         .publish_shared_value(&readers, Value::Bool(false), None)
         .is_err());

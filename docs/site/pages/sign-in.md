@@ -8,7 +8,7 @@ The sign-in flow depends on the host.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
 - **Linux** signs in to an app with an account-partitioned collection. Use an HTTPS origin as the issuer, or `http://127.0.0.1:<port>` for a local test provider, endpoints at that issuer and `<app.id>:/oauth` as the callback. The only API request allowed is a `GET` of one address at the issuer with `Authorization: Bearer {secret:<auth.secret>}`. It answers `{"subject": …}` for the signed-in person. The app can also open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password).
 - **macOS** can build an [account app](#try-sign-in-on-macos) with browser or [password](#sign-in-with-a-password) sign-in. Its [windows share the sign-in](windows.md#share-an-account-between-windows). The AppKit flow is **unverified for distribution**.
-- **Android** can [sign in and read an account](#sign-in-on-android) for the current activity using a browser Auth Tab.
+- **Android** can [sign in and read an account](#sign-in-on-android) using a browser Auth Tab.
 
 ## Show screens only to signed-in people
 
@@ -342,7 +342,7 @@ source me() -> Profile:
 - Use the name from `auth.secret` in `app.json` for the access token. It needs no separate grant.
 - A placeholder works only in a header, never in the URL.
 - On iOS and macOS the host fills the placeholder from the Keychain as the request leaves. With no token stored, as when no one is signed in, the request is refused before anything is sent. The Keychain item stays on the device and can be read only after the device is first unlocked.
-- When a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
+- On iOS and macOS, when a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
 - The web refuses a `{secret:…}` header with `web.static-required`. A public client sends the token to the configured API origin. With a cookie session the server adds it (see [Sign in on the web](#sign-in-on-the-web)).
 
 ### Sign in to two APIs on Apple hosts
@@ -384,13 +384,13 @@ separately.
 
 On iOS and macOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. If you put the grant only in `app.json`, the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
 
-On iOS, export the grants in `app.ts` as one plain string literal or one template without `${…}`, with one grant per line. The compiler also reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant.
+In a TypeScript app, export the grants in `app.ts` as one plain string literal or one template without `${…}`, with one grant per line. The compiler also reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant.
 
 ```ts app.ts
 export const grants = "secret.keep device.key";
 ```
 
-On macOS (which refuses `app.ts` in an account collection), or on iOS without `app.ts`, use a Rust data crate (`data/Cargo.toml`) and return the literal from `grants()` in `data/src/lib.rs`.
+Without `app.ts`, use a Rust data crate (`data/Cargo.toml`) and return the literal from `grants()` in `data/src/lib.rs`.
 
 ```rust data/src/lib.rs
 pub fn grants() -> &'static str {
@@ -502,6 +502,44 @@ offline data in the account collection. Use the declared request header
 for credentials. TypeScript receives only the arguments you pass it.
 Include both `origin.plan` and `app.ibc` when signing a release.
 
+In a single-window iOS or macOS development build, a [data actor](typescript.md#share-typescript-state-across-calls) can keep a client for one login. Try this in `apps/notes/release` with the local provider running. Add this member to `app.json`.
+
+```json
+{ "dataActor": { "scope": "session-reset", "sources": ["visit"] } }
+```
+
+Create `app.ts` beside `app.contract`. This client counts successful profile requests while you edit a note.
+
+```ts
+import { fetch } from "exact:http"
+export const grants = "net.fetch http://127.0.0.1:8787"
+let count = 0
+export async function visit(draft: string): Promise<number> {
+  if (!draft) return 0
+  const response = await fetch("http://127.0.0.1:8787/api/me", {})
+  if (response.status !== 200) throw new Error("Profile unavailable")
+  return ++count
+}
+```
+
+Add this resource to the component that owns `draftText` and show `text visits.toString()` in its column.
+
+```text
+resource visits = visit(draftText) as shape number else empty()
+```
+
+Sign in and type one letter. Wait for 1, then type another and wait for 2. A token refresh keeps the count. Signing in, signing out, switching accounts or resetting navigation cancels pending requests and starts a fresh count.
+
+Grant each origin in `app.ts`, including the scheme and port. Exact checks each redirect and strips URL fragments before sending the request. While signed in, the host adds the access token to requests to the origin of `auth.issuer`. Other granted origins receive no bearer. Leave `Authorization` and `Cookie` out of the script.
+
+Sources in the same actor can await one shared request. If several requests get a 401 and a refresh token is available, the host refreshes once and retries each request once. If a response echoes the bearer, the host discards its headers and body. A 401 still triggers refresh. If the retry also echoes the bearer in a 401, the script receives only the status. For any other status, an echo makes `fetch` fail.
+
+To [follow a conversation](typescript.md#share-typescript-state-across-calls), return an async iterator from a resource source in `dataActor.sources`. The actor can wait for a timer or a WebSocket message between values. Grant the socket origin with `net.websocket` in `app.ts`. The host adds the bearer at the issuer origin and disconnects if a message echoes the token. Sign-out and account switches stop the timers, close the sockets and discard late messages. A token refresh keeps the subscriptions.
+
+Use `exact:http` for complete HTTP responses. Account actors cannot read HTTP responses incrementally with `exact:fetch`, call `local/storage` or import `exact:secrets`. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
+
+Use `exact test --target ios` or `exact test --target macos` for a collection app with `dataActor`. Without a target, `exact test` refuses this combination.
+
 For files, run `exact module install storage` and add `storage.files` to
 `grants`. Call `local/storage` from `app.ts` while signed in. On this iOS
 host, file access follows the account partition. A second account cannot
@@ -525,16 +563,45 @@ Configure a public native client in `auth`. Use HTTPS endpoints, set
 `userInfoEndpoint` and register a private scheme callback without a query.
 Use a browser with [Auth Tab support](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab).
 Call `exactSignIn()` from a button press. The browser returns the callback
-to that activity. The host exchanges the code, reads UserInfo and keeps
-the subject in memory. `exactAccount()` updates after sign-in and sign-out.
+to that activity. The host exchanges the code and reads UserInfo to confirm
+the subject. `exactAccount()` updates after sign-in and sign-out.
 If sign-in returns `invalid_userinfo`, check the bearer and the returned
 subject. For `userinfo_unavailable`, retry when the service recovers.
 
-This supports displaying the current identity. The host discards the
-access token after UserInfo. It cannot fill secret headers, open account
-collections or restore a login after activity recreation. Use
-`exactSignOut()` to clear the local identity. The browser may still
-have a provider session.
+To [send the token with a request](#send-the-token-with-a-request), set
+`auth.resource` to an HTTPS URL on your API. Use one `Authorization` header
+with `Bearer {secret:auth.access_token}`, where the name matches `auth.secret`.
+Use the same HTTPS origin in both URLs. Write international domain names
+in Punycode and IP addresses in canonical form, such as `[2001:db8::1]`.
+Android refuses redirects and checks the host and port after any development
+URL rewrite. A source with this header skips launch preloading. Give an
+event stream a separate source without a secret header, even when it reads
+the same URL.
+
+Wait for `exactAccount()` to return `account.state == "signed-in"` before
+starting a protected resource, as in the
+[profile example](../../@main/android/hybrid/tests/fixtures/account/app.contract).
+To stay signed in, configure the provider to issue a refresh token. Some
+providers require `offline_access` in `scopes`. With a bearer header and a
+refresh token, Android seals the subject and refresh token with an Android
+Keystore key and keeps them outside backups. The access token stays in
+memory. After activity or process recreation, `exactAccount()` restores the
+subject and the first protected request gets a new access token.
+
+Requests waiting for an expired token share one refresh. Android checks
+UserInfo again and keeps any replacement refresh token. On a 401, Android
+retries a GET or HEAD once if it gets a new access token. Otherwise the
+app receives the original 401 response and its body. Android never replays
+a write. If the token endpoint returns `invalid_grant`, Android signs the
+person out unless another activity has already saved a replacement
+refresh token for the same account. In that case, the next request uses
+the replacement.
+Without a refresh token, sign in again after expiry or activity recreation.
+
+Sign out before switching accounts. `exactSignOut()` clears the local
+identity and tokens. A `send` already on the wire can still finish after
+sign-out. The browser may still have a provider session. Android has no
+account collections.
 
 ```json app.json
 {
@@ -547,6 +614,7 @@ have a provider session.
     "tokenEndpoint": "https://id.example.com/oauth/token",
     "userInfoEndpoint": "https://id.example.com/userinfo",
     "clientId": "books-android",
+    "resource": "https://api.example.com/books",
     "scopes": ["openid", "profile"],
     "callback": "com.example.books:/oauth",
     "secret": "auth.access_token"
@@ -559,7 +627,7 @@ the signed-in account. Pass `account.subject` to its source and start its gate
 with the state of the account. Read both from one `exactAccount()` that has no
 `when`:
 
-```text
+```contract
 type Account = { subject: string, state: string }
 source messages(reader: string) -> string:
   url "https://api.example.com/readers/{reader}/messages"
@@ -584,11 +652,11 @@ only what anyone with the address may read.
 
 Start with `apps/notes/release`. Its `host.macos` block sets the minimum system version and window size. The app uses the same account partition, callback and provider as on iOS. Configure [UserInfo or identity fields](#what-the-token-endpoint-returns) for both sign-in and refresh.
 
-Run `exact check macos` in the app directory. Use plain fields with one `input` handler and a virtualized list. To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including images, gestures, dialogs and bundled bytecode. Leave out `app.ts`, native stores and `delivery.json`.
+Run `exact check macos` in the app directory. Use plain fields with one `input` handler and a virtualized list. To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including images, gestures, dialogs and bundled bytecode. Leave out native stores and `delivery.json`. Use `app.ts` only with a single-window development [account actor](#keep-records-per-account).
 
 Run one copy of the app. A second process launched with `open -n` shares the login and the account directory. Each account has a single writer. If the first copy has the collection open, the second cannot open it. Quit the first copy before reopening the app.
 
-`exact dev macos --once` builds the app. Launching an ad hoc build shows **Sign-in unavailable** before any sheet opens. To test a signed account app, run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile Notes.provisionprofile`. Exact embeds the matching Mac profile in `Contents/embedded.provisionprofile` and signs the app with its authorized `com.apple.application-identifier`. If you sign externally, start with `exact build macos --release --unsigned`. Leave `keychain-access-groups` absent or specify only that identifier. See [Apple’s Keychain access groups](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps) and [macOS keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains).
+`exact dev macos --once` builds the app. Launching an ad hoc build shows **Sign-in unavailable** before any sheet opens. To try the actor, build with `exact build macos --unsigned`, embed the matching profile in `Contents/embedded.provisionprofile` and sign externally with the application identifier and private group described below. For a release without the actor, run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile Notes.provisionprofile`. Exact embeds the matching Mac profile in `Contents/embedded.provisionprofile` and signs the app with its authorized `com.apple.application-identifier`. If you sign externally, start with `exact build macos --release --unsigned`. Leave `keychain-access-groups` absent or specify only that identifier. See [Apple’s Keychain access groups](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps) and [macOS keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains).
 
 We tested Notes against the loopback provider with stand-ins for the system sheet and Keychain. Sign-in remains **unverified for distribution**. Before shipping, test a hardened, notarized Developer ID build on a second Mac.
 
@@ -761,6 +829,6 @@ secrets out of URLs. Never send an ID token hint to the app page. See
 Built-in sign-in needs no [standard package](../../@main/modules/PACKAGES.md).
 
 - On the web, `@exact/auth-session` opens a sign-in page in a popup. Native hosts refuse the package.
-- On the web, [`@exact/sign-in`](../../@main/modules/PACKAGES.md#exactsign-in) passes each configured client ID to the corresponding provider. Load the provider's browser SDK before calling `signInWithApple` or `signInWithGoogle`. On iOS and macOS, standalone apps without collections can call `signInWithApple` and `getAppleCredentialState`. Set `apple.clientId` to the signed app’s bundle identifier and sign with a profile that allows Sign in with Apple. The mutation holds the credential until you clear it. On Android 14 or later, `signInWithGoogle` shows the accounts on the device without an SDK. iOS and macOS refuse it.
+- On the web, [`@exact/sign-in`](../../@main/modules/PACKAGES.md#exactsign-in) passes each configured client ID to the corresponding provider. Load the provider's browser SDK before calling `signInWithApple` or `signInWithGoogle`. On iOS and macOS, standalone apps without collections can call `signInWithApple` and `getAppleCredentialState`. Set `apple.clientId` to the signed app’s bundle identifier and sign with a profile that allows Sign in with Apple. The mutation holds the credential until you clear it. On Android 14 and later, `signInWithGoogle` uses the system’s Credential Manager. To support Android 10 through 13 too, set `"google.androidLegacy": "play-services"` under `config["@exact/sign-in"]` and rebuild the app. On iOS and macOS, add `google.iosClientId` alongside `google.serverClientId` for the system sign-in sheet. Verify the iOS client ID as the token audience.
 - Every host refuses `@exact/oauth` (`manifest-grant-scope-owed`).
 - On iOS, Android and macOS, [`@exact/local-auth`](../../@main/modules/PACKAGES.md#exactlocal-auth) asks for biometry or the device passcode. It shows that someone can unlock the device. It does not sign them in.

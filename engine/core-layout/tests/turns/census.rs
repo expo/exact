@@ -65,7 +65,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Beside,
         &["write", "cancel", "deliver_shaping", "drain_releases"],
     ),
-    ("LayoutJob", Between, &["settle"]),
+    ("LayoutJob", Between, &["settle", "set_environment"]),
     (
         "LayoutJob",
         Read,
@@ -129,6 +129,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "insert_box",
             "insert_childless",
             "read_child",
+            "read_open_child",
+            "take_handed_up",
             "holds_overflow",
             "reuse_child_at",
             "known",
@@ -191,6 +193,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "bookmark_dirty",
             "bookmark_overlays",
             "patched_fragment",
+            "has_rows",
         ],
     ),
     (
@@ -203,6 +206,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "try_answer",
             "mark_declined",
             "note_misfit",
+            "note_reach",
+            "show_lines",
             "mark_transient_decline",
             "take_transient_decline",
             "truncate_obs",
@@ -255,7 +260,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
     ),
     ("CoreLayoutDriver", Read, &["solver_box", "state_text"]),
     ("LayoutDriver", Operation, &["unmount"]),
-    ("LayoutDriver", Between, &["settle"]),
+    ("LayoutDriver", Between, &["settle", "expect_env_revision"]),
     (
         "LayoutDriver",
         Outside,

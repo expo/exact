@@ -5,7 +5,19 @@ let groupedSeparatorEnd: CGFloat = 20
 func suppressLayerActions(_ layer: CALayer) {}
 
 enum SceneTable: UInt32 { case site, imagesource, href, entry }
-struct ExactSceneEntry { var visit: UInt64 }
+struct ExactSceneEntry {
+  var visit: UInt64
+  var modal_group: UInt32 = 0
+}
+
+struct BarGround {
+  let color: UIColor?
+  let ink: UIColor?
+}
+
+@MainActor func groundEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {
+  host.entryByNode[id]
+}
 struct ExactSceneChrome {
   let scroll: UInt32 = 9
   var implicit_backgrounds: UInt32 = 3
@@ -310,6 +322,23 @@ final class List: UIScrollView {
     scene.marks[1] = 32
     let content = UIView()
     content.backgroundColor = groupedSheetGround(host, 1)
+    precondition(content.backgroundColor != .systemGroupedBackground)
+    host.entryByNode[1] = ExactSceneEntry(visit: scene.visit)
+    let pushed = groupedColours(host, 1, paint).0
+    host.entryByNode[1]?.modal_group = 1
+    let page = UIViewController()
+    page.view = content
+    let bar = UINavigationBar()
+    let override = barGround(host, page, 1, bar, opaque: true)
+    precondition(pushed == .systemGroupedBackground)
+    precondition(override == nil)
+    content.backgroundColor = .systemGroupedBackground
+    precondition(barGround(host, page, 1, bar, opaque: true) == nil)
+    content.backgroundColor = .red
+    precondition(barGround(host, page, 1, bar, opaque: true)?.color == .red)
+    content.backgroundColor = groupedSheetGround(host, 1)
+    precondition(groupedColours(host, 1, paint).0 == content.backgroundColor)
+    host.entryByNode[1] = nil
     for style in [UIUserInterfaceStyle.light, .dark] {
       for level in [UIUserInterfaceLevel.base, .elevated] {
         let traits = UITraitCollection(traitsFrom: [

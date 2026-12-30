@@ -478,6 +478,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let axis_scale = include_str!("AxisScale.swift");
     let axis_scale_checks = axis_scale::checks();
 
+    let midpoints = super::list_midpoints();
     let harness = format!(
         r#"import Foundation
 import QuartzCore
@@ -620,6 +621,7 @@ func runProbe() {{
   let host = MotionHost.attached(to: session)!
   checkListPixels()
   checkListMotion(session, host)
+  checkListTransition(session, snap, [{midpoints}])
 
   for (id, wire, suffix, path) in [
     (UInt32(301), enterWire, "opacity", "opacity"),
@@ -1354,6 +1356,7 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .to_str()
                 .unwrap(),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/TimelineNames.swift"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/UIKitTimeline.swift"),
             repo_root()
                 .join("apple/motion/ScrollTimelines.swift")
                 .to_str()
@@ -1370,7 +1373,23 @@ MainActor.assumeIsolated {{ runProbe() }}
                 env!("CARGO_MANIFEST_DIR"),
                 "/../controls/LinkFeedbackControl.swift"
             ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../transform/TransformHost.swift"
+            ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../transform/TransitionTiming.swift"
+            ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../transform/PanDirections.swift"
+            ),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../transform/BoxList.swift"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../transform/ListTransition.swift"
+            ),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../transform/ListHit.swift"),
             concat!(
                 env!("CARGO_MANIFEST_DIR"),

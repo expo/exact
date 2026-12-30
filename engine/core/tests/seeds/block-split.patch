@@ -2,10 +2,14 @@
 # abort-bytes: 408
 --- a/engine/core/src/order_tree.rs
 +++ b/engine/core/src/order_tree.rs
-@@ -51,5 +51,3 @@
+@@ -84,9 +84,7 @@
+ }
+ 
  fn split_entries(entries: &mut Vec<Entry>, at: usize) -> Result<Vec<Entry>, CoreFault> {
--    let right = copy_entries(&entries[at..])?;
+-    let right = copy_entries(&entries[at..], false)?;
 -    entries.truncate(at);
 -    Ok(right)
 +    Ok(entries.split_off(at))
  }
+ 
+ impl Block {

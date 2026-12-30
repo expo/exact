@@ -6,12 +6,23 @@ and the microphone purpose. Add `@exact/calls` to the app's packages and
 `app.launch` and `device.calls-push` to its grants. Enable Push Notifications
 for the app ID and sign a new build with a matching provisioning profile.
 
-Keep one resource on the root component so it can read every event in order.
+Keep one resource on the root component. In the
+[example transport](tests/ios/modules/transport/module.contract),
+`signalCall` is an asynchronous operation that takes the call ID and kind.
+Use it to start signaling on `answer`, reject the call on `decline` and release
+media on `end`. Key the task on both fields so two incoming calls with
+different IDs each reach the transport.
 
 ```contract
 use callEvents, CallEvent from "@exact/calls"
+use signalCall from "local/transport"
+
 component App:
   resource event = callEvents() as shape CallEvent
+  task follow when event.id != "" key=`${event.id}/${event.kind}`:
+    change(forward)
+  action forward:
+    signalCall(id=event.id, kind=event.kind)
   view:
     text event.kind
 ```
@@ -34,8 +45,21 @@ Use the APNs environment for the build, push type `voip`, topic
 ```
 
 The host [reports the call to CallKit](https://developer.apple.com/documentation/pushkit/responding-to-voip-notifications-from-pushkit)
-inside the PushKit callback. The first window receives the events queued
-since launch. Each call event carries `id`, `displayName` and `video`.
+inside the PushKit callback. In a standalone app, the first valid call
+starts a session at `/` if no window has opened. The first window takes
+over that session and its subscription. If the session fails to open, the
+host logs the failure and ends the call as failed once CallKit accepts it.
+Apps with local or account collections and Canvas apps open their session
+with the first scene. Their events stay queued until then.
+
+Before the first scene, use a Contract action that calls the Swift module
+directly, as above. Make any network request in that module. The carriers
+for `app.ts`, app Rust queries and Contract HTTP requests start with the
+scene. Wait for CallKit to activate audio before starting the microphone.
+[Forward activation and deactivation](../../AUTHORING.md#bring-a-call-transport-to-ios)
+to the media engine.
+
+Each call event carries `id`, `displayName` and `video`.
 An `incoming` event is followed by `decline` or by `answer` and then `end`.
 A report failure or provider reset can also end a call before answer.
 An invalid UUID, blank name, missing field, nonboolean video value or
@@ -51,8 +75,8 @@ supersedes the last unread token. If there is no room for a new call
 and its actions, the host still reports it to CallKit and immediately
 ends it as failed. The app receives no events for that call.
 
-The queue lives in the launched process. The resource runs when the app
-session starts. It does not start media or run app logic on a locked phone
-by itself. Test on a signed iPhone with the app process stopped and the
-phone locked. Try Answer and End, then Decline on a second call. Check the
-event order and IDs when the app opens.
+The queue lives in the launched process. Test on a signed iPhone with the
+app process stopped and the phone locked. Try Answer and End, then Decline
+on a second call. Check on your server that each action arrived once with
+the expected ID before unlocking. Open the app and check that no action
+runs again.

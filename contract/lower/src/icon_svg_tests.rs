@@ -29,6 +29,8 @@ fn malformed_xml_and_declared_entities_are_refused() {
 fn a_material_symbol_is_one_path_under_its_viewbox() {
     let svg = read(r#"<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24"><path d="M280-80 120-240Z"/></svg>"#).unwrap();
     assert_eq!(svg.view_box, "0 -960 960 960");
+    let short = read(r#"<svg viewBox="0-960 960 960"><path d="M0 0h1"/></svg>"#).unwrap();
+    assert_eq!(short.view_box, svg.view_box);
     assert_eq!(svg.path, "M280-80 120-240Z");
     assert_eq!(svg.not_template, None);
 }

@@ -8,6 +8,8 @@ mod package;
 
 pub use admit::{admit, scrolling, Refusal, Runner};
 pub use art::Art;
+#[cfg(feature = "script")]
+pub use package::sends;
 pub use package::{decode, describe, encode, is_package, keeps, writes, App, Window, WindowKind};
 
 /// Names the runner that can read a package. The digest covers

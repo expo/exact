@@ -227,18 +227,18 @@ impl<V> Candidate<V> {
 
 /// Static dependencies of a set of compiled bodies, in declaration order.
 pub struct DependencyOrder {
-    successors: Vec<Vec<usize>>,
+    edges: Vec<(usize, usize)>,
     needed: Vec<usize>,
 }
 impl DependencyOrder {
     pub fn new(n: usize) -> Self {
         Self {
-            successors: vec![Vec::new(); n],
+            edges: Vec::new(),
             needed: vec![0; n],
         }
     }
     pub fn reads(&mut self, body: usize, source: usize) {
-        self.successors[source].push(body);
+        self.edges.push((source, body));
         self.needed[body] += 1;
     }
     pub fn finish(self) -> Option<Vec<usize>> {
@@ -248,15 +248,23 @@ impl DependencyOrder {
     }
     /// Bodies in dependency order, excluding cycles and their dependents.
     pub fn resolvable(mut self) -> Vec<usize> {
-        let mut ready: Vec<_> = self
-            .needed
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &n)| (n == 0).then_some(i))
-            .collect();
+        let n = self.needed.len();
+        if self.edges.is_empty() {
+            return (0..n).collect();
+        }
+        // Link each source's readers in declaration order. Building backwards
+        // lets each edge reuse its source index for the link to the next reader.
+        let mut first = vec![usize::MAX; n];
+        for (i, (source, _)) in self.edges.iter_mut().enumerate().rev() {
+            *source = core::mem::replace(&mut first[*source], i);
+        }
+        let mut ready = Vec::with_capacity(n);
+        ready.extend((0..n).filter(|&i| self.needed[i] == 0));
         let mut at = 0;
         while let Some(&i) = ready.get(at) {
-            for &j in &self.successors[i] {
+            let mut edge = first[i];
+            while let Some(&(next, j)) = self.edges.get(edge) {
+                edge = next;
                 self.needed[j] -= 1;
                 if self.needed[j] == 0 {
                     ready.push(j);

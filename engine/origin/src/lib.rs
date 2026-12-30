@@ -202,6 +202,8 @@ struct Door {
 struct Pending {
     #[cfg(exact_page)]
     page: Option<fn(u64) -> (bool, bool)>,
+    #[cfg(exact_account_display)]
+    display: Option<fn(u64) -> u32>,
     declaration: Declaration,
     window: SlotsId,
     key_index: usize,
@@ -257,6 +259,9 @@ impl Collecting {
         pub fn set_wall_clock(&mut self, sample: fn(&mut exact_core_plan::host_facts::HostFacts) -> Result<(f64, f64), &'static str>);
         /// What `exactDelivery()` reads, before the first open.
         pub fn set_delivery(&mut self, delivery: DeliveryFacts) -> Verdict;
+        /// A reset ends the account window's data actor.
+        #[cfg(not(exact_core_product))]
+        pub fn navigation_epoch(&self) -> u64;
         /// Whether the underlying engine has an open session.
         pub fn is_open(&self) -> bool;
         /// Current committed elapsed session clock in milliseconds.
@@ -489,6 +494,8 @@ impl Collecting {
             pending: Some(Pending {
                 #[cfg(exact_page)]
                 page: None,
+                #[cfg(exact_account_display)]
+                display: None,
                 declaration,
                 window,
                 key_index,
@@ -530,15 +537,6 @@ impl Collecting {
     fn state_mut(&self) -> Option<RefMut<'_, OriginState>> {
         let hook = self.hook.as_ref()?;
         Some(RefMut::map(hook.borrow_mut(), |h| &mut h.state))
-    }
-
-    /// Sample this window when the partition finishes opening. The scene can change
-    /// while the collection writer is preparing its first answer.
-    #[cfg(exact_page)]
-    pub fn set_initial_page(&mut self, page: fn(u64) -> (bool, bool)) {
-        if let Some(pending) = &mut self.pending {
-            pending.page = Some(page);
-        }
     }
 
     #[cfg(exact_frame_counts)]
@@ -859,6 +857,20 @@ impl Collecting {
         verdict
     }
 
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn actor_epoch(&self, capability: &Capability) -> Option<u64> {
+        match capability {
+            Capability::Engine(cap) => self.engine.actor_epoch(cap),
+            Capability::Source(_) => None,
+        }
+    }
+
+    /// Reissue a still-open actor resource after its realm retired.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn retry_actor_read(&mut self, capability: &Capability) -> bool {
+        matches!(capability, Capability::Engine(cap) if self.engine.retry_actor_read(cap))
+    }
+
     /// Whether a reply under `capability` is admitted, checked as its delivery checks it.
     pub fn admit(&self, capability: &Capability) -> Result<(), Verdict> {
         match capability {
@@ -1030,6 +1042,10 @@ impl Collecting {
                         detail: "window visibility refused".into(),
                         fix: "supply the scene state before opening the collection",
                     })?;
+            }
+            #[cfg(exact_account_display)]
+            if let Some(display) = self.pending.as_ref().and_then(|pending| pending.display) {
+                self.sample_display(display(self.session))?;
             }
             self.engine.set_boot_clock(time::launch_clock());
             let wall = time::launch_time();
@@ -1269,6 +1285,10 @@ fn feed_window(plan: &mut Plan, declaration: &Declaration) -> Result<SlotsId, St
 
 impl Engine for Collecting {
     type Capability = Capability;
+
+    fn next_limit(&mut self) -> Option<String> {
+        self.engine.next_limit()
+    }
 
     fn info(capability: &Capability) -> CapabilityInfo {
         match capability {

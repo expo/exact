@@ -15,7 +15,6 @@ pub(super) struct Removing {
     old: Box<NodeMeta>,
     root_at: Option<usize>,
     was_abs: bool,
-    old_button: Option<(bool, Solver)>,
     /// The job has taken the box and orphaned every child.
     removed: bool,
     /// Its children that are not yet roots, in order.
@@ -58,14 +57,9 @@ impl CoreLayoutDriver {
                 let was_abs = !self.abs_nodes.is_empty() && self.abs_nodes.remove(&id);
                 self.clear_inline_lines(id);
                 self.clear_inline_run_children(id);
-                let (mut old_button, mut orphans) = (None, Vec::new());
+                let mut orphans = Vec::new();
                 if let Some(key) = old.key {
                     self.key_to_slot.remove(&key);
-                    if let Some(b) = &self.buttons {
-                        if !b.borrow().is_empty() {
-                            old_button = b.borrow_mut().remove(&key);
-                        }
-                    }
                     orphans = self.job.tree().children(key).to_vec();
                     self.job.txn_remove_begin(key);
                 }
@@ -74,7 +68,6 @@ impl CoreLayoutDriver {
                     old,
                     root_at,
                     was_abs,
-                    old_button,
                     removed: false,
                     orphans: orphans.into_iter(),
                 }
@@ -106,12 +99,11 @@ impl CoreLayoutDriver {
             };
             self.save_meta(child_slot);
             // A box left without a parent is a root in a viewport of its own.
-            let mut kind = LayoutKind::Container;
             let mut space = Constraints::default();
             // A root is the box that has a viewport: the list of roots is not searched.
             let mut was_root = false;
             if let Some(cm) = self.nodes.find(&slot_key(child_slot)) {
-                (kind, space) = (cm.kind, cm.root_space().unwrap_or_default());
+                space = cm.root_space().unwrap_or_default();
                 was_root = cm.viewport().is_some();
             }
             debug_assert_eq!(was_root, self.roots.contains(&child_slot));
@@ -121,14 +113,6 @@ impl CoreLayoutDriver {
             if let Some(cm) = self.nodes.find_mut(&slot_key(child_slot)) {
                 cm.parent = None;
                 cm.root_mut().viewport = Some(viewport);
-            }
-            if self.buttons.is_some() {
-                if kind == LayoutKind::ButtonBox {
-                    let style = self.job.tree().style(child_key).clone();
-                    self.update_button_registration(child_key, kind, &style);
-                } else {
-                    self.set_button_entry(child_key, None);
-                }
             }
             if !was_root {
                 self.roots.push(child_slot);
@@ -145,7 +129,6 @@ impl CoreLayoutDriver {
             old,
             root_at,
             was_abs,
-            old_button,
             ..
         } = unmounting;
         // A caption leaves its button's list; the captions of a box removed become
@@ -178,7 +161,6 @@ impl CoreLayoutDriver {
                 old,
                 root_at,
                 was_abs,
-                old_button,
             });
         }
         if let Some(children) = captions {

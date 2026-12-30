@@ -42,7 +42,7 @@ enum SceneRole: UInt32 {
   case treeitem, tree, table, grid, cell, gridcell, columnheader, rowheader
   case checkbox, radio, link, slider, meter, toolbar, region, group, dialog
   case main, navigation, complementary, search, article, note, tooltip, application, code, tab,
-    option, tablist, radiogroup, log
+    option, tablist, radiogroup, log, image
 }
 
 enum SceneFlag {

@@ -119,9 +119,9 @@ impl ReorderSession {
         Some(v)
     }
 
-    fn key_position(&self) -> Option<[f64; 2]> {
-        let [x, y] = self.runtime.reorder().key_position()?;
-        Some([y, x])
+    fn key_position(&self) -> Option<(u64, [f64; 2])> {
+        let (list, [x, y]) = self.runtime.reorder().key_position()?;
+        Some((list, [y, x]))
     }
 
     fn sibling_offset(&self, row: u64, engine: &Engine) -> f64 {

@@ -155,6 +155,7 @@ pub(crate) fn with_text_styles(
                 positional,
                 attrs,
                 children,
+                instance,
                 ..
             } => {
                 // A component used twice is inlined twice: one line for its source.
@@ -170,7 +171,10 @@ pub(crate) fn with_text_styles(
                 let variant = image.and_then(|source| crate::symbols::variant(source, attrs));
                 out.extend(variant.filter(|_| fresh));
                 out.extend(roles::dialog_role(tag, attrs, span).filter(|_| fresh));
-                out.extend(roles::level_without_heading(tag, attrs).filter(|_| fresh));
+                // The same text component can be a grouped title in one use and body text in another.
+                out.extend(roles::level_without_heading(tag, attrs).filter(|_| {
+                    !matches!(lowered.get(&(span, *instance, tag.clone())), Some(Some(style)) if style.implicit_heading)
+                }));
                 out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
                 if fresh {
                     line_height::multiplier(attrs, &mut out);

@@ -193,3 +193,118 @@ fn seeded_a_window_fills_its_monitor_and_comes_back() -> Result<()> {
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn the_awning_moves_the_lower_corners_on_the_window() -> Result<()> {
+    const PAGE: &str = r##"component App:
+  view:
+    column width=400 height=300 background-color="white":
+      box position="absolute" left=100 top=50 width=200 height=80 background-color="#ff0000" transform="skewX(-3deg) scaleY(1.06)" transform-origin="50% 0"
+"##;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        let scale = GetDpiForWindow(window.hwnd) as f64 / 96.;
+        let px = |n: i32| (n as f64 * scale).round() as i32;
+        until("the red awning", || {
+            let dc = GetDC(Some(window.hwnd));
+            let color = |x, y| GetPixel(dc, px(x), px(y)).0;
+            let shown = color(98, 52) == 0xffffff
+                && color(298, 52) == 0xff
+                && color(98, 132) == 0xff
+                && color(298, 132) == 0xffffff;
+            ReleaseDC(Some(window.hwnd), dc);
+            shown.then_some(())
+        });
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+/// An awning with one corner far outside its layout box, so that each frame differs by pixels.
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn an_awning_swings_on_the_window_and_takes_a_press_where_it_is() -> Result<()> {
+    const PAGE: &str = r##"keyframes sway:
+  0% transform="skewX(-45deg)"
+  35% transform="skewX(20deg)"
+  65% transform="skewX(-10deg)"
+  100% transform="skewX(0deg)"
+component App:
+  state out = false
+  state swung = 0
+  state pressed = 0
+  state again = false
+  action swing:
+    out = !out
+    motion("awning", then=end)
+  action end:
+    swung = swung + 1
+  action hit:
+    pressed = pressed + 1
+  action sway:
+    again = true
+  view:
+    column width=400 height=300 background-color="white":
+      button id="awning" aria-label="Awning" press=hit position="absolute" left=100 top=40 width=200 height=80 padding=0 border-width=0 border-radius=0 background-color="#ff0000" transform=(out ? "skewX(-45deg)" : "none") transform-origin="50% 0" transition="transform 3s linear":
+        box
+      box position="absolute" left=100 top=140 width=200 height=40 background-color="#0000ff" transform-origin="50% 0" animation=(again ? "sway 3s linear" : "none")
+      column position="absolute" left=0 top=200:
+        button "Swing" press=swing
+        button "Sway" press=sway
+        text `Swung ${swung}`
+        text `Pressed ${pressed}`
+"##;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let window = Window::open(desktop, program)?;
+        let scale = GetDpiForWindow(window.hwnd) as f64 / 96.;
+        let px = |n: i32| (n as f64 * scale).round() as i32;
+        // The first pixel of `color` in the row `y`, in layout units.
+        let edge = |y, color| {
+            let dc = GetDC(Some(window.hwnd));
+            let found = (0..px(400)).find(|&x| GetPixel(dc, x, px(y)).0 == color);
+            ReleaseDC(Some(window.hwnd), dc);
+            found.map(|x| f64::from(x) / scale)
+        };
+        let near = |at: Option<f64>, x: f64| at.is_some_and(|at| (at - x).abs() < 2.);
+        let red = || edge(118, 0xff);
+        let blue = || edge(178, 0xff0000);
+        let mut animates = windows_core::BOOL::default();
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut animates).cast()),
+            Default::default(),
+        )?;
+        until("the awning at rest", || near(red(), 100.).then_some(()));
+
+        window.press("Swing")?;
+        if animates.as_bool() {
+            until("a frame between", || {
+                red().filter(|x| (25. ..95.).contains(x))
+            });
+        }
+        window.shows("Swung 1");
+        until("the end", || near(red(), 22.).then_some(()));
+        let bounds = area(&window, "Awning");
+        let width = f64::from(bounds.right - bounds.left) / scale;
+        assert!((width - 280.).abs() < 2., "{bounds:?}");
+
+        // Only the skewed corner is here.
+        let point = LPARAM((px(115) as isize) << 16 | px(40) as isize);
+        PostMessageW(Some(window.hwnd), WM_LBUTTONDOWN, WPARAM(1), point)?;
+        PostMessageW(Some(window.hwnd), WM_LBUTTONUP, WPARAM(0), point)?;
+        window.shows("Pressed 1");
+
+        window.press("Sway")?;
+        if animates.as_bool() {
+            until("the first stop", || blue().filter(|&x| x < 95.));
+            until("the second stop", || blue().filter(|&x| x > 105.));
+        }
+        until("the last stop", || near(blue(), 100.).then_some(()));
+        window.shows("Swung 1");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}

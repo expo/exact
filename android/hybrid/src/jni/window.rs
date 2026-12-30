@@ -22,6 +22,29 @@ pub(super) struct JniCallback {
 unsafe impl Send for JniCallback {}
 unsafe impl Sync for JniCallback {}
 
+unsafe fn checked(env: JNIEnv, handle: JObject) -> Option<JObject> {
+    if exception_pending(env) {
+        clear_exception(env);
+        return None;
+    }
+    (!handle.is_null()).then_some(handle)
+}
+
+unsafe fn local_method(
+    env: JNIEnv,
+    obj: JObject,
+    name: &[u8],
+    signature: &[u8],
+) -> Option<JMethodId> {
+    if obj.is_null() {
+        return None;
+    }
+    let cls = checked(env, get_object_class(env, obj))?;
+    let method = get_method_id(env, cls, name, signature);
+    delete_local_ref(env, cls);
+    checked(env, method)
+}
+
 impl JniCallback {
     pub(super) unsafe fn new(
         env: JNIEnv,
@@ -35,20 +58,10 @@ impl JniCallback {
         if obj.is_null() || get_vm(env, &mut vm) != JNI_OK || vm.is_null() {
             return None;
         }
-        let checked = |handle: JObject| {
-            if exception_pending(env) {
-                clear_exception(env);
-                return None;
-            }
-            (!handle.is_null()).then_some(handle)
-        };
-        let cls = checked(get_object_class(env, obj))?;
-        let method = get_method_id(env, cls, name, signature);
-        delete_local_ref(env, cls);
         Some(Self {
             vm,
-            method: checked(method)?,
-            global_ref: checked(new_global_ref(env, obj))?,
+            method: local_method(env, obj, name, signature)?,
+            global_ref: checked(env, new_global_ref(env, obj))?,
         })
     }
 
@@ -98,6 +111,32 @@ pub(super) unsafe fn owner_wake(
         return None;
     };
     Some(std::sync::Arc::new(move || unsafe { callback.wake() }))
+}
+
+/// Copy the two package paths while the owner is local to this JNI call.
+#[cfg(exact_query_files)]
+pub(super) unsafe fn query_folders(env: JNIEnv, owner: JObject) -> [String; 2] {
+    use super::JValue;
+    const FN_CALL_OBJECT_METHOD_A: usize = 36;
+    let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JString =
+        std::mem::transmute(env_fn(env, FN_CALL_OBJECT_METHOD_A));
+    let Some(method) = local_method(env, owner, b"folder\0", b"(I)Ljava/lang/String;\0") else {
+        return Default::default();
+    };
+    [0, 1].map(|i| {
+        let value = call(env, owner, method, &JValue { i });
+        if exception_pending(env) {
+            clear_exception(env);
+            return String::new();
+        }
+        let path = try_read_jstring(env, value).unwrap_or_default();
+        delete_local_ref(env, value);
+        if exception_pending(env) {
+            clear_exception(env);
+            return String::new();
+        }
+        path
+    })
 }
 
 impl Drop for JniCallback {
@@ -346,7 +385,12 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
             return 0;
         };
         (
-            inputs.with_linked_sources(sources, wake.clone()),
+            inputs.with_linked_sources(
+                sources,
+                wake.clone(),
+                #[cfg(exact_query_files)]
+                query_folders(env, wake_obj),
+            ),
             move || wake(),
         )
     };

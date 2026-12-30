@@ -148,7 +148,7 @@ pub(crate) fn has_navigate_handler(plan: &Plan) -> bool {
     })
 }
 
-fn has_href(plan: &Plan) -> bool {
+pub(crate) fn has_href(plan: &Plan) -> bool {
     *plan.facts.view.has_href.get_or_init(|| {
         plan.bindings.iter().any(|b| {
             #[cfg(test)]
@@ -315,6 +315,11 @@ pub(crate) fn has_pattern_shell(plan: &Plan) -> bool {
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
+    keyed_stack(plan) || enabled_unkeyed(plan)
+}
+
+// Each `_unkeyed` form leaves out `keyed_stack`, which asks them and makes every answer true.
+pub(crate) fn enabled_unkeyed(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
             || retained(plan) && client(plan)
@@ -330,18 +335,14 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
             || local_move(plan)
-            || keyed_stack(plan)
             || one_document(plan))
 }
 type DocumentResult =
     Result<(Vec<(String, String)>, Vec<u8>, BTreeSet<String>), Box<exact_diag::Diagnostic>>;
 
 fn document_path(url: &str) -> String {
-    if url == "/" {
-        "index.html".into()
-    } else {
-        format!("{}/index.html", url.trim_matches('/'))
-    }
+    let file = format!("{}/index.html", url.trim_matches('/'));
+    file.trim_start_matches('/').into()
 }
 
 /// An address deeper than every route, for the document of the `notfound` route.
@@ -402,10 +403,6 @@ pub(crate) fn literal_documents(
         routes.push((url.to_string(), document_path(url)));
     }
     Ok(routes)
-}
-
-fn all_render(plan: &Plan, policy: RenderPolicy) -> bool {
-    plan.routes.iter().all(|r| r.render == policy)
 }
 
 /// The declared redirects, for the server that reads `routes.json`.
@@ -564,20 +561,23 @@ fn only_router(plan: &Plan) -> bool {
 
 // A press on a build-rendered route can move even if it reads no stack.
 fn local_move(plan: &Plan) -> bool {
-    reached(plan).moves && all_render(plan, RenderPolicy::Build)
+    reached(plan).moves && plan.routes.iter().all(|r| r.render == RenderPolicy::Build)
 }
 
 fn moving_stack(plan: &Plan) -> bool {
-    let ops = reached(plan);
-    ops.moves && (ops.stack || ops.depth || local_move(plan))
+    reached(plan).moves && (reached(plan).stack || reached(plan).depth) || local_move(plan)
 }
 
 pub(crate) fn stateful(plan: &Plan) -> bool {
-    session_state(plan)
+    keyed_stack(plan) || stateful_unkeyed(plan)
+}
+
+pub(crate) fn stateful_unkeyed(plan: &Plan) -> bool {
+    session_unkeyed(plan)
         || !plan.route_guards.is_empty()
         || crate::page_scroll::offset(plan)
         || one_document(plan) && !only_router(plan)
-        || enabled(plan) && {
+        || enabled_unkeyed(plan) && {
             let reads = reached(plan);
             reads.alias_top || only_router(plan) && (reads.stack || reads.tab || reads.record)
         }
@@ -586,18 +586,22 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
 // A stack read can select the session writer for a URL shell. It cannot
 // provide navigation for a keyed view that depends on the opening URL.
 pub(crate) fn session_state(plan: &Plan) -> bool {
+    keyed_stack(plan) || session_unkeyed(plan)
+}
+
+fn session_unkeyed(plan: &Plan) -> bool {
     !plan.resource_pages.is_empty()
-        || (input(plan) && enabled(plan) || sources::platforms(plan))
+        || (input(plan) && enabled_unkeyed(plan) || sources::platforms(plan))
         || scalar_session(plan)
         || crate::static_pages::is_scalar_session(plan)
         || crate::admission::live(plan)
-        || joined(plan)
+        || joined_unkeyed(plan)
         || crate::drawing::Drawings::any_surface(plan)
         || crate::window_mode::repaints(plan)
         || crate::app_data::esm::enabled(plan)
-        || enabled(plan) && sources::failures(plan).message
         || plan.router.is_some() && moving_stack(plan)
-        || enabled(plan) && reached(plan).stack && reached(plan).depth
+        || enabled_unkeyed(plan)
+            && (sources::failures(plan).message || reached(plan).stack && reached(plan).depth)
         || (plan.router.is_some()
             && !retained(plan)
             && !plan.resources.is_empty()
@@ -779,6 +783,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         js.push_str(&href_helper(plan)?);
     }
     js.push_str(&crate::route_window::runtime(plan, census, false));
+    plan.facts.append_actions(&mut js);
     js.push_str(&census.view_functions.take());
     js.push_str("const view=()=>");
     js.push_str(&view);
@@ -786,7 +791,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     js.push_str(&follow);
     js.push_str("})();</script>");
     page.activation =
-        crate::expr::script(plan, js, false, prelude_encodes(plan), census, &[])?.into();
+        crate::expr::script(plan, js, false, prelude_encodes(plan), census, None)?.into();
     Ok(())
 }
 // Match exact_location::search_param_url, including form encoding and first match.
@@ -834,49 +839,44 @@ pub(crate) fn layered(plan: &Plan) -> bool {
     reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some())
 }
 
-// A direct load can include a parent or another tab even without a navigation action. A guard puts
-// the page it names above the one it refuses.
+// A page that runs a session draws its whole stack: the pages below a direct address, and those
+// that a link covers. Any other page draws its top page alone (`static_pages::draws_top`).
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
-        let has_actions = !plan.handlers.is_empty() || !plan.timers.is_empty();
-        let opens = has_actions || !plan.route_guards.is_empty();
-        plan.router.is_some()
-            && (opens || split::declared_sheets(plan) && has_href(plan))
-            && crate::resource::outlet_key(plan).is_some()
+        crate::resource::outlet_key(plan).is_some()
             && (reached(plan).stack || reached(plan).tabs)
             && (reached(plan).can_stack
                 || plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some())
-            && plan.nodes.iter().any(|n| visit_row(plan, &n).is_some())
+            && crate::static_pages::runs(plan)
+            && (plan.nodes.iter().any(|n| visit_row(plan, &n).is_some())
+                || plan.nodes.iter().any(|n| split::visit_page(plan, &n))
+                    && crate::static_pages::keys_match(plan))
     })
 }
 
 pub(crate) fn joined(plan: &Plan) -> bool {
-    *plan.facts.joined.get_or_init(|| {
-        if plan.handlers.is_empty() {
-            return plan.reads_split() || keyed_stack(plan);
-        }
-        let keeps_state =
-            plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
-        retained(plan) && client(plan) && keeps_state
-            || keyed_stack(plan)
-            || split::selected(plan)
-            || crate::route_window::enabled(plan)
-            || plan.resources.len() == 2
-                && plan.mutations.len() == 1
-                && [TypeKind::List, TypeKind::Record]
-                    .into_iter()
-                    .all(|kind| plan.resources.iter().any(|r| plan.type_(r.ty).kind == kind))
-    })
+    *(plan.facts.joined).get_or_init(|| keyed_stack(plan) || joined_unkeyed(plan))
+}
+
+fn joined_unkeyed(plan: &Plan) -> bool {
+    if plan.handlers.is_empty() {
+        return plan.reads_split();
+    }
+    let keeps_state = plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
+    retained(plan) && client(plan) && keeps_state
+        || split::selected(plan)
+        || crate::route_window::enabled(plan)
+        || plan.resources.len() == 2
+            && plan.mutations.len() == 1
+            && [TypeKind::List, TypeKind::Record]
+                .into_iter()
+                .all(|kind| plan.resources.iter().any(|r| plan.type_(r.ty).kind == kind))
 }
 
 // Indexed Router fields also work on a single stack. Reading them alone
 // does not change which pages keep history or require a session.
 pub(crate) fn expanded(plan: &Plan) -> bool {
-    retained(plan)
-        || plan.router.is_some() && {
-            let reads = reached(plan);
-            reads.tab || reads.record
-        }
+    retained(plan) || plan.router.is_some() && (reached(plan).tab || reached(plan).record)
 }
 
 pub(crate) fn retained(plan: &Plan) -> bool {

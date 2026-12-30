@@ -293,7 +293,8 @@ final class SessionView: UIView {
   var lastResize: CGRect = .zero
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
-    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false
+    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false,
+    screen: UIViewController? = nil
   ) {
     self.identity = identity
     super.init(frame: frame)
@@ -736,6 +737,7 @@ final class Snapshot {
   var header = ExactSceneHeader()
   var all: [UInt32] = []
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func children(_ id: UInt32) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nil }
@@ -1319,6 +1321,9 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
 #[path = "gestures/pan.rs"]
 mod pan;
 
+#[path = "video/home.rs"]
+mod home;
+
 #[path = "video/retirement.rs"]
 mod retirement;
 
@@ -1343,6 +1348,7 @@ fn a_floating_video_tells_the_app_and_outlives_its_page() {
             &format!("{policy}{view}  func retireVideoView({retire}"),
             include_str!("../../video/VideoPicture.swift"),
             include_str!("../../video/VideoPictureUIKit.swift"),
+            include_str!("../../video/VideoAutomatic.swift"),
             include_str!("../../video/PlaybackControls.swift"),
             include_str!("../../image-pipeline/ExactAppFiles.swift"),
             &probe,

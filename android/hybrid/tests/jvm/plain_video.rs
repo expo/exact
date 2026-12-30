@@ -44,6 +44,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
         .exists());
     fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/TimePickerStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/FileDropsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FilePickerStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ShowPickerStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
@@ -62,6 +63,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     for stub in [
         "VideoAlphaStubKt",
         "VideoPartStubKt",
+        "VideoStartStubKt",
         "VideoPictureStubKt",
         "VideoPosterStubKt",
     ] {
@@ -75,6 +77,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     );
     assert!(!plain_video.contains("VideoAlphaStubKt."));
     assert!(!plain_video.contains("VideoPartStubKt."));
+    assert!(!plain_video.contains("VideoStartStubKt."));
     assert!(!plain_video.contains("VideoPictureStubKt."));
     for absent in [
         "VideoPosterStubKt.",
@@ -85,6 +88,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     }
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/FocusGroupsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FocusStopsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SliderStubKt.class")).unwrap();

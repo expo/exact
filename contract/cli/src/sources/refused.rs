@@ -119,7 +119,7 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
         }
         "lower-animation-name" => {
             declared(&["keyframes"])
-                && message == &format!("`animation` names `{name}`, and no `keyframes {name}` is declared")
+                && message.ends_with(&format!(" names `{name}`, and no `keyframes {name}` is declared"))
         }
         "syntax-call-target" | "analyze-unknown-action" | "type-unknown-command" => {
             (callable || member) && message.starts_with(&format!("`{name}` is "))

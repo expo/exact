@@ -532,7 +532,16 @@ pub fn js_number(n: f64) -> String {
 /// Finite `f64` as a parenthesized-when-negative JavaScript number literal,
 /// keeping a leading `-` apart from any preceding unary or binary operator.
 pub fn js_number_literal(n: f64) -> Option<String> {
-    n.is_finite().then(|| js_number_expr(n))
+    if !n.is_finite() {
+        return None;
+    }
+    if n == f64::MAX {
+        return Some("Number.MAX_VALUE".into());
+    }
+    if n == -f64::MAX {
+        return Some("(-Number.MAX_VALUE)".into());
+    }
+    Some(js_number_expr(n))
 }
 
 /// Any `f64` (including `NaN`, `Infinity`, and `-Infinity`) as a JavaScript
@@ -1049,6 +1058,14 @@ mod tests {
         assert_eq!(js_number_literal(-3.5).as_deref(), Some("(-3.5)"));
         assert_eq!(js_number_literal(42.0).as_deref(), Some("42"));
         assert_eq!(js_number_literal(-1e300).as_deref(), Some("(-1e+300)"));
+        assert_eq!(
+            js_number_literal(f64::MAX).as_deref(),
+            Some("Number.MAX_VALUE")
+        );
+        assert_eq!(
+            js_number_literal(-f64::MAX).as_deref(),
+            Some("(-Number.MAX_VALUE)")
+        );
         assert_eq!(js_number_literal(f64::NAN), None);
         assert_eq!(js_number(-f64::NAN), "NaN");
         assert_eq!(js_number_expr(f64::NAN), "NaN");

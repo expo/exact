@@ -261,15 +261,11 @@ fn launch(exe: &Path) -> serde_json::Value {
 
 #[cfg(target_os = "macos")]
 /// The solvers a plan selects, as mangled path segments, which v0 and legacy names
-/// share, each with the core products whose plans use it: flex, and the button frame of
-/// a pressable without a destination.
-const SELECTED: [(&str, &[&str]); 2] = [
-    (
-        "17exact_layout_flex",
-        &["notes_core", "product_flex", "rows_core"],
-    ),
-    ("11ButtonFrame", &["notes_core"]),
-];
+/// share, each with the core products whose plans use it.
+const SELECTED: [(&str, &[&str]); 1] = [(
+    "17exact_layout_flex",
+    &["notes_core", "product_flex", "rows_core"],
+)];
 
 #[cfg(target_os = "macos")]
 /// The crates of a router's code, by the link map's rows, which only a routed plan's

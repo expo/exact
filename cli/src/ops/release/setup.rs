@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) const WINDOWS_IOS: &str = "Run the iOS build on macOS with Xcode. EXACT_REMOTE_IOS_HOST identifies a planned host only. This CLI cannot start a remote job.";
 
-pub(super) fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
+pub(in crate::ops) fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
     let has_xcode = cfg!(target_os = "macos")
         && xcode_sdk(target).is_some_and(|sdk| has_sdk(&developer_dir::selected().0, sdk.platform));
     let has_android_sdk = target == ReleasePlatform::Android

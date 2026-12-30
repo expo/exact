@@ -11,13 +11,13 @@ component App:
   view:
     column background-color="brand" align-items="center":
       text "A" color=(selected ? "brand" : "#333333")
-      text "B" color=(selected ? "#555555" : "brand")
+      text "B" background-color="#eee" color=(selected ? "#555555" : "brand")
 "##;
     contract::compile(&source.replace("#124578", ink)).unwrap()
 }
 
 #[test]
-fn writing_mode_opens_in_the_shared_mac_window() {
+fn writing_mode_opens_in_shared_apple_windows() {
     let p = contract::compile(
         r#"component App:
   view:
@@ -30,7 +30,9 @@ fn writing_mode_opens_in_the_shared_mac_window() {
         mac.admit_appkit(&p).unwrap();
         exact_core_plan::Admitted::<true, { u32::MAX }>::new(&p, mac).unwrap();
         assert!(mac.native.unwrap().vertical_text);
-        assert!(!apple_window(false, images).native.unwrap().vertical_text);
+        let ios = apple_window(false, images);
+        exact_core_plan::Admitted::<true, { u32::MAX }>::new(&p, ios).unwrap();
+        assert!(ios.native.unwrap().vertical_text);
     }
 }
 
@@ -67,6 +69,10 @@ fn admission_builds_the_theme_once_and_releases_it_between_plans() {
             as fn(&Plan) -> Result<(), String>,
         |p| crate::emit_uikit(p, false, false, true, false).map(drop),
         |p| crate::admit_appkit(p, false, true, false),
+        |p| {
+            assert!(!crate::plan_paints_accent(p));
+            Ok(())
+        },
     ] {
         THEME_BUILDS.set(0);
         check(&themed).unwrap();

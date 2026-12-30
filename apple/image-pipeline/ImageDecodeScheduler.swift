@@ -152,13 +152,13 @@ enum ImagePriority: Int, Comparable {
 /// Drop cancelled entries and choose the newest of the highest priority in one pass.
 func nextImageFetch<Entry>(
   _ pending: inout [Entry], active: Int, limit: Int, lookahead: Int,
-  priority: (Entry) -> ImagePriority?
+  priority: (inout Entry) -> ImagePriority?
 ) -> Entry? {
   var write = 0
   var best = 0
   var highest = ImagePriority.prefetch
   for read in pending.indices {
-    guard let rank = priority(pending[read]) else { continue }
+    guard let rank = priority(&pending[read]) else { continue }
     if write != read { pending[write] = pending[read] }
     if rank >= highest {
       best = write

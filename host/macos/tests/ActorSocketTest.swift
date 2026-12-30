@@ -17,7 +17,8 @@ func exact_actor_socket_install(
     if signal.wait(timeout: .now() + 15) != .success { exit(2) }
   }
   let url = CommandLine.arguments[1]
-  let head = Array((url + "\nv1\nv2").utf8)
+  let auth = url.hasSuffix("/echo") ? "\0Bearer account-test" : ""
+  let head = Array((url + "\nv1\nv2" + auth).utf8)
   let socket = open(head, head.count, worker) { out, kind, code, bytes, count in
     let signal = Unmanaged<DispatchSemaphore>.fromOpaque(out!).takeUnretainedValue()
     let text = { String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self) }

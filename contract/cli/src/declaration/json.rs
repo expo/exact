@@ -9,14 +9,8 @@ pub(super) const HOLDS: &str = "`json<T>` holds a shape or DOM dictionary by nam
 
 /// Whether a declaration's type is `json<T>`, or an option or list of one.
 pub(super) fn is_json(ty: &Value) -> bool {
-    let mut t = ty.as_str().unwrap_or_default().trim();
-    loop {
-        match (t.strip_suffix("[]"), t.strip_prefix("option<")) {
-            (Some(inner), _) => t = inner,
-            (None, Some(inner)) => t = inner.strip_suffix('>').unwrap_or(inner),
-            (None, None) => return t.starts_with("json<") && t.ends_with('>'),
-        }
-    }
+    let (t, _) = super::bare(ty.as_str().unwrap_or_default());
+    t.starts_with("json<") && t.ends_with('>')
 }
 
 /// Whether `json<held>` holds a JSON value's type, as [`HOLDS`] says.
@@ -74,6 +68,7 @@ mod tests {
             "json<X>",
             "json<X[]>",
             "json<X>[]",
+            "option<json<X>[4]>",
             "option<json<X>[]>",
             "option<json<X>>",
         ] {

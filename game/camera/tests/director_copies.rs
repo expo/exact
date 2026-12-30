@@ -1,7 +1,6 @@
 //! Acceptance checks 10–12 (copies, Director, cut/moving propagation) for `exact-game-camera`.
 
-#[macro_use]
-mod common;
+use crate::common;
 
 use common::script::{hero_of, mode_of, Aim, Focus, Hero, Mode, Stage, StageArgs, Trauma, Wall};
 use common::Shared as Cell;

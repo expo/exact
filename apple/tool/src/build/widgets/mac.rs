@@ -196,7 +196,7 @@ fn compile_refreshes(
             auth: manifest.auth()?.map(|auth| auth.secret),
             headers: exact_core_plan::secret_header_names(app),
         };
-        let bytes = calls::compile_app_keeping_secrets(
+        let bytes = calls::compile_app_with_direct(
             dir,
             &declarations,
             &expected,
@@ -204,6 +204,7 @@ fn compile_refreshes(
             &env,
             &[],
             &reserved,
+            None,
         )?;
         // The compiler drops unused capabilities and names reserved by the app.
         widget_grants::check_module(&bytes)?;

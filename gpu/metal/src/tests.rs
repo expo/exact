@@ -475,6 +475,8 @@ fn upload_allocations(bytes: u32, discard_idle: bool) -> u64 {
         unreachable!()
     };
     range.length = bytes;
+    // Holds nothing back, but has each write take the belt, as while an earlier frame is in flight.
+    d.hold_completion_at(Some(u64::MAX));
 
     for id in 5..=7 {
         commit(&mut d, id, &large);

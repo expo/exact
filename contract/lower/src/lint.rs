@@ -627,6 +627,15 @@ pub fn lint_with_views(
     lint_components(file, Some(views), |_| true)
 }
 
+/// Which of the file's components the root and the routes draw, themselves included.
+pub fn shown(file: &File) -> Vec<bool> {
+    let screens = file.routes.iter().flat_map(|routes| routes.components());
+    let screens =
+        screens.filter_map(|(name, _)| file.components.iter().position(|c| c.name == name));
+    let root = (!file.components.is_empty()).then_some(0);
+    reached(file, root.into_iter().chain(screens).collect())
+}
+
 /// Which of the file's components those at `todo` draw, themselves included.
 pub(crate) fn reached(file: &File, mut todo: Vec<usize>) -> Vec<bool> {
     let mut reached = vec![false; file.components.len()];

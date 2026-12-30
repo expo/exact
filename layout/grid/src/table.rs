@@ -6,7 +6,7 @@ use crate::no_std_prelude::*;
 use crate::placement::Item;
 use crate::sizing::TrackFit;
 use crate::table_columns::{CellWidths, TableColumns};
-use crate::table_rows::TableRows;
+use crate::table_rows::{Holder, TableRows};
 use crate::tracks::{Contribution, Track};
 use crate::{GridFrame, MAX_GRID_TRACKS};
 use exact_layout::*;
@@ -194,28 +194,42 @@ pub(crate) enum TableTracks {
 
 impl TableTracks {
     #[cold]
-    pub fn new(axis: usize, count: usize, style: &BoxStyle, kind: &QuestionKind) -> Box<Self> {
+    pub fn new(
+        axis: usize,
+        count: usize,
+        style: &BoxStyle,
+        kind: &QuestionKind,
+        again: bool,
+    ) -> Box<Self> {
         Box::new(if axis == 0 {
-            let shares = style.part != Some(BoxPart::NestedTable)
-                || !matches!(kind, QuestionKind::Intrinsic(input) if !input.fits_nested_table);
+            // A table as wide as its `max-content` leaves the percentages out, as in browsers.
+            let shares = style.size[0] != LengthValue::Keyword(SizeKeyword::MaxContent)
+                && (style.part != Some(BoxPart::NestedTable)
+                    || !matches!(kind, QuestionKind::Intrinsic(input) if !input.fits_nested_table));
             Self::Columns(TableColumns::new(count, shares))
         } else {
             // The caption is outside an authored height, and inside the size a parent
-            // gives the table (CSS Tables 3 §2.1).
+            // gives the table (CSS Tables 3 §2.1) or an earlier pass found.
             let given = match kind {
                 QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.fixed[1],
                 QuestionKind::Intrinsic(_) => None,
             };
-            let inside = given.is_some();
+            let inside = again || given.is_some();
             Self::Rows(TableRows::new(count, inside))
         })
     }
 
     #[cold]
-    pub fn step(&mut self, fit: &TrackFit, tracks: &mut [Track]) -> bool {
+    pub fn step(&mut self, fit: &mut TrackFit, tracks: &mut [Track]) -> bool {
         match self {
             Self::Columns(columns) => columns.step(fit.gap, fit.basis, fit.min_content, tracks),
-            Self::Rows(rows) => rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks),
+            Self::Rows(rows) => {
+                let done = rows.step(fit.gap, fit.basis.unwrap_or(fit.min), tracks);
+                if let Some(captions) = rows.captions_alone(fit.gap).filter(|_| done) {
+                    fit.keep_below(captions);
+                }
+                done
+            }
         }
     }
 }
@@ -273,12 +287,110 @@ impl GridFrame {
         }
     }
 
+    fn table_rows(&self) -> Option<&TableRows> {
+        match self.axes[1].as_ref()?.table.as_deref()? {
+            TableTracks::Rows(rows) => Some(rows),
+            TableTracks::Columns(_) => None,
+        }
+    }
+
+    /// How far the insets of a part and of the row and row group around it move the part
+    /// (CSS Position 3 §3.3). The next child is its fragment.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn part_shift(
+        &mut self,
+        ctx: &StepContext<'_>,
+        item: Item,
+    ) -> Result<LayoutPoint, UnitDiagnostic> {
+        let style = ctx.tree.style(item.node);
+        let rows = self.range(item, 1);
+        let level = match style.part {
+            Some(
+                BoxPart::TableCaption
+                | BoxPart::TableHead
+                | BoxPart::TableBody
+                | BoxPart::TableFoot,
+            ) => 0,
+            Some(BoxPart::TableRow) => 1,
+            _ => 2,
+        };
+        let parts = self.table_rows().unwrap();
+        let around = parts.around(rows.start, level).next();
+        let mut shift = around.map_or_else(LayoutPoint::default, |part| part.shift);
+        if style.position == Position::Relative {
+            let geometry = self.geometry.as_ref().unwrap();
+            // The table's content box counts the spacing at its edges.
+            let spacing = |axis: usize| geometry.edges[axis] - geometry.box_edges[axis];
+            let inner = self.axes[0].as_ref().unwrap().fit.inner;
+            let basis = if level == 0 {
+                // The box around caption and table has a height only where its container gives it
+                // one (CSS 2 §17.4). For a row group the height by the table's ratio counts too.
+                let counts = match &self.kind {
+                    QuestionKind::Layout(space) | QuestionKind::Measure(space)
+                        if style.part == Some(BoxPart::TableCaption) =>
+                    {
+                        geometry.definite_block && space.fixed[1].is_some()
+                    }
+                    _ => geometry.definite_block || ctx.tree.style(ctx.node).aspect_ratio.is_some(),
+                };
+                let height = geometry.basis[1].filter(|_| counts);
+                [
+                    Some(inner + spacing(0)),
+                    height.map(|height| height + spacing(1)),
+                ]
+            } else {
+                [Some(inner), parts.own_height(rows.start, level == 1)]
+            };
+            let own = relative_offset(style.inset, basis, geometry.writing, ctx.tree.calc_table())?;
+            shift.x = shift.x + own.x;
+            shift.y = shift.y + own.y;
+        }
+        if level < 2
+            && style.part != Some(BoxPart::TableCaption)
+            && (style.contains_fixed || style.position != Position::Static)
+        {
+            let at = self.children.len();
+            if let Some(TableTracks::Rows(parts)) =
+                self.axes[1].as_mut().unwrap().table.as_deref_mut()
+            {
+                parts.holders[level].push(Holder { rows, at, shift });
+            }
+        }
+        Ok(shift)
+    }
+
+    /// The row, or else the row group, that contains a box of that `position` in this `part` of
+    /// the table, which has been placed.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn row_container(
+        &self,
+        ctx: &StepContext<'_>,
+        part: NodeKey,
+        position: Position,
+    ) -> Option<PositioningContainer> {
+        let is_part = |&at: &usize| {
+            let placed = self.children.get(at).unwrap();
+            ctx.arena.with(placed.fragment, |f| f.node == part)
+        };
+        let at = (0..self.children.len()).rev().find(is_part)?;
+        let row = self.range(self.item(at), 1).start;
+        self.table_rows()?.around(row, 2).find_map(|part| {
+            let placed = self.children.get(part.at)?;
+            ctx.arena.with(placed.fragment, |fragment| {
+                let style = ctx.tree.style(fragment.node);
+                style
+                    .contains_positioned(position)
+                    .then(|| PositioningContainer::new(placed.offset, fragment, style))
+            })
+        })
+    }
+
     /// Whether the table's own height makes a cell higher than its contents. Percentages in
     /// the cell then have a basis, as in the pinned browser.
     pub(crate) fn table_grows_cell(&self, cell: NodeKey, height: LayoutUnit) -> bool {
-        match self.axes[1].as_ref().unwrap().table.as_deref() {
-            Some(TableTracks::Rows(rows)) => rows.contents.get(&cell).is_some_and(|v| *v < height),
-            _ => false,
-        }
+        self.table_rows()
+            .is_some_and(|rows| rows.contents.get(&cell).is_some_and(|v| *v < height))
     }
 }

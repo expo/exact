@@ -145,7 +145,7 @@
       "options": {
         "items": {
           "optional": false,
-          "type": "ClipboardItem[]",
+          "type": "ClipboardItem[256]",
           "wire": {
             "item": {
               "kind": "named",
@@ -404,6 +404,7 @@
           "swift/Sanitizer.swift",
           "swift/Write.swift",
           "swift/WriteHtml.swift",
+          "swift/WritePng.swift",
           "swift/WriteText.swift"
         ]
       },
@@ -527,13 +528,7 @@
         ]
       },
       "grants": [],
-      "linkUnit": "exact_clipboard_paste",
-      "targetRefusals": {
-        "android": "Use `readImage` on iOS and macOS. On `android`, omit the Paste picture button.",
-        "linux": "Use `readImage` on iOS and macOS. On `linux`, omit the Paste picture button.",
-        "web": "Use `readImage` on iOS and macOS. On `web`, omit the Paste picture button.",
-        "windows": "Use `readImage` on iOS and macOS. On `windows`, omit the Paste picture button."
-      }
+      "linkUnit": "exact_clipboard_paste"
     }
   },
   "streams": {

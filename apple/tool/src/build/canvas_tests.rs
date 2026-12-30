@@ -552,7 +552,7 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
 }
 
 #[test]
-fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
+fn resident_canvas_captures_presses_and_hover_without_a_reader_in_the_initial_plan() {
     let plan = contract::compile(include_str!("../../tests/canvas/resident/app.contract")).unwrap();
     let standalone = Host::Standalone {
         declares_activities: false,
@@ -573,6 +573,15 @@ fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
         let swift = config
             .swift_input_flags()
             .any(|flag| flag == "CANVAS_FIELD_EVENTS");
+        assert_eq!(config.hover_look, resident);
+        assert_eq!(rust.contains("exact_hover_pointer"), resident);
+        assert_eq!(config.hover, resident);
+        if let Host::Resident(kind) = host {
+            assert!(config
+                .resident_swift_defines(kind)
+                .iter()
+                .any(|flag| flag == "HOVER"));
+        }
         assert_eq!(rust.contains("exact_press_detail"), resident);
         assert_eq!(rust.contains("exact_canvas_field_events"), resident);
         assert_eq!(swift, resident);
@@ -609,8 +618,12 @@ fn a_development_host_takes_the_keys_of_the_apps_canvas() {
 }
 
 #[test]
-fn canvas_composition_uses_the_shown_native_entry() {
-    for handler in ["input=edit", "compositionend=finish"] {
+fn canvas_inline_cancel_and_composition_use_the_shown_native_entry() {
+    for handler in [
+        "value=text input=edit",
+        "value=text compositionend=finish",
+        r#"type="search" bind=text cancel=clear"#,
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state text = ""
@@ -618,10 +631,12 @@ fn canvas_composition_uses_the_shown_native_entry() {
     text = value
   action finish(value: string):
     text = value
+  action clear:
+    text = ""
   view:
     column:
       canvas surface=rectangle(2) width=12 height=12
-      input value=text {handler} aria-label="Word"
+      input {handler} aria-label="Word"
 "#
         ))
         .unwrap();

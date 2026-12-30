@@ -28,6 +28,33 @@ fn an_aligned_box_is_no_narrower_than_its_content() {
     );
 }
 
+/// So it is for a float, and the columns of an empty grid are content too. Firefox does not align
+/// blocks; both browsers give these sizes.
+#[test]
+fn a_float_and_an_empty_grid_are_no_narrower_than_their_content() {
+    let mut float = ratio(Display::Block, 1., 2.);
+    float.float = FloatSide::Left;
+    float.size[1] = px(40.);
+    let mut small = style(Display::Block);
+    small.size = [px(30.), px(15.)];
+    let mut page = style(Display::Block);
+    page.size[1] = px(50.);
+    let root = [0., 0., 320., 50.];
+    for (minimum, width) in [(LengthValue::Auto, 30.), (px(0.), 20.)] {
+        float.min_size[0] = minimum;
+        let around = node(float.clone(), vec![node(small.clone(), vec![])]);
+        assert_boxes(
+            node(page.clone(), vec![around]),
+            &[root, [0., 0., width, 40.], [0., 0., 30., 15.]],
+        );
+    }
+    let mut grid = columns(Display::Grid, &[24.]);
+    grid.aspect_ratio = Some(AspectRatio::new(1., 2.));
+    grid.size[1] = px(20.);
+    let centred = node(justify(grid, AlignSelf::Center), vec![]);
+    assert_boxes(node(page, vec![centred]), &[root, [148., 0., 24., 20.]]);
+}
+
 /// `justify-self` fits a text with a ratio to its content also under a keyword limit, as in
 /// Chromium. Firefox does not align blocks.
 #[test]
@@ -1331,6 +1358,62 @@ fn a_stretched_ratio_gives_its_content_a_height_for_the_columns() {
                     [width, 0., 320. - width, height],
                 ],
             );
+        }
+    }
+}
+
+/// Such a minimum adds nothing to the narrowest width of the content, so a parent as wide as its
+/// content or a column can be narrower than the content unwrapped.
+#[test]
+fn a_fit_content_minimum_wraps_the_content_of_a_box_with_a_ratio() {
+    let mut item = ratio(Display::Block, 1., 3.);
+    item.min_size[0] = LengthValue::Keyword(SizeKeyword::FitContent);
+    let narrow = |display| {
+        let mut parent = style(display);
+        parent.size[0] = px(90.);
+        parent
+    };
+    let mut fitted = style(Display::Block);
+    fitted.size[0] = MIN_CONTENT;
+    let mut absolute = style(Display::Block);
+    absolute.position = Position::Absolute;
+    let mut around = narrow(Display::Block);
+    around.position = Position::Relative;
+    for is_text in [true, false] {
+        let inner = || {
+            if is_text {
+                text(item.clone())
+            } else {
+                node(item.clone(), vec![text(style(Display::Block))])
+            }
+        };
+        let between = |s: &BoxStyle| node(s.clone(), vec![inner()]);
+        let plain = style(Display::Block);
+        for (parent, width, around) in [
+            (between(&fitted), 40., vec![[0., 0., 40., 120.]]),
+            (
+                between(&narrow(Display::Grid)),
+                90.,
+                vec![[0., 0., 90., 270.]],
+            ),
+            (
+                node(narrow(Display::Flex), vec![between(&plain)]),
+                90.,
+                vec![[0., 0., 90., 270.]; 2],
+            ),
+            (
+                node(around.clone(), vec![between(&absolute)]),
+                90.,
+                vec![[0., 0., 90., 0.], [0., 0., 90., 270.]],
+            ),
+        ] {
+            let mut expected = vec![[0., 0., 320., around[0][3]]];
+            expected.extend(around);
+            expected.push([0., 0., width, 3. * width]);
+            if !is_text {
+                expected.push([0., 0., width, if width == 40. { 80. } else { 48. }]);
+            }
+            assert_boxes(block(parent), &expected);
         }
     }
 }

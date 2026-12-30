@@ -37,6 +37,12 @@ impl List {
         )
     }
 
+    // Every row reads the binding in project_selection, outside the bytecode
+    // that proves which slots the row compares with its key.
+    pub(super) fn bound_selection_changed(&self, p: &Plan, changed: &BTreeSet<usize>) -> bool {
+        Binding::at(p, self.site.region).is_some_and(|b| changed.contains(&(b.keys.0 as usize)))
+    }
+
     // The committed keys are sorted by position. A recycled row can find its
     // selection without scanning all the keys or evaluating the row key again.
     pub(super) fn project_selection(
@@ -302,6 +308,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 self.styles.as_deref(),
                 state.theme.as_ref(),
                 region.descriptions,
+                state.no_grid,
                 &refused_style,
             );
             let program = rows::Program::new::<SELECT>(
@@ -622,6 +629,7 @@ impl data::Staging<'_> {
                     styles,
                     self.state.theme.as_ref(),
                     region.descriptions,
+                    self.state.no_grid,
                     refused_style,
                 );
                 let program = rows::Program::new::<SELECT>(

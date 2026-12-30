@@ -5,6 +5,7 @@
 const picture = (facingMode) => ({ facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } });
 
 const refuse = (code, message, reason = 'failed') => Object.assign(new Error(message), { code, reason });
+const off = () => refuse('CameraUnavailable', 'The camera is off.');
 
 function refusal(error) {
   // A `DOMException` has a number as its `code`.
@@ -217,6 +218,28 @@ class Viewfinder {
         this.video.addEventListener('resize', done, { once: true });
         signal.addEventListener('abort', done);
       });
+      /*reports{*/
+      if (signal.aborted) return;
+      const report = () => {
+        const {width, height, frameRate, facingMode} = track.getSettings?.() ?? {};
+        const {videoWidth, videoHeight} = this.video;
+        if (!videoWidth || !videoHeight) return;
+        // Track capabilities give independent limits, never a list of size and rate pairs.
+        const range = track.getCapabilities?.()?.frameRate;
+        const complete = Number.isFinite(range?.min) && Number.isFinite(range?.max);
+        this.events.emit('settingschange', {
+          settings: {
+            width: Number.isInteger(width) && width > 0 ? width : videoWidth,
+            height: Number.isInteger(height) && height > 0 ? height : videoHeight,
+            frameRate: Number.isFinite(frameRate) && frameRate >= 0 ? frameRate : undefined,
+            facingMode,
+          },
+          capabilities: {frameRate: complete ? range : undefined, formats: []},
+        });
+      };
+      this.video.addEventListener('resize', report, {signal});
+      report();
+      /*}else{*//*}reports*/
     } catch (error) {
       if (!signal.aborted) this.fail(signal, refusal(error));
     }
@@ -227,20 +250,24 @@ class Viewfinder {
     this.refused = this.running;
     this.error = error;
     this.sync();
-    this.events.emit('unavailable', error.reason ?? 'failed');
+    this.events.emit('unavailable', error.reason);
   }
 
-  /** The visible part of the picture as a JPEG, upright and without the mirror. */
-  async photo() {
+  async open() {
     // A press on the shutter asks again after a refusal.
     this.refused = null;
     this.press.abort();
     this.sync();
-    // Another camera can replace the one that is starting.
+    // Another camera can replace one that is starting.
     for (let ready; ready !== this.ready; ) await (ready = this.ready);
     if (this.error) throw this.error;
-    const { videoWidth, videoHeight, clientWidth, clientHeight, srcObject } = this.video;
-    if (!srcObject || !videoWidth || !videoHeight || !clientWidth || !clientHeight) throw refuse('CameraUnavailable', 'The camera is off.');
+    return this.video;
+  }
+
+  /** The visible part of the picture as a JPEG, upright and unmirrored. */
+  async photo() {
+    const { videoWidth, videoHeight, clientWidth, clientHeight, srcObject } = await this.open();
+    if (!videoWidth || !videoHeight || !clientWidth || !clientHeight) throw off();
     const fill = this.fit === 'cover' ? Math.max : Math.min;
     const scale = this.zoom * fill(clientWidth / videoWidth, clientHeight / videoHeight);
     const width = Math.min(videoWidth, clientWidth / scale), height = Math.min(videoHeight, clientHeight / scale);
@@ -250,7 +277,7 @@ class Viewfinder {
     const left = (videoWidth - width) / 2, top = (videoHeight - height) / 2;
     canvas.getContext('2d').drawImage(this.video, left, top, width, height, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.92));
-    if (this.video.srcObject !== srcObject) throw refuse('CameraUnavailable', 'The camera is off.');
+    if (this.video.srcObject !== srcObject) throw off();
     if (!blob) throw refuse('CameraUnavailable', 'The camera gave no picture.');
     return blob;
   }

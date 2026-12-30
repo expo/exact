@@ -1,9 +1,8 @@
 //! Build and pin the selected live query worker.
 use super::*;
 pub(super) use exact_engine_carrier::live::{selection, Selection};
-use exact_engine_carrier::{app_lock, built_queries, query_inputs, Supply};
+use exact_engine_carrier::{app_lock, built_queries, Supply};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 
 /// The digest of the app's lock, if the SDK's alone does not decide the worker.
 fn lock(input: &Selection) -> Result<Option<String>, String> {
@@ -23,7 +22,7 @@ fn lock(input: &Selection) -> Result<Option<String>, String> {
 /// serves nothing.
 pub(super) fn refuse_grants(root: &Path) -> Result<(), String> {
     match contract::data_grants(root)?.lines().next() {
-        Some(line) => Err(format!("A Linux app with live activities or a Rust drawing cannot serve `{line}` to its Rust data source. Remove the grant, or the activities and the drawing.")),
+        Some(line) => Err(format!("A Linux app with live activities or a Rust drawing cannot serve `{line}` to its Rust data source. Remove the grant or those parts of the app.")),
         None => Ok(()),
     }
 }
@@ -32,9 +31,11 @@ pub(super) fn refuse_grants(root: &Path) -> Result<(), String> {
 pub(super) fn pin(root: &Path, app: &mut api::App) -> Result<(), String> {
     if let Some(receipt) = api::live::receipt(app) {
         let lock = lock(&selection(root, &receipt.package)?)?;
-        let plain = matches!(&app.payload, Some(api::Payload::Queries(_)))
-            && api::live::drawing(app).is_none();
-        if !plain {
+        let serves = matches!(
+            &app.payload,
+            Some(api::Payload::Queries(_) | api::Payload::Providers(_))
+        ) && api::live::drawing(app).is_none();
+        if !serves {
             refuse_grants(root)?;
         }
         api::live::pin(app, lock, contract::data_grants(root)?);
@@ -51,22 +52,6 @@ pub(super) fn check_lock(root: &Path, app: &api::App) -> Result<(), String> {
         return Err("Cargo.lock changed during the build. Build again.".into());
     }
     Ok(())
-}
-
-/// The files and folders that decide the worker of the app at `root`, if it brings any beside its
-/// data crate.
-pub(super) fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
-    let manifest = contract::Manifest::read(root)?;
-    let package = manifest.json.pointer("/rust/module/package");
-    let package = package.and_then(|name| name.as_str());
-    let Some(package) = package.filter(|_| !root.join("rust").exists()) else {
-        return Ok(BTreeSet::new());
-    };
-    let input = selection(root, package)?;
-    if input.supply == Supply::Sdk {
-        return Ok(BTreeSet::new());
-    }
-    query_inputs(&input.data, &input.package, &input.sdk, input.supply)
 }
 
 pub(super) fn build(root: &Path, app: &api::App, release: bool) -> Result<Option<PathBuf>, String> {

@@ -289,7 +289,7 @@ fn a_label_alone_selects_the_native_form_table() {
 }
 
 #[test]
-fn grouped_labels_choose_switches_and_accept_time_inputs() {
+fn grouped_labels_respect_checkbox_roles_and_accept_time_inputs() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
     let compile = |setting: &str| {
@@ -297,17 +297,17 @@ fn grouped_labels_choose_switches_and_accept_time_inputs() {
         std::fs::write(&entry, source).unwrap();
         contract::compile_path_ported_for_target(&entry, "ios")
     };
-    for setting in [
-        "label:\n          text \"Reminder\"\n          input type=\"checkbox\" role=\"checkbox\"",
-        "row:\n          label:\n            text \"Reminder\"\n            input type=\"checkbox\"",
+    for (setting, switch) in [
+        ("label:\n          text \"Chapter\"\n          input type=\"checkbox\" role=\"checkbox\"", false),
+        ("label:\n          text \"Reminder\"\n          input type=\"checkbox\"", true),
+        ("row:\n          label:\n            text \"Reminder\"\n            input type=\"checkbox\"", true),
     ] {
         let contract::PortCompiled::Ordinary(plan, _) = compile(setting).unwrap() else {
             unreachable!()
         };
-        assert!(
-            crate::selection::switch_control(&plan, false, false),
-            "{setting}"
-        );
+        assert_eq!(exact_core_plan::needs_checkbox(&plan), !switch, "{setting}");
+        assert_eq!(crate::selection::switch_control(&plan, false, false), switch, "{setting}");
+        assert!(crate::selection::control_label(&plan), "{setting}");
     }
     compile("label:\n          text \"Time\"\n          input type=\"time\"").unwrap();
 }

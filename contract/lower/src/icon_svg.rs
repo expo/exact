@@ -379,17 +379,9 @@ pub(crate) fn read(text: &str) -> Result<Svg, String> {
         }
     }
     let view_box = view_box.ok_or("it has no `<svg>` with a viewBox (or a width and height)")?;
-    let numbers: Vec<f64> = view_box
-        .split([' ', ','])
-        .filter(|s| !s.is_empty())
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .map_err(|_| format!("its viewBox `{view_box}` is not four numbers"))?;
-    if numbers.len() != 4 || numbers[2] <= 0.0 || numbers[3] <= 0.0 {
-        return Err(format!(
-            "its viewBox `{view_box}` is not four numbers, a positive size"
-        ));
-    }
+    let numbers = exact_num::number_list::<4>(&view_box)
+        .filter(|[_, _, width, height]| *width > 0.0 && *height > 0.0)
+        .ok_or_else(|| format!("its viewBox `{view_box}` is not four numbers, a positive size"))?;
     if paths.is_empty() && why.is_empty() {
         return Err("it has no `<path>`".into());
     }

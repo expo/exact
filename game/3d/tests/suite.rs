@@ -72,6 +72,9 @@ mod cluster_slices;
 mod clusters;
 #[path = "compressed_models.rs"]
 mod compressed_models;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "converted_models.rs"]
+mod converted_models;
 #[path = "cover.rs"]
 mod cover;
 #[path = "culling.rs"]
@@ -93,6 +96,14 @@ mod glossy;
 mod glow;
 #[path = "ibl_and_surface_fx.rs"]
 mod ibl_and_surface_fx;
+#[path = "joint_turns.rs"]
+mod joint_turns;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "large_pictures.rs"]
+mod large_pictures;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "late_models.rs"]
+mod late_models;
 #[path = "light.rs"]
 mod light;
 #[path = "lobe.rs"]
@@ -115,6 +126,8 @@ mod model_lifecycle;
 mod model_measure;
 #[path = "model_setup.rs"]
 mod model_setup;
+#[path = "morphs.rs"]
+mod morphs;
 #[path = "overrides.rs"]
 mod overrides;
 #[path = "palette_timing.rs"]

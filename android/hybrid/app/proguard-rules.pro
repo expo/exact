@@ -26,8 +26,11 @@
 -keep class exact.android.SliderKt
 -keep class exact.android.SpinbuttonKt
 -keep class exact.android.StateWordsKt
+-keep class exact.android.ButtonValueKt
+-keep class exact.android.InterestKt
 -keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.DropHost
 -keep class exact.android.FileInputHost
 -keep class exact.android.ShowPickerKt
 -keep class exact.android.TimePickerKt
@@ -109,6 +112,10 @@
 -keep class exact.android.PlayerNative {
     public static native <methods>;
 }
+-keep class exact.android.PictureNative {
+    public static native <methods>;
+}
+-keep class exact.android.CanvasCaptures
 -keep class exact.android.SchemeNative {
     public static native <methods>;
 }
@@ -121,6 +128,15 @@
 }
 -keep class exact.android.CompositionNative {
     public static native <methods>;
+}
+-keep class exact.android.KeptSecretsNative {
+    public static native <methods>;
+}
+-keep class exact.android.KeptSecretsCipher {
+    public byte[] seal(boolean, java.lang.String, byte[]);
+}
+-keep class exact.android.QueryFolders {
+    public java.lang.String folder(int);
 }
 -keep class exact.android.RustSources {
     public static native <methods>;
@@ -138,10 +154,16 @@
 -keep class exact.android.ExitNative {
     public static native <methods>;
 }
+-keep class exact.android.FocusNative {
+    public static native <methods>;
+}
 -keep class exact.android.KeyNative {
     public static native <methods>;
 }
 -keep class exact.android.KeyframesNative {
+    public static native <methods>;
+}
+-keep class exact.android.ListNative {
     public static native <methods>;
 }
 -keep class exact.android.LayoutNative {
@@ -158,6 +180,9 @@
     public static <methods>;
 }
 -keep class exact.android.DynamicPaletteNative {
+    public static native <methods>;
+}
+-keep class exact.android.AtomNative {
     public static native <methods>;
 }
 -keep class exact.android.MarkdownNative {
@@ -200,6 +225,9 @@
     private static native <methods>;
     private void onNativeMessage();
     private byte[] onNativeGlyph(java.lang.String, int, boolean, float, java.lang.String);
+}
+-keep class exact.android.WorldMotionNative {
+    public static native <methods>;
 }
 -keep class exact.android.SurfaceNative {
     public static native <methods>;

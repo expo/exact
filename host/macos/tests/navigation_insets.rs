@@ -169,6 +169,105 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
     run_swift(&source, Some(header));
 }
 
+#[test]
+fn macos_links_reader_lines_only_with_a_custom_font_and_selection() {
+    let cfg = MacosAppConfig::defaults_for("Lines");
+    let area = r#"textarea aria-label="Note" field-sizing="content" font-family="Poppins""#;
+    let reader = r#"text "Title" font-family="Poppins" user-select="text""#;
+    let both = format!("column:\n      {area}\n      {reader}");
+    for (view, editor, selection) in [
+        (area, true, false),
+        (reader, false, true),
+        (both.as_str(), true, true),
+        (r#"text "Title" user-select="text""#, false, false),
+        (r#"text "Title" font-family="Poppins""#, false, false),
+    ] {
+        let source = format!("component App:\n  view:\n    {view}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &cfg, true));
+        assert_eq!(
+            links.contains("func installLines<"),
+            editor || selection,
+            "{view}"
+        );
+        assert_eq!(links.contains("class EditorLines:"), editor, "{view}");
+        assert_eq!(links.contains("class ReaderLines:"), selection, "{view}");
+        assert_eq!(
+            links.contains("func readerPill(_ bounds:"),
+            selection,
+            "{view}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_inline_and_selectable_line_boxes() {
+    // Compile the reader up to its scene bindings. Drive display and resizing offscreen.
+    let paragraph = include_str!("../swift/SelectableParagraph.swift");
+    let (view, scene) = paragraph
+        .split_once("  @inline(__always) static func isReader")
+        .unwrap();
+    let hooks = &scene[scene
+        .find("@inline(__always) private func placeAtoms")
+        .unwrap()..];
+    let source = [
+        include_str!("../../../apple/selection/ParagraphStorage.swift"),
+        include_str!("../../../apple/selection/NoParagraphLinks.swift"),
+        view,
+        "}",
+        hooks,
+        include_str!("../../../apple/swift/FittingWidth.swift"),
+        include_str!("../../../apple/fonts/NormalBox.swift"),
+        include_str!("../../../apple/fonts/AtomPill.swift"),
+        include_str!("../../../apple/fonts/NoAtomPress.swift"),
+        include_str!("../../../apple/fonts/ShownWords.swift"),
+        include_str!("../../../apple/fonts/RunRoom.swift"),
+        include_str!("../swift/NormalLine.swift"),
+        include_str!("../../../apple/fonts/LayoutLines.swift"),
+        include_str!("../../../apple/fonts/ReaderLayout.swift"),
+        include_str!("../swift/ReaderMetrics.swift"),
+        include_str!("../../../apple/tests/swift/ReaderLines.swift"),
+    ]
+    .join("\n");
+    run_appkit(&[
+        &source,
+        r#"MainActor.assumeIsolated {
+  let failures = checkReaderLines()
+  precondition(failures.isEmpty, failures.joined(separator: "\n"))
+}"#,
+    ]);
+    for (find, replace, expected) in [
+        ("resizeReader(textLayoutManager)", "", "wrapped at 240"),
+        (
+            "guard text.length > 0, fonts.contains(where: needsLineBox)",
+            r#"guard text.length > 0, !text.string.contains("\u{FFFC}"), fonts.contains(where: needsLineBox)"#,
+            "reader picture",
+        ),
+        (
+            "readerDescent(bounds.minY)",
+            "bounds.minY",
+            "reader picture",
+        ),
+        (
+            "rect.size.height = bounds.maxY.rounded() - rect.minY",
+            "",
+            "pill ink",
+        ),
+    ] {
+        let seed = source.replace(find, replace);
+        assert_ne!(seed, source, "{find}");
+        run_appkit(&[
+            &seed,
+            &format!(
+                r#"MainActor.assumeIsolated {{
+  precondition(checkReaderLines().contains {{ $0.hasPrefix("{expected}") }})
+}}"#
+            ),
+        ]);
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_appkit_idle_layer_memory_and_pixel_parity() {
@@ -230,7 +329,10 @@ fn layer_parity(check: &str) {
         include_str!("../../../apple/fonts/NormalBox.swift"),
         include_str!("../swift/NormalLine.swift"),
         include_str!("../swift/GrowingEditor.swift"),
+        include_str!("../../../apple/fonts/LayoutLines.swift"),
         include_str!("../../../apple/fonts/EditorLines.swift"),
+        include_str!("../../../apple/fonts/ReaderLayout.swift"),
+        include_str!("../swift/ReaderMetrics.swift"),
         include_str!("MixedLines.swift"),
         include_str!("../../../apple/fonts/TextLineInk.swift"),
         include_str!("../swift/BitmapCache.swift"),

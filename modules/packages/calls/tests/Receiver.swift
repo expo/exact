@@ -1,7 +1,8 @@
 import CoreFoundation
 import Foundation
 
-@MainActor class ExactModule { func destroy() {} }
+@MainActor public class ExactModule { func destroy() {} }
+public class AVAudioSession {}
 struct CallContext {}
 enum ModuleCallError: Error { case busy(resource: String) }
 struct CallEvent: Sendable {
@@ -9,56 +10,6 @@ struct CallEvent: Sendable {
   let video: Bool
   let token: String
 }
-protocol PKPushRegistryDelegate: AnyObject {}
-protocol CXProviderDelegate: AnyObject {}
-enum PKPushType { case voIP }
-struct PKPushPayload { let dictionaryPayload: [String: Any] }
-struct PKPushCredentials { let token: Data }
-class PKPushRegistry {
-  init(queue: DispatchQueue) {}
-  weak var delegate: CallReceiver?
-  var desiredPushTypes = Set<PKPushType>()
-  @MainActor func send(_ fields: [String: Any], _ done: @escaping () -> Void) {
-    delegate!.pushRegistry(
-      self, didReceiveIncomingPushWith: PKPushPayload(dictionaryPayload: ["exact-call": fields]),
-      for: .voIP, completion: done)
-  }
-}
-class CXProviderConfiguration {
-  var supportsVideo = false
-  var maximumCallGroups = 1
-}
-struct CXHandle {
-  enum Kind { case generic }
-  let type: Kind
-  let value: String
-}
-class CXCallUpdate {
-  var localizedCallerName: String?
-  var remoteHandle: CXHandle?
-  var hasVideo = false
-}
-class CXProvider {
-  enum Reason { case failed }
-  init(configuration: CXProviderConfiguration) {}
-  func setDelegate(_ receiver: CallReceiver, queue: DispatchQueue) {}
-  var reports = [(UUID, CXCallUpdate, (Error?) -> Void)]()
-  var ended = [UUID]()
-  func reportNewIncomingCall(
-    with id: UUID, update: CXCallUpdate, completion: @escaping (Error?) -> Void
-  ) {
-    reports.append((id, update, completion))
-  }
-  func reportCall(with id: UUID, endedAt: Date?, reason: Reason) { ended.append(id) }
-  func invalidate() {}
-}
-class CXAnswerCallAction {
-  let callUUID: UUID
-  init(_ id: UUID) { callUUID = id }
-  func fulfill() {}
-  func fail() { fatalError() }
-}
-class CXEndCallAction: CXAnswerCallAction {}
 
 @main struct Probe {
   @MainActor static func expectBusy(_ module: ExactCallsModule) async throws {
@@ -142,6 +93,43 @@ class CXEndCallAction: CXAnswerCallAction {}
     let final = try await stream.next()
     precondition(final == nil && push.desiredPushTypes.isEmpty)
     try await checkCapacityAndCancellation()
+    await checkWakeAndAudio()
+  }
+
+  @MainActor static func checkWakeAndAudio() async {
+    let module = ExactCallsModule()
+    module.launch()
+    let receiver = module.receiver!
+    let kit = receiver.provider
+    var order = [Int]()
+    var audio = [Bool]()
+    configureCallReceiver(
+      module,
+      open: {
+        order.append(kit.reports.count)
+        return order.count > 2
+      }, audio: { _, active in audio.append(active) })
+    for rejected in [false, true, false] {
+      let id = UUID()
+      await withCheckedContinuation { done in
+        receiver.registry.send(["id": id.uuidString, "displayName": "Caller", "video": false]) {
+          done.resume()
+        }
+        precondition(kit.ended.count == (order.count == 1 ? 0 : 1), "end before acceptance")
+        kit.reports.last!.2(rejected ? CancellationError() : nil)
+      }
+      guard kit.ended == [kit.reports[0].0] else {
+        print("Only the accepted call without a session should end as failed.")
+        exit(1)
+      }
+    }
+    precondition(order == [1, 2, 3])
+    let session = AVAudioSession()
+    receiver.provider(kit, didActivate: session)
+    receiver.provider(kit, didDeactivate: session)
+    module.destroy()
+    receiver.provider(kit, didActivate: session)
+    precondition(audio == [true, false])
   }
 
   @MainActor static func checkCapacityAndCancellation() async throws {

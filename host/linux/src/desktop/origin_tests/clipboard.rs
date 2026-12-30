@@ -186,6 +186,30 @@ fn only_a_press_reads_the_clipboard_or_writes_a_text_in_a_collection() {
     refuses_the_timer_and_reads_for_a_press(&mut notes, &sent.unwrap());
 }
 
+#[test]
+fn enter_in_a_field_copies_in_a_collection() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests/notes");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::copy(fixture.join("app.json"), app.join("app.json")).unwrap();
+    let button = "      button \"Copy the text\"";
+    let field = "      input value=\"\" submit=plain aria-label=\"Words\"\n";
+    let source = std::fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let source = source.replacen(button, &format!("{field}{button}"), 1);
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let mut sent = None;
+    let connect = |_: &Plan, calls: &mut Services| sent = Some(Sent::connect(calls));
+    let mut notes = Notes::open_in(app, None, connect);
+    let sent = sent.unwrap();
+    let _follows = sent.call(CHANGES);
+    let field = notes.wait("Words");
+    let send = |action| notes.input.send(action).unwrap();
+    send(Action::Editor(field, 1, true, None));
+    send(Action::Submit(field, 1));
+    assert_eq!(sent.text(), "Tea at five");
+}
+
 fn refuses_the_timer_and_reads_for_a_press(notes: &mut Notes, sent: &Sent) {
     let _follows = sent.call(CHANGES);
     // The timer that this press starts writes a text and reads.

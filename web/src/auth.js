@@ -166,7 +166,9 @@ function accountFence(error=''){
     }/*}else{*/routeLocals.clear();/*}observers*/
     if(typeof $bv!=='undefined')$bv=$bv.map(v=>v+1);
   }
-  accountGen++;/*views{*/
+  accountGen++;/*shown{*/
+  r._picked?.forEach(url=>URL.revokeObjectURL(url));
+  r._picked=null;/*}else{*//*}shown*//*views{*/
   accountViews();/*}else{*//*}views*//*esm{*/
   /*library{*/$appModP?.then(m=>m['exact:close']?.(),()=>{});/*}else{*//*}library*/
   $appMod=$appModP=null;/*}else{*//*}esm*/

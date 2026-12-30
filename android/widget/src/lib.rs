@@ -5,7 +5,7 @@
 #![cfg(all(exact_native, exact_typography, exact_canvas_images))]
 
 use exact_core_engine::{CoreEngine, HostInputs};
-use exact_core_plan::StyleColumn;
+use exact_core_plan::{Links, StyleColumn, READS};
 use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Verdict, Viewport};
 use exact_plan::input::PlanInput;
 use exact_scene::text::{AxisOffer, ResolvedStyle, WhiteSpace};
@@ -45,8 +45,13 @@ pub struct Moment {
     pub offset: f64,
 }
 
-/// A widget asks for no data and edits no text. Its links read the app's routes.
-type Frame = CoreEngine<false, false, true>;
+/// A widget reads its size, asks for no other data and edits no text. Its links read the app's
+/// routes.
+type Frame = CoreEngine<true, false, true>;
+const LINKS: Links = Links {
+    data: Some(&READS.with_viewport()),
+    ..exact_core_link::ANDROID_STYLES
+};
 
 struct Platform<L>(L);
 
@@ -148,7 +153,7 @@ pub fn frame(
         platform: Box::new(Platform(lines)),
         column: StyleColumn::Web,
     };
-    let mut engine = Frame::product(input, 1, host, exact_core_link::ANDROID_STYLES)?;
+    let mut engine = Frame::product(input, 1, host, LINKS)?;
     let turn = |verdict: Verdict| match verdict {
         Verdict::Accepted | Verdict::Idle => Ok(()),
         verdict => Err(format!("the widget's plan refused a turn: {verdict:?}")),

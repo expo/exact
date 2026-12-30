@@ -15,13 +15,14 @@ import ExactAppModules
       ReadingRun(
         id: "tokyo", base: "東京", reading: "とうきょう",
         spans: [
-          ReadingSpan(id: "capital", start: 1, end: 2)
+          ReadingSpan(id: "east", start: 0, end: 1),
+          ReadingSpan(id: "capital", start: 1, end: 2),
         ]),
       ReadingRun(id: "rest", base: "に行きます。", reading: nil, spans: []),
     ]
     var props = [
       "runs": String(decoding: try JSONEncoder().encode(runs), as: UTF8.self),
-      "revealed": "[]", "scale": "0.45",
+      "revealed": "[]", "scale": "0.45", "singleLine": "false",
     ]
     let instance = try ReadingTextModule.views["reading-text"]!.create(
       module: module, props: props, events: events)
@@ -69,6 +70,73 @@ import ExactAppModules
     precondition(text.accessibilityHelp() == "東京 とうきょう")
     precondition(lines() == hidden && text.selectedRange() == tokyo)
     let store = text.textStorage!
+    props["lang"] = "ja"
+    props["fontFamily"] = "Hiragino Sans"
+    props["fontSize"] = "-exact-scaled(21px, -exact-headline)"
+    props["color"] = "-exact-secondary-label"
+    try instance.setProps(props)
+    page.layoutSubtreeIfNeeded()
+    func face() -> NSFont { store.attribute(.font, at: 3, effectiveRange: nil) as! NSFont }
+    precondition(face().pointSize == 21 && face().familyName == "Hiragino Sans")
+    precondition(
+      store.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor
+        == .secondaryLabelColor)
+    let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+    precondition(store.attribute(language, at: 3, effectiveRange: nil) as? String == "ja")
+    precondition(text.selectedRange() == tokyo && sizes.last!.height > wide.height)
+    props["fontFamily"] = "Missing Reading Face"
+    try instance.setProps(props)
+    precondition(face() == NSFont.systemFont(ofSize: 21))
+    for key in ["lang", "fontFamily", "fontSize", "color"] { props[key] = nil }
+    let table = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent(
+        "../../../modules/schema/src/local/install/reading-text/ReadingStyles.json")
+    let cases = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: table))
+    var failures: [String] = []
+    for row in cases {
+      let key = row[0]
+      let value = row[1]
+      let expected = row[2]
+      var sample = props
+      sample[key] = value
+      do {
+        try instance.setProps(sample)
+      } catch {
+        let field = ["fontSize": "font-size", "fontFamily": "font-family"][key] ?? key
+        if !expected.isEmpty || !String(describing: error).contains(field) {
+          failures.append("\(value) threw \(error)")
+        }
+        continue
+      }
+      let ink = store.attribute(.foregroundColor, at: 3, effectiveRange: nil) as! NSColor
+      func rgba(_ appearance: NSAppearance.Name) -> String {
+        var result = ""
+        NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+          let c = ink.usingColorSpace(.sRGB)!
+          result = [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent]
+            .map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
+        }
+        return result
+      }
+      let matches: Bool
+      switch key {
+      case "fontSize": matches = Double(expected) == face().pointSize
+      case "fontFamily": matches = face().familyName == expected
+      default:
+        switch expected {
+        case "label": matches = ink == .labelColor
+        case "secondary": matches = ink == .secondaryLabelColor
+        default:
+          let pair = expected.components(separatedBy: ",")
+          matches = rgba(.aqua) == pair.first && rgba(.darkAqua) == pair.last
+        }
+      }
+      if expected.isEmpty || !matches { failures.append(value) }
+    }
+    precondition(failures.isEmpty, "\(failures)")
+    try instance.setProps(props)
+    fit(75)
+    precondition(face() == page.bodyFont && text.selectedRange() == tokyo)
     var range = NSRange()
     let ruby =
       store.attribute(
@@ -160,6 +228,47 @@ import ExactAppModules
       }
     }
     precondition(text.string == sentence)
+    let paragraph = props
+    let route = [
+      ("東京", "とうきょう"), ("駅から", nil), ("新宿", "しんじゅく"), ("駅まで", nil),
+    ].map { ReadingRun(id: $0.0, base: $0.0, reading: $0.1, spans: []) }
+    props["runs"] = String(decoding: try JSONEncoder().encode(route), as: UTF8.self)
+    props["revealed"] = #"["東京","新宿"]"#
+    props["singleLine"] = "true"
+    try instance.setProps(props)
+    fit(320)
+    let height = page.bounds.height
+    fit(90)
+    precondition(page.bounds.height == height && Set(lines().map { $0.midY }).count == 1)
+    precondition(text.string.hasPrefix("東京") && text.string.hasSuffix("…"))
+    precondition(!text.string.contains("新") && !text.isSelectable && instance.keyView == nil)
+    precondition(page.hitTest(CGPoint(x: 10, y: 10)) == nil)
+    fit(320)
+    precondition(text.string == "東京駅から新宿駅まで")
+    precondition(text.accessibilityHelp() == nil)
+    fit(1)
+    precondition(page.bounds.height == height && !text.string.contains("…"))
+    fit(20)
+    let spacing =
+      (store.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?
+      .lineSpacing
+    precondition(text.string == "…" && spacing == page.origin.y)
+    let repeated = [
+      ("今日", "きょう"), ("京", "きょう"), ("まで", nil), ("\r\n", nil), ("東京", "とうきょう"),
+    ].map { ReadingRun(id: $0.0, base: $0.0, reading: $0.1, spans: []) }
+    props["runs"] = String(decoding: try JSONEncoder().encode(repeated), as: UTF8.self)
+    props["revealed"] = #"["今日","京","東京"]"#
+    try instance.setProps(props)
+    fit(320)
+    precondition(text.string == "今日京まで  東京")
+    let key = NSAttributedString.Key(kCTRubyAnnotationAttributeName as String)
+    precondition(
+      store.attribute(key, at: 7, effectiveRange: &range) != nil && range == NSRange(7..<9))
+    fit(41)
+    precondition(text.string == "今日…")
+    props = paragraph
+    try instance.setProps(props)
+    precondition(text.isSelectable && instance.keyView === text)
     let adjacent = [
       ("今日", "きょう"), ("食", "た"), ("べる", nil), ("志", "こころざし"), ("承", "うけたまわ"),
     ].map { ReadingRun(id: $0.0, base: $0.0, reading: $0.1, spans: []) }
@@ -170,6 +279,65 @@ import ExactAppModules
       fit(80)
       precondition(text.selectedRange().length == 0)
     }
+    func kana(_ id: String, _ base: String, end: Double = 1) -> ReadingRun {
+      ReadingRun(
+        id: id, base: base, reading: nil,
+        spans: [ReadingSpan(id: id + "-part", start: 0, end: end)])
+    }
+    func city(_ id: String) -> ReadingRun {
+      ReadingRun(
+        id: id, base: "東京", reading: "とうきょう",
+        spans: [
+          ReadingSpan(id: id + "-east", start: 0, end: 1),
+          ReadingSpan(id: id + "-capital", start: 1, end: 2),
+        ])
+    }
+    messages.removeAll()
+    try replace([
+      city("first"), ReadingRun(id: "to", base: "に", reading: nil, spans: []), city("second"),
+    ])
+    let actions = text.accessibilityCustomActions() ?? []
+    precondition(actions.map(\.name) == ["東 1", "京 2", "東 3", "京 4"], "Lookup actions: \(actions)")
+    precondition(text.accessibilityHelp() == nil)
+    text.selectAll(nil)
+    board.clearContents()
+    precondition(text.writeSelection(to: board, types: text.writablePasteboardTypes))
+    precondition(board.string(forType: .string) == "東京に東京" && messages.isEmpty)
+    precondition(actions[3].handler?() == true)
+    precondition(messages.count == 1)
+    let payload = try JSONSerialization.jsonObject(with: Data(messages[0].utf8)) as! [String: Any]
+    precondition(payload["exact:event"] as? String == "activated")
+    precondition(payload["args"] as? [String] == ["second-capital"])
+    precondition(text.selectedRange() == NSRange(0..<5))
+    props["singleLine"] = "true"
+    try instance.setProps(props)
+    precondition(
+      text.accessibilityCustomActions()?.isEmpty != false && !text.isAccessibilityElement())
+    precondition(actions[3].handler?() == false && messages.count == 1)
+    props["singleLine"] = "false"
+    try replace([kana("a", "が")])
+    text.selectAll(nil)
+    func refusal(_ runs: [ReadingRun]) throws -> String {
+      var update = props
+      update["runs"] = String(decoding: try JSONEncoder().encode(runs), as: UTF8.self)
+      do {
+        try instance.setProps(update)
+        return "accepted"
+      } catch {
+        return String(describing: error)
+      }
+    }
+    let stale = try refusal([kana("a", "か\u{3099}")])
+    let split = try refusal([kana("lead", "か"), kana("mark", "\u{3099}")])
+    let spill = try refusal([kana("east", "東", end: 2), kana("capital", "京")])
+    precondition(spill.contains("east-part"))
+    precondition(
+      stale.contains("a-part") && split.contains("lead") && split.contains("one run"),
+      "\(stale), \(split)")
+    precondition(
+      text.string.utf16.elementsEqual("が".utf16) && text.selectedRange() == NSRange(0..<1))
+    try replace([kana("a", "か\u{3099}", end: 2)])
+    precondition(text.string.utf16.count == 2)
     try replace(adjacent)
     let wrapped = lines()
     props["revealed"] = #"["今日","食","志","承"]"#

@@ -1127,19 +1127,66 @@ final class Observe: XCTestCase {
     XCTAssertEqual(editor.value as? String, value)
   }
 
-  func testListMenu() {
+  func testListMenu() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
     defer { app.terminate() }
+    continueAfterFailure = false
+    let archive = app.buttons["Archive"].firstMatch
+    let b = app.staticTexts["B"]
+    XCTAssertTrue(b.waitForExistence(timeout: 5))
+    let closed = b.frame.minX
+    func swipe(_ target: XCUIElement) -> XCUICoordinate {
+      let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: app.frame.width - 62, dy: target.frame.midY))
+      start.press(
+        forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: -272, dy: 0)),
+        withVelocity: 860, thenHoldForDuration: 0)
+      return start
+    }
+    let tap = swipe(b)
+    XCTAssertTrue(app.staticTexts["Archived [-]"].exists)
+    let revealed = NSPredicate { _, _ in b.frame.minX < closed - 60 }
+    let arrival = XCTNSPredicateExpectation(predicate: revealed, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 5), .completed, app.debugDescription)
+    // Only the symbol has the button tint on the trailing half of the row.
+    let shot = XCUIScreen.main.screenshot()
+    let y = b.frame.midY
+    let symbol = try stride(from: app.frame.midX, to: app.frame.maxX, by: 1).contains { x in
+      let rgb = try pixel(CGPoint(x: x, y: y), of: shot)
+      return Int(rgb[2]) - Int(rgb[0]) > 80
+    }
+    XCTAssertTrue(symbol, "The revealed Archive button lost its symbol")
+    tap.tap()
+    XCTAssertTrue(
+      app.staticTexts["Archived [B]"].waitForExistence(timeout: 4), app.debugDescription)
     for (row, keys) in [("D", "D"), ("B", "A,B,C")] {
       let target = app.descendants(matching: .any)[row].firstMatch
       XCTAssertTrue(target.waitForExistence(timeout: 5))
       target.press(forDuration: 1)
-      let archive = app.buttons["Archive"]
-      XCTAssertTrue(archive.waitForExistence(timeout: 4))
+      XCTAssertTrue(
+        archive.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
       archive.tap()
       XCTAssertTrue(app.staticTexts["Archived [\(keys)]"].waitForExistence(timeout: 4))
     }
+    app.buttons["Clear"].tap()
+    b.press(forDuration: 1)
+    let delete = app.buttons["Delete"].firstMatch
+    XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    delete.tap()
+    let alert = app.alerts["Delete B?"]
+    XCTAssertTrue(alert.waitForExistence(timeout: 4))
+    XCTAssertEqual(app.alerts.count, 1)
+    alert.buttons["Cancel"].tap()
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(b.exists)
+    app.buttons["Lock"].tap()
+    let d = app.staticTexts["D"]
+    _ = swipe(d)
+    XCTAssertEqual(d.frame.minX, closed, accuracy: 1)
+    d.press(forDuration: 1)
+    XCTAssertTrue(archive.waitForExistence(timeout: 4))
+    XCTAssertFalse(archive.isEnabled)
   }
 
   func testOneKey() {
@@ -1252,6 +1299,31 @@ final class Observe: XCTestCase {
     let end = CGPoint(x: start.x + 110, y: start.y)
     try touches([[(start, 0), (end, 0.4), (end, 0.6)]])
     XCTAssertTrue(app.staticTexts["Graded Good"].waitForExistence(timeout: 5))
+  }
+
+  /// One drag starts on a grip that also listens for `pointerdown`. The other scrolls its own row
+  /// out of the list.
+  func testLongOrder() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let moved = app.staticTexts["moved"]
+    let first = app.descendants(matching: .any)["grip-r1"]
+    let third = app.descendants(matching: .any)["grip-r3"]
+    XCTAssertTrue(third.waitForExistence(timeout: 10), app.debugDescription)
+    let start = CGPoint(x: third.frame.midX, y: third.frame.midY)
+    let below = CGPoint(x: start.x, y: start.y + 120)
+    try touches([[(start, 0), (below, 0.4), (below, 0.7)]])
+    let listened = moved.wait(for: \.label, toEqual: "r3 at 5, 1 downs", timeout: 5)
+    XCTAssertTrue(listened, "a grip with pointerdown: \(moved.label)")
+    let top = CGPoint(x: first.frame.midX, y: first.frame.midY)
+    let edge = CGPoint(x: top.x, y: app.frame.maxY - 45)
+    try touches([[(top, 0), (edge, 0.5), (edge, 8)]])
+    let far = NSPredicate(format: "label MATCHES 'r1 at [0-9]{2,3}, 1 downs'")
+    let landed = XCTNSPredicateExpectation(predicate: far, object: moved)
+    XCTAssertEqual(XCTWaiter.wait(for: [landed], timeout: 5), .completed, "\(moved.label)")
+    let at = Int(moved.label.split(separator: " ")[2].dropLast()) ?? 0
+    XCTAssertGreaterThan(at, 45, "the drag ended after \(at) rows")
   }
 
   private func pixel(_ point: CGPoint, of picture: XCUIScreenshot) throws -> [UInt8] {

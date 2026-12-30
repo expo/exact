@@ -1,7 +1,7 @@
 //! Measured leaves positioned, beside floats and in lines.
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 fn leaf_registry() -> SolverRegistry {
@@ -895,5 +895,142 @@ fn an_image_of_three_pixels_to_a_point_follows_the_ratio_of_its_pixels_in_a_line
                 }
             }
         }
+    }
+}
+
+/// Words of `word` px on lines 16 px high. Notes each question: a width, or -1 for the widest.
+struct Lines {
+    natural: i32,
+    word: i32,
+    /// Whether the widest can be asked alone, as of a text without other sizes to keep.
+    alone: bool,
+    /// Whether an answer on one line tells how wide that line is.
+    tells: bool,
+    /// Lines that a forced break adds.
+    breaks: i32,
+    one: Rc<Cell<bool>>,
+    asked: Rc<RefCell<Vec<i32>>>,
+}
+
+impl MeasureLeaf for Lines {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        if self.alone {
+            self.asked.borrow_mut().push(-1);
+        }
+        let size = [px(self.natural), px(16 * (1 + self.breaks)), px(12)];
+        Ok(self.alone.then_some(size))
+    }
+    fn width_invariant_from(&self) -> Option<LayoutUnit> {
+        (self.tells && self.one.get()).then(|| px(self.natural))
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let w = known[0].expect("no box here asks for a longest word");
+        self.asked.borrow_mut().push(w.raw() / 64);
+        let fit = (w.raw() / 64 / self.word).max(1) * self.word;
+        let lines = (self.natural + fit - 1) / fit;
+        self.one.set(lines == 1);
+        let mut m = LeafMetrics::fixed([w, px(16 * (lines + self.breaks))]);
+        m.baseline = Some(px(12));
+        Ok(m)
+    }
+}
+
+/// Lays the text out at each width, and expects the boxes of a new page. Returns what was asked at
+/// each of them.
+fn asked_at(text: &Lines, flex: bool, widths: &[i32]) -> Vec<Vec<i32>> {
+    let page = |asked: &Rc<RefCell<Vec<i32>>>| {
+        let mut tree = SimpleTree::default();
+        let mut style = block();
+        if flex {
+            (style.display, style.flex_direction) = (Display::Flex, FlexDirection::Column);
+        }
+        let root = tree.insert(None, style);
+        let mut style = block();
+        style.leaf_sizing = LeafSizing::BlockText;
+        let leaf = tree.insert(Some(root), style);
+        let (one, asked) = (Rc::default(), asked.clone());
+        let source = Lines {
+            one,
+            asked,
+            ..*text
+        };
+        let epoch = tree.epoch(leaf);
+        tree.set_measured_leaf(leaf, epoch, Some(Rc::new(source)))
+            .unwrap();
+        let job = LayoutReleases::default().into_job(1, 1, tree, leaf_registry());
+        (job, root)
+    };
+    let solver = if flex { Solver::Flex } else { Solver::Block };
+    let height = |job: &mut LayoutSession, root, width| {
+        job.start(root, space(width), solver).unwrap();
+        let answer = finish(job, u32::MAX);
+        job.arena().get(answer.root).size.height
+    };
+    let asked = Rc::default();
+    let (mut job, root) = page(&asked);
+    let mut all = Vec::new();
+    for &width in widths {
+        let now = height(&mut job, root, width);
+        all.push(asked.take());
+        let (mut fresh, root) = page(&Rc::default());
+        assert_eq!(
+            now,
+            height(&mut fresh, root, width),
+            "{width} of {widths:?}"
+        );
+    }
+    all
+}
+
+/// A text of one line is asked for its widest width at the second width, and at no later one that
+/// this line fits. The nearest texts whose line does not tell that much are asked as before.
+#[test]
+fn a_line_asked_at_a_second_width_answers_for_every_width_it_fits() {
+    let line = || Lines {
+        natural: 100,
+        word: 20,
+        alone: true,
+        tells: false,
+        breaks: 0,
+        one: Rc::default(),
+        asked: Rc::default(),
+    };
+    let none = || vec![];
+    for flex in [false, true] {
+        let asked = |text: Lines, widths: &[i32]| asked_at(&text, flex, widths);
+        // Narrower, wider, and as wide as the line.
+        let widths = [300, 200, 400, 100, 300];
+        let expected = [vec![300], vec![-1], none(), none(), none()];
+        assert_eq!(asked(line(), &widths), expected);
+        // Narrower than the line: a question more, once.
+        let expected = [vec![300], vec![-1, 99], vec![60], none(), vec![98]];
+        assert_eq!(asked(line(), &[300, 99, 60, 100, 98]), expected);
+        // The widest width is known, and the line does not fit.
+        let expected = [vec![300], vec![-1], vec![99]];
+        assert_eq!(asked(line(), &[300, 200, 99]), expected);
+        // Two lines at the first width.
+        let expected = [vec![80], vec![90], vec![200], vec![-1], none()];
+        assert_eq!(asked(line(), &[80, 90, 200, 210, 220]), expected);
+        // A forced break.
+        let text = Lines {
+            breaks: 1,
+            ..line()
+        };
+        assert_eq!(asked(text, &[300, 200]), [vec![300], vec![200]]);
+        // The line has told its width, so a narrower offer cannot fit it.
+        let text = Lines {
+            tells: true,
+            ..line()
+        };
+        assert_eq!(asked(text, &[300, 200, 99]), [vec![300], none(), vec![99]]);
+        // A source that keeps other sizes too.
+        let text = Lines {
+            alone: false,
+            ..line()
+        };
+        assert_eq!(asked(text, &[300, 200]), [vec![300], vec![200]]);
     }
 }

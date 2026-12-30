@@ -26,7 +26,7 @@ pub(in crate::desktop) struct Interactions {
 #[derive(Default)]
 pub(super) struct Visits {
     pub(super) rows: Visit,
-    serial: u64,
+    pub(super) serial: u64,
     pub(super) page: u64,
     pub(super) active: u64,
 }
@@ -91,26 +91,6 @@ impl Receipt {
     }
 }
 
-/// The end of a motion that an action awaits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::desktop) struct Ended {
-    pub ticket: u32,
-    /// False when another change took the motion over or removed the element.
-    pub finished: bool,
-    /// The revision that the window showed then.
-    pub revision: u64,
-}
-
-impl Ended {
-    pub fn event(self) -> exact_engine_api::Event {
-        exact_engine_api::Event::MotionEnd {
-            revision: self.revision,
-            ticket: self.ticket,
-            finished: self.finished,
-        }
-    }
-}
-
 pub(in crate::desktop) struct Jump {
     pub owner: Target,
     pub positions: [Option<exact_engine_api::ScrollPosition>; 2],
@@ -143,7 +123,8 @@ impl Action {
 
 #[cfg(all(feature = "origin", feature = "providers"))]
 impl Action {
-    /// Whether the person pressed something whose action can use the clipboard.
+    /// Whether the person pressed something, or Enter in a field, whose action can use the
+    /// clipboard.
     pub(in crate::desktop) fn presses(&self) -> bool {
         #[cfg(feature = "commands")]
         if matches!(
@@ -158,7 +139,7 @@ impl Action {
         }
         matches!(
             self,
-            Action::Press(_) | Action::Click(..) | Action::Menu(..)
+            Action::Press(_) | Action::Click(..) | Action::Menu(..) | Action::Submit(..)
         )
     }
 }
@@ -183,6 +164,8 @@ pub(in crate::desktop) enum Action {
     Message(Box<reader::Message>),
     #[cfg(feature = "surfaces")]
     Drawn(Box<surface::Event>),
+    #[cfg(feature = "videos")]
+    Played(Box<video::Event>),
     #[cfg(feature = "commands")]
     Active(bool),
     #[cfg(feature = "commands")]
@@ -193,6 +176,9 @@ pub(in crate::desktop) enum Action {
     Appearance(appearance::System),
     /// Whether the window fills its display.
     Screen(bool),
+    /// The display was turned, or the window moved to another one.
+    #[cfg_attr(not(feature = "orientation"), allow(dead_code))]
+    Turned(u32),
     Image(String, u64, raster::Loaded),
     Wake,
     #[cfg(feature = "origin")]
@@ -214,6 +200,8 @@ pub(in crate::desktop) enum Action {
         futures_channel::oneshot::Sender<bool>,
     ),
     Scroll(Target, exact_engine_api::ScrollPosition),
+    /// A scroller moved for the first time, to where the engine needs no report.
+    Scrolled(Target),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
     Click(Target, exact_engine_api::MouseRelease),
@@ -265,7 +253,13 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "tray")]
     Kept(bool, u16),
     Submit(Target, u64),
-    Hover(Target, Option<[f32; 4]>),
+    /// The box under the pointer, or none once it has left, and the mouse for an action that takes
+    /// its record.
+    Hover(
+        Target,
+        Option<[f32; 4]>,
+        Option<Box<exact_engine_api::Crossing>>,
+    ),
     Intersect(Target, exact_core_engine::Intersection),
     /// An element with a `resize` action has another size.
     Resize(Target),

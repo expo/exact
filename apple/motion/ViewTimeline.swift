@@ -1,4 +1,4 @@
-import UIKit
+import Foundation
 
 // Resolve the untransformed box once per layout. A keyframe can move the
 // subject without moving the endpoints of its own timeline.
@@ -7,7 +7,7 @@ import UIKit
   private let horizontal: Bool
   private let reversed: Bool
   private let start, length: CGFloat
-  private let credit: UIEdgeInsets
+  private let leadingCredit, trailingCredit: CGFloat
 
   private let inset: MotionViewSource?
 
@@ -24,11 +24,12 @@ import UIKit
     var origin = CGFloat(horizontal ? box.x : box.y)
     var parent = snapshot.parent(id)
     while let node = UInt32(exactly: parent) {
-      if let scroll = session.views[node] as? UIScrollView, !(scroll is UITextView) {
+      if let port = timelinePort(session, node, horizontal) {
         source = node
-        start = origin - scrollBorder(scroll)
+        start = origin - port.border
         reversed = horizontal && scrollsLeft(session, node)
-        credit = reorderCredit(session, node)
+        leadingCredit = port.leading
+        trailingCredit = port.trailing
         return
       }
       guard let ancestor = snapshot.node(node) else { return nil }
@@ -39,12 +40,10 @@ import UIKit
   }
 
   func progress(_ visible: CGRect, _ content: CGSize, _ timeline: MotionTimeline) -> Double? {
-    let port = visible.inset(by: credit)
-    let size = horizontal ? port.width : port.height
+    let size = (horizontal ? visible.width : visible.height) - leadingCredit - trailingCredit
     let extent = horizontal ? content.width - visible.width : content.height - visible.height
     guard extent > 0, size > 0 else { return nil }
     let offset = horizontal ? visible.minX : visible.minY
-    let leadingCredit = horizontal ? credit.left : credit.top
     let distance = min(max(offset, 0), extent) + leadingCredit + size - start
     var at = reversed ? size + length - distance : distance
     var span = size + length
@@ -74,5 +73,3 @@ import UIKit
     return b > a ? Double((at - a) / (b - a)) : (at < a ? -1 : 1)
   }
 }
-
-private func scrollBorder<T>(_: T?) -> CGFloat { 0 }

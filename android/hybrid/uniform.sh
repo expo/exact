@@ -17,12 +17,13 @@ uniform_cfgs=$(printf '%s\n' "$rustflags" | grep -o -e '--cfg [^ ]*' | tr '\n' '
 (
     export CARGO_TARGET_DIR="$root/target/android/uniform-target" \
         EXACT_VULKAN_MANIFEST_SHA256="$(cat "$root/uniform/checks/tests/vulkan.sha256")" \
-        RUSTFLAGS="$uniform_cfgs-C link-arg=-Wl,-z,max-page-size=$page_size -C link-arg=-Wl,-z,defs"
+        RUSTFLAGS="--cfg exact_lent_fonts $uniform_cfgs-C link-arg=-Wl,-z,max-page-size=$page_size -C link-arg=-Wl,-z,defs"
     run_locked_cdylib_build "$root/target/android/uniform-target.lock" \
         "$stage/unstripped/libexact_uniform.so" "" "" \
-        cargo build --locked --offline --manifest-path "$root/uniform/android/Cargo.toml" --release \
+        cargo rustc --locked --offline --manifest-path "$root/uniform/android/Cargo.toml" --release \
         --target "$rust_target" --message-format=json-render-diagnostics \
         --config 'profile.release.panic="abort"' --config 'profile.release.lto="fat"' \
-        --config 'profile.release.codegen-units=1'
+        --config 'profile.release.codegen-units=1' -- \
+        -C "link-arg=@$root/target/android/uniform-target.rsp" -C link-arg=-lexact_android
 )
 strip_library uniform

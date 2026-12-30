@@ -31,10 +31,16 @@ fn mac_push() {
         fs::write(
             dir.join("app.contract"),
             format!(
-                r#"component App:
+                r#"type Release = {{ refusedReason: string, refusedSeq: number, staged: bool }}
+component App:
+  resource release = exactDelivery() as shape Release
   resource reply = answer() as shape number
   view:
     column:
+      if release.refusedReason == "content" && release.refusedSeq == 2:
+        text `Refused ${{release.refusedReason}} ${{release.refusedSeq}}` testId="refusal"
+      if release.staged:
+        text `Selected ${{release.refusedReason}}-${{release.refusedSeq}}` testId="selected"
       if current(reply):
         text `{label} ${{reply}}` testId="answer"{attribute}
 "#
@@ -104,14 +110,14 @@ fn mac_push() {
         fs::read(resources.join("delivery.json")).unwrap(),
         installed
     );
-    let launch = |name: &str| {
+    let launch = |name: &str, script: &str| {
         let mut cmd = Command::new(bundle.join("Contents/MacOS/Reader"));
         cmd.env("HOME", dir)
             .env("CFFIXED_USER_HOME", dir)
             .args([
                 "--exact-background",
                 "--exact-script",
-                "wait-for:answer:10000",
+                script,
                 "--exact-probe",
             ])
             .arg(dir.join(name));
@@ -129,46 +135,63 @@ fn mac_push() {
             let _ = self.0.wait();
         }
     }
-    let mut app = Running(launch("first").spawn().unwrap());
     listener.set_nonblocking(true).unwrap();
-    let record = format!("Library/Application Support/{id}/ExactDelivery/record.json");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while read("first").is_none() || !read(&record).is_some_and(|v| v["a"]["i"] == 2) {
-        assert!(
-            app.0.try_wait().unwrap().is_none(),
-            "the app exited before staging"
-        );
-        assert!(
-            Instant::now() < deadline,
-            "staging timed out: {:?}",
-            read(&record)
-        );
-        if let Ok((mut stream, _)) = listener.accept() {
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
+    let serve = |name: &str, script: &str, corrupt: bool| {
+        let mut app = Running(launch(name, script).spawn().unwrap());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while read(name).is_none() {
+            assert!(
+                app.0.try_wait().unwrap().is_none(),
+                "{name} exited before the probe"
+            );
+            assert!(Instant::now() < deadline, "{name} timed out");
+            if let Ok((mut stream, _)) = listener.accept() {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let data = &files[line.split_whitespace().nth(1).unwrap()];
+                let mut bytes = data.clone();
+                if corrupt && line.contains("/blobs/") && !bytes.is_empty() {
+                    bytes[0] ^= 1;
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                )
                 .unwrap();
-            let mut line = String::new();
-            BufReader::new(&stream).read_line(&mut line).unwrap();
-            let data = &files[line.split_whitespace().nth(1).unwrap()];
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                data.len()
-            )
-            .unwrap();
-            stream.write_all(data).unwrap();
-        } else {
-            std::thread::sleep(Duration::from_millis(50));
+                stream.write_all(&bytes).unwrap();
+            } else {
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
-    }
+        let probe = read(name).unwrap();
+        assert_eq!(probe["script"]["missed"], json!([]), "{probe}");
+        probe["texts"].clone()
+    };
+    let failed = serve("failed", "wait-for:refusal:15000", true);
+    assert!(
+        failed
+            .as_array()
+            .unwrap()
+            .contains(&json!("Refused content 2")),
+        "{failed}"
+    );
+    let first = serve(
+        "first",
+        "wait-for:refusal:10000;wait-for:selected:15000;wait-for:answer:10000",
+        false,
+    );
+    assert!(
+        first.as_array().unwrap().contains(&json!("Selected -0")),
+        "{first}"
+    );
     drop(listener);
-    drop(app);
-    assert!(read("first").unwrap()["texts"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("Before 1")));
+    assert!(first.as_array().unwrap().contains(&json!("Before 1")));
     for name in ["second", "third"] {
-        assert!(launch(name)
+        assert!(launch(name, "wait-for:answer:10000")
             .arg("--exact-exit-after-probe")
             .status()
             .unwrap()

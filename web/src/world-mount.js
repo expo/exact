@@ -188,6 +188,8 @@ function gameClose(id){
   /*metrics{*/state.sizeObserver?.disconnect();/*}else{*//*}metrics*/
   /*shortcuts{*/state.releaseShortcuts?.();/*}else{*//*}shortcuts*/
   state.handle?.close();
+  /*ask{*/state.leave?.('the canvas left the page');/*}else{*//*}ask*/
+  /*models{*/state.models?.forEach(turn=>turn.abort());/*}else{*//*}models*/
   queueMicrotask(()=>{
     if(hidden||[...gameHandles.values()].some(m=>m.name===state.name))return;
     gameUpdate(state.name,row=>{row.value=row.zero();row.failed=false;row.pending=false;row.failure=null;},true);

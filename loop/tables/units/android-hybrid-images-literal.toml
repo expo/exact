@@ -22,5 +22,8 @@ paths = [
     "android/hybrid/tests/image_placeholder.rs",
     "engine/core-link/src/predicates.rs",
     "engine/core-plan/src/code.rs",
+    "engine/core-engine/tests/fixtures/button-core-hierarchy.contract",
+    "engine/core-engine/tests/fixtures/button_core.rs",
+    "engine/core-engine/tests/fixtures/button_hierarchy.rs",
 ]
 reason = "Keeps the literal-only Android hybrid image build (without --cfg exact_dynamic_colours, including shipping --cfg exact_no_scene_colours) compiled and tested hourly, including fail-closed unlinked colour-role refusal (P9, P13)."

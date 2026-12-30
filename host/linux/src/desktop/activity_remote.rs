@@ -236,7 +236,7 @@ impl Service {
             let next = if let Some((value, text)) = &state {
                 let entry = active.entry.clone();
                 let clock = super::super::wall::Clock::new(&entry.plan)?;
-                let Ok(render) = Render::new(&entry, value, clock) else {
+                let Ok(render) = Render::new(&entry, value, clock, self.hours) else {
                     continue;
                 };
                 Some(Active {

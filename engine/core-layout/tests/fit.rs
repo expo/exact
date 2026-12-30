@@ -104,3 +104,52 @@ fn stretching_a_fitted_box_to_available_width_is_refused() {
     let err = check(Align::Stretch).unwrap_err();
     assert!(err.contains("expected 2560"), "{err}");
 }
+
+/// `appearance: auto` is the initial look of a control, so writing it changes no box.
+#[test]
+fn a_control_with_automatic_appearance_keeps_its_box() {
+    use LayoutKind::{
+        Checkbox, Color, Date, DateTimeLocal, Dates, File, Progress, ProgressBar, Range, Select,
+        Stepper, Switch, Time,
+    };
+    const AUTO: StyleValue = StyleValue::Keyword(1);
+    let padded = [
+        rule(StylePropId::WIDTH, StyleValue::Length(90 * 64)),
+        rule(StylePropId::PAD_LEFT, StyleValue::Length(12 * 64)),
+        rule(StylePropId::PAD_TOP, StyleValue::Length(8 * 64)),
+    ];
+    for kind in [
+        Checkbox,
+        Switch,
+        Select,
+        Date,
+        Dates,
+        Time,
+        DateTimeLocal,
+        Color,
+        File,
+        Range,
+        Stepper,
+        Progress,
+        ProgressBar,
+    ] {
+        for rows in [&padded[..0], &padded] {
+            let automatic = [rows, &[rule(StylePropId::APPEARANCE, AUTO)]].concat();
+            let sizes = [rows, &automatic].map(|rows| {
+                let mut s = CoreSession::new(1);
+                s.set_layout_factory(Some(exact_core_layout::driver_flex_without_inline));
+                let space = Constraints::new(200 * 64, 120 * 64);
+                let control = s
+                    .turn(|t| {
+                        let row = StyleSite::default();
+                        let root = t.layout_node("", None, LayoutKind::Container, space, row)?;
+                        let none = Constraints::default();
+                        t.layout_node("", Some(root), kind, none, site(rows))
+                    })
+                    .unwrap();
+                s.reader().get(control).unwrap().layout.unwrap().rect
+            });
+            assert_eq!(sizes[0], sizes[1], "{kind:?}");
+        }
+    }
+}

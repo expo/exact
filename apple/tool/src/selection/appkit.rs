@@ -9,6 +9,12 @@ use exact_core_plan::{literal_value, presentation};
 use exact_plan::{EventKind, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 
+pub fn container_margins(plan: &Plan) -> bool {
+    super::style_reads(plan, |_, _, text| {
+        text.contains(exact_kernel_style::style::env::CONTAINER_PREFIX)
+    })
+}
+
 pub fn single_list_reorder(plan: &Plan) -> bool {
     super::native_property(plan, &[PropId::ReorderFor])
         && plan.nodes.iter().any(|node| {

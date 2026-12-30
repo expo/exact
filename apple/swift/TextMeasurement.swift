@@ -336,7 +336,7 @@ final class StyledTextMeasurer {
     _ bytes: UnsafeBufferPointer<UInt8>
   ) -> Bool {
     // Finite bounds can change the width UIKit reports for aligned multiline content.
-    guard runs.count == 1, paragraph.direction != SceneKernelDirection.rtl.rawValue else {
+    guard runs.count == 1, paragraph.direction == SceneKernelDirection.ltr.rawValue else {
       return false
     }
     let alignment = textAlignment(paragraph.alignment)

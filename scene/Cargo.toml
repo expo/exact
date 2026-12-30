@@ -1,5 +1,7 @@
 [package]
 name = "exact-scene"
+# Add new suites to tests/all.rs. Keep allocator, cfg-gated, compile-matrix and separately scheduled suites separate.
+autotests = false
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -35,3 +37,27 @@ exact-core-link = { path = "../engine/core-link" }
 exact-core-plan = { path = "../engine/core-plan" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-plan = { path = "../plan" }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "apply"
+path = "tests/apply.rs"
+
+[[test]]
+name = "cfg_matrix"
+path = "tests/cfg_matrix.rs"
+
+[[test]]
+name = "compact_scene_tables"
+path = "tests/compact_scene_tables.rs"
+
+[[test]]
+name = "kotlin_layout"
+path = "tests/kotlin_layout.rs"
+
+[[test]]
+name = "unbound_tabs"
+path = "tests/unbound_tabs.rs"

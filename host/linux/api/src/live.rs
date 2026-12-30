@@ -32,6 +32,8 @@ pub fn keeps_files(app: &App) -> bool {
 pub fn receipt(app: &App) -> Option<&Receipt> {
     match &app.payload {
         Some(Payload::Queries(r)) => Some(r),
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(data)) => data.queries.as_ref(),
         #[cfg(feature = "activity-queries")]
         Some(Payload::ActivityQueries(_, r)) => Some(r),
         _ => None,
@@ -70,6 +72,12 @@ pub fn pin(app: &mut App, lock: Option<String>, grants: String) {
         Some(Payload::Queries(r)) => (r.app_lock, r.grants) = (lock, grants),
         #[cfg(feature = "activity-queries")]
         Some(Payload::ActivityQueries(_, r)) => r.app_lock = lock,
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(data)) => {
+            if let Some(r) = &mut data.queries {
+                (r.app_lock, r.grants) = (lock, grants);
+            }
+        }
         _ => {}
     }
 }
@@ -159,6 +167,9 @@ pub(super) fn check_services(
             })
         {
             return Err(presenter::KEYDOWN_REFUSAL.into());
+        }
+        if !providers.is_empty() && exact_core_plan::plan_reads_orientation(p) {
+            return Err(presenter::TURN_REFUSAL.into());
         }
         let mut arities = BTreeMap::new();
         for (name, arity) in providers {
@@ -278,7 +289,7 @@ fn fingerprint(
 }
 
 impl Receipt {
-    pub(super) fn new(package: &str, installed: Option<delivery::Identity>) -> Self {
+    pub fn new(package: &str, installed: Option<delivery::Identity>) -> Self {
         Self {
             package: package.to_owned(),
             digest: None,
@@ -331,16 +342,24 @@ impl Receipt {
         presenter: Provider,
     ) -> Result<(Self, &'a [u8]), String> {
         let (r, body) = Self::parse(bytes, presenter)?;
-        if r.linked()
-            || r.live_drawing()
-            || r.digest != Some(fingerprint(file, presenter, body, &r)?)
-        {
-            return Err("Linux query worker and plan do not match".into());
-        }
+        r.verify(body, file, presenter)?;
         Ok((r, body))
     }
 
-    pub(super) fn parse(bytes: &[u8], presenter: Provider) -> Result<(Self, &[u8]), String> {
+    fn verify(&self, body: &[u8], file: &Path, presenter: Provider) -> Result<(), String> {
+        if self.linked()
+            || self.live_drawing()
+            || self.digest != Some(fingerprint(file, presenter, body, self)?)
+        {
+            return Err("Linux query worker and plan do not match".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn parse(
+        bytes: &[u8],
+        #[cfg_attr(not(feature = "page-activities"), allow(unused_variables))] presenter: Provider,
+    ) -> Result<(Self, &[u8]), String> {
         let split = bytes
             .iter()
             .position(|&b| b == b'\n')
@@ -376,10 +395,26 @@ pub fn seal(app: &mut App, plan: &Plan, file: &Path) -> Result<(), String> {
             activity::encode(&mut body, entry, plan)?;
             (r, body)
         }
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(data)) => {
+            let r = data.queries.as_mut().ok_or("missing query provider")?;
+            (r, plan.encode())
+        }
         _ => return Err("missing query provider".into()),
     };
     r.digest = Some(fingerprint(file, presenter, &body, r)?);
     Ok(())
+}
+
+/// Whether `app`, which links native modules or the clipboard, answers its other sources with
+/// the worker in `file`. A worker of another build is refused.
+#[cfg(feature = "providers")]
+pub fn beside_modules(app: &App, plan: &Plan, file: &Path) -> Result<bool, String> {
+    let Some(receipt) = receipt(app) else {
+        return Ok(false);
+    };
+    receipt.verify(&plan.encode(), file, Provider::Providers)?;
+    Ok(true)
 }
 
 pub(super) fn encode(out: &mut Vec<u8>, r: &Receipt, p: &Plan) -> Result<(), String> {
