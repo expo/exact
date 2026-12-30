@@ -325,6 +325,7 @@ fn a_build_that_compiles_the_host_again_says_why() {
         std::fs::write(dir.path().join("links.rs"), links).unwrap();
         let probe = format!(
             "set -eu; exec 3>&1; storage=$PWD stage=$PWD/stage links=links.rs installed=0 {hosts} \
+             plan_variables='has_accent_color sound_session' has_accent_color=${{accent:-0}} sound_session=0 \
              profile=host-dev cargo_feature_flags= rustflags='{flags}'; mkdir -p stage\n\
              {block}\n{done}\ncp \"$links\" core-links.rs"
         );
@@ -351,6 +352,15 @@ fn a_build_that_compiles_the_host_again_says_why() {
         links.starts_with("Compiling part of the Android host again"),
         "{links}"
     );
+    let accent = build_as(
+        "accent=1 all_features=0 dev_host=0 has_tier2=1",
+        "--cfg exact_native --cfg exact_scene_admission",
+        "b",
+    );
+    assert!(
+        accent.ends_with("the last one has: accent_color motion scene_admission\n"),
+        "{accent}"
+    );
     let own = "needs a host of its own";
     let shaped = build_as(
         "all_features=1 dev_host=0 has_tier2=1",
@@ -364,6 +374,8 @@ fn a_build_that_compiles_the_host_again_says_why() {
         "b",
     );
     assert!(shared.contains("for development") && !shared.contains(own));
+    // The first development host is not compared with the host of one app.
+    assert!(!shared.contains("last one"), "{shared}");
 }
 
 #[cfg(unix)]

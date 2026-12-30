@@ -156,6 +156,8 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
+                app_code,
+                app_direct: own.config.app_direct,
                 app_http,
                 app_upload,
                 app_download,
@@ -254,6 +256,16 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.element_scroll |= reloadable && origin.is_none();
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
+        let scroll = reloadable || selection::native(&plan, "Scroll");
+        // Only a release with viewport-fit can take a covering scroll view in an update.
+        if own.config.any_expression
+            && scroll
+            && selection::native_property(&plan, &[exact_schema::PropId::ViewportFit])
+        {
+            owner.insets.padding = true;
+            owner.insets.scroll_credit = true;
+            owner.insets.dynamic_padding = true;
+        }
         hooks.viewport = is_resident
             || display_corner
             || selection::viewport(&plan)
@@ -313,7 +325,9 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
-        if exact_core_plan::show_file_required(&plan) && draws_with_gpu(&manifest, &plan) {
+        if exact_core_plan::show_file_required(&plan)
+            && !standalone_drawing(&manifest.json, !app_worlds.is_empty())
+        {
             return Err(Failure::check(sharing::SHOW_FILE.1));
         }
         let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
@@ -581,7 +595,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             links.requests.is_some() || links.transport.is_some()
         };
         let reports = enabled(selection::reports);
-        let scroll = reloadable || selection::native(&plan, "Scroll");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
@@ -784,7 +797,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         let archives = (session_archive, canvas_config);
-        own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
+        if let Some(app) = origin.as_ref().filter(|app| app.account.is_some()) {
+            account_origin::link_wall_clock(app.archive, &mut header, &mut registry);
+        } else {
+            own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
+        }
         own.link_page(
             (&plan, &manifest),
             (worker_engine, is_resident),
@@ -1078,6 +1095,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         own.select_plan_updates(
             own.config.uikit.delivery_check || is_resident,
             app_bytecode.as_deref(),
+            &mut registry,
         );
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
         sources.swift(hooks.test_identifiers, "accessibility/TestIdentifiers");
@@ -1259,7 +1277,13 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             );
         }
         if let Some(target) = app_target {
-            share_target::link(&target.json, &identifier, &mut registry, &mut sources);
+            share_target::link(
+                &target.json,
+                &identifier,
+                share_code.as_ref(),
+                &mut registry,
+                &mut sources,
+            );
         }
         registry += world::motion_stub(&app_worlds);
         motion::link(

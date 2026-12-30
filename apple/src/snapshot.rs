@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 pub struct Held {
     pub(crate) scene: Snapshot,
     grid: exact_scene::PixelGrid,
+    // Between walks the empty traversal stack can hold one verified place shift.
     stack: UnsafeCell<Vec<u32>>,
     order: UnsafeCell<Vec<u32>>,
     order_ready: Cell<bool>,
@@ -155,15 +156,23 @@ impl Held {
         self.inert.get().is_some()
     }
 
+    #[cfg(all(test, exact_native))]
+    pub(super) fn cached_inert(&self, node: u32) -> Option<bool> {
+        let slots = self.inert.get()?;
+        let (id, value) = slots[node as usize % slots.len()].get()?;
+        (id == node).then_some(value)
+    }
+
     fn clear_inert(&mut self) {
         if let Some(slots) = self.inert.get_mut() {
             **slots = Default::default();
         }
     }
 
-    // Repeated rows share a parent, and controls within different rows often
-    // share a grandparent. Beyond those two levels use the iterative scene walk.
-    fn inert_ancestor(&self, node: u32, parent: bool) -> bool {
+    // The cache is direct-mapped over eight slots. Native bar coverage can
+    // require a walk to the root, so check up to eight ancestors against it.
+    // Otherwise check two before walking iteratively to the nearest inert flag.
+    fn inert_ancestor(&self, node: u32, depth: usize) -> bool {
         let slots = self.inert.get_or_init(Box::default);
         let slot = &slots[node as usize % slots.len()];
         if let Some((id, value)) = slot.get() {
@@ -171,9 +180,9 @@ impl Held {
                 return value;
             }
         }
-        let value = if parent {
+        let value = if depth == 0 || (depth + 1 < slots.len() && self.scene.has_covered()) {
             self.scene
-                .inert_with_parent(node, |id| self.inert_ancestor(id, false))
+                .inert_with_parent(node, |id| self.inert_ancestor(id, depth + 1))
         } else {
             self.scene.inert(node)
         };
@@ -258,6 +267,7 @@ impl Held {
         let stack = unsafe { &mut *self.stack.get() };
         let all = unsafe { &mut *self.all.get() };
         all.clear();
+        stack.clear();
         stack.extend(self.scene.roots().iter().rev());
         while let Some(id) = stack.pop() {
             visit();
@@ -388,7 +398,7 @@ pub unsafe extern "C" fn exact_snapshot_role(raw: *const c_void, node: u32) -> u
 pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> bool {
     let h = &*raw.cast::<Held>();
     h.scene
-        .inert_with_parent(node, |parent| h.inert_ancestor(parent, true))
+        .inert_with_parent(node, |parent| h.inert_ancestor(parent, 0))
 }
 
 /// # Safety
@@ -618,9 +628,30 @@ pub unsafe extern "C" fn exact_snapshot_all(raw: *const c_void, count: *mut usiz
 /// held; -1 for a node the scene does not show.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_place(raw: *const c_void, node: u32) -> i64 {
-    let all = (*raw.cast::<Held>()).ensure_all();
-    let place = all.iter().position(|id| *id == node);
-    place.map_or(-1, |at| at as i64)
+    let held = &*raw.cast::<Held>();
+    let Some(slot) = held.scene.item_slot(node) else {
+        return -1;
+    };
+    // A whole scene usually arrives in preorder. A move can change it without moving the slot.
+    let all = held.ensure_all();
+    if all.get(slot) == Some(&node) {
+        return slot as i64;
+    }
+    // An insertion can shift a whole run by the same amount. Verify the hint even
+    // within a revision, since the next query may name a different run.
+    // The walk is complete and no reader borrows its scratch space. Slots fit in u32.
+    let scratch = &mut *held.stack.get();
+    if let Some(&shift) = scratch.first() {
+        let shifted = (slot as u32).wrapping_add(shift) as usize;
+        if all.get(shifted) == Some(&node) {
+            return shifted as i64;
+        }
+    }
+    all.iter().position(|&id| id == node).map_or(-1, |at| {
+        scratch.clear();
+        scratch.push((at as u32).wrapping_sub(slot as u32));
+        at as i64
+    })
 }
 
 /// # Safety

@@ -756,6 +756,7 @@ On iOS, the checkmark follows the state after each tap. Reset closes the menu, a
 
 - On iOS this works at the top level of a menu, including its sections, when a page button opens the menu with `popovertarget`. In a submenu, a navigation bar's menu, a tab's menu or a menu named by `contextPopover`, give each item `popovertargetaction="hide"` with the menu's ID in `popovertarget`.
 - On macOS this example passes `exact check macos`, but its menu closes after each choice. A context menu, the menu of a status item and their submenus close too, and there `exact check macos` refuses a checkable item without `popovertarget`. Give it the same two attributes.
+- On Windows this menu closes after each choice too.
 - To keep the choices open on macOS, use an ordinary `popover="auto"` without `role="menu"`, opened by a page button. Fill it with checkbox buttons, such as `button "Unseen" role="checkbox" aria-checked=unseen press=toggleUnseen`.
 
 ### Title and group an iOS menu
@@ -782,7 +783,7 @@ component Library:
 - Put only items, `hr` separators and the naming text in a section. iOS refuses any other text there, and a group inside another group.
 - Set `menuOrder` on the button or link that opens the menu. `"fixed"` keeps the rows as written and `"priority"` puts the first row nearest the finger. `"automatic"`, the default, lets iOS choose.
 
-The web, macOS and Android ignore `menuOrder` and keep the written order. Linux refuses `menuOrder` and `aria-labelledby`. For that host, leave out `menuOrder` and name the group with `aria-label` instead of `aria-labelledby` and the `text`, which shows no title there. Windows refuses this menu because it opens only status menus.
+The web, macOS and Android ignore `menuOrder` and keep the written order. Linux and Windows refuse `menuOrder` and `aria-labelledby`. For those hosts, leave out `menuOrder` and name the group with `aria-label` instead of `aria-labelledby` and the `text`, which shows no title there.
 
 ### Show menu choices as a row of symbols
 
@@ -810,7 +811,7 @@ component App:
 - Keep other actions, such as Reset, outside the group. With another kind of item in the group, its choices are ordinary rows.
 - The choices are also ordinary rows with their texts if a symbol is missing, on an earlier iOS version, or in a `column role="group"`.
 - On macOS 14 and later, the same group becomes a row of symbols in a page button’s native pull-down, as above, in a context menu (`contextPopover`) and in a status item menu (`-exact-menu="status"`). When a page button opens [a popover instead of a pull-down](#open-a-submenu), it shows the group as page content.
-- `exact check` refuses these two `symbol:sf/` names on the web and Linux, and Android leaves them blank. For an app that also ships on those hosts, use a [role or an icon of your own](styles.md#icons-and-symbols). Windows refuses this menu because it opens only status menus.
+- `exact check` refuses these two `symbol:sf/` names on the web and Linux, and Android leaves them blank. For an app that also ships on those hosts, use a [role or an icon of your own](styles.md#icons-and-symbols). Windows shows no pictures in a menu and refuses them, so give each choice there a text alone.
 
 ### A menu on selectable text
 
@@ -999,7 +1000,7 @@ component App:
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
-**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS and Android, and for menus on Linux. Windows refuses both names.
+**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS and Android, and for menus on Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button).
 
 ```contract
 component App:
@@ -1532,7 +1533,7 @@ component App:
 - Repeated keys, missing rows and `none` add no rows. On iOS and macOS, a request for more than 64 distinct keys fails.
 - Put the `input` inside a `row`, as here. On the web, a list with a bare `input` as each row mounts every row.
 - On iOS, the field keeps its marked text and selection while the row is offscreen. If the app inserts a row above it, both are still there when you scroll back. The macOS test verifies the same behavior in an offscreen window.
-- On macOS, pressing a button to insert the row confirms the marked text first, even with `retainFocus=true`.
+- On macOS, set `retainFocus=true` on a button or its container to keep the marked text and caret when someone clicks it. For example, `button "Show Hint" retainFocus=true press=toggleHint` can show a reference during conversion. A click without this setting or a keyboard shortcut confirms the marked text first.
 - On iOS and macOS, deleting the edited row ends the edit without transferring focus or text to another field. Clear `editing` in the action that deletes the row, since the removed input receives no `blur`.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app). iOS refuses the attribute in an app with a Canvas drawer, `surfaces` or `worlds`.
 - `exact check` refuses the attribute for Android, Linux and Windows. For a short list there, put the keyed `for` in a `scroll`, which keeps every row mounted.

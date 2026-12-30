@@ -32,6 +32,7 @@ pub mod backdrops;
 pub mod baked;
 pub mod page_motion;
 pub mod slider_parts;
+pub mod update_lengths;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
     clipboard_writer_required, copy_image_required, deferred_evaluation_order,
@@ -119,11 +120,9 @@ pub fn appkit_command(name: &str) -> bool {
 #[cfg(not(exact_core_no_std))]
 mod queries;
 
-// An Android build without this link carries no player that can report.
-const AUDIO_REPORTS: bool = cfg!(any(
-    exact_audio_reports,
-    not(any(exact_core_product, target_os = "android"))
-));
+mod android_errors;
+use android_errors::AUDIO_REPORTS;
+pub use android_errors::SURFACES;
 const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
@@ -146,12 +145,6 @@ const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_resu
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
 /// Whether this build sends the fields of an event record that only some apps read.
 pub const EVENT_FACTS: bool = cfg!(any(not(exact_core_product), exact_event_facts));
-/// Whether an app's own Rust can draw a canvas here (LLP 1009). Such a canvas can fail.
-pub const SURFACES: bool = cfg!(any(
-    not(exact_core_product),
-    exact_apple_world,
-    exact_android_surfaces
-));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 /// Whether an action can ask which elements are under a point.
@@ -234,7 +227,7 @@ pub use sites::{
     needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
 pub use sites::{
-    color_alpha, needs_color_well, needs_file_drops, needs_file_picker, needs_slider,
+    color_alpha, color_input, needs_color_well, needs_file_drops, needs_file_picker, needs_slider,
     needs_stepper, pushes_select,
 };
 pub use sites::{editor_sizing, literal_text};
@@ -894,13 +887,11 @@ impl Links {
             || cfg!(any(not(exact_native), exact_key_routes));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let error_events = apple
-            || players
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
-                && (cfg!(exact_file_error)
-                    || SURFACES
-                    || IMAGE_NODES
-                    || SELECT & self.property_mask & IMAGES != 0))
+                && android_errors::linked(
+                    IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0,
+                ))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         #[cfg(all(exact_native, exact_core_product))]
         let authored = false;
@@ -943,6 +934,9 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
+            if host == AdmissionHost::Portable && self.windows_display() && key == "style.cursor" {
+                return Some(Lower::Paint(crate::vocab::StyleId::Cursor as u16));
+            }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable
                 && self.windows_display()

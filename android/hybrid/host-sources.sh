@@ -142,8 +142,12 @@ for f in "$host_dir"/*.kt; do
         FileDropsStub.kt) [ "$has_file_drops" != 1 ] || f="$host_dir/pickers/FileDrops.kt" ;;
         FilePickerStub.kt)
             [ "$has_file_input$has_file_drops" = 00 ] || set -- "$@" "$host_dir/pickers/PickedFiles.kt"
-            [ "$has_file_input" != 1 ] || f="$host_dir/pickers/FilePicker.kt"
-            ;;
+            if [ "$has_file_input" = 1 ]; then
+                folders=FileFoldersStub
+                [ "$has_file_folders" != 1 ] || folders=FileFolders
+                set -- "$@" "$host_dir/pickers/$folders.kt"
+                f="$host_dir/pickers/FilePicker.kt"
+            fi ;;
         ShowPickerStub.kt) [ "$has_show_picker" != 1 ] || f="$host_dir/pickers/ShowPicker.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
         SelectMenuStub.kt)

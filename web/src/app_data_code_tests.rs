@@ -460,7 +460,7 @@ component App:
     let msg = first_message(&check_diagnostics(&app));
     assert!(msg.contains("collection"), "collection refusal: {msg}");
 
-    // 6. render=build route reading app.rs resource
+    // 6. render=build route reading pure app.rs resource now bakes natively at build time!
     let build_route_contract = r#"routes nav:
   home "/" render=build
 component App:
@@ -476,10 +476,10 @@ component App:
         Some(SIMPLE_APP_RS),
         None,
     );
-    let msg = first_message(&check_diagnostics(&app));
+    let diags = check_diagnostics(&app);
     assert!(
-        msg.contains("build time") && msg.contains("greeting"),
-        "render=build refusal: {msg}"
+        diags.is_empty(),
+        "pure render=build app.rs should pass: {diags:?}"
     );
 
     // 7. notfound render=build route NOT reading app.rs IS allowed alongside a client route!
@@ -513,7 +513,7 @@ component App:
         "notfound render=build not reading app.rs should pass: {diags:?}"
     );
 
-    // 8. snapshot web.url_states reading app.rs
+    // 8. snapshot web.url_states reading pure app.rs now bakes natively at build time!
     let snap_manifest = json!({
         "app": { "id": "dev.exact.snap", "name": "Snap" },
         "web": { "url_states": ["/"], "snapshots": {} }
@@ -523,14 +523,14 @@ component App:
     write_app(
         &app,
         &snap_manifest,
-        SIMPLE_CONTRACT,
+        build_route_contract,
         Some(SIMPLE_APP_RS),
         None,
     );
-    let msg = first_message(&check_diagnostics(&app));
+    let diags = check_diagnostics(&app);
     assert!(
-        msg.contains("Snapshot") && msg.contains("greeting"),
-        "snapshot refusal: {msg}"
+        diags.is_empty(),
+        "pure snapshot app.rs should pass: {diags:?}"
     );
 }
 
@@ -1158,12 +1158,11 @@ exact_app::export!(Orders: sumScreen);
 
 impl Orders {
     async fn sum_screen(&self, orders: Table<Order>, min_price: f64) -> Result<f64, Error> {
-        Ok(orders.rows(|rows| {
-            rows.iter()
-                .filter(|r| r.active() && r.price() >= min_price)
-                .map(|r| r.price() * r.quantity())
-                .sum::<f64>()
-        }))
+        Ok(orders
+            .iter()
+            .filter(|r| r.active() && r.price() >= min_price)
+            .map(|r| r.price() * r.quantity())
+            .sum::<f64>())
     }
 }
 "#;
@@ -1212,6 +1211,8 @@ console.log(String(total));
     assert_eq!(String::from_utf8_lossy(&got).trim(), "79");
 }
 
+#[path = "app_data_code_bake_tests.rs"]
+mod bake_tests;
 #[path = "app_data_direct_tests.rs"]
 mod direct_tests;
 #[path = "app_data_code_languages_tests.rs"]

@@ -52,7 +52,7 @@ fn file_pickers_admit_an_error_action_on_a_file_input() {
 }
 
 #[test]
-fn file_inputs_read_computed_filters_and_name_the_alternative_to_folders() {
+fn file_inputs_take_computed_filters_and_folders() {
     let check = |host: &str, attribute: &str| {
         let source = format!(
             r#"component App:
@@ -76,18 +76,7 @@ fn file_inputs_read_computed_filters_and_name_the_alternative_to_folders() {
             "webkitdirectory=true",
         ] {
             let out = check(host, attribute);
-            if host == "android" && attribute == "webkitdirectory=true" {
-                assert!(
-                    out.findings
-                        .iter()
-                        .any(|f| f.message.contains("cannot choose a folder")
-                            && f.message.contains("multiple")),
-                    "{host}: {:?}",
-                    out.findings
-                );
-            } else {
-                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-            }
+            assert_eq!(out.exit_code, 0, "{host} {attribute}: {:?}", out.findings);
         }
     }
 }
@@ -534,6 +523,48 @@ fn preview_locates_only_the_refused_literal_link_properties() {
     ] {
         assert_eq!(text.matches(entry).count(), 1, "{text}");
     }
+}
+
+/// JSON has a finding for each place, and a terminal the message once with every place.
+#[test]
+fn a_warning_with_several_places_is_printed_once() {
+    let mut source = "style Card:\n  width=\"100%\"\n  padding=16\nstyle Bar:\n  gap=8\ncomponent App:\n  view:\n    column:\n".to_string();
+    for i in 0..30 {
+        source += &format!(
+            "      view class=Card:\n        text \"{i}\"\n      view class=Bar:\n        text \"{i}\"\n"
+        );
+    }
+    let (check, _) = run("exact check", &[("app.contract", source.as_bytes())]);
+    let text = exact_cli::render::envelope(&check);
+    for (id, style, first) in [
+        (
+            "[lower-width-padding]",
+            "This comes from `style Card`, line 2",
+            9,
+        ),
+        (
+            "[lower-flex-on-block]",
+            "This comes from `style Bar`, line 5",
+            11,
+        ),
+    ] {
+        let said = check
+            .findings
+            .iter()
+            .filter(|d| d.actual.as_deref() == Some(id));
+        let lines: Vec<_> = said.map(|d| d.range.as_ref().unwrap().line).collect();
+        let wanted: Vec<_> = (0..30).map(|i| first + 4 * i).collect();
+        assert_eq!(lines, wanted, "{id}");
+        assert_eq!(text.matches(style).count(), 1, "{text}");
+        for line in lines {
+            assert_eq!(
+                text.matches(&format!("app.contract:{line}:7")).count(),
+                1,
+                "{text}"
+            );
+        }
+    }
+    assert_eq!(check.findings.len(), 60);
 }
 
 #[test]

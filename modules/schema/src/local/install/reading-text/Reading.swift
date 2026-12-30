@@ -6,11 +6,9 @@ import enum ExactModules.ModuleCallError
 #if os(iOS)
   import UIKit
   typealias Ink = UIColor
-  typealias BodyFont = UIFont
 #else
   import AppKit
   typealias Ink = NSColor
-  typealias BodyFont = NSFont
 #endif
 
 final class ReadingTextModule: ExactModule {
@@ -65,78 +63,11 @@ private final class Document {
   }
 }
 
-private struct ReadingSize {
-  let points: CGFloat
-  let reference: BodyFont.TextStyle?
-
-  init(_ raw: String) throws {
-    let value = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-    let invalid = ModuleCallError.invalidArgument(
-      field: "font-size", detail: "Use a positive px size or -exact-scaled(21px, -exact-headline).")
-    var length = value
-    if value.hasPrefix("-exact-scaled("), value.hasSuffix(")") {
-      let parts = value.dropFirst("-exact-scaled(".count).dropLast().components(separatedBy: ",")
-      let styles: [String: BodyFont.TextStyle] = [
-        "-exact-large-title": .largeTitle, "-exact-title1": .title1, "-exact-title2": .title2,
-        "-exact-title3": .title3, "-exact-headline": .headline, "-exact-subheadline": .subheadline,
-        "-exact-body": .body, "-exact-callout": .callout, "-exact-footnote": .footnote,
-        "-exact-caption1": .caption1, "-exact-caption2": .caption2,
-      ]
-      guard parts.count == 2,
-        let style = styles[parts[1].trimmingCharacters(in: .whitespacesAndNewlines)]
-      else { throw invalid }
-      reference = style
-      length = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
-    } else {
-      reference = nil
-    }
-    let number = length.dropLast(2)
-    guard length.hasSuffix("px"), number.last != ".",
-      number.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
-      let size = Double(number), size.isFinite, size > 0
-    else { throw invalid }
-    points = size
-  }
-}
-
-private func readingFamilies(_ raw: String) throws -> [String] {
-  let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'"))
-  let names = raw.components(separatedBy: ",").map { $0.trimmingCharacters(in: trim) }
-    .filter { !$0.isEmpty }
-  let reserved = [
-    "inherit", "initial", "revert", "revert-layer", "unset", "serif", "sans-serif", "monospace",
-    "system-ui", "cursive", "fantasy", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
-    "emoji", "math", "fangsong",
-  ]
-  if names.isEmpty || names.contains(where: { reserved.contains($0.lowercased()) }) {
-    throw ModuleCallError.invalidArgument(
-      field: "font-family",
-      detail: "List installed font names separated by commas. Received \(raw).")
-  }
-  return names
-}
-
-private func readingFont(_ families: [String], size: CGFloat) -> BodyFont {
-  for name in families {
-    let descriptor = CTFontDescriptorCreateWithAttributes(
-      [kCTFontFamilyNameAttribute: name, kCTFontTraitsAttribute: [kCTFontWeightTrait: 0]]
-        as CFDictionary)
-    let candidate = CTFontCreateWithFontDescriptor(descriptor, size, nil)
-    // Core Text substitutes a different family when the requested one is missing.
-    if (CTFontCopyFamilyName(candidate) as String).caseInsensitiveCompare(name) == .orderedSame {
-      return candidate as BodyFont
-    }
-    if let face = BodyFont(name: name, size: size) { return face }
-  }
-  return .systemFont(ofSize: size)
-}
-
 final class Sentence: LocalReadingText_ReadingText {
   private let page = ReadingView()
   private var props: Props?
   private var document: Document?
-  private var families: [String] = []
-  private var size: ReadingSize?
+  private var typography = ReadingFont()
   private var foreground: Ink?
   #if os(iOS)
     private var preferred: UIContentSizeCategory?
@@ -168,8 +99,7 @@ final class Sentence: LocalReadingText_ReadingText {
         field: "scale", detail: "Use a number above 0 and up to 1.")
     }
     let fill = try next.highlightColor.map { try paint($0, field: "highlightColor") }
-    let nextFamilies = try next.fontFamily.map(readingFamilies) ?? []
-    let nextSize = try next.fontSize.map(ReadingSize.init)
+    let nextFont = try ReadingFont(family: next.fontFamily, size: next.fontSize, lang: next.lang)
     let ink: Ink?
     switch next.color?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
     case nil, "-exact-label": ink = nil
@@ -188,11 +118,9 @@ final class Sentence: LocalReadingText_ReadingText {
     let replace = sameRuns != true || props?.singleLine != next.singleLine
     if replace { document = try Document(next.runs) }
     let restyle =
-      replace || props?.scale != next.scale || props?.lang != next.lang
-      || props?.fontFamily != next.fontFamily || props?.fontSize != next.fontSize
+      replace || props?.scale != next.scale || typography != nextFont
       || props?.color != next.color
-    families = nextFamilies
-    size = nextSize
+    typography = nextFont
     foreground = ink
     let reveal = restyle || props?.revealed != next.revealed
     props = next
@@ -210,18 +138,8 @@ final class Sentence: LocalReadingText_ReadingText {
 
   private func style(replace: Bool, traitsChanged: Bool = false) {
     guard let document, let props else { return }
-    let base = page.bodyFont
     preferred = textSize
-    var font = base
-    if size != nil || props.fontFamily != nil {
-      font = readingFont(families, size: size?.points ?? base.pointSize)
-      #if os(iOS)
-        if let reference = size?.reference {
-          font = UIFontMetrics(forTextStyle: reference).scaledFont(
-            for: font, compatibleWith: page.traitCollection)
-        }
-      #endif
-    }
+    let font = typography.resolve(in: page)
     if traitsChanged && font == body { return }
     body = font
     let paragraph = NSMutableParagraphStyle()
@@ -330,7 +248,7 @@ final class Sentence: LocalReadingText_ReadingText {
 
   func layout() {
     guard page.bounds.width > 0 else { return }
-    if (size == nil || size?.reference != nil) && preferred != textSize {
+    if typography.followsBody && preferred != textSize {
       style(replace: false, traitsChanged: true)
     }
     if let line = label?.line, let document, reported.width != page.bounds.width {

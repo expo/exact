@@ -172,6 +172,8 @@ fn bridge_classes(
         ("DropHost", exact_core_plan::needs_file_drops(plan), &[]),
         ("FileDropsStubKt", false, &[]),
         ("FilePickerStubKt", false, &[]),
+        ("FileFoldersKt", exact_core_plan::folder_input(plan), &[]),
+        ("FileFoldersStubKt", false, &[]),
         ("ShowPickerKt", uses_show_picker(plan), &[]),
         ("ShowPickerStubKt", false, &[]),
         ("TimePickerKt", needs_time_picker(plan), &[]),

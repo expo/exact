@@ -4,8 +4,8 @@ use exact_layout::{
     ShapedRun, Shaper, ShaperCapabilities,
 };
 use harfrust::{
-    BufferFlags, Direction, Feature, Language, ShapeOptions, ShapePlan, ShaperData, ShaperInstance,
-    Tag, UnicodeBuffer, script,
+    BufferFlags, Direction, Feature, GlyphInfo, Language, ShapeOptions, ShapePlan, ShaperData,
+    ShaperInstance, Tag, UnicodeBuffer, script,
 };
 use skrifa::{
     FontRef, MetadataProvider,
@@ -282,11 +282,20 @@ impl Shaper for BundledShaper {
                 y_offset: px(position.y_offset),
                 cluster: info.cluster,
             });
+        // One a cluster, in the order of the text.
+        let mut order: Vec<_> = infos.iter().collect();
+        if rtl {
+            order.reverse();
+        }
+        let flags = |of: fn(&GlyphInfo) -> bool| {
+            let clusters = order.chunk_by(|a, b| a.cluster == b.cluster);
+            Some(clusters.map(|c| c.iter().any(|info| of(info))).collect())
+        };
         let run = ShapedRun {
             glyphs: glyphs.collect(),
             font,
-            unsafe_to_break: Some(infos.iter().map(|info| info.unsafe_to_break()).collect()),
-            unsafe_to_concat: Some(infos.iter().map(|info| info.unsafe_to_concat()).collect()),
+            unsafe_to_break: flags(GlyphInfo::unsafe_to_break),
+            unsafe_to_concat: flags(GlyphInfo::unsafe_to_concat),
         };
         self.buffer = shaped.clear();
         run

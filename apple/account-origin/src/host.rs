@@ -735,6 +735,13 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         self.door.as_ref()?.partition().map(str::to_owned)
     }
 
+    /// A token exchange with no sign-in ticket owns a refresh until its answer lands.
+    pub(crate) fn refreshing(&self) -> bool {
+        self.in_flight
+            .values()
+            .any(|flight| flight.gate.is_some() && flight.attempt.is_none())
+    }
+
     /// Whether nothing waits on a writer, a retry, a refresh, a read of the store or the host:
     /// every step and request handed out has answered and been delivered.
     pub fn settled(&self) -> bool {

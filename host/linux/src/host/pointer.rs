@@ -156,7 +156,7 @@ impl<
         #[cfg(feature = "toggles")]
         if matches!(
             self.kind(node),
-            Some(exact_scene::Kind::Select | exact_scene::Kind::File)
+            Some(exact_scene::Kind::Select | exact_scene::Kind::File | exact_scene::Kind::Color)
         ) {
             self.opened = Some(node);
             return Ok(());
@@ -504,6 +504,7 @@ impl<
                     && p.covers(x, y)
                     && frame.shows(Target::Pointer(i), x, y)
                     && !self.inside(p.node, node)
+                    && self.handlers(p.node).takes_pointer()
             })
         });
         hit.map(|(at, _)| frame.controls[at].node)
