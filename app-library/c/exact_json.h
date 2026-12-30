@@ -11,6 +11,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#ifndef __wasm__
+#include <stdlib.h>
+#include <string.h>
+#endif
 
 #define EXACT_JSON_MAX_DEPTH 127
 

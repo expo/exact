@@ -56,8 +56,22 @@ static inline EXACT_LSR_NORETURN_ void exact_lsr_stopped_(int code) {
 #define STOPPED(code) ((void)(code), __builtin_trap())
 #endif
 
-#define AGAIN(p, bytes) realloc((p), (bytes))
-#define GIVE_BACK(p) free((p))
+#define EXACT_LSR_ALLOC_MAGIC_ 0x4c5352414c4c4f43ULL
+
+typedef struct exact_lsr_scope_ exact_lsr_scope_;
+
+typedef struct exact_lsr_alloc_hdr_ {
+    exact_lsr_scope_ *scope;
+    struct exact_lsr_alloc_hdr_ *prev;
+    struct exact_lsr_alloc_hdr_ *next;
+    uint64_t magic;
+} exact_lsr_alloc_hdr_;
+
+static void *exact_lsr_again_(void *p, size_t bytes);
+static void exact_lsr_give_back_(void *p);
+
+#define AGAIN(p, bytes) exact_lsr_again_((p), (bytes))
+#define GIVE_BACK(p) exact_lsr_give_back_((p))
 
 /* Generated schema table accessor in `exact_laser_bridge.c` for strict RFC 8259 JSON. */
 static const exact_sch_table *exact_lsr_schema_ptr_(void);
@@ -103,15 +117,76 @@ typedef struct exact_lsr_builder_slot_ {
     size_t row_pool_start;
 } exact_lsr_builder_slot_;
 
-typedef struct exact_lsr_scope_ {
+struct exact_lsr_scope_ {
     exact_lsr_table_slot_ *tables;
     size_t tables_cap;
     exact_lsr_builder_slot_ *builders;
     size_t builders_cap;
+    exact_lsr_alloc_hdr_ *allocs;
     uint32_t next_gen;
-} exact_lsr_scope_;
+};
 
 static EXACT_LSR_TLS_ exact_lsr_scope_ *exact_lsr_active_scope_ = NULL;
+
+static void exact_lsr_alloc_link_(exact_lsr_scope_ *sc, exact_lsr_alloc_hdr_ *h) {
+    if (!sc || !h) return;
+    h->scope = sc;
+    h->prev = NULL;
+    h->next = sc->allocs;
+    if (sc->allocs) sc->allocs->prev = h;
+    sc->allocs = h;
+}
+
+static void exact_lsr_alloc_unlink_(exact_lsr_alloc_hdr_ *h) {
+    if (!h || !h->scope) return;
+    exact_lsr_scope_ *sc = h->scope;
+    if (h->prev) h->prev->next = h->next;
+    else if (sc->allocs == h) sc->allocs = h->next;
+    if (h->next) h->next->prev = h->prev;
+    h->prev = NULL;
+    h->next = NULL;
+}
+
+static void exact_lsr_give_back_(void *p) {
+    if (!p) return;
+    exact_lsr_alloc_hdr_ *h = ((exact_lsr_alloc_hdr_ *)p) - 1;
+    exact_lsr_alloc_unlink_(h);
+    free(h);
+}
+
+static void *exact_lsr_again_(void *p, size_t bytes) {
+    if (bytes == 0u) {
+        if (p) exact_lsr_give_back_(p);
+        return NULL;
+    }
+    if (bytes > SIZE_MAX - sizeof(exact_lsr_alloc_hdr_)) return NULL;
+    if (!p) {
+        exact_lsr_alloc_hdr_ *h =
+            (exact_lsr_alloc_hdr_ *)malloc(sizeof(exact_lsr_alloc_hdr_) + bytes);
+        if (!h) return NULL;
+        h->scope = NULL;
+        h->prev = NULL;
+        h->next = NULL;
+        h->magic = EXACT_LSR_ALLOC_MAGIC_;
+        exact_lsr_alloc_link_(exact_lsr_active_scope_, h);
+        return (void *)(h + 1);
+    }
+    exact_lsr_alloc_hdr_ *old = ((exact_lsr_alloc_hdr_ *)p) - 1;
+    exact_lsr_scope_ *sc = old->scope;
+    exact_lsr_alloc_unlink_(old);
+    exact_lsr_alloc_hdr_ *next =
+        (exact_lsr_alloc_hdr_ *)realloc(old, sizeof(exact_lsr_alloc_hdr_) + bytes);
+    if (!next) {
+        exact_lsr_alloc_link_(sc, old);
+        return NULL;
+    }
+    next->scope = NULL;
+    next->prev = NULL;
+    next->next = NULL;
+    next->magic = EXACT_LSR_ALLOC_MAGIC_;
+    exact_lsr_alloc_link_(sc ? sc : exact_lsr_active_scope_, next);
+    return (void *)(next + 1);
+}
 
 static void exact_lsr_dispatch_http_(
     void *app_state, uint64_t call_h, uint64_t tag, uint64_t ctx,
@@ -207,6 +282,11 @@ static void exact_lsr_scope_destroy_(exact_lsr_scope_ *sc) {
     free(sc->tables);
     sc->tables = NULL;
     sc->tables_cap = 0u;
+    while (sc->allocs) {
+        exact_lsr_alloc_hdr_ *h = sc->allocs;
+        sc->allocs = h->next;
+        free(h);
+    }
 }
 
 static int32_t exact_lsr_table_take_direct_view_(

@@ -427,7 +427,7 @@ impl Package<'_> {
                 cc.args(if release {
                     &["-O2"][..]
                 } else {
-                    &["-O0", "-gline-tables-only"][..]
+                    &["-O0", "-g1"][..]
                 });
             }
             cc.args(["-MMD", "-MF"])

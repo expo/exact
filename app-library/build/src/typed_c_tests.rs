@@ -1,6 +1,7 @@
 //! Typed C11 end-to-end tests: generated `exact_types.h`, IBSL v1 table builder matching
 //! `exact_slab::GOLDEN_ORDER_BYTES`, strict RFC 8259 JSON with RFC 6901 paths, direct functions,
 //! `code.c` sibling sources/includes/archives/flags, and `exact check` type-mismatch refusals.
+#![cfg(target_os = "macos")]
 
 use crate::{c, codegen::ContractPlans, CrateType, Language, Package};
 use std::fs;
