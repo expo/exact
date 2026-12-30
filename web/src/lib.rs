@@ -824,6 +824,7 @@ fn prepare_inner(
             )
         })
         .transpose()?;
+    drop(editable_inputs);
     let exact_paths = static_pages::parse_exact_paths(manifest)?;
     if static_pages::ignores_shell(&plan) {
         plan.facts.route_options.client_shell = false;

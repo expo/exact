@@ -89,7 +89,7 @@ private final class ResultPane: ContentPane {
     if let host { nativeViewsShown(host) }
   }
 
-  /// With one column the list lies over the page that holds the field, and with two over the detail.
+  /// A sidebar search covers the detail. Other searches cover the page that holds the field.
   func covers(_ page: UIView) -> Bool {
     guard let list = viewIfLoaded, !list.isHidden, !page.isDescendant(of: list),
       let parent = list.superview
@@ -99,7 +99,7 @@ private final class ResultPane: ContentPane {
   }
 
   private func isDetail(_ entry: ExactSceneEntry) -> Bool {
-    entry.outlet == outlet && entry.column == 1 && entry.modal_group == 0
+    entry.outlet == outlet && entry.column == 1 && entry.modal_group == 0 && entry.node != route
   }
 
   var detail: ExactSceneEntry? { host?.snapshot?.entries.last(where: isDetail) }
@@ -118,7 +118,7 @@ private final class ResultPane: ContentPane {
     guard root != 0, let nav = source.navigationController, nav.topViewController === source else {
       return detach()
     }
-    let projected = frames.count == 2
+    let projected = frames.count == 2 && (host.entryByNode[route]?.column ?? 0) == 0
     // UIKit can unparent a column or publish compact bounds before the
     // entries collapse. Keep the covered page off the outgoing stack.
     if top != 0, base == top, let stack = parent as? UINavigationController,
@@ -253,7 +253,8 @@ func bindSearchPanes(_ host: SessionView, _ scene: Snapshot, _ geometry: inout [
   var old = state.panes
   state.panes.removeAll(keepingCapacity: true)
   state.roots.removeAll(keepingCapacity: true)
-  for entry in scene.entries where entry.column == 0 && entry.modal_group == 0 {
+  for entry in scene.entries
+  where entry.modal_group == 0 && (entry.column == 0 || entry.visit >= 1 << 63) {
     guard let source = host.controllers[entry.visit],
       let search = source.navigationItem.searchController,
       let chrome: ExactSceneChrome = scene.row(entry.node, .chrome),
@@ -288,9 +289,7 @@ func bindSearchPanes(_ host: SessionView, _ scene: Snapshot, _ geometry: inout [
     state.panes[entry.visit] = pane
     if root != 0 { state.roots[root] = pane }
   }
-  for pane in old.values {
-    pane.retire(scene, &geometry)
-  }
+  old.values.forEach { $0.retire(scene, &geometry) }
   objc_setAssociatedObject(
     host, SearchPanes.key, state.panes.isEmpty ? nil : state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   if !state.panes.isEmpty || !old.isEmpty { host.layoutEntries() }

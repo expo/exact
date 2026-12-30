@@ -593,7 +593,7 @@ fn check_templates(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
-    if target != "ios" {
+    if !matches!(target, "ios" | "macos") {
         for (index, node) in plan.nodes.iter().enumerate() {
             if exact_core_plan::presentation::template_scale(plan, &node).is_none() {
                 continue;
@@ -602,7 +602,7 @@ fn check_templates(
             let mut error = CompileError::from(contract_lower::LowerError {
                 id: "lower-attr-tag",
                 span: site.map_or_else(Span::default, |(_, (span, _))| span),
-                message: format!("A share `template` needs standalone iOS. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
+                message: format!("A share `template` needs a standalone iOS or macOS app. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
             });
             error.file = site.map(|(file, _)| file.into());
             errors.push(error);
