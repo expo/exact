@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 use super::forma_serve::{app, Serve};
+use crate::folder::Folder;
 use serde_json::{json, Value};
 
 const MAP: &str = "@acme/reading/reading.forma#Map";
@@ -15,8 +16,8 @@ const CARD: &str = "@acme/reading/index.contract#Card";
 /// to `reading.gap` (a base name), and the design's `Map`, whose params
 /// default to a package colour, a chain through it, a role, and an
 /// expression; with `design` the app's.
-fn reading(tag: &str, design: &str) -> std::path::PathBuf {
-    let dir = app(tag, design);
+fn reading(design: &str) -> Folder {
+    let dir = app(design);
     let at = dir.join("node_modules/@acme/reading");
     std::fs::create_dir_all(&at).unwrap();
     std::fs::write(
@@ -87,7 +88,7 @@ fn steps(resolved: &Value) -> Vec<(String, String)> {
 
 #[test]
 fn a_package_default_an_app_token_and_an_app_param_each_win_in_turn() {
-    let dir = reading("levels-wins", "forma t\n\ntheme\n  ink = #111111\n");
+    let dir = reading("forma t\n\ntheme\n  ink = #111111\n");
     let pin = format!("{MAP}.pin");
     // The package's own value.
     let mut s = Serve::start(&dir, &[]);
@@ -165,12 +166,11 @@ fn a_package_default_an_app_token_and_an_app_param_each_win_in_turn() {
         [("app-token".to_string(), "ink".to_string())]
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_base_a_role_and_an_expression() {
-    let dir = reading("levels-ends", "forma t\n\ntheme\n  ink = #111111\n");
+    let dir = reading("forma t\n\ntheme\n  ink = #111111\n");
     let mut s = Serve::start(&dir, &[]);
     // A Contract package component's param to a base name, through the package's token.
     let inset = ask(&mut s, "resolve", &format!("{CARD}.inset"));
@@ -216,13 +216,12 @@ fn a_base_a_role_and_an_expression() {
     );
     assert!(row(&format!("{MAP}.mix")).get("reaches").is_none());
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn levels_differ_by_tuple_and_a_chain_stops_after_eight_hops() {
     // `reading.gap` overridden: 12px in one tuple, the base space.lg in the other.
-    let dir = reading("levels-tuples", "forma t\n\naxes\n  mode = a | b\n\ntheme\n  ink = #111111\n  reading.gap = 12px\n    when mode=b: space.lg\n");
+    let dir = reading("forma t\n\naxes\n  mode = a | b\n\ntheme\n  ink = #111111\n  reading.gap = 12px\n    when mode=b: space.lg\n");
     let mut s = Serve::start(&dir, &[]);
     let inset = ask(&mut s, "resolve", &format!("{CARD}.inset"));
     assert_eq!(
@@ -290,7 +289,6 @@ fn levels_differ_by_tuple_and_a_chain_stops_after_eight_hops() {
         [("app-token".to_string(), "c7".to_string())]
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a role's override, in either spelling and any case, as the checker keys it, named by the
@@ -299,7 +297,7 @@ fn levels_differ_by_tuple_and_a_chain_stops_after_eight_hops() {
 fn a_roles_override_in_either_spelling_and_an_app_set_base_name() {
     let one = |s: &mut Serve, p: &str| steps(&ask(s, "resolve", &format!("{MAP}.{p}")));
     let step = |l: &str, n: &str| vec![(l.to_string(), n.to_string())];
-    let dir = reading("levels-roles", "forma t\n\ntheme\n  ink = #111111\n");
+    let dir = reading("forma t\n\ntheme\n  ink = #111111\n");
     let mut s = Serve::start(&dir, &[]);
     assert_eq!(one(&mut s, "quiet"), step("role", "-exact-secondary-label"));
     assert_eq!(one(&mut s, "ink"), step("role", "AccentColor"));
@@ -334,7 +332,6 @@ fn a_roles_override_in_either_spelling_and_an_app_set_base_name() {
         assert_eq!(inset["levels"]["base"], Value::Null, "{inset}");
         drop(s);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// an icon param's tuples and levels; a default naming another param, in Contract and in a
@@ -342,10 +339,8 @@ fn a_roles_override_in_either_spelling_and_an_app_set_base_name() {
 /// has `levels: null`.
 #[test]
 fn icon_params_param_aliases_and_literals() {
-    let dir = reading(
-        "levels-icons",
-        "forma t\n\ntheme\n  ink = #111111\n\nicons\n  icon.app = icon(sf \"star\")\n",
-    );
+    let dir =
+        reading("forma t\n\ntheme\n  ink = #111111\n\nicons\n  icon.app = icon(sf \"star\")\n");
     let mut s = Serve::start(&dir, &[]);
     // A literal package icon param: its own default, no levels.
     let glyph = ask(&mut s, "resolve", &format!("{MAP}.glyph"));
@@ -432,7 +427,6 @@ fn icon_params_param_aliases_and_literals() {
         "a literal default: {glyph}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Each tuple's `(modes, level, name, value)`.
@@ -462,7 +456,7 @@ fn rows(resolved: &Value) -> Vec<(Value, String, String, Value)> {
 /// token. Eight reach the token at hop eight, and both say it.
 #[test]
 fn levels_token_keeps_the_walks_eight_hops() {
-    let dir = reading("levels-hops", "forma t\n\ntheme\n  ink = #111111\n");
+    let dir = reading("forma t\n\ntheme\n  ink = #111111\n");
     let pkg = dir.join("node_modules/@acme/reading/reading.forma");
     let mut text = std::fs::read_to_string(&pkg).unwrap();
     for (component, n) in [("Nine", 9), ("Eight", 8)] {
@@ -490,7 +484,6 @@ fn levels_token_keeps_the_walks_eight_hops() {
     );
     assert_eq!(r["levels"]["token"]["name"], "reading.pin", "{r}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// and the per-side correction: a `when` naming an axis `under scheme=dark` makes a
@@ -498,7 +491,7 @@ fn levels_token_keeps_the_walks_eight_hops() {
 /// own: the light side stops on the line, the dark side follows its `when`.
 #[test]
 fn a_light_dark_pair_is_walked_per_side() {
-    let dir = reading("levels-pair", "forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  ink = #111111\n  reading.chain = #ffffff\n    when dark-style=dim: reading.pin\n");
+    let dir = reading("forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  ink = #111111\n  reading.chain = #ffffff\n    when dark-style=dim: reading.pin\n");
     let mut s = Serve::start(&dir, &[]);
     let r = ask(&mut s, "resolve", &format!("{MAP}.chain"));
     let chain = ("app-token".to_string(), "reading.chain".to_string());
@@ -511,7 +504,6 @@ fn a_light_dark_pair_is_walked_per_side() {
         "the pair: {r}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// two axes, general and specific `when` lines that overlap, on a package token and on the
@@ -520,10 +512,8 @@ fn a_light_dark_pair_is_walked_per_side() {
 /// lines ignored, each fails.
 #[test]
 fn two_axes_overlapping_whens_on_a_package_token_and_an_app_param() {
-    let dir = reading(
-        "levels-axes",
-        "forma t\n\naxes\n  mode = a | b\n  size = s | l\n\ntheme\n  ink = #111111\n",
-    );
+    let dir =
+        reading("forma t\n\naxes\n  mode = a | b\n  size = s | l\n\ntheme\n  ink = #111111\n");
     let pkg = dir.join("node_modules/@acme/reading/reading.forma");
     let text = std::fs::read_to_string(&pkg).unwrap().replace(
         "  reading.pin = #333333\n",
@@ -570,7 +560,6 @@ fn two_axes_overlapping_whens_on_a_package_token_and_an_app_param() {
         ],
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The per-side correction's counterexample: an app's `params` line whose `when` lines are
@@ -579,7 +568,7 @@ fn two_axes_overlapping_whens_on_a_package_token_and_an_app_param() {
 /// dark side's for Light.
 #[test]
 fn a_params_line_with_dark_only_whens_wins_dark_and_follows_its_reference_light() {
-    let dir = reading("levels-sides", "forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  ink = #111111\n\nparams\n  Map.pin = reading.chain\n    when dark-style=black: #000000\n    when dark-style=dim: #111111\n");
+    let dir = reading("forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  ink = #111111\n\nparams\n  Map.pin = reading.chain\n    when dark-style=black: #000000\n    when dark-style=dim: #111111\n");
     let mut s = Serve::start(&dir, &[]);
     let r = ask(&mut s, "resolve", &format!("{MAP}.pin"));
     let app = ("app-param".to_string(), format!("{MAP}.pin"));
@@ -587,7 +576,6 @@ fn a_params_line_with_dark_only_whens_wins_dark_and_follows_its_reference_light(
     assert_eq!(side(&r, "light"), [package.clone(), package], "{r}");
     assert_eq!(side(&r, "dark"), [app.clone(), app], "{r}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Each tuple's `(modes, light, dark)`: each side's level, name and value.
@@ -610,7 +598,7 @@ fn per_side(r: &Value) -> Vec<(Value, [String; 3], [String; 3])> {
 /// of all. On an app's `params` line and on a package token, values asserted beside levels.
 #[test]
 fn mixed_axis_whens_are_walked_per_side() {
-    let dir = reading("levels-mixed", "forma t\n\naxes\n  mode = a | b\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  ink = light-dark(#111111, #222222)\n\nparams\n  Map.pin = reading.chain\n    when mode=b: ink\n    when mode=b dark-style=dim: #000000\n");
+    let dir = reading("forma t\n\naxes\n  mode = a | b\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  ink = light-dark(#111111, #222222)\n\nparams\n  Map.pin = reading.chain\n    when mode=b: ink\n    when mode=b dark-style=dim: #000000\n");
     let mut s = Serve::start(&dir, &[]);
     let r = ask(&mut s, "resolve", &format!("{MAP}.pin"));
     let pin = format!("{MAP}.pin");
@@ -681,5 +669,4 @@ fn mixed_axis_whens_are_walked_per_side() {
     );
     assert_eq!(at("b", "l", "black"), (deep.clone(), deep), "{r}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }

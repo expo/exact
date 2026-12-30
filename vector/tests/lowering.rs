@@ -3,10 +3,9 @@
 
 use std::path::Path;
 
+use super::seed::{self, Seed};
 use exact_vector::lower::lower_plan;
-mod seed;
 use exact_vector::record::{encode, Dynamic, Geometry, Paint, Seg};
-use seed::Seed;
 
 fn plan(dir: &str) -> exact_plan::Plan {
     contract::compile_path(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir).join("app.contract")).unwrap()

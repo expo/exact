@@ -444,7 +444,7 @@ impl Drop for Replay {
     fn drop(&mut self) {
         if std::thread::panicking() {
             eprintln!(
-                "replay: ORIGIN_MODEL_SEED={} cargo test -p exact-engine-origin --test origin_model one_seeded_session -- --ignored",
+                "replay: ORIGIN_MODEL_SEED={} cargo test -p exact-engine-origin --test all origin_model::one_seeded_session -- --ignored",
                 self.0
             );
         }
@@ -1096,7 +1096,7 @@ fn generated_sessions_present_what_the_independent_model_presents() {
 }
 
 /// The whole generation: 200 sessions, each case at its floor. Hourly:
-/// `cargo test -p exact-engine-origin --test origin_model -- --ignored two_hundred`.
+/// `cargo test -p exact-engine-origin --test all origin_model::two_hundred -- --ignored`.
 #[test]
 #[ignore = "200 sessions take about 20 s of debug test time; the gate runs nine"]
 fn two_hundred_generated_sessions_reach_every_case_at_its_floor() {

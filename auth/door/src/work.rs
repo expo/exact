@@ -25,6 +25,15 @@ pub struct DoorWork {
     pub(crate) work: Work<Capability>,
 }
 
+#[cfg(feature = "account-actor")]
+#[derive(Clone, Debug)]
+pub struct ActorFetch {
+    pub peer: std::net::SocketAddr,
+    pub answer: std::sync::mpsc::Sender<Reply>,
+    /// Held by the realm while it can still resume a shared promise.
+    pub owner: std::sync::Weak<()>,
+}
+
 impl DoorWork {
     pub fn capability(&self) -> &DoorCapability {
         &self.capability
@@ -34,6 +43,15 @@ impl DoorWork {
             Capability::Engine(cap) => cap.picture.as_ref(),
             Capability::Source(_) => None,
         }
+    }
+    #[cfg(feature = "account-actor")]
+    pub fn actor_address(&self) -> Option<std::net::SocketAddr> {
+        self.capability.fetch.as_ref().map(|fetch| fetch.peer)
+    }
+    #[cfg(feature = "account-actor")]
+    pub fn actor_owner(&self) -> Option<(u64, std::sync::Weak<()>)> {
+        let fetch = self.capability.fetch.as_ref()?;
+        Some((self.capability.epoch?, fetch.owner.clone()))
     }
     pub fn method(&self) -> &str {
         &self.work.method
@@ -165,6 +183,60 @@ where
         });
     }
 
+    /// Queue one grant-checked hop under the calling actor's login. Its answer
+    /// resumes the promise. Only the eventual source result spends the engine ticket.
+    #[cfg(feature = "account-actor")]
+    pub fn actor_fetch(
+        &mut self,
+        mut capability: DoorCapability,
+        method: String,
+        mut url: String,
+        mut headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        fetch: ActorFetch,
+    ) {
+        if !capability.is_actor() || !self.is_live(&capability) {
+            return;
+        }
+        if credentialed(&headers) {
+            let _ = fetch.answer.send(Reply::Failed {
+                kind: FailureKind::Refused,
+                message: "Leave Authorization and Cookie to the account host".into(),
+            });
+            return;
+        }
+        let Some(engine) = self.stage.asked(&capability.inner) else {
+            return;
+        };
+        if let Some(fragment) = url.find('#') {
+            url.truncate(fragment);
+        }
+        let origin = |url: &str| exact_auth_oauth::parse_endpoint(url).map(|u| u.origin());
+        let authenticated = self.controller.snapshot().state
+            == exact_auth_oauth::AccountState::SignedIn
+            && origin(&self.config.auth.issuer).is_some_and(|issuer| Some(issuer) == origin(&url));
+        if authenticated {
+            let Some(handle) = engine.sealed_handle(&self.config.auth.access_secret) else {
+                return;
+            };
+            headers.push(("Authorization".into(), format!("Bearer {handle}")));
+        }
+        let work = Work {
+            capability: capability.inner.clone(),
+            target: capability.actor.clone().unwrap(),
+            method,
+            url,
+            headers,
+            body,
+            forced: true,
+            cacheable: false,
+        };
+        capability.fetch = Some(fetch);
+        capability.credentialed = authenticated;
+        capability.resend = authenticated.then(|| Resend::new(work.clone()));
+        self.work.push(DoorWork { capability, work });
+    }
+
     /// Send `work` through `send`, its credentials filled now: the OAuth credential the
     /// login commits, read through the login, and any other granted name from the app's
     /// typed store. Nothing is sent, and the work is refused, when its login generation has
@@ -199,16 +271,18 @@ where
         if !self.is_live(&work.capability) {
             return Err(Verdict::StaleGeneration);
         }
-        if let Some(resend) = &work.capability.resend {
-            if resend.cancelled() || !self.admitted(&work.capability) {
-                return Err(Verdict::StaleGeneration);
-            }
+        let resend = work.capability.resend.as_ref();
+        let check = resend.is_some();
+        #[cfg(feature = "account-actor")]
+        let check = check || work.capability.fetch.is_some();
+        if resend.is_some_and(Resend::cancelled) || (check && !self.admitted(&work.capability)) {
+            return Err(Verdict::StaleGeneration);
         }
         let Some(engine) = self.stage.asked(&work.capability.inner) else {
             return Err(Verdict::StaleGeneration);
         };
         let seal = engine.account_seal().unwrap_or_default().to_owned();
-        let (turn, resend) = (self.controller.turn(), work.capability.resend.as_ref());
+        let turn = self.controller.turn();
         match self.fill(work.work.headers.clone(), &seal, &work.work.url) {
             Ok(headers) => {
                 let (mut send, mut sent) = (Some(send), None);
@@ -237,6 +311,10 @@ where
             }
             Err(Unfilled::Expired(message) | Unfilled::Refused(message)) => {
                 let kind = FailureKind::Refused;
+                #[cfg(feature = "account-actor")]
+                if work.capability.fetch.is_some() {
+                    return Err(self.hand_reply(&work.capability, Reply::Failed { kind, message }));
+                }
                 let engine = self.stage.asked(&work.capability.inner);
                 let verdict = engine.map_or(Verdict::StaleGeneration, |engine| {
                     engine.deliver(&work.capability.inner, Reply::Failed { kind, message })

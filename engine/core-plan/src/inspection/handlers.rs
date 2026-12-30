@@ -99,12 +99,17 @@ impl Handlers<'_> {
                 {
                     Some("handlers.contextmenu-conditional")
                 }
-                E::Hover
-                    if !matches!(host, AppKit | AdmissionHost::Gtk)
-                        && p.hover_pointer(p.handler(id)) =>
-                {
-                    Some("handlers.hover-pointer")
-                }
+                E::Hover if p.hover_pointer(p.handler(id)) => match host {
+                    UIKit | AppKit | AdmissionHost::Gtk => None,
+                    AndroidCanvas
+                        if matches!(name, Some("TextInput" | "NativeView" | "WebView"))
+                            || name == Some("Text") && runs::in_text(mounts, n) =>
+                    {
+                        Some("handlers.pointer-source")
+                    }
+                    AndroidCanvas => None,
+                    _ => Some("handlers.hover-pointer"),
+                },
                 E::Hover
                     if !matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
                         && p.takes_record(core::iter::once(p.handler(id)), 1, |_| true) =>

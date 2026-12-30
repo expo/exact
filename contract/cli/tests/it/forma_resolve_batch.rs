@@ -9,16 +9,15 @@
 
 use super::forma_package_params::package;
 use super::forma_serve::{app, digest, Serve};
+use crate::folder::Folder;
 use serde_json::{json, Value};
 
 /// The app at `tag`: `brand`, `accent` from it, and `@acme/reading`'s
 /// `reading.card` set to it, whose `reading.edge` (the package's own line)
 /// derives from `reading.card`.
-fn reading(tag: &str) -> std::path::PathBuf {
-    let dir = app(
-        tag,
-        "forma t\n\ntheme\n  brand = #336699\n  accent = brand\n  reading.card = brand\n",
-    );
+fn reading() -> Folder {
+    let dir =
+        app("forma t\n\ntheme\n  brand = #336699\n  accent = brand\n  reading.card = brand\n");
     package(
         &dir,
         "reading",
@@ -35,7 +34,7 @@ fn reading(tag: &str) -> std::path::PathBuf {
 
 #[test]
 fn a_batch_answers_each_name_as_its_own_resolve_would_a_refused_one_in_place() {
-    let dir = reading("resolve-batch");
+    let dir = reading();
     let mut s = Serve::start(&dir, &[]);
     // A package component's param by its short and full names too, each answer named in full as one alone is.
     let names = [
@@ -81,7 +80,7 @@ fn a_batch_answers_each_name_as_its_own_resolve_would_a_refused_one_in_place() {
 
 #[test]
 fn a_batch_past_its_bound_or_beside_token_is_refused_whole() {
-    let dir = reading("resolve-batch-bound");
+    let dir = reading();
     let mut s = Serve::start(&dir, &[]);
     let many: Vec<String> = (0..4097).map(|i| format!("t{i}")).collect();
     let (r, _) = s.ask(json!({"method": "resolve", "tokens": many}));
@@ -110,10 +109,9 @@ fn a_batch_past_its_bound_or_beside_token_is_refused_whole() {
 fn a_batch_whose_answers_pass_their_bytes_is_refused_whole() {
     // A family near the value bound (4,096 bytes), its answer twice that: 4,096 of it pass 16 MiB.
     let family = format!("\"{}\"", "f".repeat(4058));
-    let dir = app(
-        "resolve-batch-bytes",
-        &format!("forma t\n\ntheme\n  ink = #111111\n  face: family = {family}\n"),
-    );
+    let dir = app(&format!(
+        "forma t\n\ntheme\n  ink = #111111\n  face: family = {family}\n"
+    ));
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    column background-color=\"ink\"\n      text \"x\" font-family=\"face\"\n",
@@ -145,7 +143,7 @@ fn a_batch_whose_answers_pass_their_bytes_is_refused_whole() {
 /// the fallback.
 #[test]
 fn a_resolve_naming_no_token_is_refused_in_the_words_the_tool_falls_back_on() {
-    let dir = reading("resolve-batch-words");
+    let dir = reading();
     let mut s = Serve::start(&dir, &[]);
     let (r, _) = s.ask(json!({"method": "resolve"}));
     assert_eq!(
@@ -164,7 +162,7 @@ fn names(changed: &Value, file: &str, token: &str) -> bool {
 
 #[test]
 fn a_write_to_an_app_token_names_the_package_token_derived_from_it() {
-    let dir = reading("resolve-batch-derived");
+    let dir = reading();
     let file = dir.join("app.forma");
     let mut s = Serve::start(&dir, &[]);
     let op = json!({"op": "set-token", "name": "brand", "value": "#cc3300"});

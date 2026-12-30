@@ -1,5 +1,8 @@
 [package]
 name = "exact-game-web"
+# Add new suites to tests/all.rs. Keep cfg-gated suites separate.
+# Each export! suite needs its own Wasm symbols and panic hook.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -34,3 +37,27 @@ test = false
 name = "canvas2d_schema"
 path = "examples/canvas2d/schema.rs"
 test = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "capabilities"
+path = "tests/capabilities.rs"
+
+[[test]]
+name = "guard"
+path = "tests/guard.rs"
+
+[[test]]
+name = "publication_room"
+path = "tests/publication_room.rs"
+
+[[test]]
+name = "schema"
+path = "tests/schema.rs"
+
+[[test]]
+name = "supplied"
+path = "tests/supplied.rs"

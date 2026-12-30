@@ -4,15 +4,15 @@
 //! plan's `icons` table for a computed source, and `symbol:sf/…` naming the
 //! role whose Apple name it is or the icon whose `sf` it is.
 
+use crate::folder::Folder;
 use std::path::PathBuf;
 
 const REPLY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24"><path d="M760-200v-160H200Z"/></svg>"#;
 const TWO: &str =
     r#"<svg viewBox="0 0 24 24"><path fill="red" d="M0 0h1"/><path fill="blue" d="M2 2h1"/></svg>"#;
 
-fn app(name: &str, targets: &str, design: &str, view: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-icons-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn app(targets: &str, design: &str, view: &str) -> Folder {
+    let dir = Folder::new();
     std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
     std::fs::write(dir.join("assets/icons/reply.svg"), REPLY).unwrap();
     std::fs::write(dir.join("assets/icons/two.svg"), TWO).unwrap();
@@ -23,7 +23,7 @@ fn app(name: &str, targets: &str, design: &str, view: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::write(dir.join("app.contract"), view).unwrap();
-    dir.join("app.contract")
+    dir.at("app.contract")
 }
 
 fn view(source: &str) -> String {
@@ -33,7 +33,6 @@ fn view(source: &str) -> String {
 #[test]
 fn apple_builds_a_multicolour_icon_without_an_sf_fallback() {
     let path = app(
-        "apple-multicolour",
         "\"ios\": {}, \"macos\": {}, \"tvos\": {}",
         "  icon.two = icon(svg \"icons/two.svg\")\n",
         "component App\n  view\n    button appearance=\"auto\" buttonStyle=\"bordered\"\n      image \"symbol:icon.two\" -exact-symbol-rendering=\"multicolor\"\n      text \"Colours\"\n",
@@ -43,13 +42,11 @@ fn apple_builds_a_multicolour_icon_without_an_sf_fallback() {
         .strings
         .iter()
         .any(|s| s == "symbol:icon||0 0 24 24||icons/two.svg"));
-    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
 #[test]
 fn a_literal_icon_is_written_as_its_source_form() {
     let path = app(
-        "literal",
         "\"ios\": {}, \"web\": {}",
         "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n  icon.unused = icon(sf \"star\", svg \"icons/reply.svg\")\n",
         r#"component App:
@@ -94,7 +91,7 @@ fn independently_declared_icons_with_identical_sources_are_refused() {
         ),
     ] {
         let design = format!("  icon.reply = {first}\n  icon.respond = {second}\n");
-        let path = app(name, targets, &design, &view("symbol:icon.respond"));
+        let path = app(targets, &design, &view("symbol:icon.respond"));
         let Err(errors) = contract::compile_path_all(&path, false) else {
             panic!("{name}: independently declared duplicate sources compiled");
         };
@@ -110,7 +107,6 @@ fn independently_declared_icons_with_identical_sources_are_refused() {
         );
     }
     let path = app(
-        "duplicate-after-alias",
         "\"ios\": {}, \"web\": {}",
         "  icon.alias = icon.reply\n  icon.reply = icon(svg \"icons/reply.svg\")\n  icon.respond = icon(svg \"icons/reply.svg\")\n",
         &view("symbol:icon.alias"),
@@ -150,7 +146,6 @@ fn icons_with_different_platform_sources_build() {
     ] {
         let design = format!("  icon.reply = {first}\n  icon.respond = {second}\n");
         let path = app(
-            name,
             "\"ios\": {}, \"web\": {}",
             &design,
             "component App\n  view\n    column\n      image \"symbol:icon.reply\"\n      image \"symbol:icon.respond\"\n",
@@ -174,7 +169,6 @@ fn icon_alias_chains_build_in_either_declaration_order() {
         ("aliases-last", format!("{owner}{aliases}")),
     ] {
         let path = app(
-            name,
             "\"ios\": {}, \"web\": {}",
             &design,
             "component App\n  state icon = \"icon.respond\"\n  view\n    image `symbol:${icon}`\n",
@@ -188,7 +182,6 @@ fn icon_alias_chains_build_in_either_declaration_order() {
 #[test]
 fn icon_svg_sources_are_relative_to_their_package() {
     let path = app(
-        "duplicate-package-paths",
         "\"ios\": {}, \"web\": {}",
         "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n",
         "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      image \"symbol:icon.reply\"\n      Card()\n",
@@ -232,7 +225,6 @@ fn icon_svg_sources_are_relative_to_their_package() {
 #[test]
 fn a_shared_svg_across_roots_requires_an_alias() {
     let path = app(
-        "shared-svg",
         "\"ios\": {}, \"web\": {}",
         "  icon.reply = icon(svg \"icons/reply.svg\")\n",
         "use Card from \"@acme/reading\"\ncomponent App\n  view\n    column\n      image \"symbol:icon.reply\"\n      Card()\n",
@@ -264,14 +256,12 @@ fn a_shared_svg_across_roots_requires_an_alias() {
     .unwrap();
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(plan.icons.len(), 2);
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[cfg(unix)]
 #[test]
 fn icon_duplicates_across_roots_compare_the_emitted_form() {
     let path = app(
-        "package-source-forms",
         "\"ios\": {}, \"web\": {}",
         "",
         "use Card from \"@acme/reading\"\nuse Note from \"@acme/writing\"\ncomponent App\n  view\n    column\n      Card()\n      Note()\n",
@@ -371,13 +361,11 @@ fn icon_duplicates_across_roots_compare_the_emitted_form() {
         crate::exact_runner::icon_of(&plan, &plan.icons[0]),
         crate::exact_runner::icon_of(&plan, &plan.icons[1]),
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 fn a_shipped_target_without_a_source_is_refused() {
     let path = app(
-        "missing",
         "\"ios\": {}, \"web\": {}",
         "  icon.share = icon(sf \"square.and.arrow.up.circle\")\n",
         &view("symbol:icon.share"),
@@ -389,7 +377,6 @@ fn a_shipped_target_without_a_source_is_refused() {
         "{e:?}"
     );
     let path = app(
-        "missing-linux",
         "\"ios\": {}, \"linux\": {}, \"web\": {}",
         "  icon.share = icon(sf \"square.and.arrow.up.circle\")\n",
         &view("symbol:icon.share"),
@@ -405,7 +392,6 @@ fn a_shipped_target_without_a_source_is_refused() {
     );
     // An SF Symbol that is a role's Apple name is that role, drawn everywhere: no "blank" advice.
     let path = app(
-        "missing-role",
         "\"ios\": {}, \"web\": {}",
         "  icon.play = icon(sf \"play.fill\")\n",
         &view("symbol:icon.play"),
@@ -415,17 +401,11 @@ fn a_shipped_target_without_a_source_is_refused() {
         e.message.contains("symbol:play-fill") && !e.message.contains("blank"),
         "{e:?}"
     );
-    let advised = app(
-        "advised-role",
-        "\"ios\": {}, \"web\": {}",
-        "",
-        &view("symbol:play-fill"),
-    );
+    let advised = app("\"ios\": {}, \"web\": {}", "", &view("symbol:play-fill"));
     contract::compile_path(&advised).unwrap_or_else(|e| panic!("{e:?}"));
     // Windows still requires a template.
     let design = "  icon.two = icon(svg \"icons/two.svg\")\n";
     let path = app(
-        "colours",
         "\"windows\": {}, \"web\": {}",
         design,
         &view("symbol:icon.two"),
@@ -439,22 +419,17 @@ fn a_shipped_target_without_a_source_is_refused() {
     // Apple draws a template's path too (stage 9 A): an SVG alone is a
     // source there; a file of more than one colour becomes a raster asset.
     let svg_only = "  icon.svg = icon(svg \"icons/reply.svg\")\n";
-    let path = app("apple", "\"ios\": {}", svg_only, &view("symbol:icon.svg"));
+    let path = app("\"ios\": {}", svg_only, &view("symbol:icon.svg"));
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(
         plan.strings.iter().any(|s| s.starts_with("symbol:icon||")),
         "an svg-only icon, no sf"
     );
     let two = "  icon.two = icon(svg \"icons/two.svg\")\n";
-    let path = app("apple-two", "\"ios\": {}", two, &view("symbol:icon.two"));
+    let path = app("\"ios\": {}", two, &view("symbol:icon.two"));
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     // A watch draws only the SF Symbol yet: a one-colour SVG alone is no source there, said so.
-    let path = app(
-        "watch",
-        "\"watchos\": {}",
-        svg_only,
-        &view("symbol:icon.svg"),
-    );
+    let path = app("\"watchos\": {}", svg_only, &view("symbol:icon.svg"));
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-icon-missing", "{e:?}");
     assert!(
@@ -462,18 +437,13 @@ fn a_shipped_target_without_a_source_is_refused() {
             .contains("a watch draws an icon only as an SF Symbol"),
         "{e:?}"
     );
-    let path = app(
-        "watch-two",
-        "\"watchos\": {}",
-        two,
-        &view("symbol:icon.two"),
-    );
+    let path = app("\"watchos\": {}", two, &view("symbol:icon.two"));
     let error = contract::compile_path(&path).unwrap_err();
     assert_eq!(error.id, "forma-icon-missing");
     assert!(error
         .message
         .contains("a watch draws an icon only as an SF Symbol"));
-    let path = app("web-only", "\"web\": {}", design, &view("symbol:icon.two"));
+    let path = app("\"web\": {}", design, &view("symbol:icon.two"));
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(
         plan.strings
@@ -488,7 +458,7 @@ fn a_shipped_target_without_a_source_is_refused() {
 fn an_sf_name_draws_its_role_or_its_icon_and_says_so() {
     let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n";
     let view = "component App\n  view\n    column\n      image \"symbol:sf/chevron.backward\"\n      image \"symbol:sf/bubble.left\"\n      image \"symbol:sf/flag.checkered\"\n";
-    let path = app("sf", "\"ios\": {}, \"web\": {}", design, view);
+    let path = app("\"ios\": {}, \"web\": {}", design, view);
     let (plan, warnings) = contract::compile_path_all_warned(&path, false);
     let (plan, _) = plan.unwrap_or_else(|e| panic!("{e:?}"));
     assert!(
@@ -534,7 +504,7 @@ fn an_sf_name_draws_its_role_or_its_icon_and_says_so() {
 fn an_icon_token_in_data_is_known_by_the_design() {
     let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n";
     let view = "component App\n  derive icons = [\"symbol:icon.reply\", \"symbol:icon.replay\", \"symbol:sf/bubble.left\", \"symbol:sf/flag.checkered\"]\n  view\n    column\n      for i in icons key=i\n        image i alt=i\n";
-    let path = app("in-data", "\"ios\": {}, \"web\": {}", design, view);
+    let path = app("\"ios\": {}, \"web\": {}", design, view);
     let (plan, warnings) = contract::compile_path_all_warned(&path, false);
     plan.unwrap_or_else(|e| panic!("{e:?}"));
     let said: Vec<(&str, &str)> = warnings
@@ -556,12 +526,7 @@ fn an_icon_token_in_data_is_known_by_the_design() {
             "image i alt=i\n      button \"Go\" press=icons\n",
         )
         .replace("symbol:icon.replay", "symbol:reading.reply");
-    let path = app(
-        "in-data-broken",
-        "\"ios\": {}, \"web\": {}",
-        design,
-        &broken,
-    );
+    let path = app("\"ios\": {}, \"web\": {}", design, &broken);
     let (plan, warnings) = contract::compile_path_all_warned(&path, false);
     assert_eq!(plan.err().unwrap()[0].id, "analyze-unknown-action");
     assert!(
@@ -575,7 +540,7 @@ fn a_computed_source_keeps_every_icon_and_the_runner_resolves_it() {
     let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n  icon.flag = icon(sf \"flag\", svg \"icons/reply.svg\")\n";
     let view =
         "component App\n  state name = \"bubble.left\"\n  view\n    image `symbol:sf/${name}`\n";
-    let path = app("computed", "\"ios\": {}, \"web\": {}", design, view);
+    let path = app("\"ios\": {}, \"web\": {}", design, view);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(plan.icons.len(), 2);
     let source = |text: &str| {
@@ -605,11 +570,10 @@ fn a_computed_source_keeps_every_icon_and_the_runner_resolves_it() {
 fn a_match_of_literals_keeps_only_the_icons_it_names() {
     let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n  icon.unused = icon(sf \"star\", svg \"icons/two.svg\")\n";
     let view = "component App\n  state name = some(\"x\")\n  view\n    image (match name { case some(_) => \"symbol:icon.reply\", case none => \"symbol:sf/flag.checkered\" }) alt=\"\"\n";
-    let path = app("match", "\"ios\": {}", design, view);
+    let path = app("\"ios\": {}", design, view);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(plan.icons.len(), 1);
     let path = app(
-        "match-web",
         "\"ios\": {}, \"web\": {}",
         "",
         &view.replace("icon.reply", "add"),
@@ -627,7 +591,7 @@ fn a_match_of_literals_keeps_only_the_icons_it_names() {
 fn a_button_a_url_template_binaries_and_the_graph() {
     let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n";
     let view = "component App\n  state id = \"1\"\n  view\n    column\n      button appearance=\"auto\" aria-label=\"Reply\"\n        image \"symbol:icon.reply\"\n      image `https://example.com/${id}.png`\n";
-    let path = app("button", "\"ios\": {}", design, view);
+    let path = app("\"ios\": {}", design, view);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(plan.icons.len(), 1, "named by the button's literal only");
     let graph = contract::source_graph(&path);
@@ -674,7 +638,6 @@ fn a_button_a_url_template_binaries_and_the_graph() {
 #[test]
 fn a_target_crate_is_a_shipped_target() {
     let path = app(
-        "crate",
         "\"ios\": {}",
         "  icon.sf = icon(sf \"star\")\n",
         &view("symbol:icon.sf"),
@@ -693,7 +656,7 @@ fn a_target_crate_is_a_shipped_target() {
 fn a_template_of_literals_is_its_literal() {
     let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n";
     let view = "component App\n  view\n    Row(symbol=\"bubble.left\")\n\ncomponent Row\n  props\n    symbol: string\n  view\n    image `symbol:sf/${symbol}`\n";
-    let path = app("template", "\"ios\": {}, \"web\": {}", design, view);
+    let path = app("\"ios\": {}, \"web\": {}", design, view);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(
         plan.strings
@@ -710,7 +673,6 @@ fn a_template_of_literals_is_its_literal() {
 fn the_platform_warning_names_what_ships_and_how_to_stop() {
     let view = "component App\n  view\n    column\n      image \"symbol:sf/pencil\"\n      image \"symbol:sf/flag.checkered\"\n";
     let path = app(
-        "ships",
         "\"ios\": {}, \"web\": {}}, \"deploy\": {\"store\": {\"ios\": \"0\", \"linux\": \"0\"}",
         "",
         view,
@@ -758,7 +720,7 @@ fn later_platform_symbols_are_a_line_each_outside_the_cap() {
         .map(|_| "      image \"symbol:gearshape\" alt=\"\"\n")
         .collect();
     let late = view.replace("    column\n", &format!("    column\n{aliases}"));
-    let path = app("repeats", "\"ios\": {}, \"web\": {}", "", &view);
+    let path = app("\"ios\": {}, \"web\": {}", "", &view);
     let (plan, warnings) = contract::compile_path_all_warned(&path, false);
     plan.unwrap_or_else(|e| panic!("{e:?}"));
     let platform: Vec<&str> = warnings
@@ -788,7 +750,7 @@ fn later_platform_symbols_are_a_line_each_outside_the_cap() {
         warnings.iter().any(|w| w.id == "lower-symbol-alias"),
         "{warnings:?}"
     );
-    let path = app("repeats-late", "\"ios\": {}, \"web\": {}", "", &late);
+    let path = app("\"ios\": {}, \"web\": {}", "", &late);
     let (plan, warnings) = contract::compile_path_all_warned(&path, false);
     plan.unwrap_or_else(|e| panic!("{e:?}"));
     let advice = warnings
@@ -805,7 +767,7 @@ fn later_platform_symbols_are_a_line_each_outside_the_cap() {
 fn a_nested_literal_template_folds_and_lints() {
     let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n";
     let view = "component App\n  view\n    column\n      image `${`symbol:icon.reply`}`\n      Row(symbol=\"flag.checkered\")\n\ncomponent Row\n  props\n    symbol: string\n  view\n    image `symbol:sf/${symbol}`\n";
-    let path = app("nested", "\"ios\": {}, \"web\": {}", design, view);
+    let path = app("\"ios\": {}, \"web\": {}", design, view);
     let (plan, warnings) = contract::compile_path_all_warned(&path, false);
     let (plan, _) = plan.unwrap_or_else(|e| panic!("{e:?}"));
     assert!(
@@ -829,7 +791,7 @@ fn a_nested_literal_template_folds_and_lints() {
 fn a_refused_icons_uses_are_not_refused_again() {
     let design = "  icon.gone = icon(sf \"star\", svg \"icons/gone.svg\")\n";
     let view = "component App\n  view\n    column\n      image \"symbol:icon.gone\"\n      image \"symbol:icon.gone\"\n";
-    let path = app("refused", "\"ios\": {}, \"web\": {}", design, view);
+    let path = app("\"ios\": {}, \"web\": {}", design, view);
     let Err(errors) = contract::compile_path_all(&path, false) else {
         panic!("the missing SVG is refused");
     };
@@ -852,7 +814,6 @@ fn a_grouped_row_carries_an_svg_only_icon() {
         }
     }
     let path = app(
-        "grouped",
         "\"ios\": {}",
         "  icon.svg = icon(svg \"icons/reply.svg\")\n  icon.sf = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n  icon.two = icon(svg \"icons/two.svg\")\n",
         "component App\n  action go\n  view\n    column testId=\"root\" width=402 height=874\n      list listStyle=\"inset-grouped\" testId=\"list\" flex=1\n        section\n          button press=go\n            image \"symbol:icon.svg\"\n            text \"Reply\"\n          button press=go\n            image \"symbol:icon.sf\"\n            text \"Answer\"\n          button press=go\n            image \"symbol:icon.two\" -exact-symbol-rendering=\"multicolor\"\n            text \"Colours\"\n",
@@ -911,7 +872,7 @@ fn an_icon_alias_builds_beside_params() {
     let design =
         "  icon.house = icon(sf \"house\", svg \"icons/reply.svg\")\n  icon.home = icon.house\n";
     let view = "component App\n  params\n    glyph: icon = \"icon.home\"\n    gap: length = \"4px\"  range=\"0..40\"\n  view\n    column  gap=\"param.gap\"\n      image \"symbol:icon.home\"\n      image \"symbol:param.glyph\"\n";
-    let path = app("alias-params", "\"ios\": {}, \"web\": {}", design, view);
+    let path = app("\"ios\": {}, \"web\": {}", design, view);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let form = "symbol:icon|house|0 -960 960 960|M760-200v-160H200Z|icons/reply.svg";
     assert!(plan.strings.iter().any(|s| s == form), "{:?}", plan.strings);
@@ -923,7 +884,7 @@ fn an_icon_alias_builds_beside_params() {
 #[test]
 fn warnings_that_change_the_native_app_come_first_and_web_only_symbols_are_one_line() {
     let view = "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column\n      image \"symbol:sf/flag.one\" alt=\"One\"\n      image \"symbol:gearshape\" alt=\"Settings\"\n      image \"symbol:sf/flag.two\" alt=\"Two\"\n      button press=go\n        text \"Go\"\n        button press=go\n          text \"In\"\n";
-    let path = app("ranked", "\"ios\": {}, \"web\": {}", "", view);
+    let path = app("\"ios\": {}, \"web\": {}", "", view);
     let (plan, warnings) = contract::compile_path_all_warned(&path, false);
     plan.unwrap_or_else(|e| panic!("{e:?}"));
     let ids: Vec<&str> = warnings.iter().map(|w| w.id.as_str()).collect();
@@ -965,12 +926,7 @@ fn warnings_that_change_the_native_app_come_first_and_web_only_symbols_are_one_l
         "{text}"
     );
     // With Linux shipped too, a blank symbol is a native host's, said each.
-    let path = app(
-        "ranked-linux",
-        "\"ios\": {}, \"web\": {}, \"linux\": {}",
-        "",
-        view,
-    );
+    let path = app("\"ios\": {}, \"web\": {}, \"linux\": {}", "", view);
     let (_, warnings) = contract::compile_path_all_warned(&path, false);
     assert!(!warnings.iter().any(contract::web_only), "{warnings:#?}");
 }
@@ -982,7 +938,6 @@ fn warnings_that_change_the_native_app_come_first_and_web_only_symbols_are_one_l
 #[test]
 fn the_forma_verbs_read_icon_svgs_under_the_apps_assets() {
     let path = app(
-        "verbs",
         "\"ios\": {}, \"web\": {}",
         "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n",
         &view("symbol:icon.reply"),
@@ -1080,7 +1035,6 @@ fn the_forma_verbs_read_icon_svgs_under_the_apps_assets() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("forma-icon-svg"));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Stage 14 C2: an SVG whose paths fill even-odd is a template; its plan row
@@ -1090,7 +1044,6 @@ fn the_forma_verbs_read_icon_svgs_under_the_apps_assets() {
 #[test]
 fn an_even_odd_icon_carries_its_rule_in_the_row_and_the_form() {
     let path = app(
-        "evenodd",
         "\"ios\": {}, \"web\": {}, \"linux\": {}",
         "  icon.ring = icon(svg \"icons/ring.svg\")\n  icon.reply = icon(svg \"icons/reply.svg\")\n",
         "component App\n  view\n    column\n      image \"symbol:icon.ring\"\n      image \"symbol:icon.reply\"\n",
@@ -1142,7 +1095,6 @@ fn an_even_odd_icon_carries_its_rule_in_the_row_and_the_form() {
         .strings
         .iter()
         .any(|s| s == "symbol:icon||0 0 24 24||icons/ring.svg"));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// An Illustrator export is no template. The web and Linux draw the file;
@@ -1151,7 +1103,6 @@ fn an_even_odd_icon_carries_its_rule_in_the_row_and_the_form() {
 fn a_style_block_is_no_template_but_the_web_and_linux_draw_the_file() {
     const AI: &str = r#"<svg viewBox="0 0 24 24"><defs><style>.cls-1{fill:#000}</style></defs><path class="cls-1" d="M2 2H22V22H2Z"/></svg>"#;
     let web = app(
-        "style-web",
         "\"web\": {}",
         "  icon.ai = icon(svg \"icons/ai.svg\")\n",
         &view("symbol:icon.ai"),
@@ -1166,7 +1117,6 @@ fn a_style_block_is_no_template_but_the_web_and_linux_draw_the_file() {
         plan.strings
     );
     let linux = app(
-        "style-linux",
         "\"web\": {}, \"linux\": {}",
         "  icon.ai = icon(svg \"icons/ai.svg\")\n",
         &view("symbol:icon.ai"),
@@ -1181,42 +1131,31 @@ fn a_style_block_is_no_template_but_the_web_and_linux_draw_the_file() {
         plan.strings
     );
     let ios = app(
-        "style-ios",
         "\"ios\": {}, \"web\": {}",
         "  icon.ai = icon(svg \"icons/ai.svg\")\n",
         &view("symbol:icon.ai"),
     );
     std::fs::write(ios.parent().unwrap().join("assets/icons/ai.svg"), AI).unwrap();
     contract::compile_path(&ios).unwrap_or_else(|e| panic!("{e:?}"));
-    for p in [web, linux, ios] {
-        let _ = std::fs::remove_dir_all(p.parent().unwrap());
-    }
 }
 
 /// A face's icon is a value that only the running app has.
 #[test]
 fn atom_faces_keep_every_icon_they_can_name() {
     let path = app(
-        "faces",
         "\"ios\": {}",
         "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n",
         "atom rank link=\"rank:\"\ncomponent App\n  derive faces = [AtomFace(source=\"[1](rank:key)\", label=\"\", icon=\"symbol:icon.reply\", title=\"\", color=\"\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")]\n  view\n    text \"[1](rank:key)\" markup=\"markdown\" atoms=\"rank\" atomFaces=faces\n",
     );
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(plan.icons.len(), 1);
-    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
 /// `app.json` need not list a host that a check or a build names.
 #[test]
 fn a_build_that_names_android_refuses_an_icon_drawn_with_strokes() {
     let design = "  icon.boat = icon(sf \"sailboat\", svg \"icons/boat.svg\")\n";
-    let path = app(
-        "named",
-        "\"ios\": {}",
-        design,
-        &view("symbol:icon.boat\" alt=\""),
-    );
+    let path = app("\"ios\": {}", design, &view("symbol:icon.boat\" alt=\""));
     let compile = |host| contract::compile_path_ported_for_target(&path, host);
     let write = |drawing: &str| {
         let svg = format!(
@@ -1241,5 +1180,4 @@ fn a_build_that_names_android_refuses_an_icon_drawn_with_strokes() {
     assert!(!errors[0].message.contains("app.json"), "{errors:?}");
     write(r#"<path d="M4 18h16v2H4Z"/>"#);
     compile("android").unwrap_or_else(|e| panic!("{e:?}"));
-    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
