@@ -439,9 +439,11 @@ extension FieldChecks {
     }
   }
 
-  @MainActor private let system = [
-    UIAction(title: "Cut") { _ in }, UIAction(title: "Copy") { _ in },
-  ]
+  @MainActor private var system: [UIAction] {
+    [
+      UIAction(title: "Cut") { _ in }, UIAction(title: "Copy") { _ in },
+    ]
+  }
 
   @MainActor private func shows(_ text: String) -> Bool {
     host!.views.values.contains { ($0 as? UILabel)?.text == text }

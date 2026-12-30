@@ -80,7 +80,8 @@ private final class ParagraphContainer: NSTextContainer {
     -> NSAttributedString
   {
     #if TYPOGRAPHY
-      return paragraphText(level(source), white)
+      let painted = labelHighlights(host, id)?(source) ?? source
+      return paragraphText(level(painted), white)
     #else
       return source
     #endif

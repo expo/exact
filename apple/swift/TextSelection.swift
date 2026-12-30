@@ -215,10 +215,13 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
       guard index < parts.count else { return true }
       let old = parts[index]
       index += 1
-      if old.label === label,
-        old.columnHeight != selectionColumnHeight(label),
-        let source = shownText(label), source.string.utf16.elementsEqual(old.source.string.utf16)
+      guard old.label === label else { return true }
+      if old.columnHeight != selectionColumnHeight(label)
+        || (label.attributedText.map { !$0.isEqual(to: old.source) } ?? false)
       {
+        guard let source = shownText(label),
+          source.string.utf16.elementsEqual(old.source.string.utf16)
+        else { return true }
         parts[index - 1] = SelectionPart(label, source, old.start, in: self)
         moved = true
         return false
@@ -231,9 +234,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
           moved = true
         }
       }
-      return old.label !== label || old.width != label.bounds.width
-        || old.source.string != label.text
-        || (label.attributedText.map { !$0.isEqual(to: old.source) } ?? false)
+      return old.width != label.bounds.width || old.source.string != label.text
     }
     if changed || parts.count != index {
       clear()

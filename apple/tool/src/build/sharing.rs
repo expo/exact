@@ -147,9 +147,9 @@ pub(super) fn select(
     reject_if!(limited && open_url => captured_only!("openURL"));
     reject_if!(limited && flash => captured_only!("flashScrollIndicators"));
     reject_if!(limited && show_picker => captured_only!("showPicker"));
-    reject_if!(limited && exact_core_link::plan_uses_page_scroll(plan) => (
+    reject_if!(canvas && exact_core_link::plan_uses_page_scroll(plan) => (
         "command.scrollBy.page",
-        "The iOS collection and Canvas hosts cannot deliver scrollBy(x, y). Use a standalone UIKit app without a collection or Canvas, or let the user scroll.",
+        "Canvas on iOS cannot deliver scrollBy(x, y). Use UIKit or let the user scroll.",
     ));
     reject_if!(limited && reveal_results => (
         "command.scrollIntoView.then",
@@ -209,7 +209,9 @@ pub(super) fn select(
         documents: exact_core_link::reader::selected(plan)
             && exact_core_plan::document_commands_required(plan),
         key_surface: exact_core_link::plan_uses_field_commands(plan)
-            && (crate::selection::key_box(plan) || crate::selection::key_canvas(plan)),
+            && (crate::selection::key_box(plan)
+                || crate::selection::key_canvas(plan)
+                || crate::selection::keyboard_controls(plan, true)),
         ..Default::default()
     })
 }
