@@ -10,7 +10,11 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
+import android.os.Looper
+import android.provider.DocumentsContract as Docs
 import android.provider.OpenableColumns
+import android.view.DragEvent
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.ByteBuffer
@@ -30,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 
 private const val FILES = "exact.test.files"
 private const val INPUT = 1
@@ -37,13 +42,25 @@ private const val GENERATION = 7
 
 /** Each file has the last part of its URI as its key, and any name that the provider likes. */
 class Files : ContentProvider() {
-    val names = mutableMapOf<String, String?>()
+    val names = mutableMapOf<String, String?>("root" to "Album")
+    val reads = mutableListOf<String>()
 
-    fun add(key: String, name: String?, text: String = key): Uri {
+    val tree = Docs.buildTreeDocumentUri(FILES, "root")
+    var listingExtras: Bundle? = Bundle()
+    val children = mutableMapOf<String, List<String>>()
+
+    fun photo(key: String, name: String) {
+        register(Docs.buildDocumentUriUsingTree(tree, key), key, name, key)
+    }
+
+    fun add(key: String, name: String?, text: String = key): Uri =
+        register(Uri.parse("content://$FILES/$key"), key, name, text)
+
+    private fun register(uri: Uri, key: String, name: String?, text: String): Uri {
         names[key] = name
-        val uri = Uri.parse("content://$FILES/$key")
-        // Without a file descriptor, whose shadow `DocumentsTest` replaces in the same process.
+        // Avoid the file descriptor shadow that DocumentsTest replaces in this process.
         shadowOf(context!!.contentResolver).registerInputStreamSupplier(uri) {
+            reads.add(key)
             if (key == "broken") throw FileNotFoundException(key)
             text.byteInputStream()
         }
@@ -51,17 +68,59 @@ class Files : ContentProvider() {
     }
 
     override fun onCreate() = true
-    override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor =
-        MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(names[uri.lastPathSegment])) }
+    override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor {
+        if (uri.lastPathSegment == "children") {
+            return object : MatrixCursor(columns!!) {
+                override fun getExtras() = listingExtras
+            }.apply {
+                for (key in children.getValue(Docs.getDocumentId(uri))) {
+                    val mime = when {
+                        key in children -> Docs.Document.MIME_TYPE_DIR
+                        key == "null" -> null
+                        key == "empty" -> ""
+                        key == "note" -> "text/plain"
+                        else -> "image/png"
+                    }
+                    newRow().add(Docs.Document.COLUMN_DOCUMENT_ID, key.ifEmpty { null })
+                        .add(OpenableColumns.DISPLAY_NAME, names.getOrDefault(key, key))
+                        .add(Docs.Document.COLUMN_MIME_TYPE, mime)
+                }
+            }
+        }
+        return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(names[uri.lastPathSegment])) }
+    }
 
     override fun getType(uri: Uri) = when {
         uri.lastPathSegment == "csv" -> "text/csv; charset=utf-8"
-        uri.lastPathSegment!!.startsWith("png") -> "image/png"
+        uri.lastPathSegment == "broken" || uri.lastPathSegment!!.startsWith("png") -> "image/png"
         else -> null
     }
     override fun insert(uri: Uri, values: ContentValues?) = null
     override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?) = 0
     override fun delete(uri: Uri, where: String?, args: Array<String>?) = 0
+}
+
+internal fun fileProvider() = Robolectric.buildContentProvider(Files::class.java)
+    .create(ProviderInfo().apply { authority = FILES; grantUriPermissions = true }).get()
+
+/** The copy and the removal of copies each run on a thread. */
+internal fun awaitFileWork(before: Set<Thread> = emptySet()) = repeat(2) {
+    for (thread in Thread.getAllStackTraces().keys - before) {
+        if (thread.name != "ExactFiles") continue
+        thread.join(SECONDS.toMillis(30))
+        assertFalse("file worker is still running", thread.isAlive)
+    }
+    shadowOf(Looper.getMainLooper()).idle()
+}
+
+internal fun FileDrops.event(action: Int, clip: ClipData, x: Float = 10f): Boolean {
+    val e = ReflectionHelpers.callStaticMethod<DragEvent>(DragEvent::class.java, "obtain")
+    ReflectionHelpers.setField(e, "mAction", action)
+    ReflectionHelpers.setField(e, "mX", x)
+    ReflectionHelpers.setField(e, "mY", 20f)
+    ReflectionHelpers.setField(e, "mClipDescription", clip.description)
+    if (action == DragEvent.ACTION_DROP) ReflectionHelpers.setField(e, "mClipData", clip)
+    return drag(e)
 }
 
 /** The system picker of a file input, from its intent to the copies that an app gets (LLP 1069.002 D4). */
@@ -70,8 +129,7 @@ class Files : ContentProvider() {
 class FilePickerTest {
     private val controller = Robolectric.buildActivity(Activity::class.java).setup()
     private val activity = controller.get()
-    private val provider = Robolectric.buildContentProvider(Files::class.java)
-        .create(ProviderInfo().apply { authority = FILES; grantUriPermissions = true }).get()
+    private val provider = fileProvider()
     private val scene = SceneState()
     private val copies = File(activity.cacheDir, "tmp/picked")
     private var takes = true
@@ -93,16 +151,17 @@ class FilePickerTest {
     }
 
     /** What a scene with the input does to the state. */
-    private fun mount(accept: String, multiple: Boolean = false, generation: Int = GENERATION) {
-        val node = SceneNode(INPUT).apply {
+    private fun mount(accept: String, multiple: Boolean = false, generation: Int = GENERATION, folder: Boolean = false) {
+        val node = scene.nodes.getOrPut(INPUT) { SceneNode(INPUT) }.apply {
             kind = KIND_BUTTON
             flags = FLAG_PRESSABLE
+            inert = false
             this.generation = generation
             text = accept
             label = "Import"
         }
-        scene.nodes[INPUT] = node
-        val flags = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(if (multiple) 32 else 0)
+        val flags = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+        flags.putInt((if (folder) 512 else 0) or (if (multiple) 32 else 0))
         scene.readFileInput(node, flags.flip() as ByteBuffer)
         scene.reconcileFileInputs()
     }
@@ -125,15 +184,7 @@ class FilePickerTest {
             }
         }
         picker.answer(Activity.RESULT_OK, data)
-        settle(before)
-    }
-
-    /** The copy and the removal of copies each run on a thread. */
-    private fun settle(before: Set<Thread> = emptySet()) = repeat(2) {
-        for (thread in Thread.getAllStackTraces().keys - before) {
-            if (thread.name == "ExactFiles") thread.join(SECONDS.toMillis(30))
-        }
-        shadowOf(activity.mainLooper).idle()
+        awaitFileWork(before)
     }
 
     private fun left() = copies.walk().filter { it.isFile }.count()
@@ -145,6 +196,394 @@ class FilePickerTest {
     }
 
     private fun copy(path: String) = File(activity.cacheDir, path.removePrefix("app:/")).canonicalFile
+
+    private fun album() {
+        mount("image/*", folder = true)
+        assertEquals("Choose folder", scene.nodes.getValue(INPUT).text)
+        picker.open(INPUT, GENERATION)
+        val intent = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, intent.action)
+        assertNull(intent.type)
+    }
+
+    @Test fun aFolderFiltersAtEveryDepthAndOrdersByUtf16Path() {
+        provider.children["root"] = listOf("note", "last", "2026", "first")
+        provider.children["2026"] = listOf("a", "note", "root")
+        provider.photo("a", "a.png")
+        provider.photo("last", "\uE000.png")
+        provider.photo("first", "🌙.png")
+        album()
+        mount(".csv", folder = true)
+        choose(provider.tree)
+        val records = delivered()
+        assertEquals(listOf(
+            listOf("Album/2026/a.png", "image/png", "1"),
+            listOf("Album/🌙.png", "image/png", "5"),
+            listOf("Album/\uE000.png", "image/png", "4"),
+        ), records.map { it.drop(1) })
+        assertEquals(listOf("a", "first", "last"), records.map { copy(it.first()).readText() })
+    }
+
+    @Test fun closingTheChooserDiffersFromChoosingAFolderWithoutMatches() {
+        provider.children["root"] = listOf("note")
+        album()
+        picker.answer(Activity.RESULT_CANCELED, null)
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(listOf(FILE_CANCEL) to "", listOf(PICKED_INPUT, PICKED_CHANGE) to "\u0000"), sent)
+        assertTrue(copies.listFiles().isNullOrEmpty())
+    }
+
+    @Test fun aProviderCanOmitExtrasButCannotDeliverAPartialListing() {
+        provider.children["root"] = listOf("a")
+        provider.photo("a", "a.png")
+        for (extra in listOf(
+            Bundle().apply { putBoolean(Docs.EXTRA_LOADING, true) },
+            Bundle().apply { putString(Docs.EXTRA_ERROR, "Offline") },
+        )) {
+            provider.listingExtras = extra
+            album()
+            choose(provider.tree)
+            assertEquals(listOf(FILE_ERROR) to "", sent.single())
+            sent.clear()
+        }
+        assertTrue(provider.reads.isEmpty())
+        for (extra in listOf(null, Bundle().apply { putString(Docs.EXTRA_ERROR, null) },
+            Bundle().apply { putString(Docs.EXTRA_ERROR, "") })) {
+            provider.listingExtras = extra
+            mount("image/*", folder = true)
+            picker.open(INPUT, GENERATION)
+            choose(provider.tree)
+            assertEquals("Album/a.png", delivered().single()[1])
+        }
+        assertEquals("Import, a.png", scene.nodes.getValue(INPUT).label)
+        mount("")
+        assertEquals("Import, Choose file", scene.nodes.getValue(INPUT).label)
+    }
+
+    @Test fun anAlbumNeedsItsOwnName() {
+        provider.children["root"] = listOf("a")
+        provider.photo("a", "a.png")
+        for (name in listOf(null, "", " ", ".", "..", "Album/")) {
+            provider.names["root"] = name
+            album()
+            choose(provider.tree)
+            assertEquals(name, listOf(FILE_ERROR) to "", sent.single())
+            sent.clear()
+        }
+        assertTrue(provider.reads.isEmpty())
+    }
+
+    @Test fun anImageWithoutAProviderTypeUsesItsExtension() {
+        shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("png", "image/png")
+        provider.children["root"] = listOf("null", "empty", "note")
+        provider.photo("null", "a.PNG")
+        provider.photo("empty", "b.png")
+        provider.photo("note", "c.png")
+        album()
+        choose(provider.tree)
+        assertEquals(listOf("Album/a.PNG", "Album/b.png"), delivered().map { it[1] })
+        assertTrue(delivered().all { it[2] == "image/png" })
+    }
+
+    @Test fun aFolderNameCannotAddAnEmptyOrParentPathComponent() {
+        val keys = listOf("a", "b", "c", "d", "e")
+        provider.children["root"] = keys
+        for ((key, name) in keys.zip(listOf(".", "..", "", null, "folder/"))) {
+            provider.names[key] = name
+            provider.children[key] = listOf("$key.png")
+            provider.photo("$key.png", "$key.png")
+        }
+        album()
+        choose(provider.tree)
+        assertEquals(keys.map { "Album/file/$it.png" }, delivered().map { it[1] })
+    }
+
+    @Test fun unfilteredFilesCanLackATypeOrUsableName() {
+        provider.children["root"] = listOf("null")
+        provider.photo("null", "unnamed/")
+        mount("", folder = true)
+        picker.open(INPUT, GENERATION)
+        choose(provider.tree)
+        assertEquals(listOf("Album/file", "application/octet-stream", "4"), delivered().single().drop(1))
+    }
+
+    @Test fun anEntryWithoutAnIdFailsTheWholeSelection() {
+        provider.children["root"] = listOf("a", "")
+        provider.photo("a", "a.png")
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertTrue(provider.reads.isEmpty())
+    }
+
+    @Test fun multipleStillChoosesOneTree() {
+        mount("", multiple = true, folder = true)
+        picker.open(INPUT, GENERATION)
+        choose(provider.tree, provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertTrue(provider.reads.isEmpty())
+    }
+
+    @Test fun theFolderLimitIsCheckedBeforeOpeningFiles() {
+        provider.photo("1.png", "1.png")
+        provider.children["root"] = (1..10001).map { "$it.png" }
+        album()
+        choose(provider.tree)
+        assertEquals(listOf(FILE_ERROR) to "too-many-files", sent.single())
+        assertNull(ShadowToast.getLatestToast())
+        takes = false
+        album()
+        choose(provider.tree)
+        assertEquals("Choose a folder with at most 10,000 matching files.", ShadowToast.getTextOfLatestToast())
+        assertTrue(provider.reads.isEmpty())
+        assertEquals(0, left())
+    }
+
+    @Test fun oneFailedReadDiscardsTheWholeAlbum() {
+        provider.children["root"] = listOf("a", "broken")
+        provider.photo("a", "a.png")
+        provider.photo("broken", "b.png")
+        album()
+        choose(provider.tree)
+        assertEquals(listOf("a", "broken"), provider.reads)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertEquals(0, left())
+    }
+
+    private val calls = mutableListOf<Pair<Int, Int>>()
+    private val values = mutableListOf<String>()
+    private var release: () -> Unit = {}
+    private var nested = false
+    private var onDrop: ((Boolean) -> Unit) -> Unit = { it(takes) }
+    private var root = 0
+    private val receiver = FileDrops(activity, scene, { root }, { x, y ->
+        val inner = DropHit(INPUT, GENERATION, scene.dropFilters.getValue(INPUT), x, y)
+        if (nested) listOf(inner, DropHit(2, GENERATION, inner.filter, x, y)) else listOf(inner)
+    }, { release }, { x, y -> x to y }) { hit, kind, value, done ->
+        calls += hit.id to kind
+        values += value
+        if (kind == 32) onDrop(done) else done(true)
+    }
+
+    private fun hover(uri: Uri = provider.add("table", "data.csv")): ClipData {
+        scene.dropFilters[INPUT] = DropFilter(".csv")
+        val clip = ClipData("files", arrayOf("text/plain"), ClipData.Item(uri))
+        assertTrue(receiver.event(DragEvent.ACTION_DRAG_STARTED, clip))
+        assertTrue(receiver.event(DragEvent.ACTION_DRAG_LOCATION, clip))
+        return clip
+    }
+
+    @Test fun invalidClipEndsPreviewAtRelease() {
+        assertFalse(receiver.event(DragEvent.ACTION_DROP, hover(Uri.parse("file:///data.csv"))))
+        assertEquals(listOf(33, 34, 35), calls.map { it.second })
+    }
+
+    @Test fun refusedDeliveryEndsOnlyTheRemainingPreview() {
+        nested = true
+        takes = false
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        awaitFileWork()
+        assertEquals(0, left())
+        assertEquals(listOf(2 to 33, 1 to 33, 1 to 34, 2 to 34, 2 to 35, 1 to 32, 1 to 35), calls)
+    }
+
+    @Test fun aDropThatDismissesItsOwnSheetKeepsTheCopy() {
+        lateinit var answer: (Boolean) -> Unit
+        onDrop = { answer = it }
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        awaitFileWork()
+        assertEquals(1, left())
+        receiver.close()
+        answer(true)
+        awaitFileWork()
+        assertEquals(1, left())
+        scene.releaseDroppedFiles()
+        awaitFileWork()
+        assertEquals(0, left())
+    }
+
+    @Test fun anExtensionPreviewWaitsForTheProviderName() {
+        val clip = hover(provider.add("notes", "notes.txt"))
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, clip))
+        awaitFileWork()
+        assertEquals(listOf(33, 34, 35), calls.map { it.second })
+        assertTrue(provider.reads.isEmpty())
+    }
+
+    @Test fun anAcceptedDropSurvivesDetachingItsCanvas() {
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        awaitFileWork()
+        val path = values.last().split('\n', limit = 6).last().substringBefore('\u0000')
+        receiver.close()
+        awaitFileWork()
+        assertEquals("table", copy(path).readText())
+        scene.releaseDroppedFiles()
+        awaitFileWork()
+        assertEquals(0, left())
+    }
+
+    @Test fun onlyOverlappingOffersPreviewAnImageTarget() {
+        val uri = provider.add("png", "a.png")
+        fun start(type: String) = receiver.event(DragEvent.ACTION_DRAG_STARTED,
+            ClipData("files", arrayOf(type), ClipData.Item(uri)))
+        scene.dropFilters[INPUT] = DropFilter("image/png")
+        assertTrue(start("image/*"))
+        assertTrue(start("*/*"))
+        assertTrue(start(" IMAGE/PNG; charset=utf-8"))
+        scene.dropFilters[INPUT] = DropFilter("image/*")
+        assertFalse(start("text/plain"))
+        assertFalse(start("audio/*"))
+        assertFalse(start("text/*"))
+    }
+
+    @Test fun anInvisibleControlCannotHideADropTargetFromThePointer() {
+        scene.roots = intArrayOf(INPUT, 2)
+        scene.dropFilters[INPUT] = DropFilter("files")
+        scene.nodes[2] = SceneNode(2).apply { flags = FLAG_PRESSABLE }
+        for (id in scene.roots) scene.nodes.getValue(id).apply {
+            width = 100f
+            height = 100f
+        }
+        fun hit(): List<Int> {
+            val path = DropPath(scene)
+            hitTestScene(scene, 0, { null }, 10f, 20f, over = path)
+            return path.hits.map { it.id }
+        }
+        assertTrue(hit().isEmpty())
+        scene.nodes.getValue(2).opacity = 0f
+        val over = hashSetOf<Int>()
+        hitTestScene(scene, 0, { null }, 10f, 20f, over = over)
+        assertEquals(setOf(2), over)
+        assertEquals(listOf(INPUT), hit())
+    }
+
+    @Test fun malformedDropTablesAreRefused() {
+        val results = listOf(intArrayOf(), intArrayOf(-1), intArrayOf(1), intArrayOf(1, INPUT),
+            intArrayOf(2, INPUT, 4, 0, 2)).map { words ->
+            val buffer = ByteBuffer.allocate(4 + 4 * words.size).order(ByteOrder.LITTLE_ENDIAN)
+            buffer.putInt(0x504f5244)
+            words.forEach { buffer.putInt(it) }
+            runCatching { scene.readDrops(buffer.flip() as ByteBuffer) }.exceptionOrNull()?.javaClass
+        }
+        assertEquals(List(results.size) { IllegalStateException::class.java }, results)
+    }
+
+    @Test fun aResetForgetsDropTargets() {
+        hover()
+        scene.resetOnDecodeFailure()
+        assertTrue(scene.dropFilters.isEmpty())
+    }
+
+    @Test fun aSheetCanTakeFilesAboveACoveredRoute() {
+        root = INPUT
+        scene.nodes[2] = SceneNode(2).apply { flags = FLAG_COVERED }
+        scene.nodes.getValue(INPUT).apply {
+            parentId = 2
+            flags = FLAG_DIALOG_ROOT
+        }
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        awaitFileWork()
+        assertEquals(listOf(33, 34, 32), calls.map { it.second })
+        assertEquals(1, left())
+    }
+
+    @Test fun aChangedFilterDiscardsTheCopy() {
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        scene.dropFilters[INPUT] = DropFilter("image/*")
+        awaitFileWork()
+        assertEquals(listOf(33, 34, 35), calls.map { it.second })
+        assertEquals(0, left())
+    }
+
+    @Test fun detachDiscardsTheCopyEvenIfReleaseThrows() {
+        release = { throw SecurityException() }
+        val clip = hover()
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, clip))
+        assertFalse(receiver.event(DragEvent.ACTION_DRAG_STARTED, clip))
+        receiver.close()
+        awaitFileWork()
+        assertEquals(0, left())
+        assertEquals(listOf(33, 34), calls.map { it.second })
+    }
+
+    @Test fun leavingAnAncestorUsesItsLastPairOfCoordinates() {
+        nested = true
+        val clip = hover()
+        nested = false
+        receiver.event(DragEvent.ACTION_DRAG_LOCATION, clip, 40f)
+        assertEquals(2 to 35, calls[4])
+        assertEquals(values.first(), values[4])
+    }
+
+    @Test fun aDropHoldsOneGrantThroughBothCopiesAndRefusesMixedSelections() {
+        val a = provider.add("png1", "one.png")
+        val b = provider.add("png2", "two.png")
+        val csv = provider.add("csv", "data.csv")
+        val broken = provider.add("broken", "bad.png")
+        val buffer = ByteBuffer.allocate(23).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putInt(0x504f5244).putInt(1).putInt(INPUT).putInt(7).put("image/*".toByteArray())
+        scene.readDrops(buffer.flip() as ByteBuffer)
+        scene.roots = intArrayOf(INPUT)
+        scene.nodes.getValue(INPUT).apply {
+            width = 100f
+            height = 100f
+            flags = 0
+        }
+        var denied = true
+        var grants = 0
+        var releases = 0
+        val drops = FileDrops(activity, scene, { 0 }, { x, y ->
+            val path = DropPath(scene)
+            hitTestScene(scene, 0, { null }, x, y, over = path)
+            path.hits
+        }, {
+            if (denied) null else {
+                grants++
+                val release = { releases += 1 }
+                release
+            }
+        }, { x, y -> x to y }) { _, kind, value, done ->
+            sent += listOf(kind) to value
+            done(true)
+        }
+        fun drag(second: Uri) {
+            sent.clear()
+            val clip = ClipData("files", arrayOf("image/png"), ClipData.Item(a)).apply {
+                addItem(ClipData.Item(second))
+            }
+            val before = Thread.getAllStackTraces().keys
+            for (action in listOf(DragEvent.ACTION_DRAG_STARTED, DragEvent.ACTION_DRAG_LOCATION,
+                    DragEvent.ACTION_DROP, DragEvent.ACTION_DRAG_ENDED)) {
+                drops.event(action, clip)
+                if (action == DragEvent.ACTION_DROP && !denied) assertEquals(grants - 1, releases)
+            }
+            awaitFileWork(before)
+            assertEquals(grants, releases)
+        }
+        drag(b)
+        assertEquals(listOf(33, 34, 35, FILE_ERROR), sent.flatMap { it.first })
+        assertEquals(0, left())
+        denied = false
+        drag(csv)
+        assertTrue(provider.reads.isEmpty())
+        assertEquals(listOf(33, 34, 35), sent.flatMap { it.first })
+        assertEquals(0, left())
+        drag(broken)
+        assertEquals(listOf(33, 34, 35, FILE_ERROR), sent.flatMap { it.first })
+        assertEquals(0, left())
+        drag(b)
+        assertEquals(3, releases)
+        assertEquals(listOf(33, 34, 32), sent.flatMap { it.first })
+        assertTrue(sent.first().second.startsWith("Files,image/png\n"))
+        val records = sent.last().second.split('\n', limit = 6).last().split('\u0000').chunked(4)
+        assertEquals(listOf("one.png", "two.png"), records.map { it[1] })
+        assertEquals(listOf("png1", "png2"), records.map { copy(it[0]).readText() })
+        drops.close()
+        scene.releaseDroppedFiles()
+        awaitFileWork()
+        assertEquals(0, left())
+    }
 
     @Test fun theIntentOffersWhatTheInputTakes() {
         shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("epub", "application/epub+zip")
@@ -259,7 +698,7 @@ class FilePickerTest {
         assertFalse(old.exists())
         assertEquals(2, left())
         picker.close()
-        settle()
+        awaitFileWork()
         assertNull(copies.listFiles()?.firstOrNull())
     }
 
@@ -277,7 +716,7 @@ class FilePickerTest {
         val before = Thread.getAllStackTraces().keys
         picker.answer(Activity.RESULT_OK, Intent().setData(file))
         picker.close()
-        settle(before)
+        awaitFileWork(before)
         assertNull(copies.listFiles()?.firstOrNull())
         // Android made the activity again, so nothing asked for this answer.
         val sentBefore = sent.size
@@ -292,12 +731,12 @@ class FilePickerTest {
         slow.open(INPUT, GENERATION)
         val before = Thread.getAllStackTraces().keys
         slow.answer(Activity.RESULT_OK, Intent().setData(provider.add("a", "a.txt")))
-        settle(before)
+        awaitFileWork(before)
         assertEquals(1, left())
         page.pause().stop().destroy()
         slow.close()
         answered(true)
-        settle(before)
+        awaitFileWork(before)
         assertEquals(0, left())
     }
 

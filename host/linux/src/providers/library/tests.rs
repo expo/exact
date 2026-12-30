@@ -118,7 +118,7 @@ fn context(folder: Option<&Path>) -> Context {
         },
         folders: folder.map(|dir| {
             Arc::new(super::super::Folders {
-                #[cfg(feature = "providers")]
+                #[cfg(feature = "provider-images")]
                 decoder: Default::default(),
                 app: dir.into(),
                 package: dir.into(),
@@ -181,7 +181,7 @@ fn a_library_of_another_build_is_refused() {
     assert!(unsafe { Module::open(std::ptr::null(), BUILD) }.is_none());
 }
 
-#[cfg(feature = "providers")]
+#[cfg(feature = "provider-images")]
 #[test]
 fn a_decoder_answers_with_a_picture_of_the_right_size_or_a_reason() {
     /// The file has the five numbers of the answer, or nothing for another format.
@@ -486,7 +486,9 @@ fn a_rust_provider_sends_streams_from_its_own_library() {
     library
         .build(app, &app.join("target"), &triple(), app)
         .unwrap();
-    let mut service = Library::new(app.join(library.file()), library.build, Some(window));
+    let path = app.join(library.file());
+    assert_eq!(library.image_decoder(&fs::read(&path).unwrap()), None);
+    let mut service = Library::new(path, library.build, Some(window));
 
     let policy = |name: &str| {
         schema

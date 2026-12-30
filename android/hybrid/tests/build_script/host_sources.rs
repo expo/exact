@@ -117,6 +117,11 @@ echo "$f"
             "fields/FocusPairs.kt",
         ),
         (
+            "ReminderClicksStub.kt",
+            "has_reminder_clicks",
+            "local/ReminderClicks.kt",
+        ),
+        (
             "ShortcutsStub.kt",
             "has_key_shortcuts",
             "keyboard/Shortcuts.kt",
@@ -180,4 +185,18 @@ echo "$f"
             );
         }
     }
+}
+
+#[test]
+fn reminder_taps_are_queued_after_boot_and_omitted_from_plain_hosts() {
+    let activity = include_str!("../../app/src/main/java/exact/android/ExactActivity.kt");
+    let omissions = include_str!("../../compile/compile-only.txt");
+    assert!(omissions
+        .lines()
+        .any(|name| name == "ReminderClicksStubKt.class"));
+    let (_, after_boot) = activity.split_once("sessionHandle = h").unwrap();
+    assert!(after_boot.contains("queueReminder(intent, savedInstanceState != null)"));
+    let (_, reused) = activity.split_once("override fun onNewIntent").unwrap();
+    let (_, updated) = reused.split_once("setIntent(intent)").unwrap();
+    assert!(updated.contains("queueReminder(intent, false)"));
 }

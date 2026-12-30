@@ -59,6 +59,10 @@ pub(super) struct Configuration {
     pub(super) scroll_clip: bool,
     pub(super) hover_look: bool,
     pub(super) hover_pointer: bool,
+    pub(super) pointer_events: bool,
+    pub(super) pointer_samples: bool,
+    pub(super) touch_facts: bool,
+    pub(super) context_events: bool,
     pub(super) focus_look: bool,
     pub(super) scroll_zoom: bool,
     pub(super) image_fade: bool,
@@ -130,7 +134,11 @@ impl Configuration {
         let press_detail = resident || plan.reads_mouse_record();
         let box_transforms = resident || exact_core_link::plan_uses_box_lists(plan);
         let access_focus = crate::selection::accessibility_focus(plan);
+        let pointer_events = resident || exact_core_plan::pointer_events(plan);
+        let context_events = resident || crate::selection::context_events(plan);
         let field_events = press_detail
+            || pointer_events
+            || context_events
             || access_focus
             || field_change
             || field_submit
@@ -163,6 +171,10 @@ impl Configuration {
             scroll_clip: resident || exact_core_plan::scroll_clip_margin(plan),
             hover_look,
             hover_pointer: resident || hover_look::pointer(plan),
+            pointer_events,
+            pointer_samples: resident || plan.names_samples(),
+            touch_facts: resident || plan.reads_touch_facts(),
+            context_events,
             focus_look: resident || crate::selection::focus_look(plan),
             scroll_zoom: resident || exact_core_plan::max_zoom(plan),
             image_fade: resident || exact_core_plan::image_fade(plan),

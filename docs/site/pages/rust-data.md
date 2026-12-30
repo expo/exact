@@ -1,6 +1,6 @@
 # Answer data requests in Rust
 
-A `resource` can get its data from a function you write in Rust. Use Rust when you already have the logic in a crate, or when a calculation is too slow in TypeScript. For ordinary app logic, use [`app.rs`](rust.md) or [`app.ts`](typescript.md).
+A `resource` can get its data from a function you write in Rust, and with live queries a `mutation` can call one too. Use Rust when you already have the logic in a crate, or when a calculation is too slow in TypeScript. For ordinary app logic, use [`app.rs`](rust.md) or [`app.ts`](typescript.md).
 
 There are two forms, and an app uses one of them:
 
@@ -15,6 +15,7 @@ There are two forms, and an app uses one of them:
 | Android | No | Yes, from a clone on macOS or Linux |
 | Windows | No | Yes, from a clone on Windows |
 | `exact test` | Yes | Yes |
+| [Mutations](#change-the-data-from-an-action) | No | Yes, except on Apple Watch |
 
 On iOS, macOS, Android, Linux, Windows and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust). `app.ts` has [limits on Linux and Windows](typescript.md#wait-for-a-promise). On Linux, an app with such a module can use live queries and no fixed answers.
 
@@ -149,6 +150,14 @@ For [context menus](interactions.md#a-menu-on-selectable-text) on Linux, install
 cargo install --locked --profile linux --path host/linux --features query-clock,context-menus --bin exact-linux-queries --bin exact-linux-timed-queries
 ```
 
+An app that needs the window's commands opens in a third presenter. It needs them for [pointer events](interactions.md#gestures-and-pointer-events), `selectionchange`, `decorations`, a [status item](platforms/linux.md#put-an-icon-in-the-panel), `exactPage()`, `openWindow()`, `openURL()`, `title`, keyboard shortcuts, selects and checkboxes. Leave out `tray` without a status item, and `web-links` without `openURL()`. Add `surfaces` for a canvas:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features query-clock,commands,tray,web-links --bin exact-linux-query-commands
+```
+
+If the app opens several windows, each one asks its own copy of the data source.
+
 A row that a query returns opens its menu by a right click, the Menu key or Shift+F10. When a new answer removes the row, the menu closes and its commands no longer run.
 
 ```contract
@@ -254,7 +263,7 @@ exact build windows
 
 Press **Next page** to change “Field notes” to “A quieter harbor”. For automatic rebuilds, run `exact dev windows`. It watches the data crate, its local dependencies and the workspace files they use. A socket or terminal thread can [wake the window](#show-values-as-they-arrive) without a button press.
 
-Use this path for resource queries in an app without a collection or signed updates. Except on the web, leave out `app.ts`, `app.ibc` and `host.macos.store`, and do not call the Rust data source from a mutation. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries.
+Use this path in an app without a collection or signed updates. Except on the web, leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries.
 
 On iOS, macOS, Android and Windows, a resource or mutation can also call [a local module](../../@main/modules/AUTHORING.md). For example, run `exact module new meter`, add `use read from "local/meter"` above `type Article`, and add `mutation answer as shape string` inside `App`. Replace the reader’s `next` action to ask the module for a reading and Rust for the next page.
 
@@ -359,6 +368,61 @@ The standalone iOS, macOS, Android and Windows builds take the type from `logic/
 ```rust
 exact_logic_abi::export!(reader_data::feeds::Reader, reader_data::feeds::Reader::default());
 ```
+
+### Change the data from an action
+
+A `mutation` can call the source that answers your resources. Both reach the same `DataSource`, so an action can open a connection, send input to it or change what the source keeps, and the next query sees the change. Name the resources to read again in `refreshes`:
+
+```contract
+component App:
+  state draft = ""
+  resource last = lastLine() as shape string
+  mutation sent as shape bool queue refreshes last
+  action sendLine:
+    send sent = writeLine(draft)
+  view:
+    main:
+      column gap=12 padding=16:
+        input bind=draft aria-label="Line" testId="line"
+        button "Send" press=sendLine testId="send"
+        if failed(sent):
+          text "Exact could not send the line." role="alert"
+        text last testId="last"
+```
+
+`query` receives the call by its name, as for a resource:
+
+```rust
+use exact_data_seam::{DataError, DataSource, Value};
+
+#[derive(Default)]
+pub struct Reader {
+    last: String,
+}
+
+impl DataSource for Reader {
+    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
+        match (source, args) {
+            ("lastLine", []) => Ok(Value::str(&self.last)),
+            ("writeLine", [line]) => {
+                let line = line.as_str();
+                self.last = line
+                    .ok_or_else(|| DataError::BadArguments("expected text".into()))?
+                    .into();
+                Ok(Value::Bool(true))
+            }
+            _ => Err(DataError::UnknownSource(source.into())),
+        }
+    }
+}
+```
+
+Export it with `reader_data::Reader::default()`, as [above](#keep-state-between-queries). A mutation can also [keep a secret](#keep-a-secret) and [write files](#read-and-write-files).
+
+- **Declare the mutation `queue` when every send must run.** By default a second `send` replaces the first. A send that has not started then never reaches Rust. One that is running keeps what it changed in the fields of the source, but starts no further file operation and saves no secret. See [how sends replace each other](contract.md#resources-and-mutations).
+- **Calls run one at a time, in order.** A slow mutation delays the queries after it. Hand long work to a thread and [wake the view](#show-values-as-they-arrive) when it is done.
+- **Save what must last in a file or a secret.** The fields of the source are gone when the window closes. On Linux they are also gone after a call that crashes or takes longer than eight seconds. Exact reports that call as failed and does not run it again.
+- **Apple Watch** has no such mutation, and `exact check` names it.
 
 ### Show values as they arrive
 

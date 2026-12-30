@@ -2,6 +2,12 @@
 use super::*;
 
 impl Collecting {
+    /// Wait to start a subscription whose first sample can write to the collection.
+    #[cfg(feature = "app-modules")]
+    pub fn collection_opening(&self) -> bool {
+        self.state().is_some_and(|state| state.opening())
+    }
+
     /// Sample this window when the partition finishes opening. The scene can change
     /// while the collection writer is preparing its first answer.
     #[cfg(exact_page)]

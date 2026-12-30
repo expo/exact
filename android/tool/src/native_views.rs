@@ -599,11 +599,14 @@ pub(crate) fn stage_or_check_with_cleartext(
             }
             media_linked = true;
             let (schema, asked) = granted(plan, id, &root)?;
-            if let Some(view) = schema.views.first() {
+            let reports = if let Some(view) = schema.views.first() {
                 let tag = local::view_tag(id, &view.name);
                 views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
-            }
-            let staged = media::stage(id, &schema, &asked, dir)?;
+                exact_core_plan::native_tables::handles_view_event(plan, &tag, "settingschange")
+            } else {
+                false
+            };
+            let staged = media::stage(id, &schema, &asked, dir, reports)?;
             shared_take = staged.shared_take;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);
@@ -697,7 +700,17 @@ pub(crate) fn stage_or_check_with_cleartext(
         if local::provider_interface(id) == notifications::PACKAGE_ID {
             // An app that only removes reminders asks for nothing.
             let (schema, permission) = granted(plan, id, &root)?;
-            write(dir, "ReminderProvider.kt", notifications::ANDROID_SOURCE)?;
+            let source = notifications::ANDROID_SOURCE;
+            if local::notification_clicks(plan) {
+                write(dir, "reminder-clicks", "")?;
+                write(
+                    dir,
+                    "ReminderProvider.kt",
+                    source.replace("REMINDER_CLICKS = false", "REMINDER_CLICKS = true"),
+                )?;
+            } else {
+                write(dir, "ReminderProvider.kt", source)?;
+            }
             let settings = if pushes {
                 // A build can override the package that app.json names.
                 let package = crate::hybrid_verify::build_package()
@@ -1104,7 +1117,8 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
-    let (mut contributions, package) = libraries.publish(dir, permissions, playback, rtl)?;
+    let (mut contributions, package, digest) =
+        libraries.publish(dir, permissions, playback, rtl)?;
     if photo_library {
         // Android 13 replaced the permission with one for each kind of media.
         contributions.push(BundleContribution::AndroidReadExternalStorageThrough32);
@@ -1189,6 +1203,11 @@ pub(crate) fn stage_or_check_with_cleartext(
         &contributions,
         legacy,
     )?;
+    if local::notification_clicks(plan) {
+        // Only an immutable intent issued by this app can enter through the private alias.
+        let alias = r#"<activity-alias android:name="exact.android.ReminderTap" android:targetActivity="exact.android.ExactActivity" android:exported="false"/>"#;
+        manifest = manifest.replace("</application>", &format!("{alias}\n    </application>"));
+    }
     if let Some(package) = &package {
         manifest = manifest.replace("${applicationId}", package);
     }
@@ -1263,7 +1282,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = push::record(&root, plan)? {
-        let linked = libraries.resources.link(dir, &release, package.is_some())?;
+        let linked = libraries.resources.link(dir, &release, digest)?;
         let notices = if libraries.notices.is_empty() {
             None
         } else {

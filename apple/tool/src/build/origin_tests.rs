@@ -727,21 +727,29 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
 fn local_archives_with_and_without_native_controls_build_separately() -> Result<()> {
     let (app, compiled) = ordered("local-controls", "  order (id desc)\n");
     let archive = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
-    let command = |catalogue| {
+    let command = |catalogue, app_modules| {
         let (_, args) = origin_product::command(
             &app.0,
             (catalogue::target(true), true),
             (catalogue, "shown"),
-            (false, archive, &swift_hooks::SwiftHooks::default()),
+            (
+                false,
+                archive,
+                &swift_hooks::SwiftHooks {
+                    app_modules,
+                    ..Default::default()
+                },
+            ),
         )
         .unwrap();
         args
     };
-    let plain = command("rust");
-    let fields = command("rust-native");
+    let plain = command("rust", false);
+    let fields = command("rust-native", false);
     let directory =
         |args: &[String]| args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone();
     assert_ne!(directory(&plain), directory(&fields));
+    assert_ne!(directory(&plain), directory(&command("rust", true)));
     for flag in ["exact_native", "exact_typography"] {
         assert!(!plain.iter().any(|s| s.contains(flag)));
         assert!(fields.iter().any(|s| s.contains(flag)));
