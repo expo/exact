@@ -4,8 +4,56 @@ import UIKit
   SelectableParagraph.self
 }
 
+#if TYPOGRAPHY
+  private final class PrewrapBreaks: NSObject, NSTextLayoutManagerDelegate {
+    let text: NSString
+    weak var original: NSTextLayoutManagerDelegate?
+
+    init(_ text: NSString, _ original: NSTextLayoutManagerDelegate?) {
+      self.text = text
+      self.original = original
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+      super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? { original }
+
+    func textLayoutManager(
+      _ manager: NSTextLayoutManager, shouldBreakLineBefore location: NSTextLocation,
+      hyphenating: Bool
+    ) -> Bool {
+      let i = manager.offset(from: manager.documentRange.location, to: location)
+      guard i > 0, i < text.length else { return true }
+      if prewrapJoins(text.character(at: i - 1), text.character(at: i)) { return false }
+      return original?.textLayoutManager?(
+        manager, shouldBreakLineBefore: location, hyphenating: hyphenating) ?? true
+    }
+  }
+#endif
+
 @MainActor class SelectableParagraph: UITextView {
   weak var readingHost: SessionView?
+
+  #if TYPOGRAPHY
+    private var breaks: PrewrapBreaks?
+
+    fileprivate func setPrewrap(_ enabled: Bool) {
+      guard enabled || breaks != nil, let manager = textLayoutManager else { return }
+      if manager.delegate !== breaks { breaks = nil }
+      // The glyph presenter supplies its own measured line starts.
+      guard manager.delegate !== self, enabled != (breaks != nil) else { return }
+      if enabled {
+        breaks = PrewrapBreaks(textStorage.mutableString, manager.delegate)
+        manager.delegate = breaks
+      } else {
+        manager.delegate = breaks?.original
+        breaks = nil
+      }
+      manager.invalidateLayout(for: manager.documentRange)
+    }
+  #endif
 
   func resetForReuse() {
     observeParagraph(self, nil, 0)
@@ -88,7 +136,12 @@ import UIKit
   let links = ParagraphLinks(snapshot, id)
   func display(_ attributes: [NSAttributedString.Key: Any]) {
     let source = links.applying(.link, to: NSAttributedString(string: text, attributes: attributes))
-    paragraph.display(paragraph.formatted(atomText(host, id, source, paragraph), host, id, white))
+    let content = paragraph.formatted(atomText(host, id, source, paragraph), host, id, white)
+    #if TYPOGRAPHY
+      paragraph.setPrewrap(
+        white == SceneKernelWhiteSpace.prewrap.rawValue && needsPrewrapHints(content.string))
+    #endif
+    paragraph.display(content)
   }
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
   #if TYPOGRAPHY
