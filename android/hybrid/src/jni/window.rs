@@ -100,6 +100,29 @@ pub(super) unsafe fn owner_wake(
     Some(std::sync::Arc::new(move || unsafe { callback.wake() }))
 }
 
+/// Copy the two package paths while the owner is local to this JNI call.
+#[cfg(exact_query_files)]
+pub(super) unsafe fn query_folders(env: JNIEnv, owner: JObject) -> [String; 2] {
+    use super::JValue;
+    const FN_CALL_OBJECT_METHOD_A: usize = 36;
+    let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JString =
+        std::mem::transmute(env_fn(env, FN_CALL_OBJECT_METHOD_A));
+    let Some(callback) = JniCallback::new(env, owner, b"folder\0", b"(I)Ljava/lang/String;\0")
+    else {
+        return Default::default();
+    };
+    [0, 1].map(|i| {
+        let value = call(env, owner, callback.method, &JValue { i });
+        if exception_pending(env) {
+            clear_exception(env);
+            return String::new();
+        }
+        let path = try_read_jstring(env, value).unwrap_or_default();
+        delete_local_ref(env, value);
+        path
+    })
+}
+
 impl Drop for JniCallback {
     fn drop(&mut self) {
         unsafe {
@@ -346,7 +369,12 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
             return 0;
         };
         (
-            inputs.with_linked_sources(sources, wake.clone()),
+            inputs.with_linked_sources(
+                sources,
+                wake.clone(),
+                #[cfg(exact_query_files)]
+                query_folders(env, wake_obj),
+            ),
             move || wake(),
         )
     };

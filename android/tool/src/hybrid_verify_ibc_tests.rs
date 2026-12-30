@@ -155,6 +155,11 @@ fn app_ibc_verified_against_compiled_plan_and_dex_p9_isolation() {
             tools.android_exports
         ))
     };
+    let kept_queries = package(&src_plan, None, false, &[&rust, &native, &cipher]);
+    check_with(&kept_queries, &with_store(&linked)).unwrap();
+    assert!(check_with(&kept_queries, &linked)
+        .unwrap_err()
+        .contains("KeptSecrets"));
     for (apk, tools) in [
         (make(plain_plan, None, false), with_store(&plain_tools)),
         (
