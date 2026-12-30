@@ -401,6 +401,58 @@ class MarkdownFieldTest {
         assertEquals(11, edit.selectionStart)
     }
 
+    @Test fun preserveKeepsBackwardSelections() {
+        answer("Hello world")
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(11, 6)
+        fields.replaceRange(field.id, "**Hello**", 0, 5, 0)
+        assertEquals(15 to 10, edit.selectionStart to edit.selectionEnd)
+        fields.replaceRange(field.id, "x", -1, -1, 0)
+        assertEquals("**Hello** x", edit.text.toString())
+        assertEquals(11 to 10, edit.selectionStart to edit.selectionEnd)
+    }
+
+    @Test fun overLimitReplacementLeavesFocusAlone() {
+        answer("word")
+        edit.filters += InputFilter.LengthFilter(4)
+        assertFalse(edit.isFocused)
+        fields.replaceRange(field.id, "**word**", 0, 4, 1)
+        assertFalse(edit.isFocused)
+        assertEquals("word", edit.text.toString())
+    }
+
+    @Test fun overLimitReplacementLeavesCompositionAlone() {
+        answer("a ")
+        fields.applyFieldCommand(field.id, blur = false)
+        keyboard.setComposingText("word", 1)
+        edit.filters += InputFilter.LengthFilter(6)
+        fields.replaceRange(field.id, "**word**", 2, 6, 1)
+        assertEquals("a word", edit.text.toString())
+        assertEquals(2, BaseInputConnection.getComposingSpanStart(edit.text))
+    }
+
+    @Test fun lockedFieldsIgnoreReplacement() {
+        answer("word")
+        for (flag in listOf(FLAG_DISABLED, FLAG_FIELD_READONLY, FLAG_COVERED, 0)) {
+            field.flags = WRITABLE or flag
+            field.inert = flag == 0
+            fields.replaceRange(field.id, "x", 0, 4, 1)
+            assertEquals("word", edit.text.toString())
+        }
+    }
+
+    @Test fun passwordReplacementSkipsToolbarHistory() {
+        field.flags = WRITABLE and FLAG_FIELD_MULTILINE.inv()
+        field.fieldHints = FieldHints(SECURE_BIT, 0)
+        answer("word")
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(4, 1)
+        fields.replaceRange(field.id, "x", 1, 4, 1)
+        assertEquals("wx", edit.text.toString())
+        edit.onTextContextMenuItem(android.R.id.undo)
+        assertFalse(edit.selectionStart == 4 && edit.selectionEnd == 1)
+    }
+
     @Test fun replaceSelectionDuringComposition() {
         answer("a ")
         fields.applyFieldCommand(field.id, blur = false)

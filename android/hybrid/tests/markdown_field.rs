@@ -19,8 +19,6 @@ const SOURCE: &str = r##"component App:
   action wrap:
     edits = edits + 1
     format("note", "bold")
-    setRangeText("note", "é", 2, 6, "end")
-    setRangeText("note", "")
     blur()
   action plain:
     markup = "none"
@@ -89,6 +87,33 @@ fn the_field_says_that_it_is_markdown_and_format_carries_its_text() {
     assert_eq!(scene.formats, ["bold\n", "link\nhttps://e.dev/é", "bold\n"]);
 
     press(&mut session, &mut scene, "wrap");
+    assert_eq!(scene.reveals, [[field, 7, 48, 5, 0, 0], [0, 4, 0, 0, 0, 0]]);
+    assert_eq!(scene.formats, ["bold\n"]);
+    press(&mut session, &mut scene, "plain");
+    assert!(!shows(&scene, "note"), "markup turned off");
+}
+
+#[cfg(all(
+    exact_native,
+    exact_markdown_field,
+    exact_field_commands,
+    exact_set_range_text
+))]
+#[test]
+fn replacements_follow_format_and_precede_blur() {
+    let source = SOURCE.replace(
+        "    blur()",
+        r#"    setRangeText("note", "é", 2, 6, "end")
+    setRangeText("note", "")
+    blur()"#,
+    );
+    let mut session = boot(&source).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let field = scene.by_test_id("note").unwrap();
+    let wrap = scene.by_test_id("wrap").unwrap();
+    assert!(session.press(scene.revision, wrap, scene.nodes[&wrap].generation, 1));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(
         scene.reveals,
         [
@@ -101,8 +126,6 @@ fn the_field_says_that_it_is_markdown_and_format_carries_its_text() {
     );
 
     assert_eq!(scene.formats, ["bold\n", "é", ""]);
-    press(&mut session, &mut scene, "plain");
-    assert!(!shows(&scene, "note"), "markup turned off");
 }
 
 #[cfg(all(exact_native, exact_markdown_field))]

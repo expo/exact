@@ -154,16 +154,16 @@ internal fun ExactFieldHost.replaceRange(id: Int, value: String, first: Int, las
     if (!isSurfaceActive() || node.inert || node.isCovered || node.isDisabled || node.isReadonlyField) return
     if (waitForBatch(binding) { replaceRange(id, value, first, last, mode) }) return
     val edit = binding.view
-    if (!edit.isFocused) applyFieldCommand(id, blur = false)
-    if (!edit.isFocused) return
-    binding.endComposition()
     val text = edit.text ?: return
     val anchor = edit.selectionStart.coerceAtLeast(0)
     val edge = edit.selectionEnd.coerceAtLeast(0)
     val low = minOf(anchor, edge)
     val high = maxOf(anchor, edge)
-    val start = if (first < 0) low else ExactFieldHost.clampSelectionUtf16(text, first)
-    val end = if (last < 0) high else ExactFieldHost.clampSelectionUtf16(text, last)
+    val from = if (first < 0) low else ExactFieldHost.clampSelectionUtf16(text, first)
+    val to = if (last < 0) high else ExactFieldHost.clampSelectionUtf16(text, last)
+    val range = text.pillEditRange(from, to)
+    val start = range?.first ?: from
+    val end = range?.second ?: to
     val insert = if (node.isFieldMultiline) value.replace("\r\n", "\n").replace('\r', '\n')
         else value.replace("\r", "").replace("\n", "")
     val limit = (edit.filters.lastOrNull() as? InputFilter.LengthFilter)?.max ?: Int.MAX_VALUE
@@ -171,6 +171,9 @@ internal fun ExactFieldHost.replaceRange(id: Int, value: String, first: Int, las
         Log.w("Exact", "`setRangeText` would exceed the field's `maxlength`.")
         return
     }
+    if (!edit.isFocused) applyFieldCommand(id, blur = false)
+    if (!edit.isFocused) return
+    binding.endComposition()
     val next = start + insert.length
     // HTML preserve moves an endpoint inside the replacement to the corresponding edge.
     fun preserve(at: Int, inside: Int) = when {
@@ -182,7 +185,8 @@ internal fun ExactFieldHost.replaceRange(id: Int, value: String, first: Int, las
         1 -> start to next
         2 -> start to start
         3 -> next to next
-        else -> preserve(low, start) to preserve(high, next)
+        else -> if (anchor > edge) preserve(high, next) to preserve(low, start)
+            else preserve(low, start) to preserve(high, next)
     }
     if (end - start != insert.length || !text.regionMatches(start, insert, 0, insert.length)) {
         if (binding.fieldHints and SECURE_BIT != 0) {
