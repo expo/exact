@@ -870,6 +870,14 @@ centered over the visible detail. Back counts visits only. In one column the
 visible page supplies the header. Check both cases with `panes::book_toolbar`
 and `panes::default_toolbar`.
 
+On macOS 26 and later, a primary `listStyle="sidebar"` can use the same
+sidebar item as the tracking separator. When the split fills the window
+and the primary has no background, extend that item to the bottom of the
+window. The list may be only one row tall. Keep the rows and the divider
+in the scene. An embedded split or a middle column keeps its local material.
+Check the glass, top inset and selected row against a system split before
+and after hiding the sidebar in `panes::sidebar_window`.
+
 #### The subtitle in a native header
 
 The window's subtitle is the first plain text after the heading of the

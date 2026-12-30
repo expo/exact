@@ -5,7 +5,46 @@ import AppKit
   private var lists: Set<UInt32> = []
   private var columns: [UInt32: MacSidebarColumn] = [:]
 
+  private var edges: (title: NSLayoutConstraint, full: NSLayoutConstraint)?
+  private var trackingChanged = false
+
+  func track(_ view: NSView, in page: NSView) -> NSLayoutConstraint {
+    let title = view.bottomAnchor.constraint(equalTo: page.safeAreaLayoutGuide.topAnchor)
+    if #available(macOS 26, *) {
+      edges = (title, view.bottomAnchor.constraint(equalTo: page.bottomAnchor))
+      trackingChanged = true
+    }
+    return title
+  }
+
+  func untrack() {
+    edges = nil
+    trackingChanged = true
+  }
+
+  /// The route container can still be empty while AppKit installs the toolbar.
+  func routeFrame(_ host: SessionView, _ pane: ExactSceneEntry, _ view: NSView, in page: NSView)
+    -> CGRect
+  {
+    guard view.bounds.isEmpty, let scene = host.snapshot else {
+      return view.convert(view.bounds, to: page)
+    }
+    let primary = host.placement(pane.node, in: scene)
+    return primary.parent.convert(primary.frame, to: page)
+  }
+
+  /// A page can be one row tall, and the route root can include a tab strip below the split.
+  /// Measure the container that lays out the columns.
+  private func fillsWindow(_ host: SessionView, _ scene: Snapshot, _ entry: ExactSceneEntry) -> Bool
+  {
+    guard edges != nil, entry.column == 0, let parent = UInt32(exactly: scene.parent(entry.node))
+    else { return false }
+    let split = host.placement(parent, in: scene)
+    return split.parent.convert(split.frame, to: host) == host.bounds
+  }
+
   func clear() {
+    untrack()
     for column in columns.values { column.clear() }
     columns.removeAll()
     lists.removeAll()
@@ -28,13 +67,16 @@ import AppKit
     guard !lists.isEmpty || !columns.isEmpty else { return }
     let tables = [SceneTable.entry, .href, .chrome].reduce(UInt64(0)) { $0 | 1 << $1.rawValue }
     let changed =
-      revision.header.whole != 0 || revision.header.tables & tables != 0
+      trackingChanged || revision.header.whole != 0 || revision.header.tables & tables != 0
       || !revision.removals.isEmpty
+    trackingChanged = false
     for list in lists.union(columns.keys) {
       guard changed || touches(scene, list, touched) else { continue }
       if scene.node(list) == nil { lists.remove(list) }
       let shown = lists.contains(list) ? pane(host, scene, list) : nil
-      guard let (page, path) = shown, let scroll = host.views[list] as? SceneScrollView else {
+      guard let (entry, path) = shown, let page = host.views[entry.node],
+        let scroll = host.views[list] as? SceneScrollView
+      else {
         if let column = columns.removeValue(forKey: list) {
           column.clear()
           host.keyViewLoopDirty = true
@@ -43,7 +85,13 @@ import AppKit
       }
       let column = columns[list] ?? MacSidebarColumn()
       columns[list] = column
-      column.display(host, scene, page, scroll, path)
+      column.display(host, scene, page, scroll, path, full: fillsWindow(host, scene, entry))
+    }
+    guard let edges else { return }
+    let full = columns.values.contains { $0.inWindow }
+    if edges.full.isActive != full {
+      (full ? edges.title : edges.full).isActive = false
+      (full ? edges.full : edges.title).isActive = true
     }
   }
 
@@ -56,14 +104,16 @@ import AppKit
   }
 
   /// The page that holds the list and the URL of the page beside it. A placeholder has none.
-  private func pane(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) -> (NSView, String)? {
+  private func pane(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) -> (
+    ExactSceneEntry, String
+  )? {
     let entries = scene.entries
     let above = Set(sequence(first: list) { UInt32(exactly: scene.parent($0)) })
     guard
       let entry = entries.first(where: {
         $0.modal_group == 0 && $0.column < 2 && above.contains($0.node)
           && host.routeRoots.visible.contains($0.node)
-      }), let page = host.views[entry.node],
+      }),
       let chrome: ExactSceneChrome = scene.row(entry.node, .chrome), chrome.scroll == list
     else { return nil }
     // Retained visits in another tab can have the same outlet, column and order.
@@ -75,7 +125,7 @@ import AppKit
     let path = stringBytes {
       exact_snapshot_side_text(scene.raw, SceneTable.entry.rawValue, detail.visit, $0)
     }
-    return (page, path)
+    return (entry, path)
   }
 }
 
@@ -84,27 +134,39 @@ import AppKit
   private var selected: UInt32?
   /// The row that a key pressed last. The engine may still owe the revision that selects it.
   private var pressed: (row: UInt32, time: TimeInterval)?
-  private let backing = MacSidebarBacking(.sidebar)
+  fileprivate private(set) var inWindow = false
+  private var backing: MacSidebarBacking?
   private let plate = MacSidebarPlate(.selection)
 
   fileprivate func updateFocus() { plate.update() }
 
   fileprivate func clear() {
-    backing.removeFromSuperview()
+    backing?.removeFromSuperview()
     mark(nil, nil)
   }
 
   fileprivate func display(
     _ host: SessionView, _ scene: Snapshot, _ page: NSView, _ scroll: SceneScrollView,
-    _ path: String
+    _ path: String, full: Bool
   ) {
-    // The author's own background replaces the material.
-    let paint = (page as? SceneBoxView)?.paint
-    if paint.map({ $0.background_light | $0.background_dark }) ?? 0 != 0 {
-      backing.removeFromSuperview()
-    } else if backing.superview !== page {
-      backing.frame = page.bounds
-      page.addSubview(backing, positioned: .below, relativeTo: nil)
+    let colour =
+      (page as? SceneBoxView)?.paint.map { $0.background_light | $0.background_dark } ?? 0
+    let painted = colour != 0 || NativeGradient.current(page) != nil
+    inWindow = full && !painted
+    if inWindow || painted {
+      backing?.removeFromSuperview()
+      backing = nil
+    } else {
+      let backing = backing ?? MacSidebarBacking(.sidebar)
+      self.backing = backing
+      var bounds = page.bounds
+      if bounds.isEmpty, let box = page as? SceneBoxView, let node = scene.node(box.nodeId) {
+        bounds.size = node.frame.size
+      }
+      if backing.frame != bounds { backing.frame = bounds }
+      if backing.superview !== page {
+        page.addSubview(backing, positioned: .below, relativeTo: nil)
+      }
     }
     var destinations: [UInt32] = []
     var matches: [UInt32] = []
@@ -174,7 +236,7 @@ class MacSidebarBacking: NSVisualEffectView {
     self.material = material
     blendingMode = .behindWindow
     state = .followsWindowActiveState
-    autoresizingMask = [.width, .height]
+    autoresizingMask = []
     wantsLayer = true
     layer?.zPosition = -1
     setAccessibilityElement(false)
@@ -196,7 +258,6 @@ private final class MacSidebarPlate: MacSidebarBacking {
 
   override init(_ material: Material) {
     super.init(material)
-    autoresizingMask = []
     // The radius of a selected row in a source list (macOS 27.3).
     if #available(macOS 26.0, *) { layer?.cornerRadius = 8 } else { layer?.cornerRadius = 5 }
     layer?.masksToBounds = true

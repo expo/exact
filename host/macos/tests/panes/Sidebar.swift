@@ -1,0 +1,120 @@
+import SwiftUI
+
+@available(macOS 26, *)
+private struct StudySplit: View {
+  var body: some View {
+    NavigationSplitView {
+      List(selection: .constant("Study")) {
+        Section { Text("Study").tag("Study") }
+      }
+      .listStyle(.sidebar)
+      .navigationSplitViewColumnWidth(320)
+    } detail: {
+      Text("Study")
+    }
+  }
+}
+
+extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    guard #available(macOS 26, *) else { return }
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView else { fatalError("missing window") }
+    let main = PaneChecks(window: window, host: host)
+    window.setContentSize(NSSize(width: 800, height: 500))
+    expect(main.id("open") != nil, "missing link")
+    main.press("open")
+    expect(main.id("study") != nil, main.report)
+    let other = NSWindow(contentViewController: NSHostingController(rootView: StudySplit()))
+    other.styleMask.insert(.fullSizeContentView)
+    other.title = "Study"
+    other.toolbar = NSToolbar(identifier: "Study")
+    other.toolbar?.displayMode = .iconOnly
+    other.toolbar?.insertItem(withItemIdentifier: .toggleSidebar, at: 0)
+    other.toolbar?.insertItem(withItemIdentifier: .sidebarTrackingSeparator, at: 1)
+    if let screen = window.screen {
+      window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX, y: window.frame.minY))
+    }
+    other.setFrame(window.frame.offsetBy(dx: window.frame.width, dy: 0), display: true)
+    other.orderFrontRegardless()
+
+    func first<T: NSView>(_ root: NSView, _ type: T.Type, _ test: (T) -> Bool = { _ in true }) -> T?
+    {
+      if let view = root as? T, test(view) { return view }
+      for child in root.subviews {
+        if let found = first(child, type, test) { return found }
+      }
+      return nil
+    }
+    func sidebar(_ window: NSWindow) -> NSSplitViewItem? {
+      window.layoutIfNeeded()
+      let split = first(window.contentView!, NSSplitView.self)
+      return (split?.delegate as? NSSplitViewController)?.splitViewItems.first
+    }
+    func glass(_ side: NSSplitViewItem) -> NSGlassEffectView? {
+      sequence(first: side.viewController.view, next: \.superview)
+        .compactMap { $0 as? NSGlassEffectView }.first
+    }
+    func box(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+    func selection(_ w: NSWindow) -> NSRect? {
+      first(w.contentView!, NSVisualEffectView.self) { $0.material == .selection }.map(box)
+    }
+    expect(sidebar(window) != nil && sidebar(other) != nil, "missing split")
+    let actual = sidebar(window)!
+    let reference = sidebar(other)!
+    func matches() -> Bool {
+      window.layoutIfNeeded()
+      other.layoutIfNeeded()
+      guard let pane = glass(actual), let sample = glass(reference), let row = selection(other)
+      else { return false }
+      return actual.behavior == .sidebar && !actual.isCollapsed && !reference.isCollapsed
+        && !pane.isHiddenOrHasHiddenAncestor && !sample.isHiddenOrHasHiddenAncestor
+        && box(pane) == box(sample) && box(pane).height == window.frame.height
+        && pane.style == sample.style && pane.cornerRadius == sample.cornerRadius
+        && NSEdgeInsetsEqual(pane.safeAreaInsets, sample.safeAreaInsets)
+        && selection(window) == row && main.view("open").map(box) == row
+        && first(host, NSVisualEffectView.self) { $0.material == .sidebar } == nil
+    }
+    func report() -> String {
+      [window, other].map { w in
+        let pane = sidebar(w).flatMap(glass)
+        let bounds = pane.map(box) ?? .zero
+        return "window \(w.frame), sidebar \(bounds), inset \(pane?.safeAreaInsets.top ?? 0), "
+          + "selection \(selection(w) ?? .zero)"
+      }.joined(separator: " / ")
+    }
+    // Exercise both callbacks even when the test process starts in the background.
+    window.makeKeyAndOrderFront(nil)
+    if !window.isKeyWindow { window.becomeKey() }
+    expect(host.isWindowKey && matches(), report())
+    other.makeKeyAndOrderFront(nil)
+    if !other.isKeyWindow { window.resignKey() }
+    expect(!host.isWindowKey && matches(), report())
+    host.toggleSidebar(nil)
+    reference.isCollapsed = true
+    expect(
+      actual.isCollapsed && reference.isCollapsed
+        && glass(actual)?.isHiddenOrHasHiddenAncestor != false
+        && glass(reference)?.isHiddenOrHasHiddenAncestor != false
+        && main.span("study")?.first == 0 && main.span("open") == nil
+        && selection(window) == nil, report())
+    host.toggleSidebar(nil)
+    reference.isCollapsed = false
+    expect(matches(), report())
+    main.press("paint")
+    func painted() -> Bool {
+      window.layoutIfNeeded()
+      window.displayIfNeeded()
+      guard let id = host.snapshot?.entries.first?.node,
+        let page = host.views[id] as? SceneBoxView, let pane = glass(actual)
+      else { return false }
+      return macCGColorMatchesRGBA(page.paintSurface.layer?.backgroundColor, 0x1234_56ff)
+        && box(pane).minY == window.contentLayoutRect.maxY
+        && first(host, NSVisualEffectView.self) { $0.material == .sidebar } == nil
+    }
+    expect(painted(), report())
+    expect(host.performNavigationBack(), "Back was refused")
+    expect(matches(), report())
+    exit(0)
+  }
+}

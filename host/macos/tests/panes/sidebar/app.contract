@@ -1,0 +1,26 @@
+routes nav:
+  library "/" split Library:
+    deck "/deck" Deck
+    painted "/painted" Painted
+
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      outlet
+
+component Library:
+  view:
+    column navigationScroll="decks" background-color=(top(nav).name == "painted" ? "#123456" : "transparent"):
+      list id="decks" listStyle="sidebar":
+        section:
+          link "Study" href="/deck" testId="open"
+
+component Deck:
+  view:
+    column:
+      text "Study" testId="study"
+      link "Use a colour" href="/painted" testId="paint"
+
+component Painted:
+  view:
+    text "Painted"
