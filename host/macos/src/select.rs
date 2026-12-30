@@ -75,6 +75,7 @@ macro_rules! selection_flags {
             pub illustrations: Vec<(usize, String, String)>,
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
+            pub reader_taps: Vec<usize>,
             pub reader_losses: Vec<usize>,
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
@@ -148,6 +149,7 @@ macro_rules! selection_flags {
                     illustrations: exact_apple_tool::build::reader::illustrations($plan),
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
+                    reader_taps: exact_apple_tool::build::reader::tapped_links($plan),
                     reader_losses: crate::reader::listeners($plan, Navigateerror),
                     reader_messages: crate::reader::listeners($plan, Message),
                     reader_closes: crate::reader::listeners($plan, Close),
@@ -1310,6 +1312,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !matches!(session, Session::Origin | Session::Account)
         && !widget_values
         && plan.module_events.is_empty()
         && !s.tab_presentation
