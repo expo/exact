@@ -128,17 +128,51 @@ class FieldAtomsTest {
     @Test fun onlyTheCurrentEnabledFieldCanSendAPress() {
         openPressable("@ada ")
         field.generation++
-        edit.performAccessibilityAction(AX_ATOM, null)
+        assertFalse(edit.performAccessibilityAction(AX_ATOM, null))
         field.generation--
         field.inert = true
-        edit.performAccessibilityAction(AX_ATOM, null)
+        assertFalse(edit.performAccessibilityAction(AX_ATOM, null))
         field.inert = false
         field.flags = field.flags or FLAG_DISABLED
-        edit.performAccessibilityAction(AX_ATOM, null)
+        assertFalse(edit.performAccessibilityAction(AX_ATOM, null))
         field.flags = field.flags and FLAG_DISABLED.inv()
         field.fieldAtoms = null
         fields.syncPills(fields.bindings.getValue(field.id))
         assertTrue(edit.sendPill == null)
+        assertTrue(events.isEmpty())
+    }
+
+    private fun pillTouch(action: Int, x: Float, y: Float) {
+        val event = MotionEvent.obtain(0, 0, action, x, y, 0)
+        edit.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aDragStartingOnAPillScrollsTheField() {
+        openPressable("line\nline\n@ada " + "\nline".repeat(12))
+        edit.draw(Canvas(Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)))
+        val box = edit.text!!.getSpans(0, edit.length(), AtomSpan::class.java).single().box
+        val x = box.centerX() + edit.totalPaddingLeft
+        val y = box.centerY() + edit.totalPaddingTop
+        pillTouch(MotionEvent.ACTION_DOWN, x, y)
+        pillTouch(MotionEvent.ACTION_MOVE, x, y - 50)
+        pillTouch(MotionEvent.ACTION_UP, x, y - 50)
+        assertTrue(edit.scrollY > 0)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aPillMovingToAnotherLineLeavesNoTargetBehind() {
+        openPressable("hi @ada ")
+        edit.draw(Canvas(Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)))
+        val box = edit.text!!.getSpans(0, edit.length(), AtomSpan::class.java).single().box
+        val x = box.centerX() + edit.totalPaddingLeft
+        val y = box.centerY() + edit.totalPaddingTop
+        edit.text!!.replace(2, 3, "\n")
+        layout()
+        pillTouch(MotionEvent.ACTION_DOWN, x, y)
+        pillTouch(MotionEvent.ACTION_UP, x, y)
         assertTrue(events.isEmpty())
     }
 

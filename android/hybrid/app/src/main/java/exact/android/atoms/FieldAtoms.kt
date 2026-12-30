@@ -94,8 +94,8 @@ private fun Spanned.rangeOf(pill: PillSpan): IntRange = getSpanStart(pill) until
 
 /** An editor that takes each pill as one unit (LLP 1045.000). */
 internal open class PillEditText(context: Context) : EditText(context) {
-    var sendPill: ((String) -> Unit)? = null
-    private class Touch(val pill: PillSpan, val x: Float, val y: Float, var cancelled: Boolean = false)
+    var sendPill: ((String) -> Boolean)? = null
+    private class Touch(val pill: PillSpan, val x: Float, val y: Float, val scroll: Int, var cancelled: Boolean = false)
     private var down: Touch? = null
 
     private fun targets(): List<PillSpan> {
@@ -114,16 +114,16 @@ internal open class PillEditText(context: Context) : EditText(context) {
         return targets().firstOrNull { it.box.contains(x, y) }
     }
 
-    private fun press(pill: PillSpan, meta: Int) {
-        val text = text ?: return
+    private fun press(pill: PillSpan, meta: Int): Boolean {
+        val text = text ?: return false
         val range = text.rangeOf(pill)
-        sendPill?.invoke(pill.atom!!.event(meta, range.first, range.last + 1, text.substring(range)))
+        return sendPill?.invoke(pill.atom!!.event(meta, range.first, range.last + 1, text.substring(range))) == true
     }
 
     // The editor must never receive the Down of a pill press. It would focus and open the keyboard.
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            down = hit(event)?.let { Touch(it, event.x, event.y) }
+            down = hit(event)?.let { Touch(it, event.x, event.y, scrollY) }
         }
         val touch = down ?: return super.dispatchTouchEvent(event)
         val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -131,6 +131,12 @@ internal open class PillEditText(context: Context) : EditText(context) {
             touch.cancelled = true
         }
         when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> if (touch.cancelled && event.pointerCount == 1) {
+                val content = layout ?: return true
+                val bottom = content.height - height + totalPaddingTop + totalPaddingBottom
+                val y = touch.scroll + (touch.y - event.y).toInt()
+                scrollTo(scrollX, y.coerceIn(0, maxOf(0, bottom)))
+            }
             MotionEvent.ACTION_CANCEL -> down = null
             MotionEvent.ACTION_UP -> {
                 down = null
@@ -150,8 +156,7 @@ internal open class PillEditText(context: Context) : EditText(context) {
     fun pressNamedPill(action: Int): Boolean {
         if (action < AX_ATOM) return false
         val pill = targets().getOrNull(action - AX_ATOM) ?: return false
-        press(pill, 0)
-        return true
+        return press(pill, 0)
     }
 
     /** Undo and Redo write back what was there, which can be part of a token that is a pill now. */
@@ -318,6 +323,7 @@ internal open class PillEditText(context: Context) : EditText(context) {
         val source = text.toString()
         val wanted = atoms?.let { listOf(source, it, plain, size, typeface, letterSpacing, textLocales, currentTextColor, limit) }
         if (wanted == pillsFor) return
+        val moved = pillsFor?.firstOrNull() != source
         pillsFor = wanted
         val old = text.pills(0, source.length).associateBy { text.rangeOf(it) }.toMutableMap()
         // The editor gives its colour to its own paint only when it draws.
@@ -331,8 +337,12 @@ internal open class PillEditText(context: Context) : EditText(context) {
                 atoms, token.look, token.label, token.name, rtl,
                 fontSize, pen.typeface, letterSpacing, textLocales, pen.color, limit, pen.isStrikeThruText,
             )
-            if (old[token.range]?.style == style) old.remove(token.range).let { null }
-            else token.range to PillSpan(style, pen, density, atom, icons)
+            if (old[token.range]?.style == style) {
+                // A reused span can move before its new line is drawn.
+                val reused = old.remove(token.range)!!
+                if (moved) reused.box.setEmpty()
+                null
+            } else token.range to PillSpan(style, pen, density, atom, icons)
         }
         if (old.isEmpty() && new.isEmpty()) return
         old.values.forEach(text::removeSpan)
@@ -361,8 +371,12 @@ internal fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {
     if (node.fieldAtoms?.hearsPress != true) binding.view.sendPill = null
     else if (binding.view.sendPill == null) binding.view.sendPill = { payload ->
         val current = scene.nodes[binding.id]
-        if (current != null && current.generation == binding.generation && !current.inert && !current.isDisabled) {
-            canvasView?.commitGesture(binding.id, ATOM_PRESS, payload)
+        val canvas = canvasView
+        if (canvas == null || current == null || current.generation != binding.generation ||
+            current.inert || current.isDisabled || current.fieldAtoms?.hearsPress != true) false
+        else {
+            canvas.commitGesture(binding.id, ATOM_PRESS, payload)
+            true
         }
     }
     val plain = binding.fieldHints and MARKDOWN_BIT == 0
