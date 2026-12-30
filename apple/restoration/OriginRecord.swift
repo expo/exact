@@ -1,8 +1,9 @@
 import UIKit
 
 // A scene may go into the background while the collection is still opening.
-extension OriginStartup {
-  fileprivate static let recordKey = unsafeBitCast(OriginStartup.self, to: UnsafeRawPointer.self)
+extension CollectionRecordOwner {
+  fileprivate static let recordKey = unsafeBitCast(
+    CollectionRecordOwner.self, to: UnsafeRawPointer.self)
 
   fileprivate var waitingRecord: NSUserActivity? {
     get { objc_getAssociatedObject(self, Self.recordKey) as? NSUserActivity }
@@ -17,7 +18,7 @@ extension OriginStartup {
 }
 
 @MainActor func connectOriginRecord(
-  _ owner: OriginStartup, _ session: UISceneSession, _ options: UIScene.ConnectionOptions
+  _ owner: CollectionRecordOwner, _ session: UISceneSession, _ options: UIScene.ConnectionOptions
 ) {
   let launch = (UIApplication.shared.delegate as? AppDelegate)?.takeLaunchURL()
   guard launch == nil, options.shortcutItem == nil, options.urlContexts.isEmpty,
@@ -28,7 +29,7 @@ extension OriginStartup {
   owner.waitingRecord = session.stateRestorationActivity
 }
 
-@MainActor func takeOriginRecord(_ owner: OriginStartup) -> NSUserActivity? {
+@MainActor func takeOriginRecord(_ owner: CollectionRecordOwner) -> NSUserActivity? {
   defer { owner.waitingRecord = nil }
   return owner.waitingRecord
 }

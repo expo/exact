@@ -175,6 +175,12 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
     ] {
         let app = tempfile::tempdir().unwrap();
         let path = editor_with(app.path(), line);
+        let source = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            source.replace(r#"state opened = """#, r#"state opened = "" restore"#),
+        )
+        .unwrap();
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
         crate::admit::admit_collection(&compiled).unwrap();
         let presented = compile_presented_app(app.path(), None, false).unwrap();
@@ -186,6 +192,8 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
             if line.starts_with("link ") {
                 assert!(!selected.hrefs, "account links must reach Core as presses");
             }
+            assert!(header.contains("exact_account_view_waiting_for_login"));
+            assert_eq!(swift.contains("restoring: window)"), several);
             let begins = |name: &str| swift.contains(&format!("{name}.begin(in: host)"));
             let found = [
                 selected.archive_plan.account_windows,
@@ -1064,10 +1072,19 @@ fn account_actor_requires_one_development_window() {
 }
 
 #[test]
-fn local_window_records_use_the_collection_view() {
+fn window_records_use_the_collection_view() {
+    for (fixture, prefix) in [
+        ("fixtures/local", "exact_origin_view_"),
+        ("release", "exact_account_view_"),
+    ] {
+        check_collection_records(fixture, prefix);
+    }
+}
+
+fn check_collection_records(fixture: &str, prefix: &str) {
     use super::{compile_presented_app, emit_links, MacosAppConfig};
     let app = tempfile::tempdir().unwrap();
-    let notes = super::root().join("apps/notes/fixtures/local");
+    let notes = super::root().join("apps/notes").join(fixture);
     fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
     let source = fs::read_to_string(notes.join("app.contract")).unwrap();
     let mut config = MacosAppConfig::load(app.path()).unwrap();
@@ -1085,7 +1102,7 @@ fn local_window_records_use_the_collection_view() {
             let linked = !marker.is_empty();
             assert_eq!(swift.contains("class MacWindowRecord:"), linked);
             for call in ["export_nav", "restore_nav"] {
-                let name = format!("exact_origin_view_{call}");
+                let name = format!("{prefix}{call}");
                 assert_eq!(header.contains(&name), linked);
                 assert_eq!(swift.contains(&name), linked);
             }

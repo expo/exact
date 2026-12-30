@@ -684,3 +684,71 @@ fn a_socket_takes_only_the_grant_of_the_matching_https_origin() {
     assert_eq!(header("wss://feed.example:8443/changes"), Some(second));
     assert_eq!(header("wss://feed.example:8444/changes"), None);
 }
+
+#[test]
+fn window_records_follow_the_mount_and_partition() {
+    use crate::view::{exact_account_view_export_nav, exact_account_view_restore_nav};
+    use exact_plan::Value;
+    let world = World::local().with(
+        true,
+        &[
+            ("  state draftText", "  state selection = \"\" restore\n"),
+            (
+                "  action home:",
+                "  action select:\n    selection = draftText\n",
+            ),
+            (
+                "        button \"Sign out\"",
+                "        button \"Select\" press=select testId=\"select\"\n",
+            ),
+        ],
+    );
+    let mut app = App::signed_in(&world, Seed::None);
+    let save = |app: &mut App, id, text| unsafe {
+        post(app.engine(id), "draft", Some(text));
+        app.press(id, "select");
+        let view = app.view(id);
+        let mut len = 0;
+        let ptr = exact_account_view_export_nav(view, &mut len);
+        assert!(!ptr.is_null());
+        let bytes = std::slice::from_raw_parts(ptr, len).to_vec();
+        exact_account_view_free(view);
+        bytes
+    };
+    let a = save(&mut app, A, "A");
+    let b = save(&mut app, B, "B");
+    drop(app);
+    world.let_go();
+    world.keychain.locked.store(true, SeqCst);
+    let mut app = App::launch(&world);
+    let waiting = |app: &mut App| unsafe {
+        let view = app.view(A);
+        let result = crate::view::exact_account_view_waiting_for_login(view);
+        exact_account_view_free(view);
+        result
+    };
+    assert!(waiting(&mut app));
+    world.keychain.locked.store(false, SeqCst);
+    let seen = app.signal.count();
+    app.origin.protected_data_available();
+    app.signal.after(seen, Instant::now() + BOUND);
+    app.settle();
+    assert!(!waiting(&mut app));
+    let restore = |app: &mut App, id, bytes: &[u8]| unsafe {
+        let view = app.view(id);
+        let ok = exact_account_view_restore_nav(view, bytes.as_ptr(), bytes.len());
+        exact_account_view_free(view);
+        ok
+    };
+    let selections = |app: &mut App| app.each(|e| e.slot("selection").unwrap().clone());
+    assert!(restore(&mut app, B, &b));
+    assert_eq!(selections(&mut app), [Value::str(""), Value::str("B")]);
+    assert!(restore(&mut app, A, &a));
+    assert_eq!(selections(&mut app), [Value::str("A"), Value::str("B")]);
+    app.press(A, "sign-out");
+    assert!(!restore(&mut app, A, &a));
+    app.carrier.pick("acct-b");
+    app.press(B, "sign-in");
+    assert!(!restore(&mut app, A, &a));
+    assert_eq!(selections(&mut app), vec![Value::str(""); 2]);
+}

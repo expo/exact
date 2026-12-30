@@ -680,7 +680,8 @@ final class SessionView: UIView {
   init(frame: CGRect, identity: UInt64, openAtCreation: Bool) { super.init(frame: frame) }
   required init?(coder: NSCoder) { nil }
   func resize(_ frame: CGRect) -> Bool { true }
-  func open(_ location: String, launching: Bool = false) {}
+  func open(_ location: String, launching: Bool = false, restoring: NSUserActivity? = nil) {}
+  func exportWindowRestorationActivity() -> NSUserActivity? { nil }
   func take() {}
   func dispose() {}
 }
@@ -746,7 +747,7 @@ fn typecheck(links: &str) -> Result<(), String> {
     let hooks = read("Hooks.swift") + &sheet;
     let registry = format!("import UIKit\n{auth}\n{hooks}{scene}{links}");
     assert_eq!(registry.matches("import UIKit").count(), 1);
-    let sources = [
+    let mut sources = vec![
         write("App.swift", APP),
         write("Links.swift", &registry),
         write("AccountOriginHost.swift", &read("AccountOriginHost.swift")),
@@ -758,6 +759,9 @@ fn typecheck(links: &str) -> Result<(), String> {
         manifest().join("swift/AccountScenes.swift"),
         manifest().join("../auth/swift/AuthHost.swift"),
     ];
+    if !links.is_empty() {
+        sources.push(manifest().join("../restoration/OriginRecord.swift"));
+    }
     let cache = manifest().join("../../target/swift-cache");
     let run = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "swiftc", "-typecheck"])

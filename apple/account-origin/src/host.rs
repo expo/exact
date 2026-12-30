@@ -654,7 +654,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             .ok_or_else(|| "StaleGeneration; the account changed: show the view now mounted".into())
     }
 
-    #[cfg(feature = "account-streams")]
+    #[cfg(any(test, exact_restoration_state, feature = "account-streams"))]
     pub(crate) fn inside(&self) -> bool {
         self.phase() == Some(exact_auth_door::Phase::Inside)
             && self.door.as_ref().is_some_and(|d| !d.leaving())

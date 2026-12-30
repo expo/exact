@@ -1,5 +1,7 @@
 import UIKit
 
+typealias CollectionRecordOwner = AccountOriginStartup
+
 /// The scene of an app whose plan declares an account partition (LLP 1172.026.006 §8, LLP
 /// 1172.009 E15). It begins the account origin once its view has a size and the app is
 /// active, and shows each engine the origin mounts in a session view of its own: at every
@@ -88,11 +90,12 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     pictures: ((AnyObject) -> Void)? = nil
   ) {
     remount { session.flatMap { self.shown($0, pictures: pictures) } }
-    guard let mounted else { return }
+    guard let mounted, let session else { return }
     let resumed = AccountLinks.of(deliveryOwner)?.take(self)
     let start = openingShortcut(self, resumed ?? url)
     if location.isEmpty {
-      mounted.open(start, launching: true)
+      let record = waitingForLogin(session) ? nil : takeOriginRecord(self)
+      mounted.open(start, launching: true, restoring: record)
     } else {
       openLink(location, launching: true)
     }
@@ -159,6 +162,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
       options.urlContexts.first?.url.absoluteString
       ?? options.userActivities.first?.webpageURL?.absoluteString ?? launch
     location = target.flatMap { sceneLocation(self, $0, options.urlContexts.count) } ?? ""
+    if target == nil { connectOriginRecord(self, session, options) }
     if location.isEmpty { connectShortcut(self, options) }
     let window = UIWindow(windowScene: scene)
     applyWindowAccent(window)
@@ -179,6 +183,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
   }
 
   private func openLink(_ target: String, launching: Bool = false) {
+    _ = takeOriginRecord(self)
     guard let mounted else {
       location = target
       return
@@ -287,3 +292,9 @@ private func closeOriginDelivery<T: NSObject>(_: T) {}
 @MainActor private func openingShortcut(_: some UIViewController, _ fallback: String) -> String {
   fallback
 }
+
+private func waitingForLogin<T>(_: T) -> Bool { false }
+@MainActor private func connectOriginRecord(
+  _: some UIViewController, _: UISceneSession, _: UIScene.ConnectionOptions
+) {}
+@MainActor private func takeOriginRecord(_: some UIViewController) -> NSUserActivity? { nil }
