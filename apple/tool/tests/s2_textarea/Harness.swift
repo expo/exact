@@ -723,7 +723,14 @@ struct TextAreaProbeMain {
       "recycled secure field retained its text or pending input")
     single.isSecureTextEntry = false
 
+    s.hints[3]!.editor_events |= 128
+    changeArea.textInputApplyEnabled(true, editable: true, readonly: false)
+    check(changeArea.isFindInteractionEnabled, "the mounted note did not offer Find")
     host.resetRecycledInput(3, changeArea)
+    check(!changeArea.isFindInteractionEnabled, "the recycled editor kept Find")
+    s.hints[3]!.editor_events = 0
+    changeArea.textInputApplyEnabled(true, editable: true, readonly: false)
+    check(!changeArea.isFindInteractionEnabled, "the plain editor inherited Find")
     check(changeArea.text == "", "resetRecycledInput must clear SceneTextArea text")
     check(
       host.fieldValues[3] == nil && host.dirtyFields[3] == nil,

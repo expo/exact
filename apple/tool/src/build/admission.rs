@@ -31,7 +31,7 @@ pub(super) struct Admitted {
     pub(super) origin: Option<origin::Origin>,
     pub(super) haptics: haptics::Patterns,
     pub(super) app_bytecode: Option<Vec<u8>>,
-    pub(super) share_code: Option<share_target::ShareCode>,
+    pub(super) share_handler: Option<Box<share_target::Handler>>,
     pub(super) app_canvas: selection::CanvasSelection,
 }
 
@@ -63,7 +63,7 @@ pub(super) fn admit(
     let mut origin = None;
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
-    let mut share_code = None;
+    let mut share_handler = None;
     let compiled = if let BuildAction::Embed { compiled, .. } = action {
         let compiled = *compiled.take().expect("one admission per build");
         let fix = build_fix(platform);
@@ -84,6 +84,7 @@ pub(super) fn admit(
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
             BuildAction::ModuleHost(..)
+            | BuildAction::PhoneHost
             | BuildAction::LinkSimulatorApp
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
@@ -153,7 +154,7 @@ pub(super) fn admit(
             let has_canvas = selected_canvas.is_some()
                 || !app_worlds.is_empty()
                 || selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
-            app_code::check_ios(app_dir, manifest, origin.is_some(), has_canvas)
+            app_code::check_ios(app_dir, &compiled.0, manifest, origin.is_some(), has_canvas)
                 .map_err(|why| Failure::finding(why, &fix))?;
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
@@ -171,11 +172,16 @@ pub(super) fn admit(
         if let Some(account) = origin.as_mut().filter(|o| o.account_sources) {
             account.account_secrets = super::app_secrets(app_bytecode.as_deref());
         }
+        if !compile_only {
+            exact_apple_stamp::classify::alarm_countdown(app_dir, &compiled.0, false)
+                .map_err(Failure::check)?;
+        }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
             publication::check_extensions(app_dir, manifest, &compiled.0, shares)?;
-            share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
-                .map_err(Failure::check)?;
+            share_handler = share_target::handler(&manifest.json, &compiled.1)
+                .map_err(Failure::check)?
+                .map(Box::new);
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>
@@ -298,7 +304,7 @@ pub(super) fn admit(
         origin,
         haptics,
         app_bytecode,
-        share_code,
+        share_handler,
         app_canvas,
     })
 }

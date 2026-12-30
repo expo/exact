@@ -478,7 +478,7 @@ impl crate::Links {
     pub fn region_styles<const SELECT: u32>(&self) -> Option<RegionStyles<'static>> {
         Some((
             self.styles?,
-            crate::baked::row_literals::<SELECT>()?,
+            crate::baked::row_literals::<SELECT>(false)?,
             self.style_column,
         ))
     }
