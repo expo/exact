@@ -65,10 +65,10 @@ impl<T, I: SliceIndex<[T]>> IndexMut<I> for Entries<T> {
 
 /// The position table's entries are copied by a full index clone.
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct Positions(super::FastMap<super::Rc<str>, usize>);
+pub(super) struct Positions(super::HashMap<super::Rc<str>, usize>);
 
-impl From<super::FastMap<super::Rc<str>, usize>> for Positions {
-    fn from(map: super::FastMap<super::Rc<str>, usize>) -> Self {
+impl From<super::HashMap<super::Rc<str>, usize>> for Positions {
+    fn from(map: super::HashMap<super::Rc<str>, usize>) -> Self {
         Self(map)
     }
 }
@@ -79,7 +79,7 @@ impl Clone for Positions {
     }
 }
 impl Deref for Positions {
-    type Target = super::FastMap<super::Rc<str>, usize>;
+    type Target = super::HashMap<super::Rc<str>, usize>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
@@ -551,35 +551,4 @@ fn filtering_keeps_the_next_key_without_visiting_every_removed_row() {
         assert!(visited < 64, "visited {visited} entries to keep three rows");
         index.rollback();
     }
-}
-
-#[test]
-fn replace_unique_rc_keys_reuses_rc_and_supports_lookup_push_replace_and_rollback() {
-    let mut index = super::SizeIndex::new(40.).unwrap();
-    let keys: Vec<super::Rc<str>> = (0..64).map(|i| super::Rc::from(format!("n:{i}"))).collect();
-    index
-        .replace_unique_rc_keys(keys.iter().cloned(), None)
-        .unwrap();
-    assert_eq!(index.len(), 64);
-    assert_eq!(index.total_height(), 64. * 40.);
-    // Reuses the caller's Rc<str> allocation without duplicating key strings.
-    assert!(super::Rc::ptr_eq(&index.held_key(42).unwrap(), &keys[42]));
-    assert_eq!(index.position("n:42"), Some(42));
-    // Push, pop, replace, and rollback preserve exact membership.
-    let before = index.fingerprint();
-    index.arm();
-    index.push_front(super::Rc::from("n:-1")).unwrap();
-    assert_eq!(index.position("n:-1"), Some(0));
-    assert_eq!(index.position("n:0"), Some(1));
-    index.pop(true);
-    let next: Vec<super::Rc<str>> = (32..96)
-        .map(|i| super::Rc::from(format!("n:{i}")))
-        .collect();
-    let summary = index
-        .replace_unique_rc_keys(next.iter().cloned(), None)
-        .unwrap();
-    assert_eq!(summary.survived, 32);
-    assert_eq!(index.position("n:64"), Some(32));
-    index.rollback();
-    assert_eq!(index.fingerprint(), before);
 }

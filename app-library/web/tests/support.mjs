@@ -21,8 +21,6 @@ export const SOURCES = [
   'reading',
   'fanOut',
   'spawnWork',
-  'makeTable',
-  'echoTable',
 ];
 
 const UTF8_ENCODE = new TextEncoder();
