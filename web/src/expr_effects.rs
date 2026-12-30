@@ -157,6 +157,23 @@ pub(super) fn command(
     Ok(())
 }
 
+/// Whether a shared action reads a field that a press can find newer than the state.
+pub(super) fn reads_fields(plan: &Plan, target: exact_plan::ActionsId) -> bool {
+    let fields = crate::control::gesture_values::slots(plan);
+    !fields.is_empty()
+        && plan.any_instruction(vec![plan.action(target).body], |op| {
+            op.op == Opcode::LoadSlot && fields.values().any(|slot| *slot == op.args[0] as u32)
+        })
+}
+
+/// Whether an action that calls `target` can lengthen a stored list.
+fn caller_joins(plan: &Plan, target: exact_plan::ActionsId) -> bool {
+    plan.actions.iter().any(|caller| {
+        plan.any_instruction(vec![caller.body], printer::joins_lists)
+            && plan.any_instruction(vec![caller.body], |op| plan.direct_call(op) == Some(target))
+    })
+}
+
 // A shared body can itself call another action. Reserve its name while
 // lowering and discard the reservation if a probe refuses the body.
 pub(super) fn shared_action(
@@ -173,7 +190,13 @@ pub(super) fn shared_action(
         return crate::diagnostic::reject_if(body.is_empty(), "recursive action call");
     }
     let callee = plan.action(target);
+    let gesture = reads_fields(plan, target);
+    let lists = plan.any_instruction(vec![callee.body], |op| {
+        printer::list_work(&[*op]) != printer::ListWork::None
+    });
     let inner = Scope {
+        gesture,
+        counts_steps: lists && caller_joins(plan, target),
         action: Some(target),
         shared_stores: true,
         ordered: true,
@@ -189,6 +212,7 @@ pub(super) fn shared_action(
         functions.borrow_mut().remove(&id);
     })?;
     let mut decl = format!("function _a{id}(k,$stores");
+    decl.push_str(pick(gesture, ",e"));
     decl.push_str(pick(inner.timer_clock, ",$clockAt"));
     for i in 0..callee.params.len {
         write!(decl, ",p{i}").unwrap();

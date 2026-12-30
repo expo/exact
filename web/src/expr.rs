@@ -147,6 +147,8 @@ pub(crate) struct Scope {
     pub(crate) enclosing_kept: Option<std::rc::Rc<str>>,
     /// A direct call appends writes to its caller's turn.
     pub(crate) shared_stores: bool,
+    /// A caller of this action can lengthen a list that the action reads.
+    counts_steps: bool,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,

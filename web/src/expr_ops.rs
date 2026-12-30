@@ -59,8 +59,10 @@ pub(super) fn lower_ops(
     let ordered = scope.inherits_steps
         || scope.page
         || transactional && !scope.alternatives && (scope.ordered || action) && needs_order();
-    let counted =
-        scope.inherits_steps || scope.page || action && ops.iter().any(printer::joins_lists);
+    let counted = scope.inherits_steps
+        || scope.page
+        || scope.counts_steps
+        || action && ops.iter().any(printer::joins_lists);
     let mut calls = if counted && !ordered { &[] } else { calls };
     let budget = counted.then_some(scope.page);
     let mut each = scope.page;
@@ -1144,9 +1146,13 @@ pub(super) fn lower_ops(
                         .len()
                         .checked_sub(i.args[1] as usize)
                         .ok_or("action arguments")?;
-                    let mut args: Vec<String> =
-                        stack.split_off(at).into_iter().map(|v| v.js).collect();
+                    let args = stack.split_off(at);
                     let target = exact_plan::ActionsId(id);
+                    if let Some(nav) = navigation.as_mut() {
+                        let plain = callbacks.is_empty() && choices.is_empty() && joins.is_empty();
+                        nav.call(plan, target, &args, plain);
+                    }
+                    let mut args: Vec<String> = args.into_iter().map(|v| v.js).collect();
                     if let Some((def, prop)) = plan.component_action_prop(target) {
                         if !scope.component_def.is_some_and(|d| d.0 == def.0) {
                             return Err("action prop outside its component".into());
@@ -1160,6 +1166,9 @@ pub(super) fn lower_ops(
                         effects::shared_action(plan, target, transactional, scope, traps)?;
                         statements
                             .push_str(&format!("_a{id}(typeof k==='undefined'?null:k,$stores"));
+                        if effects::reads_fields(plan, target) {
+                            statements.push_str(choose(scope.gesture, ",e", ",{}"));
+                        }
                         if crate::admission::clock::reads(plan, plan.action(target).body) {
                             // Both bodies read the time of the turn once.
                             let clock = choose(scope.timer_clock, "$clockAt", "actionElapsed()");

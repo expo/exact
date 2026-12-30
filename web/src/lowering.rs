@@ -541,7 +541,7 @@ pub(crate) fn extended(plan: &Plan, code: Code) -> bool {
 
 fn known_refusal(plan: &Plan, i: &Instruction, live: bool) -> Option<String> {
     match i.op {
-        Opcode::CallActionProp if live && plan.direct_call(i).is_some() => None,
+        Opcode::CallActionProp if plan.direct_call(i).is_some() => None,
         Opcode::Number if !i.number.is_finite() => Some("nonfinite literal".into()),
         Opcode::LoadSlot | Opcode::StoreSlot if !scalar_slot(plan, i.args[0] as u32) => {
             Some("non-scalar or persisted active state".into())
@@ -733,7 +733,7 @@ fn lower_at(
     let routed = plan.router.is_some();
     let checked = args.is_some() && !routed;
     // Arguments that were constants in an expanded call become known here.
-    let specialize = checked && depth > 0 && plan.is_action_body(code);
+    let specialize = args.is_some() && depth > 0 && plan.is_action_body(code);
     let mut skip_to = 0;
     let mut skip_other = Vec::new();
     while let Some(step) = ops.next() {

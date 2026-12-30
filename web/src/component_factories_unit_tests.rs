@@ -1128,6 +1128,153 @@ STEPS    nav = push(nav, url)
       text top(nav).name
 "#,
     );
+    // The address that a link opens can differ from its own, and can change other state.
+    let moves = r#"routes nav:
+  home "/" render=build
+  about "/about" render=request
+  login "/login" render=build
+  notfound render=build
+component App:
+  state seen = 0
+  action goTo(url: string):
+STEPS    MOVE
+  action follow(url: string):
+    goTo(url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      link "Home" href="/"
+      link "About" href="/about"
+      text `${top(nav).name} ${seen}`
+"#;
+    for body in [
+        "nav = push(nav, seen > 0 ? url : \"/login\")",
+        "seen = seen + 1\n    nav = push(nav, url)",
+    ] {
+        let source = moves.replace("MOVE", body);
+        // The chunks hold the call, so their digests differ. Their names have one length.
+        let sizes =
+            [&*steps, ""].map(|steps| component_page(app, &source.replace("STEPS", steps)).len());
+        assert_eq!(sizes[0], sizes[1], "{body}");
+    }
+    same(
+        r#"routes nav:
+  home "/" render=build
+  item "/item" render=build
+component App:
+  state count = 0
+  action add(v: number):
+STEPS    if v > 0:
+      count = count + v
+  action go:
+    add(2)
+  view:
+    column:
+      if top(nav).name == "home":
+        button "Go" press=go
+        text `${count}`
+      if top(nav).name == "item":
+        text "Item"
+"#,
+    );
+}
+
+/// The build checks that each script declares the names that it reads.
+#[test]
+fn each_route_script_has_the_actions_that_it_shares() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let page = component_page(
+        app,
+        &format!(
+            r#"routes nav:
+  home "/" render=build
+  item "/item/:id" render=request
+component App:
+  state count = 0
+  action add(v: number):
+{steps}    count = count + v
+  action take(v: number):
+{steps}    count = count - v
+  action more:
+    add(1)
+  action less:
+    take(1)
+  view:
+    column:
+      if top(nav).name == "home":
+        button "More" press=more
+        text `${{count}}`
+        link "Item" href="/item/a"
+      if top(nav).name == "item":
+        button "Less" press=less
+        text `Item ${{count}}`
+        if count > 4:
+          text "Large"
+"#
+        ),
+    );
+    assert_eq!(page.matches("function _a").count(), 1, "{page}");
+}
+
+#[test]
+fn a_shared_action_counts_the_list_steps_that_its_caller_can_grow() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let page = component_page(
+        app,
+        &format!(
+            r#"component App:
+  state items: number[] = range(300)
+  state found = 0
+  action count:
+{steps}    found = items.map(i => items.filter(j => j == i).length).length
+  action go:
+    count()
+    items = items.concat([1])
+  view:
+    column:
+      button "Go" press=go
+      text `${{found}} ${{items.length}}`
+"#
+        ),
+    );
+    let js = extract_scripts(&page);
+    assert!(js.contains("function _a0("));
+    // 90,000 steps are past the limit, so the whole turn is refused, as on native.
+    super::component_dom::run(
+        &js,
+        "buttons(root)[0].onclick(ev());if(!walk(root).includes('0 300'))throw Error(walk(root));",
+    );
+}
+
+#[test]
+fn a_shared_action_reads_a_field_as_the_press_finds_it() {
+    let app = r#"{"app":{"name":"Calls","id":"dev.example.calls"}}"#;
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let page = component_page(
+        app,
+        &format!(
+            r#"routes nav:
+  home "/" render=build
+component App:
+  state on = false
+  state seen = "none"
+  action flip(v: bool):
+    on = v
+  action look:
+{steps}    seen = on ? "on" : "off"
+  action go:
+    look()
+  view:
+    column:
+      input type="checkbox" checked=on change=flip press=go aria-label="Box"
+      text seen
+"#
+        ),
+    );
+    assert!(page.contains("function _a1(k,$stores,e){"), "{page}");
+    assert!(page.contains("(e._fields?.get(1)??s0)"));
+    assert!(page.contains(",$stores,e);"));
 }
 
 #[test]
