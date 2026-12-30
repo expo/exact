@@ -313,12 +313,15 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
 
     // Verify ExactApp is reused without recompiling on an app.swift edit.
     let arch = std::env::consts::ARCH.replace("aarch64", "arm64");
-    let sdk_mod = work
+    let sdk_dir = work
         .path()
         .join("swift-sdk")
         .join(format!("{arch}-apple-macos14.0"))
-        .join("debug/ExactApp.swiftmodule");
-    let before = fs::metadata(&sdk_mod).unwrap().modified().unwrap();
+        .join("debug");
+    let sdk_lib = sdk_dir.join("libExactApp.a");
+    let sdk_stamp = sdk_dir.join("stamp");
+    let before_lib = fs::metadata(&sdk_lib).unwrap().modified().unwrap();
+    let before_stamp = fs::metadata(&sdk_stamp).unwrap().modified().unwrap();
     fs::write(
         app.path().join("app.swift"),
         APP_SWIFT.replace("\"hello\"", "\"edited\""),
@@ -326,10 +329,15 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     .unwrap();
     let second = pkg.build(false).unwrap();
     assert!(second.library.is_file());
-    let after = fs::metadata(&sdk_mod).unwrap().modified().unwrap();
+    let after_lib = fs::metadata(&sdk_lib).unwrap().modified().unwrap();
+    let after_stamp = fs::metadata(&sdk_stamp).unwrap().modified().unwrap();
     assert_eq!(
-        before, after,
-        "ExactApp.swiftmodule should be reused on edit"
+        before_lib, after_lib,
+        "libExactApp.a should be reused on edit"
+    );
+    assert_eq!(
+        before_stamp, after_stamp,
+        "swift.stamp should not be rewritten on edit"
     );
 
     // Compile error reports app.swift location.
