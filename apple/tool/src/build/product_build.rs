@@ -323,7 +323,9 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
-        if exact_core_plan::show_file_required(&plan) && draws_with_gpu(&manifest, &plan) {
+        if exact_core_plan::show_file_required(&plan)
+            && !standalone_drawing(&manifest.json, !app_worlds.is_empty())
+        {
             return Err(Failure::check(sharing::SHOW_FILE.1));
         }
         let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
