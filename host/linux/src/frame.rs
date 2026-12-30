@@ -454,6 +454,24 @@ fn filtered<const N: usize>(pixels: [u32; N], weights: [u32; N], scale: u32) -> 
     channel(24) | channel(16) | channel(8) | ((coverage + scale / 2) / scale)
 }
 
+#[cfg(feature = "smooth-pictures")]
+fn thumbnail(samples: [u32; 64]) -> u32 {
+    // Two 16-bit lanes hold 64 * 255 + 32 each, including rounding.
+    // Only a fully opaque block can reach the maximum alpha sum.
+    let sum = |shift: u32| {
+        samples
+            .iter()
+            .map(|p| (p >> shift) & 0x00ff_00ff)
+            .sum::<u32>()
+    };
+    let green_alpha = sum(0);
+    if green_alpha & 0xffff == 255 * 64 {
+        let mean = |p: u32| ((p + 0x0020_0020) >> 6) & 0x00ff_00ff;
+        return (mean(sum(8)) << 8) | mean(green_alpha);
+    }
+    filtered(samples, [1; 64], 64)
+}
+
 /// Centre the fitted picture in its box, before snapping to display pixels.
 pub(crate) fn image_box(fit: u32, w: i32, h: i32, iw: f64, ih: f64) -> [f64; 4] {
     let (w, h) = (f64::from(w), f64::from(h));
@@ -951,8 +969,11 @@ impl Frame {
                 let rows = taps(src.height, dest.h, j).map(|y| y * w);
                 for (i, pixel) in pixels {
                     let columns = taps(src.width, dest.w, i);
-                    let samples = std::array::from_fn(|n| src.pixels[rows[n / 8] + columns[n % 8]]);
-                    paint(pixel, filtered(samples, [1024; 64], 65536), i, j);
+                    let mut samples = [0; 64];
+                    for (row, base) in samples.chunks_exact_mut(8).zip(rows) {
+                        row.copy_from_slice(&columns.map(|x| src.pixels[base + x]));
+                    }
+                    paint(pixel, thumbnail(samples), i, j);
                 }
             } else {
                 let (top, bottom, fy) = axis(dy, h, j);

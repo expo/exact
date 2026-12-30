@@ -333,7 +333,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
   `smooth-view-pictures` for both `paint` and `paint_native`.
   When each destination pixel spans at least eight source pixels on
   both axes, divide its footprint into eight rows and eight columns.
-  Average the 64 cell centres. When a centre falls on a source pixel
+  Average the 64 cell centres with equal weight. Read one row of eight
+  samples at a time. If all 64 are opaque, average the colour channels
+  directly. When a centre falls on a source pixel
   boundary, choose the pixel nearer the middle of the footprint so
   alternating stripes keep both colours at a 16-fold reduction.
   For smaller reductions and enlargements, use bilinear interpolation
