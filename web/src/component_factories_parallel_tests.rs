@@ -268,7 +268,10 @@ fn a_command_that_only_a_worker_lowers_is_known_to_the_page() {
 fn a_page_retries_the_images_of_every_worker() {
     use crate::projection::props::artwork::Retry;
     let compiled = contract::compile("component App:\n  view:\n    text \"a\"\n").unwrap();
-    for [first, second] in [[Retry::Mask, Retry::Template], [Retry::Template, Retry::Mask]] {
+    for [first, second] in [
+        [Retry::Mask, Retry::Template],
+        [Retry::Template, Retry::Mask],
+    ] {
         let page = crate::plan::Plan::new(&compiled);
         let worker = page.view_worker()();
         for retry in [Some(first), None, Some(second)] {
