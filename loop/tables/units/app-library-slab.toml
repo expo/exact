@@ -4,4 +4,4 @@ budget_ms = 500
 readings_ms = [185, 203, 200, 179, 193]
 gate = true
 package = "exact-slab"
-reason = "Shared no_std IBSL v1 table layout, schema id, encoder, validator, and golden bytes used by exact-app, exact-engine-api, exact-js-value, exact-js-api, and exact-js-ibex (LLP 1279 D4)."
+reason = "Shared no_std IBSL v1 table layout, schema id, encoder, validator, and golden bytes used by exact-app, exact-library-session, exact-js-value, exact-js-api, and exact-js-ibex (LLP 1279 D4)."
