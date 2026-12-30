@@ -63,7 +63,7 @@ fn route(href: &Expr) -> bool {
 fn content<'a>(tag: &str, attrs: &[&'a Attr], first: Option<&'a Expr>) -> Option<&'static str> {
     let value = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
     if value("href").is_some_and(|href| !route(href)) {
-        return Some("a tap opens the app: write a path of one of its routes, such as `/stations`");
+        return Some("a tap opens the app: write one of its routes here, such as `/stations` or `path(\"station\", id)`. The widget's values can hold the ID, but not the address");
     }
     match tag {
         "image" if !value("src").or(first).is_some_and(bundled) => Some(
@@ -144,11 +144,19 @@ fn style(tag: &str, row: StyleId, value: &Expr, android: bool) -> Option<&'stati
         }
         "accent_color" => Some("the iPhone widget draws `progress` in the system's colour; a `view` with a width and a `background-color` takes your own"),
         "symbol_rendering" | "symbol_palette" => Some("the iPhone widget draws a symbol in one colour; remove it"),
+        "symbol_scale" => Some("the iPhone widget draws a symbol at the scale of its font; remove it"),
         "font_family" => (!values::words(value, &FONTS)).then_some(
             "the iPhone widget has only the system's fonts: write system-ui, ui-serif, ui-rounded or ui-monospace",
         ),
         // The painter of the app's canvas draws these for Android.
         "opacity" | "background_image" | "tint_color" | "object_fit" if android => None,
+        "background_image" if !matches!(tag, "view" | "row" | "column" | "section" | "with style") => {
+            Some("put the gradient on a `view` around the element")
+        }
+        "background_image" => {
+            let linear = |e: &Expr| matches!(e, Expr::Str(s, _) if exact_core_link::single_linear_gradient(s));
+            (!values::choices(value, &linear)).then_some("use one linear gradient without repetition, with automatic or percentage stops that fit a 16-stop ramp")
+        }
         "object_fit" => (!values::words(value, &["fill", "contain", "cover"])).then_some("write fill, contain or cover"),
         "overflow_x" | "overflow_y" => (!values::words(value, &["visible"])).then_some("the iPhone widget does not cut a box; remove it"),
         "white_space" => (!values::words(value, &["normal", "nowrap"])).then_some("write normal or nowrap"),
@@ -158,7 +166,7 @@ fn style(tag: &str, row: StyleId, value: &Expr, android: bool) -> Option<&'stati
         _ if name.starts_with("border_style_") => {
             (!values::words(value, &["solid", "none", "hidden"])).then_some("the iPhone widget draws a solid border")
         }
-        "opacity" | "clip_path" | "background_image" | "tint_color" | "text_indent" | "hyphens"
+        "opacity" | "clip_path" | "tint_color" | "text_indent" | "hyphens"
         | "text_box_trim" | "text_box_edge" | "text_wrap_style" | "font_stretch"
         | "font_variation_settings" | "font_optical_sizing" | "border_spacing" | "overflow_wrap" => {
             Some(LEFT_OUT)
@@ -434,6 +442,46 @@ component Card:
     }
 
     #[test]
+    fn a_widget_links_to_a_route_that_the_app_guards() {
+        let source = r#"routes nav:
+  home "/" Home:
+    when signedIn else redirect login
+    train "/trains/:id" Train
+  login "/login" Home
+type Props = { id: string }
+component App:
+  state signedIn = false
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+component Train(id: string):
+  view:
+    text id
+component Card:
+  props:
+    id: string
+  view:
+    link id href=path("train", id)
+"#;
+        let manifest = serde_json::json!({
+            "app": {"id": "example.card", "name": "Card"},
+            "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
+                "props": "Props", "refresh": "card", "preview": {"id": "9"}}]
+        });
+        let app = crate::watch::tests::App::new(&[
+            ("app.contract", source),
+            ("app.json", &manifest.to_string()),
+        ]);
+        let manifest = Manifest::read(&app.0).unwrap();
+        for compile in [compile_drawn, compile_android] {
+            let result = compile(&app.0, &manifest);
+            assert!(result.is_ok(), "{:?}", result.err());
+        }
+    }
+
+    #[test]
     fn what_the_extension_draws_is_admitted() {
         for view in [
             "column gap=8 padding=6 border=\"1px solid red\" border-radius=8 background-color=\"light-dark(white, black)\"\n  text title font-weight=600 font-family=\"ui-rounded\" line-clamp=2",
@@ -442,6 +490,8 @@ component Card:
             "link href=`/trains/${title}` aria-label=\"Train\"\n  image \"symbol:sf/train\" width=20 height=20 color=\"red\"\n  image (at > 0 ? \"assets/a.png\" : `assets/${title}.png`) width=20 height=20",
             "image \"assets/a.png\" width=20 height=20 border-radius=\"50%\"",
             "progress value=at max=2",
+            r#"view background-image="linear-gradient(to right, red 0%, blue 30%)""#,
+            r#"view height=12 border-radius=6 background-image="linear-gradient(to right, #52afff, #f2c49e)""#,
             "text title font-family=(at > 0 ? \"system-ui\" : \"ui-rounded\")",
         ] {
             assert_eq!(refusals(view), [], "{view}");
@@ -457,6 +507,31 @@ component Card:
                 "`video` has no snapshot drawing",
             ),
             ("column\n  progress", 7, "give it a `value`"),
+            (
+                r#"text title background-image="linear-gradient(red, blue)""#,
+                6,
+                "put the gradient on a `view`",
+            ),
+            (
+                r#"view width=120 height=20 background-image="linear-gradient(to right, red 0px, blue 30px)""#,
+                6,
+                "percentage stops",
+            ),
+            (
+                r#"view background-image="linear-gradient(red, red, red, red, red, red, red, red, red, blue, blue, blue, blue, blue, blue, blue, blue)""#,
+                6,
+                "one linear gradient",
+            ),
+            (
+                r#"view background-image="radial-gradient(red, blue)""#,
+                6,
+                "one linear gradient",
+            ),
+            (
+                r#"view background-image="linear-gradient(red, blue), linear-gradient(red, blue)""#,
+                6,
+                "one linear gradient",
+            ),
             (
                 "progress value=1 max=2 accent-color=\"red\"",
                 6,
@@ -496,6 +571,11 @@ component Card:
                 "link title href=\"https://example.com\"",
                 6,
                 "one of its routes",
+            ),
+            (
+                "link title href=title",
+                6,
+                "can hold the ID, but not the address",
             ),
             (
                 "column\n  text title\n    text \"bold\" font-weight=700",

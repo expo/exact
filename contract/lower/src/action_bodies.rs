@@ -1,5 +1,4 @@
-//! An expanded call contains its callee's statements (LLP 1089 D8). Only a
-//! dispatch from a plan row needs a separate entry for a lifted action.
+//! Keep actions reached from the plan or a call in another retained body.
 
 use crate::Sites;
 use exact_plan::{bytecode::instructions, ActionsId, Opcode, Plan};
@@ -50,7 +49,10 @@ pub(super) fn event_readers(plan: &mut Plan, sites: &mut Sites) {
             let op = op.expect("lowered action");
             if op.op == Opcode::CallActionProp && op.args[1] != 0 {
                 let prop = ActionsId(op.args[0] as u32);
-                let (_, slot) = plan.component_action_prop(prop).expect("action prop");
+                // Contract expands a call that passes an event to a named action.
+                let Some((_, slot)) = plan.component_action_prop(prop) else {
+                    continue;
+                };
                 callers.entry(prop).or_default().push((action, slot));
             }
         }
@@ -84,6 +86,27 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
     }
     for id in plan.result_actions() {
         keep[id.0 as usize] = true;
+    }
+    // Retain any action transitively called via `Opcode::CallActionProp`.
+    let mut stack: Vec<usize> = keep
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &live)| live.then_some(i))
+        .collect();
+    while let Some(i) = stack.pop() {
+        let body = plan.code(plan.actions[i].body);
+        if !body.contains(&(Opcode::CallActionProp as u8)) {
+            continue;
+        }
+        for op in instructions(body).map(|step| step.expect("lowered action")) {
+            if op.op == Opcode::CallActionProp {
+                let target = op.args[0] as usize;
+                if !keep[target] {
+                    keep[target] = true;
+                    stack.push(target);
+                }
+            }
+        }
     }
     if keep.iter().all(|&live| live) {
         return;
@@ -129,6 +152,8 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
             renumber(calls, &ids);
         }
         renumber(&mut sites.dialog_commands, &ids);
+        renumber(&mut sites.shown_files, &ids);
+        renumber(&mut sites.motion_canvases, &ids);
         renumber(&mut sites.share_files, &ids);
         renumber(&mut sites.share_previews, &ids);
     }
@@ -143,11 +168,12 @@ fn renumber<T>(calls: &mut BTreeMap<(ActionsId, usize), T>, ids: &[Option<Action
 }
 
 fn compact(plan: &mut Plan, ids: &[Option<ActionsId>]) {
-    // Parameters and code can be shared with a retained row. Copy each
-    // referenced range once, in order of first use.
+    // Parameters, writes and code can be shared with a retained row. Copy
+    // each referenced range once, in order of first use.
     let params = std::mem::take(&mut plan.params);
     let writes = std::mem::take(&mut plan.writes);
     let mut starts = HashMap::new();
+    let mut write_starts = HashMap::new();
     for action in &mut plan.actions {
         let p = &mut action.params;
         p.start = *starts.entry(*p).or_insert_with(|| {
@@ -157,22 +183,23 @@ fn compact(plan: &mut Plan, ids: &[Option<ActionsId>]) {
             start
         });
         let w = &mut action.writes;
-        let start = plan.writes.len() as u32;
-        plan.writes
-            .extend_from_slice(&writes[w.start as usize..(w.start + w.len) as usize]);
-        w.start = start;
+        w.start = *write_starts.entry(*w).or_insert_with(|| {
+            let start = plan.writes.len() as u32;
+            plan.writes
+                .extend_from_slice(&writes[w.start as usize..(w.start + w.len) as usize]);
+            start
+        });
     }
     let code = std::mem::take(plan.code_mut());
     let mut bytes = Vec::new();
     let mut offsets = HashMap::new();
-    let has_action_props = !plan.component_use_actions.is_empty();
     plan.each_code_mut(&mut |c| {
         if c.len != 0 {
             c.offset = *offsets.entry(*c).or_insert_with(|| {
                 let offset = bytes.len();
                 let body = &code[c.offset as usize..(c.offset + c.len) as usize];
                 bytes.extend_from_slice(body);
-                if has_action_props && body.contains(&(Opcode::CallActionProp as u8)) {
+                if body.contains(&(Opcode::CallActionProp as u8)) {
                     remap_calls(body, &mut bytes[offset..], ids);
                 }
                 offset as u32
@@ -188,7 +215,7 @@ fn remap_calls(body: &[u8], copy: &mut [u8], ids: &[Option<ActionsId>]) {
     for op in instructions(body) {
         let op = op.expect("assembled bytecode");
         if op.op == Opcode::CallActionProp {
-            let id = ids[op.args[0] as usize].expect("retained action prop");
+            let id = ids[op.args[0] as usize].expect("retained action");
             copy[op.pc + 1..op.pc + 5].copy_from_slice(&id.0.to_le_bytes());
         }
     }

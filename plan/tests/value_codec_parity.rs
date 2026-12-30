@@ -188,23 +188,26 @@ fn record_lists_keep_optional_numbers_and_bounded_enums_strict() {
     let row = b.record("Row", &[("amount", optional), ("states", states)]);
     let rows = b.list(row);
     let plan = b.finish().unwrap();
-    let page = |amount, names: &[&str]| {
-        Value::list(vec![Value::record(vec![
-            amount,
-            Value::list(names.iter().map(|name| Value::str(name)).collect()),
-        ])])
-    };
-    assert!(page(Value::NONE, &["open"]).conforms(&plan, rows));
-    let nonfinite = page(Value::some(Value::Number(f64::INFINITY)), &[]);
-    assert!(nonfinite.typed(&plan, rows));
-    assert!(!nonfinite.conforms(&plan, rows));
-    for bad in [
-        page(Value::some(Value::Bool(false)), &[]),
-        page(Value::NONE, &["other"]),
-        page(Value::NONE, &["open", "closed"]),
-    ] {
-        assert!(!bad.typed(&plan, rows));
-        assert!(!bad.conforms(&plan, rows));
+    for count in [1, 4, 17] {
+        let page = |amount, names: &[&str]| {
+            let item = Value::record(vec![
+                amount,
+                Value::list(names.iter().map(|name| Value::str(name)).collect()),
+            ]);
+            Value::list(vec![item; count])
+        };
+        assert!(page(Value::NONE, &["open"]).conforms(&plan, rows));
+        let nonfinite = page(Value::some(Value::Number(f64::INFINITY)), &[]);
+        assert!(nonfinite.typed(&plan, rows));
+        assert!(!nonfinite.conforms(&plan, rows));
+        for bad in [
+            page(Value::some(Value::Bool(false)), &[]),
+            page(Value::NONE, &["other"]),
+            page(Value::NONE, &["open", "closed"]),
+        ] {
+            assert!(!bad.typed(&plan, rows));
+            assert!(!bad.conforms(&plan, rows));
+        }
     }
 }
 
@@ -220,7 +223,18 @@ fn wide_record_lists_check_each_field_as_a_single_record_does() {
         let optional = b.option(number);
         let tags = b.list_with_maximum(text, std::num::NonZeroU32::new(1));
         let nested = b.record("Nested", &[("n", number)]);
-        let types = [number, status, optional, tags, nested, text];
+        let flag = b.primitive(TypeKind::Bool);
+        let types = [
+            number,
+            status,
+            optional,
+            tags,
+            nested,
+            text,
+            flag,
+            b.option(flag),
+            b.option(text),
+        ];
         let names: Vec<_> = (0..width).map(|i| format!("f{i}")).collect();
         let fields: Vec<_> = (names.iter().zip(types.into_iter().cycle()))
             .map(|(name, ty)| (name.as_str(), ty))
@@ -236,6 +250,9 @@ fn wide_record_lists_check_each_field_as_a_single_record_does() {
             Value::list(vec![Value::str("a")]),
             Value::record(vec![Value::Number(1.0)]),
             Value::str("text"),
+            Value::Bool(false),
+            Value::some(Value::Bool(true)),
+            Value::some(Value::str("present")),
         ];
         let bad = [
             Value::Number(f64::NAN),
@@ -244,19 +261,28 @@ fn wide_record_lists_check_each_field_as_a_single_record_does() {
             Value::list(vec![Value::str("a"), Value::str("b")]),
             Value::record(vec![Value::Bool(true)]),
             Value::Unit,
+            Value::Number(0.0),
+            Value::some(Value::str("true")),
+            Value::some(Value::Bool(false)),
         ];
         let valid: Vec<_> = good.iter().cloned().cycle().take(width).collect();
         assert!(Value::list(vec![]).conforms(&plan, rows));
         assert!(Value::list(vec![Value::record(valid.clone()); 2]).conforms(&plan, rows));
+        let valid_row = Value::record(valid.clone());
+        assert!(Value::list(vec![valid_row.clone(); 17]).conforms(&plan, rows));
         for at in 0..width {
             let mut fields = valid.clone();
             fields[at] = bad[at % bad.len()].clone();
             let wrong = Value::record(fields);
             assert!(!wrong.conforms(&plan, row));
             let typed = wrong.typed(&plan, row);
-            let list = Value::list(vec![Value::record(valid.clone()), wrong]);
-            assert!(!list.conforms(&plan, rows), "field {at} of {width}");
-            assert_eq!(list.typed(&plan, rows), typed, "field {at} of {width}");
+            for count in [1, 16] {
+                let mut values = vec![valid_row.clone(); count];
+                values.push(wrong.clone());
+                let list = Value::list(values);
+                assert!(!list.conforms(&plan, rows), "field {at} of {width}");
+                assert_eq!(list.typed(&plan, rows), typed, "field {at} of {width}");
+            }
         }
         for fields in [
             &valid[..width - 1],

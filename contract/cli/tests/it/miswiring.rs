@@ -3,6 +3,7 @@
 //! host would refuse or ignore at run time; each names its repair, fails no
 //! build, and what the compiler cannot see through is given the benefit.
 
+use crate::folder::Folder;
 /// The ids and lines of the warnings `src` earns, after checking that it
 /// still compiles.
 fn warned(src: &str) -> Vec<(String, u32)> {
@@ -291,6 +292,79 @@ fn navigation_keys_that_meet_or_that_the_compiler_cannot_read_are_not_named() {
     }
 }
 
+/// An `outlet` keys its screens by their visits, so its root is keyed by the visit on top whatever
+/// key the author gives it. That key is checked all the same.
+#[test]
+fn an_outlets_root_is_keyed_by_the_visit_on_top() {
+    let app = |key: &str| {
+        format!("routes nav\n  rooms \"/\" Rooms\n    far \"/far\" Far\ncomponent App\n  view\n    main navigationKey={key}\n      outlet\ncomponent Rooms\n  view\n    text \"Rooms\"\ncomponent Far\n  view\n    text \"Far\"\n")
+    };
+    // The plans differ only in whether the author wrote the key.
+    let plan = |key: &str| {
+        format!("{:?}", contract::compile(&app(key)).unwrap())
+            .replace("written: true", "written: false")
+    };
+    let by_visit = plan("`${top(nav).id}`");
+    for key in [
+        "top(nav).url",
+        "`${top(nav).url}-${top(nav).name}`",
+        "\"rooms\"",
+    ] {
+        assert_eq!(warned(&app(key)), [], "{key}");
+        assert_eq!(plan(key), by_visit, "{key}");
+    }
+    for (key, message) in [
+        ("nope(3)", "`nope`"),
+        ("true", "takes a string; this expression is `bool`"),
+        ("[\"a\"]", "takes a string; this expression is `string[]`"),
+    ] {
+        let refused = contract::compile(&app(key))
+            .map(|_| ())
+            .expect_err(key)
+            .to_string();
+        assert!(refused.contains(message), "{key}: {refused}");
+    }
+}
+
+/// A screen's own key matches no root that names a visit, so an `outlet` keys that screen by its
+/// visit too. Keys on every screen change nothing: a root that names the tab, say, would keep a
+/// pushed page out of sight.
+#[test]
+fn an_outlet_keys_a_page_by_its_visit_whatever_the_author_writes() {
+    let app = |root: &str, home: &str, far: &str| {
+        format!("routes nav\n  home \"/\" Home\n    far \"/far\" Far\ncomponent App\n  view\n    main{root}\n      outlet\ncomponent Home\n  view\n    column{home}\n      text \"Home\"\ncomponent Far\n  view\n    column{far}\n      text \"Far\"\n")
+    };
+    let plan = |root: &str, home: &str, far: &str| {
+        format!("{:?}", contract::compile(&app(root, home, far)).unwrap())
+            .replace("written: true", "written: false")
+    };
+    let (id, url) = (
+        " navigationKey=`${top(nav).id}`",
+        " navigationKey=top(nav).url",
+    );
+    let (home, far) = (" navigationKey=\"/\"", " navigationKey=\"/far\"");
+    let by_visit = plan(id, "", "");
+    for (root, home, far) in [
+        (url, home, ""),
+        (url, "", far),
+        (id, home, far),
+        (home, home, ""),
+        (url, home, far),
+        (" navigationKey=nav.tab", home, far),
+        (
+            " navigationKey=nav.tab",
+            " navigationKey=nav.tab",
+            " navigationKey=nav.tab",
+        ),
+    ] {
+        assert_eq!(warned(&app(root, home, far)), [], "{root}{home}{far}");
+        assert_eq!(plan(root, home, far), by_visit, "{root}{home}{far}");
+    }
+    let refused = contract::compile(&app(url, " navigationKey=true", ""));
+    let refused = refused.map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("this expression is `bool`"), "{refused}");
+}
+
 const SPLIT: &str = "lower-navigation-split";
 
 #[test]
@@ -324,14 +398,11 @@ fn a_navigation_split_where_no_host_reads_it_is_named_with_its_repair() {
 const IMAGE: &str = "lower-image-source";
 
 /// The warnings of a file that uses a package part (`exact:content`), as a build prints them.
-fn warned_file(name: &str, src: &str) -> Vec<(String, u32, String)> {
-    let dir = std::env::temp_dir().join(format!("exact-miswiring-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn warned_file(src: &str) -> Vec<(String, u32, String)> {
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, src).unwrap();
     let (result, warnings) = contract::compile_path_all_warned(&path, false);
-    let _ = std::fs::remove_dir_all(&dir);
     if let Err(e) = result {
         panic!("a warning never fails a build: {e:?}\n{src}");
     }
@@ -346,7 +417,7 @@ fn an_image_source_that_is_neither_a_symbol_nor_a_file_is_named_with_its_repair(
     // habit-tracker, `EmptyState(symbol="sparkles")` drew a blank, and event-rsvp's
     // `symbol="calendar"` the same; the warning points at the call's own line.
     let src = "use EmptyState from \"exact:content\"\ncomponent App\n  view\n    column\n      EmptyState(symbol=\"sparkles\", title=\"Nothing\", message=\"Add one\")\n      image \"gear\" alt=\"\"\n      image \"banner\" alt=\"\"\n";
-    let got = warned_file("blank", src);
+    let got = warned_file(src);
     assert_eq!(
         got.iter()
             .map(|(id, line, _)| (id.as_str(), *line))
@@ -657,6 +728,14 @@ fn a_template_location_names_its_path() {
             "{location}: {e}"
         );
     }
+    // A computed route: each address is a call with the route's name.
+    let e = refusal("`/${k}/${k}`");
+    assert_eq!(e.id, "route-template", "{e}");
+    assert!(e.message.contains("To choose between routes"), "{e}");
+    contract::compile(&app(
+        "match k { case \"day\" => path(\"day\", k), case _ => path(\"home\") }",
+    ))
+    .unwrap();
 }
 
 const GEOMETRY: &str = "lower-geometry-id";
@@ -845,6 +924,68 @@ fn a_computed_id_is_only_a_name_that_its_text_allows() {
     ] {
         assert_eq!(!warned(&app(id, attr)).is_empty(), named, "{id} {attr}");
     }
+}
+
+/// An attribute that acts on another element by its literal id does nothing without one.
+#[test]
+fn an_attribute_that_names_a_missing_element_is_named_with_the_nearest_id() {
+    let app = |attr: &str, id: &str| {
+        format!("component App\n  state n = 1\n  view\n    column\n      button {attr}\n        text \"Act\"\n      if n > 1\n        column {id} popover=\"auto\" role=\"menu\"\n          text \"Body\"\n")
+    };
+    for (attr, so) in [
+        (
+            "command=\"toggle-popover\" commandfor",
+            "so the button's command does nothing",
+        ),
+        ("popovertarget", "so the button controls no popover"),
+        (
+            "contextPopover",
+            "so a long press or a right click opens no menu",
+        ),
+        (
+            "aria-controls",
+            "so the element controls nothing by that id",
+        ),
+    ] {
+        let name = attr.split_whitespace().last().unwrap();
+        let src = app(&format!("{attr}=\"dialgo\""), "id=\"dialog\"");
+        assert_eq!(warned(&src), [(COMMAND.to_string(), 5)], "{src}");
+        let m = &messages(&src)[0];
+        assert!(
+            m.starts_with(&format!("`{name}=\"dialgo\"` names no element")),
+            "{m}"
+        );
+        assert!(m.contains(so), "{m}");
+        assert!(
+            m.contains(&format!("did you mean `{name}=\"dialog\"`?")),
+            "{m}"
+        );
+        // The popover is in another branch, an id is computed or the name is empty.
+        for (value, id) in [
+            ("\"dialog\"", "id=\"dialog\""),
+            ("`dialgo${n}`", "id=\"dialog\""),
+            ("(n > 1 ? \"dialgo\" : \"dialog\")", "id=\"dialog\""),
+            ("\"dialog-1\"", "id=`dialog-${n}`"),
+            ("\"\"", "id=\"dialog\""),
+        ] {
+            let src = app(&format!("{attr}={value}"), id);
+            let named = warned(&src).into_iter().any(|(id, _)| id == COMMAND);
+            assert!(!named, "{src}");
+        }
+    }
+}
+
+/// `aria-controls` is a list of ids, and each one is looked up.
+#[test]
+fn each_missing_id_of_aria_controls_is_named_once() {
+    let src = "component App\n  view\n    column\n      Pick()\n      Pick()\n      text \"One\" id=\"one\"\ncomponent Pick\n  view\n    button aria-controls=\"one  tow two\" aria-label=\"Pick\" disabled=true\n      text \"Pick\"\n";
+    assert_eq!(
+        warned(src),
+        [(COMMAND.to_string(), 9), (COMMAND.to_string(), 9)]
+    );
+    let found = messages(src);
+    assert!(found[0].contains("`id=\"tow\"`"), "{found:?}");
+    assert!(found[1].contains("`id=\"two\"`"), "{found:?}");
 }
 
 const NAVIGATION_BACK: &str = "lower-navigation-back-id";

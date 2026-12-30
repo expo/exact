@@ -32,6 +32,7 @@ final class GestureShadow: CALayer {
     init() {
         // Gesture preference
     func tickReorder(_ time: Double) -> Bool { false }
+    func flushPinches() {}
     // Gesture display
     // Gesture observe
     func exact_gesture_observe_style(_ raw: GestureInput, _ id: UInt64, _: UInt32, _: Double,

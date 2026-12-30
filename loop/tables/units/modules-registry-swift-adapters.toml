@@ -1,4 +1,4 @@
-check = "cargo test -p exact-module-registry --test betapkg_s3_qualification swift6_"
+check = "cargo test -p exact-module-registry --test all betapkg_s3_qualification::swift6_"
 measured_ms = 3034
 budget_ms = 6100
 readings_ms = [2035, 2794, 2858, 3034, 2901]
@@ -15,6 +15,7 @@ paths = [
     "modules/packages/sign-in",
     "modules/registry/Cargo.toml",
     "modules/registry/tests/betapkg_s3_media_edge",
+    "modules/registry/tests/all.rs",
     "modules/registry/tests/betapkg_s3_qualification.rs",
     "modules/schema",
 ]

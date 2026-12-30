@@ -2,12 +2,12 @@
 # expect: left: [0, 0, 0, 0, 0, 0]
 --- a/layout/api/src/incremental/children.rs
 +++ b/layout/api/src/incremental/children.rs
-@@ -290,7 +290,7 @@ impl SavedChildren<'_> {
+@@ -537,7 +537,7 @@
                  return Some(false);
              }
-             let begun = std::mem::replace(&mut chunk, i / CHUNK_SIZE) != chunk;
+             let begun = core::mem::replace(&mut chunk, i / CHUNK_SIZE) != chunk;
 -            left = left.saturating_sub(if begun { 5 } else { 1 });
 +            left = left.saturating_sub(if begun { 1 } else { 1 });
-             let placed = *old.children.get(i)?;
+             let placed = *old_children.get(i)?;
              let key = children[i];
-             if state.arena.get(placed.fragment).node != key {
+             if state.arena.with(placed.fragment, |f| f.node) != key {

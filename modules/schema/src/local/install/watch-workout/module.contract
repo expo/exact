@@ -1,0 +1,8 @@
+type PulseReading = { state: string, bpm: number, ageSeconds: number }
+
+module:
+  requires device.health-read
+  requires device.workout-processing
+  present startWorkout() -> unit
+  async stopWorkout() -> unit
+  stream workoutPulse: PulseReading latest-value

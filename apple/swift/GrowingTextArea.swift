@@ -1,5 +1,6 @@
 import UIKit
 
+@inline(__always) private func resizeEditorLines<T>(_: @autoclosure () -> T) {}
 @inline(__always) private func needsDismissalPan(_: some UITextView) -> Bool { false }
 
 class GrowingTextArea: SceneTextArea {
@@ -29,6 +30,11 @@ class GrowingTextArea: SceneTextArea {
         return Line(
           font: font, height: height, spacing: CGFloat(r.spacing), alignment: textAlignment)
       }
+      let normal = row.map { $0.line_height_set == 0 || fixedLine(CGFloat($0.line_height)) == nil }
+      editorFallback(
+        textLayoutManager,
+        hints?.content_sizing == 1 && hints?.markdown == 0 && normal == true
+          && normalLineHeight(font) != nil)
       if line != next {
         line = next
         applyEditorLineMetrics(self, font, next?.height, next?.spacing ?? 0)
@@ -56,10 +62,53 @@ class GrowingTextArea: SceneTextArea {
   #endif
 
   private var laidOutHeight: CGFloat?
+  private struct Viewport: Equatable {
+    let height: CGFloat
+    let inset: UIEdgeInsets
+    func contains(_ caret: CGRect, at y: CGFloat) -> Bool {
+      caret.minY >= y + inset.top && caret.maxY <= y + height - inset.bottom
+    }
+  }
+  private var viewport: Viewport?
+  private enum Pending {
+    case reveal
+    case preserve(CGFloat)
+  }
+  private var pending: Pending?
+
+  override var textInputText: String {
+    get { super.textInputText }
+    set {
+      // The app restores the selection after the write. Read its new caret at layout.
+      if isFirstResponder, pending == nil, let end = selectedTextRange?.end {
+        let caret = caretRect(for: end)
+        let visible = Viewport(height: bounds.height, inset: adjustedContentInset)
+        pending =
+          visible.contains(caret, at: contentOffset.y) ? .reveal : .preserve(contentOffset.y)
+      }
+      super.textInputText = newValue
+      if pending != nil { setNeedsLayout() }
+    }
+  }
+
+  override func textDidChange() {
+    super.textDidChange()
+    if isFirstResponder {
+      pending = .reveal
+      setNeedsLayout()
+    }
+  }
+
+  override func adjustedContentInsetDidChange() {
+    super.adjustedContentInsetDidChange()
+    setNeedsLayout()
+  }
 
   override func textInputResetRecycled() {
     super.textInputResetRecycled()
     laidOutHeight = nil
+    viewport = nil
+    pending = nil
   }
 
   private var textHeight: CGFloat {
@@ -77,15 +126,58 @@ class GrowingTextArea: SceneTextArea {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    resizeEditorLines(textLayoutManager)
     let hints: ExactSceneFieldHints? = textInputHost?.snapshot?.row(
       UInt32(clamping: tag), .fieldhints)
     // A non-scrolling UITextView can retain its old contentSize after an assignment.
     laidOutHeight = hints?.content_sizing == 1 ? textHeight : nil
+    guard let height = laidOutHeight else {
+      viewport = nil
+      pending = nil
+      if !isScrollEnabled { isScrollEnabled = true }
+      return
+    }
     let pixel = 1 / max(1, traitCollection.displayScale)
-    let scroll =
-      needsDismissalPan(self) || (laidOutHeight.map { $0 - bounds.height > pixel } ?? true)
-    if isScrollEnabled != scroll { isScrollEnabled = scroll }
-    if !scroll && contentOffset != .zero { contentOffset = .zero }
+    let room = bounds.height - adjustedContentInset.top - adjustedContentInset.bottom
+    let scroll = height - room > pixel || needsDismissalPan(self)
+    let toggled = isScrollEnabled != scroll
+    if toggled { isScrollEnabled = scroll }
+
+    // Enabling scrolling can change UIKit's automatic insets on the following pass.
+    let next = Viewport(height: bounds.height, inset: adjustedContentInset)
+    let previous = viewport
+    let changed = viewport != next || toggled
+    viewport = next
+    let request = pending
+    if changed && request != nil {
+      setNeedsLayout()
+    } else {
+      pending = nil
+    }
+    let top = next.inset.top
+    let bottom = next.height - next.inset.bottom
+    if !scroll {
+      let origin = CGPoint(x: 0, y: -top)
+      if contentOffset != origin { contentOffset = origin }
+      return
+    }
+    // UIKit can try to reveal a new line before scrolling is enabled.
+    // Leave a reader's position alone between edits.
+    guard changed || request != nil else { return }
+    var y = contentOffset.y
+    if case .preserve(let offset) = request {
+      y = offset
+    } else if isFirstResponder, let end = selectedTextRange?.end {
+      let caret = caretRect(for: end)
+      let wasVisible = previous?.contains(caret, at: y) == true
+      if (request != nil || wasVisible) && caret.minY.isFinite && caret.maxY.isFinite {
+        var pad = textContainerInset
+        if caret.height + pad.top + pad.bottom > bottom - top { pad = .zero }
+        y = min(max(y, caret.maxY + pad.bottom - bottom), caret.minY - pad.top - top)
+      }
+    }
+    y = max(-top, min(y, max(height, contentSize.height) - bottom))
+    if contentOffset.y != y { contentOffset.y = y }
   }
 }
 

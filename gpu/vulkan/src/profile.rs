@@ -23,6 +23,22 @@ impl Path {
     }
 }
 
+/// What a device needs to draw into memory that the window system shows. Software drivers for other
+/// systems have Android's too.
+const LAYERS: &[&CStr] = if cfg!(target_os = "android") {
+    &[
+        ext::queue_family_foreign::NAME,
+        android::external_memory_android_hardware_buffer::NAME,
+    ]
+} else {
+    &[
+        ext::queue_family_foreign::NAME,
+        khr::external_memory_fd::NAME,
+        ext::external_memory_dma_buf::NAME,
+        ext::image_drm_format_modifier::NAME,
+    ]
+};
+
 /// The API and optional operations selected for one device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -54,11 +70,12 @@ pub struct Profile {
     pub texture_compression_bc: bool,
     pub texture_compression_etc2: bool,
     pub shader_f16: bool,
+    pub(crate) half_buffers: bool,
     pub compute_subgroups: bool,
     pub timestamp_queries: bool,
     pub timestamp_valid_bits: u32,
     pub transient_attachments: bool,
-    /// Whether it draws into memory that Android's window system shows.
+    /// Whether it draws into memory that the window system shows.
     pub layer_memory: bool,
 }
 
@@ -138,20 +155,19 @@ impl Profile {
             texture_compression_bc: features.core.texture_compression_bc != vk::FALSE,
             texture_compression_etc2: features.core.texture_compression_etc2 != vk::FALSE,
             compute_subgroups: false,
-            shader_f16: (core12
-                || (has(khr::shader_float16_int8::NAME) && has(khr::_16bit_storage::NAME)))
-                && features.float16_int8.shader_float16 != vk::FALSE
-                && features.storage16.storage_buffer16_bit_access != vk::FALSE
+            shader_f16: (core12 || has(khr::shader_float16_int8::NAME))
+                && features.float16_int8.shader_float16 != vk::FALSE,
+            half_buffers: features.storage16.storage_buffer16_bit_access != vk::FALSE
                 && features.storage16.uniform_and_storage_buffer16_bit_access != vk::FALSE,
             timestamp_queries: features.timestamp_valid_bits > 0
                 && limits.timestamp_period.is_finite()
                 && limits.timestamp_period > 0.0,
             timestamp_valid_bits: features.timestamp_valid_bits,
             transient_attachments: features.has_lazily_allocated_heap,
-            // Software drivers for other systems have these too.
-            layer_memory: cfg!(target_os = "android")
-                && has(android::external_memory_android_hardware_buffer::NAME)
-                && has(ext::queue_family_foreign::NAME),
+            layer_memory: cfg!(any(target_os = "android", target_os = "linux"))
+                // The formats of a picture's views are the core's from here on.
+                && (cfg!(target_os = "android") || core12)
+                && LAYERS.iter().all(|name| has(name)),
         })
     }
 
@@ -195,15 +211,13 @@ impl Profile {
             ),
             (self.maintenance5, khr::maintenance5::NAME),
             (self.robustness2, ext::robustness2::NAME),
-            (self.layer_memory, ext::queue_family_foreign::NAME),
-            (
-                self.layer_memory,
-                android::external_memory_android_hardware_buffer::NAME,
-            ),
         ] {
             if enabled {
                 names.push(name);
             }
+        }
+        if self.layer_memory {
+            names.extend(LAYERS);
         }
         if M::PACED && self.display_timing {
             names.push(google::display_timing::NAME);
@@ -403,6 +417,27 @@ mod anisotropy_tests {
     }
 
     #[test]
+    fn maintenance5_does_without_dynamic_rendering_only_where_vulkan_1_3_is_core() {
+        let mut features = Features::default();
+        features.core.robust_buffer_access = vk::TRUE;
+        features.maintenance.maintenance5 = vk::TRUE;
+        for (api, kept) in [(vk::API_VERSION_1_2, false), (vk::API_VERSION_1_3, true)] {
+            let profile = Profile::select::<crate::presentation_mode::Plain>(
+                api,
+                &features,
+                |_| true,
+                &vk::PhysicalDeviceLimits::default(),
+                None,
+            )
+            .unwrap();
+            assert_eq!(profile.rendering, Path::Legacy);
+            assert_eq!(profile.maintenance5, kept);
+            let names = profile.extension_names::<crate::presentation_mode::Plain>();
+            assert!(!names.contains(&khr::dynamic_rendering::NAME));
+        }
+    }
+
+    #[test]
     fn counted_draws_require_unrestricted_counters_and_sized_robust_fetch() {
         let mut features = Features::default();
         features.core.robust_buffer_access = vk::TRUE;
@@ -442,8 +477,6 @@ mod anisotropy_tests {
         features.core.texture_compression_bc = vk::TRUE;
         features.core.texture_compression_etc2 = vk::TRUE;
         features.float16_int8.shader_float16 = vk::TRUE;
-        features.storage16.storage_buffer16_bit_access = vk::TRUE;
-        features.storage16.uniform_and_storage_buffer16_bit_access = vk::TRUE;
         features.timestamp_valid_bits = 64;
         features.has_lazily_allocated_heap = true;
         let limits = vk::PhysicalDeviceLimits {
@@ -463,16 +496,17 @@ mod anisotropy_tests {
         assert!(!p11_no_ext.shader_f16);
         assert!(p11_no_ext.grant(Capabilities::SHADER_F16).is_err());
 
-        // Vulkan 1.1 with both KHR extensions admits ShaderF16.
+        // Vulkan 1.1 with float16 arithmetic alone admits ShaderF16.
         let p11_ext = Profile::select::<crate::presentation_mode::Plain>(
             vk::API_VERSION_1_1,
             &features,
-            |name| name == khr::shader_float16_int8::NAME || name == khr::_16bit_storage::NAME,
+            |name| name == khr::shader_float16_int8::NAME,
             &limits,
             None,
         )
         .unwrap();
         assert!(p11_ext.shader_f16);
+        assert!(!p11_ext.half_buffers);
         assert!(p11_ext.grant(Capabilities::SHADER_F16).is_ok());
 
         // Vulkan 1.2 admits core ShaderF16 without KHR extension strings.

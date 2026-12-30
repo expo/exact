@@ -1,0 +1,7 @@
+use probe-view from "local/probe"
+use other-view from "local/other"
+component App:
+  view:
+    column:
+      probe-view(width=200, height=40)
+      other-view(width=200, height=40)

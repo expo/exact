@@ -4,7 +4,8 @@ The optional notes fixture carrier loads GET replies from `fixtures.toml` withou
 any URL in Swift. Scripted checks supply replies individually to control their order.
 
 The build selects the Core product and its optional links from the compiled
-plan (`apple/tool/src/build.rs` and `selection.rs`). The generated `Links.swift`
+plan (`apple/tool/src/build.rs`, `apple/tool/src/build/product_build.rs` and
+`apple/tool/src/selection.rs`). The generated `Links.swift`
 registry and C declarations carry that choice into the host. Check the selected
 product to see which capabilities an app ships.
 
@@ -118,14 +119,21 @@ lists inside the handle start at their adjusted top. Cancelling restores the
 starting height. For a sheet with fixed snap points, `detents(..., scroll=handoff)`
 can transfer the same contact between the list and the sheet.
 
+If a class moves, scales or fades a box with a gesture, removing that
+class restores the underlying style. For example, if the class was the
+only source of `translate`, the box returns to its original position.
+
 For a photo, place the moving box inside a clipping box. Give the moving
 box a literal id and put a handle with `transformDragFor` naming that id
 inside it. Bind both actions on the handle. `transformgeometry` receives
 clip width, clip height, photo width and photo height on mount and resize.
 `transformrelease` receives x, y, scale and the three corresponding velocities.
 The handle looks up its own ancestors, so another visit with the same id
-cannot receive the drag. For release alone, use `gesture="photo-transform()"`
-on the moving element. A two-finger twist can also rotate the photo.
+cannot receive the drag. The photo follows the finger without a transition
+and keeps following it during a fade or a change in height.
+
+For release alone, use `gesture="photo-transform()"` on the moving
+element. A two-finger twist can also rotate the photo.
 To return it upright after release, set `rotate=0` on that element.
 The release action receives no angle. Resetting only scale and translation
 leaves an unbound angle in place.
@@ -261,6 +269,14 @@ touch-taking labels, content under the bar, hidden accessibility ancestry,
 a missing back item, a wrong title, reversed stack order and an extra controller
 after a pop.
 The successful `wrong-base` run uses the ordinary refusal/recovery path.
+
+To check bar clearance on the iOS simulator, run
+`cargo test -p exact-apple-tool --test s1_fold_host -- --nocapture --test-threads=1`.
+In `ShortPages.swift`, a 64-point bar appears over pages with 120 and 800 points
+of content. On both pages, `contentOffset.y` must equal `-adjustedContentInset.top`
+before and after the fitted sheet mounts. `S1_FOLD_HOST_SIM_PASSED` covers the
+unmodified host. Wait for the test result to confirm that each seeded fault
+failed at the expected check.
 
 `cargo test -p exact-apple-tool --test simulator -- --ignored applier_fixtures`
 runs the named boundary cases and actual renderer, input and Back mutations.

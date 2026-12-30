@@ -133,7 +133,7 @@ component Dot(size: string, open: bool):
     ] {
         assert!(!script.contains(absent), "{absent}: {script}");
     }
-    assert_eq!(script.matches("equal(s0,\"W\")").count(), 1, "{script}");
+    assert_eq!(script.matches("s0===\"W\"").count(), 1, "{script}");
 }
 
 /// Reading through a derived value or leaving out a side never changes what an expression gives.
@@ -184,6 +184,24 @@ component App:
     let (plan, after) = settled(source);
     changed += compare(&plan, &after, source);
     assert!(changed > 10, "{changed}");
+}
+
+#[test]
+fn choices_above_earlier_operands_still_fold_the_known_value() {
+    for (n, list) in [(1, r#"["a", "b"]"#), (0, "[]")] {
+        let source = format!(
+            r#"component App:
+  state s = "x"
+  state n = {n}
+  state list: string[] = {list}
+  derive known = "x"
+  view:
+    text [known, s, n > 0 ? "first" : "last", match list.at(n) {{ case some(v) => v, case none => known }}].join(",")
+"#
+        );
+        let (plan, after) = settled(&source);
+        assert_eq!(compare(&plan, &after, &source), 1, "{source}");
+    }
 }
 
 /// The number of expressions that changed and that both plans could evaluate from their first state.

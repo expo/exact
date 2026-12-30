@@ -178,17 +178,17 @@ impl CodePool {
         match &self.0 {
             Storage::Flat(bytes) => CodeReader::Flat(bytes),
             #[cfg(not(exact_flat_code))]
-            Storage::Paged(pages) => CodeReader::Paged(pages, None),
+            Storage::Paged(pages) => pages.reader(),
         }
     }
 }
 
-/// Validation reads directly from the input or reuses one private page. Scanning
+/// Validation reads from the input or a private page cache. Scanning
 /// a running plan must leave the dispatch cache and its eviction order intact.
 pub(crate) enum CodeReader<'a> {
     Flat(&'a [u8]),
     #[cfg(not(exact_flat_code))]
-    Paged(&'a SharedPaged, Option<(usize, SharedPage)>),
+    Paged(usize, pages::ReadRange<'a>),
 }
 
 impl<'a> CodeReader<'a> {
@@ -196,7 +196,7 @@ impl<'a> CodeReader<'a> {
         match self {
             Self::Flat(bytes) => bytes.len(),
             #[cfg(not(exact_flat_code))]
-            Self::Paged(pages, _) => pages.data().len(),
+            Self::Paged(len, _) => *len,
         }
     }
 
@@ -208,7 +208,7 @@ impl<'a> CodeReader<'a> {
                 .get(start..start.checked_add(len)?)
                 .map(CodeSlice::borrowed),
             #[cfg(not(exact_flat_code))]
-            Self::Paged(pages, last) => pages.validate_range(start, len, last),
+            Self::Paged(_, read) => read(start, len),
         }
     }
 }
@@ -358,20 +358,24 @@ impl<'a> CodeSlice<'a> {
         }
     }
 
-    /// Fast 64-bit word-at-a-time digest of the underlying bytecode bytes.
+    /// An in-memory lookup key. Compare the complete bytes before reusing a body.
     #[inline]
-    fn digest(&self) -> u64 {
+    pub fn digest(&self) -> u64 {
         let bytes = self.as_slice();
         let mut h = (bytes.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        // Swap halves so an operand across a word boundary does not
+        // fold its two bytes into the same bits.
         let mut chunks = bytes.chunks_exact(8);
         for chunk in &mut chunks {
             let word = u64::from_le_bytes(chunk.try_into().unwrap());
-            h = (h.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+            h = (h.rotate_left(32) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
         }
         for &b in chunks.remainder() {
-            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+            h = (h.rotate_left(32) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
         }
-        h
+        // The interner masks the low bits. Only the high bits see a field
+        // index in the second half of the last word.
+        h.rotate_left(16)
     }
 }
 
@@ -910,6 +914,22 @@ mod tests {
     }
 
     #[test]
+    fn field_indices_reach_distinct_starting_buckets() {
+        let mut plan = Plan::default();
+        let mut buckets = [false; 512];
+        for field in 0..256 {
+            let mut body = crate::asm::Asm::new();
+            body.load_item(0).field(field).simple(crate::Opcode::Not);
+            let bytes = body.finish();
+            let len = bytes.len() as u32;
+            plan.replace_code(bytes);
+            let hash = plan.code_at(Code { offset: 0, len }).digest();
+            buckets[hash as usize % 512] = true;
+        }
+        assert!(buckets.iter().filter(|&&used| used).count() >= 128);
+    }
+
+    #[test]
     fn code_interner_compares_bytes_on_a_digest_collision() {
         let mut plan = Plan::default();
         let mut code = Vec::new();
@@ -1038,6 +1058,34 @@ mod tests {
 
     fn held(paged: &PagedCode) -> usize {
         paged.owned_bytes() - paged.compressed_bytes()
+    }
+
+    #[test]
+    fn validation_reuses_interleaved_pages_without_warming_dispatch() {
+        let raw = synthetic_bytecode(PAGE_SIZE * (CACHE_SLOTS + 1));
+        let pool = CodePool::compact(&raw);
+        let Storage::Paged(paged) = &pool.0 else {
+            panic!("expected compressed pages");
+        };
+        let mut reader = pool.reader();
+        let before = DECOMPRESSED.get();
+        let mut read = |page| {
+            let at = page * PAGE_SIZE + 19;
+            let code = Code {
+                offset: at as u32,
+                len: 6,
+            };
+            assert_eq!(&*reader.get(code).unwrap(), &raw[at..at + 6]);
+        };
+        for page in 1..=CACHE_SLOTS {
+            read(0);
+            read(page);
+        }
+        read(0);
+        assert_eq!(DECOMPRESSED.get() - before, CACHE_SLOTS + 1);
+        read(1);
+        assert_eq!(DECOMPRESSED.get() - before, CACHE_SLOTS + 2);
+        assert_eq!(paged.data().cached_pages(), 0);
     }
 
     #[test]

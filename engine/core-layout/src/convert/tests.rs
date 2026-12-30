@@ -380,3 +380,45 @@ fn dirty_slots_keep_order_and_generation_across_the_index_threshold() {
     assert_eq!(slots.len(), FlushMarks::LIMIT + 1);
     assert_eq!(slots.last(), Some(&next));
 }
+
+/// `0%` and `100%` have the form that the solvers compare with, written as a length or as a
+/// formula. So a block of `height: 100%` around one child is a wrapper, which the block solver
+/// lays out with the child.
+#[test]
+fn whole_percentages_have_the_form_that_a_solver_looks_for() {
+    use exact_core::{
+        layout_seam::{Constraints, LayoutDriver, LayoutEnv, TextSource},
+        SlotId,
+    };
+    let mut driver = crate::inspectable_driver();
+    let kind = LayoutKind::Container;
+    let mut style = ComputedStyle::default();
+    for (points, fraction) in [(0, 0.), (10_000, 1.)] {
+        style.height = StyleValue::Percent(points);
+        let whole = LengthValue::Percent(fraction);
+        assert_eq!(driver.box_style(kind, &style).unwrap().size[1], whole);
+        let ops = [crate::math::MathOp::Percent(100. * fraction)];
+        let formula = crate::math::eval_ops(
+            &ops,
+            0,
+            &LayoutEnv::default(),
+            false,
+            &mut |_| unreachable!(),
+        );
+        assert_eq!(formula, Some(whole));
+    }
+    let port = Constraints::new(200 * 64, 100 * 64);
+    let ids = [1, 2, 3].map(SlotId::initial);
+    let mut parent = None;
+    driver.begin();
+    for id in ids {
+        let space = parent.is_none().then_some(port);
+        driver.mount(id, parent, kind, &style, "", space).unwrap();
+        parent = Some(id);
+    }
+    driver
+        .flush_sync(&TextSource::default(), &mut |_| Ok(()))
+        .unwrap();
+    let (job, key) = driver.solver_box(ids[1]).unwrap();
+    assert!(job.tree().node_info(key).is_wrapper());
+}

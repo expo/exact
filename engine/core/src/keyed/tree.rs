@@ -373,7 +373,7 @@ fn project_labels<V, T>(
         if changes.iter().any(|(_, _, v)| v.len() > u32::MAX as usize) {
             return Err(CoreFault::TypeMismatch);
         }
-        s.begin_keyed(base)
+        s.begin_keyed(base).map(|_| ())
     })?;
     for (id, key, value) in changes {
         let c = turn.session.keyed.get(parent).unwrap();
@@ -467,20 +467,28 @@ pub type StyleOf<V> = fn(
     Option<crate::style_ir::named::NamedStyles>,
 ) -> Option<crate::style_ir::StyleValue>;
 
-/// A role writes scene metadata without observing or changing layout. A border
-/// needs the publisher to set its edge as well as its scalar value.
+// These fields write scene metadata without reading or changing the box.
+fn metadata(field: Field) -> bool {
+    use crate::scene_delta::StringProperty::{Id, ImageSource, Label, TestId};
+    matches!(
+        field,
+        Field::Role | Field::HostStyle(_) | Field::String(ImageSource | Label | Id | TestId)
+    )
+}
+
+// A border needs the publisher to set its edge as well as its scalar value.
 fn prepare<V>(
     turn: &Turn<'_>,
     node: &Node<V>,
     read: StyleOf<V>,
-    through_roles: bool,
+    through_metadata: bool,
 ) -> Result<(InlineStyle, usize), CoreFault> {
     let mut inline = InlineStyle::default();
     let names = turn.session.layout.names();
     let len = node
         .fields
         .iter()
-        .take_while(|(f, _)| matches!(f, Field::Style(..)) || (through_roles && *f == Field::Role))
+        .take_while(|(f, _)| matches!(f, Field::Style(..)) || (through_metadata && metadata(*f)))
         .count();
     if matches!(node.fields.get(len), Some((Field::Border { .. }, _))) {
         return Ok(Default::default());
@@ -498,6 +506,9 @@ fn prepare<V>(
             len.min(16) as u8,
         )?;
     }
+    if inline.is_empty() {
+        return Ok(Default::default());
+    }
     Ok((inline, len))
 }
 
@@ -508,7 +519,8 @@ fn same_prefix<V>(node: &Node<V>, prior: &[(Field, Option<V>)], n: usize, same: 
     ) && prior.len() >= n
         && node.fields.get(..n).is_some_and(|fields| {
             fields.iter().zip(prior).all(|((a, x), (b, y))| {
-                a == b && x.as_ref().zip(y.as_ref()).is_some_and(|(x, y)| same(x, y))
+                a == b
+                    && (metadata(*a) || x.as_ref().zip(y.as_ref()).is_some_and(|(x, y)| same(x, y)))
             })
         })
 }
@@ -521,7 +533,10 @@ struct Prepared {
 
 impl Prepared {
     fn matches<V>(&self, node: &Node<V>, next: &Instances<V>, same: Same<V>) -> bool {
-        !matches!(node.fields.get(self.count), Some((Field::Role, _)))
+        !node
+            .fields
+            .get(self.count)
+            .is_some_and(|(f, _)| metadata(*f))
             && same_prefix(node, next.fields(self.id), self.count, same)
     }
 }
@@ -558,7 +573,7 @@ fn initial_style<V>(
 }
 
 /// A publisher can opt in when it sets literal inline styles directly
-/// and writes roles independently of the computed style.
+/// and writes scene metadata and host paint independently of layout.
 /// Sharing their leading block keeps the field history and permits later
 /// writes or clears to change the inline declarations on one row.
 pub fn place_prepared<V: Clone>(
@@ -655,17 +670,7 @@ pub fn place_prepared<V: Clone>(
     }
     if !pending.is_empty() {
         descend(
-            turn,
-            pending,
-            None,
-            previous,
-            next,
-            text,
-            same,
-            publish,
-            owned,
-            literals,
-            &[],
+            turn, pending, None, previous, next, text, same, publish, owned, literals, None,
         )?;
     }
     Ok(slots)
@@ -789,7 +794,7 @@ pub fn reconcile_siblings<V: Clone>(
         publish,
         None::<fn(&str, SlotId) -> bool>,
         literals,
-        siblings.map_or(&[], Siblings::refreshed),
+        siblings,
     )
 }
 
@@ -805,6 +810,7 @@ pub fn reconcile_with<V: Clone>(
     text: fn(&V) -> &str,
     same: Same<V>,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
+    literals: Option<StyleOf<V>>,
     owned: impl FnMut(&str, SlotId) -> bool,
 ) -> Result<(), CoreFault> {
     descend(
@@ -817,13 +823,29 @@ pub fn reconcile_with<V: Clone>(
         same,
         publish,
         Some(owned),
-        None,
-        siblings.map_or(&[], Siblings::refreshed),
+        literals,
+        siblings,
     )
 }
 
 // Check the same seven fields as scalars without constructing owned strings.
 // A matching child still needs its bindings, ownership and descendants visited.
+fn replace_nodes<V>(
+    turn: &mut Turn<'_>,
+    parent: SlotId,
+    nodes: &mut [Node<V>],
+    selected: replace::Sites<'_>,
+    text: fn(&V) -> &str,
+) -> Result<bool, CoreFault> {
+    let compare = |held: &KeyedRow, node: &Node<V>, _| matches_row(held, node, text);
+    let take = |node: &mut Node<V>| take_fields(node, text);
+    if turn.update_matching(parent, nodes, selected, compare, take)? {
+        return Ok(true);
+    }
+    turn.replace_sites(parent, nodes.iter_mut().map(take).collect(), selected)?;
+    Ok(false)
+}
+
 fn matches_row<V>(held: &KeyedRow, node: &Node<V>, text: fn(&V) -> &str) -> Option<bool> {
     matches_values(
         held,
@@ -876,7 +898,15 @@ fn begin_children<V>(
                 return Err(CoreFault::TypeMismatch);
             }
         }
-        s.begin_keyed(s.collection(parent).ok_or(CoreFault::InvalidPlan)?.base())
+        let base = s.collection(parent).ok_or(CoreFault::InvalidPlan)?.base();
+        let collection = s.begin_keyed(base)?;
+        // A fresh parent receives all its children in this turn.
+        collection.rows = match nodes.len() {
+            0 | 1 => KeyedRows::Empty,
+            n @ 2..=SMALL_ROWS_LIMIT => KeyedRows::Small(Rc::new(Vec::with_capacity(n))),
+            _ => KeyedRows::Large(Directory::default()),
+        };
+        Ok(())
     })
 }
 
@@ -937,8 +967,9 @@ fn descend<V: Clone>(
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
     mut owned: Option<impl FnMut(&str, SlotId) -> bool>,
     literals: Option<StyleOf<V>>,
-    refreshed: &[(Rc<str>, Refreshed<V>)],
+    siblings: Option<&Siblings<V>>,
 ) -> Result<(), CoreFault> {
+    let refreshed = siblings.map(Siblings::refreshed).unwrap_or_default();
     // One recent slot per bucket for this walk only. A collision costs a miss.
     let mut peers = [None; 32];
     let mut blocks: [Option<Prepared>; 8] = [const { None }; 8];
@@ -965,8 +996,6 @@ fn descend<V: Clone>(
         if !parts.is_empty() {
             ids = replaced.place(parts, turn, parent, &mut nodes, refreshed, previous, text)?;
         } else {
-            let compare = |held: &KeyedRow, node: &Node<V>, _| matches_row(held, node, text);
-            let take = |node: &mut Node<V>| take_fields(node, text);
             ids.clear();
             if fresh {
                 begin_children(turn, parent, &nodes, text)?;
@@ -1000,10 +1029,7 @@ fn descend<V: Clone>(
                     }
                 }
             } else {
-                if !turn.update_matching(parent, &mut nodes, compare, take)? {
-                    let rows = nodes.iter_mut().map(take).collect();
-                    turn.replace_order(parent, rows)?;
-                }
+                replace_nodes(turn, parent, &mut nodes, None, text)?;
                 ids.extend(
                     turn.collection(parent)
                         .ok_or(CoreFault::InvalidPlan)?
@@ -1019,7 +1045,7 @@ fn descend<V: Clone>(
             let skip = skips.next().unwrap_or_default();
             // Only the style was installed at mount. Retain the full field history.
             for (field, value) in &node.fields[..skip] {
-                if *field == Field::Role {
+                if metadata(*field) {
                     publish(*field, turn, id, value.as_ref())?;
                 }
             }
@@ -1052,6 +1078,9 @@ fn descend<V: Clone>(
         }
     }
     if partial {
+        if let Some(parts) = siblings {
+            replaced.paths.extend_from_slice(&parts.retired);
+        }
         *next = previous.staged_sites(&replaced.paths, &replaced.fields, core::mem::take(next));
     }
     Ok(())

@@ -90,22 +90,23 @@ fn property_program(
 /// The file's top-level launch lines lead each test's steps, unless the test
 /// names the same fact itself.
 pub fn tests(src: &str) -> Result<Vec<TestDecl>, CompileError> {
-    launched(contract_syntax::parse(src)?)
+    let file = contract_syntax::parse(src)?;
+    contract_lower::check_collection_port(&file)?;
+    Ok(launched(file))
 }
 
 /// [`tests`] to run against the app whose entry is `entry`: `{env:NAME}` in a request
-/// address is the API base that the app's own `url` would read.
+/// address is the API base that the app's own `url` would read. The caller opens the
+/// collections of the app.
 pub fn app_tests(src: &str, entry: &Path) -> Result<Vec<TestDecl>, CompileError> {
     let mut file = contract_syntax::parse(src)?;
     let root = crate::app_root(entry).map_err(|mut errors| errors.remove(0))?;
     crate::sources::resolve_test_addresses(&mut file, &root)?;
-    launched(file)
+    Ok(launched(file))
 }
 
-fn launched(file: contract_syntax::File) -> Result<Vec<TestDecl>, CompileError> {
-    contract_lower::check_collection_port(&file)?;
-    Ok(file
-        .tests
+fn launched(file: contract_syntax::File) -> Vec<TestDecl> {
+    file.tests
         .into_iter()
         .map(|mut test| {
             let (launch, _) = Step::split_launch(&test.steps);
@@ -119,7 +120,7 @@ fn launched(file: contract_syntax::File) -> Result<Vec<TestDecl>, CompileError> 
             test.steps = inherited.into_iter().chain(test.steps).collect();
             test
         })
-        .collect())
+        .collect()
 }
 
 /// The root of a file `exact test <file>` runs standalone (LLP 1191 S4b):

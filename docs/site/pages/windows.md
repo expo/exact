@@ -133,7 +133,7 @@ The windows of a Mac or iPad app with an [account collection](sign-in.md#keep-re
 - A root `persist` setting that one window changes reaches the others, which keep their place and their unsaved text. While an account is signed in, the setting [is saved for that account](data.md#save-a-small-value), so it returns after a relaunch and when that account signs in again. While nobody is signed in, it starts from its declared value at each launch and each sign-out.
 - When its last window closes, the app waits for its writes to finish, for up to three seconds.
 - On an iPad, `openWindow(location, reuse=true)` brings back the window that shows that location.
-- On an iPad, a window that iPadOS closed in the background, or restores after a restart, opens at `/`.
+- On an iPad, a window that iPadOS closed in the background or restores after a restart opens at `/`. With [`restore` state](data.md#keep-a-value-with-its-window), it returns to its screen and restored values if the same account is still signed in.
 - On macOS, use `openWindow(path("note", id), reuse=false)` in a button action or an internal link such as `link href="/notes/42" target="_blank"` with text inside it. Give every link a fixed internal path and `target="_blank"`, and leave off `press`. The Mac checker refuses `close()` in an account app and `exactPage().name` in one that opens windows.
 
 ### Let one window do the shared work
@@ -248,9 +248,9 @@ component Player:
 - Give it to the root of one route, and only the windows of that route move this way.
 - A control, a field, selectable text and a scroll bar inside keep their own drag. So does a box that can take the focus or that listens for a pointer, a swipe or a double-click. Other text moves the window.
 - `app-region="no-drag"` on a box inside takes that box out, such as the space between small buttons.
-- A box with `press` and a `label` take every press on them, so they cannot have the attribute. Write it on the box around them.
+- A click on the strip still fires `press`, and a double-click fires `dblclick`. In the title bar, a double-click keeps the system action. Put `app-region="no-drag"` on a button to keep clicks inside the strip.
 - The value can change with state, such as `app-region=(locked ? "no-drag" : "drag")`.
-- `app-region` is a CSS property. On the web it works in an installed app that [covers its title bar](../../@main/contract/reference/APP-JSON.md) and does nothing in a tab. There the browser also takes a drag over selectable text, so put `app-region="no-drag"` on a box around it. iOS ignores it. `exact check` refuses it for Android, Linux and Windows.
+- `app-region` is a CSS property. On the web it works in an installed app that [covers its title bar](../../@main/contract/reference/APP-JSON.md) and does nothing in a tab. There the browser also takes a drag over selectable text, so put `app-region="no-drag"` on a box around it. iOS and Android ignore it. `exact check` refuses it for Linux and Windows.
 
 ## Window size and relaunch
 
@@ -288,12 +288,14 @@ To give Settings its own content size, add this object under `host.macos.window`
 
 Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
 
-A Mac app relaunches with one window. When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Closing a named window as a tab preserves its last separate frame. Settings remembers the last pane only until the app quits.
+A Mac app normally relaunches with one window. In a standalone app with [`restore` state](data.md#keep-a-value-with-its-window), macOS can [reopen the main window and any unnamed windows](platforms/macos.md#what-a-relaunch-opens) that were open when the app quit. With [Exact's sign-in](sign-in.md#keep-records-per-account), each window gets its restored values back only if the same account is still signed in. An app with a local `collection` can restore its one window.
+
+When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Closing a named window as a tab preserves its last separate frame. Settings remembers the last pane only until the app quits.
 
 With [`host.macos.workspace`](platforms/macos.md#lay-out-a-window-with-panes-and-a-table), the main window and each named window also remember their own divider positions and table columns. For example, `link href="/library" target="reading"` opens a window whose pane widths are saved separately from the main window's. Shrinking the window leaves its preferred widths intact. An unnamed window starts with the main window’s pane widths and table visibility. It uses the default table columns and saves no changes.
 
 A [route split](navigation.md#show-a-list-beside-its-detail) keeps its width only while the window is open.
 
-An iPad restores the screen each scene was showing.
+An iPad restores the screen each scene was showing. An app with an [account collection](#share-an-account-between-windows) does this only with `restore` state and only if the same account is still signed in.
 
 `exact test` does not open windows: a test that reaches `openWindow` stops with `verify.incomplete`. Test the route on its own, and open the window by hand.

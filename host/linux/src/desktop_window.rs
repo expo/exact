@@ -53,7 +53,9 @@ struct Options {
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
     gesture: Option<gesture::Attach>,
-    motion: Option<fn(&Window) -> Box<dyn motion::Play>>,
+    motion: Option<motion::Install>,
+    /// Whether an action awaits the end of a motion.
+    motion_ends: bool,
     reorder: bool,
     /// Whether a close request asks the app first. A close that the app or the host decided
     /// clears it.
@@ -93,12 +95,17 @@ impl Options {
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {
         if MOTION {
             self.gesture = Some(gesture::attach);
-            self.motion = Some(motion::install);
+            self.play(plan);
             self.reorder = plan.bindings.iter().any(|b| {
                 b.kind == exact_plan::BindingKind::Prop
                     && b.id == exact_core_plan::vocab::PropId::ReorderFor as u16
             });
         }
+    }
+
+    fn play(&mut self, plan: &exact_plan::Plan) {
+        self.motion = Some(motion::install);
+        self.motion_ends = exact_core_plan::uses_motion_results(plan);
     }
 
     fn single(app: &api::App, plan: &exact_plan::Plan, entry: LaunchUrl, dev: bool) -> Self {

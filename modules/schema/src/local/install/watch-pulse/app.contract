@@ -1,0 +1,20 @@
+use watchPulse, PulseReading from "local/watch-pulse"
+
+type Page = { visibilityState: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource pulse = watchPulse() when page.visibilityState == "visible" as shape PulseReading else empty()
+  action reconnect:
+    refresh pulse
+  view:
+    column padding=24 gap=12:
+      if current(pulse):
+        if pulse.state == "live":
+          text `${pulse.bpm} bpm`
+        elif pulse.state == "stale":
+          text `Last ${pulse.bpm} bpm, ${pulse.ageSeconds} s ago`
+        else:
+          text pulse.state
+        if pulse.state == "disconnected" || pulse.state == "stopped" || pulse.state == "failed":
+          button "Reconnect" press=reconnect

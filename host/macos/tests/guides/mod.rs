@@ -29,8 +29,7 @@ fn run(app: &Path, out: &str, args: &[&str], folder: Option<&Path>) {
 }
 
 fn status(app: &Path, out: &str, args: &[&str], folder: Option<&Path>) -> std::process::ExitStatus {
-    let out = workspace_root().join("target/macos-guides").join(out);
-    let executable = build_app(app, &release_in(out)).unwrap().executable;
+    let executable = build(app, out);
     let home = tempfile::tempdir().unwrap();
     run_probe_command(
         &executable,
@@ -39,6 +38,11 @@ fn status(app: &Path, out: &str, args: &[&str], folder: Option<&Path>) -> std::p
             .envs(folder.map(|path| ("EXPORTS", path)))
             .env("CFFIXED_USER_HOME", home.path().canonicalize().unwrap()),
     )
+}
+
+fn build(app: &Path, out: &str) -> PathBuf {
+    let out = workspace_root().join("target/macos-guides").join(out);
+    build_app(app, &release_in(out)).unwrap().executable
 }
 
 #[test]
@@ -116,4 +120,74 @@ fn one_settings_scene_serves_every_window() {
     fs::write(&note, "A note").unwrap();
     let args = ["-NSOpen", note.to_str().unwrap()];
     run(app.path(), "settings-document", &args, None);
+}
+
+#[test]
+#[ignore = "opens an AppKit list and a Quick Look window"]
+fn show_file_follows_the_list() {
+    let app = tempfile::tempdir().unwrap();
+    let launch = app.path().join("modules/check/apple/launch");
+    fs::create_dir_all(&launch).unwrap();
+    fs::write(launch.join("Check.swift"), include_str!("ShowFile.swift")).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{
+      "app":{"id":"org.example.plans","name":"Plans"},
+      "grants":["fs.read app:/data/plans"],
+      "launch":["check"]
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  home "/"
+component App:
+  action restart:
+    restartSession(path("home"))
+  state files = ["budget", "minutes"]
+  state selected: string? = some("budget")
+  state hold = true
+  state others = ["first", "second"]
+  state another: string? = some("first")
+  state sheetSelection: string? = some("draft")
+  action pressedOther(key: string):
+    if key == " ":
+      showFile("app:/data/plans/budget.txt", title="Other")
+  action pressed(key: string):
+    if key == "ArrowUp" && hold:
+      preventDefault()
+      hold = false
+      showFile("app:/data/plans/minutes.txt")
+    if key == " ":
+      showFile(`app:/data/plans/${selected ?? ""}.txt`, title="Current")
+    if key == "ArrowDown":
+      showFile("app:/data/plans/minutes.txt", title="Minutes")
+  view:
+    column:
+      list virtualized=true bind=selected keydown=pressed height=240 testId="plans":
+        for file in files key=file:
+          button file height=48 testId=file
+      list virtualized=true bind=another keydown=pressedOther height=120 testId="others":
+        for file in others key=file:
+          button file height=48 testId=file
+      button "Restart" press=restart testId="restart"
+      button "Sheet" commandfor="sheet" command="show-modal" testId="open"
+      dialog id="sheet" aria-label="Plans" width=300 height=200:
+        list virtualized=true bind=sheetSelection keydown=pressedOther height=120 testId="copies":
+          for file in ["draft", "final"] key=file:
+            button file height=48 testId=file
+        button "Done" commandfor="sheet" command="close" testId="done"
+"#,
+    )
+    .unwrap();
+    let executable = build(app.path(), "show-file");
+    let home = tempfile::tempdir().unwrap();
+    // The temporary folder is on another volume than this home, so no clone is possible.
+    let stick = export::Stick::insert();
+    for home in [home.path().canonicalize().unwrap(), stick.volume()] {
+        let mut command = Command::new(&executable);
+        let status = run_probe_command(&executable, command.env("CFFIXED_USER_HOME", &home));
+        assert!(status.success(), "{}: {status}", home.display());
+    }
 }

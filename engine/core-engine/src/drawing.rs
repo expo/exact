@@ -483,6 +483,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(result)
     }
 
+    /// The core's receipt for the canvas on the screen, which has a revision of its own.
+    pub fn core_receipt(&self, shown: Acknowledgement) -> Acknowledgement {
+        let revision = self.shown.map_or(shown.revision, |s| s.inner);
+        Acknowledgement { revision, ..shown }
+    }
+
     fn current_stamp(&self) -> Option<CoreStamp> {
         let session = self.core.session.as_ref()?;
         let core = session.core();
@@ -783,7 +789,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let inputs = Self::drawing_inputs_for(&self.core, key, self.platform_accent);
         self.draws.check_layout(key, inputs)?;
         #[cfg(exact_app_calls)]
-        self.draws.check_resources(key, &self.resources)?;
+        {
+            if let Some(session) = &self.core.session {
+                self.resources.observe(session);
+            }
+            self.draws.check_resources(key, &self.resources)?;
+        }
         Ok(())
     }
 
@@ -836,6 +847,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         bands: exact_core_plan::NativeReport<'_>,
     ) -> Verdict {
         self.update_viewport(|core| core.resize_native(sample, gap, bands))
+    }
+
+    pub fn set_window_corners(&mut self, frame: [f32; 4], radii: [f32; 4]) -> Verdict {
+        self.update_viewport(|core| core.set_window_corners(frame, radii))
+    }
+
+    pub fn set_display_corner(&mut self, radius: Option<f32>) -> Verdict {
+        self.update_viewport(|core| core.set_display_corner(radius))
     }
 
     pub fn keyboard_settled(&mut self, height: f32) -> Verdict {
@@ -1197,6 +1216,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
 {
     fn take_draws(&mut self) -> Result<Vec<DrawRequest<Self::Capability>>, String> {
+        #[cfg(exact_app_calls)]
+        if let Some(session) = &self.core.session {
+            self.resources.observe(session);
+        }
         self.refresh();
         let Some(session) = &self.core.session else {
             return Ok(vec![]);

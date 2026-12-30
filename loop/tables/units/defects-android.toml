@@ -11,7 +11,7 @@ whole_tables = true
 cargo_inputs = true
 
 builds = "Build the Android hybrid APK, native store probes and browser publication for the emulator."
-exclusive = ["browser", "build-directory", "bun-install"]
+exclusive = ["android-emulator", "browser", "build-directory", "bun-install"]
 
 requires = ["command -v adb"]
 

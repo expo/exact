@@ -3,6 +3,7 @@ use exact_plan::Plan;
 use exact_session_host::BuildInput;
 use std::{fs, path::Path};
 
+#[cfg(test)]
 pub fn prepare(
     bundle: &Path,
     source: &Path,

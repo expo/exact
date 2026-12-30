@@ -571,7 +571,7 @@ impl Blended for Kept {
     ) {
         let (view, pass, _, _, now) = at;
         for plan in plans {
-            let mut emit = r.gpu.emit(w, view, plan.producer, now, samples);
+            let mut emit = r.gpu.emit(w, view, &r.slots[plan.producer], now, samples);
             for batch in plan.batches.iter().filter(|batch| !batch.deferred) {
                 emit.batch::<false>(
                     batch.pipeline,
@@ -652,7 +652,7 @@ impl Blended for Kept {
         let mut at = 0;
         while at < drawn.len() {
             let producer = batch(drawn[at].0).0;
-            let mut emit = r.gpu.emit(w, view, producer, now, samples);
+            let mut emit = r.gpu.emit(w, view, &r.slots[producer], now, samples);
             while at < drawn.len() && batch(drawn[at].0).0 == producer {
                 let (b, instance) = drawn[at];
                 let checked = batch(b).1;

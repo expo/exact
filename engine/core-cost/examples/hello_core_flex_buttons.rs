@@ -1,4 +1,4 @@
-//! Hello on the core linking `driver_flex_buttons_without_inline` (block + flex + ButtonFrame).
+//! Hello on the core linking `driver_flex_buttons_without_inline` (block + flex).
 mod frame;
 
 frame::first_frame!(

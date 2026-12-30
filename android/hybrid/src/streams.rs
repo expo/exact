@@ -26,6 +26,16 @@ impl Session {
         loop {
             let turn = self.engine.next_turn_index();
             for command in self.engine.take_stream_commands() {
+                if let StreamCommand::Start {
+                    id, ref headers, ..
+                } = command
+                {
+                    if headers.iter().any(|(_, value)| value.contains('\u{1}')) {
+                        let why = "Remove the secret header from the event stream source";
+                        self.stream_input(id, StreamInput::Refused(why), now_ms);
+                        continue;
+                    }
+                }
                 encode(command, &mut frame);
             }
             if self.engine.next_turn_index() == turn {

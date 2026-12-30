@@ -30,6 +30,7 @@ public class RectF {
         bottom = b;
     }
     public void set(RectF r) { set(r.left, r.top, r.right, r.bottom); }
+    public void offset(float x, float y) { set(left + x, top + y, right + x, bottom + y); }
     public void setEmpty() { set(0, 0, 0, 0); }
     public boolean isEmpty() { return left >= right || top >= bottom; }
     public boolean contains(float x, float y) { return x >= left && x < right && y >= top && y < bottom; }

@@ -5,9 +5,9 @@ mod ring;
 pub mod speaker;
 pub mod wav;
 
-#[cfg(target_os = "android")]
+#[cfg(any(test, target_os = "android"))]
 mod output;
-#[cfg(target_os = "android")]
+#[cfg(any(test, target_os = "android"))]
 #[path = "../../../game/android/surface-ffi/src/stream.rs"]
 #[allow(dead_code)] // A game also pauses its stream and reads its rate.
 mod stream;

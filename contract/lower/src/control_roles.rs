@@ -146,7 +146,11 @@ pub(crate) fn unreachable(
     }
     let mut said: Vec<(String, String, &str)> = Vec::new();
     let mut found: Vec<Found> = Vec::new();
-    for target in &targets {
+    // Where a token of the design does colour a control, also on a host that this check leaves out.
+    let mut kept: Vec<(&str, String, Vec<&str>)> = Vec::new();
+    let mut all = cx.targets.clone();
+    all.sort_by_key(|t| CONTROL_HOSTS.iter().position(|h| *h == t.name));
+    for target in &all {
         // A target with no column (tvOS, watchOS: not D9's hosts) is not
         // judged; nor the terminal, which draws no colour at all (its
         // column says so, for the table's reader, not for every app).
@@ -162,9 +166,6 @@ pub(crate) fn unreachable(
                 None => row.control.to_string(),
             };
             let (fidelity, why) = row.hosts[host];
-            if fidelity != Fidelity::None {
-                continue;
-            }
             // The first use the parameter reaches, and where it is set.
             // A timed progress is the web's bar and every other host's spinner.
             let timed = match (control.as_str(), target.name.as_str()) {
@@ -188,6 +189,23 @@ pub(crate) fn unreachable(
             let Some((first, set)) = reached else {
                 continue;
             };
+            let token = match row.parameter {
+                "accent-color" => "AccentColor",
+                field => field,
+            };
+            let host = host_name(&target.name);
+            if fidelity != Fidelity::None {
+                let named = plural(&control);
+                match kept.iter_mut().find(|k| k.0 == token && k.1 == named) {
+                    _ if role(token) != Some(set) => {}
+                    Some(k) => k.2.push(host),
+                    None => kept.push((token, named, vec![host])),
+                }
+                continue;
+            }
+            let Some(target) = targets.iter().find(|t| t.name == target.name) else {
+                continue;
+            };
             let key = (target.name.clone(), control.clone(), row.parameter);
             if said.contains(&key) {
                 continue;
@@ -201,7 +219,7 @@ pub(crate) fn unreachable(
                 None => {
                     found.push(Found {
                         parameter: row.parameter,
-                        role: role("AccentColor") == Some(set),
+                        token: (role(token) == Some(set)).then_some(token),
                         span: set,
                         line: first.line,
                         parts: Vec::new(),
@@ -217,7 +235,6 @@ pub(crate) fn unreachable(
             // A control and its state that the host leaves alike (a range
             // and a disabled range) are one part, and so are the hosts that
             // leave the same controls alike.
-            let host = host_name(&target.name);
             let named = plural(&control);
             if let Some(p) = f
                 .parts
@@ -245,7 +262,7 @@ pub(crate) fn unreachable(
     for f in found {
         out.push(LowerError {
             id: "forma-unreachable",
-            message: f.message(),
+            message: f.message(&kept),
             span: f.span,
         });
     }
@@ -255,8 +272,8 @@ pub(crate) fn unreachable(
 /// host and control that does not honour it.
 struct Found<'t> {
     parameter: &'static str,
-    /// The design's `AccentColor` sets it.
-    role: bool,
+    /// The design's token that sets it.
+    token: Option<&'static str>,
     span: Span,
     line: u32,
     parts: Vec<Part<'t>>,
@@ -271,7 +288,7 @@ struct Part<'t> {
 }
 
 impl Found<'_> {
-    fn message(&self) -> String {
+    fn message(&self, kept: &[(&str, String, Vec<&str>)]) -> String {
         let mut hosts: Vec<&str> = Vec::new();
         for h in self.parts.iter().flat_map(|p| &p.hosts) {
             if !hosts.contains(h) {
@@ -303,10 +320,19 @@ impl Found<'_> {
                 )
             }
         };
+        let takes: Vec<String> = kept
+            .iter()
+            .filter(|(token, ..)| self.token == Some(token))
+            .map(|(_, control, hosts)| format!("{control} on {}", and(hosts)))
+            .collect();
         // A token of another name reaches no control, so it promises nothing on one.
-        let instead = match self.role {
-            true => ". The other controls take it, so leave it if the platform's look is fine on these; for a colour of your own boxes and text alone, name the token otherwise, as in `brand.accent`",
-            false => "",
+        let instead = match self.token {
+            Some(token) if !takes.is_empty() => format!(
+                ". Keep `{token}`: under another name it no longer colours {}",
+                takes.join(", ").replace("the web's", "the web")
+            ),
+            Some("AccentColor") => ". The other controls take it, so leave it if the platform's look is fine on these; for a colour of your own boxes and text alone, name the token otherwise, as in `brand.accent`".into(),
+            _ => String::new(),
         };
         format!(
             "{body} (the first at line {}){instead}{}",

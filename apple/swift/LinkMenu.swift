@@ -6,6 +6,8 @@ import UIKit
   -> (UInt32, String)?
 { nil }
 
+@MainActor private func menuOwner(_: some UIView, _: Snapshot, _ id: UInt32) -> UInt32? { id }
+
 @MainActor
 class LinkMenu: UIContextMenuInteraction {
   // Two different links can produce identical visible actions. The menu
@@ -123,13 +125,15 @@ class LinkMenu: UIContextMenuInteraction {
 
   /// The element whose `contextmenu` action runs before the menu opens, and the value of the event.
   func action(_ host: SessionView, _ point: CGPoint) -> (UInt32, String)? {
-    linkContext(host, self, point) ?? (id, "")
+    if let scene = host.snapshot, menuOwner(host, scene, id) != id { return (id, "") }
+    return linkContext(host, self, point) ?? (id, "")
   }
 
   func source(_ host: SessionView) -> ExactSceneNode? {
     guard let view, view.window != nil, (view as? UIControl)?.isEnabled != false,
       host.views[id] === view, let snapshot = host.snapshot,
-      let binding: ExactSceneContextMenu = snapshot.row(id, .contextmenu)
+      let owner = menuOwner(host, snapshot, id),
+      let binding: ExactSceneContextMenu = snapshot.row(owner, .contextmenu)
     else { return nil }
     if view is UIControl {
       guard snapshot.acceptsTarget(id, generation: generation) else { return nil }
@@ -155,7 +159,10 @@ class LinkMenu: UIContextMenuInteraction {
 func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {
   let current = view.interactions.first { $0 is LinkMenu } as? LinkMenu
   let binding: ExactSceneContextMenu? = node.flatMap { node in
-    host.snapshot.flatMap { holdMenu($0, node.node) == nil ? $0.row(node.node, .contextmenu) : nil }
+    guard let scene = host.snapshot, holdMenu(scene, node.node) == nil,
+      let owner = menuOwner(host, scene, node.node)
+    else { return nil }
+    return scene.row(owner, .contextmenu)
   }
   let sameLink = current?.id == node?.node && current?.generation == node?.generation
   if binding != nil && sameLink && current?.delegate === host { return }
@@ -164,13 +171,7 @@ func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) 
 }
 
 extension SessionView: UIContextMenuInteractionDelegate {
-  fileprivate var canResolveMenuNow: Bool {
-    #if FIELD
-      postedRuns == 0
-    #else
-      true
-    #endif
-  }
+  fileprivate var canResolveMenuNow: Bool { postedRuns == 0 }
 
   func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
@@ -202,7 +203,9 @@ extension SessionView: UIContextMenuInteractionDelegate {
       guard let self, let link else { return nil }
       return LinkMenu.menu(self, link, providers.actions)
     }
-    let binding: ExactSceneContextMenu? = snapshot?.row(link.id, .contextmenu)
+    let binding: ExactSceneContextMenu? = snapshot.flatMap { scene in
+      menuOwner(self, scene, link.id).flatMap { scene.row($0, .contextmenu) }
+    }
     configuration.preferredMenuElementOrder = menuElementOrder(binding?.menu_order)
     return configuration
   }

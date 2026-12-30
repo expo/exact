@@ -183,29 +183,11 @@ private func checkThumbnail() {
   precondition(p[0] > 240 && p[2] < 15 && p[4] < 15 && p[6] > 240)
 }
 
-struct MotionLinearStop: Equatable { let input, output: Float }
-enum MotionEasingSpec: Equatable {
-  case piecewiseLinear([MotionLinearStop])
-  case steps(Int, UInt8)
-  case linear, ease, easeIn, easeOut, easeInOut
-  case cubicBezier(Float, Float, Float, Float)
-}
-struct MotionStopSpec: Equatable {
-  let offset: Float
-  let easing: MotionEasingSpec?
-  let opacity: Float?
-  var scale: SIMD2<Float>?
-}
-struct MotionAnimSpec: Equatable {
-  let name: String
-  let durationMs: Float
-  let delayMs: Float
-  let iterations: Float
-  let infinite: Bool
-  let direction: UInt8
-  let fillMode: UInt8
-  let easing: MotionEasingSpec
-  let stops: [MotionStopSpec]
+extension MotionStopSpec {
+  init(offset: Float, easing: MotionEasingSpec?, opacity: Float?) {
+    self.init(offset: offset, easing: easing, opacity: opacity,
+      translate: nil, scale: nil, rotate: nil, background: nil)
+  }
 }
 @MainActor final class TrackHost: AppleKeyframeTracks {}
 
@@ -292,7 +274,7 @@ struct ParityMain {
       MotionLinearStop(input: 0, output: 0.25), MotionLinearStop(input: 1, output: 0.75),
     ])
     let multi = MotionAnimSpec(
-      name: "segments", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
+      name: "segments", durationMs: 300, delayMs: 0, iterations: 1, infinite: false, paused: false,
       direction: 0, fillMode: 0, easing: partial, stops: [
         MotionStopSpec(offset: 0, easing: nil, opacity: 0),
         MotionStopSpec(offset: 0.25, easing: nil, opacity: 0.5),
@@ -311,7 +293,7 @@ struct ParityMain {
     precondition(stepped.evaluate(at: 0.499) == 0 && stepped.evaluate(at: 0.5) == 0.5)
     precondition(stepped.reversed() == .steps(2, 0))
     let mixed = MotionAnimSpec(
-      name: "mixed", durationMs: 200, delayMs: 0, iterations: 1, infinite: false,
+      name: "mixed", durationMs: 200, delayMs: 0, iterations: 1, infinite: false, paused: false,
       direction: 0, fillMode: 0, easing: .linear, stops: [
         MotionStopSpec(offset: 0, easing: stepped, opacity: 0),
         MotionStopSpec(offset: 0.5, easing: nil, opacity: 1),
@@ -323,14 +305,14 @@ struct ParityMain {
 
     let specs: [MotionAnimSpec] = [
       MotionAnimSpec(
-        name: "empty", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
+        name: "empty", durationMs: 300, delayMs: 0, iterations: 1, infinite: false, paused: false,
         direction: 0, fillMode: 0, easing: .ease, stops: []),
       MotionAnimSpec(
-        name: "mid-only", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
+        name: "mid-only", durationMs: 300, delayMs: 0, iterations: 1, infinite: false, paused: false,
         direction: 0, fillMode: 1, easing: .easeInOut,
         stops: [MotionStopSpec(offset: 0.5, easing: .cubicBezier(0.22, 1.2, 0.36, -0.1), opacity: 0.2)]),
       MotionAnimSpec(
-        name: "dup-end", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
+        name: "dup-end", durationMs: 300, delayMs: 0, iterations: 1, infinite: false, paused: false,
         direction: 0, fillMode: 1, easing: .easeOut,
         stops: [
           MotionStopSpec(offset: 0.0, easing: nil, opacity: 0.1),
@@ -341,7 +323,7 @@ struct ParityMain {
           MotionStopSpec(offset: 1.0, easing: nil, opacity: 0.95),
         ]),
       MotionAnimSpec(
-        name: "zero-only", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
+        name: "zero-only", durationMs: 300, delayMs: 0, iterations: 1, infinite: false, paused: false,
         direction: 0, fillMode: 1, easing: .ease,
         stops: [MotionStopSpec(offset: 0.0, easing: .cubicBezier(0.0, 0.0, 0.0, 1.0), opacity: 0.0)]),
     ]
@@ -366,7 +348,7 @@ struct ParityMain {
     // Missing endpoints use the resting value. In reverse each interval uses
     // the mirrored easing of its original starting stop.
     let sparse = MotionAnimSpec(
-      name: "sparse", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
+      name: "sparse", durationMs: 300, delayMs: 0, iterations: 1, infinite: false, paused: false,
       direction: 0, fillMode: 0, easing: .linear, stops: [
         MotionStopSpec(offset: 0, easing: nil, opacity: nil),
         MotionStopSpec(offset: 0.25, easing: .easeIn, opacity: 0.2),
@@ -462,7 +444,7 @@ struct ParityMain {
 "#;
     let main_path = dir.join("ParityMain.swift");
     let bin_path = dir.join("parity");
-    fs::write(&main_path, main_src).unwrap();
+    fs::write(&main_path, [exact_scene::MOTION_SWIFT, main_src].join("\n")).unwrap();
 
     let compile = Command::new("xcrun")
         .args(["swiftc", "-O", "-o"])

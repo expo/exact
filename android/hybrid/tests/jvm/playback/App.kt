@@ -41,6 +41,7 @@ class PendingIntent(val intent: Intent) {
     companion object {
         const val FLAG_IMMUTABLE = 1
         const val FLAG_UPDATE_CURRENT = 2
+        fun getBroadcast(context: Context, request: Int, intent: Intent, flags: Int) = PendingIntent(intent)
         fun getService(context: Context, request: Int, intent: Intent, flags: Int) = PendingIntent(intent)
     }
 }

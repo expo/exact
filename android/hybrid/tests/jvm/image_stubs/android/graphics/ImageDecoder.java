@@ -1,22 +1,25 @@
 package android.graphics;
 
+import android.content.res.AssetFileDescriptor;
 import android.content.res.AssetManager;
 import android.util.Size;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.Callable;
 import javax.imageio.ImageIO;
 
 // Keep the source dimensions separate from the requested thumbnail. As on Android, a smaller
 // size leaves out rows and columns of a PNG. Two file names stand for errors of the platform.
 public class ImageDecoder {
-    public record Source(File file, byte[] bytes) {}
+    public record Source(File file, Callable<byte[]> bytes) {}
     public record ImageInfo(Size getSize, String getMimeType) {}
     private int width, height;
 
     public void setAllocator(int allocator) {}
     public void setMemorySizePolicy(int policy) {}
+    public void setTargetColorSpace(ColorSpace space) {}
     public void setTargetSize(int width, int height) {
         this.width = width;
         this.height = height;
@@ -35,14 +38,23 @@ public class ImageDecoder {
     public static Source createSource(ByteBuffer buffer) {
         byte[] bytes = new byte[buffer.remaining()];
         buffer.get(bytes);
-        return new Source(null, bytes);
+        return new Source(null, () -> bytes);
+    }
+
+    public static Source createSource(Callable<AssetFileDescriptor> open) {
+        return new Source(null, () -> open.call().file.rest);
     }
 
     public static Bitmap decodeBitmap(Source source, OnHeaderDecodedListener listener) throws IOException {
         String name = source.file() == null ? "" : source.file().getName();
         if (name.equals("too-large.png")) throw new OutOfMemoryError();
         if (name.equals("missing-method.png")) throw new NoSuchMethodError();
-        Object input = source.file() != null ? source.file() : new ByteArrayInputStream(source.bytes());
+        Object input;
+        try {
+            input = source.file() != null ? source.file() : new ByteArrayInputStream(source.bytes().call());
+        } catch (Exception error) {
+            throw new IOException(error);
+        }
         try (var stream = ImageIO.createImageInputStream(input)) {
             var readers = ImageIO.getImageReaders(stream);
             if (!readers.hasNext()) throw new IOException("invalid image");

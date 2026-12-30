@@ -13,7 +13,6 @@ import androidx.car.app.validation.HostValidator;
  * library, because Kotlin reads `final` from its own metadata and not from the method.
  */
 public abstract class CarAppService extends Service {
-    @Override
     public final synchronized IBinder onBind(Intent intent) {
         return new Binder() {
             @Override

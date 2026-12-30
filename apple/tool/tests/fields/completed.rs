@@ -1276,14 +1276,23 @@ fn paragraph_selection() -> Result<()> {
     let fixture = include_str!("paragraph.contract").replace(
         "  view:",
         r#"  state draft = "field"
+  state clears = 0
+  action clear:
+    removeAllRanges()
+    clears = clears + 1
   action moved(e: InputEvent):
     reading = `field ${e.selectionStart}:${e.selectionEnd}`
   view:"#,
     );
     let fixture = format!(
         r#"atom badge link="badge:"
-{fixture}      article user-select="text":
-        text "A  B\nC" selectionchange=capture white-space="normal" width=240
+{fixture}      button "Clear" press=clear retainFocus=true
+      text `clears ${{clears}}`
+      column user-select="text":
+        text "Grouped"
+        text "lines"
+      article user-select="text":
+        text "🌊é  B\nC" selectionchange=capture white-space="normal" width=240
         button "Save phrase" press=save -exact-menu="selection"
       text "By [Red](badge:1) now" markup="markdown" atoms="badge" atomFaces=[] user-select="text" selectionchange=capture width=240
       button "Save label" press=save -exact-menu="selection"
@@ -1295,4 +1304,21 @@ fn paragraph_selection() -> Result<()> {
     let field =
         r#"      textarea bind=draft selectionchange=moved aria-label="Draft" width=240 height=40"#;
     run_editors("a-edit-rotor", &format!("{fixture}{field}\n"))?.delete()
+}
+
+#[test]
+#[ignore = "clears a shaped label on the iOS simulator"]
+fn clear_shaped_selection() -> Result<()> {
+    run_editors(
+        "clear-shaped",
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Shaped" text-wrap-style="balance" color="red" width=200
+      button "Clear" press=clear
+"#,
+    )?
+    .delete()
 }

@@ -9,7 +9,10 @@ struct SchemeReading: Equatable {
   /// The bits of the display settings that the app asks for.
   var display: UInt32 = 0
 
-  mutating func read(fullscreen: Bool) { self.fullscreen = fullscreen }
+  mutating func read(fullscreen: Bool) {
+    self.fullscreen = fullscreen
+    display = withGlassAvailability(display)
+  }
 }
 
 struct SchemeObservation {
@@ -68,3 +71,5 @@ extension WindowSource {
     }
   }
 }
+
+@inline(__always) private func withGlassAvailability<T>(_ bits: T) -> T { bits }

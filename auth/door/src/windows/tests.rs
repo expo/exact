@@ -725,3 +725,17 @@ fn an_input_acts_on_a_persisted_state_before_the_wake() {
     app.post(A, "look", None);
     assert_eq!(app.engine(A).slot("seen"), Some(&Value::str("hidden")));
 }
+
+#[test]
+fn forget_removes_the_account_choice() {
+    let plan = contract::compile(
+        "component App:\n  state units = \"C\" persist\n  view:\n    text units\n",
+    )
+    .unwrap();
+    let id = SlotsId(0);
+    let store = Settings::default();
+    store.save(&plan, id, &Value::str("F"));
+    assert_eq!(store.load(&plan, id), Some(Value::str("F")));
+    store.forget(&plan, id, &Value::str("C"));
+    assert_eq!(store.load(&plan, id), None);
+}

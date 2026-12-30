@@ -11,6 +11,7 @@ exact-grants = { path = "../../grants" }
 exact-native-cache = { path = "../native-cache" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-js-admit = { path = "../admit" }
+exact-js-api = { path = "../api" }
 exact-js-ibex-compile = { path = "../ibex-compile" }
 exact-js-prelude = { path = "../prelude" }
 oxc_allocator.workspace = true

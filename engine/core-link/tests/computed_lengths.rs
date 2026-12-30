@@ -913,3 +913,29 @@ fn only_a_field_or_an_entry_that_is_applied_at_once_is_refused() {
     let joined = "      view height=`calc(10vw + ${entries.at(index) ?? \"0px\"})`\n";
     assert_eq!(refusals(&sizes(&state, copy, joined)).len(), 1);
 }
+
+#[test]
+fn shared_action_calls_link_the_length_passed_by_the_caller() {
+    let source = format!(
+        r#"component App:
+  state n = 1
+  state size = "1px"
+  action keep(head: string, end: string):
+{}    size = head + end
+  action pick:
+    keep("calc(2vw - ", `${{n}}px)`)
+  view:
+    column:
+      button "Pick" press=pick
+      view height=size
+"#,
+        (0..13)
+            .map(|n| format!("    let n{n} = {n}\n"))
+            .collect::<String>()
+    );
+    let plan = contract::compile(&source).unwrap();
+    assert!(!plan.uses_components_format());
+    let links = exact_core_link::emit(&plan).unwrap();
+    assert!(links.contains("\"calc(2vw - \", \"px)\""));
+    assert!(links.contains("op::call_action_prop"));
+}

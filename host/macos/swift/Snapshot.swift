@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@inline(__always) private func macSidebarRoot<T>(_: T, _: UInt32) -> Bool { false }
+
 extension Snapshot {
   /// Whether a page that no entry names is on the screen. It can stay mounted and hidden.
   func showsOutsideStack(_ page: UInt32) -> Bool {
@@ -33,7 +35,12 @@ extension Snapshot {
     var at = Int64(id)
     while at >= 0 {
       let cur = UInt32(at)
-      if hiddenRoots.contains(cur) { return true }
+      if hiddenRoots.contains(cur) {
+        // An image hides its descendants. Only aria-hidden hides the image itself.
+        if !macosHasImageRole || cur != id { return true }
+        let authored: ExactSceneAuthored? = row(id, .authored)
+        if (authored?.state ?? 0) & sceneHidden != 0 { return true }
+      }
       at = exact_snapshot_parent(raw, cur)
     }
     return false
@@ -56,6 +63,7 @@ extension Snapshot {
     let live = seenTables
     let base = baseTier(n, live)
     if base != .view && isBox {
+      if macSidebarRoot(self, n.node) { return .view }
       if live & SceneTable.authoredBit != 0 {
         let role = role(n.node)
         // The compiler hides the texts it joins into a name, so only this box can say them.
@@ -70,7 +78,7 @@ extension Snapshot {
       if (live & SceneTable.advisoryTitleBit != 0 && macHasTitle(self, n.node))
         || ((n.flags & SceneFlag.nativeContextMenu != 0 || live & SceneTable.contextMenuBit != 0)
           && appContextTarget(self, n))
-        || n.flags & SceneFlag.nativeHover != 0
+        || n.flags & SceneFlag.nativeHover != 0 || hasHoverLook(self, n.node)
         || (live & SceneTable.pointerTargetBit != 0 && macHasPointerTarget(self, n.node))
         || macKeepsEditor(self, n.node)
       {
@@ -96,9 +104,17 @@ extension Snapshot {
     }
     try applyRows(revision)
     let hidden = sceneApplyHiddenRoots(
-      revision, exact_revision_header(revision.raw)!, into: &hiddenRoots)
+      revision, exact_revision_header(revision.raw)!, into: &hiddenRoots
+    ) { row in
+      guard macosHasImageRole, row.role == SceneRole.image.rawValue,
+        let kind = self.node(row.node)?.kind
+      else { return false }
+      return kind == SceneKind.box.rawValue || kind == SceneKind.pressable.rawValue
+    }
     return displayChanges.isEmpty ? hidden : hidden + displayChanges
   }
 }
 
 @inline(__always) private func macCollectionRole<T>(_: T) -> Bool { false }
+
+private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }

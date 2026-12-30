@@ -61,6 +61,14 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
             assert_eq!(flags.contains("exact_app_upload"), app_upload);
             assert_eq!(flags.contains("exact_app_download"), app_download);
             assert_eq!(flags.contains("exact_app_secrets"), app_secrets);
+            assert!(!flags.contains("exact_delivery_check"));
+            let updates = Configuration {
+                delivery_check: true,
+                ..config
+            };
+            assert!(updates
+                .rust_flags(fixed, false)
+                .contains("exact_delivery_check"));
         }
         let flags = Configuration::for_plan(&plan, true)
             .rust_flags(Host::Resident(ResidentKind::Canvas), true);
@@ -342,6 +350,7 @@ fn canvas_input_only_registry_matches_the_product_capture_entries() {
             completion: true,
             commands: true,
             autofocus: true,
+            number: false,
             next: false,
             prompt_return: false,
             image_queue_probe: false,
@@ -543,7 +552,7 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
 }
 
 #[test]
-fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
+fn resident_canvas_captures_presses_and_hover_without_a_reader_in_the_initial_plan() {
     let plan = contract::compile(include_str!("../../tests/canvas/resident/app.contract")).unwrap();
     let standalone = Host::Standalone {
         declares_activities: false,
@@ -564,6 +573,19 @@ fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
         let swift = config
             .swift_input_flags()
             .any(|flag| flag == "CANVAS_FIELD_EVENTS");
+        assert_eq!(config.hover_look, resident);
+        assert_eq!(rust.contains("exact_hover_pointer"), resident);
+        assert_eq!(rust.contains("exact_pointer_events"), resident);
+        assert_eq!(rust.contains("exact_pointer_samples"), resident);
+        assert_eq!(rust.contains("exact_touch_facts"), resident);
+        assert_eq!(rust.contains("exact_context_events"), resident);
+        assert_eq!(config.hover, resident);
+        if let Host::Resident(kind) = host {
+            assert!(config
+                .resident_swift_defines(kind)
+                .iter()
+                .any(|flag| flag == "HOVER"));
+        }
         assert_eq!(rust.contains("exact_press_detail"), resident);
         assert_eq!(rust.contains("exact_canvas_field_events"), resident);
         assert_eq!(swift, resident);
@@ -600,8 +622,12 @@ fn a_development_host_takes_the_keys_of_the_apps_canvas() {
 }
 
 #[test]
-fn canvas_composition_uses_the_shown_native_entry() {
-    for handler in ["input=edit", "compositionend=finish"] {
+fn canvas_inline_cancel_and_composition_use_the_shown_native_entry() {
+    for handler in [
+        "value=text input=edit",
+        "value=text compositionend=finish",
+        r#"type="search" bind=text cancel=clear"#,
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state text = ""
@@ -609,10 +635,12 @@ fn canvas_composition_uses_the_shown_native_entry() {
     text = value
   action finish(value: string):
     text = value
+  action clear:
+    text = ""
   view:
     column:
       canvas surface=rectangle(2) width=12 height=12
-      input value=text {handler} aria-label="Word"
+      input {handler} aria-label="Word"
 "#
         ))
         .unwrap();
@@ -763,7 +791,7 @@ fn one_library_links_the_crate_once_for_its_drawer_and_its_queries() {
     let contract::PortCompiled::Ordinary(plan, _) = plan.unwrap() else {
         panic!("expected an ordinary plan");
     };
-    let queries = queries::select(&app, "caltrain-logic", &plan, false).unwrap();
+    let queries = queries::select(&app, "caltrain-logic", false).unwrap();
     let host = Host::Standalone {
         declares_activities: false,
         ibex_carrier: false,
@@ -829,6 +857,40 @@ fn canvas_keyboard_context_follows_the_plan_or_reload_capability() {
                 flags.contains("exact_keyboard_context"),
                 resident || selected
             );
+        }
+    }
+}
+
+#[test]
+fn canvas_links_the_pointer_readers_its_handlers_need() {
+    let recipe = prebuilt::Recipe::new(ResidentKind::Canvas);
+    for (handler, field, facts, samples) in [
+        ("pointerdown", "e.offsetX", false, false),
+        ("pointerdown", "e.width", true, false),
+        ("pointermove", "e.width + e.samples.length", true, true),
+        ("contextmenu", "e.height", true, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state n = 0
+  action read(e: PointerEvent):
+    n = {field}
+  view:
+    column {handler}=read:
+      canvas surface=rectangle(36, "red") width=100 height=32
+"#
+        ))
+        .unwrap();
+        let flags = recipe.rust_flags(false, Some(Configuration::for_plan(&plan, false)));
+        let menu = handler == "contextmenu";
+        for (flag, needed) in [
+            ("exact_touch_facts", facts),
+            ("exact_pointer_events", !menu),
+            ("exact_context_events", menu),
+            ("exact_pointer_samples", samples),
+            ("exact_canvas_field_events", true),
+        ] {
+            assert_eq!(flags.contains(flag), needed, "{handler} {flag}");
         }
     }
 }

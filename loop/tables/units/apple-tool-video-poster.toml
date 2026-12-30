@@ -1,0 +1,19 @@
+check = "cargo test -p exact-apple-tool --test images -- --ignored --nocapture --test-threads=1 --exact video_poster_waits_for_a_frame product::image_product_shows_a_video_poster_until_the_film_plays"
+
+builds = "Build the video poster fixtures for the simulator."
+exclusive = ["simulator", "cache:apple-session"]
+simulator_slots = 1
+
+prebuilt = ["cache:apple-simulator"]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple", "scene", "engine", "apps/apple-images", "host/macos/tests/mail/clip.mp4"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "Check that a video keeps its poster until the first frame in the image loader and the release app."

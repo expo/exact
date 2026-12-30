@@ -83,7 +83,67 @@ pub struct LayoutReads {
 
 #[cfg(not(exact_core_no_std))]
 impl LayoutReads {
-    pub(super) fn of(used: &crate::Counts) -> Self {
+    /// Contract permits layout reads only in actions. Ordinary calls are
+    /// inlined. A shared component callback may resolve to any of its bindings.
+    /// Visit those actions once, even when callbacks form a cycle.
+    pub(super) fn action(plan: &Plan, root: ActionsId) -> bool {
+        use exact_plan::Stdlib::*;
+        let mut todo = vec![root];
+        let mut next = 0;
+        while let Some(&id) = todo.get(next) {
+            next += 1;
+            let mut enqueue = |action| {
+                if !todo.contains(&action) {
+                    todo.push(action);
+                }
+            };
+            if let Some((def, index)) = plan.component_action_prop(id) {
+                for frame in &plan.component_use_frames {
+                    if plan.component_use(frame.use_id).def == def {
+                        if let Some(arg) = frame.action_args.iter().nth(index as usize) {
+                            enqueue(plan.component_use_action(arg).target);
+                        }
+                    }
+                }
+            }
+            // A result can run a receiver chosen by the previous visit.
+            #[cfg(exact_route_results)]
+            if plan.route_results.iter().any(|r| r.action == id) {
+                return true;
+            }
+            let body = plan.code_at(plan.action(id).body);
+            for step in exact_plan::bytecode::transitive_instructions(plan, &body) {
+                let step = step.expect("validated action");
+                match step.op {
+                    Opcode::CallActionProp => enqueue(ActionsId(step.args[0] as u32)),
+                    Opcode::Call => {
+                        let call = exact_plan::Stdlib::from_wire(step.args[0] as u8);
+                        if matches!(
+                            call,
+                            Some(
+                                Frame
+                                    | Measure
+                                    | RangeFrame
+                                    | ScrollMetrics
+                                    | LangOf
+                                    | ElementFromPoint
+                                    | ElementsFromPoint
+                            )
+                        ) {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
+    /// Collections keep the reader for hooks that evaluate arguments outside the plan.
+    pub const LINKED: bool = cfg!(exact_layout_reads);
+
+    pub fn of(used: &crate::Counts) -> Self {
         let langs = used.contains_key("stdlib.langOf");
         let reads = ["frame", "measure", "rangeFrame", "scrollMetrics"];
         let points = crate::support::POINT_KEYS

@@ -70,7 +70,7 @@ impl Lowerer<'_> {
             }),
             None => {
                 self.b.keyframes(name, &rule.css());
-                self.note_lists(&lists);
+                self.note_lists(&lists, true);
             }
         }
     }
@@ -164,7 +164,7 @@ impl Lowerer<'_> {
         for rule in rules {
             if rule.stays {
                 self.b.keyframes(&rule.name, &rule.list.css());
-                self.note_lists(&rule.lists);
+                self.note_lists(&rule.lists, true);
                 continue;
             }
             self.b.keyframes(&rule.name, &rule.rows.css());

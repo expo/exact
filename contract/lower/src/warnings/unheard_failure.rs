@@ -16,7 +16,11 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     let root = &checked.expanded.root;
     let silent = |m: &&MutationDecl| m.then.is_some() && m.failed.is_none();
     let mut unheard: Vec<_> = root.mutations.iter().filter(silent).collect();
-    unheard.retain(|m| !heard(root, &m.name));
+    if unheard.is_empty() {
+        return;
+    }
+    let heard = heard(root);
+    unheard.retain(|m| !heard.contains(&*m.name));
     if unheard.is_empty() {
         return;
     }
@@ -73,34 +77,103 @@ fn by_hand<'a>(checked: &'a Checked<'_>) -> BTreeSet<&'a str> {
     sent
 }
 
-/// Whether anything reads that `name` failed. A view does so too with `!pending(name) && held`:
+/// The names whose failure something reads. A view does so too with `!pending(name) && held`:
 /// the wait is over and the answer did not clear `held`.
-fn heard(root: &Component, name: &str) -> bool {
-    let is = |e: &Expr| matches!(e, Expr::Ident(n, _) if n == name);
-    let over = |e: &Expr| {
-        matches!(e, Expr::Unary(UnOp::Not, e, _)
-        if matches!(&**e, Expr::Call(call, args, _) if call == "pending" && args.iter().any(is)))
+fn heard<'a>(root: &'a Component) -> BTreeSet<&'a str> {
+    #[cfg(test)]
+    HEARD_WALKS.set(HEARD_WALKS.get() + 1);
+    let mut names = BTreeSet::new();
+    let idents = |args: &'a [Expr]| {
+        args.iter().filter_map(|arg| match arg {
+            Expr::Ident(name, _) => Some(&**name),
+            _ => None,
+        })
     };
-    let mut heard = Node::walk(&root.view).any(|n| match n {
-        Node::MatchArms {
-            outcome: Some(o), ..
-        } => o.name == name,
-        Node::When {
-            cond: e @ Expr::Binary(BinOp::And, ..),
-            ..
-        } => e.walk().any(over),
-        _ => false,
-    });
-    exprs(root, &mut |e| {
-        heard |= e.walk().any(|e| match e {
-            Expr::Call(call, args, _) => {
-                matches!(&**call, "failed" | "failure") && args.iter().any(is)
-            }
-            Expr::EnumMatch {
+    for n in Node::walk(&root.view) {
+        match n {
+            Node::MatchArms {
                 outcome: Some(o), ..
-            } => o.name == name,
-            _ => false,
-        });
+            } => {
+                names.insert(&*o.name);
+            }
+            Node::When {
+                cond: e @ Expr::Binary(BinOp::And, ..),
+                ..
+            } => {
+                for expr in e.walk() {
+                    let Expr::Unary(UnOp::Not, inner, _) = expr else {
+                        continue;
+                    };
+                    let Expr::Call(call, values, _) = &**inner else {
+                        continue;
+                    };
+                    if call == "pending" {
+                        names.extend(idents(values));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    exprs(root, &mut |e| {
+        for expr in e.walk() {
+            match expr {
+                Expr::Call(call, values, _) if matches!(&**call, "failed" | "failure") => {
+                    names.extend(idents(values))
+                }
+                Expr::EnumMatch {
+                    outcome: Some(o), ..
+                } => {
+                    names.insert(&*o.name);
+                }
+                _ => {}
+            }
+        }
     });
-    heard
+    names
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static HEARD_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_requests_share_one_search_for_what_is_heard() {
+        let source = r#"type Ack = { ok: bool }
+source save(name: string) -> Ack:
+  url "https://choir.example/save"
+  method "POST"
+  body json
+component App:
+  state note = ""
+  mutation first as shape Ack then done
+  mutation second as shape Ack then done
+  mutation third as shape Ack then done
+  action keep:
+    send first = save("a")
+    send second = save("b")
+    send third = save("c")
+  action done:
+    note = "Saved"
+  view:
+    column:
+      text note
+      if failed(second):
+        text "Not saved"
+      button "Keep" press=keep
+"#;
+        let file = contract_syntax::parse(source).unwrap();
+        let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
+        let mut warnings = Vec::new();
+        HEARD_WALKS.set(0);
+        check(&checked, &mut warnings);
+        assert_eq!(HEARD_WALKS.get(), 1);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains("`first`, `third`"));
+    }
 }

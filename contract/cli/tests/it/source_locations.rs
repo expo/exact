@@ -1,14 +1,14 @@
 //! Original file/range diagnostics across imports and compiler passes.
 
+use crate::folder::Folder;
 #[cfg(unix)]
 use std::path::Path;
 use std::{path::PathBuf, process::Command};
 
-struct App(PathBuf);
+struct App(Folder);
 impl App {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("exact-source-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+    fn new() -> Self {
+        let path = Folder::new();
         Self(path)
     }
     fn write(&self, name: &str, source: &str) -> PathBuf {
@@ -45,15 +45,10 @@ impl App {
         error
     }
 }
-impl Drop for App {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
 
 #[test]
 fn conditional_action_bindings_name_the_callers_file_and_binding() {
-    let app = App::new("conditional-action-binding");
+    let app = App::new();
     let caller = "use Child from \"./child.contract\"\ncomponent Caller\n  state n = 0\n  state flag = true\n  action a\n    n = 1\n  action b\n    n = 2\n  view\n    Child(tap=flag ? a : b)\n";
     for handler in ["tap", "tap()"] {
         for provided in [false, true] {
@@ -105,7 +100,7 @@ fn conditional_action_bindings_name_the_callers_file_and_binding() {
 
 #[test]
 fn imported_type_analyze_and_lower_errors_keep_the_offending_token_range() {
-    let app = App::new("passes");
+    let app = App::new();
     for (source, pass, token) in [
         (
             "component Row\n  view\n    text missingName\n",
@@ -135,7 +130,7 @@ fn imported_type_analyze_and_lower_errors_keep_the_offending_token_range() {
 
 #[test]
 fn imported_lexer_parser_and_import_errors_name_their_own_file() {
-    let app = App::new("syntax");
+    let app = App::new();
     app.refuse(
         "component Row\n  view\n    text \"unterminated\n",
         "syntax",
@@ -199,7 +194,7 @@ fn spaces_around_template_expressions_leave_the_plan_unchanged() {
 
 #[test]
 fn transitive_imports_and_repeated_template_interpolations_keep_byte_columns() {
-    let app = App::new("templates");
+    let app = App::new();
     let root = app.write(
         "app.contract",
         "use Outer from \"./lib/outer.contract\"\ncomponent App\n  view\n    Outer()\n",
@@ -235,7 +230,7 @@ fn transitive_imports_and_repeated_template_interpolations_keep_byte_columns() {
 
 #[test]
 fn provided_root_source_is_not_reread_and_root_errors_keep_the_requested_path() {
-    let app = App::new("snapshot");
+    let app = App::new();
     let root = app.root();
     app.write(
         "lib/row.contract",
@@ -256,7 +251,7 @@ fn provided_root_source_is_not_reread_and_root_errors_keep_the_requested_path() 
 
 #[test]
 fn cli_build_and_types_print_the_imported_filename_once() {
-    let app = App::new("cli");
+    let app = App::new();
     let root = app.root();
     let row = app
         .write(
@@ -296,7 +291,7 @@ fn diamond(app: &App) -> PathBuf {
 
 #[test]
 fn diamonds_reuse_files_without_losing_name_checks_or_accepting_cycles() {
-    let app = App::new("diamond");
+    let app = App::new();
     let root = diamond(&app);
     contract::compile_path(&root).unwrap();
     // This lookup reaches an already completed file, but its requested name is still checked.
@@ -330,7 +325,7 @@ fn diamonds_reuse_files_without_losing_name_checks_or_accepting_cycles() {
 
 #[test]
 fn repeated_imports_check_the_dependency_exports_at_each_use_site() {
-    let app = App::new("repeated");
+    let app = App::new();
     app.write("leaf.contract", "fn leaf() -> number = 7\n");
     app.write(
         "lib.contract",
@@ -369,7 +364,7 @@ fn repeated_imports_check_the_dependency_exports_at_each_use_site() {
 
 #[test]
 fn repeated_names_along_an_import_chain_preserve_the_plan() {
-    let app = App::new("repeated-chain");
+    let app = App::new();
     for depth in (0..16).rev() {
         let imports = if depth == 15 {
             String::new()
@@ -392,7 +387,7 @@ fn repeated_names_along_an_import_chain_preserve_the_plan() {
 fn two_files_declarations_are_two_however_alike() {
     // A declaration's identity is its file and place, not its text (LLP
     // 1091 D7): one name from two files is refused even when they agree.
-    let app = App::new("duplicate");
+    let app = App::new();
     let root = app.write("app.contract", "use Row from \"./one.contract\"\nuse Row from \"./two.contract\"\ncomponent App\n  view\n    Row()\n");
     app.write("one.contract", "component Row\n  view\n    view width=1\n");
     app.write("two.contract", "component Row\n  view\n    view width=1\n");
@@ -415,7 +410,7 @@ fn two_files_declarations_are_two_however_alike() {
 #[cfg(unix)]
 #[test]
 fn symlink_aliases_share_identity_and_still_detect_cycles() {
-    let app = App::new("alias");
+    let app = App::new();
     let root = diamond(&app);
     std::os::unix::fs::symlink(Path::new("row.contract"), app.0.join("alias.contract")).unwrap();
     app.write(
@@ -444,7 +439,7 @@ fn symlink_aliases_share_identity_and_still_detect_cycles() {
 
 #[test]
 fn overlapping_import_subgraphs_keep_transitive_exports_and_source_identity() {
-    let app = App::new("overlapping-dag");
+    let app = App::new();
     for index in 0..28 {
         let imports: String = [index + 1, index + 2]
             .into_iter()

@@ -258,7 +258,7 @@ pub(crate) fn refused_error(error: Refused) -> Refusal { match error {
 
 /// A page's rows of bindings refused: a row of neither shape, or bindings the
 /// input crate refuses, with its own refusal.
-pub use crate::devices::{binding_row, bindings_refusal, wheel_unavailable};
+pub use crate::devices::{binding_row, bindings_refusal, shake_unavailable, wheel_unavailable};
 
 #[cfg(test)]
 #[path = "../tests/unit/refusal.rs"]

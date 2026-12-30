@@ -4,7 +4,7 @@
 //! times are read in `resident_times`, ignored: run it with `--release --
 //! --ignored --nocapture`.
 
-mod common;
+use crate::common;
 
 use exact_game_core::authoring::describe;
 use exact_game_scene_text::{bake, check, rewrite, Seed};

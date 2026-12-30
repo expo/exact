@@ -285,11 +285,14 @@ fn an_action_finds_what_shows_under_a_point() {
       button "Ask" press=ask testId="ask"
       text seen testId="seen"
       dialog id="ask" aria-label="Ask" width=200 height=100:
+        button "There" id="there" press=look("pile", 65, 305) testId="there"
         button "Behind" press=look("pile", 5, 5) testId="behind"
 "#,
     );
     let [feed, rail] = ["feed", "rail"].map(|name| scene.by_test_id(name).unwrap());
     assert!(scene.nodes[&rail].reports_scroll_x && !scene.nodes[&feed].reports_scroll_x);
+    let ask = scene.nodes[&scene.any_by_test_id("behind")[0]].parent;
+    let generation = scene.nodes[&ask].generation;
     let mut look = |session: &mut Session, name: &str| {
         // A dialog is not reachable from the page.
         let id = scene.any_by_test_id(name)[0];
@@ -313,7 +316,131 @@ fn an_action_finds_what_shows_under_a_point() {
     assert!(session.scroll(rail, 300., 3));
     assert_eq!(look(&mut session, "along"), "right: right rail");
     look(&mut session, "ask");
+    // The layout has the dialog at the top. Its window stands where the system puts it, and a row
+    // for a dialog that is gone changes nothing.
+    assert_eq!(look(&mut session, "behind"), "there: there ask");
+    let row = |generation: u32| {
+        let at = [60_f32, 300.].map(f32::to_le_bytes).concat();
+        [ask.to_le_bytes(), generation.to_le_bytes()]
+            .concat()
+            .into_iter()
+            .chain(at)
+            .collect::<Vec<_>>()
+    };
+    session.show_layers(&row(generation + 1));
+    assert_eq!(look(&mut session, "there"), "ask: ask");
+    session.show_layers(&row(generation));
+    assert_eq!(look(&mut session, "there"), "there: there ask");
     assert_eq!(look(&mut session, "behind"), "ask: ask");
+}
+
+/// A sheet shows its dialog from its corner, turned and scaled but without its `translate`.
+#[cfg(all(
+    exact_android_canvas,
+    exact_list_reveals,
+    exact_point_reads,
+    exact_transforms
+))]
+#[test]
+fn a_frame_and_a_point_agree_in_a_dialog_with_a_transform() {
+    let (mut session, mut scene) = mount(
+        r#"component App:
+  state seen = ""
+  action look(x: number, y: number):
+    let at = frame("there")
+    seen = `${at.x},${at.y} ${at.width}x${at.height} ${elementsFromPoint(x, y).join(" ")}`
+  view:
+    column width="100%" height="100%":
+      text seen testId="seen"
+      dialog id="ask" aria-label="Ask" width=200 height=100 translate="40px 20%" scale=0.5:
+        button "There" id="there" press=look(111, 326) width=100 height=40 testId="in"
+        button "Beside" press=look(105, 326) testId="beside"
+      button "Ask" commandfor="ask" command="show-modal" testId="open"
+"#,
+    );
+    let press = |session: &mut Session, scene: &mut wire::Mirror, name: &str| {
+        let id = scene.any_by_test_id(name)[0];
+        assert!(session.press(scene.revision, id, scene.nodes[&id].generation, 1));
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        let seen = scene.any_by_test_id("seen")[0];
+        scene.nodes[&seen].text.clone()
+    };
+    press(&mut session, &mut scene, "open");
+    let ask = scene.nodes[&scene.any_by_test_id("in")[0]].parent;
+    let generation = scene.nodes[&ask].generation;
+    let at = [60_f32, 300.].map(f32::to_le_bytes).concat();
+    session.show_layers(&[&ask.to_le_bytes()[..], &generation.to_le_bytes(), &at].concat());
+    let seen = press(&mut session, &mut scene, "in");
+    assert_eq!(seen, "110,325 50x20 there ask");
+    let seen = press(&mut session, &mut scene, "beside");
+    assert_eq!(seen, "110,325 50x20 ask");
+}
+
+/// The sheet of a route is a modal layer too: its window hides the page behind it from the pointer.
+#[cfg(all(exact_android_canvas, exact_list_reveals, exact_point_reads))]
+#[test]
+fn a_point_over_the_sheet_of_a_route_finds_only_the_sheet() {
+    let (mut session, mut scene) = mount(
+        r#"routes nav:
+  home "/" Home:
+    draft "/draft" modal Draft detents="medium"
+component App:
+  state behind = ""
+  action over(x: number, y: number):
+    behind = elementsFromPoint(x, y).join(" ")
+  view:
+    main id="app" width="100%" height="100%":
+      outlet
+      view id="bar" z-index=5 position="absolute" top=0 left=0 width=300 height=700
+      dialog id="sure" aria-label="Sure" width=200 height=100:
+        button "Over" id="over" press=over(60, 10) testId="over"
+      text behind testId="behind"
+component Home:
+  view:
+    text "Home"
+component Draft:
+  state seen = ""
+  action look(x: number, y: number):
+    seen = elementsFromPoint(x, y).join(" ")
+  action ask:
+    showModal("sure")
+  view:
+    column id="draft" width="100%" height=300:
+      view id="top" height=40
+      button "Ask" press=ask testId="ask"
+      button "In" press=look(60, 310) testId="in"
+      button "Beside" press=look(60, 100) testId="beside"
+      text seen testId="seen"
+"#,
+    );
+    assert!(session.open_url("/draft"));
+    while let Some(delta) = session.take_and_acknowledge_delta() {
+        scene.apply(&delta);
+    }
+    let snapshot = session.snapshot();
+    let entries = snapshot.entries();
+    let (page, _) = entries.iter().find(|(_, url)| *url == "/draft").unwrap();
+    let page = page.node;
+    let generation = snapshot.item(page).unwrap().node.generation;
+    let at = [0_f32, 300.].map(f32::to_le_bytes).concat();
+    session.show_layers(&[&page.to_le_bytes()[..], &generation.to_le_bytes(), &at].concat());
+    // A dialog that opens after the sheet is in front of it.
+    for (name, said, found) in [
+        ("in", "seen", "top draft"),
+        ("beside", "seen", "draft"),
+        ("ask", "seen", "draft"),
+        ("over", "behind", "over sure"),
+    ] {
+        let id = scene.any_by_test_id(name)[0];
+        assert!(session.press(scene.revision, id, scene.nodes[&id].generation, 1));
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        let said = scene.any_by_test_id(said)[0];
+        assert_eq!(scene.nodes[&said].text, found, "{name}");
+    }
 }
 
 #[cfg(not(exact_list_reveals))]
@@ -610,6 +737,43 @@ fn selecting_text_names_the_editor_that_a_press_mounts_or_finds() {
     press(&mut session, &scene, "rename");
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(scene.reveals, [[editor, 6, 0, i32::MAX as u32, 0, 0]]);
+}
+
+#[cfg(exact_field_commands)]
+#[test]
+fn field_commands_name_the_row_whose_action_ran() {
+    let plan = contract::compile(
+        r#"component App:
+  action all:
+    focus("name")
+    selectText("name")
+    setSelectionRange("name", 0, 1)
+    blur("name")
+  view:
+    column:
+      for row in ["a", "b"] key=row:
+        column:
+          input id="name" value="Draft" aria-label=row testId=`field-${row}`
+          button "All" press=all testId=`all-${row}`
+"#,
+    )
+    .unwrap();
+    #[cfg(all(exact_native, exact_android_canvas))]
+    exact_core_link::emit(&plan).unwrap();
+    let mut session = boot_plan(&plan).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    for row in ["b", "a"] {
+        press(&mut session, &scene, &format!("all-{row}"));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let editor = scene.by_test_id(&format!("field-{row}")).unwrap();
+        let named: Vec<_> = scene.reveals.iter().map(|r| (r[0], r[1])).collect();
+        assert_eq!(
+            named,
+            [3, 6, 5, 4].map(|command| (editor, command)),
+            "{row}"
+        );
+    }
 }
 
 #[cfg(all(exact_list_reveals, exact_field_commands))]

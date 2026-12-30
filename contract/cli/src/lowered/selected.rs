@@ -2,7 +2,9 @@
 //! conditions (LLP 1258.003 D4).
 
 use super::*;
+use crate::cache::SessionCache;
 use contract_syntax::Expr;
+use std::sync::mpsc;
 
 /// The program for one target, from a whole program that a language check accepted.
 pub(crate) struct CheckedSelection {
@@ -12,12 +14,70 @@ pub(crate) struct CheckedSelection {
     file: Box<File>,
 }
 
+type Compiled = Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>>;
+
+/// The compile of the selected program that ran beside the whole one, with what it adds to the
+/// context when it counts.
+struct Early {
+    file: Box<File>,
+    result: Compiled,
+    warnings: Vec<CompileError>,
+    paths: Vec<PathBuf>,
+    cache: Option<SessionCache>,
+}
+
+/// Run `whole`, and `selected` on another thread from the moment that the whole program has
+/// settled the selected one's types. There is no second result when the whole program stops
+/// before that, when no thread can start and when `selected` panics.
+fn overlap<'c, T>(
+    cx: &mut CompileCx<'c>,
+    whole: impl FnOnce(&mut CompileCx<'c>) -> T,
+    selected: impl FnOnce(&mut CompileCx<'_>, File, &mut Vec<CompileError>) -> Compiled + Send,
+) -> (T, Option<Early>) {
+    let inputs = cx.inputs();
+    let mut cache = cx.cache.as_deref().map(SessionCache::fork_lowered);
+    let observed = cx.observed_paths.is_some();
+    let (ready, settled) = mpsc::sync_channel::<Box<File>>(1);
+    std::thread::scope(|scope| {
+        // As much stack as a main thread has: a thread gets 2 MiB otherwise.
+        let builder = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
+        let worker = builder.spawn_scoped(scope, move || {
+            let file = settled.recv().ok()?;
+            let (mut warnings, mut paths) = (Vec::new(), Vec::new());
+            let mut cx = CompileCx {
+                cache: cache.as_mut(),
+                observed_paths: observed.then_some(&mut paths),
+                ..inputs
+            };
+            let result = selected(&mut cx, (*file).clone(), &mut warnings);
+            drop(cx);
+            Some(Early {
+                file,
+                result,
+                warnings,
+                paths,
+                cache,
+            })
+        });
+        // This frame owns the sender, so a panic in `whole` drops it and ends the worker's wait.
+        let mut owned = std::mem::take(cx);
+        owned.selected_ready = Some(ready);
+        let whole = whole(&mut owned);
+        owned.selected_ready = None;
+        *cx = owned;
+        let early = worker.ok().and_then(|worker| worker.join().ok().flatten());
+        (whole, early)
+    })
+}
+
 /// Compile a loaded program. When its target leaves out some arms, the whole program is compiled
 /// first, for no host: that checks every arm as a check without a host does (LLP 1258.003 D4).
 /// `exact check` checks and then admits in one session: its check is the compile for no host, and
 /// its admission takes the selected program from it. A target that refuses only the selected
 /// program compiles the whole one: a route can name a scroller of an arm that is left out.
 /// What only the target warns about comes from the admission then.
+/// The two compiles of a build overlap ([`overlap`]). The whole program's errors still come first,
+/// and the selected program's result counts only when the whole one is accepted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compile_loaded_lowered_with_holes(
     cx: &mut CompileCx<'_>,
@@ -34,9 +94,12 @@ pub(super) fn compile_loaded_lowered_with_holes(
     let admitting = checked.is_some();
     cx.selected = sources.selected.take();
     if cx.selected.is_none() {
-        return compile_loaded_once(
+        let serving = serving_origin(&file, target.5).map_err(|e| vec![sources.resolve(e.into())]);
+        // Another error comes first, as it does when the whole program is compiled.
+        let compiled = compile_loaded_once(
             cx, path, app_root, file, sources, target, warned, holes_out, refused,
-        );
+        )?;
+        return serving.map(|()| compiled);
     }
     let checking = holes_out.is_some();
     let known = checked.filter(|checked| {
@@ -45,25 +108,57 @@ pub(super) fn compile_loaded_lowered_with_holes(
             && checked.manifest == sources.manifest_bytes
             && checked.whole == file
     });
+    let warn = warned.is_some() || admitting;
+    let compile = |cx: &mut CompileCx<'_>, file, sources, own: &mut Vec<CompileError>| {
+        compile_loaded_once(
+            cx,
+            path,
+            app_root,
+            file,
+            sources,
+            target,
+            warn.then_some(own),
+            None,
+            &mut sources::Refused::default(),
+        )
+    };
+    let mut early = None;
     let selected = if let Some(known) = known {
         cx.selected = None;
         known.file
     } else {
+        // A check does not compile the selected program, and the design server stops that
+        // compile early.
+        let serial = checking || cx.retention.is_some();
+        #[cfg(test)]
+        let serial = serial || cx.serial;
         let (capture, surfaces, profile, port, tier, _) = target;
-        // The last plan and the design server's state belong to the selected program.
-        let kept = (cx.cache.take(), cx.retention.take());
-        let whole = compile_loaded_once(
-            cx,
-            path,
-            app_root,
-            file.clone(),
-            sources.clone(),
-            (capture, surfaces, profile, port, tier, None),
-            warned.as_deref_mut(),
-            holes_out,
-            refused,
-        );
-        (cx.cache, cx.retention) = kept;
+        let whole = |cx: &mut CompileCx<'_>| {
+            // The last plan and the design server's state belong to the selected program.
+            let kept = (cx.cache.take(), cx.retention.take());
+            let whole = compile_loaded_once(
+                cx,
+                path,
+                app_root,
+                file.clone(),
+                sources.clone(),
+                (capture, surfaces, profile, port, tier, None),
+                warned.as_deref_mut(),
+                holes_out,
+                refused,
+            );
+            (cx.cache, cx.retention) = kept;
+            whole
+        };
+        let whole = if serial {
+            whole(cx)
+        } else {
+            let sources = sources.clone();
+            let (whole, compiled) =
+                overlap(cx, whole, |cx, file, own| compile(cx, file, sources, own));
+            early = compiled;
+            whole
+        };
         // The compile for the target gives this advice, or not when the target refuses `delete=`.
         if let Some(warned) = warned.as_deref_mut().filter(|_| cx.page_target.is_some()) {
             warned.retain(|warning| warning.id != "lower-row-delete-button");
@@ -83,29 +178,36 @@ pub(super) fn compile_loaded_lowered_with_holes(
         whole?;
         selected
     };
-    let mut own = Vec::new();
+    // The whole program can still replace this one below, with the requests of the other arms.
+    serving_origin(&selected, target.5).map_err(|e| vec![sources.resolve(e.into())])?;
     let (refuse_whole, mut took_whole) = (cx.refuse_whole, false);
-    let mut compile = |file, sources, own: &mut Vec<CompileError>| {
-        compile_loaded_once(
-            cx,
-            path,
-            app_root,
-            file,
-            sources,
-            target,
-            (warned.is_some() || admitting).then_some(own),
-            None,
-            &mut sources::Refused::default(),
-        )
+    let mut own = Vec::new();
+    // A later try of the whole program can settle more types than the first.
+    let first = match early.filter(|early| early.file == selected) {
+        Some(early) => {
+            if let (Some(cache), Some(fork)) = (cx.cache.as_deref_mut(), early.cache) {
+                cache.adopt_lowered(fork);
+            }
+            if let Some(paths) = &mut cx.observed_paths {
+                paths.extend(early.paths);
+            }
+            #[cfg(test)]
+            {
+                cx.overlapped += 1;
+            }
+            own = early.warnings;
+            early.result
+        }
+        None => compile(cx, *selected, sources.clone(), &mut own),
     };
-    let result = compile(*selected, sources.clone(), &mut own).or_else(|errors| {
+    let result = first.or_else(|errors| {
         if refuse_whole {
             return Err(errors);
         }
         own.clear();
         let mut sources = sources;
         sources.select_map_layers(&file);
-        let whole = compile(file, sources, &mut own).inspect(|_| took_whole = true);
+        let whole = compile(cx, file, sources, &mut own).inspect(|_| took_whole = true);
         whole.map_err(|_| errors)
     });
     cx.took_whole = took_whole;
@@ -166,3 +268,7 @@ pub(super) fn declare_inferred_types(selected: &mut File, checked: &contract_typ
         }
     }
 }
+
+#[cfg(test)]
+#[path = "selected_tests.rs"]
+mod tests;

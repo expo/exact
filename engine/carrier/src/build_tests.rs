@@ -764,3 +764,33 @@ fn an_sdk_behind_a_link_is_one_sdk() {
     let write = format!("path = {:?}", root.join("link/data/seam"));
     assert!(refused.contains(&write), "{refused}");
 }
+
+#[cfg(windows)]
+#[test]
+fn warm_start_counts_a_local_dependency_once_across_windows_prefixes() {
+    let f = Fixture::new("windows-prefix");
+    let source = f.shared.join("src/lib.rs").canonicalize().unwrap();
+    let ordinary = plain(&source);
+    assert_ne!(ordinary, source);
+    let product = f.root.join("exact-carrier.exe");
+    let paths = [ordinary, &source].map(|p| p.display().to_string().replace(' ', r"\ "));
+    fs::write(
+        product.with_extension("d"),
+        format!("exact-carrier.exe: {}\n", paths.join(" ")),
+    )
+    .unwrap();
+    let inputs = f.inputs(BTreeMap::new()).unwrap();
+    let out = f.root.join("out");
+    let others = inputs.others(&product, [&out, &out]).unwrap();
+    let before = f.digest(&[]).unwrap();
+    let hash_inputs = inputs
+        .crates
+        .iter()
+        .flat_map(|dir| contents(dir))
+        .chain(others.iter().cloned())
+        .filter(|p| real(p) == source)
+        .count();
+    assert_eq!(hash_inputs, 1, "extra inputs: {others:?}");
+    fs::write(ordinary, "pub fn shared() -> u32 { 2 }\n").unwrap();
+    assert_ne!(before, f.digest(&[]).unwrap());
+}

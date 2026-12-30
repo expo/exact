@@ -646,19 +646,17 @@ impl NodeNumbers {
     ) -> impl Iterator<Item = Result<HostRow, CoreFault>> + 'a {
         use crate::scene_delta::StringProperty;
         self.prune_unmounted(reader);
-        let (mut outlets, mut last_parent) = (BTreeMap::new(), None::<(SlotId, u32)>);
+        let mut outlets = Vec::new();
         reader.map_preorder(roots, move |row, child_ids| {
             let node = self.record(row.id, row.number)?;
             let (mut outlet, mut key) = (None, None);
             if navigation {
-                outlet = row.layout.and_then(|l| l.parent).and_then(|p| {
-                    let out = match last_parent {
-                        Some((c, o)) if c == p => o,
-                        _ => *outlets.get(&p)?,
-                    };
-                    last_parent = Some((p, out));
-                    Some(out)
-                });
+                // Preorder returns to an ancestor or starts a new root.
+                let parent = row.layout.and_then(|layout| layout.parent);
+                while outlets.last().is_some_and(|&(id, _)| Some(id) != parent) {
+                    outlets.pop();
+                }
+                outlet = outlets.last().map(|&(_, outlet)| outlet);
                 key = row
                     .properties
                     .with_string(StringProperty::NavigationKey, |s| s.parse().ok())
@@ -670,8 +668,7 @@ impl NodeNumbers {
                         .map(|_| node)
                         .or(outlet)
                     {
-                        last_parent = Some((row.id, below));
-                        outlets.insert(row.id, below);
+                        outlets.push((row.id, below));
                     }
                 }
             }

@@ -9,17 +9,33 @@ import QuartzCore
 /// A plan that can show `controls` links AVKit's inline transport through `Links.swift`.
 final class SceneVideoView: NSView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+    updateResolution()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+    updateResolution()
+  }
   var nodeId: UInt32
   var incarnation: UInt64 = 1
   let playerLayer = AVPlayerLayer()
-  private let snapshotStillLayer = CALayer()
+  let snapshotStillLayer = CALayer()
   private(set) var player: AVQueuePlayer?
   /// AVKit's player view while the video shows native controls.
   var controls: NSView?
   var disabled = false
   var pointerNone = false
-  private var looper: AVPlayerLooper?
+  private(set) var resolution = VideoResolution()
+  private var looper: AVPlayerLooper? {
+    didSet { if looper == nil { resolution.template = nil } }
+  }
   private var currentItemObserver: NSKeyValueObservation?
+  private var statusObserver: NSKeyValueObservation?
   private var sizeObserver: NSKeyValueObservation?
   /// A seek waits for the first item, then belongs to that pass until it completes.
   private var pendingSeek: (time: CMTime, item: AVPlayerItem?, notify: Bool)?
@@ -90,6 +106,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     nodeId = newId
     incarnation &+= 1
     stopPlayback()
+    resolution = VideoResolution()
     forgetPart(self)
     source = ""
     resolvedAssetURL = nil
@@ -105,14 +122,17 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   func stopPlayback() {
+    forgetPoster(self)
     unwatchVideo(self)
     releasePlayer()
     placePicture()
   }
 
   private func releasePlayer() {
+    cancelVideoStart(player)
     currentItemObserver?.invalidate()
     currentItemObserver = nil
+    statusObserver = nil
     sizeObserver?.invalidate()
     sizeObserver = nil
     looper?.disableLooping()
@@ -129,8 +149,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   func configure(
     source: String, flags: UInt32, fit: UInt32, label: String, paint: ExactScenePaint? = nil,
-    volume: Float = 1, rate: Float = 1, position: Float = -1
+    volume: Float = 1, rate: Float = 1, position: Float = -1, viewport: (CGSize, CGFloat)? = nil
   ) {
+    resolution.snapshot = viewport
+    defer { resolution.snapshot = nil }
     let paintChanged = !macPaintMatches(boxPaint, paint)
     boxPaint = paint
     if paintChanged || boxDark != macViewIsDark(self) { applyBoxChrome() }
@@ -147,9 +169,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let sourceChanged =
       !self.source.utf8.elementsEqual(source.utf8) || previous.bundled != playback.bundled
     if sourceChanged {
+      forgetPoster(self)
       self.source = source
       rebuildPlayer()
-    } else if previous.looping != playback.looping {
+    } else if previous.looping != playback.looping && !preparingVideo(player) {
       if playsPart(self), player?.currentItem != nil {
         looper?.disableLooping()
         looper = nil
@@ -172,6 +195,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     if sourceChanged ? position > 0 : position >= 0 && previous.position != position {
       seek(to: Double(position))
     } else if let part {
+      movePoster(self)
       seek(to: part.start, notify: false)
     }
     if sourceChanged || previous.paused != playback.paused {
@@ -249,11 +273,18 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   private func observeItem(_ item: AVPlayerItem?) {
+    statusObserver = nil
     sizeObserver?.invalidate()
     sizeObserver = nil
     guard let item else { return }
-    if let pendingSeek, pendingSeek.item == nil, item.status == .readyToPlay {
-      seek(to: pendingSeek.time, on: item, notify: pendingSeek.notify)
+    updateResolution()
+    statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
+      DispatchQueue.main.async {
+        guard let self, self.player?.currentItem === observed, observed.status == .readyToPlay,
+          let pending = self.pendingSeek, pending.item == nil
+        else { return }
+        self.seek(to: pending.time, on: observed, notify: pending.notify)
+      }
     }
     sizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] _, _ in
       DispatchQueue.main.async { self?.updateVideoLayout() }
@@ -265,13 +296,14 @@ final class SceneVideoView: NSView, MacBorderSurface {
     placePicture()
     resolvedAssetURL = resolveURL()
     guard let url = resolvedAssetURL else { return watchVideo(self, nil, source, nil) }
-    let queuePlayer = AVQueuePlayer()
-    fillQueue(queuePlayer, url)
+    let pending = startVideo(self, url, playback.flags)
+    let queuePlayer = pending ?? AVQueuePlayer()
+    if pending == nil { fillQueue(queuePlayer, AVPlayerItem(url: url)) }
     player = queuePlayer
     enterPart(self, queuePlayer)
     if playsPart(self) { seek(to: .zero, on: queuePlayer.currentItem) }
     watchVideo(self, queuePlayer, source, looper)
-    currentItemObserver = queuePlayer.observe(\.currentItem?.status, options: [.initial, .new]) {
+    currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
       [weak self] qPlayer, _ in
       DispatchQueue.main.async {
         guard let self, self.player === qPlayer else { return }
@@ -282,6 +314,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   /// Moves the player each time it is asked.
   func seek(to seconds: Double, notify: Bool = true) {
+    if notify { movePoster(self) }
     guard let player else { return }
     seek(
       to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), on: player.currentItem,
@@ -310,11 +343,39 @@ final class SceneVideoView: NSView, MacBorderSurface {
     }
   }
 
-  private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
+  static func displayScale(_ window: NSWindow?) -> CGFloat {
+    window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+  }
+
+  var fullScreen = false { didSet { updateResolution() } }
+  var floating = false { didSet { updateResolution() } }
+
+  func updateResolution() {
+    guard let item = player?.currentItem else { return }
+    setResolution(item, picture: item.presentationSize)
+  }
+
+  private func setResolution(_ item: AVPlayerItem, picture: CGSize) {
+    resolution.update(
+      item, box: bounds.size, scale: Self.displayScale(window),
+      fit: playback.fit, picture: picture, inline: !fullScreen && !floating, looper: looper)
+  }
+
+  func resumeOrdinaryVideo() {
+    requeue()
+  }
+
+  func finishVideoStart(_ queue: AVQueuePlayer, _ item: AVPlayerItem) {
+    fillQueue(queue, item)
+    watchVideo(self, queue, source, looper)
+  }
+
+  private func fillQueue(_ queuePlayer: AVQueuePlayer, _ item: AVPlayerItem) {
     // Keep a finished item so that the transport can replay it.
     queuePlayer.actionAtItemEnd = playback.looping ? .advance : .pause
-    let item = AVPlayerItem(url: url)
+    setResolution(item, picture: .zero)
     if playback.looping {
+      resolution.template = item
       looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
     } else {
       queuePlayer.insert(item, after: nil)
@@ -332,7 +393,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     looper?.disableLooping()
     looper = nil
     player.removeAllItems()
-    fillQueue(player, url)
+    fillQueue(player, AVPlayerItem(url: url))
     watchVideo(self, player, source, looper)
   }
 
@@ -343,7 +404,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   func updateVideoLayout() {
-    let natural = player?.currentItem?.presentationSize ?? .zero
+    let item = player?.currentItem
+    let natural = item?.presentationSize ?? .zero
+    if let item { setResolution(item, picture: natural) }
     let hasIntrinsic =
       natural.width > 0 && natural.height > 0 && natural.width.isFinite && natural.height.isFinite
     // none centers the natural picture and clips it to bounds. scale-down centers it if it fits.
@@ -370,6 +433,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   /// Give the picture to AVKit's view while it shows controls and take it back afterwards.
   private func placePicture() {
+    defer { placePoster(self) }
     presentMacVideoControls(self, playback.showsControls)
     guard controls == nil, let layer else {
       // AVKit's view lies below this layer's sublayers, where a still would cover it.
@@ -392,6 +456,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
     !axHidden && !(accessibilityLabel() ?? "").isEmpty
   }
 }
+
+@MainActor private func forgetPoster<T: NSView>(_: T) {}
+@MainActor private func placePoster<T: NSView>(_: T) {}
+@MainActor private func movePoster<T: NSView>(_: T) {}
 
 // VideoReports.swift replaces these in an app that handles a playback event of a video.
 @MainActor private func watchVideo<T: NSView>(

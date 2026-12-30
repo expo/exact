@@ -1,6 +1,17 @@
 // One set of lines serves the layout and the drawing (LLP 1126.000 D5).
 import CoreText
-import UIKit
+
+#if os(macOS)
+  import AppKit
+  typealias WidgetPlatformFont = NSFont
+
+  extension NSFont {
+    var lineHeight: CGFloat { ceil(ascender - descender + leading) }
+  }
+#else
+  import UIKit
+  typealias WidgetPlatformFont = UIFont
+#endif
 
 struct WidgetFont: Equatable, Sendable {
   var size: CGFloat
@@ -9,16 +20,16 @@ struct WidgetFont: Equatable, Sendable {
   var italic = false
   var tabular = false
 
-  var resolved: UIFont {
-    let weights: [UIFont.Weight] = [
+  var resolved: WidgetPlatformFont {
+    let weights: [WidgetPlatformFont.Weight] = [
       .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black,
     ]
     let face = weight == 0 ? .regular : weights[min(8, max(0, Int((weight + 50) / 100) - 1))]
     // The ids of the generic families in contract/lower/src/fonts.rs.
     let font =
       family == 5 || family == 6
-      ? UIFont.monospacedSystemFont(ofSize: size, weight: face)
-      : UIFont.systemFont(ofSize: size, weight: face)
+      ? WidgetPlatformFont.monospacedSystemFont(ofSize: size, weight: face)
+      : WidgetPlatformFont.systemFont(ofSize: size, weight: face)
     var descriptor = font.fontDescriptor
     switch family {
     case 3, 4: descriptor = descriptor.withDesign(.serif) ?? descriptor
@@ -26,16 +37,29 @@ struct WidgetFont: Equatable, Sendable {
     default: break
     }
     if tabular {
-      let digits: [UIFontDescriptor.FeatureKey: Int] = [
-        .type: kNumberSpacingType, .selector: kMonospacedNumbersSelector,
-      ]
+      #if os(macOS)
+        let digits: [NSFontDescriptor.FeatureKey: Int] = [
+          .typeIdentifier: kNumberSpacingType, .selectorIdentifier: kMonospacedNumbersSelector,
+        ]
+      #else
+        let digits: [UIFontDescriptor.FeatureKey: Int] = [
+          .type: kNumberSpacingType, .selector: kMonospacedNumbersSelector,
+        ]
+      #endif
       descriptor = descriptor.addingAttributes([.featureSettings: [digits]])
     }
-    if italic {
-      let traits = descriptor.symbolicTraits.union(.traitItalic)
-      descriptor = descriptor.withSymbolicTraits(traits) ?? descriptor
-    }
-    return UIFont(descriptor: descriptor, size: size)
+    #if os(macOS)
+      if italic {
+        descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.italic))
+      }
+      return NSFont(descriptor: descriptor, size: size) ?? font
+    #else
+      if italic {
+        let traits = descriptor.symbolicTraits.union(.traitItalic)
+        descriptor = descriptor.withSymbolicTraits(traits) ?? descriptor
+      }
+      return UIFont(descriptor: descriptor, size: size)
+    #endif
   }
 }
 
@@ -50,7 +74,8 @@ struct WidgetLines: Sendable {
 
 /// Break `text` to `width`. With a clamp, the last line holds all the rest, which the view cuts.
 func widgetLines(
-  _ text: String, _ font: UIFont, spacing: CGFloat, width: CGFloat, clamp: Int, wraps: Bool
+  _ text: String, _ font: WidgetPlatformFont, spacing: CGFloat, width: CGFloat, clamp: Int,
+  wraps: Bool
 ) -> WidgetLines {
   let words = widgetWords(text)
   let run = NSAttributedString(

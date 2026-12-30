@@ -131,6 +131,7 @@ extension SessionView {
       contentSizeCategory: traits.preferredContentSizeCategory,
       legibilityWeight: traits.legibilityWeight, image: imageKey)
     signature.subtitle = captionKey(subtitle?.key, snapshot, titleNode)
+    let paintLines = buttonLines(snapshot, titleNode, &signature.subtitle)
     signature.keepsInk = keepInk != nil
     #if TEXT_STYLES
       let textRow = textStyle(titleNode)
@@ -175,6 +176,7 @@ extension SessionView {
       }
     #endif
     subtitle?.show(&config, button, disabledStyled)
+    paintLines?(self, &config)
     markLanguage(&config, snapshot, titleNode)
     keepInk?(&config)
     button.applySceneConfiguration(config)
@@ -259,6 +261,10 @@ extension SessionView {
     _: T, _: UInt32, _: UInt32, _: String, _: CGSize?
   ) {}
 #endif
+@inline(__always) private func buttonLines<T>(_: T, _: UInt32, _: inout AnyHashable?)
+  -> (@MainActor (SessionView, inout UIButton.Configuration) -> Void)?
+{ nil }
+
 // An app with `lang` links the concrete overloads.
 @inline(__always) private func captionKey<T>(_ key: T, _: Snapshot, _: UInt32) -> T { key }
 @inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}

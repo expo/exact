@@ -276,7 +276,7 @@ fn a_module_call_of_a_script_fails_with_what_the_session_lacks() {
             module.map(|m| m.bytes).map_err(|e| e.to_string())
         },
         rust: |_, _| Ok(None),
-        web: |_| false,
+        web: |_, _, _| false,
     };
     let app = Opened::with(
         build,
@@ -310,7 +310,7 @@ fn an_opened_app_builds_its_answers_once() {
             let args = exact_plan::Value::list(vec![]).to_bytes();
             Ok(Some([(("load".into(), args), answer)].into()))
         },
-        web: |_| false,
+        web: |_, _, _| false,
     };
     let app = Opened::with(build, &[("app.contract", app)]);
     assert_eq!(app.requests(), (vec![], vec!["answered".into()]));

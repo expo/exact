@@ -577,3 +577,32 @@ fn bound_block_display_cannot_read_a_carried_terminal_keyword() {
             .contains(key));
     }
 }
+
+#[test]
+fn only_a_run_cannot_choose_block() {
+    let line = r#"text name display=(name == "b" ? "none" : "block")"#;
+    let page = |chip: &str, label: &str| {
+        let plan = compile(&format!(
+            r#"component App:
+  view:
+    column:
+      text:
+        Chip(name="a")
+        Chip(name="b")
+      Label(name="a")
+      Label(name="b")
+component Chip(name: string):
+  view:
+    {chip}
+component Label(name: string):
+  view:
+    {label}
+"#
+        ));
+        assert_eq!(plan.component_defs.len(), 2);
+        admit(&plan).unwrap().missing
+    };
+    assert_eq!(page("text name", line), Default::default());
+    let missing = page(line, "text name");
+    assert_eq!(missing.get("style-binding.computed"), Some(&1));
+}

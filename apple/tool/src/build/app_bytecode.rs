@@ -51,11 +51,9 @@ pub fn admit_kept(
     host: &str,
     bytes: &[u8],
     reserved: &Reservations,
-    actor: &[String],
 ) -> Result<(), String> {
     let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
     return_if!(kept.is_empty() => Ok(()));
-    reject_if!(!actor.is_empty() => "A dataActor cannot load `exact:secrets`.");
     let names = kept
         .iter()
         .filter_map(|line| line.split_whitespace().nth(1));
@@ -65,8 +63,21 @@ pub fn admit_kept(
     exact_js_ts_build::unapplied_policy(host, kept).map_or(Ok(()), Err)
 }
 
+/// Both Apple account workers return one complete in-memory response per request.
+pub fn admit_account_actor(dir: &Path, bytes: &[u8]) -> Result<(), String> {
+    reject_if!(super::app_secrets(Some(bytes)) =>
+        "An account dataActor cannot load `exact:secrets`. The account keeps the login and adds it to requests of exact:http. Remove the import.");
+    if super::app_upload(Some(bytes))
+        || super::app_download(Some(bytes))
+        || calls::imports_reader(dir)
+    {
+        return Err("An account dataActor cannot stream a response with exact:fetch or transfer files. Use fetch from exact:http with an in-memory body.".into());
+    }
+    Ok(())
+}
+
 /// Select one byte stream for both the delivery manifest and the installed carrier.
-pub(super) fn resolve(
+pub fn resolve(
     dir: &Path,
     plan: &Plan,
     map: &SourceMap,
@@ -76,7 +87,13 @@ pub(super) fn resolve(
     // Only an account collection can supply app sources on iOS.
     let store = exact_js_ts_build::secret_store("ios", map.collection_source().is_some());
     let sidecar = dir.join("app.ibc");
-    let sources = exact_core_plan::app_sources(plan);
+    let mut sources = exact_core_plan::app_sources(plan);
+    let own = if resident {
+        Vec::new()
+    } else {
+        super::app_code::sources(dir)?
+    };
+    sources.retain(|source| !own.contains(source));
     let authored = !resident && dir.join("app.ts").is_file();
     let manifest = map.admitted_manifest().map(|(m, _)| m);
     let actor = manifest.map_or_else(Vec::new, |m| m.data_actor());
@@ -90,10 +107,11 @@ pub(super) fn resolve(
     };
     if authored && !sources.is_empty() {
         let declarations = map
-            .publication_declarations(plan, true, false)?
+            .publication_declarations_excluding(plan, true, false, &own)?
             .ok_or("missing TypeScript declarations for app.ts")?;
-        let expected =
+        let mut expected =
             exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
+        expected.retain(|source| !own.contains(source));
         let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
         if map
             .admitted_manifest()
@@ -103,7 +121,16 @@ pub(super) fn resolve(
                 .map_err(|e| format!("share.ts: {e}"))?;
         }
         let reserved = reserved()?;
-        let bytes = calls::compile_app_keeping_secrets(
+        let direct_surface = if super::app_code::file(dir).is_some() {
+            let inspected = super::app_code::direct::inspect(dir)?;
+            Some(exact_js_ts_build::direct::DirectSurface {
+                tables: inspected.tables,
+                functions: inspected.functions,
+            })
+        } else {
+            None
+        };
+        let bytes = calls::compile_app_with_direct(
             dir,
             &declarations.text,
             &expected,
@@ -111,13 +138,17 @@ pub(super) fn resolve(
             &env,
             &actor,
             &reserved,
+            direct_surface.as_ref(),
         )?;
-        admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
+        admit_kept(store, &bytes, &reserved).map_err(|why| format!("app.ts: {why}"))?;
+        if map.collection_source().is_some() && !actor.is_empty() {
+            admit_account_actor(dir, &bytes)?;
+        }
         return Ok(Some(bytes));
     }
-    if !authored && sidecar.is_file() {
+    if !authored && (!sources.is_empty() || own.is_empty()) && sidecar.is_file() {
         let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
-        admit_kept(store, &bytes, &reserved()?, &actor)
+        admit_kept(store, &bytes, &reserved()?)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));
     }

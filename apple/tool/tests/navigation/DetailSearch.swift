@@ -134,10 +134,6 @@ enum FoldHost {
   return 0
 }
 
-extension UITextField {
-  var textInputText: String { text ?? "" }
-}
-
 @MainActor func nativeViewsShown(_ host: SessionView) {
   if let sketch = host.sketch { host.paused = searchCovers(host, sketch) }
 }
@@ -184,7 +180,7 @@ final class SessionView: UIView {
   var snapshot: Snapshot?
   var session: UnsafeMutableRawPointer?
   let owner = UIViewController()
-  let entryByNode: [UInt32: ExactSceneEntry] = [10: ExactSceneEntry()]
+  var entryByNode: [UInt32: ExactSceneEntry] = [10: ExactSceneEntry()]
   var controllers = [UInt64: UIViewController]()
   var navigation = [UInt32: UINavigationController]()
   var views = [UInt32: UIView]()
@@ -350,8 +346,8 @@ func checkSearchPlacement() {
   window.rootViewController = host.navigation[1]
   window.isHidden = false
   let item = source.navigationItem
-  func request(stacked: Bool) {
-    scene.searchFlags = 4 | (stacked ? 1 << 16 : 0)
+  func request(stacked: Bool, keepBar: Bool = false) {
+    scene.searchFlags = 4 | (stacked ? 1 << 16 : 0) | (keepBar ? 1 << 27 : 0)
     var touched = Set<UInt32>()
     var gates = Set<UInt32>()
     var geometry = [UInt32]()
@@ -374,19 +370,23 @@ func checkSearchPlacement() {
     precondition(host.views[12] === editor, "the search lost its editor on the way")
     precondition(editor.accessibilityLabel == scene.name(12) && editor.text == "query")
   }
-  request(stacked: false)
+  request(stacked: false, keepBar: true)
   let search = item.searchController!
+  precondition(!search.hidesNavigationBarDuringPresentation, "search ignored the visible bar")
   search.searchBar.searchTextField.text = "query"
   for stacked in [false, true, false] {
     request(stacked: stacked)
+    precondition(search.hidesNavigationBarDuringPresentation, "search kept the previous setting")
     settle(stacked: stacked, "the search kept its old place")
   }
   _ = open(search)
-  request(stacked: true)
+  request(stacked: true, keepBar: true)
   precondition(item.preferredSearchBarPlacement == .automatic, "an open search moved")
+  precondition(search.hidesNavigationBarDuringPresentation, "an open search changed its bar")
   search.isActive = false
   search.delegate?.didDismissSearchController?(search)
   settle(stacked: true, "a closed search kept its old place")
+  precondition(!search.hidesNavigationBarDuringPresentation, "dismissal lost the bar request")
   precondition(item.searchController === search)
 }
 
@@ -1112,9 +1112,33 @@ private final class EdgeChange {
   drain()
 }
 
+@MainActor private func checkDefaultDetailSearch() {
+  let host = SessionView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+  let scene = Snapshot()
+  let entry = ExactSceneEntry(visit: (1 << 63) | 2, column: 1)
+  scene.entries = [entry]
+  host.entryByNode[entry.node] = entry
+  host.snapshot = scene
+  let source = UIViewController()
+  let search = Search(searchResultsController: nil)
+  source.navigationItem.searchController = search
+  host.controllers[entry.visit] = source
+  host.secondary = UINavigationController(rootViewController: source)
+  var geometry = [UInt32]()
+  bindSearchPanes(host, scene, &geometry)
+  let results = resultParent(host, scene.target)
+  precondition(results?.superview === source.view, "default detail lost its search results")
+  precondition(
+    host.secondary?.topViewController === source, "results replaced their own search field")
+  search.isActive = false
+  host.layoutEntries()
+  precondition(results?.superview == nil, "dismissal left results over the default detail")
+}
+
 @main
 enum Probe {
   @MainActor static func main() {
+    checkDefaultDetailSearch()
     checkSidebarPublication()
     checkSearchClear()
     checkSearchTokens()

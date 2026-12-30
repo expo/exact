@@ -3,6 +3,8 @@
 //! Only compiled when `--cfg exact_native_views` is enabled (and `exact_native` carries
 //! `Table::NativeViewData`), keeping zero native-view bytes on apps without custom views.
 
+#[cfg(any(exact_native_slots, not(exact_core_product)))]
+use exact_engine_api::{ContentOwnerId, OwnerSample, Verdict};
 use exact_scene::{Kind, NativeViewData, Revision, Snapshot, Table};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,6 +49,22 @@ pub(crate) fn split_payload(payload: &str) -> (&str, &str) {
 #[no_mangle]
 pub extern "system" fn Java_exact_android_ExactNativeViewHost_nativeCapability() -> i32 {
     1
+}
+
+#[cfg(any(exact_native_slots, not(exact_core_product)))]
+impl crate::Session {
+    /// Lay out a slotted child at the width its view offers. Without one, it
+    /// takes the width of the view again.
+    pub fn offer_slot(&mut self, node: u32, generation: u32, width: Option<f32>) -> Verdict {
+        let sample = width.map(|width| OwnerSample {
+            width,
+            height: 1.,
+            cover: 1,
+            ..Default::default()
+        });
+        self.engine
+            .update_owner(ContentOwnerId { node, generation }, sample)
+    }
 }
 
 /// Return true when `rev` can affect any live or newly appearing native view's ancestor path

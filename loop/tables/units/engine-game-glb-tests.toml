@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-glb"
+measured_ms = 4925
+budget_ms = 9900
+readings_ms = [4224, 4925, 4665, 4663, 4091]
+
+gate = true
+
+paths = ["game/glb", "game/asset", "game/asset-bake", "game/clips"]
+
+reason = "A converted GLB has the bake's bytes, and a hostile one is refused before a large allocation: these block changes to the converter, the readers it shares with the bake and the records it writes."

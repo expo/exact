@@ -8,6 +8,7 @@ mod rows {
     pub trait Row: Copy {
         const WIDTH: usize;
         fn read(bytes: &[u8]) -> Self;
+        fn get(bytes: &[u8], i: usize) -> Option<Self>;
     }
 
     #[derive(Clone)]
@@ -280,16 +281,22 @@ mod rows {
         }
 
         // Each dictionary entry is checked at its first wire position.
-        // Equal rows have identical references under the same admission mask.
+        // IDs follow first use. Check the ID before fetching a duplicate row.
         pub(super) fn validation_rows(&self) -> impl Iterator<Item = (usize, BindingsRow)> + '_ {
             let mut next = 0;
-            self.iter().enumerate().filter(move |&(i, _)| {
-                let Storage::Indexed(table) = &self.storage else { return true };
-                if table.ids.at(i) < next {
-                    return false;
-                }
-                next += 1;
-                true
+            (0..self.len()).filter_map(move |i| {
+                let row = match &self.storage {
+                    Storage::Indexed(table) => {
+                        if table.ids.at(i) != next {
+                            return None;
+                        }
+                        let row = table.values[next];
+                        next += 1;
+                        row
+                    }
+                    _ => self.get(i).expect("row in range"),
+                };
+                Some((i, row))
             })
         }
     }
@@ -327,14 +334,8 @@ mod rows {
             match &self.storage {
                 Storage::Owned(rows) => rows.get(i).copied(),
                 Storage::Indexed(table) => Some(table.values[table.ids.get(i)?]),
-                Storage::Lent(bytes) => {
-                    let start = i.checked_mul(R::WIDTH)?;
-                    bytes.get(start..start.checked_add(R::WIDTH)?).map(R::read)
-                }
-                Storage::Copied(bytes) => {
-                    let start = i.checked_mul(R::WIDTH)?;
-                    bytes.get(start..start.checked_add(R::WIDTH)?).map(R::read)
-                }
+                Storage::Lent(bytes) => R::get(bytes, i),
+                Storage::Copied(bytes) => R::get(bytes, i),
             }
         }
 

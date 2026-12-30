@@ -1,5 +1,5 @@
-check = """cargo test -p exact-apple-tool --test canvas_registry --test wave1_host_fixes -- --ignored --exact --nocapture \
-    standalone_canvas_registry_links_list_window_and_seek_by_use playback::foreground_audio_symbols_are_absent_from_hello"""
+check = """cargo test -p exact-apple-tool --lib --test canvas_registry --test wave1_host_fixes -- --ignored --exact --nocapture \
+    selection::tests::canvas_input_archive_omits_the_captured_constructors standalone_canvas_registry_links_list_window_and_seek_by_use playback::foreground_audio_symbols_are_absent_from_hello"""
 
 builds = "Builds the Canvas drawer roster and links each standalone release product under a private name."
 
@@ -16,4 +16,4 @@ paths = ["apple", "engine", "scene", "kernel", "plan", "contract", "canvas", "ap
 
 requires = ["xcrun --sdk iphonesimulator --show-sdk-path"]
 
-reason = "Check that standalone simulator products link list and seek support only when used. Compare Hello with an audio player and require both to omit video."
+reason = "Require the Canvas input archive to omit captured constructors. Check that standalone simulator products link list and seek support only when used. Compare Hello with an audio player and require both to omit video."

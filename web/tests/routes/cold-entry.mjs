@@ -386,9 +386,9 @@ export function coldEntryTests(test, run, deadline) {
   test('cold entry computes a route before navigation', () =>
     run(computedRoute, 'release', {fixture:'cold-computed-route'}), deadline);
   test('cold entry detects a missing router operation seed', async () => {
-    const seed = html => once(html, 'routeMove("push", nav, "/detail")', 'omitted$&');
+    const seed = html => once(html, 'routeNext("push", nav, "/detail")', 'omitted$&');
     await assert.rejects(() => run(computedRoute, 'release', {fixture:'cold-computed-route', seed}),
       error => error.code==='ERR_ASSERTION' && error.message.split('\n',1)[0]==='the computed route can run before the first navigation' &&
-        error.actual.join().includes('omittedrouteMove is not defined'));
+        error.actual.join().includes('omittedrouteNext is not defined'));
   }, deadline);
 }
