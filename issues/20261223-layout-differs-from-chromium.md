@@ -80,8 +80,11 @@ grows. Chromium then breaks the column's line at its content height, and the col
   tracks before the first line, Chromium keeps tracks at the end of the repetition instead. An item
   that the lanes place also sizes each track it could take (CSS Grid 3 §3.4); in Chromium it does not
   size the repeated tracks that only an item with a set place keeps.
-- An item with `justify-self: baseline` in a right-to-left container is measured at its used width
-  (CSS Grid 2 §11.5). Chromium measures it at its max-content width.
+- The space that aligns an item with `justify-self: baseline` in a right-to-left container follows from its
+  narrowest width where its column asks for that, and else from its max-content width, as an item "can have
+  different shims for each one" (CSS Grid 2 §12.5, step 1). Chromium takes the max-content width for both. In 30px
+  with columns of `1fr 24px`, `abcd a` over both columns beside a box 100px wide is one line of 60px here, and two
+  lines 40px wide in Chromium and Firefox.
 - Row lanes with `repeat(auto-fill, ...)` rows, inside other row lanes, get their width from the
   number of rows that fit their own row's height, which is definite by then (CSS Grid 2 §6.2, §7.2.3.2).
   Chromium's lanes measure that width as if one repetition fitted, so two 200px texts in two lanes
@@ -125,6 +128,11 @@ grows. Chromium then breaks the column's line at its content height, and the col
   column 136px wide, a 200px text is 150px wide there, and 136px here and in Firefox. Vertical text in a
   wrapping row does the same with its height: beside a box 80px high in a row 50px high, `abcd ab` with letters
   10px long is 70px high there, and 50px here and in Firefox.
+  Where the wrapping row has that height by being stretched, in a row or a grid, or by `height: 100%` of a grid's
+  row, both browsers are against Exact beside a high box, each for its own reason. `abcde a abcd ab ab`, 180px long,
+  in 94px beside a box 1200px high is 94px high here and 180px in both. Chromium gives the text its line's height, and
+  has 94px too beside a box 10px high. Firefox lays the text out without the row's height, and has 180px beside the
+  low box as well. Such a height is definite (CSS Flexbox 1 §9.8, CSS Grid 2 §12), so here the text fits into it.
 - A wrapping column is measured for its width in the lines that its items make (CSS Flexbox 1 §9.3, step 5, and
   §9.9.2), and an image's content is as high as the image is by nature. While Chromium measures such a column,
   it takes the `height` of an image that has a ratio and no width for the height of its content. That changes
@@ -206,10 +214,22 @@ does not align blocks with `justify-self`, and where it differs from both the li
   25px wide here and in Firefox, and 37.5px in Chromium.
 - `1fr` written several times in a row sizes as `repeat()` of it does, in a grid as wide as its content. An item of
   180px across seven such columns makes the grid 180px wide, here, in Firefox and in Chromium with `repeat(7, 1fr)`.
-  With `1fr 1fr 1fr 1fr 1fr 1fr 1fr` it is 179.98px wide in Chromium, and a text of 180px breaks there.
+  With `1fr 1fr 1fr 1fr 1fr 1fr 1fr` it is 179.98px wide in Chromium. A text of 180px stays on one line there, since a
+  line may be 1/64 px wider than its box.
   An item of a given width makes such a grid wider there, as each column is rounded up: an item of 67 units of 1/64 px
   across `1fr 1fr 1fr` gives 69 units in Chromium, and 67 here and with `repeat(3, 1fr)` in Chromium. Firefox gives
   67.2 with both, as it counts in 1/60 px.
+- Flexible columns share the width of a grid as wide as its content without a loss, as CSS Grid 2 §12.7.1 has it.
+  Chromium computes the shares in binary32, where a size divided by a factor such as 1.3 and multiplied by it can come
+  out 1/64 px lower. An item of 250px in the second column of `1.3fr 1.3fr` makes the grid 500px wide here, and 499.98px
+  in Chromium. Percentage margins and `aspect-ratio` carry this on: the largest difference seen is 6/64 px, and 8/64 px in
+  nested boxes. Of 700,000 random app pages with every `1fr` written as `1.3fr`, 843 differ for it, and 23 with `1fr`.
+  The exact share stays because a text can break without it. A grid and its columns can lose 1/64 px each in Chromium,
+  and a line may be only 1/64 px wider than its box. With other items in the columns, a text across `1.3fr 1.3fr 1.3fr`
+  breaks in Chromium at 7 of 128 widths, and without them at 34 of 384. Here it breaks at none of these.
+  In the grid's own width, columns are still computed in binary32. A unit lost there goes to an automatic column beside
+  them, which is 1/64 px wider than in either browser. An image in such a column whose height is three times its width
+  was 3/64 px higher than in both.
 - Between columns of `minmax(0, 1fr)` that each hold an item, Chromium loses a unit of 1/64 px. An item of 14 units
   across three of them gets a grid of 13 there, and of 14 here. With 65 units it is 64 there and 65 here.
 - Many rows under several items of different heights add up their roundings, up to 1/64 px for each row. With
@@ -434,6 +454,13 @@ Here Exact follows Chromium and not the specification. This is not settled.
   from its rows: with `aspect-ratio: 3; max-height: 20px` and rows of 60px it is 180px wide in a column 100px
   wide. In Chromium and Firefox it is as wide as the column. With `align-items: flex-start` all three differ:
   Chromium takes the width from the maximum height, 60px, and Firefox from the content.
+- A table that its row stretches to its maximum height has its caption within that height: with
+  `max-height: 40px` and a caption 10px high it is 40px high in a row 100px high, and 50px in Chromium and Firefox.
+- In a column, a table with a ratio and a caption is as high as the ratio gives and the caption, as in a block:
+  at 300px wide with `aspect-ratio: 4` and a caption 10px high it is 85px high, in Firefox too. Chromium counts the
+  caption in the ratio's height, 75px. Where the table is not stretched, its width follows from that whole height
+  here: with `aspect-ratio: 1/2`, a cell 46px wide and that caption it is 51 by 102px. Chromium has 46 by 92px and
+  Firefox 46 by 102px.
 
 ## Out of an app's reach
 
@@ -449,6 +476,10 @@ A vertical flex column or grid in a horizontal row is measured for its width bef
 row with `max-height: 60px`, a vertical grid around five vertical words of 40px is 16px wide here and 80px in
 Chromium and Firefox. A vertical column around a box of 90 by 90px and one with `aspect-ratio: 1` has no width
 for the second. An app cannot show this either, for the same reason.
+
+An item with a percentage height in a vertical flex row takes no space where the height of the row comes from its
+content: beside an item 150px high, one with `height: 90%` is 0px high here, and the other keeps its 150px. In
+Chromium and Firefox they are 71.05px and 78.95px high. An app cannot show this, for the same reason.
 
 A block with a height of its own in a box with `-webkit-line-clamp` is cut to the clamped lines
 (`layout/block/src/clamp.rs`): with a height of 50px, 9px of it padding below, and 3px of padding around it, the
