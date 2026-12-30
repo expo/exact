@@ -511,11 +511,21 @@ fn a_convex_session_that_ended_is_forgotten_at_launch() {
     assert!(w.saw("The sign-in ended. Sign in again."));
     assert_eq!(w.kept(), None);
     assert!(w.live().is_empty());
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
 
-    // A device that cannot keep the token still signs in.
-    w.session_ended = false;
+#[test]
+#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+fn a_convex_app_that_cannot_reach_the_token_asks_for_the_password() {
+    let mut w = World::new();
+    w.sign_in();
     *w.store.unavailable.lock().unwrap() = true;
-    w.start("signIn", &["kit", "a long password"]);
+    w.restart();
+    assert!(!w.saw("Err("));
+    assert!(w.connections.is_empty());
+    assert_eq!(w.kept().as_deref(), Some("REFRESH0"));
+
+    w.sign_in();
     assert!(w.saw("Bool(true)"));
     assert_eq!(w.actor.take_diagnostics(), []);
 }

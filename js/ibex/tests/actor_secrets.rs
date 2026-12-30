@@ -8,7 +8,9 @@ use exact_js_ibex::actor::ActorRead;
 use exact_js_ibex::{IbexActorRuntime as Actor, IbexAppCarrier as Carrier};
 use exact_js_ibex_compile::{compile_bundle, BundleInput};
 use exact_plan::{builder::PlanBuilder, TypeKind, Value};
-use std::sync::Arc;
+use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+use std::net::IpAddr;
+use std::sync::{mpsc, Arc};
 
 const NAMES: &str = include_str!("../../ts-build/src/exact-actor.mjs");
 const TOKEN: &str = "refresh-token-1";
@@ -45,12 +47,18 @@ function watch() {
   return { next: async () => ({ done: false, value: values.shift() }), return: () => { at = 7; } };
 }
 async function count() { return String(at); }
+async function exchange() {
+  const url = "https://api.example.test/refresh";
+  const reply = await fetch(url, { method: "POST", headers: { Authorization: await read(NAME) } });
+  await write(NAME, String.fromCharCode(...new Uint8Array(reply.body)));
+  return "renewed";
+}
 function __exactLocalPump() { return false; }
 "#;
 
-const SOURCES: [&str; 12] = [
+const SOURCES: [&str; 13] = [
     "started", "resume", "signIn", "renew", "change", "signOut", "other", "leak", "fling", "drop",
-    "watch", "count",
+    "watch", "count", "exchange",
 ];
 
 /// A session with an actor of its own over `store`.
@@ -58,6 +66,11 @@ struct Session(Actor, Carrier);
 
 impl Session {
     fn over(store: &Arc<Store>) -> Self {
+        Self::open(store, None)
+    }
+
+    /// With a transport, the actor can also send requests.
+    fn open(store: &Arc<Store>, transport: Option<Arc<Renews>>) -> Self {
         let mut plan = PlanBuilder::new(0, 0);
         let text = plan.primitive(TypeKind::String);
         for name in SOURCES {
@@ -65,27 +78,40 @@ impl Session {
         }
         let exports = SOURCES.join(", ");
         let (names, _) = NAMES.rsplit_once("export {").unwrap();
+        let fetch = match transport {
+            Some(_) => "import { fetch } from \"exact:http\";",
+            None => "const fetch = null;",
+        };
         let source = format!(
-            "import {{ read, write, remove }} from \"exact:secrets\";\n{names}\
+            "import {{ read, write, remove }} from \"exact:secrets\";\n{fetch}\n{names}\
              const setTimeout = startTimeout;{APP}export {{ {exports}, __exactLocalPump }};"
         );
         let range = source.rfind("export {").unwrap()..source.len();
         let bindings: Vec<_> = (SOURCES.iter().chain(&["__exactLocalPump"]))
             .map(|name| (name.to_string(), name.to_string()))
             .collect();
-        let input = BundleInput::admit(&source, range.clone(), &bindings)
+        let mut input = BundleInput::admit(&source, range.clone(), &bindings)
             .unwrap()
             .with_secrets();
+        if transport.is_some() {
+            input = input.with_http();
+        }
         let code = compile_bundle("app.bundle.mjs", &input, Some(range))
             .unwrap()
+            .with_fetch_grants(&["net.fetch https://api.example.test".into()])
             .with_secret_grants(&["secret.keep session.refresh".into()])
             .confined_actor();
-        let app = Carrier::from_plan(plan.finish().unwrap(), code.bytes, EngineConfig::default())
-            .and_then(|app| app.with_secret_store(store.clone()))
-            .unwrap();
+        let mut app =
+            Carrier::from_plan(plan.finish().unwrap(), code.bytes, EngineConfig::default())
+                .and_then(|app| app.with_secret_store(store.clone()))
+                .unwrap();
         let mode = ExecutionMode::StatefulActor;
         let mut actor = Actor::new(EngineConfig::default(), 1, mode, []).unwrap();
         actor.drive_timers(0.);
+        if let Some(transport) = transport {
+            app = app.with_http_transport(transport).unwrap();
+            actor.enable_http();
+        }
         Self(actor, app)
     }
 
@@ -190,4 +216,48 @@ fn a_later_turn_cannot_give_away_what_an_earlier_one_kept() {
     };
     refused(&failure.message, "the answer");
     session.says("count", "7");
+}
+
+/// Answers each request with a new token and passes on the one that it carried.
+struct Renews(mpsc::SyncSender<String>);
+
+impl exact_js_ibex::JsHttpTransport for Renews {}
+
+impl HttpTransport for Renews {
+    fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(vec![IpAddr::from([93, 184, 216, 34])])
+    }
+
+    fn send_hop(
+        &self,
+        request: &HttpRequest,
+        _: IpAddr,
+        _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        self.0.send(request.headers[0].1.clone()).unwrap();
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: Box::new(&b"refresh-token-7"[..]),
+        })
+    }
+}
+
+#[test]
+fn an_actor_exchanges_a_kept_token_over_http() {
+    let store = Arc::new(Store::default());
+    let (carried, tokens) = mpsc::sync_channel(1);
+    let transport = Arc::new(Renews(carried));
+    let mut session = Session::open(&store, Some(transport.clone()));
+    session.says("signIn", "signed in");
+    session.start("exchange");
+    let request = session.0.take_fetch().unwrap();
+    session.0.complete_fetch(request.send(transport));
+    assert_eq!(tokens.try_recv().as_deref(), Ok(TOKEN));
+    let replies = session.0.take_replies();
+    let [(_, Reply::Called(Ok(answer)))] = &replies[..] else {
+        panic!("{replies:?}")
+    };
+    assert_eq!(text(answer), "renewed");
+    assert_eq!(kept(&store).as_deref(), Some("refresh-token-7"));
 }
