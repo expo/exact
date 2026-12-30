@@ -22,6 +22,8 @@ required-features = ["ts-imports"]
 
 [features]
 default = ["ts-imports"]
+# Evaluate compiled app code natively on the build machine for first-frame baking (LLP 1279).
+app-code-bake = ["dep:exact-library-session"]
 # Scan TypeScript data modules for package imports; disabled on runtime products (P9).
 ts-imports = [
     "dep:exact-js-admit",
@@ -57,6 +59,7 @@ exact-core-route = { path = "../../engine/core-route" }
 exact-data-seam = { path = "../../data/seam" }
 exact-grants = { path = "../../grants" }
 exact-library-build = { path = "../../app-library/build" }
+exact-library-session = { path = "../../app-library/session", features = ["host-load"], optional = true }
 exact-js-admit = { path = "../../js/admit", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-motion = { path = "../../motion" }

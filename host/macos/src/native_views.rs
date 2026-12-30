@@ -105,6 +105,7 @@ struct MacImageOriginal {
             r#"
 struct MacNativeKeyViews {
   @inline(__always) func changed(_ resolve: (UInt32) -> NSView?) -> Bool { false }
+  @inline(__always) func recordLinks() {}
   @inline(__always) func reset() {}
   @inline(__always) func record(_ id: UInt32, in host: SessionView, target: NSView?) {}
 }

@@ -488,11 +488,14 @@ pub fn app_code_plans(
     };
     let src = crate::read_source(&path).map_err(|e| e.to_string())?;
     let app_root = crate::app_root(&path).map_err(format_errs)?;
+    let watch_target = target == Some("watchos");
     let mut cx = crate::cx::CompileCx::empty();
-    cx.page_target = target.map(str::to_owned);
+    // `app.contract` is the main app; platform-conditioned `by platform` imports do not target
+    // `watchos`, whose entry is `watch.contract`.
+    cx.page_target = (!watch_target).then(|| target.map(str::to_owned)).flatten();
     let (file, mut sources) =
         crate::sources::load_in(&mut cx, &path, &src, &app_root).map_err(format_errs)?;
-    let contract_files = sources.paths().to_vec();
+    let mut contract_files = sources.paths().to_vec();
     let call_records = file
         .modules
         .iter()
@@ -528,17 +531,41 @@ pub fn app_code_plans(
                 .collect(),
         })
         .collect();
+    let manifest = sources.manifest.clone();
+    let mut whole_sources = sources.clone();
+    whole_sources.selected = None;
+    whole_sources.allow_web_options = true;
     let has_selection = sources.selected.is_some();
-    let (whole, host) = if !has_selection {
+    let (mut whole, mut host) = if watch_target {
+        let whole = crate::compile_loaded(
+            &path,
+            &app_root,
+            file.clone(),
+            whole_sources.clone(),
+            contract_lower::CaptureSites::None,
+            false,
+            contract_lower::Profile::Web,
+            None,
+        )
+        .map_err(format_errs)?
+        .0;
+        let host = match host_plan {
+            Some(plan) => Some(plan.clone()),
+            None => match manifest.as_ref().and_then(|m| m.watch().ok().flatten()) {
+                Some(entry) => Some(crate::watch::compile_watch(app, &entry).map_err(format_errs)?),
+                None => None,
+            },
+        };
+        (whole, host)
+    } else if !has_selection {
         let whole = match host_plan {
             Some(plan) => plan.clone(),
             None => {
-                sources.allow_web_options = true;
                 crate::compile_loaded(
                     &path,
                     &app_root,
-                    file,
-                    sources,
+                    file.clone(),
+                    whole_sources.clone(),
                     contract_lower::CaptureSites::None,
                     false,
                     contract_lower::Profile::Web,
@@ -550,14 +577,11 @@ pub fn app_code_plans(
         };
         (whole, None)
     } else {
-        let mut whole_sources = sources.clone();
-        whole_sources.selected = None;
-        whole_sources.allow_web_options = true;
         let whole = crate::compile_loaded(
             &path,
             &app_root,
             file.clone(),
-            whole_sources,
+            whole_sources.clone(),
             contract_lower::CaptureSites::None,
             false,
             contract_lower::Profile::Web,
@@ -569,12 +593,82 @@ pub fn app_code_plans(
             Some(plan) => plan.clone(),
             None => {
                 sources.allow_web_options = target == Some("web");
-                crate::lowered::compile_loaded_for_target(&path, &app_root, file, sources, target)
-                    .map_err(format_errs)?
+                crate::lowered::compile_loaded_for_target(
+                    &path,
+                    &app_root,
+                    file.clone(),
+                    sources,
+                    target,
+                )
+                .map_err(format_errs)?
             }
         };
         (whole, Some(host))
     };
+
+    if let Some(manifest) = manifest.as_ref() {
+        // Include any watch-only sources and types in `whole` so `app.rs` compiles one type set
+        // across phone, watch, desktop and web.
+        if let Ok(Some(watch_entry)) = manifest.watch() {
+            let watch_path = app.join(&watch_entry.source);
+            if watch_path.is_file() && !contract_files.contains(&watch_path) {
+                contract_files.push(watch_path);
+            }
+            if watch_target {
+                if let Some(wp) = host.as_ref() {
+                    whole = crate::snapshot::merge_app_sources(whole, wp, None, true)?;
+                }
+            } else if let Ok(wp) = crate::watch::compile_watch(app, &watch_entry) {
+                whole = crate::snapshot::merge_app_sources(whole, &wp, None, true)?;
+            }
+        }
+        // Include widget refresh sources (keeping `app.contract`'s authored record names when
+        // already declared there) and ensure the host dispatch plan covers its target's widgets.
+        if manifest.json["widgets"].get(0).is_some() {
+            let widgets =
+                crate::snapshot::compile_loaded_widgets(app, &file, &whole_sources, manifest)?;
+            for (widget, entry) in &widgets {
+                let Some(refresh_id) = entry.plan.snapshot_refresh else {
+                    continue;
+                };
+                let refresh_name = entry.plan.str(entry.plan.source(refresh_id).name);
+                let has_source = whole
+                    .sources
+                    .iter()
+                    .any(|s| whole.str(s.name) == refresh_name);
+                if has_source || !crate::snapshot::names_value(&whole, entry) {
+                    whole = crate::snapshot::merge_app_sources(
+                        whole,
+                        &entry.plan,
+                        Some(&[refresh_name]),
+                        false,
+                    )?;
+                }
+                let widget_for_target = match target {
+                    Some("watchos") => !widget.watch_families.is_empty(),
+                    Some("ios") => !widget.families.is_empty(),
+                    Some("macos") => widget.families.iter().any(|f| f.starts_with("system")),
+                    _ => false,
+                };
+                if widget_for_target
+                    && whole
+                        .sources
+                        .iter()
+                        .any(|s| whole.str(s.name) == refresh_name)
+                {
+                    if let Some(host_plan) = host.take() {
+                        host = Some(crate::snapshot::merge_app_sources(
+                            host_plan,
+                            &whole,
+                            Some(&[refresh_name]),
+                            false,
+                        )?);
+                    }
+                }
+            }
+        }
+    }
+
     Ok(exact_library_build::ContractPlans {
         whole,
         host,
@@ -583,4 +677,137 @@ pub fn app_code_plans(
         call_records,
         contract_files,
     })
+}
+
+#[cfg(test)]
+mod app_code_plans_tests {
+    use super::app_code_plans;
+    use std::fs;
+    use std::path::PathBuf;
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn merges_watch_and_widget_refresh_sources_preserving_authored_record_names() {
+        let dir = TempDir(std::env::temp_dir().join(format!(
+            "exact-contract-app-code-plans-{}",
+            std::process::id()
+        )));
+        let _ = fs::remove_dir_all(&dir.0);
+        fs::create_dir_all(&dir.0).unwrap();
+        let app = dir.0.as_path();
+        fs::write(
+            app.join("app.json"),
+            r#"{
+                "app": {"id": "org.example.cal", "name": "Cal"},
+                "watch": {"component": "WatchCal", "source": "watch.contract"},
+                "widgets": [
+                    {
+                        "kind": "next-trains",
+                        "title": "Next Trains",
+                        "families": ["systemSmall"],
+                        "watchFamilies": ["accessoryRectangular"],
+                        "component": "NextTrains",
+                        "props": "NextTrainsProps",
+                        "refresh": "nextTrains",
+                        "preview": {"station": "MV"}
+                    },
+                    {
+                        "kind": "standalone",
+                        "title": "Standalone",
+                        "families": ["systemSmall"],
+                        "component": "NextTrains",
+                        "props": "NextTrainsProps",
+                        "refresh": "onlyWidget",
+                        "preview": {"station": "MV"}
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("deck.contract"),
+            "component Deck:\n  view:\n    text \"web\"\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("deck.ios.contract"),
+            "component Deck:\n  view:\n    text \"ios\"\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.contract"),
+            r#"use Deck from "./deck.contract" by platform
+type NextTrainsProps = { station: string }
+type NextTrainsEntry = { date: number, props: NextTrainsProps }
+component App:
+  resource timeline = nextTrains(0) as shape NextTrainsEntry[]
+  view:
+    column:
+      Deck()
+      text `${timeline.length}`
+component NextTrains(station: string):
+  view:
+    text station
+"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("watch.contract"),
+            r#"type WatchRow = { label: string }
+component WatchCal:
+  resource row = watchOnly() as shape WatchRow
+  view:
+    text row.label
+"#,
+        )
+        .unwrap();
+
+        let watch = app_code_plans(app, None, Some("watchos")).unwrap();
+        assert!(watch
+            .contract_files
+            .iter()
+            .any(|p| p.ends_with("watch.contract")));
+        let whole_sources: Vec<_> = watch
+            .whole
+            .sources
+            .iter()
+            .map(|s| watch.whole.str(s.name))
+            .collect();
+        assert!(whole_sources.contains(&"nextTrains"), "{whole_sources:?}");
+        assert!(whole_sources.contains(&"watchOnly"), "{whole_sources:?}");
+        assert!(whole_sources.contains(&"onlyWidget"), "{whole_sources:?}");
+        let whole_types: Vec<_> = watch
+            .whole
+            .types
+            .iter()
+            .map(|t| watch.whole.str(t.name))
+            .collect();
+        assert!(whole_types.contains(&"NextTrainsEntry"), "{whole_types:?}");
+        assert!(whole_types.contains(&"WatchRow"), "{whole_types:?}");
+
+        let host = watch.host.as_ref().expect("watchos host plan");
+        let host_sources: Vec<_> = host.sources.iter().map(|s| host.str(s.name)).collect();
+        assert!(host_sources.contains(&"watchOnly"), "{host_sources:?}");
+        assert!(host_sources.contains(&"nextTrains"), "{host_sources:?}");
+        assert!(
+            !host_sources.contains(&"onlyWidget"),
+            "iOS-only widget refresh should not enter watchos dispatch: {host_sources:?}"
+        );
+
+        let ios = app_code_plans(app, None, Some("ios")).unwrap();
+        let ios_host = ios.host.as_ref().unwrap_or(&ios.whole);
+        let ios_sources: Vec<_> = ios_host
+            .sources
+            .iter()
+            .map(|s| ios_host.str(s.name))
+            .collect();
+        assert!(ios_sources.contains(&"nextTrains"), "{ios_sources:?}");
+        assert!(ios_sources.contains(&"onlyWidget"), "{ios_sources:?}");
+    }
 }

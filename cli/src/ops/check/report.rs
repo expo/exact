@@ -636,7 +636,7 @@ pub(super) fn check_report(
         }
         if !is_origin {
             findings.extend(admit::app_module(&ctx, request, bundles.as_mut()));
-            findings.extend(admit::android_driver(&ctx, request.verb));
+            findings.extend(admit::android_tools(&ctx, request.verb));
         }
         if host == "linux" {
             if !is_origin {
