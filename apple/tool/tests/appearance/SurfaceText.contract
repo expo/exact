@@ -1,0 +1,11 @@
+decoration tag background-color="#ffdd88"
+atom who link="who:" color="#ff0000" background-color="#00ff00"
+component App:
+  state line = "Test"
+  action typed(value: string):
+    line = value
+  view:
+    column orientationlock="portrait" padding-top=100 gap=20:
+      text "By [Team](who:1)" markup="markdown" atoms="who" atomFaces=[]
+      input value=line input=typed aria-label="Line" decorations=TextDecorations(value=line, spans=[TextDecorationSpan(name="tag", start=0, end=4)])
+      canvas surface=meter(level=0.5) width=300 height=80 aria-label="Meter"

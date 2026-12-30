@@ -119,7 +119,7 @@ pub use answer::{Answer, HttpAnswer, Typed};
 #[cfg(feature = "native-fields")]
 pub use exact_core_engine::EditorCommand;
 #[cfg(feature = "desktop-audio")]
-pub use exact_core_engine::{AudioEvent, AudioTrack};
+pub use exact_core_engine::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(any(feature = "native-fields", feature = "range-text"))]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
 pub use frame::{Frame, Picture, Rect};

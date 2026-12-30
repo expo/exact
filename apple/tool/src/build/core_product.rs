@@ -456,14 +456,13 @@ impl Selected {
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
-        let supports_leave = !has_canvas && !origin && !self.config.worlds;
+        let uikit = !has_canvas && !origin && standalone_drawing(manifest, self.config.worlds);
         let confirms_leave = exact_core_plan::confirms_leave(plan);
-        if !supports_leave && confirms_leave {
+        if !uikit && confirms_leave {
             let (reason, remedy) = crate::admit::CONFIRM_LEAVE_REFUSAL;
             return Err(format!("{reason} {remedy}").into());
         }
-        self.config.confirm_leave =
-            supports_leave && (self.links_every_reader(resident) || confirms_leave);
+        self.config.confirm_leave = uikit && (self.links_every_reader(resident) || confirms_leave);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
@@ -480,7 +479,7 @@ impl Selected {
         let app_host = !resident && !origin && !has_canvas;
         reject_if!(!app_host && !(origin && self.packages.only_call_providers(plan)) && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
-        let standalone = app_host && !self.config.worlds;
+        let standalone = !resident && uikit;
         self.config.list_strip = exact_core_plan::lists::uses_strip(plan);
         if !app_host {
             list_placement::check_unlinked(plan)?;

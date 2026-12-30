@@ -102,6 +102,12 @@ impl Inline {
         }
     }
 
+    /// Draw the whole live region in the next frame.
+    pub fn redraw(&mut self) {
+        self.last = None;
+        self.shown = None;
+    }
+
     /// Synchronize inline state after a live plan hot-reload (`Host::reload_plan`) so the
     /// live tail redraws cleanly without clearing terminal scrollback.
     pub fn on_hot_reload(&mut self, log_node: Option<u32>) {
@@ -109,8 +115,7 @@ impl Inline {
         self.printed_authored.clear();
         self.printed_nodes.clear();
         self.printed_order.clear();
-        self.last = None;
-        self.shown = None;
+        self.redraw();
     }
 
     /// Rebind log tracking after an in-place Contract `Plan` live reload (LLP 1211.003 D4).
@@ -133,8 +138,7 @@ impl Inline {
         self.printed_order
             .retain(|k| matches!(k, PrintedKey::Authored(_)));
         self.log = host.log_node();
-        self.last = None;
-        self.shown = None;
+        self.redraw();
     }
 
     /// Pending unanswered `ESC[6n` cursor-position queries.
@@ -300,10 +304,10 @@ impl Inline {
 
         let row = match self
             .last
-            .as_ref()
-            .filter(|last| !fresh && last.rows == total_show && last.cols == cols)
+            .as_mut()
+            .filter(|last| !fresh && last.cols == cols)
         {
-            Some(last) => active_grid.diff_relative(last, out),
+            Some(last) => active_grid.diff_region(last, out),
             None => {
                 out.push_str("\x1b[J");
                 for y in 0..total_show {

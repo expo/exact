@@ -125,14 +125,30 @@ fn line(text: &gtk4::Text, [start, end]: [i32; 2]) -> Option<graphene::Rect> {
         let mut starts = source.char_indices().map(|(index, _)| index);
         starts.nth(at as usize).unwrap_or(source.len()) as i32
     };
-    let parts = layout.line_readonly(0)?.x_ranges(index(start), index(end));
+    let (start, end) = (index(start), index(end));
+    let parts = layout.line_readonly(0)?.x_ranges(start, end);
     let points = |x: i32| x as f32 / pango::SCALE as f32;
     let left = points(*parts.iter().min()?);
     let right = points(*parts.iter().max()?);
-    let origin = caret(0);
-    let shift = origin.x() - points(layout.cursor_pos(0).0.x());
-    let (y, height) = (origin.y(), origin.height());
-    Some(graphene::Rect::new(shift + left, y, right - left, height))
+    // A letter that another font draws can be higher than the first one.
+    let mut rows: Option<[i32; 2]> = None;
+    let mut runs = layout.iter();
+    loop {
+        let item = runs.run_readonly().map(|run| run.item());
+        if item.is_some_and(|i| i.offset() < end && start < i.offset() + i.length()) {
+            let (_, run) = runs.run_extents();
+            let [top, bottom] = rows.unwrap_or([i32::MAX, i32::MIN]);
+            rows = Some([top.min(run.y()), bottom.max(run.y() + run.height())]);
+        }
+        if !runs.next_run() {
+            break;
+        }
+    }
+    let [top, bottom] = rows?.map(points);
+    let (drawn, first) = (caret(0), layout.cursor_pos(0).0);
+    let x = drawn.x() + left - points(first.x());
+    let y = drawn.y() + top - points(first.y());
+    Some(graphene::Rect::new(x, y, right - left, bottom - top))
 }
 
 fn body(view: &gtk4::TextView, [start, end]: [i32; 2]) -> Option<graphene::Rect> {

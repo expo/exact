@@ -191,6 +191,15 @@ pub(super) fn project<const MOTION: bool>(
     };
     let mut dialog = None;
     let mut in_dialog = false;
+    #[cfg(feature = "custom-sidebar")]
+    let sidebar_root = host
+        .view
+        .sidebar_host
+        .filter(|s| s.separated)
+        .and_then(|_| companion.custom_sidebar());
+    #[cfg(not(feature = "custom-sidebar"))]
+    let sidebar_root = None;
+    let in_sidebar = std::cell::Cell::new(false);
     let mut controls = Vec::new();
     let mut delegated = std::collections::HashSet::new();
     let mut groups = HashMap::new();
@@ -267,6 +276,10 @@ pub(super) fn project<const MOTION: bool>(
             .row::<Authored>(node)
             .map(|(r, _)| *r)
             .unwrap_or_default();
+        // An authored ancestor can own a main-window widget. The pane starts a new
+        // coordinate space, so no widget in it can attach above the aside.
+        let pane = sidebar_root.filter(|_| in_sidebar.get());
+        let pane_root = Some(node) == pane;
         if meta.semantic_tag.as_deref() == Some("dialog") {
             in_dialog = true;
             if top == Some(node) {
@@ -346,7 +359,9 @@ pub(super) fn project<const MOTION: bool>(
         let mut in_port = false;
         let mut top = item.node.y;
         let mut sticky = None;
-        while let Some(id) = ancestor.filter(|&id| Some(id) != card) {
+        while let Some(id) =
+            ancestor.filter(|&id| !pane_root && Some(id) != card && Some(id) != pane)
+        {
             if companion.menu_root(id) {
                 moving = true;
                 break;
@@ -424,7 +439,7 @@ pub(super) fn project<const MOTION: bool>(
             && matches!(kind, Kind::Box | Kind::Scroll)
             && (MOTION || !item.children.is_empty())
             && (meta.opacity < 1. || meta.opacity_varies);
-        blends.set(fades || lifted);
+        blends.set(fades || lifted || in_sidebar.get());
         moving |= hovered || fades || lifted;
         if motion.is_some() || hovered || fades || lifted {
             movers.insert(node);
@@ -445,6 +460,7 @@ pub(super) fn project<const MOTION: bool>(
         let background = palette.box_paint(scene, node).filter(|p| {
             whole
                 || in_port
+                || in_sidebar.get()
                 || (CANVASES && kind == Kind::Canvas)
                 || kind == Kind::Video
                 || material(palette, &meta).is_some()
@@ -718,7 +734,7 @@ pub(super) fn project<const MOTION: bool>(
                     && (!whole || meta.opacity == 1.)
                     && !(fades && clips);
                 // The root holds a page that has to scroll as a whole.
-                let holds = whole && scene.parent(node).is_none();
+                let holds = pane_root || whole && scene.parent(node).is_none();
                 let holds = holds || fades || lifted || meta.anchor_name || row.is_some();
                 if passive && !holds && native::structure(role).is_none() {
                     return false;
@@ -744,7 +760,7 @@ pub(super) fn project<const MOTION: bool>(
         if rect.is_empty() && !(group && kept) {
             return true;
         }
-        let mut ancestor = scene.parent(node).filter(|_| !root);
+        let mut ancestor = scene.parent(node).filter(|_| !root && !pane_root);
         let mut parent = None;
         let mut in_button = false;
         let mut hidden = authored.state & state::HIDDEN != 0;
@@ -769,7 +785,7 @@ pub(super) fn project<const MOTION: bool>(
                     .row::<Authored>(id)
                     .is_some_and(|(row, _)| row.state & state::HIDDEN != 0)
             });
-            ancestor = above(node);
+            ancestor = above(node).filter(|_| !pane_root);
         }
         let mut above_card = false;
         while let Some(id) = ancestor {
@@ -786,6 +802,9 @@ pub(super) fn project<const MOTION: bool>(
             hidden |= scene
                 .row::<Authored>(id)
                 .is_some_and(|(row, _)| row.state & state::HIDDEN != 0);
+            if Some(id) == pane {
+                break;
+            }
             ancestor = scene.parent(id);
         }
         if group {
@@ -955,6 +974,8 @@ pub(super) fn project<const MOTION: bool>(
             group,
             passive,
             modal: in_dialog,
+            #[cfg(feature = "custom-sidebar")]
+            sidebar: in_sidebar.get(),
             font,
             ink,
             language: spoken.map_or_else(Default::default, |id| text::language(scene, id)),
@@ -1003,6 +1024,8 @@ pub(super) fn project<const MOTION: bool>(
         &mut paint::Scoped {
             composes: whole && positions.is_none(),
             blends: &blends,
+            #[cfg(feature = "custom-sidebar")]
+            sidebar: &in_sidebar,
             delegate: |id, kind, rect, palette| {
                 positions.is_none() && native(id, kind, rect, palette)
             },
