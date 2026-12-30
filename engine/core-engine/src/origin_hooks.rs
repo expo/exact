@@ -110,6 +110,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn set_action_hook(&mut self, hook: Option<Rc<RefCell<dyn ActionHook>>>) {
         if let Some(session) = self.session.as_mut() {
             session.set_action_hook(hook);
+            self.view.forget_frames();
         }
     }
 
@@ -135,40 +136,46 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn refresh_input_frames(&mut self, origin: Option<SlotId>) {
+        use exact_core::scene_delta::StringProperty;
         let Some(session) = &self.session else { return };
-        if !session.layout_reads().any {
+        let reads = session.layout_reads();
+        if !reads.any {
             return;
         }
         let scope = origin
             .map(|slot| host_commands::row_scope(session.core(), slot))
             .unwrap_or_default();
-        let targets = (!scope.is_empty()).then(|| self.targets_in_scope(&scope));
-        if let Some(session) = &mut self.session {
-            Self::refresh_frames(session, &mut self.view, &self.inspect, targets.as_ref());
-        }
-    }
-
-    fn refresh_frames(
-        session: &mut Session<DATA, SELECT>,
-        view: &mut PublicationState<SELECT>,
-        _inspect: &InspectionState,
-        targets: Option<&BTreeMap<String, host_commands::CommandTarget>>,
-    ) {
-        use exact_core::scene_delta::StringProperty;
+        // Two rows can give different elements the same name. A mounted slot
+        // and its generation identify the row until the next publication.
+        let row = origin.filter(|_| !scope.is_empty());
         let epoch = session.core().scene_base().head;
-        let reads = session.layout_reads();
-        if !reads.any {
+        let reusable = if row.is_some() {
+            self.published_rows().is_some()
+        } else {
+            self.view.last.is_some()
+        };
+        if reusable
+            && self.view.frame_epoch.is_some_and(|(at, source, shared)| {
+                at == epoch && (source == row || shared && row.is_some())
+            })
+        {
             return;
         }
+        let targets = row.map(|_| self.targets_in_scope(&scope));
+        let targets = targets.as_ref();
+        // Only equally uncovered matches compete on row scope. An unscoped action
+        // still reads the last mounted match, even if another one is uncovered.
+        let shared = targets.is_some_and(|map| map.values().all(|target| target.unique));
+        let session = self.session.as_mut().expect("open session");
+        let view = &mut self.view;
         // A hostless session can run actions without ever taking a revision.
         #[cfg(exact_engine_development)]
         let walked;
         let tables = match &view.last {
-            Some(_) if targets.is_none() && view.frame_epoch == Some(epoch) => return,
             Some(last) => &last.tables,
             #[cfg(exact_engine_development)]
-            None if _inspect.dev.is_some() => {
-                let Ok(current) = Self::walked(session, view, _inspect.dev.as_deref()) else {
+            None if self.inspect.dev.is_some() => {
+                let Ok(current) = Self::walked(session, view, self.inspect.dev.as_deref()) else {
                     return;
                 };
                 walked = current;
@@ -185,7 +192,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(any(exact_native, exact_core_product)))]
         let poses = {
             #[cfg(exact_engine_development)]
-            let authored = _inspect.dev.as_ref().is_some_and(|dev| dev.authored);
+            let authored = self.inspect.dev.as_ref().is_some_and(|dev| dev.authored);
             #[cfg(not(exact_engine_development))]
             let authored = false;
             point_reads::DRAWS_POSES || authored
@@ -256,12 +263,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             geometry.ranges = view.measured.as_ref().and_then(|m| m.ranges.clone());
         }
         session.set_action_geometry(geometry);
-        // A later action in the same revision can run in a different row.
-        view.frame_epoch = view
-            .last
-            .as_ref()
-            .filter(|_| targets.is_none())
-            .map(|_| epoch);
+        view.frame_epoch = reusable.then_some((epoch, row, shared));
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -781,6 +783,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         }
         self.view.generation = generation;
+        self.view.forget_frames();
         #[cfg(not(exact_native))]
         self.view.scene.set_generation(generation);
         #[cfg(exact_native)]
