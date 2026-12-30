@@ -41,8 +41,7 @@ impl Handlers<'_> {
     pub(super) fn inspect<'c, const SELECT: u32>(
         &self,
         heard: &Heard<'_>,
-        #[cfg_attr(exact_core_product, allow(unused_variables))]
-        mounts: &Mounts<'_, SELECT>,
+        #[cfg_attr(exact_core_product, allow(unused_variables))] mounts: &Mounts<'_, SELECT>,
         code_at: &impl Fn(Code) -> CodeSlice<'c>,
         a: &mut Admission,
         site: &mut impl FnMut(AdmissionSite, &str),
