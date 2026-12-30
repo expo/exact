@@ -2535,6 +2535,10 @@
               },
               "description": "The channels on which scheduleLocal can post."
             },
+            "carMessagingService": {
+              "type": "boolean",
+              "description": "Show this app in the Android Auto launcher with the built-in messaging screen."
+            },
             "mediaBrowserService": {
               "type": "object",
               "required": [

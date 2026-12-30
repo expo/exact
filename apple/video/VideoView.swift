@@ -685,6 +685,8 @@ private func watchVideo<T: UIView>(_: T, _: AVPlayer?, _: String, _: AVPlayerLoo
 // VideoPicture.swift replaces these in an app that can float a video.
 @MainActor private func videoFloats<T: UIView>(_: T) -> Bool { false }
 
+@MainActor private func shareVideoRates<T, U>(_: T, _: U) {}
+
 extension SessionView {
   @inline(__always) private func syncPoster<T>(_: T, _: UInt32, _: UInt32) {}
   @inline(__always) private func reportVideo<T>(_: T, _: UInt32) {}
@@ -704,6 +706,7 @@ extension SessionView {
       : stringBytes {
         exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
       }
+    shareVideoRates(view, self)
     reportVideo(view, id)
     readyPicture(view, id, row?.flags ?? 0)
     view.configure(
