@@ -160,7 +160,7 @@ component App:
 }
 
 #[test]
-fn clipboard_picture_pastes_only_on_apple() {
+fn clipboard_picture_pastes_on_apple() {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     let package = local::clipboard::PACKAGE_ID;
@@ -212,21 +212,28 @@ component App:
             ])
         );
     }
-    for target in ["linux", "android", "windows", "web"] {
-        let error = contract::compile_path_ported_for_target(&entry, target)
-            .and_then(|compiled| {
-                let contract::PortCompiled::Ordinary(plan, map) = compiled else {
-                    panic!()
-                };
-                contract::check_plan_target(&plan, target, Some(&map), &entry)
-            })
-            .unwrap_err();
-        let reason = format!("{error:?}");
-        assert!(
-            reason.contains("readImage") && reason.contains(target) && reason.contains("omit"),
-            "{reason}"
-        );
+    for target in ["linux", "android", "web"] {
+        let contract::PortCompiled::Ordinary(plan, map) =
+            contract::compile_path_ported_for_target(&entry, target).unwrap()
+        else {
+            panic!()
+        };
+        contract::check_plan_target(&plan, target, Some(&map), &entry).unwrap();
     }
+    let target = "windows";
+    let error = contract::compile_path_ported_for_target(&entry, target)
+        .and_then(|compiled| {
+            let contract::PortCompiled::Ordinary(plan, map) = compiled else {
+                panic!()
+            };
+            contract::check_plan_target(&plan, target, Some(&map), &entry)
+        })
+        .unwrap_err();
+    let reason = format!("{error:?}");
+    assert!(
+        reason.contains("readImage") && reason.contains(target) && reason.contains("omit"),
+        "{reason}"
+    );
 }
 
 #[test]

@@ -394,8 +394,17 @@ impl Parser<'_> {
             if !p.eat_punct(":") {
                 p.expect_punct("=>")?;
             }
-            let body = p.expr()?;
-            p.newline()?;
+            let body = if matches!(p.peek_kind(), TokenKind::Newline)
+                && matches!(p.peek2(), TokenKind::Indent)
+            {
+                p.bump();
+                p.bump();
+                p.parse_indented_fn_body()?
+            } else {
+                let body = p.expr()?;
+                p.newline()?;
+                body
+            };
             Ok((pattern, body, at))
         };
         let mut arms = Vec::new();

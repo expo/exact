@@ -156,6 +156,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         palette,
         surface: presentation,
         moving: native.composes(),
+        #[cfg(feature = "poses")]
+        posed: false,
         origin: (0.0, 0.0),
         #[cfg(feature = "pointing")]
         edges: (None, 0.0),
