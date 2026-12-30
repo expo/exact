@@ -2,7 +2,7 @@ component App
   state last = "none"
   state count = 0
   action went(e: FrameNavigation)
-    last = e.destination
+    last = `${e.navigationType} ${e.destination}`
     count = count + 1
     preventDefault()
   view

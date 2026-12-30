@@ -26,6 +26,8 @@ macro_rules! desktop_main {
 #[cfg(feature = "web-links")]
 mod address;
 pub mod answer;
+#[cfg(feature = "app-code")]
+pub mod app_code;
 #[cfg(feature = "app-http")]
 pub mod app_files;
 #[cfg(feature = "app-http")]
@@ -41,6 +43,8 @@ pub mod event_streams;
     all(target_os = "linux", feature = "desktop")
 ))]
 mod focus_group;
+#[cfg(any(feature = "toggles", all(target_os = "linux", feature = "desktop")))]
+pub mod folder;
 pub mod font;
 pub mod frame;
 pub mod host;
@@ -56,6 +60,8 @@ mod http_agent;
 mod idle;
 pub mod keymap;
 pub mod keys;
+#[cfg(feature = "app-code-http")]
+pub mod library_http;
 #[cfg(any(
     feature = "linked-queries",
     all(target_os = "linux", feature = "queries")
@@ -127,7 +133,7 @@ pub use paint::Painted;
 pub use remote::Direction;
 
 /// With animations off, a list that ends is over at once, and an endless one never starts.
-#[cfg(all(target_os = "linux", any(feature = "desktop", feature = "frames")))]
+#[cfg(any(feature = "motion", all(target_os = "linux", feature = "desktop")))]
 fn end_at_once(animations: &mut exact_motion::Animations) {
     animations.0.retain(|a| a.end_time().is_finite());
     for animation in &mut animations.0 {

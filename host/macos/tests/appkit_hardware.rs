@@ -303,11 +303,18 @@ fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
 
 #[test]
 fn appkit_reports_the_system_scheme_under_window_overrides() {
+    // Both collection products enter the viewport through this SessionView method.
+    let session = include_str!("../swift/SessionView.swift");
+    let start = session.find("  func mountPreparedOriginSession(").unwrap();
+    let mount = session[start..].split_once("\n  }").unwrap().0;
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
         include_str!("../../../apple/glass/Availability.swift"),
         include_str!("../swift/ScreenOrientation.swift"),
+        "extension SessionView {",
+        mount,
+        "  }\n}",
         include_str!("SystemScheme.swift"),
     ]);
 }

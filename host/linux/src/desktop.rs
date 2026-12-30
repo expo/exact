@@ -1,10 +1,12 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+#[cfg(feature = "desktop-app-code")]
+pub mod app_code;
 mod details;
 mod disclosure;
-#[cfg(feature = "documents")]
-mod documents;
+#[cfg(feature = "documents-host")]
+pub mod documents;
 #[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
@@ -82,15 +84,8 @@ mod tray;
 mod turn;
 /// The build gives an app that reads the orientation to no presenter without the feature.
 #[cfg(not(feature = "orientation"))]
-mod turn {
-    pub(super) enum Door {}
-
-    impl Door {
-        pub fn follow(&self) -> u32 {
-            match *self {}
-        }
-    }
-}
+#[path = "desktop/no_turn.rs"]
+mod turn;
 #[cfg(feature = "uniform")]
 mod uniform;
 #[cfg(feature = "signed-updates")]
@@ -700,6 +695,13 @@ impl WindowState {
             motion.lose(&frame.lost);
         }
         self.leave(&mut old, frame.visits, &folded);
+        if focused.is_some_and(|t| !self.widgets.contains_key(&t))
+            && native::aim::focuses(&aim, &self.widgets)
+        {
+            // The action's own `focus` comes once the frame is drawn. Until then GTK would give
+            // the focus to the next control, and scroll to it.
+            gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+        }
         let selected = (!self.parked.is_empty())
             .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
         let kept = self.parked.values().map(|n| &n.widget);
@@ -847,6 +849,8 @@ mod surface;
 mod video;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+pub use start::run_query_windows;
 #[cfg(feature = "sends")]
 pub use start::run_sends;
 pub use start::{present, run};

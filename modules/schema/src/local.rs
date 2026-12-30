@@ -55,7 +55,8 @@ pub mod rust;
 #[cfg(test)]
 use release::release_for;
 pub use release::{
-    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record, Release,
+    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record,
+    release_with_bundles, IosBundles, Release,
 };
 
 /// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
@@ -713,6 +714,7 @@ impl ModuleSchema {
             "push" => "Use iOS, Android or the web for push registration.",
             "events" => "Remove pushEvents() or use Android or the web.",
             "show" => SHOW_REFUSAL,
+            "wake" => PUSH_MESSAGE_REFUSAL,
             _ => return Some(reason),
         }.into())
     }
@@ -750,15 +752,14 @@ pub fn passes(substitute: &str, option: &str) -> bool {
         .is_ok_and(|v| v["declared"][option][0] == true)
 }
 
-/// The substitute of a clipboard write whose record is the text alone. It keeps which options the
-/// calls pass, for target admission.
-pub fn without_clipboard_options(substitute: &str) -> String {
+/// Keep declared options for target admission when a provider omits them from its record.
+pub fn without_options(substitute: &str, omitted: &[&str]) -> String {
     let Ok(mut value) = serde_json::from_str::<serde_json::Value>(substitute) else {
         return substitute.into();
     };
     for part in ["bounds", "schemaWire"] {
         if let Some(fields) = value.get_mut(part).and_then(|v| v.as_object_mut()) {
-            fields.retain(|name, _| !CLIPBOARD_OPTIONS.contains(&name.as_str()));
+            fields.retain(|name, _| !omitted.contains(&name.as_str()));
         }
     }
     value.to_string()
@@ -772,20 +773,26 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     })
 }
 
+pub const PUSH_MESSAGE_REFUSAL: &str =
+    "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.";
+pub const PUSH_MESSAGE: &str = "pushmessage";
 pub const NOTIFICATION_CLICK: &str = "notificationclick";
 
 pub fn push_messages(plan: &exact_plan::Plan) -> bool {
-    notification_event(plan, "pushmessage")
+    notification_event(plan, PUSH_MESSAGE).is_some()
 }
 
 pub fn notification_clicks(plan: &exact_plan::Plan) -> bool {
-    notification_event(plan, NOTIFICATION_CLICK)
+    notification_event(plan, NOTIFICATION_CLICK).is_some()
 }
 
-fn notification_event(plan: &exact_plan::Plan, event: &str) -> bool {
+fn notification_event<'a>(
+    plan: &'a exact_plan::Plan,
+    event: &str,
+) -> Option<&'a exact_plan::ModuleEventsRow> {
     plan.module_events
         .iter()
-        .any(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
+        .find(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
 }
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
@@ -971,15 +978,17 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
 pub fn standalone_ios_refusals(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = (String, String)> + '_ {
-    standalone_apple_calls(plan).map(|(name, id)| {
-        (
-            format!(
-                "{name} from {} requires a standalone UIKit app",
-                provider_interface(id)
-            ),
-            format!("Use {name} without collections, Canvas drawers or worlds."),
-        )
-    })
+    standalone_apple_calls(plan)
+        .filter(|(_, id)| !id.starts_with("local/") || provider_interface(id) != calls::PACKAGE_ID)
+        .map(|(name, id)| {
+            (
+                format!(
+                    "{name} from {} requires a standalone UIKit app",
+                    provider_interface(id)
+                ),
+                format!("Use {name} without collections, Canvas drawers or worlds."),
+            )
+        })
 }
 
 /// Send a standard package's call to its linked provider.

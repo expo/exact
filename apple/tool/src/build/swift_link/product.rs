@@ -109,7 +109,7 @@ pub(super) fn link_and_finalize(
                     || ctx.hooks.window_host,
             )?
         };
-        if let BuildAction::ModuleHost(dir, _) = action {
+        if let BuildAction::ModuleHost(dir, _) | BuildAction::ModulePreview(dir) = action {
             module_pack::export(ctx.out, &archive, dir)?;
             return Ok(None);
         }
@@ -242,7 +242,8 @@ pub(super) fn link_and_finalize(
         ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "FilePreview", "FilePreviewCommand"];
         ctx.own.config.uikit.show_file || ctx.own.config.share_files, "file previews or shares", "apple/share-files" => ["ShareCopies"];
         ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool"];
-        ctx.own.tools.is_some() || ctx.own.packages.has_module("ExactCalls"), "intents.tools or callEvents", "Windowless.swift" => ["openWindowless", "adoptPendingSession", "windowlessSession", "finishWindowlessWake"];
+        ctx.own.config.uikit.push_wakes, "pushmessage", "PushWake.swift" => ["exact_push_wake", "exact_push_pending", "PushWake"];
+        ctx.own.tools.is_some() || ctx.own.packages.has_module("ExactCalls") || ctx.own.config.uikit.push_wakes, "intents.tools, pushmessage or callEvents", "Windowless.swift" => ["openWindowless", "adoptPendingSession", "windowlessSession", "finishWindowlessWake"];
         ctx.own.activity_presses, "`press` in live_activities", "Press.swift and ActivityPress.swift" => ["ExactActivityPress", "pressActivity"];
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
         ctx.own.config.geometry_observers, "resize, intersect or truncationchange", "GeometryObservers.swift" => ["GeometryObservers"];

@@ -360,6 +360,33 @@ in the same verified module. Use `array.at(index)` to read a
 computed index. To reorder a slice, use `splice` with the reordered
 elements. The compiler rejects writes through dynamic property keys.
 
+## Use compiled app code
+
+Place `app.rs` or `app.c` beside `app.contract`, alone or alongside
+`app.ts`, and run `exact check windows`, `exact dev windows` and
+`exact build windows` (LLP 1279). The build compiles the app's code
+with Cargo and the MSVC toolchain (`cl.exe`, `lib.exe`, `link.exe`)
+into `exact_app_code.dll`, pinned by SHA-256 in `app.exact` and loaded
+beside the executable.
+
+Standalone `app.rs` and `app.c` use `exact-windows-app-code` (or
+`exact-windows-app-code-http` when `app.json` grants `net.fetch`),
+which needs no `clang-cl` and links no JavaScript engine. An app with
+both `app.rs` and `app.ts` uses `exact-windows-script-app-code` (or
+`exact-windows-script-app-code-http`) and supports synchronous direct
+functions (`exact:app`, `exact:table`). Outbound HTTP uses Windows'
+asynchronous WinHTTP client (HTTP/2 and HTTP/3, system certificates and
+Windows proxy settings), linked only when `net.fetch` is granted.
+Single-file portable `--release --out Foo.exe` builds embed
+`exact_app_code.dll` alongside `app.exact` and unpack it through the
+locked cache on launch; apps combining compiled code with portable
+packaging, `iframe`, `event_streams` (SSE or WebSocket), native modules,
+`copyText`, `surfaces` or the uniform renderer compile a tailored
+`exact-windows-provider` with pure MSVC and no JavaScript engine when
+`app.ts` is absent. Signed updates, collections, `dataActor`,
+`rust.module.package`, `app.swift` and `app.kt` are refused naming the
+compiled file.
+
 ## Play local audio and video
 
 Build [Player](../../apps/player/app.contract) on Windows.
@@ -779,8 +806,9 @@ cargo run -p exact-windows --features reads,fields -- target/feed.plan
 Enable `web-pictures` to show images named by URL as well. It includes
 `reads` and follows the same address rule. Pictures use
 [their own workers](src/web_pictures.rs), so they cannot delay a
-source. A picture is requested once while it is on screen. The window
-keeps up to 32 MiB of decoded pictures for rows that scroll back. A
+source. A picture is requested once while it is mounted, and decoded when
+it is less than a view away. The window keeps up to 64 MiB of files and
+32 MiB of decoded pictures for rows that scroll near or back. A
 failed picture is tried again after ten seconds at the earliest. A
 display whose `Sources` supplies `preview` keeps that provider.
 

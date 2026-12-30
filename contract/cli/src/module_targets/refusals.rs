@@ -14,6 +14,10 @@ const APPLE_WEB_LINUX: Hosts = (
     &["ios", "macos", "web", "linux"],
     "an iOS, macOS, Linux or web",
 );
+const ALL_BUT_ANDROID: Hosts = (
+    &["ios", "macos", "web", "linux", "windows"],
+    "an iOS, macOS, Linux, Windows or web",
+);
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
 const APP_HOSTS: Hosts = (
@@ -58,7 +62,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
     },
     AppleOnly {
-        hosts: APPLE_WEB_LINUX,
+        hosts: ALL_BUT_ANDROID,
         used: exact_core_plan::folder_input,
         site: |sites| sites.folder_input,
         message: "cannot choose a folder in a file input. Replace `webkitdirectory` with `multiple` to choose individual files",
@@ -381,12 +385,14 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
     let clicks = local::notification_clicks(plan);
     let actions = local::reminds_with(plan, local::REMINDER_ACTIONS);
-    let message = if actions && !matches!(target, "ios" | "macos") {
+    let message = if local::push_messages(plan) && target != "ios" {
+        local::PUSH_MESSAGE_REFUSAL.into()
+    } else if actions && !matches!(target, "ios" | "macos") {
         format!("Remove actions from scheduleLocal on {target}. Only iOS and macOS support local reminder buttons.")
     } else if actions && !clicks {
         "Bind notificationclick on the root to receive scheduleLocal actions.".into()
-    } else if clicks && !matches!(target, "ios" | "macos" | "web") {
-        format!("Remove notificationclick on {target}. Use tapUrl on Android and Linux. iOS, macOS and the web deliver reminder clicks.")
+    } else if clicks && !matches!(target, "ios" | "macos" | "android" | "web") {
+        format!("Remove notificationclick on {target}. Use tapUrl on Linux. iOS, macOS, Android and the web deliver reminder clicks.")
     } else if (clicks
         || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())
         && !plan.modules.iter().any(|m| {
@@ -498,11 +504,16 @@ pub(crate) fn option_refusals<'a>(
         matches!(target, "ios" | "android") && plan.str(v.package) == local::MEDIA_PROVIDER
     });
     calls.chain(preview.into_iter().flat_map(move |view| {
-        local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
+        let report = target == "ios" && exact_core_plan::native_tables::handles_view_event(
+            plan, plan.str(view.tag), "settingschange",
+        );
+        let refusal = report.then(|| (local::media::VIEW,
+            "Remove `settingschange` from Viewfinder on iOS. Live camera settings are available on Android and the web.".to_owned()));
+        refusal.into_iter().chain(local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
             uses_view_prop(plan, plan.str(view.tag), prop).then(|| {
                 (local::media::VIEW, format!("Viewfinder supports `{prop}` only on the web. Remove `{prop}` on `{target}` to use the default framing."))
             })
-        })
+        }))
     }))
 }
 

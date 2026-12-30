@@ -1,7 +1,6 @@
 //! Per-instance arm-local and framed-component state lowering for the static web route runtime.
 use crate::events::Template;
 use crate::plan::Plan;
-use exact_plan::RegionKind;
 use serde_json::json;
 
 use super::{commit_body, enabled, kept, select_template, InstanceSlots};
@@ -12,28 +11,10 @@ pub(crate) mod covered;
 /// A task needs a mount that ends with its component. State that a visit keeps outlives it.
 const CLOCK_MOUNT: &str = "function clockMount(identity){(/*graph{*/routeSeen.locals??=new Set()/*}else{*/routeSeen/*}graph*/).add(identity);if(!routeLocals.has(identity))routeLocals.set(identity,{});return identity;}";
 
-/// A row or a repeated fill can extend the key of the component that owns the state.
-fn extends_state_key(plan: &Plan) -> bool {
-    let owners: std::collections::BTreeSet<_> = plan
-        .component_def_frames
-        .iter()
-        .filter(|df| df.slots.len > 0)
-        .map(|df| plan.component_def(df.def).arm)
-        .collect();
-    let lists = plan
-        .regions
-        .iter()
-        .filter(|r| r.kind == RegionKind::Each)
-        .flat_map(|r| plan.lexical_arms(r.arm))
-        .map(|(arm, _)| arm);
-    lists
-        .chain(plan.keyed_fill_arms())
-        .any(|arm| owners.contains(&arm))
-}
-
 pub(crate) struct InstancePaths {
     depths: Vec<isize>,
     pub(crate) cache: bool,
+    framed_only: bool,
 }
 
 impl InstanceSlots<'_> {
@@ -45,6 +26,7 @@ impl InstanceSlots<'_> {
         };
         let reached = crate::resource::slots(plan);
         let mut depths = Vec::with_capacity(reached.len());
+        let mut framed_only = true;
         for (i, &id) in reached.iter().enumerate() {
             let arm = plan.slots[id as usize].owner;
             let depth = if let Some(depth) = self.kept_depth(i) {
@@ -54,12 +36,14 @@ impl InstanceSlots<'_> {
             } else {
                 plan.repeat_regions(arm).count() as isize
             };
+            framed_only &= depth < 0 || arm.is_none();
             depths.push(depth);
         }
-        // Four root calls save more bytes than the turn-local path table.
+        // Only arm locals still need to parse the path.
         let cache = !development
             && plan.router.is_none()
             && depths.contains(&-1)
+            && !framed_only
             && plan.keyed_fills().is_empty()
             && plan
                 .component_uses
@@ -67,7 +51,11 @@ impl InstanceSlots<'_> {
                 .filter(|u| plan.caller_arm(u).is_none())
                 .nth(3)
                 .is_some();
-        InstancePaths { depths, cache }
+        InstancePaths {
+            depths,
+            cache,
+            framed_only,
+        }
     }
 }
 
@@ -108,31 +96,28 @@ pub(crate) fn instances(
     }
     let depths = &paths.depths;
     let framed_slots = depths.contains(&-1);
-    let uniform = !development
-        && plan.router.is_none()
-        && framed_slots
-        && !own
-        && reached
-            .iter()
-            .zip(depths)
-            .all(|(&id, &depth)| depth < 0 || plan.slots[id as usize].owner.is_none());
+    let uniform =
+        !development && plan.router.is_none() && framed_slots && !own && paths.framed_only;
     if framed_slots {
-        let path = if paths.cache {
-            head.push_str("let paths;");
-            "(paths||{})[key]??=JSON.parse(key||'[]')"
+        // Only a component step has an unescaped ["u", marker. A row key that
+        // contains the same text has its quotes escaped by JSON.stringify.
+        head.push_str(r#"function framePath(key){const i=(key||'').lastIndexOf('["u",');return i<0?'[]':key.slice(0,key.indexOf(']',i)+1)+']'}"#);
+        let frame = "'['+slot+','+framePath(key)+']'";
+        let identity = if uniform {
+            frame.to_owned()
         } else {
-            "JSON.parse(key||'[]')"
+            let path = if paths.cache {
+                head.push_str("let paths;");
+                "((paths||{})[key]??=JSON.parse(key||'[]'))"
+            } else {
+                "JSON.parse(key||'[]')"
+            };
+            format!("routeDepth[slot]<0?{frame}:JSON.stringify([slot,{path}.slice(0,routeDepth[slot])])")
         };
-        // Slice a fresh prefix for each owner. Rows and shown children
-        // extend the path after the last component step.
-        let prefix = match (extends_state_key(plan), uniform) {
-            (false, true) => path.to_owned(),
-            (true, true) => format!("(p=>p.slice(0,p.findLastIndex(s=>s[0]==='u')+1))({path})"),
-            (true, false) => format!("(p=>p.slice(0,routeDepth[slot]<0?p.findLastIndex(s=>s[0]==='u')+1:routeDepth[slot]))({path})"),
-            (false, false) if !paths.cache => format!("(routeDepth[slot]<0?{path}:{path}.slice(0,routeDepth[slot]))"),
-            (false, false) => format!("(p=>routeDepth[slot]<0?p:p.slice(0,routeDepth[slot]))({path})"),
-        };
-        runtime.patch("JSON.parse(key||'[]').slice(0,routeDepth[slot])", &prefix)?;
+        runtime.patch(
+            "JSON.stringify([slot,JSON.parse(key||'[]').slice(0,routeDepth[slot])])",
+            &identity,
+        )?;
     }
     if initializers {
         if own {

@@ -1,3 +1,4 @@
+import { clientSearch as search } from '../constants/search.ts';
 import { resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
 import { pageDetails, readPageMarkdown } from '../markdown-sections.ts';
 import { hitTitle } from '../search-hit.ts';
@@ -6,10 +7,7 @@ import { hitTitle } from '../search-hit.ts';
   const mc = document.modelContext;
   if (!mc || typeof mc.registerTool !== 'function') return;
 
-  const SEARCH_HOST = 'https://SNB9MIQMWS-dsn.algolia.net';
-  const SEARCH_APP_ID = 'SNB9MIQMWS';
-  const SEARCH_KEY = '52773430b6f61a807e7704bda6f3829b';
-  const SEARCH_INDEX = 'exact_docs';
+  const SEARCH_URL = `https://${search.appId}-dsn.algolia.net/1/indexes/${search.index}/query`;
 
   let siteDataPromise = null;
   const loadSiteData = () => (siteDataPromise ??= fetch('/assets/content/site-data.json').then(r => {
@@ -36,19 +34,21 @@ import { hitTitle } from '../search-hit.ts';
     if (!url || ![here.origin, data.origin].includes(url.origin)) throw new Error('path must start with "/", or be a URL of these docs.');
     const clean = cleaned(url.pathname);
     const aliased = resolveLatestAlias(clean) ?? resolveArchivedIndexAlias(clean) ?? clean;
-    const path = data.redirects[aliased] ?? (aliased === '/index' ? '/' : aliased);
+    const target = Object.hasOwn(data.redirects, aliased) ? data.redirects[aliased] : undefined;
+    const [path, fragment] = target ? target.split('#') : [aliased === '/index' ? '/' : aliased, ''];
     const page = data.pages.find(p => p.path === path);
     if (!page) throw new Error(`No page is at ${clean}. search_docs and list_sections return the paths of the pages.`);
-    return { ...page, location: `${path}${url.search}${url.hash}` };
+    const hash = fragment ? `#${fragment}` : url.hash;
+    return { ...page, location: `${path}${url.search}${hash}` };
   }
 
   async function searchDocs(query, limit) {
     if (typeof query !== 'string' || !query.trim()) throw new Error('query must not be empty.');
     const count = limit === undefined ? 10 : Number(limit);
     if (!Number.isInteger(count) || count < 1 || count > 20) throw new Error('limit must be a whole number from 1 to 20.');
-    const response = await fetch(`${SEARCH_HOST}/1/indexes/${SEARCH_INDEX}/query`, {
+    const response = await fetch(SEARCH_URL, {
       method: 'POST',
-      headers: { 'X-Algolia-Application-Id': SEARCH_APP_ID, 'X-Algolia-API-Key': SEARCH_KEY },
+      headers: { 'X-Algolia-Application-Id': search.appId, 'X-Algolia-API-Key': search.searchKey },
       body: JSON.stringify({
         query: query.trim(),
         hitsPerPage: count,

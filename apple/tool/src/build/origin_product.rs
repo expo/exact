@@ -89,6 +89,10 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.piece == "account-origin" && plan.localized,
             "exact_wall_clock",
         ),
+        (
+            plan.piece == "account-origin" && (plan.screen_turn || plan.glass_availability),
+            "exact_account_display",
+        ),
         (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.root_settings, "exact_root_settings"),
         (plan.restoration_state, "exact_restoration_state"),
@@ -258,6 +262,7 @@ pub(super) fn account_archive<'a>(
     hooks: &swift_hooks::SwiftHooks,
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
+        opening_display: hooks.owner.insets.opening_display,
         app_socket: hooks.app_socket,
         restoration_state: hooks.state_only_scene,
         catalogue,
@@ -347,6 +352,9 @@ pub(super) fn command(
     }
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
+    }
+    if hooks.app_modules {
+        directory.as_mut_os_string().push("-app-modules");
     }
     if hooks.gestures {
         directory.as_mut_os_string().push("-gestures");
@@ -492,6 +500,9 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
+    if hooks.app_modules {
+        args.extend(strings(&["--features", "app-modules"]));
+    }
     if hooks.clock {
         args.extend(strings(&["--features", "timer"]));
     }

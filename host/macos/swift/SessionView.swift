@@ -417,13 +417,7 @@ final class SessionView: SessionViewBase {
     enableAppListPlacement(self, raw)
     updateWindowTextScale()
     viewport.start(self, raw)
-    installAppClock(self, raw)
-    let opened = Array(startURL.utf8).withUnsafeBufferPointer {
-      exact_session_open(raw, $0.baseAddress, $0.count)
-    }
-    guard opened else { return presentRefusal(sessionError()) }
-    restoreMacValues(self, raw)
-    sessionOpened(startControl: true)
+    if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
   }
 
   private func sessionOpened(startControl: Bool) {

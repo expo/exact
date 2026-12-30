@@ -75,7 +75,11 @@ fn verify_runner(
             api::Runner::Plain => "",
             api::Runner::Standard => " --features standard",
             api::Runner::PictureCache => " --features picture-cache",
+            api::Runner::AppCode => " --features app-code",
+            api::Runner::AppCodeHttp => " --features app-code-http",
             api::Runner::Script => " --features script",
+            api::Runner::ScriptAppCode => " --features script-app-code",
+            api::Runner::ScriptAppCodeHttp => " --features script-app-code-http",
             api::Runner::Web => " --features web",
             api::Runner::Streams => " --features streams",
             api::Runner::Sockets => " --features sockets",
@@ -104,7 +108,7 @@ fn verify_runner(
 /// in addition.
 pub(super) fn setup() -> Result<Option<String>, String> {
     general(|runner| probe(runner, false))?;
-    Ok(providers::cargo(api::Runner::Standard).err())
+    Ok(providers::cargo(api::Runner::Standard, false).err())
 }
 
 fn general(probe: impl Fn(api::Runner) -> Result<PathBuf, String>) -> Result<(), String> {
@@ -124,15 +128,35 @@ pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: 
 }
 
 /// The bytecode of app.ts.
-fn functions(map: &contract::SourceMap, plan: &Plan, release: bool) -> Result<Vec<u8>, String> {
+fn functions(
+    map: &contract::SourceMap,
+    plan: &Plan,
+    native: &[String],
+    direct: Option<&exact_js_ts_build::direct::DirectSurface>,
+    release: bool,
+) -> Result<Vec<u8>, String> {
     let compile = |dir: &Path,
                    declarations: &str,
                    sources: &[String],
                    release,
-                   env: &exact_js_ts_build::PublicEnv| {
-        calls::compile_windows(dir, declarations, sources, release, env, api::sends)
+                   env: &exact_js_ts_build::PublicEnv,
+                   direct: Option<&exact_js_ts_build::direct::DirectSurface>| {
+        calls::compile_windows_with_direct(
+            dir,
+            declarations,
+            sources,
+            release,
+            env,
+            direct,
+            api::sends,
+        )
     };
-    super::linux::compile_script(compile, map, plan, &[], release)
+    super::linux::compile_script_with_direct(compile, map, plan, native, direct, release)
+}
+
+pub(super) fn check_collection(root: &Path, plan: &Plan) -> Result<(), String> {
+    stage::check_app_code(root, exact_library_build::Host::Windows, plan, true)?;
+    Err(COLLECTION.into())
 }
 
 /// What the runner would decline, in the order of the plan.
@@ -142,24 +166,40 @@ pub(super) fn check(
     plan: &Plan,
     pack: bool,
 ) -> Vec<api::Refusal> {
+    let app_code =
+        match stage::check_app_code(root, exact_library_build::Host::Windows, plan, false) {
+            Ok(info) => info,
+            Err(why) => return vec![api::Refusal::from(why)],
+        };
     let described = api::describe(root, false);
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
+    if let Some(code) = app_code.as_ref().filter(|c| c.used) {
+        app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
+        app.script = !code.script_sources.is_empty();
+    }
     let streams = streams(root, plan, false).map(|rows| app.streams = rows);
     let modules = providers::collect(root, plan, &mut app);
-    let provider_error = match modules {
+    let provider_error = match &modules {
         Ok(Some(stage)) if pack && stage.queries.is_some() => {
             let names = exact_core_plan::app_sources(plan).join(", ");
             Some(format!("A prebuilt Windows runner cannot link rust.module.package for {names}. Omit --host-pack to build a standalone program."))
         }
-        Err(reason) => Some(reason),
+        Err(reason) => Some(reason.clone()),
         _ => None,
     };
     let mut refusals = match api::admit(plan, &app) {
         Ok(_) => {
             let script = app.script && exact_core_plan::has_app_sources(plan);
-            let script =
-                script.then(|| functions(map, plan, false).map(|bytes| app.module = bytes));
+            let native = app_code
+                .as_ref()
+                .filter(|c| c.used)
+                .map_or(&[][..], |c| c.owned.as_slice());
+            let direct_flag = app_code.as_ref().is_some_and(|c| c.used && c.uses_direct);
+            let script = script.then(|| {
+                let direct = stage::direct_surface(root, direct_flag)?;
+                functions(map, plan, native, direct.as_ref(), false).map(|bytes| app.module = bytes)
+            });
             let errors = script
                 .and_then(Result::err)
                 .into_iter()
@@ -186,6 +226,8 @@ pub(super) struct Package {
     /// It has a folder, which one process holds at a time.
     keeps: bool,
     bytes: Vec<u8>,
+    /// Deferred encoding state when `app.app_code` must be sealed with `exact_app_code.dll`.
+    app_code_encode: Option<Box<(Plan, api::Art, &'static str)>>,
     /// Native modules, which need a program of their own, and the page that uses them.
     modules: Option<(Stage, Plan)>,
     surfaces: Option<Surfaces>,
@@ -198,7 +240,7 @@ impl Package {
     /// What builds the program: Cargo for native modules, or else the program itself.
     fn tool(&self, release: bool) -> Result<PathBuf, String> {
         match self.modules {
-            Some(_) => providers::cargo(self.runner),
+            Some(_) => providers::cargo(self.runner, self.app.script),
             None => probe(self.runner, release),
         }
     }
@@ -216,6 +258,30 @@ impl Package {
             return Ok((tool, SurfaceBuild::default()));
         };
         let output = dir.join(self.program());
+        let (embedded_bytes, embedded_dll) = if portable {
+            if let Some(deferred) = &self.app_code_encode {
+                let (plan, art, _) = deferred.as_ref();
+                let dll = dir.join(api::APP_CODE_FILE);
+                stage::build_app_code(
+                    root,
+                    &root.join("target/exact-windows/app-code"),
+                    exact_library_build::Host::Windows,
+                    plan,
+                    release,
+                    &dll,
+                )?;
+                let mut sealed = self.app.clone();
+                if let Some(code) = &mut sealed.app_code {
+                    code.seal(&dll)?;
+                }
+                let bytes = api::encode(&sealed, plan, art)?;
+                (Some(bytes), Some(dll))
+            } else {
+                (Some(self.bytes.clone()), None)
+            }
+        } else {
+            (None, None)
+        };
         let surface = providers::link(
             root,
             (stage, plan, self.surfaces.as_ref()),
@@ -223,7 +289,9 @@ impl Package {
                 &self.app,
                 self.runner,
                 self.testing,
-                portable.then_some(&self.bytes),
+                embedded_bytes
+                    .as_deref()
+                    .map(|bytes| (bytes, embedded_dll.as_deref())),
             ),
             release,
             &tool,
@@ -235,6 +303,11 @@ impl Package {
     fn program(&self) -> String {
         format!("{}{}", self.app.file_name(), std::env::consts::EXE_SUFFIX)
     }
+
+    #[cfg(test)]
+    pub(super) fn is_cargo_built(&self) -> bool {
+        self.modules.is_some()
+    }
 }
 
 pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
@@ -242,18 +315,36 @@ pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
 }
 
 fn compile_for(root: &Path, dev: bool, testing: bool) -> Result<Package, String> {
+    compile_with(root, dev, testing, false)
+}
+
+pub(super) fn compile_with(
+    root: &Path,
+    dev: bool,
+    testing: bool,
+    portable: bool,
+) -> Result<Package, String> {
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
     let contract::PortCompiled::Ordinary(mut plan, map) = compiled else {
-        return Err(COLLECTION.into());
+        let contract::PortCompiled::Collection(coll) = compiled else {
+            unreachable!()
+        };
+        check_collection(coll.map.compiled_app_root(), coll.plan.plan())?;
+        unreachable!()
     };
     select_scroll_views(root, &map, &mut plan);
     let listed = |refusals: Vec<api::Refusal>| {
         let all: Vec<_> = refusals.into_iter().map(|r| r.message).collect();
         all.join("\n")
     };
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan, false)?;
     let mut app = api::describe(root, dev)?;
+    if let Some(code) = app_code.as_ref().filter(|c| c.used) {
+        app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
+        app.script = !code.script_sources.is_empty();
+    }
     if testing && !root.join("app.json").exists() {
         app.id = "local.exact.test".into();
     }
@@ -272,22 +363,37 @@ fn compile_for(root: &Path, dev: bool, testing: bool) -> Result<Package, String>
         surfaces(map, &full)?;
         api::Art::collect(root, &full).map_err(listed)?;
     }
-    let modules = providers::stage(root, &plan, &mut app, testing)?;
+    let modules = providers::stage(root, &plan, &mut app, testing, portable)?;
     let runner = api::admit(&plan, &app).map_err(listed)?;
     if app.script && exact_core_plan::has_app_sources(&plan) {
-        app.module = functions(&map, &plan, !dev)?;
+        let native = app_code
+            .as_ref()
+            .filter(|c| c.used)
+            .map_or(&[][..], |c| c.owned.as_slice());
+        let direct = stage::direct_surface(
+            root,
+            app_code.as_ref().is_some_and(|c| c.used && c.uses_direct),
+        )?;
+        app.module = functions(&map, &plan, native, direct.as_ref(), !dev)?;
     }
     app.surfaces
         .retain(|name| plan.surfaces.iter().any(|s| plan.str(s.name) == name));
     let art = api::Art::collect(root, &plan).map_err(listed)?;
-    let bytes = api::encode(&app, &plan, &art)?;
     let keeps = api::keeps(&app, &plan);
+    let (bytes, app_code_encode) = match app_code.as_ref().filter(|c| c.used) {
+        Some(code) => (
+            Vec::new(),
+            Some(Box::new((plan.clone(), art, code.file_name()))),
+        ),
+        None => (api::encode(&app, &plan, &art)?, None),
+    };
     Ok(Package {
         testing,
         app,
         runner,
         keeps,
         bytes,
+        app_code_encode,
         surfaces: surfaces(&map, &plan)?,
         modules: modules.map(|stage| (stage, plan)),
         resources,
@@ -298,11 +404,40 @@ pub(super) const COLLECTION: &str = "Windows cannot open an app with a data coll
 
 /// Write the package into `dir` and have the installed program read it. A new
 /// copy of the program could wait half a minute for a virus scan.
-fn pack(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> {
+fn pack(
+    package: &Package,
+    root: &Path,
+    release: bool,
+    host: &Path,
+    dir: &Path,
+) -> Result<(PathBuf, SurfaceBuild), String> {
+    let (bytes, app_code_build) = if let Some(deferred) = &package.app_code_encode {
+        let (plan, art, _) = deferred.as_ref();
+        let dll = dir.join(api::APP_CODE_FILE);
+        let read = stage::build_app_code(
+            root,
+            &root.join("target/exact-windows/app-code"),
+            exact_library_build::Host::Windows,
+            plan,
+            release,
+            &dll,
+        )?;
+        let mut sealed = package.app.clone();
+        let digest = if let Some(code) = &mut sealed.app_code {
+            code.seal(&dll)?;
+            Some(code.digest_bytes()?)
+        } else {
+            None
+        };
+        let bytes = api::encode(&sealed, plan, art)?;
+        (bytes, SurfaceBuild { read, digest })
+    } else {
+        (package.bytes.clone(), SurfaceBuild::default())
+    };
     let path = dir.join(PACKAGE);
-    fs::write(&path, &package.bytes).map_err(|e| format!("{}: {e}", dir.display()))?;
+    fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", dir.display()))?;
     verify(host, Some(&path))?;
-    Ok(path)
+    Ok((path, app_code_build))
 }
 
 fn verify(host: &Path, package: Option<&Path>) -> Result<(), String> {
@@ -321,8 +456,14 @@ fn verify(host: &Path, package: Option<&Path>) -> Result<(), String> {
 }
 
 /// Write the package, and beside it the program under the app's name.
-fn stamp(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> {
-    pack(package, host, dir)?;
+fn stamp(
+    package: &Package,
+    root: &Path,
+    release: bool,
+    host: &Path,
+    dir: &Path,
+) -> Result<PathBuf, String> {
+    pack(package, root, release, host, dir)?;
     let program = dir.join(package.program());
     if program != host {
         fs::copy(host, &program).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -460,7 +601,7 @@ fn publish(
 
 /// Whether `file` is the library of a module, which lies beside the program.
 fn is_library(file: &[u8]) -> bool {
-    if file == b"surface.dll" {
+    if file == b"surface.dll" || file == api::APP_CODE_FILE.as_bytes() {
         return true;
     }
     let name = file.strip_prefix(desktop::PREFIX.as_bytes());
@@ -550,6 +691,13 @@ fn zip(folder: &Path) -> Result<PathBuf, String> {
     Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
 }
 
+/// Archive the program's folder once the program accepts the files beside it. `pack` checked
+/// the package before the program got its version and icon.
+fn checked_zip(program: &Path) -> Result<PathBuf, String> {
+    verify(program, None)?;
+    zip(program.parent().unwrap())
+}
+
 pub(super) fn build(request: &Request) -> Outcome {
     build_inner(request).unwrap_or_else(|error| {
         Outcome::refused(vec![crate::module_error(
@@ -595,10 +743,11 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
             Err(e) => return Err(format!("{}: {e}", output.display())),
         }
     }
-    let package = compile(&request.cwd, false)?;
-    let (mode, runner) = match package.modules {
-        Some(_) => ("local-cargo", providers::PROGRAM.into()),
-        None => ("local-stamp", package.runner.program()),
+    let package = compile_with(&request.cwd, false, false, portable)?;
+    let (mode, runner) = match (&package.modules, &package.app.app_code) {
+        (Some(_), _) => ("local-cargo", providers::PROGRAM.into()),
+        (None, Some(_)) => ("local-cargo", package.runner.program()),
+        (None, None) => ("local-stamp", package.runner.program()),
     };
     let mut result = json!({
         "target": "windows",
@@ -612,7 +761,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         "host": {"runner": runner, "protocol": api::protocol(package.runner)},
     });
     if portable && (!release || package.modules.is_none()) {
-        return Err("A single .exe needs --release and an app compiled with Cargo (a surface, native module, Rust query or uniform renderer). Use a folder for --out instead.".into());
+        return Err("A single .exe needs --release and an app compiled with Cargo (compiled app code, a surface, native module, Rust query or uniform renderer). Use a folder for --out instead.".into());
     }
     let name = package.app.file_name();
     let bundle = output.join(&name);
@@ -644,7 +793,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
     let program = if portable {
         host
     } else {
-        stamp(&package, &host, &built)?
+        stamp(&package, &request.cwd, release, &host, &built)?
     };
     #[cfg(windows)]
     if release {
@@ -659,8 +808,8 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
             format!("Share {}. {UNSIGNED}", output.display()),
         ));
     }
+    let made = release.then(|| checked_zip(&program)).transpose()?;
     let program = program.file_name().unwrap().to_owned();
-    let made = release.then(|| zip(&built)).transpose()?;
     let archive = archive(&bundle);
     let moved = made.as_deref().map(|made| (made, archive.as_path()));
     publish(&built, &bundle, &program.to_string_lossy(), moved)?;
@@ -677,6 +826,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
 /// The installed program and the package it shows. `dir` holds the package.
 struct Product {
     surface: SurfaceBuild,
+    app_code: SurfaceBuild,
     dir: tempfile::TempDir,
     host: PathBuf,
     package: PathBuf,
@@ -705,12 +855,15 @@ impl stage::Product for Product {
     }
 
     fn read(&self) -> BTreeSet<PathBuf> {
-        self.surface.read.clone()
+        let mut read = self.surface.read.clone();
+        read.extend(self.app_code.read.iter().cloned());
+        read
     }
 
     fn same(&self, next: &Self) -> bool {
         let bytes = |product: &Self| fs::read(&product.package).ok();
         self.surface.digest == next.surface.digest
+            && self.app_code.digest == next.app_code.digest
             && self.program() == next.program()
             && bytes(self).is_some_and(|own| Some(own) == bytes(next))
     }
@@ -754,15 +907,16 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
     };
     if request.flag("once") {
         let (package, host, dir, _) = compile()?;
-        let program = stamp(&package, &host, dir.path())?;
+        let program = stamp(&package, root, false, &host, dir.path())?;
         let _ = dir.keep();
         return Ok((1, Some(program)));
     }
     let build = || {
         let (built, host, dir, surface) = compile()?;
-        let package = pack(&built, &host, dir.path())?;
+        let (package, app_code) = pack(&built, root, false, &host, dir.path())?;
         Ok(Product {
             surface,
+            app_code,
             dir,
             host,
             package,
@@ -781,13 +935,14 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
 fn watch(root: &Path) -> InputWatch {
     let mut inputs = InputWatch::new(root);
     inputs.watch_typescript();
-    if root.join("data").is_dir() {
-        inputs.watch_data(|app| {
-            let mut files = super::providers::query_files(app)?;
+    inputs.watch_data(|app| {
+        let mut files: BTreeSet<PathBuf> = stage::watch_app_code_files(app).into_iter().collect();
+        if app.join("data").is_dir() {
+            files.extend(super::providers::query_files(app)?);
             files.extend([app.join("logic"), app.join("data")]);
-            Ok(files)
-        });
-    }
+        }
+        Ok(files)
+    });
     inputs
 }
 
@@ -867,6 +1022,23 @@ mod tests {
         assert!(meter(&folder).unwrap_err().contains("unused"));
     }
 
+    /// The program is this test's own, which refuses the argument `--verify`.
+    #[test]
+    fn seeded_a_program_that_fails_its_check_is_not_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Meter");
+        fs::create_dir(&folder).unwrap();
+        let program = folder.join("Meter.exe");
+        let this = std::env::current_exe().unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(this, &program).unwrap();
+        #[cfg(not(unix))]
+        fs::copy(this, &program).unwrap();
+        let error = checked_zip(&program).unwrap_err();
+        assert!(error.contains("the program refused this app"), "{error}");
+        assert!(!archive(&folder).exists());
+    }
+
     #[test]
     fn seeded_a_download_needs_an_app_id_at_check_time() {
         let dir = tempfile::tempdir().unwrap();
@@ -942,6 +1114,7 @@ export function ask(token: string): string {
             "exact-windows/0.1.0/script/ee57c7e01193c027",
             "exact-windows/0.1.0/script/d9fb127578d5d4e2",
             "exact-windows/0.1.0/script/a6109ab78a520d91",
+            "exact-windows/0.1.0/script/72c0a08c4cdc3e7e",
         ] {
             let error = verify_runner(runner, false, path.clone(), Some(old.into())).unwrap_err();
             assert!(error.contains("from another version"), "{error}");
@@ -986,6 +1159,7 @@ export function ask(token: string): string {
             fs::write(&package, text).unwrap();
             Product {
                 surface: SurfaceBuild::default(),
+                app_code: SurfaceBuild::default(),
                 host: dir.path().join(host),
                 dir,
                 package,

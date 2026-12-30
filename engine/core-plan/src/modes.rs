@@ -3,7 +3,7 @@
 //! colour is found by its token's name, so a literal that spells the default of a token, or
 //! another token with that default, keeps its own.
 use crate::{Declaration, StyleLink};
-use alloc::{boxed::Box, format, string::String, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, format, string::String, vec::Vec};
 use exact_core::{layout_seam::Modes, style_ir::StyleValue, CoreFault, Turn};
 use exact_plan::{BindingKind, BindingsRow, Code, Plan, ThemeRow, Value};
 
@@ -222,6 +222,48 @@ pub(crate) fn dialled(p: &Plan, row: &exact_plan::ThemeRow) -> exact_core::layou
         });
     }
     dials
+}
+
+/// Whether a surface reads `text` as it is: a role, or hex as [`crate::scheme_colour`] reads it.
+fn ready(text: &str) -> bool {
+    let hex = |dark| crate::scheme_colour(text, dark).is_some();
+    hex(false) && hex(true) || crate::surface_role(text).is_some()
+}
+
+/// The one-based rows that a surface reads as a text does ([`shown`]).
+pub fn surface_tokens(p: &Plan) -> Vec<u16> {
+    let read = core::cell::RefCell::new(Vec::new());
+    for arg in p.surfaces.iter().flat_map(|surface| surface.args.iter()) {
+        let Some(text) = crate::surface_colour(p, arg) else {
+            continue;
+        };
+        for tuple in tuples(p) {
+            crate::surface_colour_value(p, text, |at| {
+                let text = slice(p, &p.theme[at], tuple);
+                if !ready(text) {
+                    read.borrow_mut().push(at as u16 + 1);
+                }
+                Some(text.into())
+            });
+        }
+    }
+    read.into_inner()
+}
+
+/// The colour that row `at` of the theme has in the packed `mode`, as a role or as hex. A value
+/// that a dial changes, or that is outside sRGB, is what a text takes from the token.
+pub fn shown<'p>(p: &'p Plan, modes: &Modes, mode: u8, at: usize) -> Option<Cow<'p, str>> {
+    let text = slice(p, &p.theme[at], tuple(p, mode) as usize);
+    if ready(text) {
+        return Some(text.into());
+    }
+    Some(match modes.ink(u16::try_from(at + 1).ok()?, mode)? {
+        StyleValue::Color(rgba) => format!("#{rgba:08x}").into(),
+        StyleValue::ColorPair([day, night]) => {
+            format!("light-dark(#{day:08x}, #{night:08x})").into()
+        }
+        _ => return None,
+    })
 }
 
 /// What a text reads for each token in each packed mode, in the order of [`Modes::inks`].

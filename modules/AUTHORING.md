@@ -2321,6 +2321,11 @@ See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts
 Run `exact module install group-storage` in each app. The installer binds
 the module to one root. The app can sign for other groups too.
 
+On iOS, [list the extensions that share the module’s group](../contract/reference/APP-JSON.md#share-files-between-ios-apps)
+to give a widget or keyboard access to that container. Run
+`exact check ios --sdk device --json` and look up each bundle ID under
+`result.bundle_requirements` to see its grants, entitlements and plist entries.
+
 From `app.ts`, read the last complete value when the app opens.
 
 ```ts
@@ -4034,12 +4039,24 @@ then removes one library’s permission request.
 A library query can name a package, a provider or an intent with one literal action.
 Inside `<application>`, copy a `<meta-data>` with a literal value or an
 [XML file](#name-an-xml-file-in-the-manifest), or a
-private `<activity>` with a fully qualified class name, explicit
-`android:exported="false"` and no children. An activity can also specify
-`android:configChanges`, `android:launchMode`, `android:theme`,
-`android:excludeFromRecents`, `android:stateNotNeeded` and
-`android:visibleToInstantApps`. You can leave out `android:enabled="true"`
+private `<activity>` with a fully qualified class name and no children.
+Its `android:exported` is `false` or left out. An activity can also specify
+`android:clearTaskOnLaunch`, `android:configChanges`,
+`android:excludeFromRecents`, `android:launchMode`,
+`android:screenOrientation`, `android:showWhenLocked`,
+`android:stateNotNeeded`, `android:taskAffinity`, `android:theme`,
+`android:turnScreenOn`, `android:visibleToInstantApps` and
+`android:windowSoftInputMode`. You can leave out `android:enabled="true"`
 and an activity’s `android:fitsSystemWindows`, which change nothing.
+
+Leave `android:taskAffinity` empty, use the app’s package name or add a
+dot and a suffix to that name. For example, `${applicationId}.ring`
+follows the package name even when the build overrides it.
+An activity with an intent filter must declare `android:exported`.
+For apps targeting API 36 or higher, Android 16 and later
+[ignore orientation restrictions by default](https://developer.android.com/about/versions/16/behavior-changes-16#adaptive-layouts)
+on displays whose smallest width is at least 600 dp.
+
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
 [services of its own](#run-an-android-service-from-a-module), private
@@ -4400,6 +4417,9 @@ dependency or an AAR that ships beside the module’s Kotlin files or is
 built by its Gradle project. Only application and service metadata can use
 `android:resource`. An app with [car screens](#show-screens-on-android-auto)
 or a [media browser](#let-android-auto-browse-audio) uses the descriptor the build writes for it.
+For the built-in messaging screen, set `host.android.carMessagingService` to `true` in
+`app.json`. Omit the descriptor and its metadata from both manifests. Exact adds
+`notification` alongside any other capabilities and generates the launcher service.
 
 ### Show screens on Android Auto
 
@@ -7933,9 +7953,10 @@ the first window opens. Keep `device.calls` on the transport. Follow the
 on Answer or Decline while the phone is locked. Call the Swift module
 directly from a Contract action. It must work without a window or a user
 gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
-need a scene. Apps with local or account collections and Canvas apps
-queue events until the first scene opens. Request microphone access
-beforehand.
+need a scene. A [local call history](packages/calls/tests/ios/history.contract)
+can record the event before the first window opens. Account collections
+cannot use `callEvents` on iOS. Canvas apps need a scene. Request
+microphone access beforehand.
 
 To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
 the transport's iOS source and conform its `ExactModule` subclass to

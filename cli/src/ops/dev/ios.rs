@@ -146,7 +146,7 @@ impl Modules {
             let kept = self.checkout_pack.take().filter(|pack| pack.is_dir());
             let pack = kept.map_or_else(
                 || {
-                    dev_host::checkout_pack(app, || {
+                    dev_host::checkout_selection(app, preview.is_some(), || {
                         module_pack::check_selection(app, preview)?;
                         eprintln!(
                             "exact dev (iOS): preparing the simulator module SDK from source..."
@@ -189,20 +189,35 @@ impl Modules {
 /// The executable is signed again for every plan. Compare the host build key
 /// and every resource outside the publication and its signature.
 pub(super) fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+    resource_files(bundle, Path::new("Hello"), false)
+}
+
+// The cohort records the unsigned executable and plan. Signing changes the executable
+// even when only preview.json and the source positions changed.
+pub(super) fn setup_digest(bundle: &Path) -> Option<String> {
+    let resources = resource_files(bundle, Path::new(bundle.file_stem()?), true).ok()?;
+    Some(exact_toolchain::digest(format!("{resources:?}").as_bytes()))
+}
+
+fn resource_files(
+    bundle: &Path,
+    executable: &Path,
+    include_cohort: bool,
+) -> std::io::Result<Vec<(PathBuf, String)>> {
     let mut files = Vec::new();
     for path in exact_engine_carrier::contents(bundle) {
         let name = path.strip_prefix(bundle).unwrap();
         if path.is_file()
+            && name != executable
+            && (include_cohort || name != Path::new("exact-cohort.json"))
             && !matches!(
                 name.to_str(),
                 Some(
-                    "Hello"
-                        | "hello.plan"
+                    "hello.plan"
                         | "hello.sites"
                         | "hello.selections"
                         | "preview.json"
                         | "_CodeSignature/CodeResources"
-                        | "exact-cohort.json"
                         | "embedded.mobileprovision"
                 )
             )
@@ -334,11 +349,15 @@ pub(super) fn publish(
     // The running app reads source positions and styles from the tables of its own plan.
     let save = edit(next.path, true)?;
     send_edit(dir, &save)?;
-    let display = next.path.join("preview.json");
-    if display.is_file() {
-        preview(dir, &serde_json::from_slice(&std::fs::read(display)?)?)?;
+    if next.path.join("preview.json").is_file() {
+        publish_display(dir, &std::fs::read(next.path.join("preview.json"))?)?;
     }
     *running = built;
+    Ok(())
+}
+
+pub(super) fn publish_display(dir: &Path, display: &[u8]) -> Result<()> {
+    preview(dir, &serde_json::from_slice(display)?)?;
     Ok(())
 }
 

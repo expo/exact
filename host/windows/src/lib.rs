@@ -39,6 +39,10 @@ pub use exact_fs::copy_screenshot;
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script<S = ()> = display::worker::Worker<false, S>;
+#[cfg(feature = "app-code-direct")]
+pub use display::app_code::ScriptWithAppCode;
+#[cfg(feature = "app-code")]
+pub use display::app_code::{self, AppCode};
 #[cfg(feature = "script-http")]
 pub use display::{app_files::AppFiles, worker::Requests};
 use exact_core_plan::{app_source_names, vocab::NodeType, Admitted, IntoPlan, Links, StyleColumn};
@@ -157,6 +161,8 @@ mod preview;
 pub mod tree;
 #[cfg(feature = "fields")]
 pub use preview::Preview;
+#[cfg(feature = "motion")]
+mod motion;
 #[cfg(feature = "own-pictures")]
 mod own_pictures;
 mod reads;
@@ -328,15 +334,37 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
 
 #[cfg(any(feature = "controls", feature = "script-file", feature = "player"))]
 fn open_selection(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::File::options();
-    options.read(true);
+    #[cfg(not(windows))]
+    return std::fs::File::open(path);
     #[cfg(windows)]
     {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        use std::os::windows::{fs::*, io::*};
+        use windows::Win32::{
+            Foundation::{GENERIC_READ, HANDLE},
+            Storage::FileSystem::*,
+        };
+        let mut options = std::fs::File::options();
+        options.read(true);
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+        let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        let elsewhere = FILE_ATTRIBUTE_REPARSE_POINT
+            | FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+        if !metadata.is_file() || metadata.file_attributes() & elsewhere.0 == 0 {
+            return Ok(file);
+        }
+        // This is a file, not a link. The flag above also turns off the filter that downloads its
+        // contents, so open the same file again without the flag.
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        let flags = FILE_FLAGS_AND_ATTRIBUTES(0);
+        let again =
+            unsafe { ReOpenFile(HANDLE(file.as_raw_handle()), GENERIC_READ.0, share, flags) };
+        let again =
+            again.map_err(|why| std::io::Error::from_raw_os_error(why.code().0 & 0xffff))?;
+        Ok(unsafe { std::fs::File::from_raw_handle(again.0) })
     }
-    options.open(path)
 }
 
 /// Read the selected regular file once, including a bound on concurrent growth.
@@ -614,9 +642,6 @@ impl Program {
                 Some(Control) if exact_core_plan::range_input(&plan, &node) => {
                     return Err("Enable the slider feature for input type=range on Windows".into());
                 }
-                Some(Control) if exact_core_plan::takes_folder(&plan, &node) => {
-                    return Err("Replace `webkitdirectory` with `multiple` on Windows.".into());
-                }
                 #[cfg(not(feature = "controls"))]
                 Some(Control) if exact_core_plan::file_input(&plan, &node) => {
                     return Err("Enable the controls feature for input type=file on Windows".into());
@@ -706,6 +731,8 @@ impl Program {
             ("postMessage", 2) if !plan.surfaces.is_empty() => false,
             #[cfg(feature = "canvas-capture")]
             ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
+            #[cfg(feature = "motion")]
+            (name, 1) if name.starts_with(exact_plan::MOTION_THEN) => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
@@ -841,6 +868,9 @@ pub struct Targets {
     #[cfg(feature = "web")]
     reports: frames::Reports,
     version: Arc<AtomicU64>,
+    /// Counts the frames of a page that moves.
+    #[cfg(feature = "motion")]
+    frame: Arc<AtomicU64>,
     #[cfg(all(windows, feature = "shell"))]
     cursor: Arc<std::sync::atomic::AtomicU8>,
     #[cfg(all(windows, feature = "copy-text"))]
@@ -891,6 +921,8 @@ pub struct Message {
     hold: Option<usize>,
     window: Targets,
     version: u64,
+    #[cfg(feature = "motion")]
+    frame: u64,
 }
 
 #[cfg(feature = "picker-result")]
@@ -922,6 +954,8 @@ struct Viewport {
     /// The page has a transform, so each frame asks for the poses of its boxes.
     #[cfg(feature = "scales")]
     scales: bool,
+    #[cfg(feature = "motion")]
+    motion: Option<Box<motion::Player>>,
     pending: Vec<Quad>,
     revision: u64,
     pixels: (u32, u32),
@@ -1036,7 +1070,7 @@ impl<C: Sources> Display<C> {
             targets.look.blur.update(win32::appearance::read_effects());
         }
         #[cfg(feature = "artwork")]
-        let detail = detail::Detail::default();
+        let detail = detail::Detail::told(size, pixels);
         #[cfg(all(windows, feature = "uniform"))]
         let labels = labels.map(|mut labels| {
             let artwork = calls.artwork().cloned().unwrap_or_default();
@@ -1047,12 +1081,17 @@ impl<C: Sources> Display<C> {
         let prepare = uniform::measure;
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
-        // The first requests of the page can depend on the turn of the display.
+        // The first requests of the page can depend on the turn of the display, and on the
+        // person's wish for less motion.
         #[cfg(all(windows, feature = "appearance"))]
         let prepare = {
             let turn = targets.look.turn();
+            #[cfg(feature = "motion")]
+            let still = targets.look.stands_still();
             move |engine: &mut _| {
                 prepare(engine);
+                #[cfg(feature = "motion")]
+                display::host::reduced_motion(engine, still);
                 if let Some(turn) = turn {
                     display::host::turn(engine, turn);
                 }
@@ -1072,6 +1111,10 @@ impl<C: Sources> Display<C> {
             .bindings
             .iter()
             .any(|b| exact_core_plan::presentation::transform_binding(&b));
+        #[cfg(feature = "motion")]
+        let motion = motion::Player::of(program.app.plan())?;
+        #[cfg(feature = "motion")]
+        let scales = scales || motion.is_some();
         #[cfg(feature = "surfaces")]
         let wake = Arc::new(wake);
         #[cfg(feature = "surfaces")]
@@ -1163,6 +1206,8 @@ impl<C: Sources> Display<C> {
                 sampled: false,
                 #[cfg(feature = "scales")]
                 scales,
+                #[cfg(feature = "motion")]
+                motion,
                 pending: Vec::new(),
                 revision: 0,
                 pixels,
@@ -1229,6 +1274,10 @@ impl<C: Sources> Display<C> {
 
     fn read(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.view.accept_for::<C>(&message);
+        #[cfg(feature = "motion")]
+        if let Some(motion) = &mut self.view.motion {
+            motion.seen = message.frame;
+        }
         #[cfg(feature = "web")]
         let input = {
             let view = &mut self.view;
