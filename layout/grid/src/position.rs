@@ -150,7 +150,7 @@ impl Positioned {
         };
         // An explicit grid line replaces the padding edge on that side.
         let mut clearance = [ZERO; 4];
-        if style.inset_credit != 0 && writing.mode == WritingMode::HorizontalTb {
+        if style.positioned_flags != 0 && writing.mode == WritingMode::HorizontalTb {
             for axis in 0..2 {
                 for (edge, side) in writing.logical_sides(axis).into_iter().enumerate() {
                     if track_edges[axis][edge].is_none() {

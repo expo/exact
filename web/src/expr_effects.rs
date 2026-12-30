@@ -156,3 +156,68 @@ pub(super) fn command(
     }
     Ok(())
 }
+
+/// Whether a shared action reads a field that a press can find newer than the state.
+pub(super) fn reads_fields(plan: &Plan, target: exact_plan::ActionsId) -> bool {
+    let fields = crate::control::gesture_values::slots(plan);
+    !fields.is_empty()
+        && plan.any_instruction(vec![plan.action(target).body], |op| {
+            op.op == Opcode::LoadSlot && fields.values().any(|slot| *slot == op.args[0] as u32)
+        })
+}
+
+/// Whether an action that calls `target` can lengthen a stored list.
+fn caller_joins(plan: &Plan, target: exact_plan::ActionsId) -> bool {
+    plan.actions.iter().any(|caller| {
+        plan.any_instruction(vec![caller.body], printer::joins_lists)
+            && plan.any_instruction(vec![caller.body], |op| plan.direct_call(op) == Some(target))
+    })
+}
+
+// A shared body can itself call another action. Reserve its name while
+// lowering and discard the reservation if a probe refuses the body.
+pub(super) fn shared_action(
+    plan: &Plan,
+    target: exact_plan::ActionsId,
+    turns: bool,
+    scope: &Scope,
+    traps: &mut bool,
+) -> Checked<()> {
+    use std::fmt::Write;
+    let functions = &plan.facts.action_functions;
+    let id = target.0;
+    if let Some(body) = functions.borrow().get(&id) {
+        return crate::diagnostic::reject_if(body.is_empty(), "recursive action call");
+    }
+    let callee = plan.action(target);
+    let gesture = reads_fields(plan, target);
+    let lists = plan.any_instruction(vec![callee.body], |op| {
+        printer::list_work(&[*op]) != printer::ListWork::None
+    });
+    let inner = Scope {
+        gesture,
+        counts_steps: lists && caller_joins(plan, target),
+        action: Some(target),
+        shared_stores: true,
+        ordered: true,
+        turns,
+        instances: scope.instances,
+        guarded_resource: scope.guarded_resource,
+        qualified_keys: scope.qualified_keys,
+        timer_clock: crate::admission::clock::reads(plan, callee.body),
+        ..Scope::default()
+    };
+    functions.borrow_mut().insert(id, String::new());
+    let body = lower_checked(plan, callee.body, &inner, None, traps, None).inspect_err(|_| {
+        functions.borrow_mut().remove(&id);
+    })?;
+    let mut decl = format!("function _a{id}(k,$stores");
+    decl.push_str(pick(gesture, ",e"));
+    decl.push_str(pick(inner.timer_clock, ",$clockAt"));
+    for i in 0..callee.params.len {
+        write!(decl, ",p{i}").unwrap();
+    }
+    write!(decl, "){{{}}}", body.js).unwrap();
+    functions.borrow_mut().insert(id, decl);
+    Ok(())
+}

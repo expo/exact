@@ -577,7 +577,7 @@ extension SessionView {
       let up = UInt32(exactly: snapshot.parent(pid)).map(resolveParent) ?? (self, .zero, .zero)
       let abs = CGPoint(x: CGFloat(pn.x) + up.2.x, y: CGFloat(pn.y) + up.2.y)
       let entry =
-        views[pid].map { (containerView($0), CGPoint.zero, abs) }
+        views[pid].map { (macosHasMaterial ? $0 : containerView($0), CGPoint.zero, abs) }
         ?? (up.0, CGPoint(x: CGFloat(pn.x) + up.1.x, y: CGFloat(pn.y) + up.1.y), abs)
       parentCache[pid] = entry
       return entry
@@ -588,7 +588,9 @@ extension SessionView {
       else {
         return placement(id, in: snapshot)
       }
-      let (parent, local, abs) = resolveParent(pid)
+      // A glass group move can replace the content view between two siblings.
+      let (owner, local, abs) = resolveParent(pid)
+      let parent = macosHasMaterial ? containerView(owner) : owner
       var frame = node.frame.offsetBy(dx: local.x, dy: local.y)
       let target = nativeSlot(self, id, parent, &frame) ?? parent
       return (
@@ -629,7 +631,10 @@ extension SessionView {
       var attachedOrMoved = false
       var placedBeforeAttachment = false
       if view.superview !== targetParent {
-        if let oldParent = view.superview { markDirtyParent(oldParent) }
+        if let oldParent = view.superview {
+          markDirtyParent(oldParent)
+          if macosHasMaterial { moveMacGlass(view, from: oldParent, to: targetParent) }
+        }
         placedBeforeAttachment = placeNewMacNativeView(view, snapped, id, snapshot)
         if !placedBeforeAttachment && view.superview == nil && !isMacScrollView(view) {
           _ = placeMacView(view, snapped, id, snapshot)
@@ -1468,3 +1473,5 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
+
+@inline(__always) private func moveMacGlass<T>(_: T, from: NSView, to: NSView) {}

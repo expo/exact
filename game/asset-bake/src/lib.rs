@@ -17,47 +17,24 @@ mod bake;
 pub mod compress;
 mod disk;
 pub mod facts;
-pub mod gltf;
-mod gltf_accessor;
-mod gltf_animation;
-mod gltf_document;
-mod gltf_json;
-mod gltf_motion;
-mod gltf_primitive;
-pub mod inflate;
 pub mod layout;
 pub mod model_picture;
-pub mod png;
 pub mod settings;
 pub mod wav;
 
 pub use bake::{bake, Baked, Inputs, Made, Memo, Named, Work};
 pub use disk::{bake_dir, prepare_dir, write_dir, write_dir_between, Prepared, Report};
+pub use exact_game_glb::{gltf, inflate, png, Fault, Seed, Seeds};
 use std::fmt;
 
-/// A refusal, before it is placed in a file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fault {
-    /// `A-missing`, `A-kind`, `A-collision`, `A-setting`, `A-fact`, `A-decode`,
-    /// `A-layout`, `A-budget`, `A-syntax`, `A-rect`.
-    pub id: &'static str,
-    pub message: String,
-    pub nearest: Option<String>,
-    pub fix: String,
+/// What the bake adds to a refusal: the nearest known name, and its file.
+pub(crate) trait Placed {
+    fn nearest(self, nearest: Option<String>) -> Fault;
+    fn at(self, file: impl Into<String>, line: u32) -> Refusal;
 }
 
-impl Fault {
-    pub(crate) fn new(id: &'static str, message: String, fix: &str) -> Fault {
-        let (nearest, fix) = (None, fix.into());
-        Fault {
-            id,
-            message,
-            nearest,
-            fix,
-        }
-    }
-
-    pub(crate) fn nearest(mut self, nearest: Option<String>) -> Fault {
+impl Placed for Fault {
+    fn nearest(mut self, nearest: Option<String>) -> Fault {
         if let Some(n) = &nearest {
             self.fix = format!("write `{n}`");
         }
@@ -65,7 +42,7 @@ impl Fault {
         self
     }
 
-    pub(crate) fn at(self, file: impl Into<String>, line: u32) -> Refusal {
+    fn at(self, file: impl Into<String>, line: u32) -> Refusal {
         let file = file.into();
         Refusal {
             file,
@@ -128,95 +105,4 @@ fn distance(a: &str, b: &str) -> usize {
         }
     }
     row[b.len()]
-}
-
-/// A behaviour broken on purpose, for the check that must refuse it. Only a
-/// development build plants one.
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Seed {
-    /// Every file decoded, whatever the memo holds.
-    DecodeAll,
-    /// The directory the files are in written into each record.
-    RootInRecord,
-    /// Each picture's record digest written into its facts.
-    DigestInFacts,
-    /// No colour copied into transparent texels.
-    NoBleed,
-    /// No border around a linear picture's rectangles.
-    NoBorder,
-    /// Groups packed into one another's layers.
-    GroupsShareLayers,
-    /// Checksums (CRC, Adler) not compared.
-    ChecksumsUnchecked,
-    /// A zero width or height taken.
-    ZeroDimension,
-    /// A sixteen-bit sample cut to its high byte, not rounded.
-    SixteenTruncated,
-    /// A declared or named path not looked for among the files.
-    MissingUnchecked,
-    /// A declaration's kind not compared with its file's.
-    KindUnchecked,
-    /// No two names' ids compared.
-    IdsUnchecked,
-    /// Code sounds' names left out of the collision check.
-    CodeSoundsIgnored,
-    /// No nearest name offered.
-    NearestNone,
-    /// No delivered budget compared.
-    BudgetUnchecked,
-    /// No pool compared with its groups' layers or its limit.
-    PoolUnchecked,
-    /// No picture compared with a layer's size.
-    LayerUnchecked,
-    /// The facts of a path declared twice: the first declaration's alone.
-    FirstFactsRow,
-    /// Each rectangle bled in the picture it is cut from, not in its own slot.
-    BleedInSource,
-    /// A record on disk or in the memo taken because it is there.
-    RecordTrusted,
-    /// A layout's sheet held before it is compared with its layer.
-    RefusedAfterHeld,
-    /// A bled colour left out where it is not among the colours of a picture
-    /// of at most 256.
-    PaletteHeld,
-    /// Every temporary file named `<path>.part`, and no lock taken.
-    SharedPart,
-    /// No lock taken on the output directory.
-    Unlocked,
-    /// A temporary file a killed bake left kept.
-    LeftoversKept,
-    /// One entry of the asset input directory reports an error.
-    WalkEntryError,
-    /// One entry reports an error while old temporary files are removed.
-    CleanupEntryError,
-    /// A rectangle's name not looked for among its picture's.
-    RectUnchecked,
-    /// A linear picture's border set around the file alone, its rectangles
-    /// side by side within it.
-    BorderAroundFile,
-    /// A handle's kind not compared with whether its picture is kept whole.
-    WholeUnchecked,
-    /// A picture kept whole charged to the ledger once, whatever its keepers.
-    KeepersOnce,
-}
-
-/// The seed a bake runs with: none, outside a development build.
-#[derive(Clone, Copy, Default)]
-pub struct Seeds(#[cfg(debug_assertions)] Option<Seed>);
-
-impl Seeds {
-    /// A bake with `seed` planted.
-    #[cfg(debug_assertions)]
-    #[doc(hidden)]
-    pub fn seeded(seed: Seed) -> Seeds {
-        Seeds(Some(seed))
-    }
-
-    pub(crate) fn has(self, _seed: Seed) -> bool {
-        #[cfg(debug_assertions)]
-        return self.0 == Some(_seed);
-        #[cfg(not(debug_assertions))]
-        false
-    }
 }

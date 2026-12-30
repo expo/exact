@@ -816,19 +816,22 @@ struct MacPointerInput {
     }
 "#]);
     swift_sources!(swift; selected.app_region => ["    if startsRegionDrag(event) { return }\n"]);
+    let page = selected.opens_page_menus();
     let keys = replay_keys
         || selected.editor_keys
         || selected.shortcuts
         || selected.archive_plan.editor_find;
     // A Control-click opens a context menu before a control takes it as a press.
     let menus = (selected.context_menus || selected.external_links) && selected.native_hints;
-    swift_sources!(swift; keys || selected.pointer || selected.hover || menus => [
+    swift_sources!(swift; keys || selected.pointer || selected.hover || menus || page => [
         "    if let host = sessionView, host.session != nil {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
         optional(selected.archive_plan.editor_find, "      if event.type == .keyDown, macEditorFind(host, event) { return }\n"),
         optional(selected.shortcuts, "      if dispatchAppChord(host, event) { return }\n"),
         r#"      if host.shortcutInput.hold(event, host) { return }
-      if host.routePointer(event, from: self) { return }
+    "#,
+        optional(page, "      if beginPageMenu(host, self, event, send: { super.sendEvent(event) }) { return }\n"),
+        r#"      if host.routePointer(event, from: self) { return }
       if routeAppEditorKey(host, self, event) { return }
     }
 "#

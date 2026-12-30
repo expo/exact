@@ -172,6 +172,33 @@ fn hostile_animation_arrivals_refuse_before_exposing_a_record() {
     }
 }
 
+#[test]
+fn a_catalogue_checks_the_size_of_a_models_targets() {
+    let bytes = model();
+    let e = Entry {
+        bytes: 1 << 20,
+        ..entry(&bytes)
+    };
+    let vertices = e.size[0];
+    for (origin, valid) in [
+        ([0, 0], true),
+        ([1, vertices + 1], true),
+        ([1024, vertices + 1], true),
+        ([0, vertices + 1], false),
+        ([1, 0], false),
+        ([1, vertices], false),
+        ([1025, vertices + 1], false),
+        ([1, 1 << 18], false),
+    ] {
+        let mut catalogue = exact_game_asset::catalogue::write(256, [0; 2], &[e], &[]);
+        let row = 28 + 40;
+        catalogue[row..row + 4].copy_from_slice(&u32::to_le_bytes(origin[0]));
+        catalogue[row + 4..row + 8].copy_from_slice(&u32::to_le_bytes(origin[1]));
+        let refused = Arrival::models(&Shelf::default(), catalogue, START, 256).err();
+        assert_eq!(refused, (!valid).then_some(Refused::Field), "{origin:?}");
+    }
+}
+
 #[cfg(debug_assertions)]
 mod models;
 

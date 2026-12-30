@@ -6,13 +6,15 @@ use crate::gltf_json::{Json, Why, Within};
 use crate::gltf_primitive::attribute;
 use crate::Fault;
 use exact_game_asset::animation::{self, Binding, Joint, Motion, RigNode, Weights};
-use exact_game_asset::model::NONE;
+use exact_game_asset::model::{ModelRecord, NONE};
+use exact_game_asset::morph::{self, Targets};
 use exact_game_asset::skeleton::Matrix;
 use exact_game_core::math::{Pose, Quat, Vec3};
 
 type Result<T> = std::result::Result<T, Fault>;
 
-pub(crate) fn no(code: &'static str, location: &str, why: impl Into<Why>) -> Fault {
+#[doc(hidden)]
+pub fn no(code: &'static str, location: &str, why: impl Into<Why>) -> Fault {
     Fault::new(
         code,
         why.into().under(location).to_string(),
@@ -310,6 +312,7 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         .map(|n| roots[n as usize])
         .reduce(|a, b| if a == b { a } else { NONE })
         .unwrap_or(NONE);
+    let model = ModelRecord::read(&baked.record).map_err(|e| model_fault(e.code()))?;
     let base_bytes = 40
         + baked.record.len()
         + rig.len() * 56
@@ -317,8 +320,10 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         + bindings.len() * 8
         + weights.len() * 20
         + rig.iter().map(|n| n.name.len()).sum::<usize>();
-    let mut budget = crate::gltf_animation::Budget::new(base_bytes);
-    let animations = crate::gltf_animation::read(json, bin, &rig, hz, common_root, &mut budget)?;
+    let morphs = crate::gltf_morph::read(json, bin, &rig, (model, &shapes), base_bytes)?;
+    let mut budget = crate::gltf_animation::Budget::new(morphs.bytes);
+    let animations =
+        crate::gltf_animation::read(json, bin, &rig, hz, common_root, &morphs.rows, &mut budget)?;
     let views: Vec<_> = animations
         .iter()
         .map(|a| animation::Animation {
@@ -338,6 +343,18 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         },
     )
     .map_err(|e| no("A-model-record", "model", e.code()))?;
+    if !morphs.rows.is_empty() {
+        let curves: Vec<_> = animations.iter().flat_map(|a| a.weights.clone()).collect();
+        baked.record = morph::write(
+            &baked.record,
+            Targets {
+                weights: &morphs.weights(),
+                vertices: &morphs.vertices,
+                curves: &curves,
+            },
+        )
+        .map_err(|e| no("A-model-morph-limit", "model", e.code()))?;
+    }
     baked.clips = animations.into_iter().map(|a| a.simulation).collect();
     Ok(baked)
 }
@@ -351,13 +368,6 @@ fn preflight(json: &Json) -> Result<()> {
         .iter()
         .enumerate()
     {
-        if !mesh.get("weights").absent() {
-            return Err(no(
-                "A-model-morph",
-                &format!("meshes[{m}]"),
-                "morph targets are unsupported",
-            ));
-        }
         for (p, prim) in mesh
             .get("primitives")
             .list()
@@ -367,13 +377,6 @@ fn preflight(json: &Json) -> Result<()> {
             .enumerate()
         {
             let context = format!("meshes[{m}].primitives[{p}]");
-            if !prim.get("targets").absent() {
-                return Err(no(
-                    "A-model-morph",
-                    &format!("{context}.targets"),
-                    "morph targets are unsupported",
-                ));
-            }
             if let Json::Object(attrs) = prim.get("attributes") {
                 if let Some((name, _)) = attrs.iter().find(|(k, _)| {
                     (k.starts_with("JOINTS_") && k != "JOINTS_0")
@@ -386,22 +389,6 @@ fn preflight(json: &Json) -> Result<()> {
                     ));
                 }
             }
-        }
-    }
-    for (i, n) in json
-        .get("nodes")
-        .list()
-        .within("nodes")
-        .map_err(model_fault)?
-        .iter()
-        .enumerate()
-    {
-        if !n.get("weights").absent() {
-            return Err(no(
-                "A-model-morph",
-                &format!("nodes[{i}]"),
-                "morph weights are unsupported",
-            ));
         }
     }
     Ok(())

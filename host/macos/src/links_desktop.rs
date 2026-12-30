@@ -39,7 +39,10 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/AnswerSelection.swift")
     ]
         else "@inline(__always) func answerMacSelection(_: SessionView, _: UInt32, _: UInt32, _: String) {}\n");
-    swift_sources!(swift; selected.document_selection => ["typealias MacDocumentSelection = MacSelectionWatch\n"]
+    swift_sources!(swift; selected.document_selection => [
+        include_str!("../../../apple/selection/ParagraphRange.swift"),
+        "typealias MacDocumentSelection = MacSelectionWatch\n"
+    ]
         else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n");
     swift_sources!(swift; selected.document_selection || selected.label_selection => [r#"@MainActor func clearMacDocumentSelection(_ host: SessionView) {
   guard let owner = macInputWindow(host) else { return }

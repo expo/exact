@@ -194,6 +194,7 @@ fn readers(plan: &str) -> Selection {
             confirm_leave: general,
             visit_visible: general,
             swipe_groups: general,
+            action_calls: general,
             dials: general,
         };
         return Selection {

@@ -6,6 +6,10 @@ use crate::Fault;
 use exact_game_asset::model::{self, Material, Node, Part, NONE};
 use exact_game_core::data::fnv1a;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+#[doc(hidden)]
+pub use crate::gltf_motion::no;
 
 /// A flattened model and the pictures its materials name.
 pub struct BakedModel {
@@ -41,10 +45,8 @@ impl PictureSource {
     }
 }
 
-pub(crate) fn references<'a>(
-    bytes: &'a [u8],
-    path: &str,
-) -> Located<(Vec<PictureSource>, Cow<'a, [u8]>)> {
+#[doc(hidden)]
+pub fn references<'a>(bytes: &'a [u8], path: &str) -> Located<(Vec<PictureSource>, Cow<'a, [u8]>)> {
     let (json, bin) = crate::gltf_document::read(bytes)?;
     Ok((materials(&json, &bin, path)?.1, bin))
 }
@@ -54,7 +56,7 @@ pub(crate) fn references<'a>(
 ///
 /// ```
 /// use exact_game_asset::model::ModelRecord;
-/// use exact_game_asset_bake::gltf;
+/// use exact_game_glb::gltf;
 ///
 /// let export = r#"{"asset":{"version":"2.0"},
 ///   "buffers":[{"byteLength":36,
@@ -83,6 +85,13 @@ pub fn bake(bytes: &[u8], path: &str) -> std::result::Result<BakedModel, Fault> 
 /// tick (ties upward); collisions refuse. Length rounds up, to at least one tick.
 pub fn bake_at(bytes: &[u8], path: &str, hz: u32) -> std::result::Result<BakedModel, Fault> {
     let (json, bin) = crate::gltf_document::read(bytes).map_err(model_fault)?;
+    let animated = animated(&json)?;
+    build(&json, &bin, path, hz, animated)
+}
+
+/// Refuses another version of glTF and required extensions, and says whether
+/// the model has skins or animations.
+pub(crate) fn animated(json: &Json) -> std::result::Result<bool, Fault> {
     if json
         .get("asset")
         .get("version")
@@ -102,7 +111,7 @@ pub fn bake_at(bytes: &[u8], path: &str, hz: u32) -> std::result::Result<BakedMo
     {
         return Err(model_fault("required extensions are unsupported"));
     }
-    let animated = !json
+    Ok(!json
         .get("skins")
         .optional_list()
         .within("skins")
@@ -113,17 +122,28 @@ pub fn bake_at(bytes: &[u8], path: &str, hz: u32) -> std::result::Result<BakedMo
             .optional_list()
             .within("animations")
             .map_err(model_fault)?
-            .is_empty();
+            .is_empty()
+        || nodes(json, true).is_ok_and(|(_, _, sources)| crate::gltf_morph::any(json, sources)))
+}
+
+pub(crate) fn build(
+    json: &Json,
+    bin: &[u8],
+    path: &str,
+    hz: u32,
+    animated: bool,
+) -> std::result::Result<BakedModel, Fault> {
     if animated {
-        crate::gltf_motion::build(&json, &bin, path, hz)
+        crate::gltf_motion::build(json, bin, path, hz)
     } else {
-        geometry(&json, &bin, path, false)
+        geometry(json, bin, path, false)
             .map(|v| v.0)
             .map_err(model_fault)
     }
 }
 
-pub(crate) fn model_fault(why: impl std::fmt::Display) -> Fault {
+#[doc(hidden)]
+pub fn model_fault(why: impl std::fmt::Display) -> Fault {
     Fault::new(
         "A-model",
         why.to_string(),
@@ -288,8 +308,29 @@ pub(crate) fn geometry<'a>(
     ))
 }
 
-fn materials(json: &Json, bin: &[u8], path: &str) -> Located<(Vec<Material>, Vec<PictureSource>)> {
-    let (mut out, mut pictures) = (Vec::new(), Vec::new());
+/// The pictures materials name, each once, in the order they are first named.
+#[derive(Default)]
+struct Pictures {
+    rows: Vec<PictureSource>,
+    at: BTreeMap<PictureSource, u32>,
+}
+
+impl Pictures {
+    fn index(&mut self, source: PictureSource) -> u32 {
+        let next = self.rows.len() as u32;
+        *self.at.entry(source).or_insert_with_key(|source| {
+            self.rows.push(source.clone());
+            next
+        })
+    }
+}
+
+pub(crate) fn materials(
+    json: &Json,
+    bin: &[u8],
+    path: &str,
+) -> Located<(Vec<Material>, Vec<PictureSource>)> {
+    let (mut out, mut pictures) = (Vec::new(), Pictures::default());
     let rows = json.get("materials").optional_list().within("materials")?;
     if rows.len() >= 65535 {
         return Err("too many materials".into());
@@ -309,7 +350,7 @@ fn materials(json: &Json, bin: &[u8], path: &str) -> Located<(Vec<Material>, Vec
         let material = material(json, bin, path, m, &mut pictures);
         out.push(material.within(format_args!("materials[{i}]"))?);
     }
-    Ok((out, pictures))
+    Ok((out, pictures.rows))
 }
 
 fn material(
@@ -317,7 +358,7 @@ fn material(
     bin: &[u8],
     path: &str,
     m: &Json,
-    pictures: &mut Vec<PictureSource>,
+    pictures: &mut Pictures,
 ) -> Located<Material> {
     const PBR: &str = "pbrMetallicRoughness";
     let pbr = m.get(PBR);
@@ -379,7 +420,7 @@ fn texture(
     path: &str,
     info: &Json,
     srgb: bool,
-    pictures: &mut Vec<PictureSource>,
+    pictures: &mut Pictures,
 ) -> Located<[u32; 2]> {
     if info.get("texCoord").index_or(0).within("texCoord")? != 0 {
         return Err("only TEXCOORD_0 is supported; export that coordinate set").within("texCoord");
@@ -390,10 +431,7 @@ fn texture(
     let source = (texture.get("source").index()).within(format_args!("{place}.source"))?;
     let name =
         picture_source(json, bin, path, source, srgb).within(format_args!("images[{source}]"))?;
-    let index = pictures.iter().position(|p| p == &name).unwrap_or_else(|| {
-        pictures.push(name);
-        pictures.len() - 1
-    });
+    let index = pictures.index(name);
     let (sampler, place) = match texture.get("sampler") {
         Json::Null => (&Json::Null, place),
         sampler => {
@@ -422,7 +460,7 @@ fn texture(
         )
         .within(place);
     }
-    Ok([index as u32, wrap("wrapS")? | (wrap("wrapT")? << 2)])
+    Ok([index, wrap("wrapS")? | (wrap("wrapT")? << 2)])
 }
 
 fn picture_source(
@@ -455,7 +493,7 @@ fn picture_source(
     let (range, _) = crate::gltf_accessor::view(view, bin).within(place)?;
     let signature: &[u8] = match image.get("mimeType").text() {
         Ok("image/png") => &crate::png::SIGNATURE,
-        Ok("image/jpeg") => &crate::model_picture::JPEG_SIGNATURE,
+        Ok("image/jpeg") => &crate::picture::JPEG_SIGNATURE,
         _ => return Err("set the embedded image mimeType to image/png or image/jpeg".into()),
     };
     if !bin[range.clone()].starts_with(signature) {
@@ -527,6 +565,10 @@ pub(crate) fn nodes(json: &Json, animated: bool) -> Located<Hierarchy> {
     let place = format!("scenes[{scene}]");
     let roots = json.get("scenes").at(scene).within(&place)?.get("nodes");
     let roots = roots.list().within(format_args!("{place}.nodes"))?;
+    let edges = "node edges exceed a tree";
+    if roots.len() > source.len() {
+        return Err(edges.into());
+    }
     let mut stack = Vec::new();
     for n in roots.iter().rev() {
         let n = n.index().within(format_args!("{place}.nodes"))?;
@@ -543,7 +585,7 @@ pub(crate) fn nodes(json: &Json, animated: bool) -> Located<Hierarchy> {
             return Err("node has a cycle or more than one parent").within(place);
         }
         seen[i] = true;
-        if (!animated && !n.get("skin").absent()) || !n.get("weights").absent() {
+        if !animated && !(n.get("skin").absent() && n.get("weights").absent()) {
             return Err("rigid nodes cannot name a skin or morph weights").within(place);
         }
         let matrix = matrix(n).within(place)?;
@@ -570,16 +612,15 @@ pub(crate) fn nodes(json: &Json, animated: bool) -> Located<Hierarchy> {
         worlds.push(world);
         sources.push(i);
         let children = n.get("children").optional_list();
-        for child in children
-            .within(format_args!("{place}.children"))?
-            .iter()
-            .rev()
-        {
+        let children = children.within(format_args!("{place}.children"))?;
+        // A tree's waiting nodes are distinct, so a list that repeats one is
+        // refused before it is held.
+        if stack.len() + children.len() > source.len() {
+            return Err(edges.into());
+        }
+        for child in children.iter().rev() {
             let child = child.index().within(format_args!("{place}.children"))?;
             stack.push((child, index, world));
-        }
-        if stack.len() > source.len() {
-            return Err("node edges exceed a tree".into());
         }
     }
     Ok((out, worlds, sources))
