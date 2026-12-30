@@ -238,7 +238,8 @@ function routeSplitCommit(){
   /*split-bound{*/const width=pane.dataset.routeWidth;
   if(width&&pane.parentElement.style.getPropertyValue('--route-width')!==width+'px')
     pane.parentElement.style.setProperty('--route-width',width+'px');
-  /*}else{*//*}split-bound*//*split-over{*/routeSplitOver=!top&&!!modal&&!['modal','sheet'].includes(routeSplitAskedModes().get(String(routeTop()[0])));
+  /*}else{*//*}split-bound*//*split-over{*/const asked=routeSplitAskedModes();
+  routeSplitOver=!top&&!!modal&&nav.stack.slice(modal).some(([id])=>!['modal','sheet'].includes(asked.get(String(id))));
   pane.toggleAttribute('data-route-over',routeSplitOver);
   /*}else{*//*}split-over*/routeSplitShown=top||/*split-over{*/!routeSplitOver&&(/*}else{*//*}split-over*//*split-bound{*/!!width||/*}else{*//*}split-bound*/routeSplitMedia.matches/*split-over{*/)/*}else{*//*}split-over*/;
   /*split-position{*/routeSplitKeep(routeSplitShown?pane:undefined);/*}else{*//*}split-position*/
@@ -290,7 +291,7 @@ routeSplitMedia.addEventListener('change',({matches})=>{
   }/*}else{*//*}split-tabs*/
   routeSplitObserve(host);
   const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
-  /*split-compact{*/if(routeSplitSmall!==(routeSplitSmall=w<600))queueMicrotask(routeCompactChanged);
+  /*split-compact{*/if(routeSplitSmall===!(routeSplitSmall=w<600))queueMicrotask(routeCompactChanged);
   /*}else{*//*}split-compact*//*split-columns{*/routeSplitPlace(root,host,stack,w,fold);
   /*split-covered{*/coverCheck();/*}else{*//*}split-covered*/
 }

@@ -333,7 +333,7 @@ pub(crate) fn change_pages(dom: &mut String) -> Result<(), String> {
     dom.patch(
         "if(!node){node=document.createElement(row.tag);",
         "const was=routeSheetWas(node,row);if(was)node=null;if(!node){node=document.createElement(row.tag);\
-if(was)cursor=routeSheetMove(was,node,cursor);",
+if(was)[node,cursor]=routeSheetMove(was,node,cursor);",
     )
 }
 
@@ -646,13 +646,15 @@ pub(crate) fn sheet_runtime(plan: &Plan) -> String {
         .collect();
     let specs =
         crate::sanitize::escape_inline_script(&serde_json::Value::Object(sheets).to_string());
-    let runtime = sheet_template(plan, include_str!("route-sheet.js"));
     let submit = plan
         .nodes
         .iter()
         .enumerate()
         .any(|(site, node)| crate::events::form(plan, &node) && pane(plan, site));
-    let runtime = super::select_template(&runtime, "submit", submit);
+    // A marker MUST expand before one that encloses it.
+    let runtime = super::select_template(include_str!("route-sheet.js"), "submit", submit);
+    let asks = asks_on_top(plan, false).unwrap_or_default();
+    let runtime = sheet_template(plan, &runtime).replace("$asksOnTop", &asks);
     format!("const routeSheets={specs};{runtime}")
 }
 
@@ -1450,13 +1452,18 @@ fn cold_modes<'a>(
         .collect()
 }
 
-/// Whether the page on top covers the list below it, as in `routeSplitCommit`: a modal is open, and
-/// the top page asks for no overlay that leaves the list in view.
+/// Whether a page covers the list below it, as in `routeSplitCommit`: from the first modal up, one
+/// is no overlay that leaves the list in view.
 pub(crate) fn cold_over(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {
-    let top = selected_stack(plan, runner).and_then(|stack| visit_key(stack.last()?));
+    let Some((stack, modal)) = selected_stack(plan, runner).zip(cold_modal(plan, node, runner))
+    else {
+        return false;
+    };
     let modes = cold_modes(plan, node, runner);
-    let mode = top.and_then(|top| modes.get(&top).copied());
-    !matches!(mode, Some("modal" | "sheet")) && cold_modal(plan, node, runner).is_some()
+    stack.iter().skip(modal).any(|visit| {
+        let mode = visit_key(visit).and_then(|key| modes.get(&key).copied());
+        !matches!(mode, Some("modal" | "sheet"))
+    })
 }
 
 /// Where the stack's first modal is. As in `routeSplitModal`, the root is none.

@@ -6,7 +6,7 @@ function routeSheetSpec(visit/*compact{*/,asked/*}else{*//*}compact*/){
   return /*compact{*/spec&&spec[3]&&!asked&&!routeCompact()?undefined:/*}else{*//*}compact*/spec;
 }
 /*under{*/function routeUnder(visit){
-  return nav.stack.at(-2)?.[0]===visit[0]&&!!routeSheetSpec(routeTop()/*asks{*/,true/*}else{*//*}asks*/);
+  return nav.stack.at(-2)?.[0]===visit[0]&&!!routeSheetSpec(routeTop()/*asks{*/,$asksOnTop/*}else{*//*}asks*/);
 }
 /*}else{*//*}under*//*compact{*//*compact-split{*/function routeCompact(){return routeSplitWidth()<600;}
 /*}else{*/const routeCompactMedia=matchMedia('(width < 600px)');
@@ -19,11 +19,26 @@ function routeSheetWas(node,row){
   return node&&node.localName!==row.tag&&(row.sheet||node.dataset.routeSheet)?node:null;
 }
 function routeSheetMove(was,node,cursor){
-  was.before(node);
-  for(const child of [...was.childNodes])node.moveBefore?node.moveBefore(child,null):node.append(child);
-  was.remove();
-  node._held=true;
-  return cursor===was?node:cursor;
+  // If the patch throws later, the next one must not skip the rows above as unchanged.
+  for(let n=was.parentNode;n;n=n.parentNode)n._row=n._rows=null;
+  const move=(to,child,at)=>to.moveBefore?to.moveBefore(child,at):to.insertBefore(child,at);
+  let page=node,contents=[...was.childNodes];
+  /*submit{*/// A page that is one field is a form, which its dialog holds.
+  const form=contents.find(n=>n.localName==='form');
+  if(was.localName==='form'){
+    contents=[was];
+    for(const name in {...was.dataset})if(name!=='k')delete was.dataset[name];
+  }else if(form&&node.localName==='form'){
+    page=form;
+    contents=[];
+    move(was.parentNode,form,was);
+  }
+  /*}else{*//*}submit*/if(page===node)was.before(node);
+  if(cursor===was)cursor=page;
+  for(const child of contents)move(node,child,null);
+  if(!contents.includes(was))was.remove();
+  page._held=true;
+  return [page,cursor];
 }
 /*}else{*//*}compact*/function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
   const spec=routeSheetSpec(visit/*compact{*/,row.attrs.navigationpresentation==='modal'/*}else{*//*}compact*/);
