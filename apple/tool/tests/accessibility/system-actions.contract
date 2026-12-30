@@ -5,33 +5,51 @@ routes nav:
 
 component App:
   state taps = 0
+  action show:
+    showPopover("outer")
+    showPopover("notice")
   action listen:
     taps = taps + 1
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       outlet
+      column position="absolute" left=77 top=41:
+        column display="none":
+          column id="saved" popover="manual" position="absolute" left=15 top=105 background-color="Canvas":
+            button "Saved" testId="saved" popovertarget="saved" popovertargetaction="hide"
+      button "Save" popovertarget="saved" testId="saveNotice"
       button "Options" popovertarget="options" testId="options"
       column id="options" popover="auto" padding=16:
         button "Replay" id="replay" press=listen
         button "Back" popovertarget="options" popovertargetaction="hide" aria-actions="replay" testId="back"
       button "Present" commandfor="panel" command="show-modal" testId="present"
       dialog id="panel" aria-label="Voice" height=300:
-        text "Behind"
-        column role="alertdialog" aria-modal=true aria-label="Playback":
-          button "Show" popovertarget="notice" testId="show"
-          column id="notice" popover="manual" position="absolute" top=140 left=0 right=0 background-color="Canvas" padding=16:
-            button "Listen" id="listen" press=listen -exact-accessibility-action="magic-tap" testId="listen"
-            button "Hide" popovertarget="notice" popovertargetaction="hide" aria-actions="listen" testId="hide"
-            text `Heard ${taps}`
+        button "Behind" id="behind" press=listen
+        column role="alertdialog" aria-modal=true aria-label="Outer":
+          column id="outer" popover="manual" position="absolute" top=20 left=0 background-color="Canvas":
+            button "Outside" press=listen testId="outside"
+          column role="alertdialog" aria-modal=true aria-label="Playback":
+            button "Show" press=show aria-actions="behind" testId="show"
+            column id="notice" popover="manual" position="absolute" top=140 left=0 right=0 background-color="Canvas" padding=16:
+              button "Listen" id="listen" press=listen -exact-accessibility-action="magic-tap" testId="listen"
+              button "Hide" popovertarget="notice" popovertargetaction="hide" aria-actions="listen behind" testId="hide"
+              text `Heard ${taps}`
 
 component Home(visitId: string):
+  state edits = 0
+  action edit:
+    edits = edits + 1
   action presentPlayer:
     nav = push(nav, "/player")
   action open:
     nav = push(nav, path("card"))
   view:
     column padding=32:
-      button "Open" press=open testId="open"
+      header:
+        h1 "Home"
+        button "Edit home" id="edit" press=edit testId="edit"
+      text `Edits ${edits}`
+      button "Open" press=open aria-actions="edit" testId="open"
       button "Player" press=presentPlayer testId="player"
 
 component Card(visitId: string):

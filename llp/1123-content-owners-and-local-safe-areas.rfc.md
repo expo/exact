@@ -137,7 +137,8 @@ on the absolute box. Leave controls outside the banner reachable.
 A banner belongs to the page, route sheet or dialog that contains it.
 On a page, add the logical ancestors’ offsets back to the banner’s
 parent-relative position before placing it in the document. A banner
-inside a dialog already has document coordinates.
+inside a dialog or under a `display: none` ancestor already has
+document coordinates.
 UIKit scales and clips a partial sheet, so place a dialog’s banner
 above the sheet. Convert the document’s content rectangle into the
 presentation container’s coordinates when the banner opens and when

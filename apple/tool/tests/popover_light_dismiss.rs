@@ -233,6 +233,7 @@ final class Snapshot {
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     ExactSceneNode(node: id, generation: 1, width: 200, height: 120)

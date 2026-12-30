@@ -230,6 +230,7 @@ final class AccessibilityChecks {
     step += 1
     poll()
   }
+  private var editAction: UIAccessibilityCustomAction?
   private var savedAction: UIAccessibilityCustomAction?
   private func checkActionsInPage(_ host: SessionView, _ scene: Snapshot) {
     func button(_ name: String) -> UIControl? {
@@ -285,11 +286,37 @@ final class AccessibilityChecks {
       if offered != names { failures.append("Expected \(names) at step \(step), got \(offered)") }
     }
     func tap(_ id: String) { button(id)?.sendActions(for: .touchUpInside) }
+    func refuseEdit(_ reason: String) {
+      host.pressSink = { _ in self.failures.append("Posted Edit on \(reason)") }
+      defer { host.pressSink = nil }
+      if let action = editAction, action.actionHandler?(action) != false {
+        failures.append("Edit ran on \(reason)")
+      }
+    }
     switch step {
     case 0:
+      _ = page.view.accessibilityElements
+      if editAction == nil {
+        guard let action = control.accessibilityCustomActions?.first, action.name == "Edit home",
+          action.actionHandler?(action) == true
+        else {
+          failures.append("No Edit action")
+          return finish()
+        }
+        editAction = action
+        return poll()
+      }
+      guard shows("Edits 1") else { return poll() }
+      nav.setNavigationBarHidden(true, animated: false)
+      refuseEdit("hidden bar")
+      _ = page.view.accessibilityElements
+      expect(control, [])
+      nav.setNavigationBarHidden(false, animated: false)
       gesture(true)
       tap("open")
     case 1:
+      refuseEdit("previous page")
+      _ = page.view.accessibilityElements
       expect(barButton("cancel", in: nav.view, outside: page.view), ["Play"])
       expect(button("sheet"), ["Cancel"])
       guard
@@ -369,26 +396,37 @@ final class AccessibilityChecks {
         let body = modal.topViewController?.viewIfLoaded
       else { return poll() }
       guard let info = barButton("playerInfo", in: modal.view, outside: body) else { return poll() }
+      refuseEdit("covered page")
       gesture(true, from: info)
     case 12:
       guard root.presentedViewController == nil else { return poll() }
-      tap("options")
+      tap("saveNotice")
     case 13:
+      guard let saved = button("saved"), saved.window === window else {
+        return poll()
+      }
+      // With a display:none ancestor, layout reports the document coordinates directly.
+      let position = saved.convert(saved.bounds, to: host).origin
+      let expected = CGPoint(x: host.contentRect.minX + 15, y: host.contentRect.minY + 105)
+      if position != expected { failures.append("Saved at \(position), expected \(expected)") }
+      tap("saved")
+      tap("options")
+    case 14:
       guard let panel = root.presentedViewController, !panel.isBeingPresented,
         panel.transitionCoordinator == nil, button("back")?.window === window
       else { return poll() }
       _ = panel.view.accessibilityElements
       expect(button("back"), ["Replay"])
       tap("back")
-    case 14:
+    case 15:
       guard root.presentedViewController == nil else { return poll() }
       tap("present")
-    case 15:
+    case 16:
       guard let sheet = root.presentedViewController, !sheet.isBeingPresented,
         sheet.transitionCoordinator == nil, button("show")?.window === window
       else { return poll() }
       tap("show")
-    case 16:
+    case 17:
       guard let listen = button("listen"), listen.window === window else { return poll() }
       let tree = root.presentedViewController?.view.accessibilityElements ?? []
       let modal = tree.first as? NSObject
@@ -398,7 +436,9 @@ final class AccessibilityChecks {
       {
         failures.append("Inline dialog offers \(controls.compactMap(\.accessibilityIdentifier))")
       }
+      expect(button("show"), [])
       expect(button("hide"), ["Listen"])
+      if button("outside")?.window == nil { failures.append("Outer banner absent") }
       gesture(true, from: listen)
     default:
       guard shows("Heard 1") else { return poll() }

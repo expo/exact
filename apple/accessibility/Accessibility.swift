@@ -504,13 +504,19 @@ import UIKit
       element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
       return element
     }
+    func inlineModal(in scene: Snapshot, covered: Set<UInt32>?, within root: UInt32? = nil)
+      -> UInt32?
+    {
+      guard scene.hasModal else { return nil }
+      let nodes = root.map { scene.subtree([$0]) } ?? scene.order
+      return nodes.last {
+        $0 != root && scene.role($0).access?.modal == true
+          && accessReachable($0, in: scene, covered: covered, within: root)
+      }
+    }
     func announceModal() {
       guard let snapshot = snapshot, openModal != nil || snapshot.hasModal else { return }
-      let covered = coveredControllerRoots(self)
-      let open = snapshot.order.last {
-        snapshot.role($0).access?.modal == true
-          && accessReachable($0, in: snapshot, covered: covered)
-      }
+      let open = inlineModal(in: snapshot, covered: coveredControllerRoots(self))
       guard open != openModal else { return }
       openModal = open
       let argument = open.flatMap { id in

@@ -15,7 +15,7 @@ import UIKit
   func bind(_ host: SessionView, adding rows: [UInt32] = []) {
     owners.formUnion(rows)
     guard !owners.isEmpty, let scene = host.snapshot else { return }
-    let covered = coveredControllerRoots(host)
+    let scope = Scope(host, scene)
     var next: [UInt32: (element: NSObject, actions: [ElementAction])] = [:]
     for id in owners {
       let buttons = Self.buttons(id, in: scene)
@@ -29,7 +29,7 @@ import UIKit
       else { continue }
       let actions = buttons.compactMap { button -> ElementAction? in
         guard let node = scene.node(button),
-          Self.target(host, button, node.generation, in: scene, covered: covered) != nil
+          Self.target(host, button, node.generation, in: scene, scope: scope) != nil
         else { return nil }
         return Self.action(host, button, node.generation, named: scene.name(button))
       }
@@ -52,16 +52,35 @@ import UIKit
 
   private static func barButton(_ host: SessionView, _ id: UInt32) -> UIBarButtonItem? {
     #if NAV_CHROME
-      guard let item = host.projectedBarItems[id], item.primaryAction != nil else { return nil }
+      guard let window = host.window, let (_, item) = host.sharingBarItem(id, in: window),
+        item.primaryAction != nil
+      else { return nil }
       return item
     #else
       return nil
     #endif
   }
 
+  private struct Scope {
+    let covered: Set<UInt32>?
+    let modal: UInt32?
+
+    @MainActor init(_ host: SessionView, _ scene: Snapshot) {
+      covered = coveredControllerRoots(host)
+      #if ALERTS
+        // A banner shares the inline modal of the page or sheet beneath it.
+        if scene.hasModal, let sheet = host.dialogues.frontDialog {
+          modal = host.inlineModal(in: scene, covered: covered, within: sheet)
+          return
+        }
+      #endif
+      modal = host.openModal
+    }
+  }
+
   private static func target(
     _ host: SessionView, _ id: UInt32, _ generation: UInt32, in scene: Snapshot,
-    covered: Set<UInt32>?
+    scope: Scope
   ) -> NSObject? {
     guard scene.acceptsTarget(id, generation: generation),
       let node = scene.node(id), node.flags & SceneFlag.disabled == 0
@@ -73,12 +92,15 @@ import UIKit
     #else
       let dialog: UInt32? = nil
     #endif
-    if dialog == nil, let modal = host.openModal, !path.contains(modal) { return nil }
+    if let modal = scope.modal, !path.contains(modal) { return nil }
     // The scene admits a native bar button across the header it replaces.
     if let item = barButton(host, id) {
-      return item.isEnabled && !host.accessPathHidden(id, in: scene, covered: covered) ? item : nil
+      return item.isEnabled && !host.accessPathHidden(id, in: scene, covered: scope.covered)
+        ? item : nil
     }
-    guard host.accessReachable(id, in: scene, covered: covered, within: dialog) else { return nil }
+    guard host.accessReachable(id, in: scene, covered: scope.covered, within: dialog) else {
+      return nil
+    }
     return host.views[id] as? UIControl
   }
 
@@ -88,7 +110,7 @@ import UIKit
     let action = ElementAction(name: name) { [weak host] _ in
       guard let host, let scene = host.snapshot,
         let button = target(
-          host, id, generation, in: scene, covered: coveredControllerRoots(host))
+          host, id, generation, in: scene, scope: Scope(host, scene))
       else { return false }
       if let control = button as? UIControl {
         host.press(control)
