@@ -97,6 +97,7 @@ const PROPS: &[PropId] = {
         AccessibilityRole,
         AccessibilityHeadingLevel,
         AccessibilityElementsHidden,
+        AccessibilityOrientation,
         AccessibilityChecked,
         Checked,
         Min,

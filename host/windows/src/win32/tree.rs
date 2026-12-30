@@ -434,6 +434,9 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 Kind::Heading(level) => (HeadingLevel_None.0 + i32::from(level)).into(),
                 _ => VARIANT::default(),
             },
+            UIA_OrientationPropertyId if e.state & state::VERTICAL != 0 => {
+                OrientationType_Vertical.0.into()
+            }
             UIA_LiveSettingPropertyId => live(e).0.into(),
             UIA_PositionInSetPropertyId | UIA_SizeOfSetPropertyId => match (e.kind, e.parent) {
                 (Kind::Row, Some(list)) => {

@@ -277,8 +277,9 @@ text-export = [
 ]
 range-text = ["fields", "display/range-text"]
 slider = ["display/slider"]
-# Checkboxes, switches, sliders, selects and progress bars (LLP 1271.002 D5).
-controls = ["semantics", "slider", "toggles"]
+# Checkboxes, switches, sliders, selects and progress bars (LLP 1271.002 D5), and the keys of
+# toolbars and grids (D9).
+controls = ["semantics", "slider", "toggles", "display/focus-groups"]
 toggles = ["display/toggles"]
 reorder-steps = ["display/reorder-steps"]
 before-unload = ["exact-core-plan/before-unload"]

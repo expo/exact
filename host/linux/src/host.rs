@@ -44,6 +44,8 @@ mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
 mod gestures;
+#[cfg(feature = "focus-groups")]
+mod groups;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
@@ -442,6 +444,8 @@ pub struct Host<
     captures: Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)>,
     presented: Option<Painted>,
     focus: Option<u32>,
+    #[cfg(feature = "focus-groups")]
+    last_stops: groups::LastStops,
     scroll: HashMap<u32, f32>,
     /// Each scroller's distance across from the start of its content. The engine reads only the
     /// other axis.
@@ -663,6 +667,8 @@ impl<
 
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         self.focus = node.filter(|&id| !self.inactive_pane(id));
         #[cfg(feature = "pages")]
         self.focus_moved(pages::At::Last);
@@ -997,6 +1003,9 @@ impl<
                 .take_revision_with_display(Some(&self.companion))?
                 .map(|(rev, meta)| (rev, Some(meta)))
         };
+        // A revision without a companion keeps every control.
+        #[cfg(feature = "focus-groups")]
+        let stops = matches!(taken, Some((_, Some(_)))).then(|| self.hold_stops());
         if let Some((revision, companion)) = taken {
             self.restore_panes();
             let held = self
@@ -1067,6 +1076,8 @@ impl<
             }
         }
         self.apply_aims();
+        #[cfg(feature = "focus-groups")]
+        self.recover_stops(stops.unwrap_or_default());
         #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {
             let commands = self.engine.take_host_commands();

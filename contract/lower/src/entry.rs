@@ -650,10 +650,6 @@ fn lower_expanded<'a>(
         extra_warnings.extend(described);
     }
     if let Some(out) = warned {
-        extra_warnings.extend(warnings::roles::unsupplied(
-            &full_ex.root.view,
-            cx.shortcut_platform,
-        ));
         if let Some(w) = crate::var_tokens::fallback_warning(&carried_fallbacks) {
             extra_warnings.push(w);
         }
