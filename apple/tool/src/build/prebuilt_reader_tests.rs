@@ -512,20 +512,47 @@ fn a_split_detail_alone_selects_its_native_title_and_controls() {
     h2 "All Decks"
   select aria-label="Mode":
     option "One" value="one""#;
-    for (detail, page, projected) in [
-        ("default=all", body, true),
-        ("empty=Decks", body, true),
+    for (detail, page, grouped, projected) in [
+        ("default=all", body, false, true),
+        ("empty=Decks", body, false, true),
+        ("default=all", body, true, true),
+        ("empty=Decks", body, true, true),
         (
             "empty=Decks",
             "column:\n  header:\n    h2 \"Nested\"",
             false,
+            false,
         ),
     ] {
-        fs::write(&source, split_header(detail, page)).unwrap();
+        let mut fixture = split_header(detail, page);
+        if grouped {
+            fixture = fixture.replace(
+                r#"text "Library""#,
+                r#"column navigationScroll="decks":
+      list id="decks" listStyle="inset-grouped":
+        section:
+          link href="/all":
+            text "Library"
+            Count(value=3)"#,
+            );
+            fixture.insert_str(0, "use Count from \"exact:content\"\n");
+        }
+        fs::write(&source, fixture).unwrap();
         let build = BuildAction::LinkOwn(Own::Core);
         let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
         assert_eq!(linked.links.contains("func toolbarPage("), projected);
-        for file in ["swift/Chrome", "title/Wordmark", "controls/BarSelect"] {
+        for name in ["SidebarList", "SidebarCount"] {
+            assert!(
+                !linked.names.contains(&format!("apple/panes/{name}.swift")),
+                "{detail} {name}"
+            );
+        }
+        for file in [
+            "swift/Chrome",
+            "title/Wordmark",
+            "controls/BarSelect",
+            "panes/Inspector",
+        ] {
             assert_eq!(
                 linked.names.contains(&format!("apple/{file}.swift")),
                 projected,

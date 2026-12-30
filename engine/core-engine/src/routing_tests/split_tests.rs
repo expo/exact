@@ -166,6 +166,94 @@ component Second:
     }
 }
 
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+#[test]
+fn a_modal_back_guard_skips_a_split_detail_without_a_column() {
+    let source = r#"routes nav:
+  library "/" split Library width=320:
+    deck "/deck" Deck
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="cancel":
+      outlet
+component Library:
+  view:
+    column:
+      column navigationSplit="placeholder" testId="pane":
+        column:
+          header:
+            h2 "All Decks"
+component Deck:
+  view:
+    column:
+      header:
+        button "Cancel" id="cancel" commandfor="discard" command="show-modal" testId="cancel"
+        h2 "Deck"
+      dialog id="discard" aria-label="Discard?":
+        text "Discard?"
+"#;
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    assert!(h.engine.view.sites.modal_back);
+    h.engine.open("/deck").unwrap();
+    h.apply(&Op::Present);
+    let pane = h.node("pane");
+    assert!(h.scene.row::<exact_scene::Chrome>(pane).is_none());
+    let cancel = h.node("cancel");
+    let deck = h.scene.entries().last().unwrap().0.node;
+    assert_eq!(
+        h.scene.row::<exact_scene::Chrome>(deck).unwrap().0.back,
+        cancel
+    );
+}
+
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+#[test]
+fn a_split_detail_updates_its_bar_when_the_header_mounts_or_leaves() {
+    for (detail, child) in [("default=all", "Decks"), ("empty=Decks", "Library")] {
+        let mut h = wide(&format!(
+            r#"routes nav:
+  start "/" Library
+  library "/library" split Library width=320 {detail}:
+    all "/all" {child}
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
+      outlet
+component Library:
+  view:
+    text "Library"
+component Decks:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      if shown:
+        header:
+          h2 "All Decks"
+      button "Toggle" press=toggle testId="toggle"
+"#
+        ));
+        let page = h
+            .scene
+            .entries()
+            .into_iter()
+            .find(|(e, _)| e.column == 1)
+            .unwrap()
+            .0
+            .node;
+        for title in ["All Decks", "", "All Decks"] {
+            assert_eq!(
+                h.scene.row::<exact_scene::Chrome>(page).unwrap().1,
+                title,
+                "{detail}"
+            );
+            h.apply(&Op::Press("toggle"));
+            h.apply(&Op::Present);
+        }
+    }
+}
+
 const SIDEBAR: &str = r#"type Page = { visibilityState: string }
 type Delivery = { staged: bool }
 routes nav:

@@ -900,7 +900,7 @@ fn only_a_split_with_a_detail_header_links_its_bar_and_sidebar_button() {
         let bar = args
             .iter()
             .any(|arg| arg.contains("exact_split_detail_bar"));
-        let sidebar = swift_hooks::owner_policy(&plan).split_sidebar;
+        let sidebar = swift_hooks::owner_policy(&plan).split_detail_bar;
         assert_eq!((bar, sidebar), (linked, linked), "{detail} {body}");
     }
 }

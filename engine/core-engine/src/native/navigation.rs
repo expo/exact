@@ -63,6 +63,12 @@ pub(crate) struct NavRoute {
     source_selector: Option<String>,
 }
 
+impl NavRoute {
+    fn is_detail(&self) -> bool {
+        SPLIT_DETAIL_BAR && self.key == Some(exact_route::PLACEHOLDER_VISIT_BIT)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct NavUpdate {
     pub(crate) props: NavProps,
@@ -322,6 +328,25 @@ impl Navigation {
         remove_named_node(&mut self.names, name, node);
     }
 
+    fn detail_page(&self, route: &NavRoute) -> Option<u32> {
+        match self.nodes[&route.node].children.as_slice() {
+            [page] => Some(*page),
+            _ => None,
+        }
+    }
+
+    /// Adding or removing the first header changes the page's children. In a
+    /// split the page is one level below the route that owns the bar.
+    pub(crate) fn bar_roots(&self) -> impl Iterator<Item = u32> + '_ {
+        self.routes.iter().map(|(&node, route)| {
+            if route.is_detail() && !cfg!(exact_host_appkit) {
+                self.detail_page(route).unwrap_or(node)
+            } else {
+                node
+            }
+        })
+    }
+
     /// The page beneath the page `key` in the same stack.
     fn beneath(key: u64, sides: &Sides) -> Option<&exact_scene::Entry> {
         let page = &sides.entries.get(&key)?.0;
@@ -414,6 +439,17 @@ impl Navigation {
                     insert(sides, RouteSource::new(r.node, source), String::new());
                 }
             }
+            let detail = r.is_detail();
+            // A mounted placeholder has no visit key. Only the active one owns a column,
+            // whose visit includes the split route number.
+            let entry = if detail && !cfg!(exact_host_appkit) {
+                let Some(active) = sides.entries.values().find(|(e, _)| e.node == r.node) else {
+                    continue;
+                };
+                Some(active)
+            } else {
+                r.key.and_then(|key| sides.entries.get(&key))
+            };
             let mut scroll = 0;
             if let Some(name) = &r.scroll_selector {
                 self.watched_names.insert(name.clone());
@@ -481,17 +517,6 @@ impl Navigation {
             };
             let tree = RouteTree(&self.nodes, route_back);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
-            let detail = SPLIT_DETAIL_BAR && r.key == Some(exact_route::PLACEHOLDER_VISIT_BIT);
-            // A mounted placeholder has no visit key. Only the active one owns a column,
-            // whose visit includes the split route number.
-            let entry = if detail && !cfg!(exact_host_appkit) {
-                let Some(active) = sides.entries.values().find(|(e, _)| e.node == r.node) else {
-                    continue;
-                };
-                Some(active)
-            } else {
-                r.key.and_then(|key| sides.entries.get(&key))
-            };
             // The navigation root can carry the key of its top page. Only a page has a bar, so the
             // root draws its own header and toolbar. A Mac window has a toolbar without a page.
             let page = entry.is_none_or(|(entry, _)| {
@@ -514,20 +539,16 @@ impl Navigation {
             };
             // UIKit keeps the items on the column and finds the search results and
             // bottom toolbar beside the projected header inside it.
-            let mut content = r.node;
-            let shape = if detail {
-                match self.nodes[&r.node].children.as_slice() {
-                    [child] => {
-                        let shape = header_bar(&tree, *child, false);
-                        if !cfg!(exact_host_appkit) && shape.is_some() {
-                            content = *child;
-                        }
-                        shape
-                    }
-                    _ => None,
-                }
+            let root = if detail {
+                self.detail_page(r)
             } else {
-                page.then(|| header_bar(&tree, r.node, pushed)).flatten()
+                page.then_some(r.node)
+            };
+            let shape = root.and_then(|id| header_bar(&tree, id, pushed && !detail));
+            let content = if !cfg!(exact_host_appkit) && shape.is_some() {
+                root.unwrap_or(r.node)
+            } else {
+                r.node
             };
             let bar = Bar::of(!page || r.mode == 1, shape.is_some(), pushed, true) as u32;
             let header = shape.as_ref().map_or(0, |s| s.header);

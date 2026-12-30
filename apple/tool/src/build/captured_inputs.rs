@@ -378,6 +378,7 @@ impl super::swift_hooks::SwiftHooks {
             self.window_host
                 && (self.owner.inspector
                     || self.owner.split_sidebar
+                    || self.owner.split_detail_bar
                     || resize
                     || self.hides_panes()),
             "panes/Inspector",
