@@ -102,6 +102,42 @@ extension ExactMacAppDelegate {
       })
     precondition(host.snapshot!.text(find("total")!) == "12 completed")
     checkReportTree()
+    func samples(_ name: String) -> [NSBitmapImageRep] {
+      press(name).items.map { ($0 as! NSImage).representations.first as! NSBitmapImageRep }
+    }
+    let darkSamples = samples("samples")
+    window.appearance = NSAppearance(named: .aqua)
+    let lightSamples = samples("samples")
+    let fresh = samples("fresh")[0]
+    precondition(lightSamples[2].tiffRepresentation! == fresh.tiffRepresentation!)
+    for scale in 1...3 {
+      let dark = darkSamples[scale - 1]
+      let light = lightSamples[scale - 1]
+      precondition(dark.pixelsWide == 60 * scale && dark.pixelsHigh == 54 * scale)
+      precondition(dark.colorSpace == .sRGB)
+      func ink(_ x: Int, _ y: Int) -> CGFloat {
+        dark.colorAt(x: x, y: y)!.redComponent
+      }
+      // A quarter-point border covers exactly one pixel at each scale.
+      precondition(ink(0, 5 * scale) > 0.98 && ink(1, 5 * scale) < 0.02)
+      // The left edge of the H should reach solid ink within one antialiased pixel.
+      let edge = (0..<6 * scale).map { ink($0, 18 * scale) }
+      let first = edge.firstIndex { $0 > 0.02 }!
+      precondition(first > 0 && edge[first + 1] > 0.95, "\(scale)× H edge \(edge)")
+      precondition(ink(10 * scale, 44 * scale) > 0.95)
+      precondition(light.colorAt(x: 10 * scale, y: 44 * scale)!.redComponent < 0.05)
+    }
+    let item = press("previewReport").items.first as! NSPreviewRepresentingActivityItem
+    var reportPreview: Data?
+    _ = item.imageProvider?.loadObject(ofClass: NSImage.self) { object, _ in
+      let data = (object as? NSImage)?.tiffRepresentation
+      DispatchQueue.main.async { reportPreview = data }
+    }
+    until("report preview") { reportPreview != nil }
+    let previewPixels = NSBitmapImageRep(data: reportPreview!)!
+    precondition(previewPixels.pixelsWide == 720 && previewPixels.pixelsHigh == 2060)
+    let bottom = previewPixels.colorAt(x: 710, y: 2050)!
+    precondition(bottom.redComponent > 0.95 && bottom.blueComponent < 0.05)
     window.appearance = appearance
     window.setContentSize(size)
     until("original size") { host.bounds.width == size.width }

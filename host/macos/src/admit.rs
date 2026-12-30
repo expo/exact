@@ -637,7 +637,7 @@ pub(super) fn plan_refusals(
     if (is_origin
         || manifest
             .as_ref()
-            .is_ok_and(|m| m.json["renderer"] == "uniform"))
+            .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json)))
         && exact_apple_stamp::classify::unlinked_template(plan).is_some()
     {
         out.push(keyed(

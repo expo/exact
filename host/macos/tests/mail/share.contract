@@ -28,6 +28,12 @@ component App:
   action report:
     count = count + 1
     share(title="Today", files=["#report"])
+  action samples:
+    share(files=["#sample1", "#sample2", "#sample3"])
+  action fresh:
+    share(files=["#sample4"])
+  action previewReport:
+    share(text="Today", preview="#report")
   action resize:
     wide = true
     share(title="Wide", files=["#hero"])
@@ -83,7 +89,11 @@ component App:
         text `Quote ${quote}` testId="quote"
       button "Share" testId="export" press=export
       button "Share report" testId="reportButton" press=report
-      button "Pair" testId="pair" press=pair("app:/data/words.csv")
+      row:
+        button "Samples" testId="samples" press=samples
+        button "Fresh" testId="fresh" press=fresh
+        button "Preview" testId="previewReport" press=previewReport
+        button "Pair" testId="pair" press=pair("app:/data/words.csv")
       button "Link" testId="link" press=ask("https://example.org/word")
       button "Bad" testId="bad" press=ask("relative")
       button "Missing" testId="missing" press=missing("#absent")
@@ -111,6 +121,14 @@ component App:
       column opacity=0:
         column id="faded" width=20 height=20 flex-shrink=0:
           view width=10 height=10 background-color="blue"
+      template id="sample1" width=60 scale=1:
+        Sample()
+      template id="sample2" width=60 scale=2:
+        Sample()
+      template id="sample3" width=60 scale=3:
+        Sample()
+      template id="sample4" width=60 scale=3:
+        Sample()
       template id="empty" width=360:
         view height=0
       template id="oversized" width=4096 scale=2:
@@ -132,3 +150,10 @@ component Report(count: number):
       text `${count} completed` height=30 background-color="light-dark(white, black)" color="light-dark(black, white)" testId="total"
       view height=970 background-color=(count == 12 ? "blue" : "green")
       text "Last row" height=30 background-color="red"
+
+component Sample:
+  view:
+    column background-color="light-dark(white, black)":
+      view height=10 box-sizing="border-box" border-width=0.25 border-style="solid" border-color="light-dark(black, white)"
+      text "H" height=24 font-size=18 color="light-dark(black, white)"
+      image "symbol:sf/star.fill" alt="" width=20 height=20 color="light-dark(black, white)"
