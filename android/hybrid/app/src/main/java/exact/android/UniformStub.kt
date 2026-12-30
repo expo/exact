@@ -11,6 +11,7 @@ internal typealias UniformPage = Unit
 // The scene asks for its page in every app, and a build leaves this class out.
 @Suppress("NOTHING_TO_INLINE")
 internal inline fun uniformPage() {}
+internal val UniformPage.draws: Boolean get() = false
 internal fun UniformPage.join(session: Long, cache: java.io.File) {}
 internal fun UniformPage.close() {}
 internal fun UniformPage.pictureArrived() {}

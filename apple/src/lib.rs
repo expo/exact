@@ -73,6 +73,8 @@ pub use settings::account_settings;
 pub use settings::store as root_settings;
 #[cfg(exact_box_edges)]
 mod box_edges;
+#[cfg(exact_focus_look)]
+mod focus_look;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]
@@ -251,6 +253,23 @@ pub fn strip_app_scheme(original: &str) -> Cow<'_, str> {
             Cow::Owned(exact_engine_api::location_of(original))
         }
         _ => Cow::Borrowed(original),
+    }
+}
+
+#[cfg(not(exact_apple_canvas))]
+impl SessionState<CoreEngine> {
+    pub fn fonts_changed(&mut self) -> bool {
+        self.engine()
+            .is_ok_and(|s| s.engine.fonts_changed(exact_core_layout::refresh_fonts))
+    }
+
+    /// NaN stands for an answer that [`CoreEngine::measure_view`] does not have.
+    pub fn measure(&mut self, width: f32) -> f32 {
+        let answer = |s: &mut SessionLoader<CoreEngine>| {
+            s.engine
+                .measure_view(width, exact_core_layout::root_margins)
+        };
+        self.engine().ok().and_then(answer).unwrap_or(f32::NAN)
     }
 }
 
@@ -593,153 +612,10 @@ impl<E: Engine> SessionState<E> {
     }
 }
 
-// Both measurers use the same registry ownership, seek check and initial navigation.
-// Only the plain callback is nullable at the C boundary.
-macro_rules! session_constructors {
-    ($trait:ident, $core_engine:ident,
-     $boot:ident, $boot_inputs:ident, $boot_core:ident, $boot_selected:ident,
-     $create:ident, $callback:ty, |$measure:ident| $platform:expr) => {
-        impl Session {
-            #[cfg(not(exact_core_product))]
-            pub fn $boot<const OPEN: bool>(
-                bytes: &[u8],
-                id: u64,
-                width: f32,
-                height: f32,
-                font: f32,
-                measure: Box<dyn $trait>,
-            ) -> Result<Self, String> {
-                Self::$boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure)
-            }
-            #[cfg(not(exact_core_product))]
-            pub fn $boot_inputs<const OPEN: bool, const INPUTS: bool>(
-                bytes: &[u8],
-                id: u64,
-                width: f32,
-                height: f32,
-                font: f32,
-                measure: Box<dyn $trait>,
-            ) -> Result<Self, String> {
-                #[cfg(exact_apple_canvas)]
-                {
-                    let _ = (bytes, id, width, height, font, measure);
-                    Err("create this product with its selected canvas constructor".into())
-                }
-                #[cfg(not(exact_apple_canvas))]
-                Self::$boot_core(bytes, id, host_viewport(width, height, font), measure, OPEN)
-            }
-
-            /// Use the product’s engine and host style column. The host can defer opening the root.
-            #[cfg(not(exact_apple_canvas))]
-            #[doc(hidden)]
-            pub fn $boot_core(
-                bytes: &[u8],
-                id: u64,
-                viewport: Viewport,
-                measure: Box<dyn $trait>,
-                open: bool,
-            ) -> Result<Self, String> {
-                let engine = core_product::engine(bytes, id, measure, viewport, false)?;
-                Self::prepare(engine, open)
-            }
-
-            #[cfg(not(exact_core_product))]
-            pub(crate) fn $boot_selected<const INPUTS: bool>(
-                bytes: &[u8],
-                id: u64,
-                viewport: Viewport,
-                measure: Box<dyn $trait>,
-                links: crate::links::Registry,
-            ) -> Result<Self, String> {
-                #[cfg(exact_apple_canvas)]
-                {
-                    let _ = (bytes, id, viewport, measure, links);
-                    Err("create this product with its selected canvas constructor".into())
-                }
-                #[cfg(not(exact_apple_canvas))]
-                {
-                    #[allow(unused_mut)]
-                    let mut engine =
-                        core_product::engine(bytes, id, measure, viewport, !links.list_seek)?;
-                    #[cfg(not(target_os = "android"))]
-                    links.configure::<true>(&mut engine);
-                    Self::prepare(engine, links.open_at_creation)
-                }
-            }
-        }
-
-        /// # Safety
-        /// The plan is readable for len bytes. The callback borrows its inputs and stays live until free.
-        /// Transfer the selection from exact_links_create exactly once.
-        pub unsafe fn $create<const INPUTS: bool>(
-            (bytes, len): (*const u8, usize),
-            id: u64,
-            width: f32,
-            height: f32,
-            font: f32,
-            $measure: $callback,
-            links: *mut c_void,
-        ) -> *mut c_void {
-            // Core products compile links into the engine. A null handle asks us to open
-            // the root here. Any other value leaves the first open to the host.
-            #[cfg(exact_core_product)]
-            let open = links.is_null();
-            #[cfg(not(exact_core_product))]
-            let links = links::Registry::take(links);
-            let result = if bytes.is_null() || len == 0 {
-                Err("empty plan; embed a compiled plan".into())
-            } else if let Some(platform) = $platform {
-                let plan = slice::from_raw_parts(bytes, len);
-                let viewport = host_viewport(width, height, font);
-                #[cfg(exact_core_product)]
-                {
-                    Session::$boot_core(plan, id, viewport, Box::new(platform), open)
-                }
-                #[cfg(not(exact_core_product))]
-                Session::$boot_selected::<INPUTS>(plan, id, viewport, Box::new(platform), links)
-            } else {
-                Err("missing text measurer; supply the platform callback".into())
-            };
-            Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
-        }
-
-        #[cfg(not(exact_core_no_std))]
-        #[doc(hidden)]
-        pub fn $core_engine(
-            bytes: &[u8],
-            id: u64,
-            measure: Box<dyn $trait>,
-            viewport: Viewport,
-        ) -> Result<CoreEngine, String> {
-            core_product::engine(bytes, id, measure, viewport, false)
-        }
-    };
-}
-
-session_constructors!(
-    Platform,
-    core_engine,
-    boot,
-    boot_inputs,
-    boot_core,
-    boot_selected,
-    create,
-    Option<Measure>,
-    |measure| measure.map(PlatformMeasure)
-);
-
+mod constructors;
+pub use constructors::create;
 #[cfg(not(exact_core_no_std))]
-session_constructors!(
-    StyledPlatform,
-    core_styled_engine,
-    boot_styled,
-    boot_styled_inputs,
-    boot_core_styled,
-    boot_styled_selected,
-    create_styled,
-    StyledMeasure,
-    |measure| Some(PlatformStyledMeasure(measure))
-);
+pub use constructors::{core_engine, core_styled_engine, create_styled};
 
 unsafe fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
     if len == 0 {
@@ -971,6 +847,13 @@ macro_rules! session_entries {
             /// Call once for the entire dismissed stack starting at `modal_root_visit` (LLP 1212.000 D3).
             exact_session_dismiss_modal(modal_root_visit: u64, count: u32) -> bool
                 => "dismiss_modal", dismiss_modal(modal_root_visit, count);
+            /// Refresh text measurements after the host registers a font.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_fonts_changed() -> bool => "fonts_changed", fonts_changed();
+            /// The height of the content at a positive `width`, its least width for 0 or its ideal
+            /// width for infinity. NaN before the session shows content.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_measure(width: f32) -> f32 => "measure", measure(width);
             /// The posted turn is separate from the control's action.
             exact_session_run() -> bool => "run", run();
             /// Call before the first development drive.
@@ -1118,6 +1001,11 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(any(
+    test,
+    all(exact_button_metrics, any(exact_core_dynamic, not(exact_core_product)))
+))]
+mod session_dates;
 #[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
 pub use core_product::prepare_buttons;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
@@ -1199,6 +1087,8 @@ fn take_facts<T>(
 mod activities;
 #[cfg(any(exact_page, exact_scene_capture, all(test, not(exact_core_product))))]
 mod page;
+#[cfg(any(exact_frame_counts, not(exact_core_product)))]
+pub use exact_core_plan::host_facts::FrameCounts;
 #[cfg(all(
     target_vendor = "apple",
     any(exact_widget_values, all(test, not(exact_core_product)))
@@ -1238,6 +1128,30 @@ pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -
     read(bytes, len).is_ok_and(|spec| {
         exact_core_plan::presentation::appkit_clauses(spec) != (false, false, false)
     })
+}
+
+/// # Safety
+/// `cells` holds `count` records and `out` has space for `capacity` indices.
+/// Returns 0 and writes nothing when there are no cells or the order does not fit.
+#[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_recovery_order(
+    cells: *const exact_core_engine::recovery::FocusCell,
+    count: usize,
+    focused: usize,
+    out: *mut usize,
+    capacity: usize,
+) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let cells = core::slice::from_raw_parts(cells, count);
+    let order = exact_core_engine::recovery::recovery_order(cells, focused);
+    if order.len() > capacity {
+        return 0;
+    }
+    core::ptr::copy_nonoverlapping(order.as_ptr(), out, order.len());
+    order.len()
 }
 
 /// # Safety
@@ -1358,7 +1272,7 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
 #[cfg(exact_native)]
-pub use exact_core_plan::lists::SECTION_REORDER;
+pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
 #[cfg(exact_host_appkit)]
 pub use exact_core_plan::ListRows;
 #[cfg(not(exact_core_no_std))]

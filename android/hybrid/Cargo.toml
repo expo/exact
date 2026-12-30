@@ -235,6 +235,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_vector_loops)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
+  'cfg(exact_box_transforms)',
   'cfg(exact_transforms)',
   'cfg(exact_gradients)',
   'cfg(exact_background_layers)',

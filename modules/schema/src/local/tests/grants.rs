@@ -2,6 +2,64 @@
 
 use super::*;
 
+#[test]
+fn alarm_countdowns_require_the_apps_grant_and_a_user_gesture() {
+    let app = App::new();
+    let id = "local/alarms";
+    app.file("app.json", r#"{"packages":["local/alarms"]}"#);
+    for (path, source) in install::files("alarms").unwrap() {
+        app.file(&format!("modules/alarms/{path}"), &source);
+    }
+    let schema = load(&app.0, id, Target::Ios).unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+    assert!(!alarm_countdown(&app.0, builder.plan()).unwrap());
+    let ty = builder.primitive(exact_plan::TypeKind::String);
+    let source = builder.source("alarmReport", &[], ty);
+    builder.module(
+        source,
+        ("alarms", id),
+        "alarmReport",
+        false,
+        true,
+        "",
+        "",
+        "",
+    );
+    assert_eq!(schema.streams[0].name, "alarmReport");
+    assert_eq!(schema.operations.len(), 5);
+    for op in &schema.operations {
+        let gesture = matches!(
+            op.name.as_str(),
+            "requestAlarmPermission" | "scheduleAlarm" | "resumeAlarm"
+        );
+        assert_eq!(op.requires_user_activation, gesture);
+        assert_eq!(op.requires_foreground, gesture);
+    }
+    assert!(load(&app.0, id, Target::Macos).is_err());
+    let mut doc = serde_json::json!({"packages":[id],"grants":["device.midi"]});
+    let release = |doc: &Value| {
+        app.file("app.json", &doc.to_string());
+        release_for(&app.0, Target::Ios, "practice", &[id])
+    };
+    assert!(release(&doc).unwrap_err().contains("device.alarms"));
+    doc["grants"] = serde_json::json!(["device.alarms"]);
+    let key = "NSAlarmKitUsageDescription";
+    for blank in [Value::Null, "  ".into()] {
+        doc["apple"]["permissions"][key] = blank;
+        assert!(release(&doc).unwrap_err().contains(key));
+        assert!(alarm_countdown(&app.0, builder.plan())
+            .unwrap_err()
+            .contains(key));
+    }
+    doc["apple"]["permissions"][key] = "Ring when practice ends.".into();
+    let first = release(&doc).unwrap();
+    assert!(alarm_countdown(&app.0, builder.plan()).unwrap());
+    doc["apple"]["permissions"]["NSCameraUsageDescription"] = "Unrelated.".into();
+    assert_eq!(release(&doc).unwrap(), first);
+    doc["apple"]["permissions"][key] = "Ring after a break.".into();
+    assert_ne!(release(&doc).unwrap(), first);
+}
+
 const RECORDING: &str = "geolocation.background-updates";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 const BOTH: &str = "geolocation\n  requires geolocation.background-updates";
@@ -922,4 +980,22 @@ fn push_registration_needs_an_ios_swift_provider_and_a_new_binary() {
     app.file("modules/scanner/rust/lib.rs", "");
     let error = release(Target::Ios).unwrap_err();
     assert!(error.contains("Swift provider"), "{error}");
+}
+
+#[test]
+fn live_watch_pulse_needs_its_own_companion_even_without_grants() {
+    let app = App::new();
+    for (name, contents) in install::files("watch-pulse").unwrap() {
+        app.file(&format!("modules/watch-pulse/{name}"), &contents);
+    }
+    let record = |watch: Value| {
+        let doc = serde_json::json!({"packages":["local/watch-pulse"], "watch":watch});
+        app.file("app.json", &doc.to_string());
+        release_for(&app.0, Target::Ios, "camera", &["local/watch-pulse"])
+    };
+    let mut watch = serde_json::json!({"source":"watch.contract","component":"Workout"});
+    record(watch.clone()).unwrap();
+    watch["sync"] = serde_json::json!({"state":["saved"]});
+    assert!(record(watch).unwrap_err().contains("watch.sync"));
+    assert!(record(Value::Null).unwrap_err().contains("watch.source"));
 }

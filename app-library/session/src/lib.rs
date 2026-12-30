@@ -14,22 +14,37 @@ use std::{
 pub mod network;
 mod tables;
 
-/// What the build links or packs for an app: each library's entry and `grants` from `app.json`.
+/// What the build links or packs for an app: each library's entry, `grants` from `app.json`, and
+/// the newline-separated source names the build expects the libraries to export (empty when
+/// unchecked).
 #[repr(C)]
 pub struct AppLibraries {
     entries: *const abi::Entry,
     count: usize,
     grants: abi::Bytes,
+    sources: abi::Bytes,
 }
 
 impl AppLibraries {
     pub const fn linked(entries: &'static [abi::Entry], grants: &str) -> Self {
+        Self::linked_with_sources(entries, grants, "")
+    }
+
+    pub const fn linked_with_sources(
+        entries: &'static [abi::Entry],
+        grants: &str,
+        sources: &str,
+    ) -> Self {
         Self {
             entries: entries.as_ptr(),
             count: entries.len(),
             grants: abi::Bytes {
                 data: grants.as_ptr(),
                 length: grants.len(),
+            },
+            sources: abi::Bytes {
+                data: sources.as_ptr(),
+                length: sources.len(),
             },
         }
     }
@@ -42,6 +57,16 @@ impl AppLibraries {
             length => std::slice::from_raw_parts(self.grants.data, length),
         };
         std::str::from_utf8(grants).map_err(|e| e.to_string())
+    }
+
+    /// # Safety
+    /// `self` was created by the build's `entry.c` or [`Self::linked`].
+    pub unsafe fn sources_str(&self) -> Result<&str, String> {
+        let sources = match self.sources.length {
+            0 => &[][..],
+            length => std::slice::from_raw_parts(self.sources.data, length),
+        };
+        std::str::from_utf8(sources).map_err(|e| e.to_string())
     }
 }
 
@@ -138,12 +163,47 @@ impl<Cap> Libraries<Cap> {
         C: Any + Send,
     {
         let grants = app.grants_str()?;
+        let expected: Vec<&str> = app
+            .sources_str()?
+            .lines()
+            .filter(|name| !name.is_empty())
+            .collect();
+        let mut loaded = Vec::with_capacity(app.count);
         for at in 0..app.count {
             let entry = *app.entries.add(at);
             let library = Library::new(entry(platform))?;
-            if let Some(name) = library.sources().find(|name| self.owner(name).is_some()) {
+            if let Some(name) = library.sources().find(|name| {
+                self.owner(name).is_some()
+                    || loaded
+                        .iter()
+                        .any(|prev: &Library| prev.sources().any(|seen| seen == *name))
+            }) {
                 return Err(format!("two libraries offer the source `{name}`"));
             }
+            loaded.push(library);
+        }
+        if !expected.is_empty() {
+            for name in &expected {
+                if !loaded
+                    .iter()
+                    .any(|library| library.sources().any(|offered| offered == *name))
+                {
+                    return Err(format!(
+                        "the compiled library does not export expected source `{name}`"
+                    ));
+                }
+            }
+            for library in &loaded {
+                for name in library.sources() {
+                    if !expected.contains(&name) {
+                        return Err(format!(
+                            "the compiled library exports unexpected source `{name}`"
+                        ));
+                    }
+                }
+            }
+        }
+        for library in loaded {
             let (services, closes) = services(grants)?;
             self._closes.push(Box::new(closes));
             let carrier = Carrier::start(library.clone(), services);
@@ -269,4 +329,105 @@ impl Services for NoNetwork {
     }
 
     fn stop(&mut self, _: Token) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::c_void;
+
+    // Valid encoded export list containing one source: `notes` (`[[1, "notes", ""]]`).
+    static EXPORTS: &[u8] = &[
+        6, 1, 0, 0, 0, // List(1)
+        6, 3, 0, 0, 0, // List(3)
+        0, 0, 0, 0, 0, 0, 0, 240, 63, // Number(1.0) = source
+        2, 5, 0, 0, 0, b'n', b'o', b't', b'e', b's', // Text("notes")
+        2, 0, 0, 0, 0, // Text("")
+    ];
+
+    unsafe extern "C" fn stub_open(_: *const abi::Host) -> *mut c_void {
+        1usize as *mut c_void
+    }
+    unsafe extern "C" fn stub_turn(
+        _: *mut c_void,
+        _: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        (*work).records = abi::Bytes {
+            data: std::ptr::null(),
+            length: 0,
+        };
+        (*work).views = std::ptr::null();
+        (*work).view_count = 0;
+        0
+    }
+    unsafe extern "C" fn stub_noop(_: *mut c_void) {}
+
+    static LIB: abi::Library = abi::Library {
+        version: abi::VERSION,
+        size: std::mem::size_of::<abi::Library>() as u32,
+        exports: abi::Bytes {
+            data: EXPORTS.as_ptr(),
+            length: EXPORTS.len(),
+        },
+        functions: std::ptr::null(),
+        function_count: 0,
+        open: stub_open,
+        turn: stub_turn,
+        release: stub_noop,
+        close: stub_noop,
+    };
+
+    unsafe extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
+        &LIB
+    }
+
+    static ENTRIES: [abi::Entry; 1] = [entry];
+
+    #[test]
+    fn install_refuses_when_compiled_exports_differ_from_expected_sources() {
+        // Exact match succeeds.
+        let ok = AppLibraries::linked_with_sources(&ENTRIES, "", "notes");
+        let mut libs: Libraries<u64> = Libraries::new(|| {});
+        unsafe { libs.install(&ok, &abi::Platform::NONE, |_| Ok((NoNetwork, ()))) }.unwrap();
+
+        // Missing expected source is refused naming the source.
+        let missing = AppLibraries::linked_with_sources(&ENTRIES, "", "notes\naddNote");
+        let mut libs: Libraries<u64> = Libraries::new(|| {});
+        let err = unsafe { libs.install(&missing, &abi::Platform::NONE, |_| Ok((NoNetwork, ()))) }
+            .unwrap_err();
+        assert!(err.contains("addNote"), "{err}");
+
+        // Unexpected exported source is refused naming the source.
+        let extra = AppLibraries::linked_with_sources(&ENTRIES, "", "other");
+        let mut libs: Libraries<u64> = Libraries::new(|| {});
+        let err = unsafe { libs.install(&extra, &abi::Platform::NONE, |_| Ok((NoNetwork, ()))) }
+            .unwrap_err();
+        assert!(err.contains("other") || err.contains("notes"), "{err}");
+
+        // Library exporting an extra source not in expected list is caught directly.
+        static TWO_EXPORTS: &[u8] = &[
+            6, 2, 0, 0, 0, // List(2)
+            6, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 240, 63, 2, 5, 0, 0, 0, b'n', b'o', b't', b'e',
+            b's', 2, 0, 0, 0, 0, // notes
+            6, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 240, 63, 2, 5, 0, 0, 0, b'e', b'x', b't', b'r',
+            b'a', 2, 0, 0, 0, 0, // extra
+        ];
+        static TWO_LIB: abi::Library = abi::Library {
+            exports: abi::Bytes {
+                data: TWO_EXPORTS.as_ptr(),
+                length: TWO_EXPORTS.len(),
+            },
+            ..LIB
+        };
+        unsafe extern "C" fn two_entry(_: *const abi::Platform) -> *const abi::Library {
+            &TWO_LIB
+        }
+        static TWO_ENTRIES: [abi::Entry; 1] = [two_entry];
+        let subset = AppLibraries::linked_with_sources(&TWO_ENTRIES, "", "notes");
+        let mut libs: Libraries<u64> = Libraries::new(|| {});
+        let err = unsafe { libs.install(&subset, &abi::Platform::NONE, |_| Ok((NoNetwork, ()))) }
+            .unwrap_err();
+        assert!(err.contains("extra"), "{err}");
+    }
 }

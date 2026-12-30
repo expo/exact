@@ -145,6 +145,30 @@ component App:
 }
 
 #[test]
+fn a_route_request_keeps_its_input_when_a_fixed_answer_leaves() {
+    let source = r#"type Build = { version: string }
+routes nav:
+  home "/" Home
+component App:
+  resource build = exactDelivery() as shape Build
+  view:
+    column:
+      text build.version
+      outlet
+component Home:
+  state word = "hello"
+  resource echo = upper(word) as shape string
+  view:
+    text echo
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    assert_eq!(plan.visit_inputs[0].resource.0, 1);
+    delivery(&mut plan, &contract::Manifest::default(), true).unwrap();
+    assert_eq!(plan.resources.len(), 1);
+    assert_eq!(plan.visit_inputs[0].resource.0, 0);
+}
+
+#[test]
 #[ignore = "exports routed browser publications with an omitted first site"]
 fn baked_guard_browser_publications() {
     let temp = tempfile::tempdir().unwrap();

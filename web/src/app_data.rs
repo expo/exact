@@ -31,6 +31,7 @@ pub(crate) enum Input {
     AppCode {
         ts_inputs: esm::Inputs,
         ts_sources: Vec<String>,
+        file_name: &'static str,
         app_rs: Vec<u8>,
         direct: Option<exact_js_ts_build::direct::DirectSurface>,
         module: esm::AppModule,
@@ -114,7 +115,12 @@ pub(crate) fn specialize(
 ) -> Result<Option<Input>, Box<Diagnostic>> {
     let names = source_names(compiled);
     if code::has_app_rs(app) {
-        let _ = resolve(&app.join(exact_library_build::FILE));
+        for lang in code::Language::ALL {
+            let file = app.join(lang.file_name());
+            if file.is_file() {
+                let _ = resolve(&file);
+            }
+        }
         return specialize_app_code(
             compiled,
             app,
@@ -269,43 +275,51 @@ fn specialize_app_code(
     private: Option<&mut esm::PrivateMaps>,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
     let refuse = |id, message: String, fix: &str| Box::new(diagnostic::refusal(id, message, fix));
+    let (lang, app_rs_bytes) = code::read_app_code(app).map_err(|why| {
+        refuse(
+            diagnostic::APP_CODE,
+            why,
+            "Check compiled app code beside app.contract",
+        )
+    })?;
+    let file = lang.file_name();
     if app.join("delivery.json").exists() {
         return Err(refuse(
             diagnostic::STATIC,
-            "An app with app.rs takes no signed updates yet; remove delivery.json.".into(),
+            format!("An app with {file} takes no signed updates yet; remove delivery.json."),
             "Remove delivery.json or move the app sources to app.ts",
         ));
     }
     if !manifest["dataActor"].is_null() {
         return Err(refuse(
             diagnostic::STATIC,
-            "An app with app.rs cannot use dataActor on the web; remove dataActor from app.json or move its sources to app.ts.".into(),
-            "Remove dataActor from app.json or remove app.rs",
+            format!("An app with {file} cannot use dataActor on the web; remove dataActor from app.json or move its sources to app.ts."),
+            "Remove dataActor from app.json or remove compiled app code",
         ));
     }
     if !manifest["rust"]["module"].is_null() {
         return Err(refuse(
             diagnostic::STATIC,
-            "An app with app.rs cannot also use rust.module; remove rust.module from app.json or remove app.rs.".into(),
-            "Remove rust.module from app.json or remove app.rs",
+            format!("An app with {file} cannot also use rust.module; remove rust.module from app.json or remove {file}."),
+            "Remove rust.module from app.json or remove compiled app code",
         ));
     }
     if crate::modules::app_sources(manifest) {
         return Err(refuse(
             diagnostic::STATIC,
-            "An app with app.rs cannot use modules \"app-sources\" on the web; remove \"app-sources\" from app.json or move its sources to app.ts.".into(),
-            "Remove \"app-sources\" from modules in app.json or remove app.rs",
+            format!("An app with {file} cannot use modules \"app-sources\" on the web; remove \"app-sources\" from app.json or move its sources to app.ts."),
+            "Remove \"app-sources\" from modules in app.json or remove compiled app code",
         ));
     }
-    let (app_rs_bytes, rust_offered) = code::read_and_parse_sources(app).map_err(|why| {
+    let grants = code::parse_fetch_grants(manifest)
+        .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
+    let rust_offered = exact_library_build::check_sources(app, lang, names).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,
             why,
-            "Check exact_app::export! in app.rs",
+            "Check exported sources in compiled app code and app.ts",
         )
     })?;
-    let grants = code::parse_fetch_grants(manifest)
-        .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
     if names.is_empty() {
         return Ok(None);
     }
@@ -332,35 +346,26 @@ fn specialize_app_code(
         }
         let ts_bytes = esm::read_module(&ts_path, MODULE)
             .map_err(|why| refuse(diagnostic::INPUT, why, "Check app.ts"))?;
-        let ts_text = std::str::from_utf8(&ts_bytes).map_err(|_| {
-            refuse(
+        if std::str::from_utf8(&ts_bytes).is_err() {
+            return Err(refuse(
                 diagnostic::INPUT,
                 "app.ts must be valid UTF-8.".into(),
                 "Save app.ts as UTF-8",
-            )
-        })?;
-        let ts_exports = code::ts_exported_names(ts_text)
+            ));
+        }
+        let ts_exports = exact_library_build::ts_exported_names_in(app)
             .map_err(|why| refuse(diagnostic::INPUT, why, "Check syntax in app.ts"))?;
         for name in names {
-            let in_rs = rust_offered.iter().any(|s| s == name);
-            let in_ts = ts_exports.contains(name);
-            match (in_rs, in_ts) {
-                (true, true) => {
-                    return Err(refuse(
-                        diagnostic::APP_CODE,
-                        format!("Source `{name}` is exported by both app.ts and app.rs; keep `{name}` in only one of them."),
-                        "Remove the duplicate source export from app.ts or app.rs",
-                    ));
-                }
-                (false, false) => {
-                    return Err(refuse(
-                        diagnostic::APP_CODE,
-                        format!("Neither app.ts nor app.rs exports `{name}`; export `{name}` from app.ts or from exact_app::export! in app.rs."),
-                        "Export the missing source from app.ts or app.rs",
-                    ));
-                }
-                (true, false) => rust_sources.push(name.clone()),
-                (false, true) => ts_sources.push(name.clone()),
+            if rust_offered.iter().any(|s| s == name) {
+                rust_sources.push(name.clone());
+            } else if ts_exports.contains(name) {
+                ts_sources.push(name.clone());
+            } else {
+                return Err(refuse(
+                    diagnostic::APP_CODE,
+                    format!("Neither app.ts nor {file} exports `{name}`; export `{name}` from app.ts or from {file}."),
+                    "Export the missing source",
+                ));
             }
         }
         ts_entry = Some((ts_path, ts_bytes));
@@ -369,8 +374,10 @@ fn specialize_app_code(
             if !rust_offered.iter().any(|s| s == name) {
                 return Err(refuse(
                     diagnostic::APP_CODE,
-                    format!("No source exports `{name}`; add `{name}` to exact_app::export! in app.rs or export it from app.ts."),
-                    "Export the missing source from app.rs or add app.ts",
+                    format!(
+                        "No source exports `{name}`; export `{name}` from {file} or from app.ts."
+                    ),
+                    "Export the missing source or add app.ts",
                 ));
             }
             rust_sources.push(name.clone());
@@ -382,13 +389,15 @@ fn specialize_app_code(
     if ts_uses_direct {
         blocked_sources.extend(ts_sources.iter().cloned());
     }
-    code::check_build_time_rendering(compiled, manifest, &blocked_sources).map_err(|why| {
-        refuse(
-            diagnostic::STATIC,
-            why,
-            "Use client rendering for pages that call app.rs",
-        )
-    })?;
+    code::check_build_time_rendering(compiled, manifest, &blocked_sources, file).map_err(
+        |why| {
+            refuse(
+                diagnostic::STATIC,
+                why,
+                "Use client rendering for pages that call compiled app code",
+            )
+        },
+    )?;
     esm::admit_resources(compiled, names)
         .map_err(|why| refuse(diagnostic::STATIC, why, "Check resource declarations"))?;
 
@@ -425,26 +434,42 @@ fn specialize_app_code(
         return Ok(Some(Input::AppCode {
             ts_inputs,
             ts_sources,
+            file_name: file,
             app_rs: app_rs_bytes,
             direct: None,
             module: ts_module,
         }));
     }
 
-    let wasm = code::compile_wasm(app, release, code_cache, resolve).map_err(|why| {
+    let compiled_code = code::compile_code(app, release, code_cache, resolve).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,
             why,
-            "Fix the compiler error in app.rs",
+            "Fix the compiler error in compiled app code",
         )
     })?;
 
     if ts_sources.is_empty() {
-        let module = code::build_module(compiled, &rust_sources, wasm, &grants, account, "app")
-            .map_err(|why| refuse(diagnostic::INPUT, why, "Check app.rs and app.contract"))?;
+        let module = code::build_code_module(
+            compiled,
+            &rust_sources,
+            &rust_offered,
+            compiled_code,
+            &grants,
+            account,
+            "app",
+        )
+        .map_err(|why| {
+            refuse(
+                diagnostic::INPUT,
+                why,
+                "Check compiled app code and app.contract",
+            )
+        })?;
         return Ok(Some(Input::AppCode {
             ts_inputs: esm::Inputs::new(),
             ts_sources,
+            file_name: file,
             app_rs: app_rs_bytes,
             direct: None,
             module,
@@ -452,11 +477,18 @@ fn specialize_app_code(
     }
 
     let (ts_path, ts_bytes) = ts_entry.expect("app.ts present");
-    let direct_link = has_direct.then(|| esm::DirectLink {
-        surface: &direct_surface,
-        build: Box::new(|imported_fns, uses_table| {
-            code::build_direct_module(&direct_surface, imported_fns, uses_table, &wasm)
-        }),
+    let direct_surface_ref = &direct_surface;
+    let direct_link = has_direct.then(|| {
+        let code::CompiledCode::Plain(ref wasm) = compiled_code else {
+            unreachable!("direct functions require app.rs")
+        };
+        let wasm = wasm.as_slice();
+        esm::DirectLink {
+            surface: direct_surface_ref,
+            build: Box::new(move |imported_fns, uses_table| {
+                code::build_direct_module(direct_surface_ref, imported_fns, uses_table, wasm)
+            }),
+        }
     });
     let (ts_inputs, ts_module) = esm::prepare_with_direct(
         app,
@@ -476,26 +508,36 @@ fn specialize_app_code(
         return Ok(Some(Input::AppCode {
             ts_inputs,
             ts_sources,
+            file_name: file,
             app_rs: app_rs_bytes,
             direct: direct_for_check,
             module: ts_module,
         }));
     }
 
-    let rs_module = code::build_module(
+    let rs_module = code::build_code_module(
         compiled,
         &rust_sources,
-        wasm,
+        &rust_offered,
+        compiled_code,
         &grants,
         account && !ts_module.local_imports,
         "app-rs",
     )
-    .map_err(|why| refuse(diagnostic::INPUT, why, "Check app.rs and app.contract"))?;
-    let module = code::combine_modules(ts_module, &ts_sources, rs_module, &rust_sources, account)
-        .map_err(|why| refuse(diagnostic::INPUT, why, "Check app.ts and app.rs"))?;
+    .map_err(|why| {
+        refuse(
+            diagnostic::INPUT,
+            why,
+            "Check compiled app code and app.contract",
+        )
+    })?;
+    let module =
+        code::combine_modules(ts_module, &ts_sources, rs_module, &rust_sources, account)
+            .map_err(|why| refuse(diagnostic::INPUT, why, "Check app.ts and compiled app code"))?;
     Ok(Some(Input::AppCode {
         ts_inputs,
         ts_sources,
+        file_name: file,
         app_rs: app_rs_bytes,
         direct: direct_for_check,
         module,
@@ -713,7 +755,7 @@ fn fold(
         page.resource = position(page.resource)?;
     }
     folded.rekey_pages()?;
-    crate::resource::sources::renumber_guards(&mut folded, |id| {
+    crate::resource::sources::renumber_routes(&mut folded, |id| {
         positions[id as usize].map(|place| place.0)
     });
     folded.validate().map_err(|error| error.to_string())?;

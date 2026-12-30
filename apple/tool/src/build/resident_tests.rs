@@ -436,11 +436,11 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
         fs::write(dir.join("app.json"), json.to_string()).unwrap();
         let manifest = contract::Manifest::read(dir).unwrap();
 
-        let action = BuildAction::LinkOwn(core_product::Own::Core);
+        let mut action = BuildAction::LinkOwn(core_product::Own::Core);
         let recipe = prebuilt::Recipe::new(prebuilt::ResidentKind::Core);
         let admitted = admission::admit(
             &mut core_product::Selected::of(&action),
-            &action,
+            &mut action,
             admission::Request {
                 source: &dir.join("app.contract"),
                 app_dir: dir,
@@ -688,5 +688,36 @@ fn remote_notification_requires_a_standalone_app() {
     assert!(
         message.contains("remote-notification") && message.contains("standalone"),
         "{message}"
+    );
+}
+
+#[test]
+fn resident_writing_mode_uses_the_column_presenter() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.preview","name":"Preview"}}"#,
+    )
+    .unwrap();
+    let check = |style: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" {style}
+      text "Font size"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        Resident::preflight("preview", app.path())
+    };
+    check("").unwrap();
+    check(r#"user-select="text""#).unwrap();
+    let error = check(r#"text-decoration="underline""#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("text-decoration") && error.contains("Remove"),
+        "{error}"
     );
 }

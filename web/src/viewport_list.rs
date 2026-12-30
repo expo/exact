@@ -192,12 +192,14 @@ pub(crate) fn ranges(plan: &Plan) -> bool {
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    ranges(plan)
-        && plan
-            .regions
-            .iter()
-            .enumerate()
-            .any(|(id, _)| retained_region(plan, id))
+    // A single list can switch to a text range when the view becomes flat.
+    if plan.regions.len() == 1 {
+        return retained(plan, 0);
+    }
+    *plan
+        .facts
+        .viewport_lists
+        .get_or_init(|| ranges(plan) && (0..plan.regions.len()).any(|id| retained_region(plan, id)))
 }
 fn retained_region(plan: &Plan, id: usize) -> bool {
     plan.regions[id].kind == RegionKind::Each
@@ -247,6 +249,7 @@ pub(crate) fn inputs(plan: &Plan, id: usize, scope: &Scope) -> Checked<Option<Rc
     let mut deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
     if navigation {
         deps.extend(crate::bindings::split_revision(plan));
+        deps.extend(crate::bindings::presented(plan));
     }
     Ok(Some(crate::shapes::inputs(plan, scope, deps).into()))
 }
@@ -285,15 +288,16 @@ pub(crate) fn region(
     };
     let compute = format!("const {children};return {{group:true,key:'viewport-list:{id}'+k,inert:children.every(row=>{inert}){top}{metadata},children}};");
     if scope.flat {
-        let name = census
-            .view_functions
-            .compute(plan, scope, &census.css_sheet, &compute);
+        let name = census.view_functions.compute(plan, scope, &compute);
         // The inner frame contains the outer items. If the same version
         // guards both lists, a miss outside is already a miss inside.
         if plan.regions[id].parent.is_none()
             && scope.enclosing_list.as_ref() == Some(&inputs)
             && metadata.is_empty()
         {
+            if scope.uses_route_frames(plan) && !scope.root_text {
+                return Ok(format!("{name}(items,k)"));
+            }
             let frame = crate::shapes::inputs(plan, scope, Vec::new());
             return Ok(format!("{name}(0,k,{frame})"));
         }
@@ -645,20 +649,30 @@ pub(crate) fn adopt_rows(plan: &Plan, development: bool, filter_root: bool) -> &
 /// in the browser, and can choose another arm of an `if`. An element is then adopted only by a row
 /// of the view line that wrote it, and the first patch draws the other rows. A sleeping page's
 /// buttons carry no key and are adopted by position (`tx_lazy`).
-pub(crate) fn adopt_own_site(mut adoption: String, development: bool) -> Checked<String> {
+pub(crate) fn adopt_own_site(
+    mut adoption: String,
+    development: bool,
+    symbols: bool,
+) -> Checked<String> {
     const TAG: &str = "cursor.localName!==row.tag";
     const TAKE: &str = "node.dataset.k=row.key;";
     if adoption.contains(TAG) {
         adoption.after(TAG, "||adoptSite(cursor.dataset.k)!==adoptSite(row.key)")?;
     } else {
+        let tag = pick(symbols, "node.localName!==row.tag||");
         let differs = pick(development, "hostAdoptionAgrees=false;");
         let check =
-            format!("if(node.dataset.k&&adoptSite(node.dataset.k)!==adoptSite(row.key)){{{differs}return;}}");
+            format!("if({tag}node.dataset.k&&adoptSite(node.dataset.k)!==adoptSite(row.key)){{{differs}return;}}");
         adoption.patch(TAKE, &format!("{check}{TAKE}"))?;
     }
     // A key is its line's number, and then the keys of the rows, visits and components around it. The
     // document and the script can write that rest differently: `n19[["u",0]]` and `n19:u0`.
-    adoption.push_str(r"function adoptSite(key){return /^\w?\d*-?\d*/.exec(key)[0];}");
+    // A live symbol prefixes its key to distinguish it from an HTML image.
+    adoption.push_str(choose(
+        symbols,
+        r"function adoptSite(key){return /^(?:svg:)?(\w?\d*-?\d*)/.exec(key)[1];}",
+        r"function adoptSite(key){return /^\w?\d*-?\d*/.exec(key)[0];}",
+    ));
     Ok(adoption)
 }
 
@@ -878,8 +892,7 @@ function viewportList(id,key,inputs,compute){const identity='viewport-list:'+id+
 
 function viewportFlatten(rows){/*viewport.flatten*/return rows.flatMap(row=>row.group?viewportFlatten(row.children):[row]);}
 function viewportCursor(parent,node){while(node&&node!==parent.end&&!node._viewportEdge&&!node.dataset?.k){/*viewport.foreign*/node=node.nextSibling;}return node===parent.end?null:node;}
-function viewportUnkeyedRow(node){return node.dataset.routeSplitRail===undefined&&!node._blockHandle&&!['script','style','link','template'].includes(node.localName);}
-function viewportOld(parent){if(parent._slots)return parent._slots;const old=new Map();for(const node of parent.children){/*viewport.scan*/const key=node.dataset.k;if(key||viewportUnkeyedRow(node))old.set(key&&!old.has(key)?key:Symbol(),node);}return old;}
+function viewportOld(parent){if(parent._slots)return parent._slots;const old=new Map();for(const node of parent.children){/*viewport.scan*/const key=node.dataset.k;if(key)old.set(old.has(key)?Symbol():key,node);}return old;}
 function viewportMove(parent,unit,cursor){viewportNodes(unit,node=>parent.insertBefore(node,cursor));}
 function viewportNodes(unit,visit){let node=unit.start;while(node){const next=node===unit.end?null:node.nextSibling;/*viewport.range*/visit(node);node=next;}}
 function viewportRange(parent,row,old,cursor){const start=document.createComment(''),end=document.createComment(''),physical=parent.physical||parent;start._viewportEdge=end._viewportEdge=true;const slots=new Map();if(old.size)for(const child of viewportFlatten(row.children)){/*viewport.transfer*/const node=old.get(child.key);if(node){slots.set(child.key,node);old.delete(child.key);}}const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);parent.insertBefore(start,first||cursor);parent.insertBefore(end,last?last.nextSibling:cursor);return {start,end,physical,_slots:slots,get firstChild(){const node=start.nextSibling;return node===end?null:node;},insertBefore(node,before){physical.insertBefore(node,before||end);},remove(){viewportNodes(this,/*viewport.remove*/);}};}

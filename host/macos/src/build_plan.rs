@@ -85,6 +85,7 @@ pub(super) fn sandbox(
         || online
         || !plan.fetches.is_empty()
         || contract::needs_network_source(plan)
+        || exact_module_schema::local::uses_sign_in(plan, "google")
         || exact_apple_tool::build::app_socket(ibc, &manifest.data_actor());
     for grant in grants {
         match grant.split_whitespace().next() {
@@ -172,6 +173,9 @@ pub(super) fn admit_updates(
     use_pack: bool,
     gpu: bool,
 ) -> Result<Option<Vec<u8>>, String> {
+    if packages.declared_widgets().is_some() {
+        reject_if!(use_pack => "Contract widgets need a dedicated build. Omit the host pack options.".into());
+    }
     reject_if!(use_pack && packages.mac_widgets.is_some() =>
         "host.macos.widgetBundle needs a dedicated build. Omit the host pack options.".into());
     let updates = delivery::prepare(app_dir, header, sources, packages)
@@ -243,13 +247,16 @@ pub fn record_signing_plan(
         ));
     }
     if use_pack && config.app_code {
-        let refusal = exact_apple_tool::build::app_code::STANDALONE;
-        return Err(BuildError::Admission(refusal.into()));
+        let refusal = exact_apple_tool::build::app_code::standalone(
+            exact_apple_tool::build::app_code::file_name_in(app_dir),
+        );
+        return Err(BuildError::Admission(refusal));
     }
     if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;
     }
-    let mut packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
+    let mut packages =
+        local::macos_mapped(&plan, app_dir, Some(&map)).map_err(BuildError::Admission)?;
     if app_store(options) {
         let calls = crate::calls::compile_mapped(
             &plan,
@@ -258,6 +265,7 @@ pub fn record_signing_plan(
             &config,
             origin,
             options.release,
+            packages.declared_widgets(),
         )?;
         sandbox(
             &mut packages,
@@ -280,12 +288,13 @@ pub fn record_signing_plan(
     .map_err(BuildError::Admission)?;
     local::check_apple_client(&plan, &manifest.json, &config.bundle_id)
         .map_err(BuildError::Admission)?;
-    let groups = app_groups(&manifest);
+    let widget_group = widgets::group(&manifest, &packages, &config.bundle_id);
+    let groups = app_groups(&manifest, widget_group.as_deref());
     let missing_profile = app_store(options) && options.provisioning_profile.is_none();
     let signing = if missing_profile {
         check_nested(&groups, options, &packages)
     } else {
-        check_signing(options, packages.needs_profile(), account.is_some())
+        check_signing(options, &packages, account.is_some())
             .and_then(|_| check_groups(&groups, options, &packages))
     };
     if let Err(error) = signing {
@@ -311,11 +320,26 @@ pub fn record_signing_plan(
     Ok(None)
 }
 
+pub(super) fn check_widget_signing(
+    options: &MacosBuildOptions,
+    packages: &local::Packages,
+) -> Result<(), BuildError> {
+    if packages
+        .declared_widgets()
+        .is_some_and(|widget| widget.requires_secrets())
+        && (!options.unsigned || !options.release)
+    {
+        return Err(BuildError::GroupProfile("A widget that reads the Keychain needs two profiles. Build with --release --unsigned and sign both bundles externally.".into()));
+    }
+    Ok(())
+}
+
 pub(super) fn check_signing(
     options: &MacosBuildOptions,
-    profile: bool,
+    packages: &local::Packages,
     account: bool,
 ) -> Result<(), BuildError> {
+    check_widget_signing(options, packages)?;
     let identity = options.signing_identity.is_some();
     if app_store(options) && (!options.release || options.unsigned) {
         return Err(BuildError::Admission(
@@ -336,7 +360,7 @@ pub(super) fn check_signing(
         }
         return Ok(());
     }
-    if profile && (!options.unsigned || identity) {
+    if packages.needs_profile() && (!options.unsigned || identity) {
         return Err(BuildError::ExternalSigning);
     }
     if account && identity {
@@ -345,12 +369,17 @@ pub(super) fn check_signing(
     Ok(())
 }
 
-pub(super) fn app_groups(manifest: &contract::Manifest) -> Vec<&str> {
+pub(super) fn app_groups<'a>(
+    manifest: &'a contract::Manifest,
+    widget: Option<&'a str>,
+) -> Vec<&'a str> {
     manifest.json["host"]["macos"]["appGroups"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|id| id.as_str())
+        .filter(|id| Some(*id) != widget)
+        .chain(widget)
         .collect()
 }
 
@@ -365,7 +394,7 @@ fn check_nested(
     packages: &local::Packages,
 ) -> Result<(), BuildError> {
     reject_if!(app_store(options) && packages.mac_widgets.is_some() =>
-        BuildError::Admission("A Mac App Store widget needs its own provisioning profile. Remove host.macos.widgetBundle or sign the app and widget separately outside Exact.".into()));
+        BuildError::Admission("A Mac App Store widget needs its own provisioning profile. Remove the widget declaration (widgets or host.macos.widgetBundle) or sign the app and widget separately outside Exact.".into()));
     let mut teams = groups
         .iter()
         .filter(|id| !id.starts_with("group."))
@@ -386,12 +415,31 @@ pub(super) fn check_groups(
     packages: &local::Packages,
 ) -> Result<(), BuildError> {
     check_nested(groups, options, packages)?;
+    let widgets = packages.declared_widgets();
     let Some(first) = groups.first() else {
         return Ok(());
     };
     let identity = package::identity(options.signing_identity.as_deref());
     if let Some(group) = groups.iter().find(|id| id.starts_with("group.")) {
-        if options.provisioning_profile.is_some() && packages.mac_widgets.is_some() {
+        if widgets.is_some_and(|w| w.saves_values()) && options.provisioning_profile.is_some() {
+            return Err(BuildError::GroupProfile(format!(
+                "Sharing saved widget values in a build with App Group {group} needs two profiles. Build with --release --unsigned and sign both bundles externally."
+            )));
+        }
+        if widgets.is_some_and(|w| w.saves_values())
+            && !groups.iter().any(|id| !id.starts_with("group."))
+            && (!options.unsigned || identity.is_some())
+        {
+            return Err(BuildError::GroupProfile(format!(
+                "Mac widgets need a shared App Group. Set host.macos.appGroups to include a team-prefixed group and sign with that team, or build with --release --unsigned and sign both bundles with profiles for {group}."
+            )));
+        }
+        if options.provisioning_profile.is_some()
+            && matches!(
+                packages.mac_widgets.as_deref(),
+                Some(local::MacWidgets::Own(_))
+            )
+        {
             return Err(BuildError::GroupProfile(format!(
                 "host.macos.widgetBundle needs its own provisioning profile for App Group {group}. Build with --unsigned and sign the widget and app externally."
             )));

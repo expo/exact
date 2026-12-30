@@ -6,6 +6,19 @@ import UIKit
 // the tree of the hand-built screen (Reference.swift) in the same window, and no element that
 // shows a node is replaced by a state change. Writes Documents/accessibility.json.
 
+@MainActor func postReadingPage(
+  _ host: SessionView, _ source: UIView, _ notification: UIAccessibility.Notification
+) {
+  guard CommandLine.arguments.contains(where: { $0.hasPrefix("--page-turn") }) else {
+    return UIAccessibility.post(notification: notification, argument: nil)
+  }
+  let first = source.accessibilityElements?.first as? UITextView
+  host.announcements.append([
+    "first": first?.text ?? "", "scrolled": notification == .pageScrolled,
+    "settled": host.acknowledgement == nil && !host.applyingRevision,
+  ])
+}
+
 final class AccessibilityChecks {
   weak var host: SessionView?
   var reference: ReferenceScreen?
@@ -74,6 +87,12 @@ final class AccessibilityChecks {
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
     if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
+    if CommandLine.arguments.contains("--page-turn-delay") { return checkDelay(host, snapshot) }
+    if CommandLine.arguments.contains("--page-turn-routes") {
+      return checkReadingRoutes(host, snapshot)
+    }
+    if CommandLine.arguments.contains("--page-turn-manual") { return checkManual(host, snapshot) }
+    if CommandLine.arguments.contains("--page-turn") { return checkPageTurn(host, snapshot) }
     if CommandLine.arguments.contains("--system-actions") {
       return checkActionsInPage(host, snapshot)
     }
@@ -168,6 +187,49 @@ final class AccessibilityChecks {
     else { return poll() }
     record(field)
     finish()
+  }
+  private weak var lastPage: UITextView?
+  private func checkPageTurn(_ host: SessionView, _ scene: Snapshot) {
+    guard let window = host.window, window.isKeyWindow else { return poll() }
+    window.layoutIfNeeded()
+    let paragraphs = inlineElements(host).compactMap { $0 as? UITextView }
+    let mounted = scene.order.compactMap { host.views[$0] as? UITextView }
+    if step == 0 { lastPage = mounted.first { $0.text == "Page 3" } }
+    guard let lastPage, mounted.count == 4, let last = paragraphs.last else {
+      failures.append("missing mounted paragraphs")
+      return finish()
+    }
+    if (paragraphs.first === lastPage) != (step == 2) {
+      failures.append("wrong first paragraph at step \(step)")
+    }
+    if mounted.contains(where: { $0 !== last && $0.accessibilityTraits.contains(.causesPageTurn) })
+    {
+      failures.append("a second paragraph could turn the page")
+    }
+    func scroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+      sequence(first: last as UIResponder, next: \.next).contains {
+        $0.accessibilityScroll(direction)
+      }
+    }
+    var presses = 0
+    host.pressSink = { _ in presses += 1 }
+    defer { host.pressSink = nil }
+    if scroll(.previous) { failures.append("turned backwards") }
+    let traits = paragraphs.map { $0.accessibilityTraits.contains(.causesPageTurn) }
+    let hidden = mounted.map(\.accessibilityElementsHidden)
+    let before = scene.header.revision
+    let accepted = scroll(.next)
+    if host.accessibilityScroll(.next) { failures.append("turned twice at step \(step)") }
+    records.append([
+      "resumed": host.announcements,
+      "paragraphs": paragraphs.map { $0.text ?? "" }, "turns": traits, "hidden": hidden,
+      "accepted": accepted, "presses": presses,
+    ])
+    host.announcements.removeAll()
+    guard accepted, step < 2 else { return finish() }
+    waitingFor = before
+    step += 1
+    poll()
   }
   private func checkActionsInPage(_ host: SessionView, _ scene: Snapshot) {
     func button(_ name: String) -> UIControl? {

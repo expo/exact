@@ -171,6 +171,7 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
                 false,
                 false,
                 Default::default(),
+                Default::default(),
             ),
         ),
         ("routed_href", include_str!("route-href.js").into()),
@@ -693,7 +694,7 @@ fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
         hover_js.contains("event.pointerType==='touch'"),
         "queueHover must guard against spurious touch hover transitions"
     );
-    let modules_rs = include_str!("modules.rs");
+    let modules_rs = include_str!("modules/runtime.rs");
     assert!(
         modules_rs.contains("$modReady.then(h=>h?.command(ext,op,args)).catch(")
             && modules_rs

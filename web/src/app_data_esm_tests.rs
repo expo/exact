@@ -292,18 +292,66 @@ fn the_turn_releases_its_jobs_beside_an_account_runtime() {
     );
 }
 
+fn admit(source: &str) -> Result<String, String> {
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
+    assert!(parsed.diagnostics.is_empty(), "{source}");
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&parsed.program)
+        .semantic;
+    let link = |_: &str, _: Vec<String>| Ok("./m1.mjs".to_owned());
+    transpile_and_admit(&semantic, Default::default(), false, link, None).map(|m| m.0)
+}
+
+#[test]
+fn types_are_erased_wherever_typescript_allows_them() {
+    let mut wrong = Vec::new();
+    for (source, js) in [
+        // Without its `;`, the first line would go on into the second.
+        ("let a = b\ntype T = { x: number }\n[a].map(f)", "let a = b\n;\n[a].map(f)"),
+        ("interface I { x: number } g()", "; g()"),
+        ("if (a) { type T = 1; interface I {} }", "if (a) { ; ; }"),
+        ("switch (a) { case 1: type T = 1; g() }", "switch (a) { case 1: ; g() }"),
+        ("const h = <T,>(x: T): T => { type U = T; return x as U }", "const h = (x) => { ; return x }"),
+        ("const h = async (x?: string): Promise<void> => {}", "const h = async (x) => {}"),
+        ("function h(x: string): string; function h(x: any) { return x }", "; function h(x) { return x }"),
+        ("let a!: number", "let a"),
+        ("class A<T> extends B<T> implements C, D { m(): void { type U = T } }", "class A extends B { m() { ; } }"),
+        ("abstract class A { abstract m(): void; abstract x: number; n() {} }", " class A { ; ; n() {} }"),
+        ("class A { m(x: string): void; m(x: any) {} o?(): void }", "class A { ; m(x) {} ; }"),
+        ("class A { private static readonly x: number = 1; y?: string; z!: string }", "class A {  static  x = 1; y; z }"),
+        ("class A { [key: string]: unknown; declare x: number; protected get y(): number { return 1 } }", "class A { ; ;  get y() { return 1 } }"),
+        ("return class extends abstractBase { m(): void {} }", "return class extends abstractBase { m() {} }"),
+        ("const h = () => <T>{ a: 1 }", "const h = () => ({ a: 1 })"),
+        ("class A { private = 1; readonly() {} public override async m() {} }", "class A { private = 1; readonly() {}   async m() {} }"),
+    ] {
+        let got = admit(&format!("export function f() {{ {source} }}"));
+        if got != Ok(format!("export function f() {{ {js} }}")) {
+            wrong.push(format!("{source}\n  {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let overloaded =
+        "export function f(x: string): string;\nexport function f(x: any) { return x }";
+    assert_eq!(
+        admit(overloaded).unwrap(),
+        ";\nexport function f(x) { return x }"
+    );
+    for source in [
+        "enum E { A }",
+        "class A { constructor(private x: number) {} }",
+    ] {
+        let refused = admit(&format!("export function f() {{ {source} }}")).unwrap_err();
+        assert!(
+            refused.contains("such as an enum or a parameter property"),
+            "{refused}"
+        );
+    }
+}
+
 #[test]
 fn a_top_level_const_can_read_the_consts_above_it() {
-    let admit = |source: &str| {
-        let allocator = oxc_allocator::Allocator::default();
-        let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
-        let semantic = oxc_semantic::SemanticBuilder::new()
-            .with_build_nodes(true)
-            .build(&parsed.program)
-            .semantic;
-        let link = |_: &str, _: Vec<String>| Ok("./m1.mjs".to_owned());
-        transpile_and_admit(&semantic, Default::default(), false, link, None).map(|m| m.0)
-    };
     let source = "const A = 40;\nexport const B = 7500, C = A * B;\nexport const D = Object.freeze({c: C, d: `${A}`});";
     assert!(admit(source).unwrap().contains("C = A * B"));
     for source in [

@@ -57,6 +57,8 @@ the app's script removes other content, such as a loading placeholder. The fragm
 head and document shell. Its host typography is scoped with `@scope (#left)`.
 Authored styles belong to the emitted elements. Build each mount with a
 different root id so generated login form ids stay unique.
+A fragment shows one page at a time, also when its routes declare a `split`.
+Use `--embed` for columns.
 
 For a browser test, build a standalone page with `--dev --test-hooks`.
 The page exposes its data and lets the runner replace replies. Serve it only
@@ -321,6 +323,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
 | `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`) of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog, a margin or size on one of its rows, or a message after the button disables that fallback. |
+| `web.app-code` | Fix `app.rs` as the message says. It must compile and answer exactly the sources that the Contract asks for. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
 | `web.environment`: output | Move or delete the existing output, or choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
@@ -332,7 +335,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-carrier` | Give each Rust resource arguments known when the site is built. Resources that refresh or take runtime arguments need a runtime carrier, as do app mutations. |
 | `web.rust-bake-tool` | Build `exact-web-bake` beside `exact` (`cargo build --release -p exact-web-bake`) or point `EXACT_WEB_BAKE` at it. A release installs it as the `web-bake` part when the app selects a Rust source for publication. |
 | `web.rust-bake-protocol` | Check the reported failure in the exchange with `exact-web-bake`, such as a missing or malformed reply. |
-| `web.rust-bake-dispatch` | Declare the data source once with an unconditional `exact_logic_abi::export!` that names the data type's unit constructor. Define the type in the app's Cargo package or a direct path dependency inside the app. The query must match on the source name and return a plan value. A snapshot needs a stateless export in `rust/src/lib.rs` that reads no external input. |
+| `web.rust-bake-dispatch` | Declare the data source once with an unconditional `exact_logic_abi::export!` that names the data type's unit constructor. Define the type in the app's Cargo package or a direct path dependency inside the app. The query must match on the source name and return a plan value. Keep the Rust that it uses in the file that defines the type, because no other file of the crate is compiled. A snapshot needs a stateless export in `rust/src/lib.rs` that reads no external input. |
 | `web.rust-bake-build` | Fix the reported error building the generated Wasm crate. |
 | `web.rust-bake-wasm` | The compiled data module must be valid WebAssembly of at most 16 MiB. |
 | `web.rust-bake-imports` | The compiled data module must import nothing. The message names its imports. |
@@ -342,10 +345,13 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-execution` | Check the reported failure while loading or running the data module. It may lack a required export, trap or exhaust its evaluation budget. |
 | `web.rust-bake-reply` | Answer each query with exactly one plan value. Arguments and replies are bounded at 16 MiB. |
 | `web.rust-bake-history` | Answer the same query with the same reply every time. The build asks a fresh instance and a retained one and refuses when their replies differ. |
+| `web.rust-module` | Fix the Rust source that the message names, or the type of its arguments or answer. The build compiles it to WebAssembly for the page. |
 | `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
 | `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. An app with route guards can list a route unless a rule in the message blocks the split. Cookie sign-in, browser sign-in and server-driven views are such rules. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
+| `web.repeated-sheet` (warning) | The route line already declares this sheet. Remove `navigationPresentation` or `navigationDetent` from the outer element, as the message says. |
+| `web.canvas-keyboard` (warning) | A phone browser opens its keyboard only for a field, so a `canvas` with `inputMode` gets keys from a hardware keyboard alone. Add an `input` for typing on a phone. |
 | `web.motion-ignored` (warning) | The browser skips an exit when it cannot copy the element faithfully, and moves a `dialog` or a popover immediately. The warning identifies the declaration. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the folder that holds the versioned folder of TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
@@ -1216,9 +1222,15 @@ Offsets, box dimensions, flex basis, flex factors and scale can also read
 continuous numbers. Each number must be finite. Offsets and scale allow
 negative values. Sizes and flex factors must be nonnegative.
 
+A component that a page calls more than once can also use a numeric prop in
+any other style that takes a number, such as `opacity`, `letter-spacing` or
+`border-top-width`. The page writes the number as it writes the literal, and
+keeps the last valid style at a number that the literal refuses, such as a
+fraction for `z-index`.
+
 A line height must be nonnegative. Use `line-height=n` to multiply the font
-size by `n`, or `` line-height=`${n}px` `` for a length. Write `aspect-ratio=n`
-for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
+size by `n`, or a unit for a length, as in `` line-height=`${n}px` ``. Write
+`aspect-ratio=n` for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
 terms. A transform origin takes one or two signed pixel lengths, as in
 `` transform-origin=`${x}px ${y}px` ``. SVG positions (`x`, `y`, `cx`, `cy`) can
 be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative. A `line-clamp`
@@ -1232,7 +1244,8 @@ function that returns `` `${round(progress)}%` ``. The page checks the number
 before applying the unit.
 
 In `calc()`, `min()`, `max()` and `clamp()`, each slot supplies a complete
-number before `px` or `%`, or a unitless factor or divisor. For example,
+number before `%` or a length unit such as `px`, `rem` or `vw`, or a unitless
+factor or divisor. For example,
 `` width=`calc(${span} * (100% - ${gap}px) / ${columns})` `` sizes a grid
 item and `` left=`calc(${at}% - 2px)` `` positions a slider thumb.
 

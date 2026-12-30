@@ -647,18 +647,28 @@ final class MacImageLoader {
     }
     decodeQueue.async { [weak self, weak flight] in
       guard let self, let flight else { return }
-      let result = Result {
-        try Self.decodeRemote(data, pixels: first.pixels, fit: targetKey.fit)
-      }
-      if case .success = result {
+      /// Stores the picture when it is new, and gives its file.
+      func store() -> URL? {
         let (meta, file) = flight.lock.withLock { () -> (DiskMeta?, URL?) in
           defer { (flight.pendingMeta, flight.diskFile) = (nil, nil) }
           return (flight.pendingMeta, flight.diskFile)
         }
-        if let meta, let file {
-          let encoded = Self.encodeExic(meta: meta, body: data)
-          self.persist(encoded, to: file)
-        }
+        guard let meta, let file else { return nil }
+        self.persist(Self.encodeExic(meta: meta, body: data), to: file)
+        return file
+      }
+      // The uniform renderer's picture keeps its encoded bytes, so it is made of the stored ones.
+      let file = first.pixels == ImagePixels.whole ? store() : nil
+      let stored = file.flatMap { file in self.diskQueue.sync { Self.diskHit(file, request.url) } }
+      let bytes = stored.flatMap { $0 == data ? $0 : nil } ?? data
+      let result = Result {
+        try Self.decodeRemote(bytes, pixels: first.pixels, fit: targetKey.fit)
+      }
+      switch (result, file) {
+      case (.success, nil): _ = store()
+      case (.failure, let file?):
+        self.diskQueue.async { try? FileManager.default.removeItem(at: file) }
+      default: break
       }
       DispatchQueue.main.async {
         let callbacks = flight.finishGroup(matching: targetKey)
@@ -688,7 +698,7 @@ final class MacImageLoader {
 
   private var assetWaiters: [CacheKey: [(Result<MacLoadedImage, Error>) -> Void]] = [:]
   private lazy var appFiles = ExactAppFiles(
-    home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory()))
+    home: NSHomeDirectory(), mac: (ExactAppFiles.macImageID(), NSTemporaryDirectory()))
 
   var hasPendingLoads: Bool { !flights.isEmpty || !assetWaiters.isEmpty }
 

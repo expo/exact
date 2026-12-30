@@ -842,3 +842,36 @@ fn scene_record_follows_the_session_that_opens_the_plan() {
     assert_ne!(marked, notes);
     check(BuildAction::Link, &marked, None, false, false);
 }
+
+#[test]
+fn only_writing_mode_links_vertical_columns() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (mode, vertical) in [("", false), (r#" writing-mode="vertical-rl""#, true)] {
+        fs::write(
+            &source,
+            format!("component App:\n  view:\n    text \"今日\" user-select=\"text\" height=130{mode}\n"),
+        )
+        .unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &source,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        for name in [
+            "VerticalText",
+            "UIKitColumns",
+            "ColumnSelection",
+            "ColumnReader",
+        ] {
+            assert_eq!(
+                linked
+                    .names
+                    .contains(&format!("apple/vertical/{name}.swift")),
+                vertical
+            );
+        }
+    }
+}

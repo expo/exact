@@ -1204,6 +1204,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "deranged"
+version = "0.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+
+[[package]]
 name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1623,6 +1629,7 @@ dependencies = [
  "exact-scene",
  "exact-schema",
  "exact-svg-parse",
+ "tempfile",
 ]
 
 [[package]]
@@ -1897,6 +1904,7 @@ dependencies = [
  "exact-motion",
  "exact-pkg-clipboard",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-plan-observe",
  "exact-scene",
  "exact-schema",
@@ -2034,6 +2042,7 @@ dependencies = [
  "getrandom 0.3.4",
  "libc",
  "memchr",
+ "plist",
  "png",
  "ring",
  "rustix",
@@ -2220,6 +2229,7 @@ dependencies = [
  "exact-vector",
  "exact-windows-api",
  "getrandom 0.3.4",
+ "image",
  "png",
  "ring",
  "rustix",
@@ -2233,6 +2243,7 @@ dependencies = [
  "toml",
  "url",
  "wat",
+ "windows-sys 0.61.2",
  "zlib-rs",
 ]
 
@@ -2485,6 +2496,8 @@ name = "exact-core-plan"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-syntax",
+ "contract-types",
  "exact-color",
  "exact-core",
  "exact-core-data",
@@ -3282,6 +3295,9 @@ dependencies = [
  "contract-syntax",
  "exact-grants",
  "exact-js-api",
+ "oxc_allocator",
+ "oxc_parser",
+ "oxc_span",
  "serde_json",
  "syn 2.0.119",
  "tempfile",
@@ -3378,6 +3394,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-data-actor-api",
+ "exact-data-seam",
  "exact-delivery",
  "exact-engine-api",
  "exact-engine-carrier",
@@ -4177,6 +4194,7 @@ dependencies = [
  "exact-core",
  "exact-engine-wire",
  "exact-markdown",
+ "exact-pkg-webview",
  "exact-plan",
  "exact-schema",
  "exact-sdui-host",
@@ -4929,7 +4947,6 @@ dependencies = [
  "skrifa 0.44.0",
  "windows",
  "windows-core",
- "windows-numerics",
 ]
 
 [[package]]
@@ -4965,7 +4982,12 @@ dependencies = [
 name = "exact-web-bake"
 version = "0.1.0"
 dependencies = [
+ "caltrain",
  "contract",
+ "exact-core-engine",
+ "exact-core-plan",
+ "exact-data-seam",
+ "exact-engine-api",
  "exact-plan",
  "exact-static-web",
  "quote",
@@ -5025,6 +5047,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-fs",
+ "exact-gpu-surface",
  "exact-grants",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
@@ -7461,6 +7484,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-conv"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+
+[[package]]
 name = "num-integer"
 version = "0.1.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8072,6 +8101,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "plist"
+version = "1.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee9ed0a8a14bf6932f200f29e14f7cd3e63d6a446d21af7429a9058c8d52376c"
+dependencies = [
+ "base64",
+ "indexmap",
+ "quick-xml 0.43.0",
+ "time",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8155,6 +8196,12 @@ dependencies = [
  "writeable",
  "zerovec",
 ]
+
+[[package]]
+name = "powerfmt"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "ppv-lite86"
@@ -8254,6 +8301,15 @@ name = "quick-xml"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
 ]
@@ -9260,6 +9316,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "time"
+version = "0.3.55"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
+dependencies = [
+ "deranged",
+ "num-conv",
+ "powerfmt",
+ "serde_core",
+ "time-core",
+ "time-macros",
+]
+
+[[package]]
+name = "time-core"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+
+[[package]]
+name = "time-macros"
+version = "0.2.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
+dependencies = [
+ "num-conv",
+ "time-core",
+]
+
+[[package]]
 name = "tiny-skia"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10072,7 +10158,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0"
 dependencies = [
  "proc-macro2",
- "quick-xml",
+ "quick-xml 0.41.0",
  "quote",
 ]
 

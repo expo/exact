@@ -656,7 +656,7 @@ pub fn eval_ops<'a>(
             let scaled = f64::from(p) * 100.0;
             let bp = (scaled + if scaled >= 0.0 { 0.5 } else { -0.5 }) as i32;
             Some(if (f64::from(bp) / 100.0) as f32 == p {
-                LengthValue::AuthoredPercent(AuthoredPercentage::from_basis_points(bp))
+                LengthValue::from_basis_points(bp)
             } else {
                 LengthValue::Percent(p / 100.0)
             })
@@ -932,7 +932,8 @@ impl CoreLayoutDriver {
         let read = Cell::new(InsetReads::default());
         let slot = self.math_slot.map(|(id, _)| id);
         let reader = slot.and_then(|s| self.observations.as_ref()?.readers.get(&s));
-        let mut local = reader.map(|r| r.insets).unwrap_or_default();
+        let place = |r: &observations::Depths| if signed { r.place } else { r.insets };
+        let mut local = reader.map(place).unwrap_or_default();
         if by != [0; 4] {
             for i in 0..4 {
                 local[i] = (local[i] - by[i]).max(0);

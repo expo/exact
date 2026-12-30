@@ -70,6 +70,7 @@ final class Revision {
     var nodes: [ExactSceneNode] = []
     var roles: [ExactSceneAuthored] = []
     var texts: [ExactSceneText] = []
+    var labels: [ExactSceneLabel] = []
     var removals: [ExactSceneRemoval] = []
 }
 

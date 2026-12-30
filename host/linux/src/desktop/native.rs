@@ -33,7 +33,84 @@ pub(super) struct DialogSlot {
 pub(super) struct DialogWidgets {
     pub card: gtk4::Frame,
     pub content: gtk4::Overlay,
+    /// The dialog's `::backdrop`, whose events belong to the dialog. GTK draws the page's text and
+    /// controls as widgets, over the painted frame, so its colour needs a widget above them.
+    pub backdrop: gtk4::Box,
     popup: Fixed,
+    heard: Cell<Option<Heard>>,
+}
+
+/// The dialog whose events the widgets report.
+struct Heard {
+    target: Target,
+    ignored: bool,
+    widgets: Vec<(Widget, Option<glib::SignalHandlerId>)>,
+}
+
+impl DialogWidgets {
+    /// Report what the dialog itself hears. All dialogs share these widgets.
+    pub(super) fn listen(&self, modal: &worker::Modal, tx: &Sender<Action>) {
+        let (target, meta) = (modal.target, &modal.meta);
+        let ignored = meta.pointer_ignored;
+        let last = self.heard.take();
+        let same = |last: &Heard| last.target == target && last.ignored == ignored;
+        if last.as_ref().is_some_and(same) {
+            return self.heard.set(last);
+        }
+        for (widget, unmap) in last.into_iter().flat_map(|last| last.widgets) {
+            let old = widget.observe_controllers();
+            let old: Vec<_> = old.iter::<glib::Object>().flatten().collect();
+            for controller in old {
+                let controller = controller.downcast::<gtk4::EventController>().unwrap();
+                // This ends a press.
+                controller.reset();
+                widget.remove_controller(&controller);
+            }
+            unmap.map(|unmap| widget.disconnect(unmap));
+        }
+        let hovered = Rc::<crossing::Crossing>::default();
+        #[cfg(feature = "commands")]
+        let trail = Rc::<contacts::Trail>::default();
+        // With `pointer-events="none"`, the pointer is only over what the dialog holds.
+        let widgets: Vec<Widget> = match ignored {
+            true => vec![self.content.clone().upcast()],
+            false => vec![self.card.clone().upcast(), self.backdrop.clone().upcast()],
+        };
+        let attach = |widget: &Widget| {
+            if meta.has_hover {
+                let content = self.content.downgrade();
+                let shown = move |_: &Widget, _| Some(content.upgrade()?.upcast());
+                let over = (target, layers::crosses(meta));
+                watch_hover(widget, vec![(over, hovered.clone())], shown, tx.clone());
+            }
+            #[cfg(feature = "context-menus")]
+            if layers::asks_context(meta) {
+                layers::watch_context(widget, target, false, tx);
+            }
+            #[cfg(feature = "commands")]
+            if meta.pointer.any() {
+                let over = contacts::Over::Dialog(self.content.upcast_ref());
+                return contacts::attach(
+                    widget,
+                    target,
+                    meta.pointer,
+                    over,
+                    trail.clone(),
+                    tx.clone(),
+                );
+            }
+            None
+        };
+        let attached = widgets.into_iter().map(|widget| {
+            let unmap = attach(&widget);
+            (widget, unmap)
+        });
+        self.heard.set(Some(Heard {
+            target,
+            ignored,
+            widgets: attached.collect(),
+        }));
+    }
 }
 
 impl DialogSlot {
@@ -66,13 +143,25 @@ impl DialogSlot {
                     .valign(gtk4::Align::Center)
                     .build();
                 card.add_css_class("background");
+                let backdrop = gtk4::Box::builder()
+                    .accessible_role(Ar::Presentation)
+                    .visible(false)
+                    .build();
+                self.root.add_overlay(&backdrop);
                 self.root.add_overlay(&card);
                 // Menus and notices can already be above the page.
                 card.insert_after(&self.root, Some(page));
+                backdrop.insert_after(&self.root, Some(page));
+                let over = card.downgrade();
+                keep_unread(page.upcast_ref(), move || {
+                    over.upgrade().is_some_and(|card| card.get_visible())
+                });
                 DialogWidgets {
                     card,
                     content,
+                    backdrop,
                     popup,
+                    heard: Cell::default(),
                 }
             })
         } else {
@@ -81,6 +170,7 @@ impl DialogSlot {
         // A hidden parent must not prevent dismissal.
         if dialog.card.get_visible() != visible {
             dialog.card.set_visible(visible);
+            dialog.backdrop.set_visible(visible);
             page.set_sensitive(!visible);
             page.update_state(&[State::Hidden(visible)]);
         }
@@ -237,7 +327,7 @@ pub(super) struct Native {
     handle: Option<Box<height::Mount>>,
     dataset: Option<String>,
     pub kind: Kind,
-    role: Role,
+    pub role: Role,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
@@ -246,6 +336,8 @@ pub(super) struct Native {
     described: bool,
     /// What the player shows of its `visibility` hides it.
     pub unseen: bool,
+    /// Whether the app hides it from a screen reader, from the first time that it does.
+    unread: Option<Rc<Cell<bool>>>,
     widget_facts: Option<Box<exact_core_engine::WidgetFacts>>,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
@@ -258,6 +350,40 @@ pub(super) fn spoken(widget: &Widget) -> Widget {
     let text = || Some(inline::label(widget)?.clone().upcast());
     let field = editor(widget).map(|field| field.upcast());
     field.or_else(text).unwrap_or_else(|| widget.clone())
+}
+
+/// The part of a widget that holds the focus: the text in a field, the button of a `select`, the
+/// label of a paragraph, or the first link in a text that the uniform renderer draws.
+pub(super) fn stop(widget: &Widget) -> Option<Widget> {
+    let line = || Some(widget.downcast_ref::<Entry>()?.delegate()?.upcast());
+    let holds = widget.is::<gtk4::DropDown>();
+    #[cfg(feature = "uniform")]
+    let holds = holds || widget.is::<uniform::Words>();
+    let inner = || widget.first_child().filter(|_| holds);
+    let part = line().or_else(inner).unwrap_or_else(|| spoken(widget));
+    (part.is_focusable() && part.is_sensitive() && !concealed(&part)).then_some(part)
+}
+
+/// GTK takes the hidden state away from a widget right after its `map` signal. Set it again before
+/// the frame is drawn.
+fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
+    let unread = Rc::new(unread);
+    widget.connect_map(move |widget| {
+        let (widget, unread) = (widget.downgrade(), unread.clone());
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            if let Some(widget) = widget.upgrade().filter(|_| unread()) {
+                spoken(&widget).update_state(&[State::Hidden(true)]);
+            }
+            glib::ControlFlow::Break
+        });
+    });
+}
+
+/// Whether the player hides this widget or a box around it now. It takes `can-focus` away for that
+/// time.
+pub(super) fn concealed(widget: &Widget) -> bool {
+    let mut around = std::iter::successors(Some(widget.clone()), |w| w.parent());
+    around.any(|w| !w.can_focus())
 }
 
 fn label(halign: gtk4::Align) -> Label {
@@ -356,7 +482,10 @@ impl WidgetImpl for GroupData {
     }
 
     fn contains(&self, x: f64, y: f64) -> bool {
-        !self.passive.get() && self.parent_contains(x, y)
+        // A `Fixed` grows around a child that sticks out, and the box does not.
+        let (wide, high) = self.obj().size_request();
+        let boxed = |at: f64, size: i32| size < 0 || at < size.into();
+        !self.passive.get() && boxed(x, wide) && boxed(y, high) && self.parent_contains(x, y)
     }
 }
 
@@ -510,6 +639,7 @@ pub(super) fn restack<'a>(
 }
 
 pub(super) mod content;
+pub(super) mod crossing;
 mod fading;
 mod fields;
 mod hints;
@@ -520,10 +650,11 @@ pub(super) mod ranges;
 mod roles;
 mod rows;
 mod sets;
-pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
-pub(super) use fields::{editor, focused_node, keep_language, Editors};
+use crossing::watch_hover;
+pub(super) use fields::named;
+pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
@@ -535,6 +666,10 @@ pub(super) use rows::{plain as plain_row, Mounts};
 pub(super) mod history;
 
 impl Native {
+    pub(super) fn hidden(&self) -> bool {
+        self.unseen || self.unread.as_ref().is_some_and(|flag| flag.get())
+    }
+
     pub fn container(&self) -> &Fixed {
         self.scroll
             .as_ref()
@@ -549,6 +684,11 @@ impl Native {
             return true;
         }
         self.widget.is::<DrawingArea>()
+    }
+
+    /// Whether the app hides it from a screen reader now.
+    pub fn unread(&self) -> bool {
+        self.unread.as_ref().is_some_and(|unread| unread.get())
     }
 
     pub fn holds_text(&self) -> bool {
@@ -582,7 +722,8 @@ impl Native {
             && self.kind == c.kind
             && self.role == c.role
             && (!canvas && standalone_image(c)) == self.is_picture()
-            && self.parent == c.parent
+            // A field holds a selection and its undo steps, so it moves to its new parent.
+            && (self.parent == c.parent || self.holds_text())
             && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
             && lined::fits(&self.widget, c.row.is_some())
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
@@ -808,29 +949,35 @@ impl Native {
         if c.meta.semantic_tag.as_deref() == Some("label") {
             forms::label_click(&widget);
         }
-        if c.meta.has_hover {
-            let controller = gtk4::EventControllerMotion::new();
-            let enter = motion.clone();
-            controller.connect_enter(move |controller, _, _| {
-                if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
-                    let _ = enter.send(Action::Hover(
-                        target,
-                        Some([r.x(), r.y(), r.width(), r.height()]),
-                    ));
-                }
-            });
-            controller.connect_leave(move |_| {
-                let _ = motion.send(Action::Hover(target, None));
-            });
-            widget.add_controller(controller);
+        let pointer = || mounts.pointer.get_or_init(Box::default);
+        let own = c.meta.has_hover.then(|| (target, layers::crosses(&c.meta)));
+        let mut hovered: Vec<_> = own.into_iter().collect();
+        hovered.extend(c.around.iter().flat_map(|around| &around.hovers));
+        if !hovered.is_empty() {
+            let hovers = &pointer().hovers;
+            let hovered = hovered.into_iter().map(|over| (over, hovers.of(over.0)));
+            let hovered = hovered.collect();
+            // A fixed box is not in the widget of an element that it is written in.
+            let shown = move |widget: &Widget, over| match over == target {
+                true => Some(widget.clone()),
+                false => named(widget.root()?.upcast_ref(), over),
+            };
+            watch_hover(&widget, hovered, shown, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
-            let slider = match &kept {
-                Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
-                _ => None,
+            let (over, trail) = match &kept {
+                Some(forms::Kept::Range(slide)) => (contacts::Over::Slider, slide.trail.clone()),
+                _ => (contacts::Over::Own, pointer().trails.of(target)),
             };
-            contacts::attach(&widget, target, c.meta.pointer, slider, contacts.clone());
+            contacts::attach(
+                &widget,
+                target,
+                c.meta.pointer,
+                over,
+                trail,
+                contacts.clone(),
+            );
         }
         #[cfg(feature = "commands")]
         if let Some(paragraph) = widget.downcast_ref::<inline::Paragraph>() {
@@ -841,6 +988,23 @@ impl Native {
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
             layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
+        }
+        #[cfg(feature = "context-menus")]
+        if let Some(around) = &c.around {
+            #[cfg(feature = "commands")]
+            if let Some((owner, hears)) = around.pointer {
+                contacts::attach(
+                    &widget,
+                    owner,
+                    hears,
+                    contacts::Over::Fixed,
+                    pointer().trails.of(owner),
+                    context.clone(),
+                );
+            }
+            if let Some(owner) = around.context {
+                layers::watch_context(&widget, owner, false, &context);
+            }
         }
         if c.kind == Kind::Box && c.meta.tab_index == Some(0) {
             mounts.focus_ring(&widget);
@@ -899,6 +1063,7 @@ impl Native {
             expanded_state: None,
             described: false,
             unseen: false,
+            unread: None,
             widget_facts: None,
             applying,
             edit,
@@ -924,8 +1089,11 @@ impl Native {
             if c.meta.tab_index == Some(0) {
                 group.set_focusable(!c.hidden);
             }
-            // What such an element holds can still tell it of the pointer.
-            let ignored = c.meta.pointer_ignored && layers::hears_pointer(&c.meta);
+            // What such an element holds can still tell it, or the element around a fixed box, of
+            // the pointer.
+            let hears = layers::hears_pointer(&c.meta);
+            let hears = hears || c.around.is_some();
+            let ignored = c.meta.pointer_ignored && hears;
             group.imp().passive.set(c.passive || ignored);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
@@ -980,6 +1148,15 @@ impl Native {
                 write!(properties, "font-size: {size}px;").unwrap();
             }
             text::from_meta(&c.meta, 0, None, c.language).push_face(&mut properties);
+            if let Some(inner) = c.inner.as_ref().filter(|_| !c.multiline) {
+                let [top, right, bottom, left] = inner.text.map(|edge| edge.round() as i32);
+                // Layout has the padding in the height, so the theme's least height goes.
+                write!(
+                    properties,
+                    "padding: {top}px {right}px {bottom}px {left}px; min-height: 0;"
+                )
+                .unwrap();
+            }
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }
@@ -1085,6 +1262,13 @@ impl Native {
         });
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
+        if let Some(unread) = &self.unread {
+            unread.set(c.hidden);
+        } else if c.hidden {
+            let unread = Rc::new(Cell::new(true));
+            self.unread = Some(unread.clone());
+            keep_unread(w, move || unread.get());
+        }
         let hidden = c.hidden || self.unseen;
         let spoken = &spoken(w);
         content::set_flags(spoken.upcast_ref(), hidden, c.state & state::BUSY != 0);

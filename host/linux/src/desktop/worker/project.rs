@@ -35,9 +35,10 @@ impl Inner {
             let padding = host.engine.terminal_padding(node.node)?;
             Some(std::array::from_fn(|i| edges[i] + padding[i]))
         };
+        let insets = host.view.companion.insets.get(&node.node).copied();
         let text = match Kind::of(node.kind) {
-            Some(Kind::Field) => background.and_then(field),
-            _ => host.view.companion.insets.get(&node.node).copied(),
+            Some(Kind::Field) => background.and_then(field).or(insets),
+            _ => insets,
         };
         (clip.is_some() || text.is_some()).then(|| {
             Box::new(Self {
@@ -106,6 +107,26 @@ fn number_from_row(
             _ => above = scene.parent(id),
         }
     }
+}
+
+/// The elements in a dialog in reading order, those with `autofocus` before the others.
+pub(super) fn stops(host: &Surface<'_>, dialog: Target) -> Vec<Target> {
+    let (scene, companion) = (host.view.snapshot, host.view.companion);
+    let mut inside = Vec::new();
+    let mut next = vec![dialog.node];
+    while let Some(item) = next.pop().and_then(|node| scene.item(node)) {
+        inside.push(Target {
+            visit: dialog.visit,
+            node: item.node.node,
+            generation: item.node.generation,
+        });
+        next.extend(item.children.iter().rev());
+    }
+    inside.sort_by_key(|t| {
+        let asks = companion.node(t.node).and_then(|m| m.preferences.as_ref());
+        !asks.is_some_and(|p| p.autofocus)
+    });
+    inside
 }
 
 pub(super) fn project<const MOTION: bool>(
@@ -266,6 +287,8 @@ pub(super) fn project<const MOTION: bool>(
                     rect,
                     title: name,
                     alert: role == Role::Alertdialog,
+                    stops: None,
+                    meta: Box::new(meta),
                 });
             }
             // The card covers the frame, and shows it while it fades. Its widgets draw all of it.
@@ -349,6 +372,39 @@ pub(super) fn project<const MOTION: bool>(
         }
         // A widget of its own keeps it out of the content that scrolls.
         let lifted = fixed(node).is_some();
+        let around = fixed(node).and_then(|f| {
+            let past = f.path.len() - usize::from(!f.pinned);
+            let path = f.path[..past].iter().copied();
+            let path = path.take_while(|&id| Some(id) != card);
+            let named = |node| {
+                Some(Target {
+                    node,
+                    generation: scene.item(node)?.node.generation,
+                    ..target
+                })
+            };
+            #[cfg(feature = "context-menus")]
+            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
+                let node = (!hears(&meta)).then_some(path.clone())?;
+                named({ node }.find(|&id| companion.node(id).is_some_and(hears))?)
+            };
+            let around = Around {
+                #[cfg(feature = "commands")]
+                pointer: nearest(layers::hears_pointer)
+                    .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
+                #[cfg(feature = "context-menus")]
+                context: nearest(layers::asks_context),
+                hovers: path
+                    .clone()
+                    .filter_map(|id| {
+                        let meta = companion.node(id)?;
+                        let hears = meta.has_hover && !meta.pointer_ignored;
+                        hears.then_some((named(id)?, layers::crosses(meta)))
+                    })
+                    .collect(),
+            };
+            around.hears().then(|| Box::new(around))
+        });
         let hovered = paint::hover_paints(scene, companion, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
         // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
@@ -393,7 +449,7 @@ pub(super) fn project<const MOTION: bool>(
             flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
         let mut inner = if whole {
             Inner::read(host, item.node, background)
-        } else if kind == Kind::Field && multiline {
+        } else if kind == Kind::Field {
             companion.insets.get(&node).map(|&text| {
                 Box::new(Inner {
                     text,
@@ -633,6 +689,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !meta.has_hover
                     && !layers::hears_pointer(&meta)
                     && !layers::asks_context(&meta)
+                    && around.is_none()
                     && !bound
                     && meta.id.is_none()
                     && meta.live.is_none()
@@ -658,8 +715,9 @@ pub(super) fn project<const MOTION: bool>(
             parts.line_inks = line_inks;
         }
         let spills = (MOTION || hovers || fades) && !clips;
-        // A box that has lost its last child still holds that child's exit.
-        if rect.is_empty() && !(group && (fades || spills && kind == Kind::Box)) {
+        // A box that has lost its last child still holds that child's exit, and one with `hover`
+        // tells of the pointer over a fixed box in it.
+        if rect.is_empty() && !(group && (fades || meta.has_hover || spills && kind == Kind::Box)) {
             return true;
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
@@ -763,6 +821,7 @@ pub(super) fn project<const MOTION: bool>(
         let routed = routed || link.is_some();
         controls.push(Control {
             palette,
+            around,
             #[cfg(all(feature = "providers", not(exact_native)))]
             child: None,
             #[cfg(all(feature = "providers", exact_native))]

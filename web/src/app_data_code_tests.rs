@@ -128,14 +128,18 @@ fn check_wasm_accepts_valid_library_and_refuses_bad_imports_or_exports() {
         Some(SIMPLE_APP_RS),
         None,
     );
-    let wasm = compile_wasm(&app, false, None, &mut Path::canonicalize).unwrap();
-    check_wasm(&wasm).expect("valid compiled app.rs wasm");
+    let CompiledCode::Plain(wasm) =
+        compile_code(&app, false, None, &mut Path::canonicalize).unwrap()
+    else {
+        panic!("expected plain wasm for app.rs");
+    };
+    check_plain_wasm(&wasm, Language::Rust).expect("valid compiled app.rs wasm");
 
-    assert!(check_wasm(b"not wasm").is_err());
+    assert!(check_plain_wasm(b"not wasm", Language::Rust).is_err());
 
     // Minimal valid empty wasm module: fails memory count check.
     let empty_wasm = b"\x00asm\x01\x00\x00\x00";
-    let err = check_wasm(empty_wasm).unwrap_err();
+    let err = check_plain_wasm(empty_wasm, Language::Rust).unwrap_err();
     assert!(err.contains("0 WebAssembly memories"), "{err}");
 
     // Module with one memory and disallowed import env.log: () -> ().
@@ -146,13 +150,13 @@ fn check_wasm_accepts_valid_library_and_refuses_bad_imports_or_exports() {
     bad_import.extend([2, 11, 1, 3, b'e', b'n', b'v', 3, b'l', b'o', b'g', 0x00, 0]);
     // Memory section (id 5): 1 memory min 1
     bad_import.extend([5, 3, 1, 0x00, 1]);
-    let err = check_wasm(&bad_import).unwrap_err();
+    let err = check_plain_wasm(&bad_import, Language::Rust).unwrap_err();
     assert!(err.contains("env.log"), "{err}");
 
     // Module with one memory and no exports: fails required exports check.
     let mut missing_exports = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
     missing_exports.extend([5, 3, 1, 0x00, 1]);
-    let err = check_wasm(&missing_exports).unwrap_err();
+    let err = check_plain_wasm(&missing_exports, Language::Rust).unwrap_err();
     assert!(err.contains("does not export `memory`"), "{err}");
 }
 
@@ -752,10 +756,21 @@ impl App for TypesApp {
         .find(|p| p.extension().is_some_and(|e| e == "wasm"))
         .unwrap();
 
-    let module = build_module(
+    // Request only the three sources `account` calls (`writeSlow`, `odd`, `crash`), while passing
+    // all 7 sources `app.rs` offers so the open-time check compares against what the library offers.
+    let module = build_code_module(
         &contract::compile(contract).unwrap(),
-        &["odd".into(), "writeSlow".into()],
-        fs::read(&wasm).unwrap(),
+        &["writeSlow".into(), "odd".into(), "crash".into()],
+        &[
+            "makePair".into(),
+            "odd".into(),
+            "echo".into(),
+            "badShape".into(),
+            "writeSlow".into(),
+            "crash".into(),
+            "blocked".into(),
+        ],
+        CompiledCode::Plain(fs::read(&wasm).unwrap()),
         &parse_fetch_grants(&serde_json::from_str(&manifest).unwrap()).unwrap(),
         true,
         "account",
@@ -1231,3 +1246,5 @@ console.log(String(total));
 
 #[path = "app_data_direct_tests.rs"]
 mod direct_tests;
+#[path = "app_data_code_languages_tests.rs"]
+mod languages;

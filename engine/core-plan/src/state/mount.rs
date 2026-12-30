@@ -310,6 +310,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         split_geometry: (p.router.is_some()).then_some(split_geom),
         run: Some(evaluator),
         columns: links.selected_columns::<SELECT>(),
+        no_grid: links.product.is_some_and(|product| !product.grid),
         derives: vec![None; settled_len],
         mutation_start: p.slots.len() + resource_slots,
         graph: Bindings::new(p.slots.len() + settled + resource_slots + mutations * 2),
@@ -376,9 +377,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
     }
     #[cfg(not(exact_core_no_std))]
-    if DATA && links.data.is_some_and(|d| d.accounts) {
-        if let Some(data) = state.data.as_mut() {
-            let _ = data.enable_accounts();
+    if let (true, Some(link), Some(data)) = (DATA, links.data, state.data.as_mut()) {
+        if link.accounts {
+            let _ = data.enable_accounts(link.public_account);
         }
     }
     let guard_res = match state.routing() {
@@ -705,6 +706,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         session.styles.as_deref(),
         theme.as_ref(),
         links.regions.and_then(|r| r.descriptions),
+        state.no_grid,
         &refused_style,
     );
     let mut region = if let Some((parent, cut)) = marker {
@@ -1075,6 +1077,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
         }
+        refused_style.report(&mut journal);
         #[cfg(exact_confirm_leave)]
         if p.router.is_some() && used.contains_key("prop.confirmLeave") {
             let requests = state

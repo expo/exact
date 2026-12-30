@@ -340,8 +340,14 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(fonts)
         .chain(placed)
         .chain(routes)
+        .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
         .chain(screen)
         .chain(controls)
+        .chain(
+            exact_apple_stamp::classify::unlinked_template(plan).map(|_| SHARE_TEMPLATE.to_owned()),
+        )
+        .chain(selection::share_files_required(plan, "ios").then(|| SHARE_FILES.to_owned()))
+        .chain(exact_core_plan::host_facts::reads_frames(plan).then(|| FRAME_COUNTS.into()))
         .chain(exact_core_plan::show_file_required(plan).then(|| SHOW_FILE.to_owned()))
         .chain(
             exact_core_plan::host_facts::reads_delivery_refusal(plan)
@@ -394,6 +400,8 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
+const SHARE_FILES: &str = "host.ios.v1.share_files";
 const SHOW_FILE: &str = "host.ios.v1.show_file";
 const SHARE_READS: &str = "file:ExactShareReads.json#";
 const DRAG_READS: &str = "file:ExactDragReads.json#";
@@ -417,9 +425,11 @@ fn file_grants(
 
 const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
+const GLASS_AVAILABILITY: &str = "host.ios.v1.glass_availability";
 const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
 const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
+const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
 pub(super) fn record_ios_needs(
@@ -438,7 +448,7 @@ pub(super) fn record_ios_needs(
     }
     file_grants(&mut cfg.linked_capabilities, "host.ios.v1", bundle, plan)?;
     let worlds = publication::worlds(&manifest.json)?;
-    let shown = worlds.keys().next();
+    let shown = super::default_world(&worlds);
     let shown = shown.and_then(|first| world_table_name(exact_delivery::IOS_WORLDS, plan, first));
     cfg.linked_capabilities.extend(shown);
     let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
@@ -482,6 +492,19 @@ pub fn check_ios_update(
                 .is_some_and(|file| file.starts_with(prefix))
         })
     };
+    if needs.contains(SHARE_TEMPLATE) && !listed.contains(SHARE_TEMPLATE) {
+        return Err(format!(
+            "The update uses a share `template`. Ship a binary with the template renderer. {COPY}"
+        ));
+    }
+    if needs.contains(SHARE_FILES) {
+        if !listed.contains(SHARE_FILES) {
+            return Err(format!("The update uses `share(files=...)` without listing file sharing. Ship a binary with file sharing. {COPY}"));
+        }
+        if !has_table(SHARE_READS) && sharing::shares_files(plan, "ios", false) {
+            return Err(format!("The update uses `share(files=...)` but lists no digest for ExactShareReads.json. Grant read access in the binary or guard the share with `canShareFiles`. {COPY}"));
+        }
+    }
     if needs.contains(SHOW_FILE) {
         if !listed.contains(SHOW_FILE) {
             return Err(format!("The update uses `showFile` without listing Quick Look. Ship a binary with `showFile`. {COPY}"));
@@ -541,6 +564,9 @@ pub fn check_ios_update(
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
         )),
+        Some(name) if name == GLASS_AVAILABILITY => Err(format!(
+            "The update reads liquidGlassAvailable. Ship a binary that reads this field from exactViewport(). {COPY}"
+        )),
         Some(name) if name == SCREEN_TURN => Err(format!(
             "The update reads orientationType or orientationAngle. Ship a binary that reads either field from exactViewport(). {COPY}"
         )),
@@ -549,6 +575,9 @@ pub fn check_ios_update(
         )),
         Some(name) if name == SWIPE_TOGGLES => Err(format!(
             "The update needs handlers.swipe-toggle to report row gestures. Ship a binary with swipe reporting. {COPY}"
+        )),
+        Some(name) if name == FRAME_COUNTS => Err(format!(
+            "The update reads exactFrames(). Ship a binary that links the window counter. {COPY}"
         )),
         Some(name) if name.starts_with(PLACED_KIND) => Err(format!(
             "The update reads a widget without listing {name}. {COPY}"
@@ -882,6 +911,10 @@ fn archive_variant(
         (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
         (account.is_some_and(|a| a.archive.page), "-page"),
         (
+            account.is_some_and(|a| a.archive.frame_counts),
+            "-frame-counts",
+        ),
+        (
             account.is_some_and(|a| a.origin.account_secrets),
             "-secrets",
         ),
@@ -1009,7 +1042,11 @@ fn archive_variant(
             (account.search_tokens, "exact_search_tokens"),
             (account.archive.root_settings, "exact_root_settings"),
             (account.archive.wall_clock, "exact_wall_clock"),
-            (account.archive.page, "exact_page"),
+            (
+                account.archive.page || account.archive.frame_counts,
+                "exact_page",
+            ),
+            (account.archive.frame_counts, "exact_frame_counts"),
             (account.update_script, "exact_update_script"),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),

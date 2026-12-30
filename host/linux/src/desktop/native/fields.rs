@@ -431,9 +431,20 @@ impl Drop for FieldEdit {
 const NODE: &str = "exact-node";
 
 /// Let the window name `widget`'s node when the focus moves.
-pub(super) fn name_node(widget: &Widget, target: Target) {
+pub(in crate::desktop) fn name_node(widget: &Widget, target: Target) {
     // SAFETY: `NODE` holds a `(u32, u32)` written and read only on this GTK thread.
     unsafe { widget.set_data(NODE, (target.node, target.generation)) }
+}
+
+/// The widget of an element, in or below `widget`.
+pub(in crate::desktop) fn named(widget: &Widget, target: Target) -> Option<Widget> {
+    // SAFETY: As in `name_node`. The value is copied before GTK can drop it.
+    let node = unsafe { widget.data::<(u32, u32)>(NODE).map(|node| *node.as_ref()) };
+    if node == Some((target.node, target.generation)) {
+        return Some(widget.clone());
+    }
+    std::iter::successors(widget.first_child(), WidgetExt::next_sibling)
+        .find_map(|child| named(&child, target))
 }
 
 /// The node of the widget with the window's focus, or of the nearest one around it, with its

@@ -50,7 +50,7 @@ mod components_frames;
 mod components_inputs;
 mod components_styles;
 mod components_svg_tint;
-pub use collection::check_collection_port;
+pub use collection::{check_collection_port, strip_reorder_refusal};
 mod color_profile;
 mod contain;
 mod containment;
@@ -83,6 +83,7 @@ mod font_axes;
 mod fonts;
 pub mod formats;
 mod frames;
+pub use frames::app_file;
 mod gesture_handlers;
 mod grouped;
 mod handlers;
@@ -154,7 +155,7 @@ pub mod termination;
 mod text_children;
 mod theme;
 mod timers;
-pub use timers::{timer_interval, VISIT_TIMER_SLOT};
+pub use timers::timer_interval;
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
@@ -174,7 +175,7 @@ pub use error::{LowerError, OPERAND_LIMIT};
 pub use fields::Profile;
 pub use identity::compiler_identity;
 use lint::unknown_tag;
-pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views};
+pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views, shown};
 pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
@@ -741,6 +742,11 @@ fn lower_body<'a>(
         l.slots.push(id);
     }
     l.declare_routes(file);
+    if l.cx.shortcut_platform == Some("macos") {
+        if let Some(split) = file.routes.iter().flat_map(|r| &r.rows).find(|r| r.split) {
+            l.declare_pane_slots(split.span)?;
+        }
+    }
     for (i, d) in root.derives.iter().enumerate() {
         let ty = l.ty_id(&root_types.derives[i])?;
         let id = l.b.derive(&d.name, ty, placeholder);

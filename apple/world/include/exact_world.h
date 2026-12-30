@@ -82,6 +82,11 @@ bool exact_world_key_usage(
     bool down,
     double timestamp_s);
 
+/* Returns whether the world ended and writes the current Shake generation,
+   zero while disabled. A shake carries the generation that started the reading. */
+bool exact_world_status(ExactWorldHandle *handle, uint32_t *shake_generation);
+bool exact_world_shake(ExactWorldHandle *handle, uint32_t generation, double timestamp_s);
+
 /* When the input queue is ready, write whether player zero binds a controller
    and return true. A mount that requests controllers wakes the view at readiness. */
 bool exact_world_gamepad_ready(ExactWorldHandle *handle, bool *enabled);

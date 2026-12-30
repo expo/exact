@@ -92,6 +92,21 @@ pub fn may_hold_column_basis(info: &NodeInfo<'_>) -> bool {
     info.deps.reads_basis(0, false) && info.hints.unproven_natural_height != 0
 }
 
+/// Whether a box in `node` has a length that is a percentage of a height, such as the `flex-basis`
+/// of a column's item.
+pub fn holds_percentage_height(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+    let info = tree.node_info(node);
+    let s = info.style;
+    let column =
+        s.flex_direction.is_column() && matches!(s.display, Display::Flex | Display::InlineFlex);
+    info.children.iter().any(|&child| {
+        let info = tree.node_info(child);
+        info.deps.reads_basis(1, false)
+            || column && info.style.flex_basis.reads_basis(tree.calc_table())
+            || may_hold_column_basis(&info) && holds_percentage_height(tree, child)
+    })
+}
+
 /// Whether an item of a column asks for the space its siblings leave, from a basis of `0%`. The
 /// only growing one takes it whether that basis is its content height or zero.
 pub fn fills_column(s: &BoxStyle, calc: &CalcTable) -> bool {
@@ -135,6 +150,136 @@ pub fn gives_items_height(s: &BoxStyle) -> bool {
         Display::Flex | Display::InlineFlex => s.flex_wrap == FlexWrap::Nowrap,
         _ => true,
     }
+}
+
+/// Whether a box in the one of `info`, or its own gap, reads its size on `axis`: laid out at its
+/// content's size, it can then change once that is given. `same_height`: nothing made it higher or
+/// lower than its content. What lies deeper than 16 levels counts as a reader.
+pub fn reads_percent_inside(
+    tree: &dyn LayoutTree,
+    info: &NodeInfo<'_>,
+    axis: usize,
+    same_height: bool,
+) -> bool {
+    reads_percent_within(tree, info, axis, same_height, 16)
+}
+
+fn reads_percent_within(
+    tree: &dyn LayoutTree,
+    &NodeInfo {
+        style: node_s,
+        children,
+        ..
+    }: &NodeInfo<'_>,
+    axis: usize,
+    same_height: bool,
+    levels: u8,
+) -> bool {
+    let calc = tree.calc_table();
+    if node_s.gap[axis].reads_basis(calc) {
+        return true;
+    }
+    // A percentage in a grid refers to a row, and the grid fitted its rows to the height it has.
+    if axis == 1 && node_s.display == Display::Grid {
+        return false;
+    }
+    let col_flex = axis == 1
+        && matches!(node_s.display, Display::Flex | Display::InlineFlex)
+        && node_s.flex_direction.is_column();
+    // The only growing item of a line that does not overflow takes the space its siblings
+    // leave, whether its `0%` basis is its content height or zero (CSS Flexbox 1 §9.7).
+    let keeps_height = same_height && col_flex && node_s.flex_wrap == FlexWrap::Nowrap;
+    // The item of a row is as high as its content or its line, and the child of a block as its
+    // content. Neither changes where the box around it keeps its size. Widths are left out: to
+    // count one as read costs at most a second layout.
+    let ends = axis == 1 && !col_flex && matches!(node_s.display, Display::Block | Display::Flex);
+    let sole_grower = || children.iter().filter(|&&c| grows(tree, c)).count() == 1;
+    for &ch in children {
+        // Without a reader in the summary, only the basis of a column's item can read a height.
+        // It is then counted as a width.
+        let info = tree.node_info(ch);
+        let counted = info.deps.reads_basis(axis, false);
+        if !counted
+            && (axis == 0
+                || !info.deps.reads_basis(0, false)
+                || !col_flex && !may_hold_column_basis(&info))
+        {
+            continue;
+        }
+        let cs = info.style;
+        // An absolute box resolves percentages against its containing block's final size.
+        if cs.display == Display::None
+            || matches!(cs.position, Position::Absolute | Position::Fixed)
+        {
+            continue;
+        }
+        let basis = col_flex && (cs.flex_basis.reads_basis(calc) || cs.flex_basis.is_stretch());
+        let fills = basis && keeps_height && fills_column(cs, calc) && sole_grower();
+        if basis && !fills {
+            return true;
+        }
+        if !counted && (info.children.is_empty() || !may_hold_column_basis(&info)) {
+            continue;
+        }
+        if cs.writing.mode != WritingMode::HorizontalTb {
+            return true;
+        }
+        let in_flow = |s: &BoxStyle| s.display != Display::None && crate::in_flow(s);
+        let full = keeps_height
+            && counted
+            && keeps_item_full(node_s)
+            && is_full_height(cs)
+            && children.iter().filter(|&&c| in_flow(tree.style(c))).count() == 1;
+        let reads_itself = if !counted || full {
+            false
+        } else if fills {
+            reads_block_basis_beside_height(cs, calc)
+        } else if axis == 1 {
+            own_reads_block_basis(cs, col_flex, calc)
+        } else {
+            let own = cs.dependencies(calc);
+            own.percentage[0] != 0 || own.calc[0] != 0
+        };
+        if reads_itself {
+            return true;
+        }
+        // A box whose width follows from a height can have another one once the row around it is
+        // given its height. A block gives that only to percentages, and the lines of a wrapping row
+        // stay as high as their items.
+        if ends && (info.hints.intrinsic_depends_on_block == 0 || !gives_items_height(node_s)) {
+            continue;
+        }
+        // A flex basis replaces the height of a column's item.
+        if cs.size[axis].is_nonneg_finite_px()
+            && (!col_flex || cs.flex_basis.is_auto())
+            && matches!(
+                cs.display,
+                Display::Block | Display::Flex | Display::Grid | Display::GridLanes
+            )
+            && !cs.uses_ratio()
+            && !matches!(cs.min_size[axis], LengthValue::Keyword(_))
+            && !matches!(cs.max_size[axis], LengthValue::Keyword(_))
+            && cs.flex_item_keywords == FlexItemKeywords::default()
+        {
+            continue;
+        }
+        // No sibling that shares the column's height reads it, so this one keeps its own.
+        let same_height = keeps_height
+            && (fills
+                || full
+                || cs.size[1].is_auto() && (cs.flex_basis.is_auto() || cs.flex_basis.is_zero_px()))
+            && cs.max_size[1].is_auto();
+        if levels == 0 || reads_percent_within(tree, &info, axis, same_height, levels - 1) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether an item grows in the line it stands in.
+pub fn grows(tree: &dyn LayoutTree, item: NodeKey) -> bool {
+    let s = tree.style(item);
+    s.flex_grow > 0. && s.display != Display::None && in_flow(s)
 }
 
 /// Whether `s`'s own block-axis properties read its parent's block percentage/calc basis,
@@ -266,7 +411,10 @@ pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDep
         && s.position != Position::Fixed
         && s.float == FloatSide::None
         && s.writing.mode == WritingMode::HorizontalTb
-        && matches!(s.leaf_sizing, LeafSizing::Intrinsic | LeafSizing::BlockText)
+        && matches!(
+            s.leaf_sizing,
+            LeafSizing::Intrinsic | LeafSizing::BlockText | LeafSizing::Button
+        )
         && !s.uses_ratio()
         && (s.size[1].is_auto() || s.size[1].is_nonneg_finite_px())
         && (s.min_size[1].is_auto() || s.min_size[1].is_nonneg_finite_px())
@@ -724,7 +872,8 @@ pub fn stretches_a_ratio(
     // Percentages in the content take the height from the ratio, until the item is stretched to a
     // height that is given.
     let refills = |child: NodeKey, cs: &BoxStyle| {
-        cs.aspect_ratio.is_some() && tree.deps(child).reads_basis(1, false)
+        cs.aspect_ratio.is_some()
+            && (tree.deps(child).reads_basis(1, false) || holds_percentage_height(tree, child))
     };
     let widens = |&child: &NodeKey| {
         let cs = tree.style(child);

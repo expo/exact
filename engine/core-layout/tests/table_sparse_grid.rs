@@ -733,6 +733,49 @@ fn column_percentages_widen_a_nested_table_only_when_it_fits_itself() {
     }
 }
 
+/// The anonymous table around the rows of a table that has a `display` of its own leaves out the
+/// percentages of its columns where that table would. The numbers are those of both browsers
+/// compared.
+#[test]
+fn column_percentages_do_not_widen_the_anonymous_table_in_a_flex_container_or_a_grid() {
+    use LayoutKind::{Container, Table, TableBody, TableCell, TableRow};
+    let display = |display| [rule(StylePropId::DISPLAY, StyleValue::Display(display))];
+    let share = [rule(StylePropId::WIDTH, StyleValue::Percent(2000))];
+    let content = |width| [px(StylePropId::WIDTH, width), px(StylePropId::HEIGHT, 10)];
+    let (small, large) = (content(20), content(60));
+    let [flex, grid, block] = [Display::Flex, Display::Grid, Display::Block].map(display);
+    let start = [
+        grid[0].clone(),
+        rule(StylePropId::JUSTIFY_ITEMS, StyleValue::Keyword(2)),
+    ];
+    for (around, table, width) in [
+        (&[][..], &flex[..], 90),
+        (&[], &start, 90),
+        (&flex, &block, 90),
+        (&[], &block, 116),
+    ] {
+        let parts = [
+            (None, Container, around, 1),
+            (Some(0), Table, table, 1),
+            (Some(1), TableBody, &[], 1),
+            (Some(2), TableRow, &[], 1),
+            (Some(3), TableCell, &share, 1),
+            (Some(4), Container, &small, 1),
+            (Some(3), TableCell, &[], 1),
+            (Some(6), Container, &large, 1),
+        ];
+        // The row leaves out the spacing at both ends.
+        assert_eq!(boxes(&parts)[3].width, (width - 4) * 64, "{table:?}");
+        // The same once the box around it has become what it is.
+        let before = [&[(None, Container, &[][..], 1)], &parts[1..]].concat();
+        let (mut session, slots) = mounted(&before);
+        session
+            .turn(|t| t.set_layout_style(slots[0], site(around)))
+            .unwrap();
+        assert_eq!(rects(&session, &slots), boxes(&parts), "{table:?}");
+    }
+}
+
 /// A table's first baseline is the furthest content edge of the cells that start in its
 /// first row, within that row, and never its caption. The numbers are Chromium's: where the
 /// bottom of a box beside the table stands.

@@ -82,6 +82,15 @@ pub(crate) fn collection_product(
     compiled: &contract::CompiledCollection,
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
+    if let Some((lang, _)) = exact_apple_tool::build::app_code::detect_for(
+        dir,
+        exact_apple_tool::build::app_code::Host::Macos,
+    )? {
+        return Err(format!(
+            "Use {} in a standalone app without collections.",
+            lang.file_name()
+        ));
+    }
     let collection = &compiled.plan;
     reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
         "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
@@ -92,14 +101,8 @@ pub(crate) fn collection_product(
     };
     let config = MacosAppConfig::load(dir)?;
     let plan = collection.plan();
-    let selected = crate::select::select_with_modules(
-        plan,
-        &config,
-        false,
-        local::has_views(plan),
-        local::has_calls(plan),
-        true,
-    );
+    let selected =
+        crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
@@ -436,15 +439,24 @@ pub(super) fn plan_refusals(
                 "Use a text field or an app-owned native view for this control.",
             );
         }
-        if last_prop(plan, &node, PropId::AccessibilityAction)
+        if let Some(action) = last_prop(plan, &node, PropId::AccessibilityAction)
             .and_then(|b| literal_string(plan, b.expr))
-            == Some(exact_schema::AccessibilityAction::MagicTap.name())
+            .and_then(exact_schema::AccessibilityAction::from_name)
         {
-            refuse(
-                "host.macos.magic-tap".into(),
-                "AppKit cannot handle Magic Tap.".into(),
-                r#"Remove `-exact-accessibility-action="magic-tap"` and keep the visible button."#,
-            );
+            use exact_schema::AccessibilityAction;
+            match action {
+                AccessibilityAction::Escape => {}
+                AccessibilityAction::MagicTap => refuse(
+                    "host.macos.magic-tap".into(),
+                    "AppKit cannot handle Magic Tap.".into(),
+                    r#"Remove `-exact-accessibility-action="magic-tap"` and keep the visible button."#,
+                ),
+                AccessibilityAction::PageNext => refuse(
+                    "host.macos.page-next".into(),
+                    "AppKit cannot turn pages during continuous reading.".into(),
+                    r#"Remove `-exact-accessibility-action="page-next"` and keep the visible button."#,
+                ),
+            }
         }
         let Some(binding) = last_prop(plan, &node, PropId::AccessibilityRole) else {
             continue;
@@ -528,6 +540,19 @@ pub(super) fn plan_refusals(
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
         ));
     }
+    if is_origin {
+        for (used, key) in [
+            (
+                exact_core_plan::calls_command(plan, "canOpenURL"),
+                "command.canOpenURL",
+            ),
+            (crate::select::url_replies(plan), "command.openURL.reply"),
+        ] {
+            if used {
+                out.push(keyed(key, format_refusal_guidance(key).1.unwrap()));
+            }
+        }
+    }
     if is_origin && crate::select::uses_page_zoom(plan) {
         out.push(keyed(
             format!("command.{}", exact_core_plan::PAGE_ZOOM_COMMAND),
@@ -582,6 +607,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_start(plan) {
+            out.push(keyed(
+                "video.-exact-video-start",
+                "Remove `-exact-video-start` or build a standalone Mac app.",
+            ));
+        }
         if exact_core_plan::native_tables::video_poster(plan) {
             out.push(keyed(
                 "video.poster",
@@ -827,6 +858,15 @@ fn has_drag_strip(plan: &Plan) -> bool {
     true
 }
 
+pub(super) fn check_widget_account(
+    packages: &local::Packages,
+    account: bool,
+) -> Result<(), String> {
+    reject_if!(account && packages.declared_widgets().is_some() =>
+        "Mac widgets cannot publish account collection data. Remove the Mac widget families.".into());
+    Ok(())
+}
+
 // Scroll selection changes only node kinds. Reuse the manifest and preflight
 // for one plan, then check workspace roles and product links on each variant.
 fn macos_checker<'a>(
@@ -867,19 +907,20 @@ fn macos_checker<'a>(
                 if is_origin && contract::Manifest::read(app_dir).map_err(general)?.maps_spotlight() {
                     return Err(general("app.spotlight needs a standalone Mac app. Remove the provider or build without collections.".into()));
                 }
-                local::check_macos(plan, app_dir).map_err(|errors| {
+                let packages = local::check_macos(plan, app_dir, map).map_err(|errors| {
                     errors
                         .into_iter()
                         .map(|e| refusal(e.message, e.node))
                         .collect::<Vec<_>>()
                 })?;
+                check_widget_account(&packages, account).map_err(general)?;
                 // Give the playback remedy before the general refusal for calls in a collection.
                 if is_origin {
                     if let Some(refusal) = audio_level_refusal(plan, true) {
                         return Err(vec![refusal]);
                     }
                 }
-                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release)
+                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release, packages.declared_widgets())
                     .map_err(|refusal| vec![refusal])?;
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;
@@ -933,7 +974,7 @@ pub fn refusal_guidance<'a>(
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
     if key == "value.style.animation_timeline" {
-        return Some("On macOS, name a horizontal swipe with `-exact-drag-timeline` and use that name in `animation-timeline`, or remove the timeline to play by time.".into());
+        return Some("On macOS, use `view()` or `view(x)` to follow the element. For insets, name a `view-timeline`. To follow a scroller or horizontal swipe, use the name from `scroll-timeline` or `-exact-drag-timeline`.".into());
     }
     exact_apple_tool::admit::refusal_guidance(plan, key, sites)
 }

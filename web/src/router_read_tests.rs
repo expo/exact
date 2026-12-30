@@ -672,6 +672,8 @@ fn cold_visits(rows: &str, urls: &[&str], expected: &[(usize, bool)]) {
             None,
             &[],
             false,
+            None,
+            false,
             &mut attrs,
         );
         let column = format!(r#"data-route-col="{col}""#);

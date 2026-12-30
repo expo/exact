@@ -454,6 +454,24 @@ fn filtered<const N: usize>(pixels: [u32; N], weights: [u32; N], scale: u32) -> 
     channel(24) | channel(16) | channel(8) | ((coverage + scale / 2) / scale)
 }
 
+#[cfg(feature = "smooth-pictures")]
+fn thumbnail(samples: [u32; 64]) -> u32 {
+    // Two 16-bit lanes hold 64 * 255 + 32 each, including rounding.
+    // Only a fully opaque block can reach the maximum alpha sum.
+    let sum = |shift: u32| {
+        samples
+            .iter()
+            .map(|p| (p >> shift) & 0x00ff_00ff)
+            .sum::<u32>()
+    };
+    let green_alpha = sum(0);
+    if green_alpha & 0xffff == 255 * 64 {
+        let mean = |p: u32| ((p + 0x0020_0020) >> 6) & 0x00ff_00ff;
+        return (mean(sum(8)) << 8) | mean(green_alpha);
+    }
+    filtered(samples, [1; 64], 64)
+}
+
 /// Centre the fitted picture in its box, before snapping to display pixels.
 pub(crate) fn image_box(fit: u32, w: i32, h: i32, iw: f64, ih: f64) -> [f64; 4] {
     let (w, h) = (f64::from(w), f64::from(h));
@@ -603,15 +621,14 @@ impl Frame {
                     // Where the inner curves cross, the row has no hole, and the sides meet halfway.
                     let split = from.min(from.midpoint(to));
                     let split = split.clamp(inner.x, inner.x + inner.w);
-                    for (x, pixel) in (x..).zip(row) {
-                        if !(from..to).contains(&x) {
-                            let mut inked = *pixel;
-                            blend(&mut inked, if x < split { left } else { right });
-                            // The rim blends later, so this is the border's share of the box alone.
-                            let whole = shape.share(x).max(1);
-                            let border = whole.saturating_sub(hole.share(x));
-                            rim::mix(pixel, inked, border * 255 / whole);
-                        }
+                    for column in rim::edges(x, x + row.len() as i32, (from, to)) {
+                        let pixel = &mut row[(column - x) as usize];
+                        let mut inked = *pixel;
+                        blend(&mut inked, if column < split { left } else { right });
+                        // The rim blends later, so this is the border's share of the box alone.
+                        let whole = shape.share(column).max(1);
+                        let border = whole.saturating_sub(hole.share(column));
+                        rim::mix(pixel, inked, border * 255 / whole);
                     }
                     return;
                 }
@@ -689,19 +706,14 @@ impl Frame {
         let mut under = Vec::new();
         for y in area.y..area.y + area.h {
             let rim = rim::Rim::new(shapes, y);
-            let ((from, to), (left, right)) = (rim.touched(), rim.filled());
+            let (from, to) = rim.touched();
             if from == to {
                 continue;
             }
             let row = &mut self.pixels[y as usize * self.width as usize..];
             let row = &mut row[from as usize..to as usize];
-            let edge = |x: &i32| !(left..right).contains(x);
             under.clear();
-            under.extend(
-                (from..to)
-                    .filter(edge)
-                    .map(|x| (x, row[(x - from) as usize])),
-            );
+            under.extend(rim::edges(from, to, rim.filled()).map(|x| (x, row[(x - from) as usize])));
             paint(from, y, row);
             for &(x, before) in &under {
                 let pixel = &mut row[(x - from) as usize];
@@ -715,7 +727,8 @@ impl Frame {
     /// frame pixels across.
     pub fn text(&mut self, text: &str, x: i32, y: i32, scale: u32, clip: Clip, rgba: u32) {
         self.materialize();
-        let visible = clip.rect.intersect(self.bounds());
+        let clip = clip.within(self.bounds());
+        let visible = clip.rect;
         let bottom = i64::from(y) + i64::from(font::LINE) * i64::from(scale);
         if visible.is_empty() || y >= visible.y + visible.h || bottom <= i64::from(visible.y) {
             return;
@@ -725,13 +738,26 @@ impl Frame {
             && clip.round.is_none()
             && y >= visible.y
             && bottom <= i64::from(visible.y + visible.h);
+        // The clip crosses each row at the same columns for every glyph.
+        // Scaled dots, smooth corners and tracked tiles still need fill.
+        let clipped = scale == 1
+            && !direct
+            && !cfg!(feature = "drawn-tiles")
+            && !(cfg!(feature = "frames") && clip.round.is_some());
+        let spans: Option<[_; font::LINE as usize]> = clipped
+            .then(|| std::array::from_fn(|i| clip.columns(y + i as i32, 0, self.width as i32)));
         let cell_width = i64::from(u16::BITS) * i64::from(scale);
-        let (scale, mut pen) = (scale as i32, x);
+        let (scale, mut next) = (scale as i32, x);
         for character in text.chars() {
+            let pen = next;
             if pen >= visible.x + visible.w {
                 break;
             }
             let (advance, rows) = font::glyph(character);
+            next += advance as i32 * scale;
+            if i64::from(pen) + cell_width <= i64::from(visible.x) {
+                continue;
+            }
             // An opaque cell entirely inside a rectangular clip can write
             // its set bits directly. Each font row starts at the high bit.
             if direct && pen >= visible.x && visible.x + visible.w - pen >= 16 {
@@ -746,16 +772,37 @@ impl Frame {
                     }
                     base += self.width as usize;
                 }
-            } else if i64::from(pen) + cell_width > i64::from(visible.x) {
-                for (line, bits) in rows.iter().enumerate().filter(|(_, bits)| **bits != 0) {
-                    for column in (0..16).filter(|column| bits & 0x8000 >> column != 0) {
-                        let dot =
-                            Rect::new(pen + column * scale, y + line as i32 * scale, scale, scale);
-                        self.fill(dot, SQUARE, clip, rgba);
+            } else if let Some(spans) = &spans {
+                for (line, (&row, &(left, right))) in rows.iter().zip(spans).enumerate() {
+                    let mut bits = row;
+                    while bits != 0 {
+                        let x = pen + (15 - bits.trailing_zeros()) as i32;
+                        if (left..right).contains(&x) {
+                            let at = (y + line as i32) as usize * self.width as usize + x as usize;
+                            blend(&mut self.pixels[at], rgba);
+                        }
+                        bits &= bits - 1;
+                    }
+                }
+            } else {
+                // Adjacent dots of one row fill a single rectangle.
+                for (line, &row) in rows.iter().enumerate() {
+                    let mut bits = u32::from(row);
+                    while bits != 0 {
+                        let gap = bits.trailing_zeros();
+                        let count = (bits >> gap).trailing_ones();
+                        let x = pen + (16 - gap - count) as i32 * scale;
+                        let y = y + line as i32 * scale;
+                        self.fill(
+                            Rect::new(x, y, count as i32 * scale, scale),
+                            SQUARE,
+                            clip,
+                            rgba,
+                        );
+                        bits &= u32::MAX << (gap + count);
                     }
                 }
             }
-            pen += advance as i32 * scale;
         }
     }
 
@@ -847,7 +894,7 @@ impl Frame {
         let invalid = w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len());
         let alpha = layer.0;
         #[cfg(feature = "smooth-pictures")]
-        let (mask, clip, draw) = {
+        let (mask, clip, circular, draw) = {
             let background = layer.1;
             // A cover image can extend past its circular box.
             // Crop to that box, but keep sampling relative to the full picture.
@@ -903,7 +950,7 @@ impl Frame {
                     blend(pixel, faded(rgba, alpha));
                 }
             };
-            (mask, clip, draw)
+            (mask, clip, circular, draw)
         };
         if invalid {
             return;
@@ -922,7 +969,19 @@ impl Frame {
         self.rows(mask, clip.within(dest), |x, y, row| {
             let src_y = (y - dest.y) as usize * h / dest.h as usize;
             let samples = &src.pixels[src_y * w..][..w];
-            for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
+            let start = (x - dest.x) as usize;
+            #[cfg(feature = "smooth-pictures")]
+            if w == width && alpha == 255 && !circular {
+                let span = &samples[start..][..row.len()];
+                // An opaque span needs only a change of channel order.
+                if span.iter().fold(u32::MAX, |all, pixel| all & pixel) & 255 == 255 {
+                    for (pixel, rgba) in row.iter_mut().zip(span) {
+                        *pixel = opaque(*rgba);
+                    }
+                    return;
+                }
+            }
+            for (dx, pixel) in (start..).zip(row) {
                 let src_x = if w == width { dx } else { dx * w / width };
                 #[cfg(feature = "smooth-pictures")]
                 draw(pixel, samples[src_x], dx, (y - dest.y) as usize);
@@ -951,8 +1010,11 @@ impl Frame {
                 let rows = taps(src.height, dest.h, j).map(|y| y * w);
                 for (i, pixel) in pixels {
                     let columns = taps(src.width, dest.w, i);
-                    let samples = std::array::from_fn(|n| src.pixels[rows[n / 8] + columns[n % 8]]);
-                    paint(pixel, filtered(samples, [1024; 64], 65536), i, j);
+                    let mut samples = [0; 64];
+                    for (row, base) in samples.chunks_exact_mut(8).zip(rows) {
+                        row.copy_from_slice(&columns.map(|x| src.pixels[base + x]));
+                    }
+                    paint(pixel, thumbnail(samples), i, j);
                 }
             } else {
                 let (top, bottom, fy) = axis(dy, h, j);

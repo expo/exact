@@ -9,16 +9,48 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 
+#[cfg(feature = "picture-cache")]
+mod cache;
+
+#[cfg(feature = "picture-cache")]
+impl super::Reads {
+    pub fn cached(
+        root: std::path::PathBuf,
+        policy: exact_linux_api::PictureCache,
+    ) -> Result<Self, String> {
+        let path = root.display().to_string();
+        let cache = cache::Cache::open(root, policy)
+            .map_err(|e| format!("Cannot open pictureCache in {path}: {e}"))?;
+        let mut reads = Self::open()?;
+        Arc::get_mut(&mut reads.pictures).unwrap().cache = Some(Box::new(cache));
+        Ok(reads)
+    }
+}
+
 const MOST: usize = 16 << 20;
 const WORKERS: usize = 4;
 
 struct Fetch {
+    #[cfg(feature = "picture-cache")]
+    entry: Option<cache::Entry>,
     url: String,
     headers: Vec<(String, String)>,
     answer: HttpAnswer,
 }
 
 type Forget = Box<dyn Fn(&str) + Send>;
+type Preview = Arc<dyn Fn(&str, exact_linux_api::Raster) + Send + Sync>;
+
+#[derive(Default)]
+struct Display {
+    forget: Option<Forget>,
+    preview: Option<(u32, Preview)>,
+}
+
+struct Checked {
+    size: (u32, u32),
+    preview: Option<(Preview, exact_linux_api::Raster)>,
+}
 
 /// Decodes a HEIC or AVIF still and gives its upright size.
 type Codec = Box<dyn Fn(&[u8]) -> Result<(u32, u32), String> + Send>;
@@ -32,24 +64,14 @@ struct Held {
 #[derive(Default)]
 struct Store {
     held: Mutex<Held>,
-    forget: Mutex<Option<Forget>>,
+    display: Mutex<Option<Box<Display>>>,
     /// One worker at a time decodes with it, because a codec holds the whole photo.
     codec: Mutex<Option<Codec>>,
 }
 
 impl Store {
     /// Keep the bytes until the resource lets go of `picture`, and answer with its `Image`.
-    fn keep(self: &Arc<Self>, picture: &Picture, bytes: Vec<u8>) -> Reply {
-        let (width, height) = match self.size(&bytes) {
-            Ok(size) => size,
-            Err(error) => {
-                eprintln!("A source answered no picture that can be shown: {error}");
-                return Reply::Failed {
-                    kind: FailureKind::Decode,
-                    message: "the reply is no picture".into(),
-                };
-            }
-        };
+    fn keep(self: &Arc<Self>, picture: &Picture, bytes: Vec<u8>, checked: Checked) -> Reply {
         let key = {
             let mut held = self.held.lock().unwrap();
             held.last += 1;
@@ -57,6 +79,10 @@ impl Store {
             held.files.insert(key.clone(), bytes.into());
             key
         };
+        let (width, height) = checked.size;
+        if let Some((preview, pixels)) = checked.preview {
+            preview(&key, pixels);
+        }
         let body = format!(r#"{{"src":"{key}","width":{width},"height":{height}}}"#);
         let store = Arc::downgrade(self);
         picture.on_release(move || {
@@ -72,19 +98,39 @@ impl Store {
     }
 
     /// The upright size of a picture that decodes to its end with the decoder that will show it.
-    fn size(&self, bytes: &[u8]) -> Result<(u32, u32), String> {
+    fn check(&self, bytes: &[u8]) -> Result<Checked, String> {
         if !exact_linux_api::heif(bytes) {
             // A box of one pixel has a large JPEG reduced the most.
-            return exact_linux_api::own_still(bytes, (1, 1)).map(|still| still.natural);
+            let still = exact_linux_api::own_still(bytes, (1, 1))?;
+            let size = still.natural;
+            let preview = self
+                .display
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|display| display.preview.as_ref())
+                .filter(|(edge, _)| !still.large && size.0.max(size.1) <= *edge)
+                .map(|(_, preview)| (preview.clone(), still.raster));
+            return Ok(Checked { size, preview });
         }
         exact_linux_api::heif_fits(bytes)?;
         let codec = self.codec.lock().unwrap_or_else(PoisonError::into_inner);
-        codec.as_ref().ok_or("this host has no codec for it")?(bytes)
+        let size = codec.as_ref().ok_or("this host has no codec for it")?(bytes)?;
+        Ok(Checked {
+            size,
+            preview: None,
+        })
     }
 
     fn release(&self, key: &str) {
         self.held.lock().unwrap().files.remove(key);
-        if let Some(forget) = &*self.forget.lock().unwrap() {
+        if let Some(forget) = self
+            .display
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|display| display.forget.as_ref())
+        {
             forget(key);
         }
     }
@@ -92,6 +138,8 @@ impl Store {
 
 /// A page of pictures waits in a queue of its own, so it cannot fill the one of the data reads.
 pub struct SourcePictures {
+    #[cfg(feature = "picture-cache")]
+    pub(crate) cache: Option<Box<cache::Cache>>,
     store: Arc<Store>,
     agent: ureq::Agent,
     queue: Mutex<Option<mpsc::Sender<Fetch>>>,
@@ -100,6 +148,8 @@ pub struct SourcePictures {
 impl SourcePictures {
     pub(super) fn new(agent: ureq::Agent) -> Self {
         let pictures = Self {
+            #[cfg(feature = "picture-cache")]
+            cache: None,
             store: Arc::default(),
             agent,
             queue: Mutex::default(),
@@ -124,16 +174,40 @@ impl SourcePictures {
         self.store.held.lock().unwrap().files.len()
     }
 
+    /// Offer a complete raster to the display before queuing its answer.
+    pub fn preview_with(&self, edge: u32, preview: Preview) {
+        self.store
+            .display
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .preview = Some((edge, preview));
+    }
+
     /// Call `forget` with the address of each picture that a resource lets go of.
     pub fn forget_with(&self, forget: Forget) {
-        *self.store.forget.lock().unwrap() = Some(forget);
+        self.store
+            .display
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .forget = Some(forget);
     }
 
     pub(super) fn submit(&self, work: &Work<Capability>, answer: HttpAnswer) {
+        self.submit_source(work, answer, "");
+    }
+
+    pub(crate) fn submit_source(&self, work: &Work<Capability>, answer: HttpAnswer, _source: &str) {
         if !sendable(work) {
             return answer.give(refused("a picture needs a GET to its declared address"));
         }
         let fetch = Fetch {
+            #[cfg(feature = "picture-cache")]
+            entry: self
+                .cache
+                .as_ref()
+                .and_then(|cache| cache.entry(_source, &work.url, work.forced)),
             url: work.url.clone(),
             headers: work.headers.clone(),
             answer,
@@ -172,6 +246,15 @@ impl SourcePictures {
 
 impl Store {
     fn fetch(self: &Arc<Self>, agent: &ureq::Agent, fetch: &Fetch) -> Result<Reply, ureq::Error> {
+        let Some(picture) = fetch.answer.picture() else {
+            return Ok(refused("the request wants no picture"));
+        };
+        #[cfg(feature = "picture-cache")]
+        if let Some(bytes) = fetch.entry.as_ref().and_then(cache::Entry::load) {
+            if let Ok(checked) = self.check(&bytes) {
+                return Ok(self.keep(picture, bytes, checked));
+            }
+        }
         let mut request = allow(agent.get(&fetch.url), fetch.answer.limit);
         for (name, value) in &fetch.headers {
             request = request.header(name, value);
@@ -180,13 +263,26 @@ impl Store {
         if !reply.status().is_success() {
             return response(reply);
         }
-        let Some(picture) = fetch.answer.picture() else {
-            return Ok(refused("the request wants no picture"));
+        #[cfg(feature = "picture-cache")]
+        let save = fetch.entry.as_ref().filter(|_| cache::permitted(&reply));
+        let Some(bytes) = body(reply, &fetch.answer)? else {
+            return Ok(refused("the picture is larger than 16 MiB"));
         };
-        Ok(match body(reply, &fetch.answer)? {
-            Some(bytes) => self.keep(picture, bytes),
-            None => refused("the picture is larger than 16 MiB"),
-        })
+        let checked = match self.check(&bytes) {
+            Ok(checked) => checked,
+            Err(error) => {
+                eprintln!("A source answered no picture that can be shown: {error}");
+                return Ok(Reply::Failed {
+                    kind: FailureKind::Decode,
+                    message: "the reply is no picture".into(),
+                });
+            }
+        };
+        #[cfg(feature = "picture-cache")]
+        if let Some(entry) = save.filter(|_| !fetch.answer.closed()) {
+            entry.save(&bytes);
+        }
+        Ok(self.keep(picture, bytes, checked))
     }
 }
 

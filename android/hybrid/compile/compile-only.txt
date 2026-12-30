@@ -8,6 +8,7 @@ AtomsStubKt.class
 BorderPatternStubKt.class
 BoundDashesStubKt.class
 BoundShapesStubKt.class
+BoxListsStubKt.class
 BoxShadowStubKt.class
 ButtonValueStubKt.class
 CanvasCaptureStubKt.class

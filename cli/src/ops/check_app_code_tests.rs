@@ -90,6 +90,50 @@ fn android_app_rs_refuses_unsupported_combinations_and_admits_standalone() {
         "{:?}",
         legacy.findings
     );
+
+    // Standalone app.c passes check android; app.swift and duplicate compiled files are refused.
+    write("app.json", app_json);
+    write(
+        "app.c",
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+    );
+    let dup = run(&["check", "android"]);
+    assert_eq!(dup.result["ok"], false);
+    assert!(
+        dup.findings
+            .iter()
+            .any(|f| f.message.contains("only one compiled code file")),
+        "{:?}",
+        dup.findings
+    );
+    std::fs::remove_file(app.path().join("app.rs")).unwrap();
+    let c_ok = run(&["check", "android"]);
+    assert_eq!(c_ok.result["ok"], true, "{:?}", c_ok.findings);
+    let c_rel = run(&["check", "android", "--release"]);
+    assert_eq!(c_rel.result["ok"], true, "{:?}", c_rel.findings);
+
+    std::fs::remove_file(app.path().join("app.c")).unwrap();
+    write(
+        "app.swift",
+        "let exactApp = exactExport(Notes.self, \"greeting\")\n",
+    );
+    for verb in ["check", "build"] {
+        let swift = run(&[verb, "android"]);
+        assert_ne!(
+            swift.verdict,
+            exact_op::Verdict::Pass,
+            "{verb}: {:?}",
+            swift.findings
+        );
+        assert!(
+            swift
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.swift") && f.message.contains("Android")),
+            "{verb}: {:?}",
+            swift.findings
+        );
+    }
 }
 
 #[test]
@@ -193,6 +237,45 @@ impl App for CheckApp {
         "{:?}",
         coll.findings
     );
+
+    // Restore clean contract and verify duplicate compiled files and `app.swift` are refused on web.
+    std::fs::write(root.join("app.contract"), contract).unwrap();
+    std::fs::write(
+        root.join("app.c"),
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+    )
+    .unwrap();
+    for verb in ["check", "build"] {
+        let dup = crate::run(&[verb.into(), "web".into()], root);
+        assert_ne!(dup.exit_code, 0, "{verb} web with app.rs + app.c must fail");
+        assert!(
+            dup.findings
+                .iter()
+                .any(|f| f.message.contains("only one compiled code file")),
+            "{verb}: {:?}",
+            dup.findings
+        );
+    }
+
+    std::fs::remove_file(root.join("app.rs")).unwrap();
+    std::fs::remove_file(root.join("app.c")).unwrap();
+    std::fs::write(
+        root.join("app.swift"),
+        "let exactApp = exactExport(CheckApp.self, \"greeting\")\n",
+    )
+    .unwrap();
+    for verb in ["check", "build"] {
+        let swift = crate::run(&[verb.into(), "web".into()], root);
+        assert_ne!(swift.exit_code, 0, "{verb} web with app.swift must fail");
+        assert!(
+            swift
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.swift") && f.message.contains("web")),
+            "{verb}: {:?}",
+            swift.findings
+        );
+    }
 }
 
 #[test]

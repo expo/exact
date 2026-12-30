@@ -262,6 +262,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
     the inset, clip, placeholder colour, typed spaces and password mask.
     A focused field keeps its editor face so the focus edge and caret
     stay visible on transparent backgrounds.
+    Draw a field's text inside its border and padding, a written zero
+    included, and inside the default margins without either. Where the
+    painter draws its own frame, keep that pixel clear of the text
+    (`seeded_a_plain_field_keeps_its_text_inside_its_padding`).
   - A native painter can record each label at the number of fills that
     precede it. Keep the fills and labels together through expose. The
     Windows preview accepts up to 4,096 visible opaque labels with
@@ -279,10 +283,18 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - A hardware presenter can supply the ground for a nonempty batch. In that case an empty pixel buffer represents the uniform ground. Pixel reads, export and scaling see that colour. A CPU write initializes the surface before drawing. An empty scene or a fallback draw produces a complete CPU image, including the prefix of accepted fills (`seeded_hardware_batch_uses_no_cpu_surface_and_falls_back_completely`).
   - An app can translate a node by whole pixels and replace the colour of its background for one presentation. Move the origin before snapping edges and clipping. Descendants, focus, scroll ports and input targets inherit the translated coordinates. The parent clip stays fixed. The scene and its layout remain unchanged. Compare against a scene laid out at the destination, including a clipped corner and a fill that sends the frame to the CPU.
   - The snapshot gives node membership. A plain, opaque box with no control or scroll flags needs no companion entry. An opacity-only change can create or retire that entry. Check both directions while keeping a named sibling and the matching revision (`seeded_plain_box_gains_and_loses_opacity_without_a_geometry_change`).
-  - Walk the paint table alongside the current snapshot. Consume the next
-    paint only when its key matches the visited node. Otherwise read by
-    node number, including after clipping, a change of stacking order or
-    a menu overlay. Start again for each frame. Resolve text ink where
+  - For a long paint walk, index the current frame's controls, fills,
+    clips and text colour and visibility flags by node number. Wait until
+    the walk reaches 128 nodes or one eighth of the scene, whichever is
+    larger. A covered page can end the walk early. Use the index only for
+    scenes with at least 256 nodes and a companion entry for at least a
+    quarter of them. Use one slot per live node plus one. Start at zero.
+    If the triggering id is above that range, end the interval at the last
+    companion entry to include rows mounted by a list replacement. Use the
+    original tables outside it. Check the last fill and all 257
+    row targets before and after a scroll and two replacements
+    (`seeded_long_walk_keeps_the_last_fill_and_every_target`).
+  - Resolve text ink where
     a label or descendant needs it. In a light scope with no color roles
     the stored light colors are final. Check skipped fills, reordered
     siblings and a dark subtree
@@ -308,6 +320,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - Paint, align and wrap a label in the content box used for measurement. Snap its edges after applying the resolved border and padding. Keep the background and hit target on the outer box (`label_wraps_inside_its_border_when_only_the_padding_changes`).
   - Select `bitmap-wrap` on a bitmap host that admits emergency breaks. This links the text engine’s grapheme tables. A build without them accepts omitted or literal `normal` and refuses any other `overflow-wrap` on a label before opening the plan, with the build option to enable them. A field draws its own text, so the `break-word` that Contract gives every `textarea` needs no tables. `panel-monitor` leaves the feature out, and its tests open one plan of each kind.
   - For `overflow-wrap="break-word"` or `"anywhere"`, move a word that does not fit to the next line. If it still overflows, break it between grapheme clusters. Only `anywhere` lowers the intrinsic minimum. Keep `pre` and `nowrap` unbroken except for explicit breaks in `pre`. Break lines at the content width plus one sixty-fourth of a pixel, rounded to whole pixels, as measurement does (LLP 1186), because the snapped edges of a label can be a pixel nearer or farther apart (`seeded_fractional_boxes_break_where_layout_measured`). Use these same lines for the scroll index. Compare twelve letters at a five-letter width with explicit lines of five, five and two, including the position of the following label (`seeded_emergency_wrap_matches_line_breaks_and_the_following_row`).
+  - Break a word at a soft hyphen where the part before it fits with a hyphen, which the line then shows in the ink of its last run. If the line has no other break, break there even when the hyphen has no room. A soft hyphen that breaks nothing shows nothing and has no width, and so does U+034F, which stands for it under `hyphens="none"` ([CSS Text 3](https://www.w3.org/TR/css-text-3/#hyphenation)). Check the lines and the pixels (`a_soft_hyphen_breaks_a_word_where_its_hyphen_fits`, `seeded_a_soft_hyphen_shows_only_where_it_breaks_a_word`).
   - Feed each line to measurement and painting with the same trimmed width. Trim only ordinary spaces. The strike paints a fallback glyph for a nonbreaking space, so its advance counts even at the end of a line. Carry each glyph advance once, including trailing spaces before the next word. When a word breaks the line, discard the separator and carry the word's own advance. Compare the text and width against measuring each candidate in full across all five whitespace modes and exact fits (`seeded_line_advance_keeps_spaces_and_exact_breaks`).
 - **D6. The surface.** The frame goes to the compositor as shared memory (`wl_shm`, `xdg-shell`), two buffers in one pool. Each little-endian XRGB word already has the byte order the buffer needs. The write borrows the frame on little-endian hosts and converts the words on big-endian hosts. Only a released or unused buffer takes a write. The host draws when the compositor asks for a frame and not before, so an app whose output is slowed or hidden draws at that pace. A key is its Linux key code, whatever the keymap prints on it, since a keypad's table names those codes. A seat's devices come and go, and the host holds one object for each while the seat has it, so no key or press is heard twice. The binary links no C library but the system's.
   - Pair each Wayland proxy with the event type from its protocol module. The queue delivers events directly to the owning surface. Each handler keeps the user data type supplied when the proxy was created.
@@ -333,7 +346,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
   `smooth-view-pictures` for both `paint` and `paint_native`.
   When each destination pixel spans at least eight source pixels on
   both axes, divide its footprint into eight rows and eight columns.
-  Average the 64 cell centres. When a centre falls on a source pixel
+  Average the 64 cell centres with equal weight. Read one row of eight
+  samples at a time. If all 64 are opaque, average the colour channels
+  directly. When a centre falls on a source pixel
   boundary, choose the pixel nearer the middle of the footprint so
   alternating stripes keep both colours at a 16-fold reduction.
   For smaller reductions and enlargements, use bilinear interpolation

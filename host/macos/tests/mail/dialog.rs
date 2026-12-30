@@ -255,3 +255,56 @@ fn modal_popover() {
         );
     }
 }
+
+#[test]
+#[ignore = "searches the same VoiceOver rotor across a list update in an AppKit window"]
+fn list_rotor() {
+    let mut rows: Vec<_> = (1..=2000).map(|n| n.to_string()).collect();
+    for (index, label) in [(0, "A"), (1, "B"), (1499, "C"), (1999, "D")] {
+        rows[index] = label.into();
+    }
+    let source = include_str!("../../../../apps/apple-list/a-rotor.contract")
+        .replace(
+            r#"rows: string[4] = ["A", "B", "C", "D"]"#,
+            &format!("rows: string[2000] = {rows:?}"),
+        )
+        .replace(
+            "text `Presses ${presses}`",
+            r#"text `Presses ${presses}` testId="count""#,
+        );
+    let source = source
+        + r#"      button "Open" commandfor="cover" command="show-modal" testId="open"
+      dialog id="cover" aria-label="Cover" width=280 height=180:
+        button "Done" commandfor="cover" command="close" testId="done"
+      list height=80 -exact-rotor=Rotor(name="Groups", keys=["First", "Last"]):
+        for item in ["First", "Last"] key=item:
+          column role="group" aria-label="Answer":
+            button item press=choose testId=item
+            button "More" press=choose testId=(item + "More")
+"#;
+    exercise_list_fixture(false, "Rotor", &source, include_str!("RotorWindow.swift"));
+}
+
+#[test]
+#[ignore = "checks the commands and events of a dialog opened two ways in AppKit"]
+fn panel_commands() {
+    let mut source =
+        include_str!("../../../../apple/tool/tests/alerts/panel-commands.contract").to_owned();
+    for worker in [false, true] {
+        // The worker serves windows with a virtual list or a workspace.
+        if worker {
+            source.push_str(
+                r#"      list virtualized=true estimated-item-height=20 width=200 height=40:
+        for item in ["One", "Two"] key=item:
+          text item height=20
+"#,
+            );
+        }
+        exercise_list_fixture(
+            worker,
+            "PanelCommands",
+            &source,
+            include_str!("PanelCommands.swift"),
+        );
+    }
+}

@@ -142,7 +142,11 @@ impl Default for DeliveryFacts {
 }
 
 /// Whether this build can answer `exactFrames()`.
-pub(crate) const LINKS_FRAMES: bool = cfg!(any(not(exact_core_product), exact_frame_counts));
+pub(crate) const LINKS_FRAMES: bool = cfg!(any(
+    not(exact_core_product),
+    exact_frame_counts,
+    exact_zero_frames
+));
 
 /// Whether the app reads `exactFrames()`.
 pub fn reads_frames(plan: &Plan) -> bool {
@@ -161,6 +165,14 @@ pub struct FrameCounts(Option<alloc::sync::Arc<core::sync::atomic::AtomicU64>>);
 impl FrameCounts {
     pub fn open(&mut self) {
         self.0.get_or_insert_default();
+    }
+
+    /// UIKit can revise its verdict at a second commit of the same update.
+    pub fn set(&self, updates: u32, late: u32) {
+        let both = u64::from(updates) << 32 | u64::from(late);
+        if let Some(counts) = &self.0 {
+            counts.store(both, core::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub fn add(&self, updates: u32, late: u32) {
@@ -195,6 +207,12 @@ impl PartialEq for FrameCounts {
 /// Host-supplied wall time, locale/place, delivery, activities, and surface records.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostFacts {
+    /// Where a silent session's sequence is. `None` until one plays.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub transport: Option<Box<Transport>>,
+    /// The virtual MIDI ports of an authored test whose app declares the device.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub midi: Option<Box<MidiPorts>>,
     pub epoch_at_zero: f64,
     pub utc_offset: f64,
     pub locale: String,
@@ -226,6 +244,10 @@ pub struct HostFacts {
 impl Default for HostFacts {
     fn default() -> Self {
         Self {
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            transport: None,
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            midi: None,
             epoch_at_zero: 0.0,
             utc_offset: 0.0,
             locale: "en-US".into(),
@@ -252,7 +274,134 @@ impl Default for HostFacts {
     }
 }
 
+impl HostFacts {
+    /// The Apple scene samples both counts in the turn that changes page visibility.
+    pub fn samples_frames_on_visibility(&self) -> bool {
+        // Release windows on Linux and Windows are built without `exact_core_product`.
+        #[cfg(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        ))]
+        return self.frames.0.is_some();
+        #[cfg(not(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        )))]
+        false
+    }
+}
+
 pub type Project = fn(&Plan, &ResourcesRow, &HostFacts) -> Option<Value>;
+
+/// What `exactTransport()` answers: beat `anchor_beat` fell at `anchor_at`, at `bpm`.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Transport {
+    pub playing: bool,
+    pub counting: bool,
+    /// The app left the foreground while the sequence played.
+    pub background: bool,
+    /// The sequence follows a MIDI input's clock.
+    pub external: bool,
+    /// The clock that it follows has not started, or has stopped.
+    pub waiting: bool,
+    /// It waits because that clock said Stop.
+    pub clock_stopped: bool,
+    pub bpm: f64,
+    pub anchor_at: f64,
+    pub anchor_beat: f64,
+}
+
+/// What `exactMIDI()` answers: the ports by id, each with whether it is connected.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct MidiPorts {
+    pub access: &'static str,
+    pub inputs: Vec<(String, bool)>,
+    pub outputs: Vec<(String, bool)>,
+}
+
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+fn midi_ports(plan: &Plan, list: TypesId, ports: &[(String, bool)]) -> Option<Value> {
+    let item = plan.type_(list).elem?;
+    let port = |(id, connected): &(String, bool)| {
+        project_record::<4>(plan, item, |name, _| {
+            Some(Value::str(match name {
+                "id" | "name" => id,
+                "manufacturer" => "",
+                "state" if *connected => "connected",
+                "state" => "disconnected",
+                _ => return None,
+            }))
+        })
+    };
+    Some(Value::list(ports.iter().map(port).collect::<Option<_>>()?))
+}
+
+/// As [`project_with_page`], for a session with no device: its own sequence is the transport,
+/// and only an authored test has MIDI ports.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub fn silent(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Value> {
+    if row.args.len != 0 || row.each.len != 0 {
+        return project_with_page(plan, row, facts);
+    }
+    let none = Transport::default();
+    let t = facts.transport.as_deref().unwrap_or(&none);
+    let midi = facts.midi.as_deref();
+    match plan.str(row.source) {
+        "exactTransport" => project_record::<6>(plan, row.ty, |name, _| {
+            Some(match name {
+                "state" => Value::str(if t.waiting {
+                    "waiting"
+                } else if !t.playing {
+                    "stopped"
+                } else if t.counting {
+                    "countin"
+                } else {
+                    "playing"
+                }),
+                "reason" => Value::str(if t.clock_stopped {
+                    "clock"
+                } else if t.waiting || t.playing || t.bpm == 0. {
+                    ""
+                } else if t.background {
+                    "background"
+                } else {
+                    "gate"
+                }),
+                "clock" => Value::str(["internal", "midi"][usize::from(t.external)]),
+                "bpm" => Value::Number(t.bpm),
+                "anchorAt" => Value::Number(t.anchor_at),
+                "anchorBeat" => Value::Number(t.anchor_beat),
+                _ => return None,
+            })
+        }),
+        "exactMIDI" => project_record::<3>(plan, row.ty, |name, ty| match name {
+            "state" => Some(Value::str(midi.map_or("unavailable", |m| m.access))),
+            "inputs" | "outputs" if plan.type_(ty).kind == TypeKind::List => {
+                let ports = match midi.filter(|m| m.access == "granted") {
+                    Some(m) if name == "inputs" => &m.inputs[..],
+                    Some(m) => &m.outputs,
+                    None => &[],
+                };
+                midi_ports(plan, ty, ports)
+            }
+            _ => None,
+        }),
+        _ => project_with_page(plan, row, facts),
+    }
+}
+
+/// Whether `project` answers `row` from the host facts.
+pub fn samples(plan: &Plan, row: &ResourcesRow, project: Project) -> bool {
+    let source = plan.str(row.source);
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    if matches!(source, "exactTransport" | "exactMIDI") {
+        return project(plan, row, &HostFacts::default()).is_some();
+    }
+    let _ = project;
+    is_host_resource(source)
+}
 
 /// Whether `source` is a host-owned resource projected by [`project`].
 pub fn is_host_resource(source: &str) -> bool {
@@ -303,6 +452,8 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         "exactActivities" if row.args.len == 0 => project_activities(plan, row.ty, facts),
         #[cfg(any(not(exact_core_product), exact_frame_counts))]
         exact_plan::FRAMES if row.args.len == 0 => facts.frames.project(plan, row.ty),
+        #[cfg(all(exact_core_product, exact_zero_frames, not(exact_frame_counts)))]
+        exact_plan::FRAMES if row.args.len == 0 => zero(plan, row.ty),
         "exactSurface" => {
             let name = surface_name(plan, row)?;
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))

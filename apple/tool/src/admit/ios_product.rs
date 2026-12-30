@@ -77,10 +77,16 @@ pub fn check_ios_product(
     }
     let has_world = build::draws_with_gpu(&manifest, plan);
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
-    if let Err(message) = build::app_code::check_ios(app_dir, &manifest, is_origin, canvas) {
-        refusals.push(app_error(Some("app.rs".into()), message, None));
+    if let Err(message) = build::app_code::check_ios(app_dir, plan, &manifest, is_origin, canvas) {
+        let key = build::app_code::file_name_in(app_dir).to_owned();
+        refusals.push(app_error(Some(key), message, None));
     }
     let standalone = !is_origin && !canvas && !has_world;
+    if release || !standalone || build::widgets::alarms::other_widgets(&manifest) {
+        if let Err(message) = classify::alarm_countdown(app_dir, plan, false) {
+            refusals.push(app_error(Some("local/alarms".into()), message, None));
+        }
+    }
     if let Err(message) = build::widgets::check(&manifest, plan, standalone) {
         refusals.push(app_error(Some("controls".into()), message, None));
     }
@@ -178,9 +184,17 @@ pub fn check_ios_product(
             exact_module_schema::local::standalone_ios_refusals(plan)
                 .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
         );
-    } else if canvas {
-        refusals.extend(beside_data_drawers(plan, &manifest));
     }
+    let session = match (is_origin, account) {
+        (true, true) => Some(Unlinked::AccountCollection),
+        (true, false) => Some(Unlinked::Collection),
+        _ => canvas.then_some(Unlinked::Drawers),
+    };
+    refusals.extend(
+        session
+            .into_iter()
+            .flat_map(|session| unlinked_providers(plan, &manifest, session)),
+    );
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
             .node(node)
@@ -355,8 +369,13 @@ pub fn check_ios_product(
                 || local::has_calls(plan)
                 || local::has_views(plan)))
     {
-        match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
-        {
+        match local::check_with_requests(
+            plan,
+            app_dir,
+            exact_module_schema::Target::Ios,
+            requests,
+            None,
+        ) {
             Ok(mut packages) => {
                 if let Err(message) = build::widgets::check_shortcuts(
                     &build::activities::for_plan(&manifest, plan, is_origin),

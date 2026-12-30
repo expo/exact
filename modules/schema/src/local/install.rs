@@ -31,7 +31,13 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ]
         };
     }
+    let pulse = include_str!("install/watch-pulse/Pulse.swift");
     Ok(match name {
+        "alarms" => {
+            let mut files = apple!("alarms", "ios");
+            files.push(("ios/AlarmAttributes.swift".into(), include_str!("install/alarms/AlarmAttributes.swift").into()));
+            files
+        }
         "audio" => vec![
             ("module.contract".into(), include_str!("install/audio/module.contract").into()),
             ("apple/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
@@ -82,6 +88,13 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("android/Microphone.kt".into(), include_str!("install/microphone/Microphone.kt").into()),
             ("web/index.mjs".into(), include_str!("install/microphone/index.mjs").into()),
         ],
+        "kv-storage" => vec![
+            ("module.contract".into(), include_str!("install/kv-storage/module.contract").into()),
+            ("apple/Provider.swift".into(), include_str!("install/kv-storage/Provider.swift").into()),
+            ("apple/Store.swift".into(), include_str!("install/kv-storage/Store.swift").into()),
+            ("android/KvStorage.kt".into(), include_str!("install/kv-storage/KvStorage.kt").into()),
+            ("web/index.mjs".into(), include_str!("install/kv-storage/index.mjs").into()),
+        ],
         "storage" => {
             let mut files = apple!("storage");
             files.push((
@@ -92,6 +105,19 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 "android/Storage.kt".into(),
                 include_str!("install/storage/Storage.kt").into(),
             ));
+            files
+        }
+        "watch-pulse" => {
+            let mut files = apple!("watch-pulse", "ios");
+            files.push(("ios/Pulse.swift".into(), pulse.into()));
+            files.push(("ios/Subscription.swift".into(), include_str!("install/watch-pulse/Subscription.swift").into()));
+            files
+        }
+        "watch-workout" => {
+            let mut files = apple!("watch-workout", "watchos");
+            files.push(("watchos/Pulse.swift".into(), pulse.into()));
+            files.push(("watchos/Feed.swift".into(), include_str!("install/watch-workout/Feed.swift").into()));
+            files.push(("watchos/Workout.swift".into(), include_str!("install/watch-workout/Workout.swift").into()));
             files
         }
         "window-resize" => apple!("window-resize"),
@@ -125,7 +151,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/documents/Documents.kt").into(),
             ),
         ],
-        "global-pointer" => apple!("global-pointer", "macos"),
+        "global-pointer" => {
+            let mut files = apple!("global-pointer", "macos");
+            files.push(("windows/lib.rs".into(), include_str!("install/global-pointer/lib.rs").into()));
+            files
+        }
         "global-shortcuts" => windows!("global-shortcuts"),
         "maps" => vec![
             (
@@ -190,9 +220,17 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         "reminders" => apple!("reminders"),
         "scanner" => apple!("scanner"),
         "screen-capture" => windows!("screen-capture"),
+        "screenshots" => windows!("screenshots"),
         "shortcut-holds" => apple!("shortcut-holds", "macos"),
         "system-audio" => apple!("system-audio", "macos"),
-        "speech" => apple!("speech"),
+        "speech" => {
+            let mut files = apple!("speech");
+            files.extend([
+                ("android/Recognition.kt".into(), include_str!("install/speech/Recognition.kt").into()),
+                ("android/AndroidManifest.xml".into(), include_str!("install/speech/AndroidManifest.xml").into()),
+            ]);
+            files
+        }
         "speech-synthesis" => {
             let mut files = apple!("speech-synthesis");
             files.extend([
@@ -246,7 +284,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
+                "Choose alarms, audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
                     .into(),
             )
         }

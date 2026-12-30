@@ -50,9 +50,8 @@ struct Host {
 }
 
 fn plan() -> Vec<u8> {
-    let mut plan = PlanBuilder::from_plan(
-        contract::compile(
-            r#"
+    probed(
+        r#"
 routes nav:
   home "/"
 component App:
@@ -61,9 +60,12 @@ component App:
   view:
     text `${a} ${b}`
 "#,
-        )
-        .unwrap(),
-    );
+    )
+}
+
+/// The plan of `source` with the operation `wait` of `local/probe`.
+fn probed(source: &str) -> Vec<u8> {
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
     let number = plan.primitive(TypeKind::Number);
     let wait = plan.source("wait", &[], number);
     plan.module(
@@ -222,7 +224,7 @@ fn seeded_data_actor_sources_share_one_realm() {
     h.scope.advance(1);
 
     // Each caller learns its own source, whether its call was queued or already answered.
-    let mut issued = actor::Issued::new(actor::Sources(SOURCES));
+    let mut issued = actor::Issued::new(actor::Sources(SOURCES), mpsc::channel().1);
     issued.record(&batch, 0);
     let settled = batch
         .iter()
@@ -856,3 +858,423 @@ fn a_waiting_worker_runs_the_timers_of_its_actor() {
 }
 
 mod sockets;
+
+fn actor_worker(plan: &[u8], bytes: Vec<u8>) -> (Session, Worker, mpsc::Receiver<bool>) {
+    let engine = crate::core_engine(plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+    let session = Session::prepared::<true>(engine).unwrap();
+    let (wake, rx) = signal();
+    let worker = Worker::start(
+        BootBytes::from(plan),
+        bytes,
+        String::new(),
+        wake,
+        actor::Sources("notes"),
+    )
+    .unwrap();
+    (session, worker, rx)
+}
+
+fn read_node(s: &mut Session, id: &str) -> exact_engine_api::Node {
+    use exact_engine_api::{Answered, Question};
+    let Ok(Answered::Node(Some(node))) = s
+        .engine()
+        .unwrap()
+        .sync(Question::Find { test_id: id.into() })
+    else {
+        panic!("{id}")
+    };
+    node
+}
+
+fn press_read(s: &mut Session, id: &str) {
+    use exact_engine_api::{Event, Verdict};
+    let node = read_node(s, id);
+    let loaded = s.engine().unwrap();
+    assert_eq!(loaded.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(loaded.run(), Verdict::Accepted);
+}
+
+#[test]
+fn a_reset_overtaking_an_iterator_reopens_it_and_its_last_value_is_idle() {
+    use exact_engine_api::{Answered, Question};
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  resource line = notes() as shape string else empty()
+  action again:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text line testId="line"
+      button("Reset", press=again, testId="reset")
+"#,
+    )
+    .unwrap()
+    .encode();
+    let module = compile_module(
+        "app.ts",
+        r#"
+export function notes() {
+  let n = 0;
+  return { async next() {
+    if (++n > 2) await new Promise(() => {});
+    return {value: "row" + n};
+  }};
+}
+"#,
+    )
+    .unwrap();
+    let (mut session, mut worker, rx) = actor_worker(&plan, module.bytes);
+    let receive = || assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    worker.pump(&mut session).unwrap();
+    assert!(!worker.idle());
+    // First reset with Open waiting, then with a value waiting, then during next().
+    receive();
+    for phase in 0..3 {
+        press_read(&mut session, "reset");
+        if phase == 0 {
+            // Retire on the worker before the pump can cancel the stale Open.
+            worker
+                .scope
+                .advance(session.engine().unwrap().engine.navigation_epoch());
+            worker
+                .requests
+                .send(Request::Reset(worker.scope.clone()))
+                .unwrap();
+            receive();
+        }
+        worker.pump(&mut session).unwrap();
+        if phase == 0 {
+            // Wait until the replacement iterator has opened and returned a value.
+            while worker.waiting != 1 || worker.issued.live_reads() == 0 {
+                receive();
+                worker.pump(&mut session).unwrap();
+            }
+            receive();
+            continue;
+        }
+        for wanted in ["row1", "row2"] {
+            loop {
+                receive();
+                worker.pump(&mut session).unwrap();
+                let node = read_node(&mut session, "line");
+                let Ok(Answered::Texts(text)) =
+                    session.engine().unwrap().sync(Question::Text { node })
+                else {
+                    panic!()
+                };
+                if text.join("") == wanted {
+                    break;
+                }
+            }
+            assert!(worker.idle());
+            assert_eq!(worker.waiting, 1);
+        }
+    }
+}
+
+#[test]
+fn actor_worker_closes_pending_reads_and_settles_each_ticket_once() {
+    use exact_engine_api::{Answered, Question};
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  state mode = "a"
+  resource line = notes(mode) when mode != "off" as shape string else empty()
+  action change(next: string):
+    mode = next
+  action resetAll:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text `${line}/${pending(line)}/${failed(line)}` testId="line"
+      button "B" press=change("b") testId="b"
+      button "Hide" press=change("off") testId="off"
+      button "End" press=change("end") testId="end"
+      button "Reject" press=change("reject") testId="reject"
+      button "Invalid" press=change("bad") testId="bad"
+      button "Empty" press=change("empty") testId="empty"
+      button "Once" press=change("once") testId="once"
+      button "Reset" press=resetAll testId="reset"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let module = compile_module(
+        "app.ts",
+        r#"
+let closed = 0, opened = 0;
+export function notes(mode) {
+  if (mode === "once") return "single" + opened;
+  opened++;
+  let first = true;
+  return {
+    async next() {
+      if (mode === "empty") return { done: true };
+      if (first) { first = false; return {value: mode + closed}; }
+      if (mode === "end") return { done: true };
+      if (mode === "reject") throw Error("lost");
+      if (mode === "bad") return { value: 7 };
+      await new Promise(() => {});
+    },
+    return() { closed++; return {done: true}; }
+  };
+}
+"#,
+    )
+    .unwrap();
+    let (mut session, mut worker, rx) = actor_worker(&plan, module.bytes);
+    let receive = || assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    let check = |s: &mut Session, w: &mut Worker, waiting, wanted| {
+        for _ in 0..12 {
+            let node = read_node(s, "line");
+            let Ok(Answered::Texts(text)) = s.engine().unwrap().sync(Question::Text { node })
+            else {
+                panic!()
+            };
+            if w.waiting == waiting && w.idle() {
+                assert_eq!(text.join(""), wanted, "waiting = {waiting}");
+                return;
+            }
+            receive();
+            w.pump(s).unwrap();
+        }
+        panic!("did not settle {wanted}");
+    };
+    worker.pump(&mut session).unwrap();
+    check(&mut session, &mut worker, 1, "a0/false/false");
+    for (id, waiting, wanted) in [
+        ("b", 1, "b1/false/false"),
+        ("off", 0, "/false/false"),
+        ("end", 0, "end2/false/false"),
+        ("reject", 0, "reject2/false/true"),
+        ("bad", 0, "bad3/false/true"),
+        ("empty", 0, "bad3/false/true"),
+    ] {
+        press_read(&mut session, id);
+        worker.pump(&mut session).unwrap();
+        check(&mut session, &mut worker, waiting, wanted);
+    }
+    // End arrived after the pump checked its inbox. Revoke the ticket first.
+    press_read(&mut session, "end");
+    worker.pump(&mut session).unwrap();
+    check(&mut session, &mut worker, 1, "end4/false/false");
+    receive();
+    press_read(&mut session, "reset");
+    worker
+        .issued
+        .cancel_left(&session.engine().unwrap().engine, &worker.requests)
+        .unwrap();
+    worker.pump(&mut session).unwrap();
+    check(&mut session, &mut worker, 0, "end0/false/false");
+    // A one-shot result is already in the inbox when its actor retires.
+    press_read(&mut session, "once");
+    worker.pump(&mut session).unwrap();
+    receive();
+    press_read(&mut session, "reset");
+    worker.pump(&mut session).unwrap();
+    check(&mut session, &mut worker, 0, "single0/false/false");
+}
+
+#[test]
+fn a_mutation_ends_after_the_values_that_were_ready_before_it() {
+    let plan = probed(
+        r#"
+component App:
+  state saw = "nothing"
+  resource line = notes() as shape string else empty()
+  mutation sent as shape string then look
+  action send:
+    send sent = add()
+  action look:
+    saw = line
+  view:
+    column:
+      text saw testId="line"
+      button "Send" press=send testId="send"
+"#,
+    );
+    // The answer and the second row come while the window has not yet taken the first row.
+    let module = compile_module(
+        "app.ts",
+        r#"
+const ready = ["row0"];
+const turns = new Map(), run = id => turns.get(id)();
+const at = (delay, turn) => turns.set(__exact_turn_host("@actor.set", delay, false, run), turn);
+let wake;
+const put = row => { ready.push(row); wake?.(); };
+export function notes() {
+  return { async next() {
+    if (!ready.length) await new Promise(resolve => { wake = resolve; });
+    return {value: ready.shift()};
+  }};
+}
+export function add() {
+  return new Promise(resolve => {
+    at(1, () => put("row1"));
+    at(2, () => { put("row2"); resolve("sent"); });
+    at(3, () => __exact_turn_host("local/probe#wait", "{}"));
+  });
+}
+export function __exactLocalPump() { return false; }
+"#,
+    )
+    .unwrap();
+    let limit = std::time::Duration::from_secs(10);
+    let engine = crate::core_engine(&plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+    let mut session = Session::prepared::<true>(engine).unwrap();
+    let (wake, rx) = signal();
+    let mut worker = Worker::start(
+        BootBytes::from(plan.as_slice()),
+        module.bytes,
+        String::new(),
+        wake,
+        actor::Sources("notes\nadd"),
+    )
+    .unwrap();
+    worker.pump(&mut session).unwrap();
+    while !worker.idle() {
+        rx.recv_timeout(limit).unwrap();
+        worker.pump(&mut session).unwrap();
+    }
+    press_read(&mut session, "send");
+    worker.pump(&mut session).unwrap();
+    // The module call of the last timer follows both.
+    worker.nested.recv_timeout(limit).unwrap();
+    while read_status(&mut session) == "nothing" {
+        worker.pump(&mut session).unwrap();
+        if read_status(&mut session) == "nothing" {
+            rx.recv_timeout(limit).unwrap();
+        }
+    }
+    assert_eq!(read_status(&mut session), "row2");
+}
+
+const GUARDED_READ: &str = r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when line != "deny" else redirect login
+  login "/login"
+component App:
+  resource line = notes() as shape string else empty()
+  action listen:
+    refresh line
+  view:
+    column:
+      text `${line}/${pending(line)}/${failed(line)}` testId="line"
+      button "Listen" press=listen testId="listen"
+"#;
+
+fn read_status(s: &mut Session) -> String {
+    use exact_engine_api::{Answered, Question};
+    let node = read_node(s, "line");
+    let Ok(Answered::Texts(text)) = s.engine().unwrap().sync(Question::Text { node }) else {
+        panic!("missing status")
+    };
+    text.join("")
+}
+
+#[test]
+fn an_iterator_guard_retires_the_worker_and_fences_other_windows() {
+    let plan = contract::compile(GUARDED_READ).unwrap();
+    let app = exact_core_engine::ExactApp::new(&plan);
+    let module = compile_module(
+        "app.ts",
+        r#"
+let started = false;
+export function notes() {
+  if (!started) { started = true; return "ready"; }
+  return { async next() { return { value: "deny" }; } };
+}
+"#,
+    )
+    .unwrap();
+    let (mut session, mut worker, rx) = actor_worker(&plan.encode(), module.bytes);
+    session
+        .engine()
+        .unwrap()
+        .engine
+        .attach_app(app.clone(), true, || {});
+    let pump = |s: &mut Session, w: &mut Worker| {
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        w.pump(s).unwrap();
+    };
+    worker.pump(&mut session).unwrap();
+    pump(&mut session, &mut worker);
+    assert_eq!(read_status(&mut session), "ready/false/false");
+    press_read(&mut session, "listen");
+    worker.pump(&mut session).unwrap();
+    pump(&mut session, &mut worker); // Open
+    pump(&mut session, &mut worker); // Value
+    assert_eq!(app.auth_epoch(), 1);
+    assert_eq!(worker.scope.epoch, 1);
+    while !worker.idle() {
+        pump(&mut session, &mut worker);
+    }
+    assert_eq!(read_status(&mut session), "ready/false/false");
+}
+
+#[test]
+fn host_and_sibling_resets_clear_an_active_read_before_the_next_reply() {
+    use exact_engine_api::Verdict;
+    for guard in [r#"line != "deny""#, "true"] {
+        let source = GUARDED_READ.replace(r#"line != "deny""#, guard);
+        let plan = contract::compile(&source).unwrap();
+        let app = exact_core_engine::ExactApp::new(&plan);
+        let mut windows = [1, 2].map(|id| {
+            let mut engine =
+                crate::core_engine(&plan.encode(), id, Box::new(Fixed), crate::DEFAULT_VIEWPORT)
+                    .unwrap();
+            engine.attach_app(app.clone(), id == 1, || {});
+            let mut s = Session::prepared::<true>(engine).unwrap();
+            let engine = &mut s.engine().unwrap().engine;
+            let ticket = engine.take_calls().remove(0).capability;
+            assert_eq!(engine.open_actor_read(&ticket), Verdict::Accepted);
+            assert_eq!(
+                engine.publish_module_value(&ticket, 1, Value::str("old")),
+                Verdict::Accepted
+            );
+            assert_eq!(read_status(&mut s), "old/false/false");
+            s
+        });
+        assert_eq!(
+            windows[0].engine().unwrap().engine.reset("/"),
+            Verdict::Accepted
+        );
+        assert!(windows[1].engine().unwrap().engine.sync_auth_fence());
+        assert_eq!(windows.each_mut().map(read_status), ["/true/false"; 2]);
+        for s in &mut windows {
+            assert_eq!(s.engine().unwrap().engine.take_calls().len(), 1);
+        }
+        assert_eq!(app.auth_epoch(), 1);
+    }
+}
+
+#[test]
+fn reset_alone_retires_an_open_from_an_earlier_epoch() {
+    let plan = contract::compile(GUARDED_READ).unwrap().encode();
+    let module = compile_module(
+        "app.ts",
+        "export function notes() { return { async next() { return {value: 'x'}; } }; }",
+    )
+    .unwrap();
+    let (mut session, mut worker, _) = actor_worker(&plan, module.bytes);
+    worker.pump(&mut session).unwrap();
+    let open = worker
+        .issued
+        .reads
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    let engine = &mut session.engine().unwrap().engine;
+    assert_eq!(engine.reset("/"), exact_engine_api::Verdict::Accepted);
+    let (send, requests) = mpsc::channel();
+    worker.issued.publish(engine, open, &send).unwrap();
+    assert!(
+        requests.try_recv().is_err(),
+        "reset already retires this reader"
+    );
+}

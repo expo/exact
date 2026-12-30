@@ -1,11 +1,12 @@
 //! The functions of `exact.android.UniformNative`, which the host calls on one thread.
 use crate::{
     bitmap::Bitmap,
+    pace::Due,
     screen::Screen,
     view::{Acts, Moved, View, log},
 };
 use exact_gpu_device::Size;
-use exact_scene::{Array, Fill, Header, Revision};
+use exact_scene::{Array, Fill, Header, Placed, Revision};
 use exact_uniform::Scheme;
 use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JObject, JString};
 use jni::sys::{JNIEnv as RawEnv, jboolean, jfloat, jint, jintArray, jlong, jobject, jstring};
@@ -125,6 +126,38 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_scroll(
     y: jfloat,
 ) {
     unsafe { held(view) }.scroll(node as u32, [x, y]);
+}
+
+/// Shows boxes of that revision where the host has them. `boxes` has ten numbers for each: its node, and as
+/// the bits of floats its left and top in its parent, its width and height, the same four of what clips its
+/// content, and the height of what scrolls in it.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_place(
+    env: EnvUnowned,
+    _: JClass,
+    open: jlong,
+    revision: jlong,
+    boxes: JIntArray,
+) {
+    let boxes = numbers(env, &boxes);
+    let boxes = boxes
+        .as_chunks::<10>()
+        .0
+        .iter()
+        .map(|&[node, ref at @ ..]| {
+            let [x, y, width, height, left, top, wide, high, content] =
+                at.map(|bits| f32::from_bits(bits as u32));
+            Placed {
+                node: node as u32,
+                frame: [x, y, width, height],
+                clip: [left, top, wide, high],
+                content,
+            }
+        });
+    unsafe { up_to(open, revision) }.place(boxes);
 }
 
 /// Gives the app's vector drawings, as `bake-vectors` of `exact-android-tool` writes them.
@@ -293,7 +326,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_forget(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Lets go of what only the next scroll could use, once nothing was drawn for a while.
+/// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether a
+/// whole frame is on the screen, so that the host's window shows nothing.
 ///
 /// # Safety
 /// The view is open.
@@ -302,8 +336,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_rest(
     _: EnvUnowned,
     _: JClass,
     view: jlong,
-) {
-    unsafe { held(view) }.rest();
+) -> jboolean {
+    unsafe { held(view) }.rest()
 }
 
 /// The source of a picture that the renderer has no more use for now, or null. The host can let go of its
@@ -395,8 +429,9 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_window(
 /// [`Java_exact_android_UniformNative_refresh`] does for it. Or it gives -1 and draws nothing, when the
 /// page shows a box that only the host can draw. The host stretches the scroller `pulled`, or none for 0:
 /// `x` and `y` are how much is added to the scale at its left and its top, or below 0 at its right and its
-/// bottom. The frame shows from the first refresh of the screen that is not before `due`, on
-/// `System.nanoTime`'s clock. For 0 it shows at once, and the window system has it when this returns.
+/// bottom. The frame shows from the first refresh of the screen that is not before `due`, if the window
+/// system has it `by` then, and a refresh takes so long, all on `System.nanoTime`'s clock. For a `due` of 0
+/// it shows at once, and the window system has it when this returns.
 ///
 /// # Safety
 /// The view is open.
@@ -416,6 +451,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_whole(
     x: jfloat,
     y: jfloat,
     due: jlong,
+    by: jlong,
+    refresh: jlong,
 ) -> jint {
     let moves = moved(env, &moves);
     let (Some(size), Some(ground)) = (size(width, height), opaque(ground)) else {
@@ -429,20 +466,28 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_whole(
         scheme(dark),
         ground,
         Acts { moves, pulled },
-        due,
+        Due {
+            from: due,
+            by,
+            refresh,
+        },
     ) {
         Some(more) => news(view, more),
         None => -1,
     }
 }
 
-fn moved(mut env: EnvUnowned, moves: &JIntArray) -> Vec<Moved> {
-    let moves = env.with_env(|env| -> jni::errors::Result<_> {
-        let mut out = vec![0; moves.len(env)?];
-        moves.get_region(env, 0, &mut out)?;
+fn numbers(mut env: EnvUnowned, array: &JIntArray) -> Vec<jint> {
+    let numbers = env.with_env(|env| -> jni::errors::Result<_> {
+        let mut out = vec![0; array.len(env)?];
+        array.get_region(env, 0, &mut out)?;
         Ok(out)
     });
-    let moves = moves.resolve::<LogErrorAndDefault>();
+    numbers.resolve::<LogErrorAndDefault>()
+}
+
+fn moved(env: EnvUnowned, moves: &JIntArray) -> Vec<Moved> {
+    let moves = numbers(env, moves);
     let moves = moves.as_chunks::<4>().0.iter();
     let moves = moves.map(|&[node, x, y, fill]| Moved {
         node: node as u32,

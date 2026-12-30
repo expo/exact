@@ -436,19 +436,19 @@ internal object JniBridge {
     }
 
     /**
-     * Instantiates an [App] class whose constructor takes `(Boolean)` and wraps it in a
-     * [JniSession]. The class is loaded through `JniBridge`'s class loader so it works on Android
-     * when called from an attached native thread.
+     * Loads [appClassName] through [loader] (or `JniBridge`'s class loader when null) so
+     * development reloads can supply a child-first DEX loader for edited `app.kt` classes.
      */
     @JvmStatic
-    private fun open(
+    private fun openWithLoader(
         appClassName: String,
+        loader: ClassLoader?,
         opening: Long,
         hostContextPtr: Long,
         wakeFnPtr: Long,
     ): JniSession {
-        val loader = JniBridge::class.java.classLoader
-        val appClass = Class.forName(appClassName, true, loader)
+        val resolved = loader ?: JniBridge::class.java.classLoader
+        val appClass = Class.forName(appClassName, true, resolved)
         val ctor = appClass.getConstructor(Boolean::class.javaPrimitiveType)
         val shared = SharedState(wakeFnPtr, hostContextPtr, opening)
         val runtime = Runtime(shared)

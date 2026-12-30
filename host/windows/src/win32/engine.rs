@@ -52,23 +52,36 @@ pub(super) fn engine<C: crate::Sources>(
     #[cfg(feature = "copy-text")]
     let press = {
         let current = std::rc::Rc::new(std::cell::Cell::new(None));
+        // A report of an `iframe` brings the press of its link, which the message does not have.
+        let press = {
+            let message = current.clone();
+            #[cfg(feature = "web")]
+            let targets = targets.clone();
+            move || {
+                let press = message.get();
+                #[cfg(feature = "web")]
+                let press = targets.told_press().or(press);
+                press
+            }
+        };
         #[cfg(feature = "text-export")]
         if C::TEXT_EXPORT {
-            let turn = current.clone();
+            let press = press.clone();
             let copies = targets.copies.clone();
             display.host.on_text_export(move |name, text| {
                 copies
                     .lock()
                     .unwrap()
-                    .offer(turn.get(), name, text, || unsafe {
+                    .offer(press(), name, text, || unsafe {
                         PostMessageW(handle as HWND, save::PICK, 0, 0) != 0
                     });
             });
         }
-        let turn = current.clone();
+        #[cfg(feature = "outside")]
+        let file_press = press.clone();
         let copies = targets.copies.clone();
         let queue = move |output| {
-            let queued = copies.lock().unwrap().queue(turn.get(), output, || unsafe {
+            let queued = copies.lock().unwrap().queue(press(), output, || unsafe {
                 PostMessageW(handle as HWND, WRITE, 0, 0) != 0
             });
             if !queued {
@@ -91,12 +104,11 @@ pub(super) fn engine<C: crate::Sources>(
                     }
                 })
             });
-            let press = current.clone();
             use display::host::Launch;
             display.host.on_launch(move |request| match request {
                 Launch::Web(address) => queue(copies::Output::Open(address.into())),
                 Launch::File { path, title } => {
-                    let (Some(worker), Some(token)) = (&show, press.get()) else {
+                    let (Some(worker), Some(token)) = (&show, file_press()) else {
                         return eprintln!("showFile: no current press or file viewer");
                     };
                     if !worker.offer((token, path.to_owned(), title.to_owned())) {
@@ -197,6 +209,8 @@ pub(super) fn engine<C: crate::Sources>(
                 .map_err(|_| "presenter stopped")?;
             done.recv().map_err(|_| "presenter stopped")?
         };
+        #[cfg(feature = "authored-tests")]
+        let mut buttons = Some(0);
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
@@ -206,6 +220,9 @@ pub(super) fn engine<C: crate::Sources>(
         let mut minimized_at = 0;
         #[cfg(feature = "tray")]
         let (mut icons, mut commands) = (tray::Painter::default(), None);
+        #[cfg(feature = "tray")]
+        let mut needs_icon =
+            targets.look.kept.now().0 && !app.shell.as_ref().is_some_and(|s| s.keep);
         let mut caption = String::new();
         #[cfg(not(feature = "shell"))]
         let untitled = "Exact".to_owned();
@@ -274,6 +291,15 @@ pub(super) fn engine<C: crate::Sources>(
             if let (Input::Expose, Some(player)) = (&input.input, &playback) {
                 player.expose();
             }
+            #[cfg(feature = "authored-tests")]
+            if observations::button(&input.input) {
+                let accepted = display.view.accept_for::<C>(&input);
+                buttons = if accepted.as_ref().is_some_and(observations::button) {
+                    buttons.map(|n| n + 1)
+                } else {
+                    None
+                };
+            }
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
                 display.composed_text(input, animation, &show)?
@@ -284,6 +310,8 @@ pub(super) fn engine<C: crate::Sources>(
             };
             #[cfg(feature = "shell")]
             {
+                #[cfg(feature = "authored-tests")]
+                observations::publish(&display, handle, buttons)?;
                 shell::point(handle, &targets, display.host.cursor());
                 if let Some(opened) = opened.take() {
                     opened(shell::Window::new(handle));
@@ -319,6 +347,10 @@ pub(super) fn engine<C: crate::Sources>(
             // The window hides only once an icon can bring it back.
             #[cfg(feature = "tray")]
             {
+                // Only the first frame can tell whether a conditional status item is present.
+                if std::mem::take(&mut needs_icon) && display.host.statuses().is_empty() {
+                    resident::ask(handle, true);
+                }
                 icons.publish(&display.host, &targets.tray);
                 bar::publish(&display.host, &targets.bar, &mut commands, handle);
             }

@@ -34,23 +34,25 @@ pub(crate) struct GeneratedPackage {
 pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
     const EXPORT: &str = "exact_app::export!(";
     const HELP: &str = "app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);";
-    let body = text
-        .match_indices(EXPORT)
-        .map(|(at, _)| at)
-        .find(|&at| {
-            text[text[..at].rfind('\n').map_or(0, |e| e + 1)..at]
-                .trim()
-                .is_empty()
-        })
-        .and_then(|at| {
-            let code: String = text[at + EXPORT.len()..]
-                .lines()
-                .map(|l| l.split("//").next().unwrap_or_default())
-                .collect::<Vec<_>>()
-                .join("\n");
-            Some(code.split_once(");")?.0.to_owned())
-        })
-        .ok_or(HELP)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut start = None;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        if line.starts_with(EXPORT) {
+            if start.is_some() {
+                return Err(
+                    "app.rs has more than one exact_app::export! line starting in column 1; keep only one (indent or remove any other, including in comments)."
+                        .into(),
+                );
+            }
+            start = Some(offset + EXPORT.len());
+        }
+        offset += line.len();
+    }
+    let Some(body_start) = start else {
+        return Err(HELP.into());
+    };
+    let body = scan_rust_export_body(&text[body_start..]).ok_or(HELP)?;
 
     let (head, tail) = body
         .split_once(';')
@@ -63,7 +65,9 @@ pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
         }
         (None, Vec::new(), Some(rest))
     } else {
-        let (ty, srcs) = head.rsplit_once(':').ok_or(HELP)?;
+        let Some((ty, srcs)) = split_last_single_colon(head) else {
+            return Err(HELP.into());
+        };
         let ty = ty.trim();
         if ty.is_empty() {
             return Err("exact_app::export! requires an App type before `:`.".into());
@@ -83,9 +87,73 @@ pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
     })
 }
 
+fn scan_rust_export_body(rest: &str) -> Option<String> {
+    let bytes = rest.as_bytes();
+    let (mut out, mut i, mut depth) = (String::new(), 0, 1usize);
+    while i < bytes.len() {
+        if bytes[i] == b'/' && i + 1 < bytes.len() {
+            if bytes[i + 1] == b'/' {
+                i = rest[i + 2..].find('\n').map_or(bytes.len(), |n| i + 2 + n);
+                continue;
+            }
+            if bytes[i + 1] == b'*' {
+                i = i + 2 + rest[i + 2..].find("*/")? + 2;
+                out.push(' ');
+                continue;
+            }
+        }
+        let ch = rest[i..].chars().next()?;
+        i += ch.len_utf8();
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return (ch == ')').then_some(out);
+                }
+            }
+            _ => {}
+        }
+        out.push(ch);
+    }
+    None
+}
+
+fn split_last_single_colon(head: &str) -> Option<(&str, &str)> {
+    let bytes = head.as_bytes();
+    for i in (0..bytes.len()).rev() {
+        if bytes[i] == b':' {
+            let prev = i > 0 && bytes[i - 1] == b':';
+            let next = i + 1 < bytes.len() && bytes[i + 1] == b':';
+            if !prev && !next {
+                return Some((&head[..i], &head[i + 1..]));
+            }
+        }
+    }
+    None
+}
+
 fn parse_ident_list(raw: &str, kind: &str) -> Result<Vec<String>, String> {
-    let mut names = Vec::new();
-    for name in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut parts: Vec<&str> = trimmed.split(',').map(str::trim).collect();
+    if parts.len() > 1 && parts.last().is_some_and(|s| s.is_empty()) {
+        parts.pop();
+    }
+    let mut names = Vec::with_capacity(parts.len());
+    for name in parts {
+        if name.is_empty() {
+            return Err(
+                "app.rs has an empty slot in exact_app::export!. Remove the extra comma.".into(),
+            );
+        }
+        if !crate::is_ident(name) {
+            return Err(format!(
+                "app.rs has an invalid {kind} name `{name}` in exact_app::export!."
+            ));
+        }
         if names.iter().any(|seen| seen == name) {
             return Err(format!(
                 "app.rs names `{name}` twice in exact_app::export!. Name each {kind} once."
@@ -274,12 +342,21 @@ fn return_record_of(schema: &TableSchema) -> Option<Vec<ReturnField>> {
 
 pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
     let shapes = contract_shapes(app)?;
-    let Some(file) = crate::file(app) else {
+    let Some((lang, file)) = crate::detect(app)? else {
         return Ok(AppDirectSurface {
             tables: shapes.tables,
             ..Default::default()
         });
     };
+    if lang != crate::Language::Rust {
+        if crate::ts_imports_direct(app)? {
+            return Err(crate::refuse_non_rust_direct(lang));
+        }
+        return Ok(AppDirectSurface {
+            tables: shapes.tables,
+            ..Default::default()
+        });
+    }
     let rs_text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     inspect_sources_with_shapes(&shapes, &rs_text)
 }

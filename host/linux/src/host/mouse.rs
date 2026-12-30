@@ -41,7 +41,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     Host<C, H, D, E, R, S>
 {
     /// The primary button went down with these keys held.
-    pub fn pointer_down_with(&mut self, x: f32, y: f32, keys: Held) -> Result<(), String> {
+    pub fn pointer_down_with(
+        &mut self,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        keys: Held,
+    ) -> Result<(), String> {
         self.end_hold(None)?;
         let bar = self.bar_at(x, y).is_some();
         self.pointer_down(x, y)?;
@@ -56,7 +61,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             .pointer_target(x, y, |_| true)
             .filter(|(node, _)| slider.is_none_or(|s| s == *node))
         {
-            self.hold(node, corner, (x, y), keys)?;
+            self.hold(node, corner, at, keys)?;
         }
         self.offer_slider()?;
         self.end_lost()
@@ -87,14 +92,14 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     /// The pointer moved. The window follows `button`, because it sees every move.
     pub fn pointer_move_with(
         &mut self,
-        x: f32,
-        y: f32,
+        (x, y): (f32, f32),
+        at: (f32, f32),
         keys: Held,
         button: Button,
     ) -> Result<(), String> {
         self.end_lost()?;
         self.pointer_move(x, y)?;
-        self.tell_move((x, y), keys, button)?;
+        self.tell_move((x, y), at, keys, button)?;
         self.offer_slider()?;
         self.end_lost()
     }
@@ -107,7 +112,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         Ok(())
     }
 
-    fn tell_move(&mut self, at: (f32, f32), keys: Held, button: Button) -> Result<(), String> {
+    fn tell_move(
+        &mut self,
+        hit: (f32, f32),
+        at: (f32, f32),
+        keys: Held,
+        button: Button,
+    ) -> Result<(), String> {
         if let Some(hold) = &mut self.mouse.held {
             hold.dragged |= button == Button::Dragged;
         }
@@ -124,7 +135,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if button != Button::Up {
             return Ok(());
         }
-        match self.pointer_target(at.0, at.1, |p| p.moves) {
+        match self.pointer_target(hit.0, hit.1, |p| p.moves) {
             Some((node, corner)) => {
                 self.point_at(node, corner, EventKind::Pointermove, at, keys, false)
             }
@@ -133,8 +144,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     /// The primary button came up. The element hears it before its `press`, and a drag has none.
-    pub(super) fn release_hold(&mut self, x: f32, y: f32, keys: Held) -> Result<(), String> {
-        let dragged = self.end_hold(Some(((x, y), keys)))?;
+    pub(super) fn release_hold(&mut self, at: (f32, f32), keys: Held) -> Result<(), String> {
+        let dragged = self.end_hold(Some((at, keys)))?;
         if dragged {
             self.pointer_leave();
         }
@@ -143,11 +154,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// The primary button came up over a page that moved since the press, or from a slider.
     /// Neither presses anything.
-    pub fn pointer_lift(&mut self, x: f32, y: f32, keys: Held) -> Result<(), String> {
+    pub fn pointer_lift(
+        &mut self,
+        (x, _): (f32, f32),
+        at: (f32, f32),
+        keys: Held,
+    ) -> Result<(), String> {
         self.drag_slider(x);
         self.offer_slider()?;
         self.end_lost()?;
-        self.end_hold(Some(((x, y), keys)))?;
+        self.end_hold(Some((at, keys)))?;
         self.end_slider()
     }
 

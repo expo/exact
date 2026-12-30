@@ -1,0 +1,13 @@
+check = "cargo test -p exact-macos --test surface_panes -- --ignored"
+
+builds = "The test links a canvas app for macOS and the iOS simulator, in development and release."
+exclusive = ["build-directory", "build:apple-catalogue"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-macos"
+paths = ["apple", "engine", "gpu/surface", "host/macos", "scene"]
+requires = ["xcrun --find swiftc", "xcrun --sdk iphonesimulator --show-sdk-path"]
+
+reason = "An app whose canvas takes a colour and whose plan has no scope table links on both hosts."

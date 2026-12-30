@@ -10,7 +10,7 @@ use exact_module_schema::{
 use exact_plan::{Plan, Value};
 pub use serde_json::Value as Json;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -25,9 +25,14 @@ use std::{
     thread,
 };
 
+struct Folders {
+    app: PathBuf,
+    package: PathBuf,
+}
+
 pub struct Context {
     pub call: CallContext,
-    data_dir: Option<Arc<Path>>,
+    folders: Option<Arc<Folders>>,
     cancelled: Arc<AtomicBool>,
     output: Option<Arc<Output>>,
     /// The session and the key of a call that can answer later.
@@ -36,11 +41,20 @@ pub struct Context {
 }
 
 impl Context {
-    /// The package owns this directory. Merely resolving the path creates no files.
-    pub fn data_dir(&self) -> Result<&Path, String> {
-        self.data_dir
+    fn folders(&self) -> Result<&Folders, String> {
+        self.folders
             .as_deref()
             .ok_or_else(|| "this session has no folder for the app's data".into())
+    }
+
+    /// The package owns this directory. Merely resolving the path creates no files.
+    pub fn data_dir(&self) -> Result<&Path, String> {
+        Ok(&self.folders()?.package)
+    }
+
+    /// The root of app:/data for operations that check the app's file grants.
+    pub fn app_data_dir(&self) -> Result<&Path, String> {
+        Ok(&self.folders()?.app)
     }
 
     pub fn cancelled(&self) -> bool {
@@ -126,7 +140,7 @@ use stream::Output;
 pub use stream::Sender;
 
 struct Export {
-    data_dir: Option<Arc<Path>>,
+    folders: Option<Arc<Folders>>,
     package: String,
     operation: String,
     access: LinuxAccess,
@@ -253,7 +267,7 @@ impl Session {
             badge: None,
             context: Context {
                 call,
-                data_dir: export.data_dir.clone(),
+                folders: export.folders.clone(),
                 cancelled: Arc::default(),
                 output: None,
                 owner: None,
@@ -461,6 +475,8 @@ type Present = Box<dyn Fn(Notice) -> bool + Send>;
 pub struct Services {
     #[cfg(all(feature = "script", feature = "providers"))]
     script: Option<script::Script>,
+    #[cfg(all(feature = "queries", feature = "providers"))]
+    queries: Option<crate::live::Queries>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     methods: BTreeMap<String, Method>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
@@ -485,6 +501,19 @@ impl Services {
         let script = script::Script::open(plan.clone(), module, self.gate.clone())?;
         self.script = Some(script);
         Ok(())
+    }
+
+    /// Answer the plan's other sources with the worker in `file`. The caller joins its supervisor
+    /// once the window has dropped these services.
+    #[cfg(all(feature = "queries", feature = "providers"))]
+    pub(crate) fn run_queries(
+        &mut self,
+        file: std::path::PathBuf,
+    ) -> Result<std::thread::JoinHandle<()>, String> {
+        let host = Box::new(exact_engine_carrier::Nothing);
+        let (queries, supervisor) = crate::live::Queries::start(file, host)?;
+        self.queries = Some(queries);
+        Ok(supervisor)
     }
 
     #[cfg(feature = "providers")]
@@ -538,11 +567,21 @@ impl Services {
             }
             let streams = schema.streams.iter().map(StreamDecl::call);
             schema.operations.extend(streams.collect::<Vec<_>>());
-            let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
+            let folders = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
                 let slug = exact_module_schema::local::slug(package)?;
-                app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)))
+                app_dir.map(|dir| {
+                    Arc::new(Folders {
+                        app: dir.into(),
+                        package: dir.join("modules").join(slug),
+                    })
+                })
             } else if package == NOTIFICATIONS {
-                app_dir.map(Arc::from)
+                app_dir.map(|dir| {
+                    Arc::new(Folders {
+                        app: dir.into(),
+                        package: dir.into(),
+                    })
+                })
             } else {
                 None
             };
@@ -578,7 +617,7 @@ impl Services {
                 exports.insert(
                     source.to_string(),
                     Export {
-                        data_dir: data_dir.clone(),
+                        folders: folders.clone(),
                         package: package.clone(),
                         operation: op.name.clone(),
                         access,
@@ -643,6 +682,8 @@ impl Services {
         Ok(Self {
             #[cfg(all(feature = "script", feature = "providers"))]
             script: None,
+            #[cfg(all(feature = "queries", feature = "providers"))]
+            queries: None,
             foreground: foreground.clone(),
             #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
             mounts: Mounts::default(),
@@ -811,6 +852,10 @@ impl Calls for Services {
         if let Some(script) = &self.script {
             script.cancel(key);
         }
+        #[cfg(all(feature = "queries", feature = "providers"))]
+        if let Some(queries) = &mut self.queries {
+            queries.cancel(key);
+        }
         self.gate.cancel(key);
     }
 
@@ -823,6 +868,12 @@ impl Calls for Services {
         #[cfg(all(feature = "script", feature = "providers"))]
         if let Some(script) = self.script.as_ref().filter(|_| !self.answers(source)) {
             return script.call(source, args, answer);
+        }
+        #[cfg(all(feature = "queries", feature = "providers"))]
+        if !self.answers(source) {
+            if let Some(queries) = &mut self.queries {
+                return queries.call(source, args, answer);
+            }
         }
         let export = self.gate.exports.get(source);
         let Some((package, job)) = self.gate.admit(export, args, answer) else {

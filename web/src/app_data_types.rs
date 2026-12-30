@@ -46,27 +46,7 @@ pub(crate) fn signatures(
         .publication_declarations(plan, true, false)?
         .ok_or("Missing app.ts source declarations")?;
     let plan = declarations.widget_sources.as_ref().unwrap_or(plan);
-    let mut text = declarations.text;
-    if let Some((manifest, _)) = map.admitted_manifest() {
-        let names = manifest.data_actor();
-        let keys: Vec<_> = names
-            .iter()
-            .filter(|name| {
-                !plan
-                    .resource_pages
-                    .iter()
-                    .any(|page| plan.str(plan.resource(page.resource).source) == *name)
-            })
-            .map(|name| serde_json::json!(name).to_string())
-            .collect();
-        if !keys.is_empty() {
-            let names = keys.join(" | ");
-            text.push_str(&format!(
-                "\nexport interface __ActorReads extends Record<Exclude<ResourceSource & ({names}), MutationSource>, true> {{}}\n"
-            ));
-        }
-    }
-    Ok((text, source_names(plan)))
+    Ok((declarations.text, source_names(plan)))
 }
 
 pub(crate) fn check(

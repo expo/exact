@@ -22,6 +22,7 @@ pub(super) fn observe(inputs: &mut InputWatch, ios: &IosRunner) {
             None => session.compile_path_ported_for_target(&entry, "ios"),
         });
     paths.extend_from_slice(&ios.code_files);
+    paths.extend(app_code::c_headers_ios(&ios.app));
     if let Ok(product) = &built {
         let plan = match product {
             contract::PortCompiled::Ordinary(plan, _) => plan,
@@ -342,8 +343,13 @@ fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
     if !reply.ends_with('\n') {
         return Err("The simulator closed the connection before completing its reply.".into());
     }
-    if serde_json::from_str::<serde_json::Value>(&reply)?["applied"] != true {
-        return Err("The running session kept its frame. This edit requires a rebuild.".into());
+    let result: serde_json::Value = serde_json::from_str(&reply)?;
+    if result["applied"] != true {
+        let reason = result["reason"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("The running session kept its frame.");
+        return Err(format!("{reason} This edit requires a rebuild.").into());
     }
     Ok(())
 }
@@ -403,6 +409,11 @@ fn ios_publish_changes_the_running_build_only_after_a_complete_reply() {
     for (name, reply, success) in [
         ("second", "{\"applied\":true}", false),
         ("second", "{\"applied\":false}\n", false),
+        (
+            "second",
+            "{\"applied\":false,\"reason\":\"program changed\"}\n",
+            false,
+        ),
         ("second", "{\"applied\":true}\n", true),
         ("first", "{\"applied\":true}\n", true),
     ] {
@@ -425,6 +436,9 @@ fn ios_publish_changes_the_running_build_only_after_a_complete_reply() {
             save(&mut running, "core", name)
         });
         assert_eq!(result.is_ok(), success);
+        if reply.contains("reason") {
+            assert!(result.unwrap_err().to_string().contains("program changed"));
+        }
         assert_eq!(
             running,
             if success {
