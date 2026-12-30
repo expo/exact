@@ -11,6 +11,7 @@ mod refresh;
 mod timeline;
 pub(crate) mod values;
 pub use refresh::{bake_app, bake_app_with_warnings, check_refreshes, entries, source_plan};
+pub(crate) use refresh::{merge_app_sources, names_value};
 
 /// Find the props slot by this name; a route URL may add a preceding router slot.
 pub const PROPS_SLOT: &str = "snapshot_props";
@@ -34,7 +35,7 @@ pub const VIEWPORT_SLOT: &str = "snapshot_viewport";
 /// them with the person's choices at render.
 pub const CONFIGURATION_SLOT: &str = "snapshot_configuration";
 pub use drawn::{compile_android, compile_drawn};
-pub(crate) use entry::{admitted_source_plan, inspect_entries};
+pub(crate) use entry::{admitted_source_plan, compile_loaded_widgets, inspect_entries};
 pub use entry::{
     compile, compile_entries, compile_entries_for_build, entry_build_warnings, write_entries,
     Declaration, Entry,

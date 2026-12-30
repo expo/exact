@@ -114,7 +114,14 @@ pub(super) fn require_target(simulator: bool) -> Result<()> {
 fn session(platform: &Platform, product: &Product) -> Result<PathBuf> {
     let target = platform.target;
     let base = Path::new("target/skelios");
-    let mut args = rust_archive_in(target, "target/skelios/rust-watch", "exact-apple-session");
+    let mut dir = String::from("target/skelios/rust-watch");
+    if product.app_code {
+        dir += "-app";
+        if product.app_http {
+            dir += "-http";
+        }
+    }
+    let mut args = rust_archive_in(target, &dir, "exact-apple-session");
     product.features(&mut args);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), base, &mut args)?;
@@ -162,15 +169,22 @@ fn query_archive(
 }
 
 /// Build the watch app into the phone's bundle, before the phone's signature seals it.
-pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOptions) -> Result<()> {
+pub(super) fn package(
+    ctx: &swift_link::SwiftLinkInputs<'_>,
+    phone: &PlistOptions,
+    entitlements: &exact_apple_stamp::plist::Entitlements,
+) -> Result<()> {
     let_or_return!(Some(entry) = &ctx.own.watch => Ok(()));
     let watch = Watch {
         entry,
         product: &plan(ctx.app_dir, entry)?,
         phone,
+        entitlements: Some(entitlements),
         simulator: ctx.options.simulator,
+        release: !ctx.options.development,
         manifest: ctx.manifest,
-        artwork: Some(ctx.app_dir),
+        app_dir: Some(ctx.app_dir),
+        artwork: true,
     };
     let bundle = ctx.bundle.join(path(ctx.bundle));
     let work = ctx.out.join("watch");
@@ -183,6 +197,8 @@ pub struct Product {
     modules: modules::Modules,
     pub(crate) plan: exact_plan::Plan,
     pub(crate) queries: Option<queries::Selection>,
+    pub(crate) app_code: bool,
+    pub(crate) app_http: bool,
 }
 
 impl Product {
@@ -191,6 +207,12 @@ impl Product {
         let mut flags = Vec::new();
         if self.queries.is_some() {
             flags.extend(["--cfg", "exact_live_queries"]);
+        }
+        if self.app_code {
+            flags.extend(["--cfg", "exact_app_library"]);
+            if self.app_http {
+                flags.extend(["--cfg", "exact_app_http"]);
+            }
         }
         if self.plan.root_settings_required() {
             flags.extend(["--cfg", "exact_root_settings"]);
@@ -245,13 +267,35 @@ pub fn compile(
     entry: &contract::WatchEntry,
 ) -> std::result::Result<Product, Vec<contract::CompileError>> {
     let mut modules = modules::Modules::default();
+    let mut app_code = false;
+    let mut app_http = false;
     contract::watch::compile_with_providers(
         app,
         entry,
         |plan| {
             let manifest = contract::Manifest::read(app).map_err(|why| why.to_string())?;
+            if let Some((lang, _)) = app_code::detect_for(app, app_code::Host::Watchos)? {
+                let file = lang.file_name();
+                if queries::package(app, &manifest).is_some() {
+                    return Err(app_code::no_queries(file));
+                }
+                if !manifest.data_actor().is_empty() {
+                    return Err(app_code::no_data_actor(file));
+                }
+                exact_library_build::grants(&manifest.json)?;
+                let needed = exact_core_plan::app_sources(plan);
+                let exported = app_code::check_sources(app, lang, &needed)?;
+                if let Some(missing) = needed.iter().find(|name| !exported.contains(name)) {
+                    return Err(format!(
+                        "The watch entry cannot run app.ts to answer `{missing}`. Export `{missing}` from {file}."
+                    ));
+                }
+                app_code = true;
+                app_http = app_code::sends(&manifest.json);
+                return Ok(None);
+            }
             let package = queries::package(app, &manifest).ok_or(
-                "To answer locally, declare a live Rust data crate in rust.module.package.",
+                "To answer locally, declare compiled app code (app.rs) or a live Rust data crate in rust.module.package.",
             )?;
             if !manifest.data_actor().is_empty() {
                 return Err("Remove dataActor to use Rust queries.".into());
@@ -259,14 +303,16 @@ pub fn compile(
             if let Some(line) = contract::data_grants(app)?.lines().next() {
                 return Err(format!("A watch app cannot serve `{line}` to its Rust data source. Leave out the watch app, or answer its resources without the grant."));
             }
-            exact_engine_carrier::live::resource_queries(app, package, plan, false)
+            exact_engine_carrier::live::resource_queries(app, package, plan, false).map(Some)
         },
         |plan, id| modules.select(app, plan, id),
     )
     .map(|(plan, queries)| Product {
         independent: entry.independent,
         plan,
-        queries,
+        queries: queries.flatten(),
+        app_code,
+        app_http,
         modules,
     })
 }
@@ -277,6 +323,7 @@ pub(crate) fn plan(app: &Path, entry: &contract::WatchEntry) -> Result<Product> 
 
 /// Build the watch app of an iPhone app on a simulator that does not carry it.
 pub(crate) fn for_host(
+    app: Option<&Path>,
     manifest: &contract::Manifest,
     entry: &contract::WatchEntry,
     product: &Product,
@@ -292,9 +339,12 @@ pub(crate) fn for_host(
         entry,
         product,
         phone,
+        entitlements: None,
         simulator: true,
+        release: false,
         manifest,
-        artwork: None,
+        app_dir: app,
+        artwork: false,
     };
     let bundle = out.join("Watch.app");
     if bundle.exists() {
@@ -308,9 +358,12 @@ struct Watch<'a> {
     entry: &'a contract::WatchEntry,
     product: &'a Product,
     phone: &'a PlistOptions,
+    entitlements: Option<&'a exact_apple_stamp::plist::Entitlements>,
     simulator: bool,
+    release: bool,
     manifest: &'a contract::Manifest,
-    artwork: Option<&'a Path>,
+    app_dir: Option<&'a Path>,
+    artwork: bool,
 }
 
 fn compile_icon(
@@ -364,12 +417,44 @@ impl Watch<'_> {
             properties["ExactReceive"] = json!(entry.sync);
             properties["ExactApp"] = json!(plan.app_id);
         }
-        if let Some(app) = self.artwork {
-            compile_icon(app, self.manifest, &platform, bundle, &mut properties)?;
+        if self.artwork {
+            if let Some(app) = self.app_dir {
+                compile_icon(app, self.manifest, &platform, bundle, &mut properties)?;
+            }
         }
         publication::prepare_extension(bundle, &properties)?;
         fs::write(bundle.join("watch.plan"), plan.encode())?;
         fs::create_dir_all(work)?;
+        let has_watch_widgets = self
+            .app_dir
+            .filter(|dir| dir.join("app.contract").is_file())
+            .is_some()
+            && widgets::declared::watch_manifest(self.manifest).is_some();
+        let watch_widgets_need_code = if has_watch_widgets {
+            let app_dir = self.app_dir.unwrap();
+            let filtered = widgets::declared::watch_manifest(self.manifest).unwrap();
+            let entries = widgets::declared::entries(app_dir, &filtered)?;
+            !widgets::declared::library_refreshes(app_dir, &entries, app_code::Host::Watchos)?
+                .is_empty()
+        } else {
+            false
+        };
+        let app_code_objects = if product.app_code || watch_widgets_need_code {
+            let app_dir = self
+                .app_dir
+                .ok_or("compiled app code on watchOS needs the app directory")?;
+            let code = app_code::Build {
+                app: app_dir,
+                manifest: &self.manifest.json,
+                work: work.join("app-code"),
+                target: platform.target,
+                minimum: MINIMUM_OS,
+                plan: Some(plan),
+            };
+            Some(code.objects(self.release).map_err(Failure::check)?)
+        } else {
+            None
+        };
         let images = images::uses_images(plan);
         let (header, swift) = scene_headers(false, false, false, images, images, false);
         fs::write(work.join("Scene.h"), header)?;
@@ -393,6 +478,13 @@ impl Watch<'_> {
         let header = work.join("Watch.h");
         let mut declarations = fs::read_to_string(root().join("apple/include/Session.h"))?;
         declarations.push_str(native_views::calls::HEADER);
+        if product.app_code {
+            declarations.push_str(swift_hooks::row_raster::APP_WORKER_HEADER);
+            declarations.push_str(app_code::HEADER);
+            if product.app_http {
+                declarations.push_str(http_links::LIBRARY_HTTP_HEADER);
+            }
+        }
         fs::write(&header, declarations)?;
         let mut sources = vec!["WatchApp", "WatchDriver"];
         if images {
@@ -400,6 +492,12 @@ impl Watch<'_> {
         }
         if queries.is_some() {
             args.extend(strings(&["-D", "WATCH_QUERIES"]));
+        }
+        if product.app_code {
+            args.extend(strings(&["-D", "WATCH_APP_CODE"]));
+            if product.app_http {
+                args.extend(strings(&["-D", "WATCH_APP_HTTP"]));
+            }
         }
         if entry.syncs() {
             args.extend(strings(&["-D", "WATCH_SYNC"]));
@@ -416,13 +514,39 @@ impl Watch<'_> {
             let file = root().join(format!("apple/watch/{name}.swift"));
             file.display().to_string()
         }));
+        if product.app_code && product.app_http {
+            args.push(
+                root()
+                    .join("apple/native-views/LibraryHttp.swift")
+                    .display()
+                    .to_string(),
+            );
+        }
+        args.push(archive.display().to_string());
+        if product.app_code {
+            if let Some(objects) = &app_code_objects {
+                args.extend(objects.iter().map(|path| path.display().to_string()));
+            }
+        }
         args.extend([
-            archive.display().to_string(),
             "-Xlinker".into(),
             "-dead_strip".into(),
             "-o".into(),
             executable.display().to_string(),
         ]);
+        let default_entitlements = exact_apple_stamp::plist::Entitlements::new(
+            self.manifest,
+            &phone.bundle_id,
+            if self.simulator {
+                exact_apple_stamp::SdkTarget::Simulator
+            } else {
+                exact_apple_stamp::SdkTarget::Device
+            },
+            false,
+            false,
+            false,
+        );
+        let phone_entitlements = self.entitlements.unwrap_or(&default_entitlements);
         let sections = if self.simulator && !modules.purposes.is_empty() {
             let manifest = contract::Manifest::default();
             let mut watch = exact_apple_stamp::plist::Entitlements::new(
@@ -448,6 +572,24 @@ impl Watch<'_> {
         run_swift(&args, swift_cache_root)?;
         if let Some(sections) = sections {
             sections.remove()?;
+        }
+        if has_watch_widgets {
+            widgets::declared::package_watch(
+                self.app_dir.unwrap(),
+                self.manifest,
+                bundle,
+                phone,
+                phone_entitlements,
+                self.simulator,
+                platform.sdk,
+                platform.name,
+                &sdk,
+                &triple,
+                MINIMUM_OS,
+                work,
+                swift_cache_root,
+                app_code_objects.as_ref(),
+            )?;
         }
         publication::finish_extension(bundle, &executable, self.simulator)
     }

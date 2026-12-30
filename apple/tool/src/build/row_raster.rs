@@ -7,7 +7,7 @@ void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t
 bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
 const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
 void exact_ibex_carrier_free(void *);\n";
-const APP_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
+pub(in crate::build) const APP_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_mac_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
 

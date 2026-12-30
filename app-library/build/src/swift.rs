@@ -209,18 +209,22 @@ fn apple_swift_target(
     env: &[(&str, &str)],
 ) -> Result<(&'static str, String), String> {
     let apple = apple_target(target).map_err(|_| format!("app.swift does not target {target}"))?;
-    let (default_min, min_major, refusal) = if apple.sdk == "macosx" {
-        (
+    let (default_min, min_major, refusal) = match apple.sdk {
+        "macosx" => (
             "15.0",
             15u32,
             "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json.",
-        )
-    } else {
-        (
+        ),
+        "watchsimulator" | "watchos" => (
+            "26.0",
+            26u32,
+            "app.swift on watchOS requires watchOS 26.0 or later.",
+        ),
+        _ => (
             "18.0",
             18u32,
             "app.swift requires iOS 18.0 or later; set host.ios.minimumOS to \"18.0\" or later in app.json.",
-        )
+        ),
     };
     let min = env_value(env, apple.min_env).unwrap_or(default_min);
     if min

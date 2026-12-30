@@ -29,12 +29,38 @@ struct ChoicesProvider<Choices: WidgetChoices>: AppIntentTimelineProvider {
   }
 
   func snapshot(for choices: Choices, in context: Context) async -> WidgetEntry {
-    var entry = WidgetProvider(kind: kind).snapshot(context)
-    entry.choices = WidgetSelection(choices.choices)
+    let provider = WidgetProvider(kind: kind)
+    let size = context.displaySize
+    let preview = context.isPreview
+    let selection = WidgetSelection(choices.choices)
+    var entry =
+      if !preview && provider.refreshes {
+        await Task.detached(priority: .userInitiated) {
+          provider.snapshot(size, isPreview: false)
+        }.value
+      } else {
+        provider.snapshot(size, isPreview: preview)
+      }
+    entry.choices = selection
     return entry
   }
 
   func timeline(for choices: Choices, in context: Context) async -> Timeline<WidgetEntry> {
-    WidgetProvider(kind: kind).timeline(context, choices: WidgetSelection(choices.choices))
+    let provider = WidgetProvider(kind: kind)
+    let size = context.displaySize
+    let selection = WidgetSelection(choices.choices)
+    if provider.refreshes {
+      let (entries, next) = await Task.detached(priority: .userInitiated) {
+        provider.timelineData(size, choices: selection)
+      }.value
+      return Timeline(entries: entries, policy: next.map(TimelineReloadPolicy.after) ?? .never)
+    }
+    return provider.timeline(size, choices: selection)
   }
+
+  #if os(watchOS)
+    func recommendations() -> [AppIntentRecommendation<Choices>] {
+      [AppIntentRecommendation(intent: Choices(), description: kind)]
+    }
+  #endif
 }

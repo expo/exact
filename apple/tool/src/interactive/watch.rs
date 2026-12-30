@@ -141,11 +141,27 @@ impl WatchApp {
         let binary = carried
             .as_ref()
             .map(|bundle| bundle.join(&given.executable_name));
+        let app_code_files: Vec<std::path::PathBuf> = if carried.is_none() && plan.app_code {
+            let mut files =
+                crate::build::app_code::detect_for(app, crate::build::app_code::Host::Watchos)
+                    .ok()
+                    .flatten()
+                    .map(|(_, path)| vec![path])
+                    .unwrap_or_default();
+            let cargo = app.join("Cargo.toml");
+            if cargo.is_file() {
+                files.push(cargo);
+            }
+            files
+        } else {
+            Vec::new()
+        };
         let mut digest = None;
         for file in binary
             .iter()
             .chain(archive.iter())
             .chain(plan.provider_inputs())
+            .chain(app_code_files.iter())
         {
             let hash = digest.get_or_insert_with(Sha256::new);
             hash.update(file.as_os_str().as_encoded_bytes());
@@ -180,7 +196,7 @@ impl WatchApp {
                         "exact dev (iOS): building the watch app for {}...",
                         watch.name
                     );
-                    watch::for_host(&manifest, &entry, &plan, &given, out, archive)?
+                    watch::for_host(Some(app), &manifest, &entry, &plan, &given, out, archive)?
                 }
             };
             simctl(&["bootstatus", &watch.udid])?;

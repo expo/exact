@@ -96,6 +96,18 @@ pub fn file_name_in(app: &Path) -> &'static str {
 pub const HEADER: &str =
     "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
 
+pub const WIDGET_LIBRARY_HEADER: &str =
+    "const void *exact_app_libraries(void);\n\
+bool exact_widget_library_refresh(const uint8_t *, size_t, const void *, double, void *, void (*)(void *, const uint8_t *, size_t));\n";
+
+pub const WIDGET_LIBRARY_HTTP_HEADER: &str =
+    "bool exact_widget_library_refresh_http(const uint8_t *, size_t, const void *, double, \
+void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), \
+void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), \
+void (*)(void *, uint64_t), \
+void (*)(void *), \
+void *, void (*)(void *, const uint8_t *, size_t));\n";
+
 /// A statically linked build calls the entry that is linked into it.
 pub const LINKED: &str = r#"let hasAppCode = true
 func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
@@ -267,6 +279,8 @@ impl<'a> Build<'a> {
     fn language(&self) -> Result<Language, String> {
         let host = if self.target.ends_with("-darwin") {
             Host::Macos
+        } else if self.target.ends_with("-watchos") || self.target.ends_with("-watchos-sim") {
+            Host::Watchos
         } else {
             Host::Ios
         };
@@ -292,6 +306,8 @@ impl<'a> Build<'a> {
         let plans = if self.app.join("app.rs").is_file() {
             let host = if self.target.ends_with("-darwin") {
                 "macos"
+            } else if self.target.ends_with("-watchos") || self.target.ends_with("-watchos-sim") {
+                "watchos"
             } else {
                 "ios"
             };

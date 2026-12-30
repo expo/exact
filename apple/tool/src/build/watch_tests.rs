@@ -42,7 +42,7 @@ fn caltrain_watch_product() {
     ] {
         let out = &Path::new("../..").join(dir);
         let archive = selected.query_archive(true, &out.join("work")).unwrap();
-        let bundle = for_host(&manifest, &entry, &selected, &phone, out, archive).unwrap();
+        let bundle = for_host(None, &manifest, &entry, &selected, &phone, out, archive).unwrap();
         let bytes = fs::read(bundle.join(&phone.executable_name)).unwrap();
         let stop = b"Mountain View";
         assert_eq!(bytes.windows(stop.len()).any(|s| s == stop), linked);
@@ -261,7 +261,7 @@ fn watch_swift_product() {
     let product = plan(&app, &entry).unwrap();
     let phone = PlistOptions::minimal("org.example.pulse", "Pulse");
     let out = root().join("target/watch-pulse");
-    let bundle = for_host(&manifest, &entry, &product, &phone, &out, None).unwrap();
+    let bundle = for_host(None, &manifest, &entry, &product, &phone, &out, None).unwrap();
     for file in ["Keychain.entitlements", "Keychain.entitlements.der"] {
         assert!(!out.join("work").join(file).exists(), "{file}");
     }
@@ -406,4 +406,590 @@ fn watch_features_follow_the_plan() {
         assert_eq!(flags[0].contains("exact_canvas_images"), image);
         assert_eq!(flags[0].contains("exact_typography"), image);
     }
+}
+
+#[test]
+fn watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    fs::write(
+        app.join("app.json"),
+        json!({
+            "app": {"id": "org.example.watchcode", "name": "WatchCode"},
+            "grants": ["net.fetch http://127.0.0.1:4801"],
+            "watch": {"component": "WatchApp", "source": "watch.contract"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        app.join("watch.contract"),
+        "component WatchApp:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.rs"),
+        "exact_app::export!(App: greeting);\n#[derive(Default)]\nstruct App;\n",
+    )
+    .unwrap();
+
+    let entry = contract::Manifest::read(app)
+        .unwrap()
+        .watch()
+        .unwrap()
+        .unwrap();
+    let product = plan(app, &entry).unwrap();
+    assert!(product.app_code);
+    assert!(product.app_http);
+    assert!(product.queries.is_none());
+    let mut args = Vec::new();
+    product.features(&mut args);
+    assert!(args.iter().any(|a| a.contains("exact_app_library")));
+    assert!(args.iter().any(|a| a.contains("exact_app_http")));
+
+    // A watch entry with no app sources keeps app_code off (+0 B, P9).
+    fs::write(
+        app.join("watch.contract"),
+        "component WatchApp:\n  view:\n    text \"Plain\"\n",
+    )
+    .unwrap();
+    let plain = plan(app, &entry).unwrap();
+    assert!(!plain.app_code && !plain.app_http);
+
+    // Mixing app.rs and rust.module.package is refused.
+    fs::write(
+        app.join("watch.contract"),
+        "component WatchApp:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        json!({
+            "app": {"id": "org.example.watchcode", "name": "WatchCode"},
+            "watch": {"component": "WatchApp", "source": "watch.contract"},
+            "rust": {"module": {"package": "legacy"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let errors = compile(app, &entry).err().unwrap();
+    assert!(
+        errors.iter().any(|e| e.message.contains("not both")),
+        "{errors:?}"
+    );
+
+    // app.kt is refused on watchOS.
+    fs::remove_file(app.join("app.rs")).unwrap();
+    fs::write(
+        app.join("app.kt"),
+        "val exactApp = exactExport(::App, \"greeting\")\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        json!({
+            "app": {"id": "org.example.watchcode", "name": "WatchCode"},
+            "watch": {"component": "WatchApp", "source": "watch.contract"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let errors = compile(app, &entry).err().unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("watchOS cannot build app.kt")),
+        "{errors:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds and runs watch app and watch widget probes with compiled app.rs and HTTP on a watchOS simulator"]
+fn watch_app_and_watch_widget_run_compiled_app_code_with_http() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut req = Vec::new();
+            let mut buf = [0u8; 512];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+            }
+            let req = String::from_utf8_lossy(&req);
+            let body = if req.starts_with("GET /watch ") {
+                "WatchLiveOK"
+            } else {
+                "WidgetLiveOK"
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    fs::write(
+        app.join("app.json"),
+        json!({
+            "app": {"id": "org.example.watchtrains", "name": "WatchTrains"},
+            "grants": [format!("net.fetch http://127.0.0.1:{port}")],
+            "watch": {"component": "WatchTrains", "source": "watch.contract"},
+            "widgets": [{
+                "kind": "next-trains",
+                "title": "Next Trains",
+                "families": ["systemSmall"],
+                "watchFamilies": ["accessoryRectangular", "accessoryCircular", "accessoryInline", "accessoryCorner"],
+                "configuration": {
+                    "title": "Departures",
+                    "parameters": [{
+                        "name": "rows", "type": "enum", "title": "Departures", "default": "two",
+                        "values": [{"value": "one", "title": "1"}, {"value": "two", "title": "2"}]
+                    }]
+                },
+                "component": "NextTrains",
+                "props": "NextTrainsProps",
+                "refresh": "nextTrains",
+                "preview": {"station": "Preview", "departures": []}
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"type Location = { lat: number, lon: number }
+type Station = { id: string, name: string }
+type WidgetDeparture = { id: string, headsign: string, at: number }
+type NextTrainsProps = { station: string, departures: WidgetDeparture[] }
+type NextTrainsEntry = { date: number, props: NextTrainsProps }
+type WidgetConfiguration = { rows: enum<"one", "two"> }
+
+component App:
+  resource loc = defaultLocation() as shape Location
+  resource st = station("mv", loc) as shape Station
+  resource note = liveNote() as shape string
+  resource nextTrains = nextTrains(1000) as shape NextTrainsEntry[]
+  view:
+    column:
+      text st.name
+      text note
+
+component NextTrains:
+  inject:
+    snapshot_configuration: WidgetConfiguration
+  props:
+    station: string
+    departures: WidgetDeparture[]
+  view:
+    column:
+      text station
+      for d in departures.slice(0, snapshot_configuration.rows == "one" ? 1 : 2) key=d.id:
+        text d.headsign
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("watch.contract"),
+        r#"type Location = { lat: number, lon: number }
+type Station = { id: string, name: string }
+
+component WatchTrains:
+  resource loc = defaultLocation() as shape Location
+  resource st = station("mv", loc) as shape Station
+  resource note = liveNote() as shape string
+  view:
+    column gap=4:
+      text st.name
+      text note
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.rs"),
+        format!(
+            r#"use exact_app::{{http, Error}};
+use exact_types::{{Location, NextTrainsEntry, NextTrainsProps, Station, WidgetDeparture}};
+
+exact_app::export!(App: defaultLocation, station, liveNote, nextTrains);
+
+#[derive(Default)]
+struct App;
+
+impl App {{
+    async fn default_location(&self) -> Result<Location, Error> {{
+        Ok(Location {{ lat: 37.3947, lon: -122.0763 }})
+    }}
+
+    async fn station(&self, id: String, loc: Location) -> Result<Station, Error> {{
+        let name = if id == "mv" && loc.lat > 37.0 {{
+            "Mountain View"
+        }} else {{
+            "Other"
+        }};
+        Ok(Station {{ id, name: name.into() }})
+    }}
+
+    async fn live_note(&self) -> Result<String, Error> {{
+        let reply = http::get("http://127.0.0.1:{port}/watch").send().await?;
+        Ok(String::from_utf8_lossy(&reply.body).into_owned())
+    }}
+
+    async fn next_trains(&self, now: f64) -> Result<Vec<NextTrainsEntry>, Error> {{
+        let reply = http::get("http://127.0.0.1:{port}/widget").send().await?;
+        let note = String::from_utf8_lossy(&reply.body).into_owned();
+        Ok(vec![NextTrainsEntry {{
+            date: now,
+            props: NextTrainsProps {{
+                station: format!("Mountain View ({{note}})"),
+                departures: vec![WidgetDeparture {{
+                    id: "t1".into(),
+                    headsign: "San Francisco".into(),
+                    at: now + 300_000.0,
+                }}],
+            }},
+        }}])
+    }}
+}}
+"#
+        ),
+    )
+    .unwrap();
+
+    let manifest = contract::Manifest::read(app).unwrap();
+    let entry = manifest.watch().unwrap().unwrap();
+    let product = plan(app, &entry).unwrap();
+    assert!(product.app_code && product.app_http);
+    let phone = PlistOptions::minimal("org.example.watchtrains", "WatchTrains");
+    let out = scratch.path().join("out");
+    let bundle = for_host(Some(app), &manifest, &entry, &product, &phone, &out, None).unwrap();
+
+    // 1. Verify Watch.app and embedded Watch.app/PlugIns/ExactWidgets.appex structure and symbols.
+    let watch_exe = bundle.join(&phone.executable_name);
+    let widget_bundle = bundle.join(widgets::EXTENSION);
+    let widget_exe = widget_bundle.join("ExactWidgets");
+    assert!(watch_exe.is_file());
+    assert!(widget_exe.is_file());
+    assert!(widget_bundle.join("next-trains.plan").is_file());
+    assert!(widget_bundle.join("next-trains.refresh").is_file());
+    assert!(widget_bundle
+        .join("Metadata.appintents/extract.actionsdata")
+        .is_file());
+    let widget_plist = bundle_info(&widget_bundle).unwrap();
+    assert_eq!(
+        widget_plist["CFBundleIdentifier"],
+        "org.example.watchtrains.watchkitapp.widgets"
+    );
+    assert_eq!(
+        widget_plist["CFBundleSupportedPlatforms"],
+        json!(["WatchSimulator"])
+    );
+    run(
+        "/usr/bin/codesign",
+        &strings(&["--verify", "--deep", "--strict", bundle.to_str().unwrap()]),
+    )
+    .unwrap();
+
+    // 2. Create a temporary watchOS Simulator, run BOTH a WatchDriver probe and a Watch Widget probe,
+    //    and delete the simulator on exit.
+    struct WatchSim(String);
+    impl Drop for WatchSim {
+        fn drop(&mut self) {
+            let _ = run("xcrun", &strings(&["simctl", "shutdown", &self.0]));
+            let _ = run("xcrun", &strings(&["simctl", "delete", &self.0]));
+        }
+    }
+    let runtimes: Value = serde_json::from_str(
+        &run("xcrun", &strings(&["simctl", "list", "runtimes", "-j"])).unwrap(),
+    )
+    .unwrap();
+    let runtime = runtimes["runtimes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|r| {
+            r["isAvailable"] == true
+                && r["identifier"]
+                    .as_str()
+                    .is_some_and(|id| id.contains("watchOS"))
+        })
+        .expect("installed watchOS simulator runtime")["identifier"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let devices: Value = serde_json::from_str(
+        &run("xcrun", &strings(&["simctl", "list", "devicetypes", "-j"])).unwrap(),
+    )
+    .unwrap();
+    let devicetype = devices["devicetypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| {
+            d["identifier"].as_str().is_some_and(|id| {
+                id.contains("Apple-Watch-Series-10")
+                    || id.contains("Apple-Watch-Ultra-2")
+                    || id.contains("Apple-Watch-Series-9")
+                    || id.contains("Apple-Watch-Series-7")
+            })
+        })
+        .expect("Apple Watch simulator device type")["identifier"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let udid = run(
+        "xcrun",
+        &strings(&[
+            "simctl",
+            "create",
+            "exact-watch-app-code-test",
+            &devicetype,
+            &runtime,
+        ]),
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    let _sim = WatchSim(udid.clone());
+    run("xcrun", &strings(&["simctl", "boot", &udid])).unwrap();
+    run("xcrun", &strings(&["simctl", "bootstatus", &udid])).unwrap();
+
+    // 2a. WatchDriver probe on watchOS Simulator (dependent sources + HTTP).
+    let plat = platform(true);
+    let sdk = sdk_tool("xcrun", &strings(&["--sdk", plat.sdk, "--show-sdk-path"])).unwrap();
+    let triple = format!("arm64-apple-watchos{MINIMUM_OS}{}", plat.suffix);
+    let watch_work = out.join("work");
+    let app_code_objects = [
+        watch_work.join("app-code/entry.o"),
+        watch_work.join("app-code/AppCode.o"),
+    ];
+    let watch_archive = session(&plat, &product).unwrap();
+    let watch_probe_src = watch_work.join("WatchProbe.swift");
+    fs::write(
+        &watch_probe_src,
+        format!(
+            r#"import Foundation
+@main struct WatchProbe {{
+  static func main() async throws {{
+    let driver = WatchDriver(
+      plan: URL(fileURLWithPath: {:?}), measure: measureText,
+      size: WatchSize(width: 198, height: 242, font: 17))
+    var frame = driver.initial!
+    let stream = AsyncStream<Void> {{ cont in
+      driver.onWake {{ cont.yield(()) }}
+    }}
+    if let next = try await driver.send(.shown(frame.ack)) {{ frame = next }}
+    var iter = stream.makeAsyncIterator()
+    for _ in 0..<20 {{
+      let texts = frame.items.map(\.title)
+      if texts.contains("Mountain View") && texts.contains("WatchLiveOK") {{
+        print("WATCH_OK:" + texts.joined(separator: "|"))
+        return
+      }}
+      _ = await iter.next()
+      if let next = try await driver.send(.library) {{
+        frame = next
+        if let acked = try await driver.send(.shown(frame.ack)) {{ frame = acked }}
+      }}
+    }}
+    fputs("WATCH_TIMEOUT:\(frame.items.map(\.title))\n", stderr)
+    exit(1)
+  }}
+}}
+"#,
+            bundle.join("watch.plan").display().to_string()
+        ),
+    )
+    .unwrap();
+    let watch_probe = watch_work.join("WatchProbe");
+    let mut probe_args = strings(&["--sdk", plat.sdk]);
+    probe_args.extend(swift_link::optimized_module(
+        "WatchProbe",
+        "5",
+        &sdk,
+        &triple,
+    ));
+    probe_args.extend(strings(&[
+        "-D",
+        "WATCH_APP_CODE",
+        "-D",
+        "WATCH_APP_HTTP",
+        "-I",
+        watch_work.to_str().unwrap(),
+        "-import-objc-header",
+        watch_work.join("Watch.h").to_str().unwrap(),
+        watch_work.join("Scene.swift").to_str().unwrap(),
+        root()
+            .join("apple/watch/WatchDriver.swift")
+            .to_str()
+            .unwrap(),
+        root()
+            .join("apple/native-views/LibraryHttp.swift")
+            .to_str()
+            .unwrap(),
+        watch_probe_src.to_str().unwrap(),
+        watch_archive.to_str().unwrap(),
+        app_code_objects[0].to_str().unwrap(),
+        app_code_objects[1].to_str().unwrap(),
+        "-Xlinker",
+        "-dead_strip",
+        "-o",
+        watch_probe.to_str().unwrap(),
+    ]));
+    run_swift(&probe_args, &out).unwrap();
+    let watch_syms = run("xcrun", &["nm".into(), watch_probe.display().to_string()]).unwrap();
+    assert!(watch_syms.contains("exact_app_libraries_install"));
+    assert!(watch_syms.contains("exact_library_http_install"));
+    assert!(!watch_syms.contains("exact_ibex_carrier"));
+    let watch_out = run(
+        "xcrun",
+        &strings(&["simctl", "spawn", &udid, watch_probe.to_str().unwrap()]),
+    )
+    .unwrap();
+    assert!(
+        watch_out.contains("WATCH_OK:Mountain View|WatchLiveOK"),
+        "{watch_out}"
+    );
+
+    // 2b. Watch widget extension probe on watchOS Simulator (refreshWidget + widgetFrame).
+    let widget_work = watch_work.join("watch-widgets");
+    let widget_probe_src = widget_work.join("WidgetProbe.swift");
+    let declared_swift = widget_work.join("Declared.swift");
+    let declared_probe = widget_work.join("DeclaredProbe.swift");
+    fs::write(
+        &declared_probe,
+        fs::read_to_string(&declared_swift)
+            .unwrap()
+            .replace("@main ", ""),
+    )
+    .unwrap();
+    fs::write(
+        &widget_probe_src,
+        format!(
+            r#"import Foundation
+@main struct WidgetProbe {{
+  static func main() throws {{
+    let refresh = try Data(contentsOf: URL(fileURLWithPath: {:?}))
+    let plan = try Data(contentsOf: URL(fileURLWithPath: {:?}))
+    var output: String?
+    let ok = refresh.withUnsafeBytes {{ buf in
+      let base = buf.bindMemory(to: UInt8.self).baseAddress
+      let write: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = {{
+        ctx, ptr, len in
+        guard let ctx else {{ return }}
+        let text = if let ptr, len > 0 {{
+          String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        }} else {{ "" }}
+        ctx.assumingMemoryBound(to: String?.self).pointee = text
+      }}
+      return withUnsafeMutablePointer(to: &output) {{ out in
+        exact_widget_library_refresh_http(
+          base, buf.count, exact_app_libraries(), 1_787_915_400_000,
+          openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP, out, write)
+      }}
+    }}
+    precondition(ok)
+    let line = output!.split(separator: "\n").first!
+    let props = String(line.split(separator: " ", maxSplits: 1)[1])
+    let items = try widgetFrame(
+      plan: plan, props: props, size: CGSize(width: 170, height: 72), body: 16, date: Date())
+    let texts = items.compactMap {{ $0.paragraph?.text }}
+    print("WATCH_WIDGET_OK:" + texts.joined(separator: "|"))
+  }}
+}}
+"#,
+            widget_bundle
+                .join("next-trains.refresh")
+                .display()
+                .to_string(),
+            widget_bundle.join("next-trains.plan").display().to_string()
+        ),
+    )
+    .unwrap();
+    let widget_probe = widget_work.join("WidgetProbe");
+    let widget_archive = root().join(
+        "target/skelios/rust-watch-widget-app-http/aarch64-apple-watchos-sim/release/libexact_apple_session.a",
+    );
+    let mut wp_args = strings(&["--sdk", plat.sdk]);
+    wp_args.extend(swift_link::optimized_module(
+        "WatchWidgetProbe",
+        "6",
+        &sdk,
+        &triple,
+    ));
+    wp_args.extend(strings(&[
+        "-D",
+        "EXACT_WIDGET_LIBRARY_HTTP",
+        "-I",
+        widget_work.to_str().unwrap(),
+        "-import-objc-header",
+        widget_work.join("Widget.h").to_str().unwrap(),
+        root()
+            .join("apple/widget/WidgetDriver.swift")
+            .to_str()
+            .unwrap(),
+        root()
+            .join("apple/widget/WidgetProvider.swift")
+            .to_str()
+            .unwrap(),
+        root()
+            .join("apple/widget/WidgetText.swift")
+            .to_str()
+            .unwrap(),
+        root()
+            .join("apple/widget/WidgetView.swift")
+            .to_str()
+            .unwrap(),
+        root()
+            .join("apple/widget/WidgetChoices.swift")
+            .to_str()
+            .unwrap(),
+        root()
+            .join("apple/widget/WidgetLibraryRefresh.swift")
+            .to_str()
+            .unwrap(),
+        root()
+            .join("apple/native-views/LibraryHttp.swift")
+            .to_str()
+            .unwrap(),
+        widget_work.join("Scene.swift").to_str().unwrap(),
+        declared_probe.to_str().unwrap(),
+        widget_probe_src.to_str().unwrap(),
+        widget_archive.to_str().unwrap(),
+        app_code_objects[0].to_str().unwrap(),
+        app_code_objects[1].to_str().unwrap(),
+        "-emit-executable",
+        "-Xlinker",
+        "-dead_strip",
+        "-o",
+        widget_probe.to_str().unwrap(),
+    ]));
+    run_swift(&wp_args, &out).unwrap();
+    let widget_syms = run("xcrun", &["nm".into(), widget_probe.display().to_string()]).unwrap();
+    assert!(widget_syms.contains("exact_widget_library_refresh_http"));
+    assert!(!widget_syms.contains("exact_ibex_carrier"));
+    let widget_out = run(
+        "xcrun",
+        &strings(&["simctl", "spawn", &udid, widget_probe.to_str().unwrap()]),
+    )
+    .unwrap();
+    assert!(
+        widget_out.contains("WATCH_WIDGET_OK:Mountain View (WidgetLiveOK)|San Francisco"),
+        "{widget_out}"
+    );
+    server.join().unwrap();
 }

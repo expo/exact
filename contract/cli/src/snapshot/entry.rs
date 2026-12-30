@@ -288,6 +288,33 @@ fn loaded_activity(
     ))
 }
 
+pub(crate) fn compile_loaded_widgets(
+    root: &Path,
+    file: &File,
+    sources: &Sources,
+    manifest: &Manifest,
+) -> Result<Vec<(Widget, Entry)>, String> {
+    let widgets = manifest.widgets()?;
+    let mut out = Vec::with_capacity(widgets.len());
+    for widget in widgets {
+        let (_, entry, _) = loaded_widget(
+            widget.clone(),
+            file,
+            sources,
+            (root, manifest),
+            CaptureSites::None,
+        )
+        .map_err(|all| {
+            all.into_iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        out.push((widget, entry));
+    }
+    Ok(out)
+}
+
 pub(crate) fn admitted_source_plan(
     root: &Path,
     file: &File,

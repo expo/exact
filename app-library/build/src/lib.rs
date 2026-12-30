@@ -33,6 +33,7 @@ pub const FILE: &str = "app.rs";
 pub enum Host {
     Macos,
     Ios,
+    Watchos,
     Android,
     Web,
 }
@@ -108,6 +109,7 @@ impl Language {
         let (host_name, alt) = match (self, host) {
             (Self::Kotlin, Host::Macos) => ("macOS", "app.swift, app.rs, app.c or app.ts"),
             (Self::Kotlin, Host::Ios) => ("iOS", "app.swift, app.rs, app.c or app.ts"),
+            (Self::Kotlin, Host::Watchos) => ("watchOS", "app.swift, app.rs or app.c"),
             (Self::Swift, Host::Android) => ("Android", "app.kt, app.rs, app.c or app.ts"),
             (Self::Swift, Host::Web) => ("The web", "app.kt, app.rs, app.c or app.ts"),
             _ => return Ok(()),
@@ -674,6 +676,22 @@ pub fn apple_target(target: &str) -> Result<AppleTarget, String> {
             swift_system: "ios",
             min_env: "IPHONEOS_DEPLOYMENT_TARGET",
             default_min: "16.0",
+            simulator: "",
+        }),
+        t if t.ends_with("-watchos-sim") => Ok(AppleTarget {
+            sdk: "watchsimulator",
+            clang_system: "watchos",
+            swift_system: "watchos",
+            min_env: "WATCHOS_DEPLOYMENT_TARGET",
+            default_min: "26.0",
+            simulator: "-simulator",
+        }),
+        t if t.ends_with("-watchos") => Ok(AppleTarget {
+            sdk: "watchos",
+            clang_system: "watchos",
+            swift_system: "watchos",
+            min_env: "WATCHOS_DEPLOYMENT_TARGET",
+            default_min: "26.0",
             simulator: "",
         }),
         other => Err(format!("compiled app code does not target {other}")),

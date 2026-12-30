@@ -889,6 +889,23 @@ impl Entitlements {
         }
     }
 
+    /// The watch app's WidgetKit extension lives inside the watch bundle under `<watch-id>.widgets`.
+    pub fn watch_widget_extension(&self, manifest: &contract::Manifest) -> Self {
+        let watch = self.watch_app(manifest);
+        let id = watch.application_identifier.trim_start_matches(APP_PREFIX);
+        let own = format!("group.{id}.widgets");
+        let mut groups = vec![own.clone()];
+        groups.extend(
+            declared_app_groups(manifest)
+                .filter(|group| *group != own)
+                .map(str::to_owned),
+        );
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..watch.extension(manifest, "widgets", groups)
+        }
+    }
+
     fn extension(
         &self,
         manifest: &contract::Manifest,

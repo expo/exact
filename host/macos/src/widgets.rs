@@ -34,6 +34,7 @@ pub(super) fn embed(
     sdk: &str,
     (work, stage): (&Path, &Path),
     options: &MacosBuildOptions,
+    app_code: Option<&exact_apple_tool::build::app_code::Build<'_>>,
 ) -> Result<Option<PathBuf>, String> {
     let Some(widgets) = packages.mac_widgets.as_deref() else {
         return Ok(None);
@@ -118,7 +119,7 @@ pub(super) fn embed(
                 args.extend(path_args([
                     exact_apple_tool::root().join("apple/widget/WidgetRefresh.swift")
                 ]));
-            } else {
+            } else if !declared.has_library_refresh() {
                 swift.push_str("import Foundation\nfunc refreshWidget(_: String, at: Date) -> String? { nil }\n");
             }
             fs::write(&settings, swift).map_err(|e| e.to_string())?;
@@ -128,9 +129,16 @@ pub(super) fn embed(
                 options.release,
                 declared.has_refresh(),
                 declared.requires_secrets(),
+                declared.has_library_refresh(),
+                declared.library_http(),
             )
             .map_err(|e| e.to_string())?;
             args.extend(path_args([settings, archive]));
+            if declared.has_library_refresh() {
+                let code =
+                    app_code.ok_or("missing compiled app code build for Mac widget extension")?;
+                args.extend(path_args(code.objects(options.release)?));
+            }
             args.extend(strings(&["-Xlinker", "-dead_strip"]));
             if group.is_some() {
                 reload_library(contents, driver, work)?;
@@ -170,10 +178,15 @@ pub(super) fn embed(
     let authenticated = packages
         .declared_widgets()
         .is_some_and(|w| w.requires_secrets());
-    if authenticated {
+    let library_http = packages
+        .declared_widgets()
+        .is_some_and(|w| w.library_http());
+    if authenticated || library_http {
         grants
             .entitlements
             .insert("com.apple.security.network.client");
+    }
+    if authenticated {
         // The Apple HTTP sender connects URLSession to a single-use loopback relay.
         grants
             .entitlements

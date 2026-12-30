@@ -75,7 +75,7 @@ core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 exact-plan-observe = { path = "../plan/observe" }
 
-[target.'cfg(all(target_vendor = "apple", exact_widget_values))'.dependencies]
+[target.'cfg(all(target_vendor = "apple", any(exact_widget_values, exact_app_library)))'.dependencies]
 exact-plan-observe = { path = "../plan/observe" }
 
 [target.'cfg(all(target_os = "macos", exact_app_http, exact_app_secrets))'.dependencies]
