@@ -86,12 +86,12 @@ pub(super) fn fragment(entry: &str, cull: bool) -> String {
     .concat()
 }
 
-pub(super) fn frame(p: &mut Palettes, at: &FrameAt, out: &mut FrameData<'_>) {
+pub(super) fn frame<L: Layer>(p: &mut Palettes<L>, at: &FrameAt, out: &mut FrameData<'_>) {
     upload::frame(p, at, out);
 }
 
-pub(super) fn report(
-    p: &mut Palettes,
+pub(super) fn report<L: Layer>(
+    p: &mut Palettes<L>,
     handle: u64,
     part: usize,
     posed: &Posed<'_>,
@@ -104,8 +104,8 @@ pub(super) fn report(
     report_at(p, handle, part, posed, at, view, Matrix::of(pose))
 }
 
-pub(super) fn report_at(
-    p: &mut Palettes,
+pub(super) fn report_at<L: Layer>(
+    p: &mut Palettes<L>,
     handle: u64,
     part: usize,
     posed: &Posed<'_>,

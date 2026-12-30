@@ -5,6 +5,11 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  /// Ask the enclosing host whether Tab visits buttons in this window.
+  @MainActor public protocol ExactButtonNavigation: AnyObject {
+    var visitsButtons: Bool { get }
+  }
+
   @MainActor public protocol ExactRouteHost: AnyObject {
     func mountRoute(_ path: String?, in container: NSView, for context: ExactModuleContext) throws
     func unmountRoutes(for context: ExactModuleContext)
