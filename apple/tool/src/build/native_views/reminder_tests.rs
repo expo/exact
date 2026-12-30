@@ -16,6 +16,14 @@ fn standalone_reminders_and_badges_link_only_the_calls_they_make() {
             links("SettingsProvider.swift"),
             calls("notificationSettings")
         );
+        assert_eq!(
+            links("NotificationStatus.swift"),
+            calls("notificationStatus")
+        );
+        assert_eq!(
+            links("RequestPermission.swift"),
+            calls("requestNotificationPermission")
+        );
         let badge = calls("setAppBadge");
         assert_eq!(links("BadgeProvider.swift"), badge && host == "ios");
         assert_eq!(links("DockBadge.swift"), badge && host == "macos");
@@ -77,6 +85,12 @@ fn check_reminder_providers(check: impl Fn(&str, &Packages)) {
     let schedule = r#"scheduleLocal(id="review", title="Read", body="Chapter 3", at=due, requestPermission=true)"#;
     let cancel = r#"cancelLocal(id="review")"#;
     let (show, clear) = ("setAppBadge(count=3)", "clearAppBadge()");
+    check_calls("notificationStatus", &["refresh permission"], &check);
+    check_calls(
+        "requestNotificationPermission",
+        &["send answer = requestNotificationPermission()"],
+        &check,
+    );
     check_calls(
         "notificationSettings",
         &["send settings = notificationSettings()"],
@@ -107,8 +121,17 @@ fn check_calls(names: &str, calls: &[&str], check: &impl Fn(&str, &Packages)) {
     use exact_pkg_notifications::PACKAGE_ID;
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
-    let settings = names.contains("notificationSettings");
-    let (shape, mutation) = if settings {
+    let (shape, mutation) = if names == "notificationStatus" {
+        (
+            "NotificationStatus, ",
+            "  resource permission = notificationStatus() as shape NotificationStatus\n",
+        )
+    } else if names == "requestNotificationPermission" {
+        (
+            "NotificationStatus, ",
+            "  mutation answer as shape NotificationStatus\n",
+        )
+    } else if names.contains("notificationSettings") {
         (
             "NotificationSettings, ",
             "  mutation settings as shape NotificationSettings\n",
@@ -250,7 +273,11 @@ component App:
         registry.clear();
         package.link_notifications(true, &plan, false, true, &mut registry, &mut Vec::new());
         assert!(registry.contains("view.modals.group(of: controller)"));
-        assert_eq!(package.operations.len(), if local { 3 } else { 2 });
+        assert_eq!(package.operations.len(), if local { 4 } else { 3 });
+        assert!(package
+            .operations
+            .iter()
+            .any(|op| op.name == "pushSubscription"));
         assert!(package
             .operations
             .iter()
@@ -261,6 +288,42 @@ component App:
             .err()
             .unwrap()
             .contains("notifications.push"));
+    }
+}
+
+#[test]
+fn reading_the_push_subscription_links_the_registration() {
+    use exact_pkg_notifications::PACKAGE_ID;
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let source = format!(
+        r#"use PushSubscription, pushSubscription from "{PACKAGE_ID}"
+component App:
+  resource current = pushSubscription() as shape PushSubscription?
+  view:
+    text "Settings"
+"#
+    );
+    fs::write(&entry, source).unwrap();
+    let json = serde_json::json!({
+        "app":{"name":"Reader","id":"dev.exact.reader"},
+        "packages":[PACKAGE_ID], "grants":["notifications.push"]
+    });
+    fs::write(app.path().join("app.json"), json.to_string()).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let package = ios(&plan, app.path()).unwrap();
+    let mut sources = package.providers[0].sources.clone();
+    package.link_notifications(true, &plan, false, false, &mut String::new(), &mut sources);
+    for name in [
+        "PushProvider.swift",
+        "PushRequest.swift",
+        "PushDelegate.swift",
+    ] {
+        assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
     }
 }
 
@@ -331,7 +394,7 @@ fn reminder_click_links_the_delegate_without_a_route() {
             .iter()
             .any(|s| s.ends_with("NotificationClicks.swift")));
     }
-    let errors = contract::compile_path_ported_for_target(&entry, "web")
+    let errors = contract::compile_path_ported_for_target(&entry, "android")
         .err()
         .unwrap();
     assert!(format!("{errors:?}").contains("notificationclick"));

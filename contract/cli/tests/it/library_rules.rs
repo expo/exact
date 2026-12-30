@@ -6,43 +6,21 @@
 //! component alone applies reads its params (D3); and a library's names are
 //! its API (`forma-package-unknown`, `forma-param-short-library`).
 
+use crate::folder::Folder;
 use contract::CompileError;
-use std::path::{Path, PathBuf};
-
-struct Dir(PathBuf);
-impl Dir {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("exact-librules-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-    fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, source).unwrap();
-        path
-    }
-}
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use std::path::Path;
 
 const DESIGN: &str = "forma lib\n\ntheme\n  lib.pad = 4px\n  lib.ink = #111111\n";
 
 /// The errors of an app whose `app` view uses the library package
 /// `@acme/lib`, its entry `index`, its app design `design`.
-fn build(name: &str, index: &str, app: &str, design: &str) -> Vec<CompileError> {
-    build_as(name, "@acme/lib", "@acme/lib", DESIGN, index, app, design)
+fn build(index: &str, app: &str, design: &str) -> Vec<CompileError> {
+    build_as("@acme/lib", "@acme/lib", DESIGN, index, app, design)
 }
 
 /// [`build`], the package installed as `installed` under its own name
 /// `package`, its design `lib_design`.
 fn build_as(
-    name: &str,
     installed: &str,
     package: &str,
     lib_design: &str,
@@ -50,7 +28,7 @@ fn build_as(
     app: &str,
     design: &str,
 ) -> Vec<CompileError> {
-    let dir = Dir::new(name);
+    let dir = Folder::new();
     let at = format!("app/node_modules/{installed}");
     let ns = package.rsplit('/').next().unwrap();
     dir.write(
@@ -82,7 +60,6 @@ fn a_librarys_knobs_are_never_literals() {
         |rows: &str| format!("component Card\n  view\n    column {rows}\n      text \"a\"\n");
     // Tokens, a role, a base name and zero: knobs.
     let all = build(
-        "knobs",
         &card("padding=\"lib.pad\" margin-top=\"space.md\" margin-left=\"auto\" color=\"lib.ink\" background-color=\"transparent\" border-color=\"currentcolor\" border-radius=\"0px\""),
         APP,
         PLAIN,
@@ -95,14 +72,13 @@ fn a_librarys_knobs_are_never_literals() {
         ("colour", "color=\"#ff0000\""),
         ("background", "background-color=\"#ffffff\""),
     ] {
-        let all = build(&format!("lit-{name}"), &card(rows), APP, PLAIN);
+        let all = build(&card(rows), APP, PLAIN);
         assert!(!ids(&all, id).is_empty(), "{name}: {all:?}");
     }
     // A shorthand is judged per longhand, as lowering splits it: `border`'s
     // width and style are no knobs. A named length, and a colour mix over
     // knobs, are knobs.
     let all = build(
-        "split",
         &card("padding=\"0 lib.pad\" gap=\"0 lib.pad\" border-radius=\"lib.pad 0\" border=\"1px solid lib.ink\" margin-top=\"-exact-hairline\" background-color=\"color-mix(in srgb, lib.ink 40%, transparent)\""),
         APP,
         PLAIN,
@@ -115,7 +91,6 @@ fn a_librarys_knobs_are_never_literals() {
         ("calc-nested", "calc(space.md * calc(1 + 2))"),
     ] {
         let all = build(
-            name,
             &format!("component Card\n  params\n    pad: length = \"{default}\"\n  view\n    column padding=\"param.pad\"\n      text \"a\"\n"),
             APP,
             PLAIN,
@@ -134,7 +109,7 @@ fn a_librarys_knobs_are_never_literals() {
         ),
         ("negative", "margin-top=-12", "-12"),
     ] {
-        let all = build(&format!("lit-{name}"), &card(rows), APP, PLAIN);
+        let all = build(&card(rows), APP, PLAIN);
         assert!(
             ids(&all, id).iter().any(|e| e.message.contains(said)),
             "{name}: {all:?}"
@@ -142,7 +117,6 @@ fn a_librarys_knobs_are_never_literals() {
     }
     // A class's row, and a param's default.
     let all = build(
-        "lit-class",
         &(card("class=Loud") + "\nstyle Loud\n  background-color = \"#ff0000\"\n"),
         APP,
         PLAIN,
@@ -155,7 +129,6 @@ fn a_librarys_knobs_are_never_literals() {
     );
     // Every kind's default: a duration's too, a token's name passing.
     let all = build(
-        "lit-duration",
         "component Card\n  params\n    fade: duration = \"200ms\"\n  view\n    column transition-duration=\"param.fade\"\n      text \"a\"\n",
         APP,
         PLAIN,
@@ -167,7 +140,6 @@ fn a_librarys_knobs_are_never_literals() {
         "{all:?}"
     );
     let all = build(
-        "lit-param",
         "component Card\n  params\n    pad: length = \"10px\"\n  view\n    column padding=\"param.pad\"\n      text \"a\"\n",
         APP,
         PLAIN,
@@ -210,7 +182,7 @@ fn a_controls_role_is_the_native_controls() {
         ("textarea", "      textarea aria-label=\"T\"\n", "`value`"),
         ("progress", "      progress\n", "`aria-label`"),
     ] {
-        let all = build(&format!("ctl-{name}"), &card(body), APP, PLAIN);
+        let all = build(&card(body), APP, PLAIN);
         assert!(
             ids(&all, id).iter().any(|e| e.message.contains(said)),
             "{name}: {all:?}"
@@ -220,7 +192,6 @@ fn a_controls_role_is_the_native_controls() {
     // `type` is any case; a file input needs nothing of the table. The
     // whole build passes.
     let all = build(
-        "ctl-ok",
         &card("      text \"On\" id=\"on-label\"\n      input type=\"CHECKBOX\" checked=on aria-labelledby=\"on-label\"\n      input type=\"file\" aria-label=\"Upload\"\n"),
         APP,
         PLAIN,
@@ -228,7 +199,6 @@ fn a_controls_role_is_the_native_controls() {
     assert!(all.is_empty(), "{all:?}");
     // Each type a choice may be is held to its row.
     let all = build(
-        "ctl-type-choice",
         &card("      input type=(on ? \"checkbox\" : \"text\") checked=on aria-label=\"x\"\n"),
         APP,
         PLAIN,
@@ -238,7 +208,6 @@ fn a_controls_role_is_the_native_controls() {
         "{all:?}"
     );
     let all = build(
-        "ctl-type-both",
         &card("      input type=(on ? \"checkbox\" : \"radio\") checked=on aria-label=\"x\"\n"),
         APP,
         PLAIN,
@@ -246,18 +215,12 @@ fn a_controls_role_is_the_native_controls() {
     assert!(ids(&all, id).is_empty(), "{all:?}");
     // A role a template writes, or a choice may take, is checked as one
     // written.
-    let all = build(
-        "ctl-template",
-        &card("      view role=`checkbox`\n"),
-        APP,
-        PLAIN,
-    );
+    let all = build(&card("      view role=`checkbox`\n"), APP, PLAIN);
     assert!(
         ids(&all, id).iter().any(|e| e.message.contains("drawn as")),
         "{all:?}"
     );
     let all = build(
-        "ctl-choice",
         &card("      view role=(on ? \"checkbox\" : \"radio\")\n"),
         APP,
         PLAIN,
@@ -268,7 +231,6 @@ fn a_controls_role_is_the_native_controls() {
     );
     // A determinate progress shows `value` of `max`.
     let all = build(
-        "ctl-max",
         &card("      progress value=0.5 aria-label=\"P\"\n"),
         APP,
         PLAIN,
@@ -279,15 +241,9 @@ fn a_controls_role_is_the_native_controls() {
     );
     // A button with a control's role is judged where lowering decides how
     // it draws: native, it passes; a bare box, it is refused.
-    let all = build(
-        "ctl-button",
-        &card("      button \"A\" role=\"radio\"\n"),
-        APP,
-        PLAIN,
-    );
+    let all = build(&card("      button \"A\" role=\"radio\"\n"), APP, PLAIN);
     assert!(all.is_empty(), "{all:?}");
     let all = build(
-        "ctl-bare",
         &card("      button \"A\" role=\"radio\" background-color=\"lib.ink\"\n"),
         APP,
         PLAIN,
@@ -302,7 +258,6 @@ fn a_controls_role_is_the_native_controls() {
 fn a_library_package_never_reads_the_host() {
     let id = "lower-library-platform";
     let all = build(
-        "host",
         "type Delivery = {\n  stream: string,\n}\n\ncomponent Card:\n  resource delivery = exactDelivery() as shape Delivery\n  view:\n    text delivery.stream\n",
         APP,
         PLAIN,
@@ -314,7 +269,6 @@ fn a_library_package_never_reads_the_host() {
         "{all:?}"
     );
     let all = build(
-        "display",
         "type Viewport = {\n  displayMode: string,\n  pointer: string,\n}\n\ncomponent Card:\n  resource vp = exactViewport() as shape Viewport\n  view:\n    text vp.displayMode\n",
         APP,
         PLAIN,
@@ -331,7 +285,7 @@ fn a_library_package_never_reads_the_host() {
         ("alias", "  derive v = vp\n  derive m = v.displayMode\n  view\n    text m\n"),
         ("action", "  state m = \"\"\n  action read\n    m = vp.displayMode\n  view\n    button \"r\" press=read\n"),
     ] {
-        let all = build(&format!("display-{name}"), &format!("{viewport}{body}"), APP, PLAIN);
+        let all = build(&format!("{viewport}{body}"), APP, PLAIN);
         assert!(
             ids(&all, id)
                 .iter()
@@ -344,7 +298,7 @@ fn a_library_package_never_reads_the_host() {
         ("fn", format!("{viewport}  view\n    text mode(vp)\n\nfn mode(v: Viewport) -> string = v.displayMode\n")),
         ("inject", format!("{viewport}  provide\n    view = vp\n  view\n    Mode()\n\ncomponent Mode\n  inject\n    view: Viewport\n  view\n    text view.displayMode\n")),
     ] {
-        let all = build(&format!("display-{name}"), &src, APP, PLAIN);
+        let all = build(&src, APP, PLAIN);
         assert!(
             ids(&all, id)
                 .iter()
@@ -359,7 +313,7 @@ fn a_library_package_never_reads_the_host() {
         ("same", format!("{viewport}  view\n    text same(vp).displayMode\n\nfn same(v: Viewport) -> Viewport = v\n")),
         ("param", format!("{viewport}  state m = \"\"\n  action show(v: Viewport)\n    m = v.displayMode\n  view\n    button \"r\" press=show(vp)\n")),
     ] {
-        let all = build(&format!("display-{name}"), &src, APP, PLAIN);
+        let all = build(&src, APP, PLAIN);
         assert!(
             ids(&all, id)
                 .iter()
@@ -369,7 +323,6 @@ fn a_library_package_never_reads_the_host() {
     }
     // A `match`'s binding of it.
     let all = build(
-        "display-match",
         &format!("{viewport}  view\n    text (match some(vp) {{ case some(x) => x.displayMode, case none => \"\" }})\n"),
         APP,
         PLAIN,
@@ -384,14 +337,14 @@ fn a_library_package_never_reads_the_host() {
     // `v` in another. A nearer provider of another value hides the root's.
     let scoped = format!("type Item = {{\n  displayMode: string,\n}}\n\n{viewport}  props\n    item: Item\n  state m = \"\"\n  action a\n    let v = vp\n    m = v.pointer\n  action b\n    let v = item\n    m = v.displayMode\n  view\n    button \"a\" press=a\n    button \"b\" press=b\n");
     let app = "use Card, Item from \"@acme/lib\"\n\ncomponent App\n  view\n    Card(item=Item(displayMode=\"x\"))\n";
-    let all = build("display-scoped", &scoped, app, PLAIN);
+    let all = build(&scoped, app, PLAIN);
     assert!(ids(&all, id).is_empty(), "{all:?}");
     let nearer = format!("{viewport}  provide\n    view = vp\n  view\n    Middle(alt=Viewport(displayMode=\"a\", pointer=\"b\"))\n\ncomponent Middle\n  props\n    alt: Viewport\n  provide\n    view = alt\n  view\n    Mode()\n\ncomponent Mode\n  inject\n    view: Viewport\n  view\n    text view.displayMode\n");
-    let all = build("display-nearer", &nearer, APP, PLAIN);
+    let all = build(&nearer, APP, PLAIN);
     assert!(ids(&all, id).is_empty(), "{all:?}");
     // Without the nearer one, the root's reaches it.
     let far = nearer.replace("  provide\n    view = alt\n", "");
-    let all = build("display-far", &far, APP, PLAIN);
+    let all = build(&far, APP, PLAIN);
     assert!(
         ids(&all, id)
             .iter()
@@ -401,7 +354,7 @@ fn a_library_package_never_reads_the_host() {
     // A slot's fill keeps its writer's providers: a slot providing another
     // value doesn't hide the writer's viewport.
     let fill = format!("{viewport}  provide\n    view = vp\n  view\n    Frame(alt=Viewport(displayMode=\"a\", pointer=\"b\"))\n      Mode()\n\ncomponent Frame\n  slot\n  props\n    alt: Viewport\n  provide\n    view = alt\n  view\n    children\n\ncomponent Mode\n  inject\n    view: Viewport\n  view\n    text view.displayMode\n");
-    let all = build("display-fill", &fill, APP, PLAIN);
+    let all = build(&fill, APP, PLAIN);
     assert!(
         ids(&all, id)
             .iter()
@@ -416,7 +369,6 @@ fn a_library_package_never_reads_the_host() {
         fns += &format!("\nfn r{i}(v: Viewport) -> string = r{}(v)\n", i - 1);
     }
     let all = build(
-        "display-deep",
         &format!("{viewport}  view\n    text r19(vp)\n\n{fns}"),
         APP,
         PLAIN,
@@ -428,16 +380,10 @@ fn a_library_package_never_reads_the_host() {
         "{all:?}"
     );
     // The scoped `let`s, with `b` reading the viewport's: refused.
-    let all = build(
-        "display-scoped-bad",
-        &scoped.replace("let v = item", "let v = vp"),
-        app,
-        PLAIN,
-    );
+    let all = build(&scoped.replace("let v = item", "let v = vp"), app, PLAIN);
     assert!(!ids(&all, id).is_empty(), "{all:?}");
     // A prop's `displayMode` is the app's data.
     let all = build(
-        "display-prop",
         "type Item = {\n  displayMode: string,\n}\n\ncomponent Card:\n  props:\n    item: Item\n  view:\n    text item.displayMode\n",
         "use Card, Item from \"@acme/lib\"\n\ncomponent App\n  view\n    Card(item=Item(displayMode=\"compact\"))\n",
         PLAIN,
@@ -445,7 +391,6 @@ fn a_library_package_never_reads_the_host() {
     assert!(all.is_empty(), "{all:?}");
     // A capability is no platform.
     let all = build(
-        "pointer",
         "type Viewport = {\n  pointer: string,\n}\n\ncomponent Card:\n  resource vp = exactViewport() as shape Viewport\n  view:\n    text vp.pointer\n",
         APP,
         PLAIN,
@@ -457,16 +402,16 @@ fn a_library_package_never_reads_the_host() {
 fn a_style_one_component_alone_applies_reads_its_params() {
     let card = "component Card\n  props\n    tone: enum<\"plain\", \"quiet\">\n  params\n    fill: color = \"lib.ink\"  control=\"color\"\n    quiet: color = \"-exact-secondary-background\"  control=\"color\"\n  view\n    column class=(tone == \"quiet\" ? Quiet : Plain)\n      text \"a\"\n\nstyle Plain\n  background-color = \"param.fill\"\n\nstyle Quiet\n  background-color = \"param.quiet\"\n";
     let app = "use Card from \"@acme/lib\"\n\ncomponent App\n  view\n    Card(tone=\"plain\")\n";
-    let all = build("owned", card, app, PLAIN);
+    let all = build(card, app, PLAIN);
     assert!(all.is_empty(), "{all:?}");
     // A second component applying it: no one's params.
     let shared =
         card.to_string() + "\ncomponent Other\n  view\n    column class=Plain\n      text \"b\"\n";
-    let all = build("shared", &shared, app, PLAIN);
+    let all = build(&shared, app, PLAIN);
     assert!(!ids(&all, "forma-param-scope").is_empty(), "{all:?}");
     // A param its component doesn't declare.
     let unknown = card.replace("param.quiet", "param.dim");
-    let all = build("unknown", &unknown, app, PLAIN);
+    let all = build(&unknown, app, PLAIN);
     assert!(!ids(&all, "forma-param-unknown").is_empty(), "{all:?}");
 }
 
@@ -474,36 +419,20 @@ fn a_style_one_component_alone_applies_reads_its_params() {
 fn a_librarys_names_are_its_api() {
     let card = "component Card\n  params\n    pad: length = \"lib.pad\"\n  view\n    column padding=\"param.pad\"\n      text \"a\"\n";
     // The app setting a name the package defines: its override.
-    let all = build(
-        "override",
-        card,
-        APP,
-        "forma app\n\ntheme\n  lib.pad = 8px\n",
-    );
+    let all = build(card, APP, "forma app\n\ntheme\n  lib.pad = 8px\n");
     assert!(all.is_empty(), "{all:?}");
     // One it doesn't define.
-    let all = build(
-        "unknown-token",
-        card,
-        APP,
-        "forma app\n\ntheme\n  lib.gap = 8px\n",
-    );
+    let all = build(card, APP, "forma app\n\ntheme\n  lib.gap = 8px\n");
     assert!(!ids(&all, "forma-package-unknown").is_empty(), "{all:?}");
     // A param line under the package with no such param.
     let all = build(
-        "unknown-param",
         card,
         APP,
         "forma app\n\nparams\n  @acme/lib/index.contract#Card.gap = 8px\n",
     );
     assert!(!ids(&all, "forma-package-unknown").is_empty(), "{all:?}");
     // A library param by its short name.
-    let all = build(
-        "short",
-        card,
-        APP,
-        "forma app\n\nparams\n  Card.pad = 8px\n",
-    );
+    let all = build(card, APP, "forma app\n\nparams\n  Card.pad = 8px\n");
     assert!(
         ids(&all, "forma-param-short-library")
             .iter()
@@ -512,12 +441,7 @@ fn a_librarys_names_are_its_api() {
     );
     // A short name naming no param of a library component: an error, never
     // the warning a rename would fall back to.
-    let all = build(
-        "short-gone",
-        card,
-        APP,
-        "forma app\n\nparams\n  Card.gap = 8px\n",
-    );
+    let all = build(card, APP, "forma app\n\nparams\n  Card.gap = 8px\n");
     assert!(
         !ids(&all, "forma-param-short-library").is_empty(),
         "{all:?}"
@@ -529,10 +453,9 @@ fn a_librarys_names_are_its_api() {
         "padding=\"param.pad\"",
         "padding=\"param.pad\" font-family=\"'lib.custom', system-ui\"",
     );
-    let all = build("row-quoted", &ok, APP, PLAIN);
+    let all = build(&ok, APP, PLAIN);
     assert!(ids(&all, "forma-package-unknown").is_empty(), "{all:?}");
     let all = build(
-        "row-template",
         &card.replace(
             "padding=\"param.pad\"",
             "padding=\"param.pad\" margin-top=`lib.gone`",
@@ -549,7 +472,6 @@ fn a_librarys_names_are_its_api() {
     // A choice's condition is no row value, and a name a hole completes
     // (`lib.${tone}`) is the hole's.
     let all = build(
-        "row-cond",
         &card.replace("  view\n", "  state tone = \"ink\"\n  view\n").replace("padding=\"param.pad\"", "padding=\"param.pad\" margin-top=(tone == \"lib.primary\" ? \"space.md\" : \"space.sm\") color=`lib.${tone}`"),
         APP,
         PLAIN,
@@ -557,7 +479,6 @@ fn a_librarys_names_are_its_api() {
     assert!(ids(&all, "forma-package-unknown").is_empty(), "{all:?}");
     // A choice inside a concatenation is spelled out.
     let all = build(
-        "row-concat",
         &card
             .replace("  view\n", "  state on = false\n  view\n")
             .replace(
@@ -575,7 +496,6 @@ fn a_librarys_names_are_its_api() {
     );
     // Fragments a `+` glues are no names of their own.
     let all = build(
-        "row-glued",
         &card
             .replace("  view\n", "  state on = false\n  view\n")
             .replace(
@@ -589,7 +509,6 @@ fn a_librarys_names_are_its_api() {
     // An empty side passes on its neighbour's glue; a quote opened in one
     // side closes in another.
     let all = build(
-        "row-empty-quote",
         &card.replace("  view\n", "  state on = false\n  view\n").replace("padding=\"param.pad\"", "padding=\"param.pad\" color=((\"lib.in\" + \"\") + \"k\") font-family=(\"'\" + (on ? \"lib.custom\" : \"lib.other\") + \"', system-ui\") -exact-tint-color=((on ? \"'\" : \"\") + (on ? \"Family'\" : \"'lib.custom'\"))"),
         APP,
         PLAIN,
@@ -597,7 +516,6 @@ fn a_librarys_names_are_its_api() {
     assert!(ids(&all, "forma-package-unknown").is_empty(), "{all:?}");
     // A template's text around its holes is read too.
     let all = build(
-        "row-hole",
         &card.replace("  view\n", "  state share = 40\n  view\n").replace("padding=\"param.pad\"", "padding=\"param.pad\" background-color=`color-mix(in srgb, lib.gone ${share}%, transparent)`"),
         APP,
         PLAIN,
@@ -613,7 +531,7 @@ fn a_librarys_names_are_its_api() {
         "padding=\"param.pad\"",
         "padding=\"param.pad\" margin-top=\"lib.gap\"",
     );
-    let all = build("unknown-row", &row, APP, PLAIN);
+    let all = build(&row, APP, PLAIN);
     assert!(
         ids(&all, "forma-package-unknown")
             .iter()
@@ -630,7 +548,7 @@ fn a_librarys_names_are_its_api() {
         ("icon-unknown", "lib.gone", true),
     ] {
         let design = format!("forma app\n\nicons\n  {app_icons} = icon(sf \"heart\")\n");
-        let all = build_as(name, "@acme/lib", "@acme/lib", &icons, &drawn, APP, &design);
+        let all = build_as("@acme/lib", "@acme/lib", &icons, &drawn, APP, &design);
         let unknown = ids(&all, "forma-package-unknown");
         assert_eq!(!unknown.is_empty(), refused, "{name}: {all:?}");
         assert!(
@@ -646,7 +564,6 @@ fn a_package_is_its_own_name_and_base_names_are_no_packages() {
     let alias = "use Card from \"books\"\n\ncomponent App\n  view\n    Card()\n";
     let card = "component Card\n  view\n    column padding=\"12px\"\n      text \"a\"\n";
     let all = build_as(
-        "alias",
         "books",
         "@acme/lib",
         DESIGN,
@@ -660,7 +577,6 @@ fn a_package_is_its_own_name_and_base_names_are_no_packages() {
     let space = "use Card from \"@acme/space\"\n\ncomponent App\n  view\n    Card()\n";
     let card = "component Card\n  view\n    column padding=\"space.pad\"\n      text \"a\"\n";
     let all = build_as(
-        "space",
         "@acme/space",
         "@acme/space",
         "forma space\n\ntheme\n  space.pad = 4px\n",
@@ -763,7 +679,7 @@ fn a_library_button_is_named_and_says_the_state_its_look_shows() {
             "doesn't say aloud",
         ),
     ] {
-        let all = build(&format!("btn-{name}"), &card(body), app, PLAIN);
+        let all = build(&card(body), app, PLAIN);
         assert!(
             ids(&all, id).iter().any(|e| e.message.contains(said)),
             "{name}: {all:?}"
@@ -772,7 +688,6 @@ fn a_library_button_is_named_and_says_the_state_its_look_shows() {
     // Said by aria-selected, by a label that reads it, a text names a
     // button, and a presentational bool needs nothing: the build passes.
     let all = build(
-        "btn-ok",
         &card("      button press=go aria-label=\"Home\" aria-selected=selected opacity=(selected ? 1 : 0.5)\n        box width=4 height=4\n      button press=go aria-label=(selected ? \"Undo\" : \"Do\") opacity=(selected ? 1 : 0.5)\n        box width=4 height=4\n      button press=go\n        text \"Go\"\n      button press=go aria-label=\"Back\" opacity=(small ? 0.5 : 1)\n        box width=4 height=4\n      button press=go aria-label=spoken opacity=(selected ? 1 : 0.5)\n        box width=4 height=4\n      button press=go aria-label=\"\" opacity=(selected ? 1 : 0.5)\n        text (selected ? \"On\" : \"Off\")\n      text (selected ? \"Mine\" : \"Theirs\") id=\"state-name\"\n      button press=go aria-labelledby=\"state-name\" opacity=(selected ? 1 : 0.5)\n        box width=4 height=4\n      button press=go aria-labelledby=\"\" aria-label=spoken opacity=(selected ? 1 : 0.5)\n        box width=4 height=4\n      for selected in [\"row\"] key = selected\n        button press=go aria-labelledby=\"state-name\" opacity=fade\n          box width=4 height=4\n      if small\n        text (selected ? \"A\" : \"B\") id=\"twice\"\n      else\n        text \"C\" id=\"twice\"\n      button press=go aria-labelledby=\"twice\" opacity=(selected ? 1 : 0.5)\n        box width=4 height=4\n      for selected in [\"a\"] key = selected\n        button press=go aria-label=\"Row\" opacity=(selected == \"a\" ? 1 : 0.5)\n          box width=4 height=4\n"),
         app,
         PLAIN,
@@ -781,7 +696,6 @@ fn a_library_button_is_named_and_says_the_state_its_look_shows() {
     // Named by its caller's content (the slot) or a used component's text, a state said by
     // its own text, and an id that reads a state (no look): the build passes.
     let all = build(
-        "btn-ok-more",
         "component Label\n  props\n    text: string\n  view\n    text text\n\ncomponent Card\n  props\n    selected: bool\n    go: action\n  slot\n  view\n    column\n      button press=go\n        children\n      button press=go\n        Label(text=\"Go\")\n      button press=go opacity=(selected ? 1 : 0.5)\n        text (selected ? \"Unfollow\" : \"Follow\")\n      button press=go aria-label=\"Home\" id=(selected ? \"on\" : \"off\")\n        box width=4 height=4\n",
         "use Card from \"@acme/lib\"\n\ncomponent App\n  action go\n  view\n    Card(selected=true, go=go)\n      text \"x\"\n",
         PLAIN,
@@ -790,7 +704,7 @@ fn a_library_button_is_named_and_says_the_state_its_look_shows() {
 }
 
 fn relay_errors(extra: &str) -> Vec<CompileError> {
-    let dir = Dir::new("reader-hop");
+    let dir = Folder::new();
     let lib = "app/node_modules/@example/readout";
     dir.write(&format!("{lib}/package.json"), r#"{"name":"@example/readout","private":true,"version":"1.0.0","exports":{".":"./panel.contract","./line":"./line.contract"}}"#);
     dir.write(
@@ -832,7 +746,7 @@ fn a_button_that_shows_a_derived_state_also_announces_it() {
     let app = "use Card from \"@acme/lib\"\ncomponent App\n  view\n    Card(currentId=1)\n";
     let check = |expr: &str, label: &str| {
         let index = format!("component Card\n  props\n    currentId: number\n  derive on = {expr}\n  view\n    button \"Track\" opacity=(on ? 1 : 0.4){label}\n");
-        build("derived-button", &index, app, PLAIN)
+        build(&index, app, PLAIN)
     };
     let silent = check("currentId == 2", "");
     assert!(
@@ -845,12 +759,7 @@ fn a_button_that_shows_a_derived_state_also_announces_it() {
     assert!(announced.is_empty(), "{announced:?}");
 
     let alias = "component Card\n  props\n    selected: bool\n  derive on = selected\n  view\n    button \"Track\" opacity=(on ? 1 : 0.4) aria-pressed=selected\n";
-    let errors = build(
-        "derived-alias",
-        alias,
-        &app.replace("currentId=1", "selected=true"),
-        PLAIN,
-    );
+    let errors = build(alias, &app.replace("currentId=1", "selected=true"), PLAIN);
     assert!(errors.is_empty(), "{errors:?}");
 }
 
@@ -881,7 +790,7 @@ component App:
 "#;
     let wrapped = app.replace("Line()", "MyRow()") + "component MyRow:\n  view:\n    Line()\n";
     for caller in [app, &wrapped] {
-        let errors = build("slot-display", source, caller, PLAIN);
+        let errors = build(source, caller, PLAIN);
         assert_eq!(
             ids(&errors, "lower-library-platform").len(),
             1,
@@ -892,9 +801,9 @@ component App:
         "component MyRow:",
         "component MyRow:\n  provide:\n    info = Size(displayMode=\"preview\")",
     );
-    let errors = build("slot-shadow", source, &shadowed, PLAIN);
+    let errors = build(source, &shadowed, PLAIN);
     assert!(errors.is_empty(), "{errors:?}");
     let safe = source.replace("info = viewport", "info = Size(displayMode=\"preview\")");
-    let errors = build("slot-safe", &safe, app, PLAIN);
+    let errors = build(&safe, app, PLAIN);
     assert!(errors.is_empty(), "{errors:?}");
 }

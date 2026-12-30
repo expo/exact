@@ -255,6 +255,7 @@ fn bridge_classes(
         ("PictureNative", picture, &["unavailable"]),
         ("VideoPictureStubKt", false, &[]),
         ("VideoPosterStubKt", false, &[]),
+        ("VideoStartStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
         ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),

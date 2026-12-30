@@ -533,6 +533,10 @@ fn authored_native_hints(plan: &Plan) -> bool {
     }) || native_style_group(plan, "fields")
 }
 
+pub(crate) fn focus_look(plan: &Plan) -> bool {
+    exact_core_plan::uikit_focus_looks(plan) && keyboard_controls(plan, false)
+}
+
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
 pub fn appearance(plan: &Plan) -> bool {
     view_region_styles(plan)
