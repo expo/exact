@@ -477,6 +477,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       win.appearance = ap
       view.appearance = ap
     }
+    if !named && source != nil { enableMacRestoration(win, primary: false) }
     prepare(win, view)
     placeMacPage(win, view)
     win.sessionView = view

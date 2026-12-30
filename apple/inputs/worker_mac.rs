@@ -18,6 +18,54 @@ mod list_placement;
 #[cfg(exact_host_appkit)]
 pub use list_placement::*;
 
+#[cfg(all(exact_host_appkit, exact_restoration_state))]
+mod restoration {
+    use super::*;
+
+    type Receive = extern "C" fn(*mut c_void, *const u8, usize);
+
+    pub(in super::super) struct WindowReply {
+        context: *mut c_void,
+        receive: Receive,
+    }
+
+    // The host transfers a retained completion safe to run on either thread.
+    unsafe impl Send for WindowReply {}
+
+    impl WindowReply {
+        pub(in super::super) fn send(self, bytes: Option<Vec<u8>>) {
+            if let Some(record) = bytes {
+                (self.receive)(self.context, record.as_ptr(), record.len());
+                std::mem::forget(self);
+            }
+        }
+    }
+
+    // A full queue or teardown also finishes the encoder.
+    impl Drop for WindowReply {
+        fn drop(&mut self) {
+            (self.receive)(self.context, ptr::null(), 0);
+        }
+    }
+
+    worker_ffi! {
+        /// # Safety
+        /// Transfer one completion. It must copy the borrowed bytes before returning.
+        unsafe fn exact_worker_export_window(&s, context: *mut c_void, receive: Receive) {
+            let _ = s.queue_signal(WorkerSignal::ExportWindow(WindowReply { context, receive }));
+        }
+
+        /// # Safety
+        /// The live session owns the queue. The record is readable for this call.
+        unsafe fn exact_worker_restore_window(&s, bytes: *const u8, len: usize) -> bool {
+            let record = slice::from_raw_parts(bytes, len).to_vec();
+            s.queue_signal(WorkerSignal::RestoreWindow(record)).is_ok()
+        }
+    }
+}
+#[cfg(all(exact_host_appkit, exact_restoration_state))]
+pub(super) use restoration::WindowReply;
+
 // The caller transfers an unmeasured context with immutable font descriptors.
 // Only the engine thread may create or access the lazy measurement caches.
 struct MacFontSeed(ContextStyledMeasure);

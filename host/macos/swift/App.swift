@@ -2,6 +2,13 @@ import AppKit
 import CoreText
 import Foundation
 
+@inline(__always) private func waitsForMacRestoration(_: some NSObject) -> Bool { false }
+@inline(__always) private func finishMacRestoration(_: some NSObject) {}
+@inline(__always) private func enableMacRestoration(_: some NSWindow, primary: Bool) {}
+@inline(__always) private func saveMacWindows(
+  _: some NSObject, _ finish: @escaping @MainActor () -> Void
+) -> Bool { false }
+
 @MainActor private func receiveMacClicks(_: some NSObject) {}
 
 // NSData keeps a stable address for the lifetime of the bundle. A Data
@@ -219,17 +226,23 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     receiveMacClicks(self)
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
-    if !waitsForLoginItem(self), !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) {
+    if !waitsForMacRestoration(self), !waitsForLoginItem(self), !waitsForSpotlight(self),
+      waits.allSatisfy({ info[$0] == nil })
+    {
       startIfNeeded()
     }
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     captureLoginItemLaunch(self)
+    finishMacRestoration(self)
     if !waitsForFinder(self) { startIfNeeded() }
   }
 
+  enum MacPresentation { case show, restore, auxiliariesOnly }
+
   @MainActor func startIfNeeded(
-    at incoming: String? = nil, prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
+    at incoming: String? = nil, presentation: MacPresentation = .show,
+    prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
   ) {
     guard !started else { return }
     started = true
@@ -253,6 +266,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       }
       self.appHandle = handle
     }
+    guard presentation != .auxiliariesOnly else { return }
     let info = Bundle.main.infoDictionary ?? [:]
     let startURL = incoming ?? macLaunchLocation(self, (info["ExactStartURL"] as? String) ?? "/")
     func makeView() -> SessionView {
@@ -268,6 +282,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
+    enableMacRestoration(win, primary: true)
     prepare(win, view)
     mountMacSession(view, in: win)
     (self.window, self.sessionView) = (win, view)
@@ -279,7 +294,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     if !macosHasMultiWindow { planData = Data() }
     // Ordering even a background window can clamp its size to the screen.
     win.layoutIfNeeded()
-    if !ExactWindow.headless && !macAccessory && !keptWindow.active {
+    if presentation == .show && !ExactWindow.headless && !macAccessory && !keptWindow.active {
       win.displayIfNeeded()
       win.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
@@ -321,6 +336,18 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   @MainActor private func finishQuit() -> NSApplication.TerminateReply {
     for sheet in window?.sheets ?? [] { window?.endSheet(sheet) }
+    if saveMacWindows(
+      self,
+      {
+        if self.completeQuit() == .terminateNow { NSApp.reply(toApplicationShouldTerminate: true) }
+      })
+    {
+      return .terminateLater
+    }
+    return completeQuit()
+  }
+
+  @MainActor private func completeQuit() -> NSApplication.TerminateReply {
     let delay = launchParts.quitDelay
     guard delay > 0 else { return reviewMacServicesQuit(sessionView) }
     // A quit from the main queue can hold that queue while AppKit runs its modal loop.

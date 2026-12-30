@@ -32,6 +32,7 @@ fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
             assert_eq!(selection.no_std, release && !expected && !restore);
             let (_, swift) = exact_macos::links::emit_links(&selection);
             assert_eq!(swift.contains("--exact-settings-dir"), expected);
+            assert_eq!(swift.contains("class MacWindowRecord:"), restore);
         }
     }
 }

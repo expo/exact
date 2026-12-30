@@ -1,0 +1,20 @@
+routes nav:
+  library "/"
+component App:
+  state selection = "" restore
+  state collapsed = false restore
+  action first:
+    selection = "A"
+    collapsed = true
+  action second:
+    selection = "B"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      link "New" href="/" target="_blank" testId="new"
+      button "First" press=first testId="first"
+      button "Second" press=second testId="second"
+      text `Selected ${selection} ${collapsed ? "closed" : "open"}` testId="value"
+      list virtualized=true height=120 estimated-item-height=40:
+        for item in range(30) key=item:
+          row height=40:
+            text `Book ${item}`

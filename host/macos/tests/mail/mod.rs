@@ -144,6 +144,27 @@ fn list_navigation_on_main() {
 }
 
 #[test]
+#[ignore = "reopens unnamed AppKit windows in a second process"]
+fn restore_windows() {
+    for worker in [true, false] {
+        let home = exercise_list_fixture(
+            worker,
+            "Restore",
+            include_str!("restore.contract"),
+            include_str!("RestoreWindow.swift"),
+        );
+        run_window(&home, "ListRestore", ["--decode"]);
+        run_window(&home, "ListRestore", ["--decode", "--link"]);
+        let bad = launch_window(home.path(), "ListRestore", ["--decode", "--bad"]);
+        let log = String::from_utf8_lossy(&bad.stderr);
+        assert!(
+            bad.status.success() && log.contains("missing window record boundary"),
+            "{log}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "exercises AppKit list windows and sibling wakeups on the worker"]
 fn list_windows_on_appkit() {
     exercise_windows(true);
