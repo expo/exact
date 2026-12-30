@@ -599,8 +599,8 @@
         "skip-refused-cold-frame"
       ],
       "infrastructure": false,
-      "find": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
-      "replace": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
+      "find": "      if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
+      "replace": "      if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
     },
     {
       "file": "../tabs/TabBarHost.swift",
