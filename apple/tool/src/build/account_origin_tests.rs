@@ -979,6 +979,58 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
             json.is_some()
         );
     }
+    edit_manifest(
+        app.path(),
+        "dataActor",
+        serde_json::json!({"scope":"session-reset","sources":["welcome"]}),
+    );
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let build = |options| {
+        admit(
+            app.path(),
+            &manifest,
+            BuildAction::LinkPath {
+                core: true,
+                out: None,
+            },
+            options,
+        )
+        .map(|(_, admitted)| admitted.origin.unwrap())
+        .map_err(|error| error.to_string())
+    };
+    assert!(build(Options::release(true))
+        .err()
+        .unwrap()
+        .contains("dataActor"));
+    let origin = build(Options::development(true)).unwrap();
+    let account = &origin;
+    let archive =
+        origin_product::account_archive("rust", account.archive, account, &Default::default());
+    let (cargo, args) = delivery::archive_command(
+        catalogue::target(false),
+        "account-origin",
+        Some(archive),
+        true,
+    )
+    .unwrap();
+    assert!(args.iter().any(|arg| arg == "account-actor"));
+    assert!(cargo
+        .get_envs()
+        .any(|(key, value)| key == "EXACT_DATA_ACTOR" && value == Some("welcome".as_ref())));
+    fs::write(
+        app.path().join("app.ts"),
+        r#"export const grants = "net.websocket wss://chat.example.com"
+export function welcome() {
+  const socket = new WebSocket("wss://chat.example.com/live")
+  return {subject: socket.url}
+}"#,
+    )
+    .unwrap();
+    let error = build(Options::development(true)).err().unwrap();
+    assert!(
+        error.contains("WebSocket") && error.contains("declared HTTP"),
+        "{error}"
+    );
     fs::remove_file(app.path().join("app.ts")).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }

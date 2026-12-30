@@ -95,7 +95,7 @@ pub fn check_ios_product(
     if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
-    if let Err(message) = manifest.admit_data_actor(standalone, true) {
+    if let Err(message) = manifest.admit_data_actor(shares, !release) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
     let stream =

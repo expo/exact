@@ -471,7 +471,15 @@ pub(super) fn compile_loaded_once(
                 .map_err(|e| vec![sources.resolve(e.into())])?;
         }
         native::implementation_imports(path, &app_root, plan, &manifest.json)?;
-        reach::from_manifest(path, &app_root, &file, plan, manifest, &sources)
+        reach::from_manifest(
+            path,
+            &app_root,
+            &file,
+            plan,
+            manifest,
+            &sources,
+            account && host == Some("ios"),
+        )
     };
     let mut finalization_errors = None;
     const ACCOUNT_REFUSED: &str = "lower-account-admission";

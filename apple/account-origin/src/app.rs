@@ -17,6 +17,10 @@ pub(crate) struct App {
     plan: Arc<Plan>,
     script: Arc<Vec<u8>>,
     live: Option<Worker>,
+    #[cfg(feature = "account-actor")]
+    sources: Arc<[String]>,
+    #[cfg(feature = "account-actor")]
+    epoch: u64,
 }
 
 struct Worker {
@@ -51,12 +55,28 @@ pub(super) fn failure(why: &str) -> Reply {
 }
 
 impl App {
-    pub fn new(envelope: &[u8], script: Vec<u8>) -> Result<Self, String> {
+    pub fn new(
+        envelope: &[u8],
+        script: Vec<u8>,
+        #[cfg(feature = "account-actor")] sources: Vec<String>,
+    ) -> Result<Self, String> {
         Ok(Self {
             plan: Arc::new(AccountEngine::running_plan(envelope)?),
             script: Arc::new(script),
             live: None,
+            #[cfg(feature = "account-actor")]
+            sources: sources.into(),
+            #[cfg(feature = "account-actor")]
+            epoch: 0,
         })
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn reset(&mut self, epoch: u64) {
+        if self.epoch != epoch && !self.sources.is_empty() {
+            self.live = None;
+            self.epoch = epoch;
+        }
     }
 
     pub fn follow(&mut self, scope: Scope) {
@@ -88,6 +108,8 @@ impl App {
             let inbox = Inbox::new(Arc::new(move || host.wake()));
             let (sender, receiver) = mpsc::channel::<Job>();
             let (plan, script) = (self.plan.clone(), self.script.clone());
+            #[cfg(feature = "account-actor")]
+            let sources = self.sources.clone();
             let _ = std::thread::Builder::new().spawn(move || {
                 let carrier = IbexAppCarrier::from_plan(
                     (*plan).clone(),
@@ -97,6 +119,8 @@ impl App {
                 #[cfg(any(exact_app_secrets, test))]
                 let carrier = carrier.and_then(kept_secrets::install);
                 let mut carrier = carrier;
+                #[cfg(feature = "account-actor")]
+                let mut actor = None;
                 for mut job in receiver {
                     if job.reply.strong_count() == 0 {
                         break;
@@ -104,6 +128,10 @@ impl App {
                     let call = job.call.as_ref().unwrap();
                     let kind = AccountEngine::info(call.capability.engine()).kind();
                     let reply = match &mut carrier {
+                        #[cfg(feature = "account-actor")]
+                        Ok(runtime) if sources.contains(&call.source) => {
+                            actor_call(&mut actor, runtime, scope.1, call)
+                        }
                         #[cfg(feature = "account-files")]
                         Ok(runtime) => crate::files::call(runtime, call, kind, job.files.as_ref()),
                         #[cfg(not(feature = "account-files"))]
@@ -132,4 +160,39 @@ impl App {
             files,
         });
     }
+}
+
+#[cfg(feature = "account-actor")]
+fn actor_call(
+    actor: &mut Option<exact_js_ibex::IbexActorRuntime>,
+    carrier: &IbexAppCarrier,
+    login: u64,
+    call: &Call<DoorCapability>,
+) -> Reply {
+    use exact_js_api::ExecutionMode;
+    use exact_js_ibex::IbexActorRuntime;
+    let vm = match actor {
+        Some(vm) => vm,
+        None => {
+            match IbexActorRuntime::new(Default::default(), login, ExecutionMode::StatefulActor, [])
+            {
+                Ok(vm) => actor.insert(vm),
+                Err(error) => return Reply::Called(Err(error.to_call_failure(&call.source))),
+            }
+        }
+    };
+    if let Err(error) = vm.start_local_call(&vm.instance(), carrier, &call.source, &call.args) {
+        return Reply::Called(Err(error.to_call_failure(&call.source)));
+    }
+    // The account worker has no event loop. Never leave an unanswered ticket in the realm.
+    if vm.next_timer_ms().is_none() && vm.take_requests().is_empty() && vm.take_sockets().is_empty()
+    {
+        if let Some((_, reply)) = vm.take_replies().pop() {
+            return reply;
+        }
+    }
+    *actor = None;
+    failure(
+        "An account dataActor must return one result without waiting for a host operation or timer",
+    )
 }

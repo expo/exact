@@ -1082,6 +1082,7 @@ fn archive_variant(
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
+            (!app.account_actor.is_empty(), "account-actor"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
             (app.account_sources && !app.account_files, "app-sources"),
@@ -1100,6 +1101,9 @@ fn archive_variant(
     let mut cargo = catalogue::device_cargo(&root, &target_dir, &mut args)?;
     if let Some(account) = account {
         origin_product::select_code(&mut cargo, account.archive);
+        if !account.origin.account_actor.is_empty() {
+            cargo.env("EXACT_DATA_ACTOR", account.origin.account_actor.join("\n"));
+        }
     }
     Ok((cargo, args))
 }

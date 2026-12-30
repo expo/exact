@@ -502,6 +502,27 @@ offline data in the account collection. Use the declared request header
 for credentials. TypeScript receives only the arguments you pass it.
 Include both `origin.plan` and `app.ibc` when signing a release.
 
+In a single-window iOS development build, a [data actor](typescript.md#share-typescript-state-across-calls) can keep a cache for one login. For example, count how many times a resource runs as the draft changes. Add this member to `app.json`.
+
+```json
+{ "dataActor": { "scope": "session-reset", "sources": ["visit"] } }
+```
+
+In `app.ts`, keep the count outside the function.
+
+```ts
+let count = 0
+export function visit(draft: string): number { return ++count }
+```
+
+In the component that owns the string state `draftText`, declare the resource.
+
+```contract
+resource visits = visit(draftText) as shape number else empty()
+```
+
+The first call returns 1. A token refresh keeps the count. Signing in, signing out, switching accounts or resetting navigation starts a fresh count. Keep credentials in the declared request header and pass the data you need to the actor. The account actor must return one result per call. It cannot use timers, streams, `fetch`, WebSockets or `local/storage`. The macOS account host refuses `dataActor`.
+
 For files, run `exact module install storage` and add `storage.files` to
 `grants`. Call `local/storage` from `app.ts` while signed in. On this iOS
 host, file access follows the account partition. A second account cannot

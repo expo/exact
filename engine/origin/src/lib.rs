@@ -257,6 +257,9 @@ impl Collecting {
         pub fn set_wall_clock(&mut self, sample: fn(&mut exact_core_plan::host_facts::HostFacts) -> Result<(f64, f64), &'static str>);
         /// What `exactDelivery()` reads, before the first open.
         pub fn set_delivery(&mut self, delivery: DeliveryFacts) -> Verdict;
+        /// A reset ends the account window's data actor.
+        #[cfg(not(exact_core_product))]
+        pub fn navigation_epoch(&self) -> u64;
         /// Whether the underlying engine has an open session.
         pub fn is_open(&self) -> bool;
         /// Current committed elapsed session clock in milliseconds.
