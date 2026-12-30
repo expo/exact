@@ -379,13 +379,6 @@ fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
     });
 }
 
-/// Whether the player hides this widget or a box around it now. It takes `can-focus` away for that
-/// time.
-pub(super) fn concealed(widget: &Widget) -> bool {
-    let mut around = std::iter::successors(Some(widget.clone()), |w| w.parent());
-    around.any(|w| !w.can_focus())
-}
-
 fn label(halign: gtk4::Align) -> Label {
     Label::builder()
         .halign(halign)
@@ -453,6 +446,8 @@ struct GroupData {
     #[cfg(feature = "glass-trial")]
     surface: Cell<glass::Surface>,
     passive: Cell<bool>,
+    /// Its `visibility` hides it, and something in it still shows.
+    hollow: Cell<bool>,
     single: Cell<bool>,
     // A previous frame may have installed a controller that stays attached.
     bound: Cell<bool>,
@@ -476,7 +471,7 @@ unsafe impl IsSubclassable<lined::FadingRowData> for Group {}
 impl WidgetImpl for GroupData {
     #[cfg(feature = "glass-trial")]
     fn snapshot(&self, frame: &gtk4::Snapshot) {
-        if glass::snapshot(&self.obj(), frame).is_none() {
+        if self.hollow.get() || glass::snapshot(&self.obj(), frame).is_none() {
             self.parent_snapshot(frame);
         }
     }
@@ -485,7 +480,11 @@ impl WidgetImpl for GroupData {
         // A `Fixed` grows around a child that sticks out, and the box does not.
         let (wide, high) = self.obj().size_request();
         let boxed = |at: f64, size: i32| size < 0 || at < size.into();
-        !self.passive.get() && boxed(x, wide) && boxed(y, high) && self.parent_contains(x, y)
+        !self.passive.get()
+            && !self.hollow.get()
+            && boxed(x, wide)
+            && boxed(y, high)
+            && self.parent_contains(x, y)
     }
 }
 
@@ -643,6 +642,7 @@ pub(super) mod crossing;
 mod fading;
 mod fields;
 mod hints;
+mod hollow;
 mod lined;
 mod pressable;
 #[cfg(feature = "commands")]
@@ -656,6 +656,7 @@ use crossing::watch_hover;
 pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
+pub(super) use hollow::{concealed, hollow, hollows, take_name};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
 pub(super) use roles::structure;

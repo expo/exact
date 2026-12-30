@@ -393,7 +393,7 @@ impl WindowState {
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
         let mut focus = None;
         let mut held = None;
-        let mut autofocus = None;
+        let mut autofocus = Vec::new();
         let mut siblings = native::Siblings::new();
         let mut headers = Vec::new();
         #[cfg(feature = "showcase")]
@@ -619,15 +619,13 @@ impl WindowState {
                 extent.1 = extent.1.max(c.rect.y.saturating_add(c.rect.h));
             }
             if !reuse
-                && autofocus.is_none()
                 && c.enabled
                 && !c.hidden
                 && c.modal == frame.dialog.is_some()
                 && c.kind == Kind::Field
                 && c.meta.preferences.as_ref().is_some_and(|p| p.autofocus)
-                && !native::concealed(&native.widget)
             {
-                autofocus = Some(
+                autofocus.push(
                     native::editor(&native.widget)
                         .map_or_else(|| native.widget.clone(), |view| view.upcast()),
                 );
@@ -721,6 +719,8 @@ impl WindowState {
             motion.lift(frame.lifted, &self.widgets);
             motion.commit(frame.receipt.revision);
         }
+        // The window can place a control before the box that hides it, so ask now.
+        let autofocus = autofocus.into_iter().find(|w| !native::concealed(w));
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
         for header in headers {

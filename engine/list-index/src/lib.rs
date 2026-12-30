@@ -239,6 +239,9 @@ impl SizeIndex {
         tree.len = new_len;
         let mut generation = self.next_generation;
         let mut survived = 0;
+        // Prefer the next surviving key in the old order, then the last one.
+        let reader = anchor.as_ref().and_then(|a| a.row).unwrap_or(0);
+        let (mut next, mut last) = (old_len, 0);
         let mut survived_measured = Vec::new();
         // Track the first two surviving positions in the new list so `List::replace`
         // can detect a prepended page in O(1) instead of scanning all old rows.
@@ -250,6 +253,10 @@ impl SizeIndex {
             let old = (old_len > 0).then(|| self.position(key)).flatten();
             let (row, size) = if let Some(at) = old {
                 survived += 1;
+                if at >= reader {
+                    next = next.min(at);
+                }
+                last = last.max(at);
                 let _ = first_survivor.get_or_insert(i);
                 if survived == 2 {
                     second_survivor = Some(i);
@@ -294,11 +301,8 @@ impl SizeIndex {
                 _ => first_survivor == Some(first),
             });
         if let Some(anchor) = anchor.filter(|_| survived > 0) {
-            self.retarget_anchor(anchor, |old| {
-                (old..old_len)
-                    .chain((0..old).rev())
-                    .find(|&i| self.key(i).is_some_and(|key| positions.contains_key(key)))
-            });
+            let replacement = if next < old_len { next } else { last };
+            self.retarget_anchor(anchor, |_| Some(replacement));
         }
         let old = core::mem::replace(&mut self.members, Membership::new(rows, positions.into()));
         let old_tree = core::mem::replace(&mut self.tree, tree);
