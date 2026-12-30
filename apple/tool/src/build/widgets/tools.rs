@@ -403,7 +403,7 @@ fn only_the_standalone_build_consumes_the_apple_door() {
                 .contains("requestConfirmation(dialog: \"Add Note\")"));
             assert!(output
                 .swift
-                .contains("if toolHost(start: true)?.session == nil"));
+                .contains("if wakeSession(start: true)?.session == nil"));
             assert!(output.swift.contains("requestToContinueInForeground("));
             assert!(!output.swift.contains("AppShortcutsProvider"));
             assert!(!output.swift.contains("requestValueDialog"));

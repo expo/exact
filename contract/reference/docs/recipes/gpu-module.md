@@ -400,7 +400,7 @@ theme
   chart.line = light-dark(oklch(0.54 0.11 hue), oklch(0.8 0.1 hue))
 ```
 
-```contract
+```text
 component App:
   action brighten:
     setMode("palette", "vivid")

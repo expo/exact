@@ -48,7 +48,7 @@ mod row_program;
 #[path = "schemes.rs"]
 mod schemes;
 #[path = "semantics.rs"]
-mod semantics;
+pub(in crate::desktop) mod semantics;
 #[path = "sets.rs"]
 mod sets;
 #[path = "text_selection.rs"]
