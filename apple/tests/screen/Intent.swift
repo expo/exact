@@ -100,7 +100,8 @@ final class SessionView {
   let session: UnsafeMutableRawPointer?
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool, exactApp: Int?, isPrimary: Bool = true,
-    rooted: Bool = false
+    rooted: Bool = false,
+    screen: UIViewController? = nil
   ) {
     switch UIApplication.shared.startup {
     case .canvas: session = nil

@@ -82,10 +82,14 @@ mod playlist;
 pub use playlist::PlaylistNames;
 #[cfg(feature = "dialog-blur")]
 mod backdrop;
+#[cfg(feature = "canvas-capture")]
+mod canvas_capture;
 #[cfg(feature = "modules")]
 pub mod shape;
 #[cfg(feature = "surfaces")]
 mod surfaces;
+#[cfg(feature = "canvas-capture")]
+pub use canvas_capture::CanvasRead;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -677,6 +681,8 @@ impl Program {
             ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
             #[cfg(feature = "surfaces")]
             ("postMessage", 2) if !plan.surfaces.is_empty() => false,
+            #[cfg(feature = "canvas-capture")]
+            ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
@@ -1028,6 +1034,8 @@ impl<C: Sources> Display<C> {
         let surfaces = Box::new(surfaces::Canvases::new(
             wake.clone(),
             calls.surface_library(),
+            #[cfg(feature = "canvas-capture")]
+            calls.capture_files(),
         ));
         #[cfg(feature = "surfaces")]
         let wake = move || wake();

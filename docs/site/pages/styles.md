@@ -840,6 +840,18 @@ On iOS, macOS and Linux, `exact check` refuses any other image there, and a marg
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`. That is never smaller than 14 and grows with the reader's text size. On iOS it starts at 14.9.
 
+To give a face a base size and a reference text style on iOS and macOS, write a positive `px` length and the style name in `-exact-scaled()`.
+
+```contract
+component App:
+  view:
+    column:
+      text "東京駅" font-family="HiraginoSans-W3, serif" lang="ja" font-size="-exact-scaled(20px, -exact-title2)"
+      text "駅前" font-family="HiraginoSans-W3, serif" lang="ja" font-size="-exact-scaled(21px, -exact-headline)"
+```
+
+On iOS these labels measure 20 and 21 points at Large and 29 and 32 points at the first accessibility size. Changing the text size remeasures both labels. The reference style supplies only the scaling curve. The face keeps its weight and line metrics, and a fallback face gets the same point size. On macOS the labels keep their base sizes. For other targets use a fixed size or a named style such as `font-size="-exact-title2"`.
+
 `exact check` for the web, iOS or Android warns once when most of an app's text sizes, and at least 10, are plain numbers (`lower-fixed-text`). It names the first one. A size that has to stay, as in a badge of a fixed width, can say so with `font-size="14px"`.
 
 To scale a word with its split column, write `text "東京駅" font-size="clamp(28px, 15cqw, 96px)"`. At 400 points wide the column gives the word a size of 60 points. At 600 it gives 90. Use `vw` when the window should set the size. Without a fixed pane width, `cqw` falls back to the viewport.

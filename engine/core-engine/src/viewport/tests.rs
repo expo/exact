@@ -209,6 +209,33 @@ fn page_zoom_drains_in_order_and_repeated_geometry_is_idle() {
     assert!(host.take_revision().unwrap().is_none());
 }
 
+/// The window moves to a finer screen before it has acknowledged its first frame. Its text is asked
+/// at two widths, so the layout settles as the frame shows it only before the scale changes.
+#[cfg(exact_host_appkit)]
+#[test]
+fn a_text_scale_settles_a_frame_not_yet_acknowledged() {
+    use crate::failure_tests::{Host, Op};
+    use crate::{Engine, Verdict};
+    let plan = contract::compile(
+        r#"component App
+  view
+    column flex-wrap="wrap" width=30
+      view
+        text "abc" font-size=15 width="20%"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Take);
+    // A debug build compares the settled layout with the one that the host shows.
+    assert_eq!(host.engine.set_text_scale(2.), Verdict::Accepted);
+    let first = host.last.take().unwrap();
+    assert_eq!(host.engine.acknowledge(first), Verdict::Accepted);
+    // The text is half a pixel narrower than before, and no box moves.
+    assert_eq!(host.apply(&Op::Present), "Ok(None) None");
+}
+
 #[test]
 fn page_zoom_keeps_native_chain_edges_in_window_points() {
     use super::{NativeBand, NativeReport};

@@ -7,6 +7,11 @@ pub type SurfaceLibrary = Arc<(std::path::PathBuf, std::fs::File)>;
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    #[cfg(feature = "canvas-capture")]
+    fn capture_files(&self) -> Option<([std::path::PathBuf; 3], String)> {
+        None
+    }
+
     /// The app's verified surface library, held open against replacement.
     #[cfg(feature = "surfaces")]
     fn surface_library(&self) -> Option<SurfaceLibrary> {

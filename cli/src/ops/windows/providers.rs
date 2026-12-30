@@ -332,7 +332,9 @@ pub(super) fn link(
         runner,
         app.providers.as_deref().unwrap_or_default(),
         &libraries,
-        built_surface.digest,
+        built_surface
+            .digest
+            .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
     )?;
     if let Some(bytes) = embedded {
         stage.files.insert("src/app.exact".into(), bytes.to_vec());
@@ -371,7 +373,7 @@ fn program(
     runner: api::Runner,
     identity: &str,
     libraries: &[(String, [u8; 32])],
-    surface: Option<[u8; 32]>,
+    surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
         api::Runner::Script => ("script", "Script"),
@@ -402,12 +404,15 @@ fn program(
         }
         lookup.push_str("}\n");
     }
-    if let Some(digest) = surface {
+    if let Some((digest, capture)) = surface {
         extra_args.push_str(&format!(", {digest:?}"));
         if portable {
             extra_args.push_str(r#", include_bytes!("surface.dll")"#);
         }
         feature.push_str(r#", "surfaces""#);
+        if capture {
+            feature.push_str(r#", "canvas-capture""#);
+        }
     }
     if uniform {
         feature.push_str(r#", "uniform""#);
