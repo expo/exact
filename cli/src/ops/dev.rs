@@ -8,7 +8,7 @@ mod ios;
 mod macos;
 mod phone;
 mod preview;
-mod server;
+pub(crate) mod server;
 mod sharing;
 mod simulators;
 mod terminal;

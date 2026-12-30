@@ -122,6 +122,10 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             // The two producers above with joint turns: matrix rows only.
             ("turned_models", "data"),
             ("turned_socket_models", "data"),
+            // The selections family registers both beside the producers without targets,
+            // and `3d/tests/morphs.rs` draws both. No game here registers one.
+            ("morphed_models", "unrecorded"),
+            ("morphed_socket_models", "unrecorded"),
             ("socket_lamps", "swept"),
             ("shape", "data"),
             ("cull", "data"),
