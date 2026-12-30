@@ -113,6 +113,10 @@ struct TabKeyboardMain {
         session.views = [10: mount, 12: route, 20: box]
         session.placements = [10: session, 2: box, 20: mount]
         session.syncTabBarHost()
+        // An unclipped painted root can be shorter than its outlet.
+        mount.frame.size.height = floor - 330 - rest.minY
+        settle(floor - 300)
+        expect(bottom(of: tabs.view), rest.maxY, "inside a painted root the tabs end at")
         mount.frame.size.height = floor - 300 - rest.minY
         settle(floor - 300)
         expect(bottom(of: tabs.view), rest.maxY, "inside a painted root the tabs end at")
