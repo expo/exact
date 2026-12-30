@@ -476,8 +476,15 @@ impl<'a> Lowerer<'a> {
         )
     }
 
-    /// Check the styles in the body of `name`. Return the calls there that pass on a string or
-    /// a choice by the system's scheme.
+    /// Whether `value` calls a `fn` of the app, which can return a string.
+    fn calls_fn(&self, value: &Expr) -> bool {
+        value
+            .walk()
+            .any(|e| matches!(e, Expr::Call(name, ..) if self.fns.contains_key(name.as_str())))
+    }
+
+    /// Check the styles in the body of `name`. Return the calls there that pass on a string, a
+    /// `fn`'s result or a choice by the system's scheme.
     fn check_strings(
         &self,
         name: &str,
@@ -516,7 +523,8 @@ impl<'a> Lowerer<'a> {
                         let next = first(value);
                         supplied |= !new_strings(value, &next, strings).is_empty()
                             || !new_strings(value, &next, pieces).is_empty()
-                            || (reads_scheme(&next) && !reads_scheme(value));
+                            || (reads_scheme(&next) && !reads_scheme(value))
+                            || (next != *value && self.calls_fn(&next));
                         *value = next;
                     }
                     if supplied {
@@ -559,9 +567,12 @@ impl<'a> Lowerer<'a> {
                     self.check_tokens(&given)?;
                     check_style_value(&self.cx, &given, rows, &Ty::String, &[], scope, shapes)
                         .map_err(|e| LowerError { span, ..e })?;
+                }
+                let animation = matches!(name, "animation" | "-exact-exit-animation");
+                if animation && next != a.value {
                     let class = self.class_rows(attrs)?.map(|(_, rows)| rows);
                     let attrs = [attrs, class.unwrap_or_default().as_slice()].concat();
-                    self.check_animation(tag, &given, &attrs)?;
+                    self.check_animation(tag, &row(next), &attrs)?;
                 }
             }
         }

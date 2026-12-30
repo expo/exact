@@ -217,7 +217,7 @@ const SEEDS = [
   { tag: "oauth-state", file: "oauth/web/oauth.mjs", edits: [["if (!constantTimeEqual(returnedState, state)) {", "if (false) {"]], fails: "oauth: a callback with another state is refused before the token exchange" },
   { tag: "oauth-s256", file: "oauth/web/oauth.mjs", edits: [["return base64UrlEncode(new Uint8Array(digest));", "return base64UrlEncode(new Uint8Array(digest).reverse());"]], fails: "oauth: WebCrypto S256 challenge matches RFC 7636" },
   { tag: "auth-session-destroy", file: "auth-session/web/auth-session.mjs", edits: [['activeCleanup(makeError("SESSION_DESTROYED"', 'void (makeError("SESSION_DESTROYED"']], fails: "auth-session: destroy ends an open sheet" },
-  { tag: "clipboard-photo", file: "clipboard/web/clipboard.mjs", edits: [["return new Uint8Array(await png.arrayBuffer());", "return PNG_SIGNATURE;"]], fails: "clipboard: a photo of the app reaches the clipboard" },
+  { tag: "clipboard-photo", file: "clipboard/web/clipboard.mjs", edits: [["png = new Uint8Array(await drawn.arrayBuffer());", "png = PNG_SIGNATURE;"]], fails: "clipboard: a photo of the app reaches the clipboard" },
   { tag: "clipboard-turned", file: "clipboard/web/clipboard.mjs", edits: [["if (isPng && !chunksOf(bytes, 0x65584966).length)", "if (isPng)"]], fails: "clipboard: a copied PNG is upright" },
   { tag: "clipboard-damaged", engine: "firefox", file: "clipboard/web/clipboard.mjs", edits: [['throw makeError("INVALID_IMAGE", "the pixels of the picture are damaged");', ""]], fails: "clipboard: a damaged PNG names its reason" },
   { tag: "clipboard-activation", file: "clipboard/web/clipboard.mjs", edits: [["if (needsActivation && call.userActivation !== true) {", "if (false) {"]], fails: "clipboard: a read without user activation is refused" },
@@ -329,6 +329,74 @@ component App:
     rmSync(app, {recursive: true, force: true});
   }
 }, 30000);
+
+test("a press in a published app shows the picture that was copied", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = resolve(ROOT, "modules/packages/clipboard/tests/paste-picture");
+  const out = mkdtempSync(join(tmpdir(), "exact-paste-picture-"));
+  const browser = await suiteBrowser();
+  try {
+    const site = join(out, "site");
+    const built = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    expect(built.exitCode, built.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", built.stdout);
+    const photo = readFileSync(resolve(ROOT, "modules/packages/clipboard/tests/image/assets/photo.jpg")).toString("base64");
+    await withStaticHandler(site, async origin => {
+      const context = await browser.newContext({permissions: ["clipboard-read", "clipboard-write"]});
+      try {
+        const page = await context.newPage();
+        const refused = [];
+        page.on("console", message => { if (message.type() === "error") refused.push(message.text()); });
+        // Safari allows a read only in the task of the press.
+        await page.addInitScript(() => {
+          let pressed = false;
+          addEventListener("click", () => {
+            pressed = true;
+            setTimeout(() => { pressed = false; });
+          }, true);
+          const read = Clipboard.prototype.read;
+          Clipboard.prototype.read = function () {
+            globalThis.readInPress = pressed;
+            return read.call(this);
+          };
+        });
+        await page.goto(origin, {waitUntil: "networkidle"});
+        const copy = async (kind, content) => page.evaluate(async ([kind, content]) => {
+          let blob = new Blob([content], {type: kind});
+          if (kind === "image/png") {
+            const bytes = Uint8Array.from(atob(content), c => c.charCodeAt(0));
+            const bitmap = await createImageBitmap(new Blob([bytes], {type: "image/jpeg"}));
+            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+            canvas.getContext("2d").drawImage(bitmap, 0, 0);
+            blob = await canvas.convertToBlob();
+          }
+          await navigator.clipboard.write([new ClipboardItem({[kind]: blob})]);
+        }, [kind, content]);
+        const paste = async (status, code) => {
+          await page.getByTestId("paste").click();
+          await page.getByTestId("status").filter({hasText: status}).waitFor({timeout: 5000});
+          expect(await page.getByTestId("code").textContent()).toBe(code);
+          expect(await page.evaluate(() => readInPress)).toBe(true);
+        };
+        await copy("text/plain", "npm run build");
+        await paste("0 by 0", "");
+        expect(await page.locator("img").count()).toBe(0);
+        await copy("image/png", photo);
+        await paste("16 by 32", "");
+        await page.waitForFunction(() => document.querySelector("img")?.naturalHeight === 32, null, {timeout: 5000});
+        expect(await page.locator("img").getAttribute("src")).toStartWith("blob:");
+        await context.clearPermissions();
+        await paste("Refused", "PermissionDenied");
+        expect(refused).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  } finally {
+    await browser.close();
+    rmSync(out, {recursive: true, force: true});
+  }
+}, 60000);
 
 test("a visible page hears that its reminder appeared, and a hidden one does not", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);

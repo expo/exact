@@ -104,6 +104,7 @@ import UIKit
           answer.request == request, answer.node == id, answer.generation == generation
         else { return }
         reported = range
+        columnMenuReady(host, id, self, selectionVersion)
       }
     }
   }
@@ -169,3 +170,7 @@ import UIKit
 }
 
 @inline(__always) private func paragraphLabel<T>(_: T, _: Int) -> String? { nil }
+
+@inline(__always) private func columnMenuReady(
+  _: SessionView?, _: UInt32, _: some UITextViewDelegate, _: Int
+) {}

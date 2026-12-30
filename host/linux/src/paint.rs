@@ -640,6 +640,7 @@ fn node<'scene, const HARDWARE: bool>(
     navigation: &Navigation,
     native: &mut impl Native,
     batch: &mut Option<&mut Vec<Quad>>,
+    index: &std::cell::OnceCell<paint_scene::Index<'scene>>,
     sample: &mut impl FnMut(u32) -> (Effect, Option<&'scene Paint>),
     previous: Option<&Painted>,
 ) {
@@ -647,7 +648,8 @@ fn node<'scene, const HARDWARE: bool>(
     let Some(item) = snapshot.item(id) else {
         return;
     };
-    let meta = view.companion.node(id);
+    let row = index.get().and_then(|rows| rows.get(id));
+    let meta = row.map_or_else(|| view.companion.node(id), |r| r.meta);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
     // The paint walk stops at hidden ancestors. A lifted layer starts a new walk.
@@ -656,7 +658,8 @@ fn node<'scene, const HARDWARE: bool>(
     } else {
         navigation.hidden.contains(&id)
     };
-    if snapshot.display_none(id) || hidden || (!top_root && (dialog || menu)) {
+    let absent = row.is_none_or(|r| r.authored) && snapshot.display_none(id);
+    if absent || hidden || (!top_root && (dialog || menu)) {
         return;
     }
     out.visited += 1;
@@ -697,7 +700,12 @@ fn node<'scene, const HARDWARE: bool>(
     let alpha = palette.opacity(from.alpha, &record, meta);
     #[cfg(feature = "frames")]
     let alpha = change.alpha(alpha, from.alpha, &record, meta);
-    let ink = || palette.text_ink(snapshot, id).or(from.ink);
+    let ink = || {
+        if row.is_some_and(|r| !r.ink) && snapshot.rows::<exact_scene::ColourRoles>().is_empty() {
+            return from.ink;
+        }
+        palette.text_ink(snapshot, id).or(from.ink)
+    };
     let label_ink = || ink().unwrap_or_else(|| palette.canvas_text());
     let delegated = native.delegate_scoped(id, kind, rect, palette);
     let grid = native.grid();
@@ -884,7 +892,7 @@ fn node<'scene, const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
     }
     let content_clip = |radii| {
-        let (clip, _) = snapshot.row::<ClipRect>(id)?;
+        let clip = row.map_or_else(|| snapshot.row::<ClipRect>(id).map(|r| &r.0), |r| r.clip)?;
         let port = Rect::snap(x + clip.x, y + clip.y, clip.width, clip.height);
         let mut clip = from.clip.within(port);
         let padding = inner(rect, radii, widths);
@@ -963,7 +971,11 @@ fn node<'scene, const HARDWARE: bool>(
             .push(Control::new(id, rect, from.clip.rect, false));
     }
     #[cfg(feature = "pointing")]
-    if meta.is_some_and(|m| m.has_hover) && !navigation.inert(snapshot, view.companion, id) {
+    let hovers = meta.is_some_and(|m| m.has_hover);
+    #[cfg(feature = "drawn-elsewhere")]
+    let hovers = hovers || native.hovers(id);
+    #[cfg(feature = "pointing")]
+    if hovers && !navigation.inert(snapshot, view.companion, id) {
         out.hovers.push(target());
     }
     // A drawing holds its parts. They are not boxes of the scene.
@@ -1174,7 +1186,7 @@ fn node<'scene, const HARDWARE: bool>(
                 continue;
             };
             node::<HARDWARE>(
-                view, out, child, from, false, navigation, native, batch, sample, None,
+                view, out, child, from, false, navigation, native, batch, index, sample, None,
             );
         }
         #[cfg(feature = "pointing")]
@@ -1248,7 +1260,7 @@ fn caption<const HARDWARE: bool>(
             if clip.rect.is_empty() || y >= clip.rect.y + clip.rect.h || y + cell.h <= clip.rect.y {
                 return;
             }
-            for ch in line.chars() {
+            for ch in line.chars().filter(|&ch| !font::invisible(ch)) {
                 if cell.x >= clip.rect.x + clip.rect.w {
                     break;
                 }

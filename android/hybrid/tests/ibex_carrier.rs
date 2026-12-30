@@ -514,7 +514,7 @@ component App:
                 (&["articles"], |wake| {
                     Box::new(exact_android::query_worker(wake, |_| {
                         let mut count = 0;
-                        move |source, args| {
+                        move |source, args, _| {
                             count += 1;
                             assert_eq!(source, "articles");
                             assert_eq!(
@@ -591,7 +591,7 @@ component App:
         let inputs = exact_android::BootInputs::default().with_linked_sources(
             (&["articles"], |wake| {
                 Box::new(exact_android::query_worker(wake, |_| {
-                    |source, args| {
+                    |source, args, _| {
                         assert_eq!(source, "articles");
                         let args = Value::from_bytes(args).unwrap();
                         Reply::Called(Ok(Value::from(format!("read {args:?}")).to_bytes()))
@@ -1065,6 +1065,41 @@ export function greet(seed: string): { value: string } {
 
     #[cfg(exact_rust_sources)]
     #[test]
+    fn changing_page_or_closing_stops_the_running_query() {
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+        let plan = contract::compile(NOTES_CONTRACT).unwrap().encode();
+        for close in [false, true] {
+            let mut session = open_linked(&plan, &["summarizeNote"]).unwrap();
+            let (started, entered) = mpsc::channel();
+            let (resume, paused) = mpsc::channel();
+            let (report, live) = mpsc::channel();
+            let mut pump = exact_android::query_worker(Arc::new(|| {}), move |_| {
+                move |_, _, waits| {
+                    started.send(waits()).unwrap();
+                    paused.recv().unwrap();
+                    report.send(waits()).unwrap();
+                    exact_engine_api::Reply::Called(Ok(vec![]))
+                }
+            });
+            pump(&mut session, 1);
+            let timeout = Duration::from_secs(10);
+            assert!(entered.recv_timeout(timeout).unwrap());
+            if close {
+                drop(pump);
+            } else {
+                session.take_and_acknowledge_delta();
+                let (id, generation) = button_id_and_gen(session.snapshot());
+                assert!(session.press(session.snapshot().header.revision, id, generation, 2));
+                pump(&mut session, 3);
+            }
+            resume.send(()).unwrap();
+            assert!(!live.recv_timeout(timeout).unwrap());
+        }
+    }
+
+    #[cfg(exact_rust_sources)]
+    #[test]
     fn a_page_change_revokes_a_query_queued_behind_another_read() {
         use exact_engine_api::Reply;
         use exact_plan::Value;
@@ -1092,7 +1127,7 @@ export function greet(seed: string): { value: string } {
             }),
             |_| {
                 let mut count = 0;
-                move |_, _| {
+                move |_, _, _| {
                     count += 1;
                     Reply::Called(Ok(Value::from(format!("read {count}")).to_bytes()))
                 }
@@ -1146,7 +1181,7 @@ export function greet(seed: string): { value: string } {
                         wake();
                     }
                 });
-                move |_, _| {
+                move |_, _, _| {
                     let step = latest.load(SeqCst);
                     let _ = read.send(());
                     Reply::Called(Ok(Value::from(format!("step {step}")).to_bytes()))

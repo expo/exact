@@ -32,6 +32,8 @@ double exact_watch_wait(void *);
 uint32_t exact_widget_time(void *, uint32_t node, double *unix_ms);
 void exact_session_take_haptics(void *, void *, void (*)(void *, uint8_t));
 bool exact_session_resize(void *, float, float, float);
+float exact_session_measure(void *, float width);
+bool exact_session_fonts_changed(void *);
 const uint8_t *exact_session_error(void *, size_t *);
 void *exact_session_take(void *);
 void exact_session_free(void *);
@@ -282,7 +284,7 @@ int32_t exact_session_resize_native(void *, const ExactViewportSample *, float, 
 int32_t exact_session_resize_placed_chain(void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t);
 size_t exact_session_column_rects(void *, ExactColumnRect *, size_t);
 typedef struct {
-    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar;
+    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar, glass;
 } ExactInsetReaders;
 ExactInsetReaders exact_session_inset_readers(void *);
 void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t), void (*)(void *, uint32_t, int32_t));

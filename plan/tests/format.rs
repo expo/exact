@@ -1200,3 +1200,57 @@ mod fonts;
 
 #[path = "format/static_plans.rs"]
 mod static_plans;
+
+#[test]
+fn a_repeated_list_must_fit_the_new_reply() {
+    let mut decoder = exact_plan::value::ReplyDecoder::default();
+    let mut list = Value::list(vec![Value::Bool(true); 256]).to_bytes();
+    let Value::List(first) = decoder.decode(&list).unwrap() else {
+        panic!()
+    };
+    let Value::List(next) = decoder.decode(&list).unwrap() else {
+        panic!()
+    };
+    assert!(exact_plan::Items::ptr_eq(&first, &next));
+
+    *list.last_mut().unwrap() = 0;
+    assert_eq!(decoder.decode(&list), Value::from_bytes(&list));
+    for depth in [63, 64] {
+        let mut nested = vec![5; depth];
+        nested.extend_from_slice(&list);
+        assert_eq!(decoder.decode(&nested), Value::from_bytes(&nested));
+    }
+    decoder.decode(&list).unwrap();
+    list.push(3);
+    assert_eq!(decoder.decode(&list), Err(PlanError::TrailingBytes(1)));
+}
+
+#[test]
+fn an_edit_can_move_the_bytes_of_an_unchanged_group() {
+    let mut decoder = exact_plan::value::ReplyDecoder::default();
+    let page = |name: &str| {
+        let mut rows = vec![Value::record(vec![Value::Number(1.)]); 257];
+        rows[0] = Value::record(vec![Value::str(name)]);
+        Value::list(rows).to_bytes()
+    };
+    let Value::List(before) = decoder.decode(&page("A")).unwrap() else {
+        panic!()
+    };
+    let bytes = page("New name");
+    let after = decoder.decode(&bytes).unwrap();
+    assert_eq!(after.to_bytes(), bytes);
+    let Value::List(after) = after else { panic!() };
+    let (Value::Record(a), Value::Record(b)) = (&before[256], &after[256]) else {
+        panic!()
+    };
+    assert!(exact_plan::Items::ptr_eq(a, b));
+    drop(after);
+    decoder.release_unused();
+    let Value::List(reloaded) = decoder.decode(&bytes).unwrap() else {
+        panic!()
+    };
+    let Value::Record(c) = &reloaded[256] else {
+        panic!()
+    };
+    assert!(!exact_plan::Items::ptr_eq(a, c));
+}

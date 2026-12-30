@@ -1,0 +1,11 @@
+type AppAlarm = { tag: string, title: string, state: string, at: number?, duration: number?, remaining: number?, snooze: number? }
+type AlarmReport = { available: bool, state: string, countdown: bool, alarms: AppAlarm[] }
+
+module:
+  requires device.alarms
+  stream alarmReport: AlarmReport latest-value
+  present requestAlarmPermission() -> string
+  present scheduleAlarm(tag: string, title: string, at: number?, duration: number?, snooze: number?) -> unit
+  present resumeAlarm(tag: string) -> unit
+  async pauseAlarm(tag: string) -> unit
+  async cancelAlarm(tag: string) -> unit

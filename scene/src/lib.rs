@@ -86,12 +86,16 @@ mod apply_work;
 mod entry_index;
 #[cfg(not(exact_core_no_std))]
 pub mod fixed;
+#[cfg(all(not(exact_core_no_std), any(test, not(target_os = "ios"))))]
+mod placed;
 #[cfg(not(exact_core_no_std))]
 mod placement;
 #[cfg(not(exact_core_no_std))]
 pub mod points;
 #[cfg(not(exact_core_no_std))]
 pub mod stacking;
+#[cfg(all(not(exact_core_no_std), any(test, not(target_os = "ios"))))]
+pub use placed::Placed;
 #[cfg(not(exact_core_no_std))]
 pub use placement::{Mounted, Placement, Stand};
 #[cfg(exact_native)]

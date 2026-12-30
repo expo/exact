@@ -29,7 +29,7 @@ final class AppRouteDividers {
   func remember(_ host: SessionView, _ route: UInt32, _ width: CGFloat) {
     saved?[route] = nil
     guard let key = host.splitKey(route) else { return }
-    UserDefaults.standard.set(Int(width), forKey: key + ".width")
+    MacSplitSetting(key: key + ".width").value = Int(width)
   }
 
   func appendStops(to views: inout [NSView], in window: NSWindow) {
@@ -46,7 +46,7 @@ final class AppRouteDividers {
       saved = [:]
       for (route, spec) in macRouteDividers {
         guard let key = host.splitKey(route) else { continue }
-        let width = UserDefaults.standard.integer(forKey: key + ".width")
+        let width = MacSplitSetting(key: key + ".width").value
         if width > 0 { saved?[route] = max(spec.1, min(spec.2, CGFloat(width))) }
       }
     }
