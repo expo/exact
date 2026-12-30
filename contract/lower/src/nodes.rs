@@ -1024,6 +1024,16 @@ impl Lowerer<'_> {
             {
                 continue;
             }
+            if let Some(value) = crate::a11y_merge::replaced_hidden(a) {
+                let prop = exact_kernel_style::PropId::AccessibilityElementsHidden;
+                let ty = scope
+                    .probe(value, &self.types.shapes)
+                    .unwrap_or(Ty::Unknown);
+                let checked =
+                    values::check_prop_value(&self.cx, "aria-hidden", value, a.span, prop, &ty);
+                self.errors.extend(checked.err());
+                continue;
+            }
             let own;
             let native = self.cx.native_scene;
             let a = match disclosure::own(tag, a, native)

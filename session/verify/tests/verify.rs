@@ -382,6 +382,53 @@ fn native(source: &str, call: &str, json: &str) -> (Receipt, String) {
     (r, text)
 }
 
+#[test]
+fn an_authored_case_reads_the_sounds_beside_a_sequence() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    let write = |file: &str, bytes: &[u8]| std::fs::write(dir.path().join(file), bytes).unwrap();
+    // 100 ms of 16-bit mono silence at 8 kHz.
+    let mut wav = b"RIFF\x64\x06\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x40\x06\0\0".to_vec();
+    wav.resize(44 + 1600, 0);
+    write("assets/beat.wav", &wav);
+    write(
+        "app.contract",
+        br#"sound "assets/beat.wav"
+type Step = {
+  beat: number, src: string, gain: number, group: string, note: number,
+  velocity: number, channel: number, duration: number, haptic: string,
+}
+type Track = { beats: number, loops: number, offset: number, output: string, steps: Step[] }
+component App:
+  state playing = false
+  derive tracks = [Track(beats=4, loops=0, offset=0, output="", steps=[Step(beat=1, src="assets/beat.wav", gain=1, group="", note=76, velocity=127, channel=9, duration=0.1, haptic="")])]
+  action toggle:
+    playing = !playing
+  sequence click when playing:
+    play(tracks, bpm=120)
+  view:
+    button "Start" press=toggle testId="toggle"
+"#,
+    );
+    write(
+        "app.test.contract",
+        br#"test "beat":
+  tap "toggle"
+  expect sound has "assets/beat.wav" at 500 gain 1 by end ends 600
+test "wrong gain":
+  tap "toggle"
+  expect sound has "assets/beat.wav" at 500 gain 0.5
+"#,
+    );
+    let receipt = receipt(dir.path(), &Options { depth: 1, ..Options::default() });
+    let outcome = |name: &str| {
+        let mut claims = receipt.properties().iter();
+        claims.find(|p| p.to_string().starts_with(name)).unwrap().outcome()
+    };
+    assert!(matches!(outcome("beat"), Outcome::Held { .. }), "{receipt}");
+    assert!(matches!(outcome("wrong gain"), Outcome::False { .. }), "{receipt}");
+}
+
 /// The lowering check expects the shortcut labels of the walk's own compile on every machine: those
 /// of its target, or of a program for no host.
 #[test]

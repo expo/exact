@@ -48,6 +48,8 @@ impl Collecting {
         ) -> Result<Option<(Revision, exact_core_engine::TerminalCompanion)>, String>;
         /// Editor commands belong to the current collection, even when the scene is unchanged.
         pub fn take_editor_commands(&mut self) -> Vec<(String, exact_core_engine::EditorCommand)>;
+        /// The scroll commands of the collection's actions, for a window that scrolls by itself.
+        pub fn take_scroll_commands(&mut self) -> Vec<(String, Vec<Value>)>;
         /// Has a committed action replaced the displayed modal scope?
         pub fn take_terminal_dialog_change(&mut self) -> bool;
         pub fn take_prevented(&mut self) -> bool;

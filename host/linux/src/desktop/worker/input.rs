@@ -265,7 +265,13 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "tray")]
     Kept(bool, u16),
     Submit(Target, u64),
-    Hover(Target, Option<[f32; 4]>),
+    /// The box under the pointer, or none once it has left, and the mouse for an action that takes
+    /// its record.
+    Hover(
+        Target,
+        Option<[f32; 4]>,
+        Option<Box<exact_engine_api::Crossing>>,
+    ),
     Intersect(Target, exact_core_engine::Intersection),
     /// An element with a `resize` action has another size.
     Resize(Target),

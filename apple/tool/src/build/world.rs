@@ -204,6 +204,13 @@ pub(super) fn canvas_digest(plan: &exact_plan::Plan) -> Option<String> {
     (!rows.is_empty()).then(|| delivery::digest(format!("{rows:?}")))
 }
 
+/// The world of a `canvas` that names none, on iOS and macOS: the first name in alphabetical
+/// order. A shader's row belongs to the canvas that names the shader.
+pub fn default_world(rows: &BTreeMap<String, String>) -> Option<&str> {
+    let mut names = rows.keys().map(String::as_str);
+    names.find(|name| !name.starts_with(exact_shader_build::SHADER))
+}
+
 /// An app with worlds lists this name, which begins with `prefix`. An update cannot change which
 /// world a canvas shows.
 pub fn world_table_name(prefix: &str, plan: &exact_plan::Plan, default: &str) -> Option<String> {
