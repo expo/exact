@@ -110,6 +110,18 @@ fn inline_and_selectable_line_boxes() {
     for (file, find, replace, expected) in [
         (
             "SelectableParagraph",
+            " && white != SceneKernelWhiteSpace.pre.rawValue",
+            "",
+            "pre wrapped",
+        ),
+        (
+            "SelectableParagraph",
+            "if storage.length > 0",
+            "if false",
+            "changing clamp",
+        ),
+        (
+            "SelectableParagraph",
             "wrap ? .byWordWrapping : mode",
             "mode",
             "two lines at 90",

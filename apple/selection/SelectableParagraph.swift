@@ -178,10 +178,18 @@ private final class ParagraphContainer: NSTextContainer {
     let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
     let container = paragraph.textContainer
-    if container.maximumNumberOfLines != lines { container.maximumNumberOfLines = lines }
+    if container.maximumNumberOfLines != lines {
+      container.maximumNumberOfLines = lines
+      // TextKit can reuse the old breaks when only the clamp changes.
+      let storage = paragraph.textStorage
+      if storage.length > 0 {
+        storage.edited(.editedAttributes, range: NSRange(0..<storage.length), changeInLength: 0)
+      }
+    }
     if container.lineBreakMode != mode { container.lineBreakMode = mode }
     // TextKit truncates the first line if the paragraph also requests a tail ellipsis.
-    let wrap = lines > 1 && mode == .byTruncatingTail
+    let wrap =
+      lines > 1 && mode == .byTruncatingTail && white != SceneKernelWhiteSpace.pre.rawValue
     var attributes = lineAttributes(
       font, height, alignment, wrap ? .byWordWrapping : mode, CGFloat(row?.spacing ?? 0),
       host.writingDirection(id), hyphenate: row?.hyphens == SceneKernelHyphens.auto.rawValue,

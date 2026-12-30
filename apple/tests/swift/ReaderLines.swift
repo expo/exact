@@ -82,8 +82,9 @@ extension SessionView {
   var edges = [CGFloat]()
   var rows = 0
   let columns = Int(x * scale)..<Int((x + 20) * scale)
-  for y in 0..<image.height {
-    let ink = columns.contains { bytes[y * image.bytesPerRow + 4 * $0 + 3] >= 128 }
+  for y in 0...image.height {
+    let ink =
+      y < image.height && columns.contains { bytes[y * image.bytesPerRow + 4 * $0 + 3] >= 128 }
     if !ink, rows > 0, CGFloat(rows) / scale >= minimumInk { edges.append(CGFloat(y) / scale) }
     rows = ink ? rows + 1 : 0
   }
@@ -311,6 +312,21 @@ extension SessionView {
           "two lines at \(height) got reader \(used), label \(fitted), text \(reader.text ?? "")")
       }
     }
+
+    reader.frame.size.height = 240
+    scene.words = "H H H H H H H H"
+    for clamp: UInt32 in [2, 3, 2, 0] {
+      scene.style.clamp = clamp
+      applySelectableParagraph(host, 1, reader)
+      let expected: [CGFloat] = clamp == 2 ? [44, 104] : [44, 104, 164]
+      let ink = baselines(reader)
+      if ink != expected { failures.append("changing clamp to \(clamp) gave \(ink)") }
+    }
+    scene.style.clamp = 2
+    scene.words = "H H H H H"
+    scene.style.whitespace = SceneKernelWhiteSpace.pre.rawValue
+    applySelectableParagraph(host, 1, reader)
+    if baselines(reader) != [44] { failures.append("pre wrapped a single line") }
 
     (scene.style, scene.words) = original
 
