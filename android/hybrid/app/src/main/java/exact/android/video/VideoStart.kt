@@ -26,8 +26,7 @@ internal fun startVideo(
     thread(name = "HLS start") {
         val master = try {
             val network = context.getSystemService(ConnectivityManager::class.java)
-            if (network == null || network.isActiveNetworkMetered) null
-            else firstVariant(uri, width, height, fit)?.takeUnless { network.isActiveNetworkMetered }
+            firstVariant(uri, width, height, fit) { network == null || network.isActiveNetworkMetered }
         } catch (_: Exception) {
             null
         }
@@ -38,7 +37,9 @@ internal fun startVideo(
 
 private class Variant(val pixels: Long, val fits: Boolean, val lines: String)
 
-internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int): String? {
+internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int, metered: () -> Boolean): String? {
+    if (metered()) return null
+    val deadline = System.nanoTime() + 2_000_000_000L
     val request = uri.toURL().openConnection() as HttpURLConnection
     val text = try {
         request.connectTimeout = 2000
@@ -49,6 +50,7 @@ internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int): String? 
             val bytes = ByteArray(128 * 1024 + 1)
             var size = 0
             while (size < bytes.size) {
+                if (System.nanoTime() > deadline) return null
                 val count = input.read(bytes, size, bytes.size - size)
                 if (count < 0) break
                 size += count
@@ -59,6 +61,7 @@ internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int): String? 
     } finally {
         request.disconnect()
     }
+    if (metered()) return null
     val lines = text.lineSequence().filter { it.isNotBlank() }.iterator()
     if (!lines.hasNext() || lines.next() != "#EXTM3U") return null
     val header = StringBuilder("#EXTM3U\n")
@@ -103,8 +106,10 @@ internal fun serveMaster(master: String, original: String, ready: (String) -> Un
             server.accept().use { client ->
                 client.soTimeout = 1000
                 val input = client.getInputStream().buffered()
+                val deadline = System.nanoTime() + 1_000_000_000L
                 val request = StringBuilder()
                 while (request.length < 8192 && !request.endsWith("\r\n\r\n")) {
+                    if (System.nanoTime() > deadline) return
                     val byte = input.read()
                     if (byte < 0) return
                     request.append(byte.toChar())

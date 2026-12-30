@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 object VideoStartTest {
@@ -14,7 +15,9 @@ object VideoStartTest {
         val master = "#EXTM3U\n" + sizes.joinToString("") {
             "#EXT-X-STREAM-INF:BANDWIDTH=${it * 5000},RESOLUTION=${it * 16 / 9}x$it\n$it.m3u8?clip=1\n"
         }
+        val requests = AtomicInteger()
         server.createContext("/feed/") { exchange ->
+            requests.incrementAndGet()
             val body = master.toByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
@@ -22,9 +25,12 @@ object VideoStartTest {
         server.start()
         try {
             val uri = root.resolve("master.m3u8")
-            check(firstVariant(uri, 200, 200, 2) == null)
+            check(firstVariant(uri, 960, 540, 2) { true } == null)
+            check(requests.get() == 0)
+            check(firstVariant(uri, 960, 540, 2) { requests.get() > 0 } == null)
+            check(firstVariant(uri, 200, 200, 2) { false } == null)
             for ((width, fit, first) in listOf(Triple(960, 2, 540), Triple(640, 2, 360), Triple(320, 3, 540))) {
-                val ordered = checkNotNull(firstVariant(uri, width, 540, fit))
+                val ordered = checkNotNull(firstVariant(uri, width, 540, fit) { false })
                 lateinit var reader: Thread
                 var received = ""
                 serveMaster(ordered, uri.toString()) { url ->

@@ -27,7 +27,7 @@ internal object VideoPlaybackTest {
     private const val LOOP = 1 shl 1
     private const val CONTROLS = 1 shl 5
     private const val BACKGROUND = 1 shl 6
-    private const val TICKS = 1 shl 11
+    private const val TICKS = 1 shl 12
     private const val STACKED = 1 shl 9
     private const val PART = 1 shl 10
 

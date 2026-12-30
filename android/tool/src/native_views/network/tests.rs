@@ -34,6 +34,23 @@ fn seeded_only_a_grant_that_reaches_a_local_address_opens_plain_http() {
         })
     };
     let check = |grants, attribute, file, all| read(dump(""), grants, attribute, file, all);
+    let entries = HashMap::from([(FILE, &b""[..])]);
+    let local = "        E: domain (line=1)\n            T: '127.0.0.1'\n";
+    for plain in [false, true] {
+        let check_video = |xml| {
+            verify_with_app_code(&tree(named), &entries, None, plain, true, false, |_| {
+                Ok(xml)
+            })
+        };
+        let xml = if plain {
+            dump(local)
+        } else {
+            dump("").replace(NAME, LOOPBACK)
+        };
+        check_video(xml.clone()).unwrap();
+        check_video(xml.replace(LOOPBACK, "example.com")).unwrap_err();
+        check_video(dump("")).unwrap_err();
+    }
     for grant in PLAIN {
         check(Some(grant), named, true, false).unwrap();
         for (attribute, file) in [("", false), (named, false), ("", true)] {
@@ -136,6 +153,8 @@ fn the_client_sends_plain_http_under_the_name_that_the_configuration_opens() {
     let manifest = stage(
         folder.path(),
         "<manifest><application android:label=\"a\"/></manifest>",
+        true,
+        false,
     );
     let named = "<application android:networkSecurityConfig=\"@xml/exact_network\" android:label";
     assert!(manifest.unwrap().contains(named));
@@ -149,6 +168,13 @@ fn the_client_sends_plain_http_under_the_name_that_the_configuration_opens() {
     assert!(opened[0].has_tag_name("domain-config"));
     let names = opened[0].descendants().filter(|node| node.is_text());
     assert_eq!(names.map(|n| n.text().unwrap()).collect::<Vec<_>>(), [NAME]);
+    for plain in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        stage(folder.path(), "<application/>", plain, true).unwrap();
+        let xml = std::fs::read_to_string(folder.path().join("xml/exact_network.xml")).unwrap();
+        assert!(xml.contains("<domain>127.0.0.1</domain>"));
+        assert_eq!(xml.contains(NAME), plain);
+    }
 }
 
 #[test]

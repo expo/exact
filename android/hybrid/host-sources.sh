@@ -262,9 +262,9 @@ for f in "$host_dir"/*.kt; do
         "$has_audio_level:audio/PlaybackLevel.kt" \
         "$has_video_alpha:video/VideoAlpha.kt" \
         "$has_video_part:video/VideoPart.kt" \
-        "$has_video_start:video/VideoStart.kt" \
         "$has_video_picture:video/VideoPicture.kt" \
         "$has_video_poster:video/VideoPoster.kt" \
+        "$has_video_start:video/VideoStart.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \

@@ -207,7 +207,7 @@ internal class PlayerReports(
         const val PLAYING = 72
 
         /** `PLAYER_TICKS` in `android/hybrid/src/player.rs`. */
-        private const val TICKS = 1 shl 11
+        private const val TICKS = 1 shl 12
         private const val TICK_MS = 250L
     }
 }

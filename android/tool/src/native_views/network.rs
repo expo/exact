@@ -1,7 +1,7 @@
 //! Offline builds and plain HTTP from `app.ts` (LLP 1133.036 D5). Android refuses it to every host that the network
 //! security configuration does not name, and a configuration cannot name a range of addresses. So
 //! the host sends these requests under one name that no server can have, through its own relay,
-//! to the address that the worker checked. Everything else in the app stays closed.
+//! to the address that the worker checked. HLS starts use a one-use master on IPv4 loopback.
 
 use super::{write, Result};
 use std::collections::HashMap;
@@ -9,6 +9,7 @@ use std::path::Path;
 
 /// The name in `AppHttp.kt`. `.invalid` never resolves (RFC 6761 §6.4).
 const NAME: &str = "plain-http.exact.invalid";
+const LOOPBACK: &str = "127.0.0.1";
 const RESOURCE: &str = "@xml/exact_network";
 pub(super) const FILE: &str = "res/xml/exact_network.xml";
 
@@ -96,11 +97,20 @@ pub(super) fn omit_permissions(
 }
 
 /// Put the configuration beside the app's other small resources and name it in `manifest`.
-pub(super) fn stage(resources: &Path, manifest: &str) -> Result<String> {
+pub(super) fn stage(resources: &Path, manifest: &str, plain: bool, video: bool) -> Result<String> {
     let folder = resources.join("xml");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let mut domains = String::new();
+    if plain {
+        domains.push_str(&format!(
+            r#"<domain includeSubdomains="true">{NAME}</domain>"#
+        ));
+    }
+    if video {
+        domains.push_str(&format!("<domain>{LOOPBACK}</domain>"));
+    }
     write(&folder, "exact_network.xml", format!(
-        "<network-security-config><domain-config cleartextTrafficPermitted=\"true\"><domain includeSubdomains=\"true\">{NAME}</domain></domain-config></network-security-config>"
+        "<network-security-config><domain-config cleartextTrafficPermitted=\"true\">{domains}</domain-config></network-security-config>"
     ))?;
     let application = format!("<application android:networkSecurityConfig=\"{RESOURCE}\"");
     Ok(manifest.replacen("<application", &application, 1))
@@ -120,11 +130,10 @@ pub(crate) fn verify(
     allow_cleartext: bool,
     read: impl FnOnce(&str) -> Result<String>,
 ) -> Result<()> {
-    verify_with_app_code(tree, entries, module, false, allow_cleartext, read)
+    verify_with_app_code(tree, entries, module, false, false, allow_cleartext, read)
 }
 
-/// An APK has the configuration exactly when its `app.ts` or `app.rs` may send plain HTTP, and it
-/// opens only the one name. An APK that permits all plain HTTP for local development has none,
+/// The configuration opens only the names needed by app code and video. An APK that permits all plain HTTP for local development has none,
 /// because Android would obey only the configuration. `read` returns the text of a compiled XML
 /// file.
 pub(crate) fn verify_with_app_code(
@@ -132,16 +141,18 @@ pub(crate) fn verify_with_app_code(
     entries: &HashMap<&str, &[u8]>,
     module: Option<&[u8]>,
     app_code_plain_http: bool,
+    video: bool,
     allow_cleartext: bool,
     read: impl FnOnce(&str) -> Result<String>,
 ) -> Result<()> {
-    let needed = !allow_cleartext && (sends(module)? || app_code_plain_http);
+    let plain = sends(module)? || app_code_plain_http;
+    let needed = !allow_cleartext && (plain || video);
     let key = "networkSecurityConfig(0x01010527)";
     let named = crate::verify::attribute(tree, "      E: application ", key);
     let named = named.is_some_and(|values| !values.is_empty());
     if (named, entries.contains_key(FILE)) != (needed, needed) {
         return Err(if needed {
-            format!("app code may send plain HTTP and the APK lacks {FILE}. Rebuild the APK.")
+            format!("the app needs plain HTTP and the APK lacks {FILE}. Rebuild the APK.")
         } else {
             "the APK has a network security configuration that its app code does not need. Rebuild the APK.".into()
         });
@@ -154,7 +165,13 @@ pub(crate) fn verify_with_app_code(
                 .and_then(|tag| tag.split(' ').next());
             tag.or_else(|| line.strip_prefix("T: '")?.strip_suffix('\''))
         });
-        let ours = ["network-security-config", "domain-config", "domain", NAME];
+        let mut ours = vec!["network-security-config", "domain-config"];
+        if plain {
+            ours.extend(["domain", NAME]);
+        }
+        if video {
+            ours.extend(["domain", LOOPBACK]);
+        }
         if !parts.eq(ours) {
             return Err(format!(
                 "{FILE} in the APK is not the one that Exact writes:\n{text}"

@@ -492,6 +492,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     let plain_http =
         network::sends(module)? || (!allow_cleartext && crate::app_code::plain_http(app, &config)?);
+    let start = !allow_cleartext && exact_core_plan::native_tables::video_start(plan);
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
@@ -503,6 +504,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         || open_url.is_some()
         || captures.is_some()
         || folds
+        || start
         || plain_http
         || picture
         || rtl
@@ -1161,8 +1163,8 @@ pub(crate) fn stage_or_check_with_cleartext(
         )?;
     }
     let mut manifest = protocol::stage(dir, manifest, &routes, &web, document, pushes)?;
-    if plain_http {
-        manifest = network::stage(&dir.join(channels::RESOURCES), &manifest)?;
+    if plain_http || start {
+        manifest = network::stage(&dir.join(channels::RESOURCES), &manifest, plain_http, start)?;
     }
     if pushes {
         manifest = channels::name_icon(&root, &manifest)?;
