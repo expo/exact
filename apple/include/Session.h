@@ -22,9 +22,6 @@ ptrdiff_t exact_widget_refresh_signed(
     void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *,
               bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)),
     void (*)(void *, bool));
-void *exact_watch_queries_open(void);
-void exact_watch_queries_close(void *);
-bool exact_watch_queries_run(void *, void *, void *, void (*)(void *, void *));
 bool exact_watch_clock(void *, double (*)(void));
 bool exact_watch_time(void *, double unix_ms, double utc_offset);
 bool exact_watch_wake(void *);

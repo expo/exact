@@ -208,7 +208,11 @@ pub fn strings_tables(app_root: &Path) -> Result<Option<std::sync::Arc<Strings>>
     })
 }
 mod bake;
+#[cfg(feature = "app-code-bake")]
+mod bake_app_code;
 pub use bake::BakeRunError;
+#[cfg(feature = "app-code-bake")]
+pub use bake_app_code::bake_app_code;
 use contract_syntax::{File, Span};
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{Plan, ResourcesId};
@@ -293,6 +297,11 @@ impl CompileError {
             pass: "warning",
             ..CompileError::from(e)
         }
+    }
+    /// Whether `other` says the same of another place.
+    pub fn same(&self, other: &CompileError) -> bool {
+        (self.pass, &self.id, &self.message, &self.related)
+            == (other.pass, &other.id, &other.message, &other.related)
     }
     /// Whether this is a warning, not a refusal.
     pub fn is_warning(&self) -> bool {
@@ -1178,7 +1187,7 @@ fn compile_file_output(
 }
 
 mod bake_plan;
-pub use bake_plan::{bake, bake_with_warnings, check};
+pub use bake_plan::{bake, bake_selected, bake_with_warnings, check};
 
 mod bake_lint;
 pub(crate) use bake_lint::lint_at;

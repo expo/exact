@@ -33,7 +33,10 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
         include_str!("../swift/ListMenus.swift")
     ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);
-    swift_sources!(swift; selected.sidebar_list => [include_str!("../swift/SidebarList.swift")]
+    swift_sources!(swift; selected.sidebar_list => [
+        include_str!("../../../apple/panes/SidebarSelection.swift"),
+        include_str!("../swift/SidebarList.swift")
+    ]
         else r#"@inline(__always) func syncMacSidebarFocus(_: ExactWindow) {}
 struct MacSidebarLists {
   @MainActor @inline(__always) func track(_ view: NSView, in page: NSView) -> NSLayoutConstraint {
