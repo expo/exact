@@ -283,7 +283,7 @@ export function nextTrains(now: number) {
 }
 ```
 
-The build checks a grant-free function at time zero. A standalone timeline with no entity choices needs no App Group. Omit `host.macos.widgetBundle`, host packs, account collections and `delivery.json` when using Contract widgets on the Mac.
+The build checks a grant-free function at time zero. A standalone timeline with no entity choices needs no App Group. Omit `host.macos.widgetBundle`, which replaces them, and host packs, account collections and `delivery.json` when using Contract widgets on the Mac.
 
 For a signed-in refresh while the app is closed, set `"requiresSecrets": true` on each widget that calls `app.ts`. They share the same module. Declare only `secret.keep` names without a presence policy and `net.fetch` grants for explicit public HTTPS origins. Read the token with `exact:secrets` and send the request with `exact:http`. The extension cannot write secrets. The build checks the exports without running the request.
 
@@ -423,7 +423,7 @@ Android keeps the choice too. While the list lacks a chosen row, the widget show
 
 #### Which widgets a person placed
 
-In an Android app, or a standalone iOS 17 or later app without a collection or canvas drawers, read `placedWidgets` to refresh only the choices in use. For a widget of kind `forecast` with a menu named `unit`, the app can list the size and unit of each placement.
+In an Android app, or a standalone iOS 17 or later app without a collection, canvas drawers or its own [`widgetBundle`](#your-own-widgetkit-extension), read `placedWidgets` to refresh only the choices in use. For a widget of kind `forecast` with a menu named `unit`, the app can list the size and unit of each placement.
 
 ```text
 type Placement = { family: string, unit: string }
@@ -491,11 +491,11 @@ For Swift files and resources alone, use `"widgetBundle": "ios/Widgets"`. To sha
 
 Both targets `import ShelfKit` to use the same Codable type and App Group store. Exact builds that product and its dependencies separately with extension API restrictions. Neither the product nor its dependencies can use a Swift package binary target. The extension cannot import the app's Exact modules.
 
-The folder supplies one `@main` entry point. Exact compiles the Swift files together in Swift 5 mode and uses the app's minimum iOS version. Set `minimumOS` to at least `"17.0"` to use `containerBackground` without an availability check. Exact builds one widget extension, so omit `widgets`, `live_activities` and `controls` when you supply the bundle.
+The folder supplies one `@main` entry point. Exact compiles the Swift files together in Swift 5 mode and uses the app's minimum iOS version. Set `minimumOS` to at least `"17.0"` to use `containerBackground` without an availability check. Exact builds one widget extension, so omit `live_activities` and `controls` when you supply the bundle. An app can have both the bundle and `widgets`: the bundle replaces `widgets` on iOS, and the Mac and Android still show them.
 
 Exact compiles asset catalogs and copies plain resources to the extension root, preserving the contents of `.lproj` and `.bundle` folders. Keep resource names unique. Exact generates `Info.plist` and entitlements from `app.json` and skips the project's copies. Keep the widget source folder free of symbolic links, Swift packages, string catalogs, Metal, C, Objective-C and storyboards.
 
-On macOS, set `host.macos.widgetBundle` to the source folder, for example `"Widgets"`. Put shared Swift types in that folder with the views. The product form above is specific to iOS. Use `host.macos.appGroups` for the groups shared by the app and extension. A link such as `.widgetURL(URL(string: "exact3:///books/dune"))` opens `/books/dune` even when the app has stopped. Leave the `exact3` scheme out of `protocol_handlers` and authentication callbacks. Build without a host pack. Development also uses a dedicated app.
+On macOS, set `host.macos.widgetBundle` to the source folder, for example `"Widgets"`. It replaces `widgets` on the Mac only. Put shared Swift types in that folder with the views. The product form above is specific to iOS. Use `host.macos.appGroups` for the groups shared by the app and extension. A link such as `.widgetURL(URL(string: "exact3:///books/dune"))` opens `/books/dune` even when the app has stopped. Leave the `exact3` scheme out of `protocol_handlers` and authentication callbacks. Build without a host pack. Development also uses a dedicated app.
 
 Run `exact build macos` without a host pack. For a group starting with `group.`, use `--release --unsigned` and embed a matching profile in each bundle. Sign `Contents/PlugIns/ExactWidgets.appex` first with its `Contents/Resources/ExactWidgets.entitlements`, then sign the app with the plist beside it.
 

@@ -58,7 +58,9 @@ fn build_at(
     let manifest = if embedded {
         contract::Manifest::default()
     } else {
-        contract::Manifest::read(app_dir).map_err(Failure::check)?
+        contract::Manifest::read(app_dir)
+            .map_err(Failure::check)?
+            .for_ios()
     };
     let any = manifest
         .updates_use_any_expression("ios")
