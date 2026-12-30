@@ -64,6 +64,7 @@ fn open_url_opens_only_allowed_schemes_from_complete_commands() {
     fs::write(
         &source,
         opener.replace("import UIKit", include_str!("OpenURLHarness.swift"))
+            + include_str!("../../url-result/URLPolicy.swift")
             + &include_str!("../../url-result/URLResult.swift").replace("import UIKit", ""),
     )
     .unwrap();
