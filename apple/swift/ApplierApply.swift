@@ -830,6 +830,7 @@ extension SessionView {
       }
     #endif
     applyInputGates(gates, snapshot, effectiveInert, inputInert, projectHidden)
+    bindGrids(self, touched, ancestors)
     #if NAV_CHROME
       let paneBarChanged = joining(joins) {
         syncArrangements(self, revision, moved: navChanged) {
@@ -1098,3 +1099,4 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
+private func bindGrids(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}

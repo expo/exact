@@ -260,7 +260,6 @@ extension SessionView {
     glyphTextFace(id)
     syncLinkedFaces(self, id)
     if let view = views[id] { bindButtonMenu(self, view, n) }
-    bindGrid(self, n)
     hatchFace(self, id)
     #if APPEARANCE
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
@@ -621,4 +620,3 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 
 @inline(__always) private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
 @inline(__always) private func detachTemplate<T>(_: T, _: UInt32) -> Bool { false }
-@inline(__always) private func bindGrid(_: some UIView, _: ExactSceneNode) {}

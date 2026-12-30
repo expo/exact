@@ -59,12 +59,14 @@ extension AccessibilityChecks {
     case 3:
       expect("Italic")
       press("Italic")
-    case 4:
-      expect("Check")
-      for name in ["Sound", "Help", "1"] {
-        if !focus(name) {
-          failures.append("Could not focus \(name)")
-        }
+    case 4, 5, 6:
+      expect(["Check", "Sound", "Help"][step - 4])
+      press("Next")
+    case 7:
+      expect("Next")
+      guard focus("1") else {
+        failures.append("Could not focus the first grid cell")
+        return finish()
       }
       let group = control("1")?.focusGroupIdentifier
       if group == nil || control("6")?.focusGroupIdentifier != group
@@ -74,9 +76,12 @@ extension AccessibilityChecks {
       }
       let commands = host.keyCommands ?? []
       func move(_ input: String, _ target: String, _ flags: UIKeyModifierFlags = []) {
-        guard let key = commands.first(where: { $0.input == input && $0.modifierFlags == flags })
+        guard let key = commands.first(where: { $0.input == input && $0.modifierFlags == flags }),
+          let action = key.action
         else { return failures.append("No command for \(input)") }
-        host.moveGrid(key)
+        guard UIApplication.shared.sendAction(action, to: nil, from: key, for: nil) else {
+          return failures.append("No responder for \(input)")
+        }
         expect(target)
       }
       move(UIKeyCommand.inputRightArrow, "3")
@@ -88,8 +93,17 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputUpArrow, "3")
       move(UIKeyCommand.inputHome, "1", .control)
       move(UIKeyCommand.inputEnd, "6", .control)
+      move(UIKeyCommand.inputUpArrow, "3")
+      press("3")
+    case 8:
+      expect("6")
+      if !focus("Today") || host.gridCommands != nil
+        || control("Today")?.focusGroupIdentifier != nil
+      {
+        failures.append("The app's grid lost its own keys or Tab order")
+      }
       press("Sheet")
-    case 5:
+    case 9:
       guard !host.dialogues.moving, focus("Remove") else { return poll() }
       if focus("Bold") { failures.append("Focus left the sheet") }
       press("Remove")

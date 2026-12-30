@@ -5,6 +5,13 @@ component App:
   state sound = false
   state day = 1
   state hide = false
+  state start = 0
+  state firstWeek = true
+  action next:
+    start = start + 1
+  action hear(key: string):
+    if key == "Home":
+      day = 1
   action drop(name: string):
     if name == "Code":
       locked = true
@@ -14,6 +21,7 @@ component App:
         focus("check")
   action pick(n: number):
     day = n
+    firstWeek = false
   action open:
     showModal("sheet")
   action hideButton:
@@ -26,14 +34,22 @@ component App:
         for tool in tools key=tool:
           button tool disabled=(locked && tool == "Code") press=drop(tool)
       row gap=20:
-        input id="check" type="checkbox" bind=checked aria-label="Check"
-        input type="checkbox" switch bind=sound aria-label="Sound"
-        link "Help" href="https://example.com"
+        if start == 0:
+          input id="check" type="checkbox" bind=checked aria-label="Check"
+        if start < 2:
+          input type="checkbox" switch bind=sound aria-label="Sound"
+        if start < 3:
+          link "Help" href="https://example.com"
+        button "Next" press=next
       column role="grid" aria-label="Days":
         for week in [0, 1] key=week:
-          row role="row":
-            for n in [1, 2, 3] key=n:
-              button `${week * 3 + n}` width="5rem" height=44 role="gridcell" disabled=(week == 0 && n == 2) aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
+          if firstWeek || week == 1:
+            row role="row":
+              for n in [1, 2, 3] key=n:
+                button `${week * 3 + n}` width="5rem" height=44 role="gridcell" disabled=(week == 0 && n == 2) aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
+      column role="grid" aria-label="Custom" keydown=hear:
+        row role="row":
+          button "Today" role="gridcell" press=next
       button "Sheet" press=open
       dialog id="sheet" aria-label="Choices" width="100%" height=280:
         row padding=40 gap=16:
