@@ -44,7 +44,32 @@ preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
 
 The outline marks a 320 × 400 point viewport. Change `width` to `600` and save. If the example is wider than the screen, Exact lays it out at 600 points and scales it down to fit. Edit `scheme` or `text-scale` to see the same row change in place. A scale of 1.5 sets the root font to 24 points. Omit an option to follow the Simulator. The settings apply only to the preview window.
 
-Use `reduced-motion=true` to test a reduced motion media query. To check a countdown with a fixed `now`, run `contract previews app.contract --verify --json`. The Simulator uses its live clock.
+Use `reduced-motion=true` to test a reduced motion media query.
+
+To compare a row one millisecond before its deadline and at the deadline, run `exact dev ios --preview "Before"` and then `exact dev ios --preview "Due"` with this app.
+
+```contract
+type Clock = { epochAtZero: number }
+
+component ReviewRow:
+  resource clock = exactTime() as shape Clock
+  view:
+    text (clock.epochAtZero + performanceNow() >= 1800000000000 ? "Due" : "Later")
+
+component App:
+  view:
+    ReviewRow()
+
+preview "Before"(now=1799999999999):
+  ReviewRow()
+
+preview "Due"(now=1800000000000):
+  ReviewRow()
+```
+
+The first preview stays on “Later” and the second stays on “Due” across layout edits. `now` fixes the date in Unix milliseconds. Timers, animations and `performanceNow()` keep running. Changing `now` reopens the sample. Omit it to use the live clock.
+
+Read `clock.epochAtZero + performanceNow()` together for the date. In a fixed preview, `epochAtZero` moves backward as elapsed time increases. Using it alone near midnight can show the previous day.
 
 The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
 

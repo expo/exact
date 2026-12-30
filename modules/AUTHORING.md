@@ -4379,6 +4379,65 @@ The service has to call `startForeground` with a notification within a few
 seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
 has its own permission. Google Play asks for the reason that an app uses it.
 
+Decide what happens after a crash. With `START_NOT_STICKY` the service stays
+stopped and its notification goes away. With `START_STICKY` Android starts it
+again after about a second, with a null `intent`. It may then go back to the
+foreground only if it was there when the app crashed. A player that called
+`stopForeground` during a pause gets a `ForegroundServiceStartNotAllowedException`
+from `startForeground`. Uncaught, it is a second crash. If the service crashes
+within two minutes of such a start, the next try comes 30 minutes later.
+
+This service goes on by itself where Android allows it, and otherwise asks the
+person. A tap on a notification
+[may start a foreground service](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#background-start-restriction-exemptions)
+from the background:
+
+```kotlin
+class RecorderService : Service() {
+    private val notes get() = getSystemService(NotificationManager::class.java)
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try {
+            startForeground(1, notification("Recording"))
+        } catch (refused: RuntimeException) {
+            if (intent != null) throw refused
+            // Android started the service again after a crash, but not in the foreground.
+            val again = Intent(this, javaClass)
+            val tap = PendingIntent.getForegroundService(this, 0, again, PendingIntent.FLAG_IMMUTABLE)
+            notes.notify(1, notification("Recording stopped. Tap to go on.", tap))
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Start the work here. If `intent` is null, go on with what the module last saved.
+        return START_STICKY
+    }
+
+    private fun notification(text: String, tap: PendingIntent? = null): Notification {
+        val channel = NotificationChannel("recorder", "Recorder", NotificationManager.IMPORTANCE_DEFAULT)
+        notes.createNotificationChannel(channel)
+        return Notification.Builder(this, channel.id)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(text)
+            .setContentIntent(tap)
+            .build()
+    }
+}
+```
+
+From Android 13 on, notifications show only after the person allows them.
+[Request `android.permission.POST_NOTIFICATIONS`](#ask-for-access) before the
+start. An exact alarm could start the service without a tap, but it is not for
+this: Google Play allows `USE_EXACT_ALARM` only in an app
+[whose main function needs exact times](https://support.google.com/googleplay/android-developer/answer/13161072),
+such as an alarm clock or a calendar, and the person has to grant
+`SCHEDULE_EXACT_ALARM` in the settings.
+
+To try it, start the service, leave the app and run
+`adb shell am crash com.example.app`, once while the service is in the
+foreground and once after `stopForeground`.
+
 If the module also [records on iOS](#record-a-route-on-ios), its
 `module.contract` requires `geolocation` and `geolocation.background-updates`.
 The same two `grants` in `app.json` then cover both hosts. On Android they
