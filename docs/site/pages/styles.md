@@ -1368,7 +1368,7 @@ To adapt the transcript to its position, read `exactGeometry("transcript")`. Whe
 To follow a pane's size class on iOS, add `horizontalSizeClass: string?` or `verticalSizeClass: string?` to the shape of its `exactGeometry` reading. Each is `"compact"` or `"regular"`, and is absent before the pane is mounted or when UIKit leaves it unspecified. For example, after `resource pane = exactGeometry("transcript") as shape Pane`, show action labels when `(pane.horizontalSizeClass ?? "compact") == "regular"`.
 
 - An iOS app with a `canvas` that its `data/` crate draws refuses both fields.
-- The web, Android, macOS and Linux refuse both fields, and Windows refuses `exactGeometry`. To support these hosts, put the labels in a component and [give iOS its own file](#give-a-platform-its-own-styles) with the reading. In the shared file, branch on the window's `width` from `exactViewport()`.
+- The web, Android, macOS, Linux and Windows refuse both fields. To support these hosts, put the labels in a component and [give iOS its own file](#give-a-platform-its-own-styles) with the reading. In the shared file, branch on the window's `width` from `exactViewport()`.
 
 Read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` gives UIKit’s [preferred edge](https://developer.apple.com/documentation/uikit/uitraitcollection/verticalbaredge), even when the bar is hidden. Resolve it in the controller view’s effective layout direction.
 
