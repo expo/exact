@@ -79,7 +79,7 @@ public enum HTTP {
   public static func send(
     method: String, url: String, headers: [Header] = [], body: [UInt8]? = nil
   ) async throws -> Reply {
-    guard #available(macOS 15.0, iOS 18.0, *), let runtime = currentRuntimeOnTurnThread() else {
+    guard let runtime = currentRuntimeOnTurnThread() else {
       throw ExactError.code(
         "E_CONTEXT", "only the code of a source can do this, on the library's thread")
     }

@@ -19,10 +19,14 @@ extern int32_t exact_wasm_read(uint64_t handle, size_t from, size_t length, uint
 __attribute__((import_module("exact"), import_name("wake")))
 extern void exact_wasm_wake(uint64_t opening);
 
-#ifndef EXACT_NO_WASM_LIBC
+static void exact_wasm_wake_trampoline_(void *context, uint64_t opening) {
+    (void)context;
+    exact_wasm_wake(opening);
+}
+
 static _Noreturn void abort(void) { __builtin_trap(); }
 
-__attribute__((no_builtin("memcpy")))
+__attribute__((weak, no_builtin("memcpy")))
 void *memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
@@ -30,7 +34,19 @@ void *memcpy(void *dst, const void *src, size_t n) {
     return dst;
 }
 
-__attribute__((no_builtin("memset")))
+__attribute__((weak, no_builtin("memmove")))
+void *memmove(void *dst, const void *src, size_t n) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    if ((uintptr_t)d < (uintptr_t)s) {
+        for (size_t i = 0; i < n; i++) d[i] = s[i];
+    } else if ((uintptr_t)d > (uintptr_t)s) {
+        for (size_t i = n; i > 0; i--) d[i - 1] = s[i - 1];
+    }
+    return dst;
+}
+
+__attribute__((weak, no_builtin("memset")))
 void *memset(void *dst, int c, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     for (size_t i = 0; i < n; i++) d[i] = (uint8_t)c;
@@ -89,10 +105,10 @@ static void *malloc(size_t n) {
     size_t total = sizeof(exact_wasm_block_t_) + aligned;
     if (exact_wasm_brk_ > UINTPTR_MAX - total) return NULL;
     uintptr_t next_brk = exact_wasm_brk_ + total;
-    size_t mem_bytes = __builtin_wasm_memory_size(0) * 65536u;
-    if (next_brk > mem_bytes) {
-        size_t need_pages = ((next_brk - mem_bytes) + 65535u) / 65536u;
-        if (__builtin_wasm_memory_grow(0, need_pages) == (size_t)-1) return NULL;
+    size_t cur_pages = __builtin_wasm_memory_size(0);
+    size_t need_pages = ((next_brk - 1u) / 65536u) + 1u;
+    if (need_pages > cur_pages) {
+        if (__builtin_wasm_memory_grow(0, need_pages - cur_pages) == (size_t)-1) return NULL;
     }
     exact_wasm_block_t_ *b = (exact_wasm_block_t_ *)exact_wasm_brk_;
     exact_wasm_brk_ = next_brk;
@@ -106,6 +122,7 @@ static void *malloc(size_t n) {
 static void free(void *p) {
     if (!p) return;
     exact_wasm_block_t_ *b = ((exact_wasm_block_t_ *)p) - 1;
+    if (b->free) abort();
     b->free = 1;
     exact_wasm_block_t_ *prev = NULL, *cur = exact_wasm_free_;
     while (cur && cur < b) {
@@ -147,7 +164,6 @@ static void *realloc(void *p, size_t size) {
     free(p);
     return q;
 }
-#endif
 #else
 #include <pthread.h>
 #include <stdlib.h>
@@ -156,10 +172,12 @@ static void *realloc(void *p, size_t size) {
 
 /* Copies a range of a view on both native hosts and WebAssembly. */
 static inline bool exact_view_read(const exact_view *view, size_t from, size_t length, uint8_t *into) {
+    if (!view || (length && !into)) return false;
 #ifdef __wasm__
     uint8_t empty = 0;
     return exact_wasm_read(view->handle, from, length, length ? into : &empty) == 0;
 #else
+    if (length && !view->bytes.data) return false;
     if (from > view->bytes.length || length > view->bytes.length - from) return false;
     if (length) memcpy(into, view->bytes.data + from, length);
     return true;
@@ -232,7 +250,11 @@ static inline void exact_app_encode_exports_(exact_library *lib, const char *con
         return exact_app_reserve_buf_;                                                      \
     }                                                                                       \
     __attribute__((export_name("exact_open")))                                              \
-    void *exact_wasm_open(const exact_host *host) { return (OPEN)(host); }                  \
+    void *exact_wasm_open(const exact_host *host) {                                         \
+        if (!host) return (OPEN)(NULL);                                                     \
+        exact_host bridged = {host->opening, host->context, exact_wasm_wake_trampoline_};   \
+        return (OPEN)(&bridged);                                                            \
+    }                                                                                       \
     __attribute__((export_name("exact_turn")))                                              \
     int32_t exact_wasm_turn(void *app, const exact_batch *events, exact_batch *work) {      \
         return (TURN)(app, events, work);                                                   \

@@ -1,5 +1,5 @@
 //! C compilation for `app.c` across Apple, Android/host, and freestanding `wasm32` targets.
-use crate::{run, Package};
+use crate::{apple_target, apple_triple, run, sibling_temp, unique_tag, Package};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -12,7 +12,9 @@ impl Package<'_> {
         let out_dir = self.work.join("c").join(self.target).join(mode);
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
         let library = out_dir.join(self.crate_type.artifact(self.target));
+        let tmp_lib = sibling_temp(&library, "out");
         let depfile = library.with_extension("d");
+        let tmp_dep = sibling_temp(&depfile, "d");
         let abi_include = self.root.join("app-library/abi/include");
         let c_include = self.root.join("app-library/c");
         let source = source
@@ -32,19 +34,28 @@ impl Package<'_> {
                 .args(release.then_some("-Wl,--strip-all"))
                 .arg("-MMD")
                 .arg("-MF")
-                .arg(&depfile)
+                .arg(&tmp_dep)
                 .arg(&source)
                 .arg("-o")
-                .arg(&library);
-            run(cmd, "compile app.c")?;
+                .arg(&tmp_lib);
+            let res = run(cmd, "compile app.c");
+            if let Err(err) = res {
+                let _ = fs::remove_file(&tmp_lib);
+                let _ = fs::remove_file(&tmp_dep);
+                return Err(err);
+            }
+            fs::rename(&tmp_dep, &depfile).map_err(|e| format!("rename depfile: {e}"))?;
+            fs::rename(&tmp_lib, &library).map_err(|e| format!("rename app.c wasm: {e}"))?;
             return self.built_in("c", release);
         }
 
-        let obj = out_dir.join("app_c.o");
+        let obj = sibling_temp(&out_dir.join("app_c.o"), "o");
         if self.target.contains("-apple-") {
-            let (sdk, triple) = apple_clang_target(self.target, self.env)?;
+            let apple = apple_target(self.target)?;
+            let minimum = self.env_value(apple.min_env).unwrap_or(apple.default_min);
+            let triple = apple_triple(self.target, apple.clang_system, minimum, apple.simulator);
             let mut cc = Command::new("xcrun");
-            cc.args(["--sdk", sdk, "clang", "-target", &triple, "-std=c11"])
+            cc.args(["--sdk", apple.sdk, "clang", "-target", &triple, "-std=c11"])
                 .args(if release {
                     &["-O2"][..]
                 } else {
@@ -56,16 +67,27 @@ impl Package<'_> {
                 .arg(&c_include)
                 .arg("-MMD")
                 .arg("-MF")
-                .arg(&depfile)
+                .arg(&tmp_dep)
                 .arg("-c")
                 .arg(&source)
                 .arg("-o")
                 .arg(&obj);
-            run(cc, "compile app.c")?;
-            let _ = fs::remove_file(&library);
+            if let Err(err) = run(cc, "compile app.c") {
+                let _ = fs::remove_file(&obj);
+                let _ = fs::remove_file(&tmp_dep);
+                return Err(err);
+            }
             let mut ar = Command::new("xcrun");
-            ar.args(["ar", "rcs"]).arg(&library).arg(&obj);
-            run(ar, "archive app.c")?;
+            ar.args(["ar", "rcs"]).arg(&tmp_lib).arg(&obj);
+            let archived = run(ar, "archive app.c");
+            let _ = fs::remove_file(&obj);
+            if let Err(err) = archived {
+                let _ = fs::remove_file(&tmp_lib);
+                let _ = fs::remove_file(&tmp_dep);
+                return Err(err);
+            }
+            fs::rename(&tmp_dep, &depfile).map_err(|e| format!("rename depfile: {e}"))?;
+            fs::rename(&tmp_lib, &library).map_err(|e| format!("rename app.c archive: {e}"))?;
             return self.built_in("c", release);
         }
 
@@ -92,53 +114,33 @@ impl Package<'_> {
         .arg(&c_include)
         .arg("-MMD")
         .arg("-MF")
-        .arg(&depfile)
+        .arg(&tmp_dep)
         .arg("-c")
         .arg(&source)
         .arg("-o")
         .arg(&obj);
-        run(cc, "compile app.c")?;
-        let _ = fs::remove_file(&library);
+        if let Err(err) = run(cc, "compile app.c") {
+            let _ = fs::remove_file(&obj);
+            let _ = fs::remove_file(&tmp_dep);
+            return Err(err);
+        }
         let mut ar = Command::new(ar_bin);
-        ar.arg("rcs").arg(&library).arg(&obj);
-        run(ar, "archive app.c")?;
+        ar.arg("rcs").arg(&tmp_lib).arg(&obj);
+        let archived = run(ar, "archive app.c");
+        let _ = fs::remove_file(&obj);
+        if let Err(err) = archived {
+            let _ = fs::remove_file(&tmp_lib);
+            let _ = fs::remove_file(&tmp_dep);
+            return Err(err);
+        }
+        fs::rename(&tmp_dep, &depfile).map_err(|e| format!("rename depfile: {e}"))?;
+        fs::rename(&tmp_lib, &library).map_err(|e| format!("rename app.c archive: {e}"))?;
         self.built_in("c", release)
     }
 }
 
-fn apple_clang_target(
-    target: &str,
-    env: &[(&str, &str)],
-) -> Result<(&'static str, String), String> {
-    let arch = target.split('-').next().unwrap_or_default();
-    let arch = arch.replace("aarch64", "arm64");
-    let find_env = |key: &str| env.iter().rev().find_map(|&(k, v)| (k == key).then_some(v));
-    let (sdk, system, minimum, sim) = match target {
-        t if t.ends_with("-darwin") => (
-            "macosx",
-            "macosx",
-            find_env("MACOSX_DEPLOYMENT_TARGET").unwrap_or("14.0"),
-            "",
-        ),
-        t if t.ends_with("-ios-sim") => (
-            "iphonesimulator",
-            "ios",
-            find_env("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or("16.0"),
-            "-simulator",
-        ),
-        t if t.ends_with("-ios") => (
-            "iphoneos",
-            "ios",
-            find_env("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or("16.0"),
-            "",
-        ),
-        other => return Err(format!("app.c does not target {other}")),
-    };
-    Ok((sdk, format!("{arch}-apple-{system}{minimum}{sim}")))
-}
-
 /// Finds an installed `clang` that can emit freestanding `wasm32` WebAssembly without downloading.
-pub fn find_wasm_clang(scratch: &Path) -> Result<PathBuf, String> {
+pub(crate) fn find_wasm_clang(scratch: &Path) -> Result<PathBuf, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(out) = Command::new("xcrun").args(["--find", "clang"]).output() {
         if out.status.success() {
@@ -168,8 +170,9 @@ pub fn find_wasm_clang(scratch: &Path) -> Result<PathBuf, String> {
     }
 
     fs::create_dir_all(scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
-    let probe_src = scratch.join(".exact-wasm-probe.c");
-    let probe_out = scratch.join(".exact-wasm-probe.wasm");
+    let tag = unique_tag();
+    let probe_src = scratch.join(format!(".exact-wasm-probe-{tag}.c"));
+    let probe_out = scratch.join(format!(".exact-wasm-probe-{tag}.wasm"));
     let _ = fs::write(&probe_src, "int exact_probe(void) { return 1; }\n");
 
     let mut found = None;

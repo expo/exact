@@ -47,9 +47,6 @@ public struct Table: @unchecked Sendable {
   public func readRange<T>(_ range: Range<Int>, _ body: (UnsafeRawBufferPointer) throws -> T)
     throws -> T
   {
-    guard #available(macOS 15.0, iOS 18.0, *) else {
-      throw TableError(description: "Swift app code requires macOS 15.0 or iOS 18.0 or newer")
-    }
     _ = try validatedRuntime()
     let slice = try sliceBuffer(base: bytes.data, length: bytes.length, range: range)
     return try body(slice)
@@ -58,14 +55,10 @@ public struct Table: @unchecked Sendable {
   /// Asks Exact in this turn to hold the table for longer. The answer arrives in a later turn.
   /// Ends the library immediately if the turn that brought the table has already ended.
   public func keep() async throws -> Kept {
-    guard #available(macOS 15.0, iOS 18.0, *) else {
-      throw TableError(description: "Swift app code requires macOS 15.0 or iOS 18.0 or newer")
-    }
     let runtime = try validatedRuntime()
     return try await runtime.keep(handle: handle, bytes: bytes)
   }
 
-  @available(macOS 15.0, iOS 18.0, *)
   private func validatedRuntime() throws -> Runtime {
     guard let runtime = currentRuntimeOnTurnThread(),
       runtime.opening == opening,

@@ -12,13 +12,11 @@ private let maxWavesPerTurn = 16
 private let maxCloseTurns = 64
 
 /// Task-local context binding a running task to its open library and call id.
-@available(macOS 15.0, iOS 18.0, *)
 internal enum CurrentContext {
   @TaskLocal static var runtime: Runtime?
   @TaskLocal static var callID: UInt64 = 0
 }
 
-@available(macOS 15.0, iOS 18.0, *)
 internal func currentRuntimeOnTurnThread() -> Runtime? {
   guard let runtime = CurrentContext.runtime, runtime.shared.isOnTurnThread() else {
     return nil
@@ -195,7 +193,6 @@ private struct KeepEntry {
 }
 
 /// Turn-thread runtime state of one open library.
-@available(macOS 15.0, iOS 18.0, *)
 internal final class Runtime: @unchecked Sendable {
   let shared: SharedState
   let executor: LibraryExecutor
@@ -437,7 +434,6 @@ internal final class Runtime: @unchecked Sendable {
 }
 
 /// One open library instance owned by Exact between `open` and `close`.
-@available(macOS 15.0, iOS 18.0, *)
 internal final class OpenSession {
   private let makeApp: (Bool) -> any App
   private var app: (any App)?
@@ -778,19 +774,19 @@ internal let exactTurnCallback:
   @convention(c) (
     UnsafeMutableRawPointer?, UnsafePointer<exact_batch>?, UnsafeMutablePointer<exact_batch>?
   ) -> Int32 = { app, events, work in
-    guard #available(macOS 15.0, iOS 18.0, *), let app, let events, let work else { return 2 }
+    guard let app, let events, let work else { return 2 }
     let session = Unmanaged<OpenSession>.fromOpaque(app).takeUnretainedValue()
     return session.turn(events: events, out: work)
   }
 
 internal let exactReleaseCallback: @convention(c) (UnsafeMutableRawPointer?) -> Void = { app in
-  guard #available(macOS 15.0, iOS 18.0, *), let app else { return }
+  guard let app else { return }
   let session = Unmanaged<OpenSession>.fromOpaque(app).takeUnretainedValue()
   session.release()
 }
 
 internal let exactCloseCallback: @convention(c) (UnsafeMutableRawPointer?) -> Void = { app in
-  guard #available(macOS 15.0, iOS 18.0, *), let app else { return }
+  guard let app else { return }
   let session = Unmanaged<OpenSession>.fromOpaque(app).takeRetainedValue()
   session.close()
 }

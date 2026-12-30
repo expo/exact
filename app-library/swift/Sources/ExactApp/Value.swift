@@ -166,7 +166,7 @@ private func readValue(_ bytes: UnsafeRawBufferPointer, cursor: inout Int, depth
     else { return nil }
     let slice = UnsafeRawBufferPointer(rebasing: bytes[cursor..<(cursor + length)])
     cursor += length
-    guard let text = decodeStrictUTF8(slice.bindMemory(to: UInt8.self)) else {
+    guard let text = String(validating: slice.bindMemory(to: UInt8.self), as: UTF8.self) else {
       return nil
     }
     return .text(text)
@@ -192,24 +192,5 @@ private func readValue(_ bytes: UnsafeRawBufferPointer, cursor: inout Int, depth
     return Int32(tag) == Int32(EXACT_LIST) ? .list(items) : .record(items)
   default:
     return nil
-  }
-}
-
-private func decodeStrictUTF8(_ bytes: UnsafeBufferPointer<UInt8>) -> String? {
-  if #available(macOS 15.0, iOS 18.0, *) {
-    return String(validating: bytes, as: UTF8.self)
-  }
-  var iter = bytes.makeIterator()
-  var utf8 = UTF8()
-  var scalars = String.UnicodeScalarView()
-  while true {
-    switch utf8.decode(&iter) {
-    case .scalarValue(let scalar):
-      scalars.append(scalar)
-    case .emptyInput:
-      return String(scalars)
-    case .error:
-      return nil
-    }
   }
 }

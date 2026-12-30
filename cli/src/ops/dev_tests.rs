@@ -739,14 +739,15 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
     }
 
     // Refused: host pack, non-direct profile, signed device build.
+    let ios_standalone = exact_apple_tool::build::app_code::ios_standalone("app.rs");
     for (args, expected) in [
         (
             &["check", "ios", "--host-pack", "pack"][..],
-            exact_apple_tool::build::app_code::IOS_STANDALONE,
+            ios_standalone.as_str(),
         ),
         (
             &["build", "ios", "--host-pack", "pack", "--plan"][..],
-            exact_apple_tool::build::app_code::IOS_STANDALONE,
+            ios_standalone.as_str(),
         ),
         (
             &[
@@ -757,7 +758,7 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
                 "--release",
                 "--plan",
             ][..],
-            exact_apple_tool::build::app_code::IOS_STANDALONE,
+            ios_standalone.as_str(),
         ),
         (
             &["build", "ios", "--sdk", "device", "--plan"][..],
@@ -775,6 +776,7 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
 
     // Refused: delivery.json.
     write("delivery.json", "{}");
+    let no_delivery = exact_apple_tool::build::app_code::no_delivery("app.rs");
     for args in [
         &["check", "ios"][..],
         &["build", "ios", "--sdk", "simulator", "--plan"][..],
@@ -782,7 +784,7 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         let env = run(args);
         assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
         assert!(
-            messages(&env).contains(exact_apple_tool::build::app_code::NO_DELIVERY),
+            messages(&env).contains(&no_delivery),
             "{args:?}: {}",
             messages(&env)
         );
@@ -794,6 +796,7 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         "app.contract",
         "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  view:\n    column:\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48:\n            text n.title\n",
     );
+    let no_collections = exact_apple_tool::build::app_code::no_collections("app.rs");
     for args in [
         &["check", "ios"][..],
         &["build", "ios", "--sdk", "simulator", "--plan"][..],
@@ -801,7 +804,7 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         let env = run(args);
         assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
         assert!(
-            messages(&env).contains(exact_apple_tool::build::app_code::NO_COLLECTIONS),
+            messages(&env).contains(&no_collections),
             "{args:?}: {}",
             messages(&env)
         );
@@ -810,18 +813,21 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
 
     // Refused: rust.module.package, dataActor, background_tasks.
     write("app.ts", "export function greeting() { return 'ts'; }\n");
+    let no_queries = exact_apple_tool::build::app_code::no_queries("app.rs");
+    let no_data_actor = exact_apple_tool::build::app_code::no_data_actor("app.rs");
+    let no_background_tasks = exact_apple_tool::build::app_code::no_background_tasks("app.rs");
     for (manifest, expected) in [
         (
             r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"data"}}}"#,
-            exact_apple_tool::build::app_code::NO_QUERIES,
+            no_queries.as_str(),
         ),
         (
             r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
-            exact_apple_tool::build::app_code::NO_DATA_ACTOR,
+            no_data_actor.as_str(),
         ),
         (
             r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"background_tasks":[{"id":"sync","kind":"refresh","handler":"greeting"}]}"#,
-            exact_apple_tool::build::app_code::NO_BACKGROUND_TASKS,
+            no_background_tasks.as_str(),
         ),
     ] {
         write("app.json", manifest);

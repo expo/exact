@@ -116,7 +116,7 @@ impl Resident {
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
         if uses_app_code {
-            app_code::check_ios(app, manifest, false, false).map_err(Failure::check)?;
+            app_code::check_ios(app, plan, manifest, false, false).map_err(Failure::check)?;
         }
         reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
             Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
@@ -128,7 +128,8 @@ impl Resident {
                 admission.finish()?;
                 if draws {
                     if uses_app_code {
-                        app_code::check_ios(app, manifest, false, true).map_err(Failure::check)?;
+                        app_code::check_ios(app, plan, manifest, false, true)
+                            .map_err(Failure::check)?;
                     }
                     check_canvas(plan)?;
                 }

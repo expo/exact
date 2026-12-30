@@ -72,8 +72,9 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
     if lang == Language::Kotlin {
         check_kotlin_tools()?;
     }
-    let exported = sources(app)?;
-    let mut remaining = exact_core_plan::app_sources(plan);
+    let contract_sources = exact_core_plan::app_sources(plan);
+    let exported = exact_library_build::check_sources(app, lang, &contract_sources)?;
+    let mut remaining = contract_sources;
     remaining.retain(|name| !exported.contains(name));
     if !remaining.is_empty() && !app.join("app.ts").is_file() {
         let export_form = match lang {
@@ -113,14 +114,15 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     let lang = detect_for(app, Host::Android)?.map(|(lang, _)| lang);
     let config = crate::hybrid_verify::app_config(app)?;
     let exported = sources(app)?;
+    let has_app_code = !exported.is_empty();
     let needs_ts =
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
     Ok(Info {
-        has_app_code: true,
-        is_kotlin: lang == Some(Language::Kotlin),
+        has_app_code,
+        is_kotlin: has_app_code && lang == Some(Language::Kotlin),
         needs_ts,
-        sends_http: exact_library_build::sends(&config),
-        plain_http: exact_library_build::sends_plain_http(&config)?,
+        sends_http: has_app_code && exact_library_build::sends(&config),
+        plain_http: has_app_code && exact_library_build::sends_plain_http(&config)?,
     })
 }
 
@@ -197,7 +199,8 @@ pub fn build(
     let file = lang.file_name();
     let root = crate::workspace()?;
     let config = crate::hybrid_verify::app_config(app)?;
-    let entry = exact_library_build::write_entry(work, &config)?;
+    let expected = sources(app)?;
+    let entry = exact_library_build::write_entry(work, &config, &expected)?;
     let map = work.join("exports.map");
     exact_library_build::write_changed(
         &map,
@@ -372,31 +375,40 @@ mod tests {
         .unwrap();
         check_android(dir.path(), &two, false, false).unwrap();
 
-        // Two compiled files together are refused.
+        // Source not declared in app.contract is refused.
+        let one =
+            plan("component App:\n  resource b = other() as shape string\n  view:\n    text b\n");
+        let extra = check_android(dir.path(), &one, false, false).unwrap_err();
+        assert!(
+            extra.contains("greeting") && extra.contains("app.contract"),
+            "{extra}"
+        );
+
+        // Source exported by both app.rs and app.ts is refused.
+        fs::write(
+            dir.path().join("app.ts"),
+            "export function greeting() { return \"ts\"; }\nexport function other() { return \"ok\"; }\n",
+        )
+        .unwrap();
+        let overlap = check_android(dir.path(), &two, false, false).unwrap_err();
+        assert!(
+            overlap.contains("greeting") && overlap.contains("both"),
+            "{overlap}"
+        );
+        fs::write(
+            dir.path().join("app.ts"),
+            "export function other() { return \"ok\"; }\n",
+        )
+        .unwrap();
+
+        // Standalone app.c passes beside app.ts.
+        fs::remove_file(dir.path().join("app.rs")).unwrap();
         fs::write(
             dir.path().join("app.c"),
             "EXACT_EXPORT(a, b, c, d, \"greeting\");\n",
         )
         .unwrap();
-        let dup = check_android(dir.path(), &two, false, false).unwrap_err();
-        assert!(dup.contains("app.rs") && dup.contains("app.c"), "{dup}");
-
-        // Standalone app.c passes beside app.ts.
-        fs::remove_file(dir.path().join("app.rs")).unwrap();
         check_android(dir.path(), &two, false, false).unwrap();
-
-        // Swift is refused on Android with an actionable sentence.
-        fs::remove_file(dir.path().join("app.c")).unwrap();
-        fs::write(
-            dir.path().join("app.swift"),
-            "let exactApp = exactExport(Notes.self, \"greeting\")\n",
-        )
-        .unwrap();
-        let swift = check_android(dir.path(), &two, false, false).unwrap_err();
-        assert!(
-            swift.contains("app.swift") && swift.contains("Android"),
-            "{swift}"
-        );
     }
 
     #[test]

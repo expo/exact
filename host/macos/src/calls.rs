@@ -97,24 +97,20 @@ pub(crate) fn compile_mapped(
         let (lang, _) = app_code::detect_for(dir, app_code::Host::Macos)?
             .ok_or_else(|| "missing compiled app code file".to_owned())?;
         let file = lang.file_name();
+        if lang == app_code::Language::Swift
+            && config.deployment_target().is_ok_and(|ver| ver[0] < 15)
+        {
+            return Err(
+                "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json."
+                    .to_owned()
+                    .into(),
+            );
+        }
         reject_if!(origin || config.store =>
             format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
         reject_if!(dir.join("delivery.json").exists() =>
             format!("An app with {file} takes no signed updates yet. Remove delivery.json.").into());
-        let own = app_code::sources(dir)?;
-        if has_ts {
-            let text =
-                std::fs::read_to_string(dir.join("app.ts")).map_err(|e| format!("app.ts: {e}"))?;
-            let twice = own
-                .iter()
-                .find(|name| exact_js_ts_build::check::export_offset(&text, name).is_some());
-            if let Some(name) = twice {
-                return Err(format!(
-                    "{file} and app.ts both answer `{name}`. Remove it from one of them."
-                )
-                .into());
-            }
-        }
+        let own = app_code::check_sources(dir, lang, &sources)?;
         sources.retain(|source| !own.contains(source));
         elsewhere.extend(own);
     }

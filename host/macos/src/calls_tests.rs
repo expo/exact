@@ -90,7 +90,7 @@ fn only_an_app_with_app_rs_links_a_library() {
 }
 
 #[test]
-fn app_c_coexists_with_app_ts_and_app_kt_or_two_compiled_files_are_refused() {
+fn app_c_and_swift_coexist_with_app_ts_and_enforce_minimum_os_and_declared_sources() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
     write(
@@ -112,29 +112,37 @@ fn app_c_coexists_with_app_ts_and_app_kt_or_two_compiled_files_are_refused() {
         .unwrap()
         .is_some());
 
-    // Two compiled files beside each other are refused.
-    write("app.rs", "exact_app::export!(A: quick);\n");
-    let dup = compile(&plan, dir.path(), &config, false, false).unwrap_err();
-    assert!(dup.contains("app.rs") && dup.contains("app.c"), "{dup}");
-    fs::remove_file(dir.path().join("app.rs")).unwrap();
-
-    // Kotlin is refused on macOS with an actionable sentence.
+    // Source exported by app.c but absent from app.contract is refused.
+    write(
+        "app.c",
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"quick\", \"typo\");\n",
+    );
+    let extra = compile(&plan, dir.path(), &config, false, false).unwrap_err();
+    assert!(
+        extra.contains("typo") && extra.contains("app.contract"),
+        "{extra}"
+    );
     fs::remove_file(dir.path().join("app.c")).unwrap();
-    write("app.kt", "val exactApp = exactExport(::Notes, \"quick\")\n");
-    let config = MacosAppConfig::load(dir.path()).unwrap();
-    assert!(config.app_code);
-    let kt = compile(&plan, dir.path(), &config, false, false).unwrap_err();
-    assert!(kt.contains("app.kt") && kt.contains("macOS"), "{kt}");
 
-    // Swift coexists with app.ts on macOS.
-    fs::remove_file(dir.path().join("app.kt")).unwrap();
+    // Swift is refused below macOS 15.0 and coexists with app.ts when host.macos.minimumOS >= 15.0.
     write(
         "app.swift",
         "let exactApp = exactExport(Notes.self, \"quick\")\n",
     );
-    let config = MacosAppConfig::load(dir.path()).unwrap();
-    assert!(config.app_code);
-    assert!(compile(&plan, dir.path(), &config, false, false)
+    let config_14 = MacosAppConfig::load(dir.path()).unwrap();
+    assert!(config_14.app_code);
+    let min_err = compile(&plan, dir.path(), &config_14, false, false).unwrap_err();
+    assert!(
+        min_err.contains("host.macos.minimumOS") && min_err.contains("15.0"),
+        "{min_err}"
+    );
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.swift","name":"Swift"},"host":{"macos":{"minimumOS":"15.0"}}}"#,
+    );
+    let config_15 = MacosAppConfig::load(dir.path()).unwrap();
+    assert!(config_15.app_code);
+    assert!(compile(&plan, dir.path(), &config_15, false, false)
         .unwrap()
         .is_some());
 }

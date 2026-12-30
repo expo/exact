@@ -754,7 +754,15 @@ impl App for TypesApp {
 
     let module = build_module(
         &contract::compile(contract).unwrap(),
-        &["odd".into(), "writeSlow".into()],
+        &[
+            "makePair".into(),
+            "odd".into(),
+            "echo".into(),
+            "badShape".into(),
+            "writeSlow".into(),
+            "crash".into(),
+            "blocked".into(),
+        ],
         fs::read(&wasm).unwrap(),
         &parse_fetch_grants(&serde_json::from_str(&manifest).unwrap()).unwrap(),
         true,
@@ -1224,8 +1232,18 @@ class SimpleKt(private val afterFailure: Boolean) : App {
 val exactApp = exactExport(::SimpleKt, "greeting")
 "#;
 
+fn has_kotlin_wasm_tools() -> bool {
+    let Some(kh) = std::env::var_os("EXACT_KOTLIN_HOME") else {
+        return false;
+    };
+    let kh = std::path::PathBuf::from(kh);
+    exact_library_build::check_kotlin_tools().is_ok()
+        && kh.join("bin/kotlinc-js").is_file()
+        && kh.join("lib/kotlin-stdlib-wasm-js.klib").is_file()
+}
+
 #[test]
-fn app_c_builds_and_runs_on_web_and_swift_or_duplicates_are_refused() {
+fn app_c_builds_runs_and_refuses_undeclared_or_mismatched_exports_on_web() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     let manifest = json!({
@@ -1242,58 +1260,45 @@ fn app_c_builds_and_runs_on_web_and_swift_or_duplicates_are_refused() {
     fs::write(app.join("app.json"), &manifest).unwrap();
     fs::write(app.join("app.contract"), SIMPLE_CONTRACT).unwrap();
 
-    // 1. app.swift is refused on the web in check and build with one actionable sentence.
+    // 1. Source exported by app.c but undeclared in app.contract is refused in check and build.
     fs::write(
-        app.join("app.swift"),
-        "let exactApp = exactExport(Notes.self, \"greeting\")\n",
+        app.join("app.c"),
+        SIMPLE_APP_C.replace(
+            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");",
+            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\", \"typo\");",
+        ),
     )
     .unwrap();
-    let swift_check = first_message(&check_diagnostics(&app));
+    let extra_check = first_message(&check_diagnostics(&app));
     assert!(
-        swift_check.contains("app.swift") && swift_check.contains("web"),
-        "{swift_check}"
+        extra_check.contains("typo") && extra_check.contains("app.contract"),
+        "{extra_check}"
     );
-    let swift_build = crate::build(&Build {
+    let extra_build = crate::build(&Build {
         app: app.clone(),
-        out: temp.path().join("out-swift"),
+        out: temp.path().join("out-extra"),
         development: true,
         fragment: None,
     });
-    assert_eq!(swift_build.verdict, Verdict::Findings);
-    assert!(first_message(&swift_build.findings).contains("app.swift"));
-    fs::remove_file(app.join("app.swift")).unwrap();
+    assert_eq!(extra_build.verdict, Verdict::Findings);
+    assert!(first_message(&extra_build.findings).contains("typo"));
 
-    // 2. Two compiled files beside each other are refused in check and build.
-    fs::write(app.join("app.rs"), SIMPLE_APP_RS).unwrap();
-    fs::write(app.join("app.c"), SIMPLE_APP_C).unwrap();
-    let dup_check = first_message(&check_diagnostics(&app));
-    assert!(
-        dup_check.contains("only one compiled code file")
-            && dup_check.contains("app.rs")
-            && dup_check.contains("app.c"),
-        "{dup_check}"
-    );
-    let dup_build = crate::build(&Build {
-        app: app.clone(),
-        out: temp.path().join("out-dup"),
-        development: true,
-        fragment: None,
-    });
-    assert_eq!(dup_build.verdict, Verdict::Findings);
-    assert!(first_message(&dup_build.findings).contains("only one compiled code file"));
-    fs::remove_file(app.join("app.rs")).unwrap();
-
-    // 3. check_kotlin_wasm refuses invalid wasm and missing exports.
+    // 2. check_kotlin_wasm refuses invalid wasm and missing exports.
     assert!(check_kotlin_wasm(b"not wasm").is_err());
     let empty_wasm = b"\x00asm\x01\x00\x00\x00";
     let err = check_kotlin_wasm(empty_wasm).unwrap_err();
     assert!(err.contains("does not export `exact_library`"), "{err}");
 
-    // 4. Standalone app.c builds in dev and release and executes its source via carrier.mjs.
-    if exact_library_build::find_wasm_clang(temp.path()).is_err() {
+    // 3. Standalone app.c builds in release and executes its source via carrier.mjs; swapping in a
+    // Wasm module whose compiled exports differ is refused on open naming the source.
+    fs::write(app.join("app.c"), SIMPLE_APP_C).unwrap();
+    let diags = check_diagnostics(&app);
+    if diags
+        .iter()
+        .any(|d| d.message.contains("requires a clang that targets wasm32"))
+    {
         return;
     }
-    let diags = check_diagnostics(&app);
     assert!(diags.is_empty(), "{diags:?}");
     let out = temp.path().join("out-c");
     let built = crate::build(&Build {
@@ -1319,27 +1324,74 @@ fn app_c_builds_and_runs_on_web_and_swift_or_duplicates_are_refused() {
         .find(|p| p.extension().is_some_and(|e| e == "wasm"))
         .unwrap();
 
-    let script = format!(
-        r#"
+    // Build a second Wasm exporting "other" (missing "greeting") and a third exporting
+    // "greeting" + "extra" (unexpected extra export) to verify both directions of open-time check.
+    let other_app = temp.path().join("other-app");
+    fs::create_dir_all(&other_app).unwrap();
+    fs::write(
+        other_app.join("app.c"),
+        SIMPLE_APP_C.replace(
+            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");",
+            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"other\");",
+        ),
+    )
+    .unwrap();
+    let mut dummy_resolve = |p: &Path| Ok(p.to_path_buf());
+    let other_wasm = compile_wasm(&other_app, false, None, &mut dummy_resolve).unwrap();
+    let other_wasm_path = temp.path().join("other.wasm");
+    fs::write(&other_wasm_path, other_wasm).unwrap();
+
+    let extra_app = temp.path().join("extra-app");
+    fs::create_dir_all(&extra_app).unwrap();
+    fs::write(
+        extra_app.join("app.c"),
+        SIMPLE_APP_C.replace(
+            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");",
+            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\", \"extra\");",
+        ),
+    )
+    .unwrap();
+    let extra_wasm = compile_wasm(&extra_app, false, None, &mut dummy_resolve).unwrap();
+    let extra_wasm_path = temp.path().join("extra.wasm");
+    fs::write(&extra_wasm_path, extra_wasm).unwrap();
+
+    let run_with_wasm = |wasm_file: &Path| -> String {
+        let script = format!(
+            r#"
 import {{ readFileSync }} from 'node:fs';
 import {{ pathToFileURL }} from 'node:url';
 const wasmBytes = readFileSync({wasm_path});
 globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
 const mod = await import(pathToFileURL({entry_path}).href);
-const answer = await mod.greeting();
-if (answer !== 'hello from c') throw new Error('got ' + answer);
-console.log('C_WEB_OK');
+try {{
+  console.log('OK:' + await mod.greeting());
+}} catch (e) {{
+  console.log('ERR:' + String(e.message || e));
+}}
 "#,
-        wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
-        entry_path = serde_json::to_string(&entry.to_string_lossy().as_ref()).unwrap(),
+            wasm_path = serde_json::to_string(&wasm_file.to_string_lossy().as_ref()).unwrap(),
+            entry_path = serde_json::to_string(&entry.to_string_lossy().as_ref()).unwrap(),
+        );
+        String::from_utf8_lossy(&crate::tests::run_js(&script))
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(run_with_wasm(&wasm), "OK:hello from c");
+    let missing_err = run_with_wasm(&other_wasm_path);
+    assert!(
+        missing_err.starts_with("ERR:") && missing_err.contains("greeting"),
+        "{missing_err}"
     );
-    let output = crate::tests::run_js(&script);
-    assert_eq!(String::from_utf8_lossy(&output).trim(), "C_WEB_OK");
+    let extra_err = run_with_wasm(&extra_wasm_path);
+    assert!(
+        extra_err.starts_with("ERR:") && extra_err.contains("extra"),
+        "{extra_err}"
+    );
 }
 
 #[test]
 fn app_kt_builds_browser_wasm_module_in_dev_and_release_and_coexists_with_app_ts() {
-    if exact_library_build::check_kotlin_wasm_tools().is_err() {
+    if !has_kotlin_wasm_tools() {
         return;
     }
     let temp = tempfile::tempdir().unwrap();

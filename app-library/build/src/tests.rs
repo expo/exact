@@ -70,11 +70,21 @@ fn the_export_line_names_the_sources_of_app_rs() {
     );
     assert_eq!(sources_in(&noted).unwrap(), ["notes", "addNote"]);
     let indented = APP.replace("\nexact_app::export!", "\n    exact_app::export!");
-    assert_eq!(sources_in(&indented).unwrap(), ["notes", "addNote"]);
+    assert!(sources_in(&indented)
+        .unwrap_err()
+        .contains("exact_app::export!"));
     let first = "exact_app::export!(crate::Notes: notes);";
     assert_eq!(sources_in(first).unwrap(), ["notes"]);
     let twice = sources_in(&APP.replace("addNote", "notes")).unwrap_err();
     assert!(twice.contains("`notes` twice"), "{twice}");
+    let second_line = format!("{APP}\nexact_app::export!(Notes: extra);\n");
+    assert!(sources_in(&second_line)
+        .unwrap_err()
+        .contains("more than one"));
+    let empty_slot = sources_in("exact_app::export!(Notes: notes, , addNote);").unwrap_err();
+    assert!(empty_slot.contains("empty slot"), "{empty_slot}");
+    let leading_comma = sources_in("exact_app::export!(Notes: , notes);").unwrap_err();
+    assert!(leading_comma.contains("empty slot"), "{leading_comma}");
     let commented = APP.replace("\nexact_app::export!", "\n// exact_app::export!");
     let refusal = sources_in(&commented).unwrap_err();
     assert!(refusal.contains("exact_app::export!(Notes: notes, addNote);"));
@@ -106,6 +116,18 @@ fn export_lines_parse_and_validate_c_swift_and_kotlin() {
         .sources_in(&APP_C.replace("EXACT_EXPORT(", "// EXACT_EXPORT("))
         .unwrap_err()
         .contains("EXACT_EXPORT("));
+    assert!(Language::C
+        .sources_in(&APP_C.replace("EXACT_EXPORT(", "  EXACT_EXPORT("))
+        .unwrap_err()
+        .contains("EXACT_EXPORT("));
+    assert!(Language::C
+        .sources_in(&format!("{APP_C}\nEXACT_EXPORT(a, b, c, d, \"extra\");\n"))
+        .unwrap_err()
+        .contains("more than one"));
+    assert!(Language::C
+        .sources_in("EXACT_EXPORT(a, b, c, d, \"notes\", , \"addNote\");\n")
+        .unwrap_err()
+        .contains("empty slot"));
 
     // Swift
     let swift = "import ExactApp\nlet exactApp = exactExport(Notes.self, \"notes\", \"addNote\")\n";
@@ -125,6 +147,20 @@ fn export_lines_parse_and_validate_c_swift_and_kotlin() {
         .sources_in("// let exactApp = exactExport(Notes.self, \"notes\")\n")
         .unwrap_err()
         .contains("exactExport(Notes.self"));
+    assert!(Language::Swift
+        .sources_in("  let exactApp = exactExport(Notes.self, \"notes\")\n")
+        .unwrap_err()
+        .contains("exactExport(Notes.self"));
+    assert!(Language::Swift
+        .sources_in(&format!(
+            "{swift}let exactApp = exactExport(Notes.self, \"extra\")\n"
+        ))
+        .unwrap_err()
+        .contains("more than one"));
+    assert!(Language::Swift
+        .sources_in("let exactApp = exactExport(Notes.self, \"notes\", , \"addNote\")\n")
+        .unwrap_err()
+        .contains("empty slot"));
 
     // Kotlin
     let kotlin =
@@ -145,6 +181,104 @@ fn export_lines_parse_and_validate_c_swift_and_kotlin() {
         .sources_in("// val exactApp = exactExport(::Notes, \"notes\")\n")
         .unwrap_err()
         .contains("exactExport(::Notes"));
+    assert!(Language::Kotlin
+        .sources_in("  val exactApp = exactExport(::Notes, \"notes\")\n")
+        .unwrap_err()
+        .contains("exactExport(::Notes"));
+    assert!(Language::Kotlin
+        .sources_in(&format!(
+            "{kotlin}val exactApp = exactExport(::Notes, \"extra\")\n"
+        ))
+        .unwrap_err()
+        .contains("more than one"));
+    assert!(Language::Kotlin
+        .sources_in("val exactApp = exactExport(::Notes, \"notes\", , \"addNote\")\n")
+        .unwrap_err()
+        .contains("empty slot"));
+}
+
+#[test]
+fn kotlin_package_skips_file_annotations_bom_and_nested_comments() {
+    let text = "\u{feff}/* outer /* inner */ */\n\
+                @file:Suppress(\"UNUSED_PARAMETER\", \"UNCHECKED_CAST\")\n\
+                @file:[JvmName(\"Notes\") OptIn(kotlin.ExperimentalStdlibApi::class)]\n\
+                package demo.notes; import exact.app.*\n\
+                val exactApp = exactExport(::Notes, \"notes\")\n";
+    assert_eq!(kotlin::kotlin_package(text).as_deref(), Some("demo.notes"));
+    assert_eq!(
+        kotlin::kotlin_package("@file:Suppress(\"X\")\nimport exact.app.*\n"),
+        None
+    );
+}
+
+#[test]
+fn check_sources_refuses_undeclared_or_overlapping_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.c"),
+        "EXACT_EXPORT(a, b, c, d, \"greeting\", \"typo\");\n",
+    )
+    .unwrap();
+    let declared = vec!["greeting".to_owned(), "other".to_owned()];
+    let undeclared = check_sources(dir.path(), Language::C, &declared).unwrap_err();
+    assert!(
+        undeclared.contains("typo") && undeclared.contains("app.contract"),
+        "{undeclared}"
+    );
+
+    fs::write(
+        dir.path().join("app.c"),
+        "EXACT_EXPORT(a, b, c, d, \"greeting\");\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        "export type Unused = string;\nexport function greeting() { return 'ts'; }\n",
+    )
+    .unwrap();
+    let overlap = check_sources(dir.path(), Language::C, &declared).unwrap_err();
+    assert_eq!(
+        overlap,
+        "app.c and app.ts both answer `greeting`. Remove it from one of them."
+    );
+
+    fs::write(
+        dir.path().join("app.ts"),
+        "export type greeting = string;\nexport function other() { return 'ts'; }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        check_sources(dir.path(), Language::C, &declared).unwrap(),
+        ["greeting"]
+    );
+}
+
+#[test]
+fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = dir.path().join("compiler.jar");
+    let src = dir.path().join("src.kt");
+    fs::write(&tool, b"v1").unwrap();
+    fs::write(&src, b"class A").unwrap();
+
+    let s1 = fingerprint(&["jvm"], &[&tool], &[src.clone()]).unwrap();
+    fs::write(&tool, b"v1-longer").unwrap();
+    let s2 = fingerprint(&["jvm"], &[&tool], &[src.clone()]).unwrap();
+    assert_ne!(s1, s2, "tool size change must invalidate stamp");
+
+    // Concurrent find_wasm_clang calls in the same scratch directory must not race on probe files.
+    let scratch = dir.path().join("shared-scratch");
+    if c::find_wasm_clang(&scratch).is_ok() {
+        let handles: Vec<_> = (0..6)
+            .map(|_| {
+                let scratch = scratch.clone();
+                std::thread::spawn(move || c::find_wasm_clang(&scratch))
+            })
+            .collect();
+        for h in handles {
+            assert!(h.join().unwrap().is_ok());
+        }
+    }
 }
 
 #[test]
@@ -276,6 +410,118 @@ fn compiles_app_c_for_macos_and_wasm32_and_reports_errors() {
     let wasm = wasm_pkg.build(false).unwrap();
     assert!(fs::read(&wasm.library).unwrap().starts_with(b"\0asm"));
 
+    // Verify exact_app.h wasm32 fixes: exact_view_read rejects NULL dst/view, double free aborts,
+    // host->wake calls exact.wake, and memmove handles overlapping copies under -nostdlib.
+    let probe_c = r#"#include "exact_app.h"
+
+typedef struct {
+    exact_host host;
+} probe_t;
+
+static void *app_open(const exact_host *host) {
+    if (!host || !host->wake) return NULL;
+    probe_t *p = (probe_t *)calloc(1, sizeof *p);
+    if (!p) return NULL;
+    p->host = *host;
+    host->wake(host->context, host->opening);
+    return p;
+}
+
+static int32_t app_turn(void *app, const exact_batch *events, exact_batch *work) {
+    (void)app;
+    work->records.data = NULL;
+    work->records.length = 0;
+    work->views = NULL;
+    work->view_count = 0;
+    exact_view dummy = {1, {NULL, 4}};
+    uint8_t buf[8] = {0};
+    if (exact_view_read(NULL, 0, 0, buf)) return 10;
+    if (exact_view_read(&dummy, 0, 4, NULL)) return 11;
+    char s[12] = "abcdef";
+    memmove(s + 2, s, 4);
+    if (memcmp(s, "ababcd", 6) != 0) return 12;
+    memmove(s, s + 2, 4);
+    if (memcmp(s, "abcdcd", 6) != 0) return 13;
+    if (events && events->records.length == 99) {
+        void *x = malloc(32);
+        free(x);
+        free(x);
+    }
+    return 0;
+}
+
+static void app_release(void *app) { (void)app; }
+static void app_close(void *app) { free(app); }
+
+EXACT_EXPORT(app_open, app_turn, app_release, app_close, "probe");
+"#;
+    fs::write(app.path().join("app.c"), probe_c).unwrap();
+    let probe_wasm = wasm_pkg.build(false).unwrap();
+    let node_script = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+const bytes = readFileSync({wasm});
+let wakes = [];
+let reads = 0;
+const mod = new WebAssembly.Module(bytes);
+const inst = new WebAssembly.Instance(mod, {{
+  exact: {{
+    wake(opening) {{ wakes.push(opening); }},
+    read() {{ reads++; return 0; }},
+  }},
+}});
+const mem = new Uint8Array(inst.exports.memory.buffer);
+mem.set([0xAA, 0xBB, 0xCC, 0xDD], 0);
+const hostPtr = inst.exports.exact_reserve(16) >>> 0;
+const dv = new DataView(inst.exports.memory.buffer);
+dv.setBigUint64(hostPtr, 42n, true);
+dv.setUint32(hostPtr + 8, 0, true);
+dv.setUint32(hostPtr + 12, 0, true);
+const openPtr = inst.exports.exact_open(hostPtr) >>> 0;
+if (!openPtr) throw new Error('open returned null (host->wake missing?)');
+if (wakes.length !== 1 || wakes[0] !== 42n) throw new Error('expected wake(42n), got ' + wakes);
+
+// Normal turn checks exact_view_read(NULL / NULL dst) and overlapping memmove.
+const base = inst.exports.exact_reserve(32) >>> 0;
+const dv2 = new DataView(inst.exports.memory.buffer);
+dv2.setUint32(base, 0, true);
+dv2.setUint32(base + 4, 0, true);
+dv2.setUint32(base + 8, 0, true);
+dv2.setUint32(base + 12, 0, true);
+const rc = inst.exports.exact_turn(openPtr, base, base + 16);
+if (rc !== 0) throw new Error('probe turn failed with rc=' + rc);
+if (reads !== 0) throw new Error('exact_view_read called import with NULL dst');
+const head = Array.from(new Uint8Array(inst.exports.memory.buffer, 0, 4));
+if (head.join(',') !== '170,187,204,221') throw new Error('address 0 overwritten: ' + head);
+
+// Trigger double free -> must trap (abort), not hang in a free-list self-loop.
+dv2.setUint32(base + 4, 99, true);
+let trapped = false;
+try {{
+  inst.exports.exact_turn(openPtr, base, base + 16);
+}} catch (e) {{
+  trapped = true;
+}}
+if (!trapped) throw new Error('double free did not trap');
+console.log('EXACT_APP_H_OK');
+"#,
+        wasm = serde_json::to_string(&probe_wasm.library.to_string_lossy().as_ref()).unwrap()
+    );
+    let node_out = Command::new("bun")
+        .args(["-e", &node_script])
+        .output()
+        .expect("run bun probe for exact_app.h");
+    assert!(
+        node_out.status.success(),
+        "exact_app.h wasm probe failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&node_out.stdout),
+        String::from_utf8_lossy(&node_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&node_out.stdout).trim(),
+        "EXACT_APP_H_OK"
+    );
+
     fs::write(
         app.path().join("app.c"),
         APP_C.replace("return 0;", "return missing;"),
@@ -294,13 +540,27 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     let work = tempfile::tempdir().unwrap();
     let root = root();
     let target = format!("{}-apple-darwin", std::env::consts::ARCH);
-    let pkg = Package {
+    let pkg_old = Package {
         app: app.path(),
         root: &root,
         work: work.path(),
         target: &target,
         crate_type: CrateType::StaticLib,
         env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+    };
+    let old_err = pkg_old.build(false).err().unwrap();
+    assert!(
+        old_err.contains("host.macos.minimumOS") && old_err.contains("15.0"),
+        "{old_err}"
+    );
+
+    let pkg = Package {
+        app: app.path(),
+        root: &root,
+        work: work.path(),
+        target: &target,
+        crate_type: CrateType::StaticLib,
+        env: &[("MACOSX_DEPLOYMENT_TARGET", "15.0")],
     };
     let first = pkg.build(false).unwrap();
     assert!(first.library.is_file());
@@ -316,7 +576,7 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     let sdk_dir = work
         .path()
         .join("swift-sdk")
-        .join(format!("{arch}-apple-macos14.0"))
+        .join(format!("{arch}-apple-macos15.0"))
         .join("debug");
     let sdk_lib = sdk_dir.join("libExactApp.a");
     let sdk_stamp = sdk_dir.join("stamp");
@@ -396,6 +656,17 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     let after = fs::metadata(&sdk_jar).unwrap().modified().unwrap();
     assert_eq!(before, after, "exact-app.jar should be reused on edit");
 
+    // `@file:` annotations before `package` compile with the generated ExactEntry.kt.
+    let annotated_kt =
+        format!("@file:Suppress(\"UNUSED_PARAMETER\")\npackage demo.notes\n{app_kt}");
+    fs::write(app.path().join("app.kt"), &annotated_kt).unwrap();
+    let annotated = pkg.build(false).unwrap();
+    assert!(annotated.library.is_file());
+    assert_eq!(
+        kotlin_entry_class(app.path()).unwrap(),
+        "demo.notes.ExactAppEntry"
+    );
+
     // Compile error reports app.kt.
     fs::write(
         app.path().join("app.kt"),
@@ -409,7 +680,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
 
 #[test]
 fn compiles_app_kt_for_wasm_reusing_exact_app_klib_and_reports_errors() {
-    if check_kotlin_wasm_tools().is_err() {
+    if kotlin::check_kotlin_wasm_tools().is_err() {
         return;
     }
     let app_kt = r#"import exact.app.*

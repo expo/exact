@@ -746,7 +746,8 @@ pub(super) fn stamp_with<'a>(
     let (mut app_code, mut rust_code) = (None, None);
     if live && uses_app_code {
         if app_code::file(data_app).is_some() {
-            app_code::check_ios(data_app, &manifest, false, false).map_err(Failure::check)?;
+            app_code::check_ios(data_app, &plan, &manifest, false, false)
+                .map_err(Failure::check)?;
             let work = output
                 .path
                 .file_name()

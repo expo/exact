@@ -6,15 +6,18 @@ mod swift;
 #[cfg(test)]
 mod tests;
 
-pub use c::find_wasm_clang;
-pub use kotlin::{
-    check_kotlin_tools, check_kotlin_wasm_tools, kotlin_entry_class, KotlinDevCompiler,
-};
+pub use kotlin::{check_kotlin_tools, kotlin_entry_class, KotlinDevCompiler};
 
+use oxc_allocator::Allocator;
+use oxc_parser::Parser as OxcParser;
+use oxc_span::SourceType;
 use std::{
+    collections::{hash_map::DefaultHasher, BTreeSet},
     fs,
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     process::Command,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub const FILE: &str = "app.rs";
@@ -35,6 +38,15 @@ pub enum Language {
     Kotlin,
 }
 
+struct ExportForm {
+    prefix: &'static str,
+    form: &'static str,
+    example: &'static str,
+    after_colon: bool,
+    skip_leading: usize,
+    quoted: bool,
+}
+
 impl Language {
     pub const ALL: [Self; 4] = [Self::Rust, Self::C, Self::Swift, Self::Kotlin];
 
@@ -47,12 +59,40 @@ impl Language {
         }
     }
 
-    pub const fn name(self) -> &'static str {
+    const fn export_form(self) -> ExportForm {
         match self {
-            Self::Rust => "Rust",
-            Self::C => "C",
-            Self::Swift => "Swift",
-            Self::Kotlin => "Kotlin",
+            Self::Rust => ExportForm {
+                prefix: "exact_app::export!(",
+                form: "exact_app::export!",
+                example: "app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);",
+                after_colon: true,
+                skip_leading: 0,
+                quoted: false,
+            },
+            Self::C => ExportForm {
+                prefix: "EXACT_EXPORT(",
+                form: "EXACT_EXPORT",
+                example: "app.c names its sources in a line that starts with EXACT_EXPORT(, such as EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"notes\", \"addNote\");",
+                after_colon: false,
+                skip_leading: 4,
+                quoted: true,
+            },
+            Self::Swift => ExportForm {
+                prefix: "let exactApp = exactExport(",
+                form: "exactExport",
+                example: "app.swift names its sources in a line `let exactApp = exactExport(Notes.self, \"notes\", \"addNote\")`.",
+                after_colon: false,
+                skip_leading: 1,
+                quoted: true,
+            },
+            Self::Kotlin => ExportForm {
+                prefix: "val exactApp = exactExport(",
+                form: "exactExport",
+                example: "app.kt names its sources in a line `val exactApp = exactExport(::Notes, \"notes\", \"addNote\")`.",
+                after_colon: false,
+                skip_leading: 1,
+                quoted: true,
+            },
         }
     }
 
@@ -79,15 +119,227 @@ impl Language {
         }
     }
 
-    /// The exported source names declared in the text of this language's app file.
+    /// The exported source names declared in the text of this language's app file. The export
+    /// line must start in column 0 and appear exactly once.
     pub fn sources_in(self, text: &str) -> Result<Vec<String>, String> {
-        match self {
-            Self::Rust => rust_sources_in(text),
-            Self::C => c_sources_in(text),
-            Self::Swift => swift_sources_in(text),
-            Self::Kotlin => kotlin_sources_in(text),
+        let form = self.export_form();
+        let file = self.file_name();
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+
+        let mut start = None;
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            if line.starts_with(form.prefix) {
+                if start.is_some() {
+                    return Err(format!(
+                        "{file} has more than one {} line; keep only one.",
+                        form.form
+                    ));
+                }
+                start = Some(offset + form.prefix.len());
+            }
+            offset += line.len();
+        }
+        let Some(body_start) = start else {
+            return Err(form.example.into());
+        };
+        let Some(body) = read_call_body(&text[body_start..]) else {
+            return Err(form.example.into());
+        };
+
+        let items = if form.after_colon {
+            let Some((_, names)) = body.rsplit_once(':') else {
+                return Err(form.example.into());
+            };
+            if names.trim().is_empty() {
+                return Err(format!(
+                    "{file} exports no source. Name one in {}, or remove {file}.",
+                    form.form
+                ));
+            }
+            split_call_items(names)
+        } else {
+            split_call_items(&body)
+        };
+
+        let mut items = items;
+        if items.len() > 1 && items.last().is_some_and(String::is_empty) {
+            items.pop();
+        }
+        if items.iter().any(String::is_empty) {
+            return Err(format!(
+                "{file} has an empty slot in {}. Remove the extra comma.",
+                form.form
+            ));
+        }
+
+        if !form.after_colon {
+            if items.len() < form.skip_leading
+                || (self == Language::C && items[..4].iter().any(|arg| !is_ident(arg)))
+            {
+                return Err(form.example.into());
+            }
+            items.drain(..form.skip_leading);
+        }
+
+        if items.is_empty() {
+            return Err(format!(
+                "{file} exports no source. Name one in {}, or remove {file}.",
+                form.form
+            ));
+        }
+
+        let mut sources: Vec<String> = Vec::with_capacity(items.len());
+        for item in &items {
+            let name = if form.quoted {
+                let Some(inner) = item.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+                    return Err(format!(
+                        "{file} must name each source in {} as a plain quoted string, not `{item}`.",
+                        form.form
+                    ));
+                };
+                if inner.is_empty() || inner.contains(['\\', '"']) {
+                    return Err(format!(
+                        "{file} has an invalid source name {item} in {}.",
+                        form.form
+                    ));
+                }
+                inner
+            } else {
+                if !is_ident(item) {
+                    return Err(format!(
+                        "{file} has an invalid source name `{item}` in {}.",
+                        form.form
+                    ));
+                }
+                item.as_str()
+            };
+            if sources.iter().any(|existing| existing == name) {
+                return Err(format!(
+                    "{file} names `{name}` twice in {}. Name each source once.",
+                    form.form
+                ));
+            }
+            sources.push(name.to_owned());
+        }
+        Ok(sources)
+    }
+}
+
+/// Reads the body of one export call up to its closing `)`, stripping `//` and `/* ... */`
+/// comments inside the call so wrapped export lists may carry inline comments.
+fn read_call_body(rest: &str) -> Option<String> {
+    let bytes = rest.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    let mut depth = 1usize;
+    let mut in_str = false;
+    while i < bytes.len() {
+        if in_str {
+            let ch = rest[i..].chars().next()?;
+            out.push(ch);
+            i += ch.len_utf8();
+            if ch == '\\' && i < bytes.len() {
+                let esc = rest[i..].chars().next()?;
+                out.push(esc);
+                i += esc.len_utf8();
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 >= bytes.len() {
+                return None;
+            }
+            i += 2;
+            out.push(' ');
+            continue;
+        }
+        let ch = rest[i..].chars().next()?;
+        i += ch.len_utf8();
+        match ch {
+            '"' => {
+                in_str = true;
+                out.push(ch);
+            }
+            '(' => {
+                depth += 1;
+                out.push(ch);
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(out);
+                }
+                out.push(ch);
+            }
+            _ => out.push(ch),
         }
     }
+    None
+}
+
+fn split_call_items(body: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut esc = false;
+    for ch in body.chars() {
+        if in_str {
+            current.push(ch);
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_str = true;
+                current.push(ch);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                current.push(ch);
+            }
+            ',' if depth == 0 => {
+                items.push(current.trim().to_owned());
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    items.push(current.trim().to_owned());
+    items
+}
+
+fn is_ident(arg: &str) -> bool {
+    let mut chars = arg.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Finds the single compiled app code file in `app`, refusing two or more beside each other.
@@ -144,292 +396,67 @@ pub fn sources(app: &Path) -> Result<Vec<String>, String> {
     lang.sources_in(&text)
 }
 
-/// The sources named in an `app.rs`.
-pub fn sources_in(text: &str) -> Result<Vec<String>, String> {
-    rust_sources_in(text)
+#[cfg(test)]
+fn sources_in(text: &str) -> Result<Vec<String>, String> {
+    Language::Rust.sources_in(text)
 }
 
-fn rust_sources_in(text: &str) -> Result<Vec<String>, String> {
-    const EXPORT: &str = "exact_app::export!(";
-    let mut starts = text.match_indices(EXPORT).map(|(at, _)| at);
-    let names = starts
-        .find(|at| {
-            let line = text[..*at].rfind('\n').map_or(0, |end| end + 1);
-            text[line..*at].trim().is_empty()
-        })
-        .and_then(|at| {
-            let lines = text[at + EXPORT.len()..].lines();
-            let code = lines.map(|line| line.split("//").next().unwrap_or_default());
-            let code = code.collect::<Vec<_>>().join("\n");
-            let (_, names) = code.split_once(");")?.0.rsplit_once(':')?;
-            Some(names.to_owned())
-        })
-        .ok_or("app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
-    let mut sources: Vec<String> = Vec::new();
-    for name in names
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
+/// Value export names declared by a TypeScript `app.ts` file.
+pub fn ts_exported_names(source: &str) -> Result<BTreeSet<String>, String> {
+    let allocator = Allocator::default();
+    let parsed = OxcParser::new(&allocator, source, SourceType::ts()).parse();
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(format!("app.ts failed to parse: {error}"));
+    }
+    let mut exports = BTreeSet::new();
+    for entry in parsed
+        .module_record
+        .local_export_entries
+        .iter()
+        .chain(&parsed.module_record.indirect_export_entries)
     {
-        if sources.iter().any(|source| source == name) {
-            return Err(format!(
-                "app.rs names `{name}` twice in exact_app::export!. Name each source once."
-            ));
+        if !entry.is_type {
+            if let Some(span) = entry.export_name.span() {
+                exports.insert(
+                    span.source_text(source)
+                        .trim_matches(['"', '\''])
+                        .to_owned(),
+                );
+            }
         }
-        sources.push(name.to_owned());
     }
-    if sources.is_empty() {
-        return Err(
-            "app.rs exports no source. Name one in exact_app::export!, or remove app.rs.".into(),
-        );
-    }
-    Ok(sources)
+    Ok(exports)
 }
 
-fn c_sources_in(text: &str) -> Result<Vec<String>, String> {
-    const EXAMPLE: &str = "app.c names its sources in a line that starts with EXACT_EXPORT(, such as EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"notes\", \"addNote\");";
-    let body = extract_call_args(text, "EXACT_EXPORT(", |_| true).ok_or(EXAMPLE)?;
-    let args = split_args(&body)?;
-    if args.len() < 4 || args[..4].iter().any(|arg| !is_ident(arg)) {
-        return Err(EXAMPLE.into());
-    }
-    parse_quoted_sources(Language::C, "EXACT_EXPORT", &args[4..])
-}
-
-fn swift_sources_in(text: &str) -> Result<Vec<String>, String> {
-    const EXAMPLE: &str = "app.swift names its sources in a line `let exactApp = exactExport(Notes.self, \"notes\", \"addNote\")`.";
-    let body = extract_call_args(text, "exactExport(", |prefix| {
-        let prefix = prefix.trim();
-        prefix
-            .strip_prefix("let")
-            .and_then(|rest| rest.trim_start().strip_prefix("exactApp"))
-            .and_then(|rest| rest.trim().strip_suffix('='))
-            .is_some_and(|rest| rest.trim().is_empty())
-    })
-    .ok_or(EXAMPLE)?;
-    let args = split_args(&body)?;
-    if args.is_empty() || args[0].is_empty() {
-        return Err(EXAMPLE.into());
-    }
-    parse_quoted_sources(Language::Swift, "exactExport", &args[1..])
-}
-
-fn kotlin_sources_in(text: &str) -> Result<Vec<String>, String> {
-    const EXAMPLE: &str = "app.kt names its sources in a line `val exactApp = exactExport(::Notes, \"notes\", \"addNote\")`.";
-    let body = extract_call_args(text, "exactExport(", |prefix| {
-        let prefix = prefix.trim();
-        prefix
-            .strip_prefix("val")
-            .and_then(|rest| rest.trim_start().strip_prefix("exactApp"))
-            .and_then(|rest| rest.trim().strip_suffix('='))
-            .is_some_and(|rest| rest.trim().is_empty())
-    })
-    .ok_or(EXAMPLE)?;
-    let args = split_args(&body)?;
-    if args.is_empty() || args[0].is_empty() {
-        return Err(EXAMPLE.into());
-    }
-    parse_quoted_sources(Language::Kotlin, "exactExport", &args[1..])
-}
-
-/// Strips `//` and `/* ... */` comments outside string literals, preserving newlines so line-start
-/// matching stays accurate.
-fn strip_comments(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    let mut in_string = false;
-    let mut in_char = false;
-    while i < bytes.len() {
-        if in_string {
-            let ch = text[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
-            if ch == '\\' && i < bytes.len() {
-                let esc = text[i..].chars().next().unwrap();
-                out.push(esc);
-                i += esc.len_utf8();
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        if in_char {
-            let ch = text[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
-            if ch == '\\' && i < bytes.len() {
-                let esc = text[i..].chars().next().unwrap();
-                out.push(esc);
-                i += esc.len_utf8();
-            } else if ch == '\'' {
-                in_char = false;
-            }
-            continue;
-        }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                if bytes[i] == b'\n' {
-                    out.push('\n');
-                }
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            out.push(' ');
-            continue;
-        }
-        let ch = text[i..].chars().next().unwrap();
-        if ch == '"' {
-            in_string = true;
-        } else if ch == '\'' {
-            in_char = true;
-        }
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-/// Extracts the text inside `open_token ... )` on a line whose prefix before `open_token`
-/// satisfies `allow_prefix`.
-fn extract_call_args(
-    text: &str,
-    open_token: &str,
-    allow_prefix: impl Fn(&str) -> bool,
-) -> Option<String> {
-    let clean = strip_comments(text);
-    for (at, _) in clean.match_indices(open_token) {
-        let line_start = clean[..at].rfind('\n').map_or(0, |end| end + 1);
-        let prefix = &clean[line_start..at];
-        if open_token == "EXACT_EXPORT(" && !prefix.trim().is_empty() {
-            continue;
-        }
-        if !allow_prefix(prefix) {
-            continue;
-        }
-        let rest = &clean[at + open_token.len()..];
-        let mut depth = 1usize;
-        let mut in_str = false;
-        let mut esc = false;
-        for (idx, ch) in rest.char_indices() {
-            if in_str {
-                if esc {
-                    esc = false;
-                } else if ch == '\\' {
-                    esc = true;
-                } else if ch == '"' {
-                    in_str = false;
-                }
-                continue;
-            }
-            match ch {
-                '"' => in_str = true,
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(rest[..idx].to_owned());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-fn split_args(body: &str) -> Result<Vec<String>, String> {
-    let mut args = Vec::new();
-    let mut current = String::new();
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut esc = false;
-    for ch in body.chars() {
-        if in_str {
-            current.push(ch);
-            if esc {
-                esc = false;
-            } else if ch == '\\' {
-                esc = true;
-            } else if ch == '"' {
-                in_str = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => {
-                in_str = true;
-                current.push(ch);
-            }
-            '(' | '[' | '{' => {
-                depth += 1;
-                current.push(ch);
-            }
-            ')' | ']' | '}' => {
-                depth = depth.saturating_sub(1);
-                current.push(ch);
-            }
-            ',' if depth == 0 => {
-                args.push(current.trim().to_owned());
-                current.clear();
-            }
-            _ => current.push(ch),
-        }
-    }
-    let tail = current.trim();
-    if !tail.is_empty() {
-        args.push(tail.to_owned());
-    }
-    Ok(args)
-}
-
-fn is_ident(arg: &str) -> bool {
-    let mut chars = arg.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn parse_quoted_sources(lang: Language, form: &str, raw: &[String]) -> Result<Vec<String>, String> {
+/// Shared source-ownership check for all hosts: every source exported by `app.<lang>` must be
+/// declared by `app.contract` and must not also be exported by `app.ts`.
+pub fn check_sources(
+    app: &Path,
+    lang: Language,
+    contract_sources: &[String],
+) -> Result<Vec<String>, String> {
     let file = lang.file_name();
-    let mut sources = Vec::new();
-    for item in raw {
-        if item.is_empty() {
-            continue;
-        }
-        let Some(inner) = item.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+    let path = app.join(file);
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let exported = lang.sources_in(&text)?;
+    for name in &exported {
+        if !contract_sources.iter().any(|declared| declared == name) {
             return Err(format!(
-                "{file} must name each source in {form} as a plain quoted string, not `{item}`."
-            ));
-        };
-        if inner.is_empty() || inner.contains(['\\', '"']) {
-            return Err(format!(
-                "{file} has an invalid source name {item} in {form}."
+                "{file} exports `{name}`, which app.contract does not declare; declare `{name}` in app.contract or remove it from {file}."
             ));
         }
-        if sources.iter().any(|existing| existing == inner) {
-            return Err(format!(
-                "{file} names `{inner}` twice in {form}. Name each source once."
-            ));
-        }
-        sources.push(inner.to_owned());
     }
-    if sources.is_empty() {
-        return Err(format!(
-            "{file} exports no source. Name one in {form}, or remove {file}."
-        ));
+    let ts_path = app.join("app.ts");
+    if ts_path.is_file() {
+        let ts_text = fs::read_to_string(&ts_path).map_err(|e| format!("app.ts: {e}"))?;
+        let ts_exports = ts_exported_names(&ts_text)?;
+        if let Some(name) = exported.iter().find(|name| ts_exports.contains(*name)) {
+            return Err(format!(
+                "{file} and app.ts both answer `{name}`. Remove it from one of them."
+            ));
+        }
     }
-    Ok(sources)
+    Ok(exported)
 }
 
 /// The grants of an app, one on each line. Its library reads them as it opens, so a wrong one is
@@ -464,20 +491,31 @@ pub fn sends_plain_http(manifest: &serde_json::Value) -> Result<bool, String> {
     Ok(exact_grants::GrantSet::parse(&fetch)?.allows_plain_http())
 }
 
-/// Writes the C file that names the libraries of this app and its grants, which are fixed when the
-/// app is built.
-pub fn write_entry(work: &Path, manifest: &serde_json::Value) -> Result<PathBuf, String> {
+/// Writes the C file that names the libraries of this app, its grants, and the source names the
+/// build expects the compiled library to export.
+pub fn write_entry(
+    work: &Path,
+    manifest: &serde_json::Value,
+    expected_sources: &[String],
+) -> Result<PathBuf, String> {
     let grants = grants(manifest)?;
-    let bytes: String = grants.bytes().map(|byte| format!("{byte},")).collect();
+    let sources_joined = expected_sources.join("\n");
+    let grant_bytes: String = grants.bytes().map(|byte| format!("{byte},")).collect();
+    let source_bytes: String = sources_joined
+        .bytes()
+        .map(|byte| format!("{byte},"))
+        .collect();
     let text = format!(
         "#include <stddef.h>\n#include <stdint.h>\n\
          typedef const void *(*library)(const void *);\nconst void *exact_library_app(const void *);\n\
          static const library entries[] = {{exact_library_app}};\n\
-         static const uint8_t grants[] = {{{bytes}0}};\n\
-         static const struct {{ const library *entries; size_t count; const uint8_t *grants; size_t length; }}\n\
-         libraries = {{entries, 1, grants, {}}};\n\
+         static const uint8_t grants[] = {{{grant_bytes}0}};\n\
+         static const uint8_t sources[] = {{{source_bytes}0}};\n\
+         static const struct {{ const library *entries; size_t count; const uint8_t *grants; size_t length; const uint8_t *sources; size_t sources_length; }}\n\
+         libraries = {{entries, 1, grants, {}, sources, {}}};\n\
          const void *exact_app_libraries(void) {{ return &libraries; }}\n",
-        grants.len()
+        grants.len(),
+        sources_joined.len(),
     );
     fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
     let file = work.join("entry.c");
@@ -496,6 +534,156 @@ pub fn sends(manifest: &serde_json::Value) -> bool {
         line.as_str()
             .is_some_and(|line| capability(line) == "net.fetch")
     })
+}
+
+/// Shared Apple target decomposition for C, Swift, and Apple host linking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppleTarget {
+    pub sdk: &'static str,
+    pub clang_system: &'static str,
+    pub swift_system: &'static str,
+    pub min_env: &'static str,
+    pub default_min: &'static str,
+    pub simulator: &'static str,
+}
+
+pub fn apple_target(target: &str) -> Result<AppleTarget, String> {
+    match target {
+        t if t.ends_with("-darwin") => Ok(AppleTarget {
+            sdk: "macosx",
+            clang_system: "macosx",
+            swift_system: "macos",
+            min_env: "MACOSX_DEPLOYMENT_TARGET",
+            default_min: "14.0",
+            simulator: "",
+        }),
+        t if t.ends_with("-ios-sim") => Ok(AppleTarget {
+            sdk: "iphonesimulator",
+            clang_system: "ios",
+            swift_system: "ios",
+            min_env: "IPHONEOS_DEPLOYMENT_TARGET",
+            default_min: "16.0",
+            simulator: "-simulator",
+        }),
+        t if t.ends_with("-ios") => Ok(AppleTarget {
+            sdk: "iphoneos",
+            clang_system: "ios",
+            swift_system: "ios",
+            min_env: "IPHONEOS_DEPLOYMENT_TARGET",
+            default_min: "16.0",
+            simulator: "",
+        }),
+        other => Err(format!("compiled app code does not target {other}")),
+    }
+}
+
+pub fn apple_triple(target: &str, system: &str, minimum: &str, simulator: &str) -> String {
+    let arch = target
+        .split('-')
+        .next()
+        .unwrap_or_default()
+        .replace("aarch64", "arm64");
+    format!("{arch}-apple-{system}{minimum}{simulator}")
+}
+
+pub fn xcrun_sdk_path(sdk: &str) -> Result<PathBuf, String> {
+    let output = Command::new("xcrun")
+        .args(["--sdk", sdk, "--show-sdk-path"])
+        .output()
+        .map_err(|e| format!("xcrun --sdk {sdk} --show-sdk-path: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "xcrun --sdk {sdk} --show-sdk-path:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(PathBuf::from(
+        String::from_utf8_lossy(&output.stdout).trim(),
+    ))
+}
+
+/// Computes a 64-bit FNV-1a stamp over string keys, file metadata (`path`, canonical path, size,
+/// mtime — without reading large binaries or spawning subprocesses), and source file bytes.
+pub(crate) fn fingerprint(
+    extra: &[&str],
+    meta_files: &[&Path],
+    content_files: &[PathBuf],
+) -> Result<String, String> {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x100000001b3);
+    };
+    for part in extra {
+        mix(part.as_bytes());
+    }
+    for file in meta_files {
+        mix(file.to_string_lossy().as_bytes());
+        if let Ok(canon) = fs::canonicalize(file) {
+            mix(canon.to_string_lossy().as_bytes());
+        }
+        let meta = fs::metadata(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        mix(&meta.len().to_le_bytes());
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0u128, |d| d.as_nanos());
+        mix(&mtime.to_le_bytes());
+    }
+    for file in content_files {
+        mix(file.to_string_lossy().as_bytes());
+        let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        mix(&bytes);
+    }
+    Ok(format!("{hash:016x}\n"))
+}
+
+/// Unique suffix for temporary files beside shared outputs, holding no process-wide mutable state.
+pub(crate) fn unique_tag() -> String {
+    let mut hasher = DefaultHasher::new();
+    std::thread::current().id().hash(&mut hasher);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0u128, |d| d.as_nanos());
+    format!("{}-{:x}-{nanos}", std::process::id(), hasher.finish())
+}
+
+pub(crate) fn sibling_temp(target: &Path, label: &str) -> PathBuf {
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("exact");
+    target.with_file_name(format!(".{name}.{label}.{}.tmp", unique_tag()))
+}
+
+pub(crate) fn write_atomic(file: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = sibling_temp(file, "w");
+    fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    if let Err(e) = fs::rename(&tmp, file) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "rename {} -> {}: {e}",
+            tmp.display(),
+            file.display()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn copy_atomic(from: &Path, to: &Path) -> Result<(), String> {
+    let tmp = sibling_temp(to, "cp");
+    fs::copy(from, &tmp)
+        .map_err(|e| format!("copy {} -> {}: {e}", from.display(), tmp.display()))?;
+    if let Err(e) = fs::rename(&tmp, to) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("rename {} -> {}: {e}", tmp.display(), to.display()));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -660,7 +848,7 @@ pub fn write_changed(file: &Path, text: &str) -> Result<(), String> {
     if fs::read(file).ok().as_deref() == Some(text.as_bytes()) {
         return Ok(());
     }
-    fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))
+    write_atomic(file, text.as_bytes())
 }
 
 pub fn run(mut command: Command, what: &str) -> Result<(), String> {

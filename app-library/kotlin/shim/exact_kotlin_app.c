@@ -1,6 +1,12 @@
-/* Production JNI shim implementing `exact_library_app` for user `app.kt` on Android ART and JVM
- * (LLP 1279 D1, D2, D6). Links against the build-generated `exact_kotlin_app_class` and
- * `exact_kotlin_sources` symbols with no fixture code. */
+/* Shared JNI shim core for Kotlin app libraries on Android ART and HotSpot JVM
+ * (LLP 1279 D1, D2, D6).
+ *
+ * Compiled directly for production `app.kt` (exporting `exact_library_app`), and included under
+ * `EXACT_KOTLIN_SHIM_CORE_ONLY` by `exact_kotlin_jni.c` for fixture tests.
+ *
+ * Threading: each native thread attaches to the JVM/ART once as a daemon and detaches only in its
+ * pthread TLS exit destructor, never in `close`, so concurrent openings on one thread never detach
+ * each other and Java-owned threads are never detached. */
 #include "exact_library.h"
 
 #include <jni.h>
@@ -12,36 +18,66 @@
 
 #define OUT_SHRINK_THRESHOLD 262144
 
-extern const char *const exact_kotlin_app_class;
-extern const char *const exact_kotlin_sources[];
-extern const size_t exact_kotlin_source_count;
-
+/* Process-level fallback VM (used on desktop JVM where `exact_platform.java_vm` is null). */
 static _Atomic(JavaVM *) g_loaded_vm = NULL;
-static _Atomic(jobject) g_class_loader = NULL;
-static _Atomic(bool) g_bridge_natives_registered = false;
 
-static void JNICALL jni_native_wake(
-    JNIEnv *env, jclass cls, jlong wake_fn, jlong ctx, jlong opening
-) {
-    (void)env;
-    (void)cls;
-    void (*fn)(void *, uint64_t) = (void (*)(void *, uint64_t))(uintptr_t)wake_fn;
-    if (fn) {
-        fn((void *)(uintptr_t)ctx, (uint64_t)opening);
+#ifdef EXACT_KOTLIN_SHIM_CORE_ONLY
+/* Tracks per-opening and direct-TLS global refs in fixture tests. */
+static _Atomic(int64_t) g_open_global_refs = 0;
+static _Atomic(int32_t) g_last_mid_open_closed = -1;
+#define TRACK_GLOBAL_REF_ADD() atomic_fetch_add_explicit(&g_open_global_refs, 1, memory_order_relaxed)
+#define TRACK_GLOBAL_REF_SUB() atomic_fetch_sub_explicit(&g_open_global_refs, 1, memory_order_relaxed)
+#else
+#define TRACK_GLOBAL_REF_ADD() ((void)0)
+#define TRACK_GLOBAL_REF_SUB() ((void)0)
+#endif
+
+static pthread_once_t g_attach_key_once = PTHREAD_ONCE_INIT;
+static pthread_key_t g_attach_key;
+static bool g_attach_key_ready = false;
+
+static void detach_on_thread_exit(void *raw) {
+    JavaVM *vm = (JavaVM *)raw;
+    if (vm != NULL) {
+        (*vm)->DetachCurrentThread(vm);
     }
 }
 
-static void take_platform(const exact_platform *platform) {
-    if (platform == NULL) return;
-    if (platform->class_loader != NULL) {
-        atomic_store_explicit(&g_class_loader, (jobject)platform->class_loader, memory_order_release);
-    }
-    if (platform->java_vm != NULL) {
-        atomic_store_explicit(&g_loaded_vm, (JavaVM *)platform->java_vm, memory_order_release);
-    }
+static void init_attach_key(void) {
+    g_attach_key_ready = (pthread_key_create(&g_attach_key, detach_on_thread_exit) == 0);
 }
 
-static JavaVM *get_java_vm(void) {
+static jint attach_as_daemon(JavaVM *vm, JNIEnv **env) {
+#ifdef __ANDROID__
+    return (*vm)->AttachCurrentThreadAsDaemon(vm, env, NULL);
+#else
+    void *raw = NULL;
+    jint rc = (*vm)->AttachCurrentThreadAsDaemon(vm, &raw, NULL);
+    *env = (JNIEnv *)raw;
+    return rc;
+#endif
+}
+
+static JNIEnv *ensure_thread_attached(JavaVM *vm) {
+    if (vm == NULL) return NULL;
+    void *raw = NULL;
+    jint rc = (*vm)->GetEnv(vm, &raw, JNI_VERSION_1_6);
+    if (rc == JNI_OK) return (JNIEnv *)raw;
+    if (rc != JNI_EDETACHED) return NULL;
+
+    pthread_once(&g_attach_key_once, init_attach_key);
+    if (!g_attach_key_ready) return NULL;
+
+    JNIEnv *env = NULL;
+    if (attach_as_daemon(vm, &env) != JNI_OK || env == NULL) return NULL;
+    if (pthread_setspecific(g_attach_key, (void *)vm) != 0) {
+        (*vm)->DetachCurrentThread(vm);
+        return NULL;
+    }
+    return env;
+}
+
+static JavaVM *get_default_vm(void) {
     JavaVM *vm = atomic_load_explicit(&g_loaded_vm, memory_order_acquire);
     if (vm != NULL) return vm;
 #ifndef __ANDROID__
@@ -51,32 +87,6 @@ static JavaVM *get_java_vm(void) {
     }
 #endif
     return NULL;
-}
-
-static jint attach_current_thread(JavaVM *vm, JNIEnv **env) {
-#ifdef __ANDROID__
-    return (*vm)->AttachCurrentThread(vm, env, NULL);
-#else
-    void *raw = NULL;
-    jint rc = (*vm)->AttachCurrentThread(vm, &raw, NULL);
-    *env = (JNIEnv *)raw;
-    return rc;
-#endif
-}
-
-static bool get_or_attach_env(JavaVM *vm, JNIEnv **env_out, bool *attached_out) {
-    *attached_out = false;
-    void *raw = NULL;
-    jint rc = (*vm)->GetEnv(vm, &raw, JNI_VERSION_1_6);
-    if (rc == JNI_OK) {
-        *env_out = (JNIEnv *)raw;
-        return true;
-    }
-    if (rc == JNI_EDETACHED && attach_current_thread(vm, env_out) == JNI_OK) {
-        *attached_out = true;
-        return true;
-    }
-    return false;
 }
 
 static bool clear_if_exception(JNIEnv *env) {
@@ -99,14 +109,92 @@ static jmethodID get_static_method_id(JNIEnv *env, jclass cls, const char *name,
     return clear_if_exception(env) ? NULL : mid;
 }
 
-static jclass find_app_class(JNIEnv *env, jobject loader, const char *slash_name, const char *dot_name) {
+static void JNICALL jni_native_wake(
+    JNIEnv *env, jclass cls, jlong wake_fn, jlong ctx, jlong opening
+) {
+    (void)env;
+    (void)cls;
+    void (*fn)(void *, uint64_t) = (void (*)(void *, uint64_t))(uintptr_t)wake_fn;
+    if (fn) {
+        fn((void *)(uintptr_t)ctx, (uint64_t)opening);
+    }
+}
+
+/* Per-library platform state holding this library's own GlobalRef to its ClassLoader. */
+typedef struct {
+    pthread_mutex_t lock;
+    JavaVM *vm;
+    jobject class_loader;
+} kotlin_library_slot_t;
+
+#define KOTLIN_LIBRARY_SLOT_INIT {PTHREAD_MUTEX_INITIALIZER, NULL, NULL}
+
+static void kotlin_slot_take_platform(kotlin_library_slot_t *slot, const exact_platform *platform) {
+    if (slot == NULL || platform == NULL) return;
+    pthread_mutex_lock(&slot->lock);
+    if (platform->java_vm != NULL) {
+        slot->vm = (JavaVM *)platform->java_vm;
+        JavaVM *expected = NULL;
+        atomic_compare_exchange_strong_explicit(
+            &g_loaded_vm, &expected, slot->vm, memory_order_release, memory_order_relaxed
+        );
+    }
+    if (platform->class_loader != NULL) {
+        JavaVM *vm = slot->vm != NULL ? slot->vm : get_default_vm();
+        JNIEnv *env = ensure_thread_attached(vm);
+        if (env != NULL && !(*env)->ExceptionCheck(env)) {
+            jobject incoming = (jobject)platform->class_loader;
+            if (slot->class_loader == NULL || !(*env)->IsSameObject(env, slot->class_loader, incoming)) {
+                jobject ref = (*env)->NewGlobalRef(env, incoming);
+                if (!clear_if_exception(env) && ref != NULL) {
+                    if (slot->class_loader != NULL) {
+                        (*env)->DeleteGlobalRef(env, slot->class_loader);
+                    }
+                    slot->class_loader = ref;
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&slot->lock);
+}
+
+static JavaVM *kotlin_slot_vm(kotlin_library_slot_t *slot) {
+    JavaVM *vm = NULL;
+    if (slot != NULL) {
+        pthread_mutex_lock(&slot->lock);
+        vm = slot->vm;
+        pthread_mutex_unlock(&slot->lock);
+    }
+    return vm != NULL ? vm : get_default_vm();
+}
+
+/* Copies the slot's GlobalRef ClassLoader into a local ref in the caller's frame. */
+static jobject kotlin_slot_local_loader(kotlin_library_slot_t *slot, JNIEnv *env) {
+    if (slot == NULL) return NULL;
+    jobject local = NULL;
+    pthread_mutex_lock(&slot->lock);
+    if (slot->class_loader != NULL) {
+        local = (*env)->NewLocalRef(env, slot->class_loader);
+        if (clear_if_exception(env)) local = NULL;
+    }
+    pthread_mutex_unlock(&slot->lock);
+    return local;
+}
+
+/* On a thread without a Java frame, Android's `FindClass` sees only the system's classes, so the
+ * library's own loader finds the app's classes. */
+static jclass find_app_class(
+    JNIEnv *env, jobject loader, const char *slash_name, const char *dot_name
+) {
     if (loader == NULL) {
         jclass cls = (*env)->FindClass(env, slash_name);
         return clear_if_exception(env) ? NULL : cls;
     }
     jclass loader_cls = (*env)->GetObjectClass(env, loader);
     if (clear_if_exception(env) || loader_cls == NULL) return NULL;
-    jmethodID load = get_method_id(env, loader_cls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    jmethodID load = get_method_id(
+        env, loader_cls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"
+    );
     if (load == NULL) return NULL;
     jstring name = (*env)->NewStringUTF(env, dot_name);
     if (clear_if_exception(env) || name == NULL) return NULL;
@@ -114,10 +202,7 @@ static jclass find_app_class(JNIEnv *env, jobject loader, const char *slash_name
     return clear_if_exception(env) ? NULL : (jclass)loaded;
 }
 
-static bool ensure_bridge_natives(JNIEnv *env, jclass bridge_cls) {
-    if (atomic_load_explicit(&g_bridge_natives_registered, memory_order_acquire)) {
-        return true;
-    }
+static bool register_bridge_natives(JNIEnv *env, jclass bridge_cls) {
     static const JNINativeMethod method = {
         "nativeWake",
         "(JJJ)V",
@@ -127,13 +212,11 @@ static bool ensure_bridge_natives(JNIEnv *env, jclass bridge_cls) {
         clear_if_exception(env);
         return false;
     }
-    atomic_store_explicit(&g_bridge_natives_registered, true, memory_order_release);
     return true;
 }
 
 typedef struct {
     JavaVM *vm;
-    bool attached;
     jobject session_ref;
     jmethodID turn_mid;
     jmethodID release_mid;
@@ -143,51 +226,75 @@ typedef struct {
     jlong last_out_cap;
 } kotlin_app_t;
 
-static void *kotlin_open(const exact_host *host) {
-    if (host == NULL) return NULL;
-    JavaVM *vm = get_java_vm();
-    if (vm == NULL) return NULL;
-
-    JNIEnv *env = NULL;
-    bool attached = false;
-    if (!get_or_attach_env(vm, &env, &attached)) return NULL;
+static void *kotlin_open_impl(
+    kotlin_library_slot_t *slot,
+    const exact_host *host,
+    const char *app_class_dot_name,
+    bool pass_loader,
+    bool force_mid_open_fail
+) {
+    if (host == NULL || app_class_dot_name == NULL) return NULL;
+    JavaVM *vm = kotlin_slot_vm(slot);
+    JNIEnv *env = ensure_thread_attached(vm);
+    if (env == NULL || (*env)->ExceptionCheck(env)) return NULL;
 
     if ((*env)->PushLocalFrame(env, 32) < 0) {
         clear_if_exception(env);
-        if (attached) (*vm)->DetachCurrentThread(vm);
         return NULL;
     }
 
     kotlin_app_t *app = NULL;
-    jobject loader = atomic_load_explicit(&g_class_loader, memory_order_acquire);
+    jobject session = NULL;
+    jmethodID close_mid = NULL;
+
+    jobject loader = kotlin_slot_local_loader(slot, env);
     jclass bridge_cls = find_app_class(env, loader, "exact/app/JniBridge", "exact.app.JniBridge");
-    if (bridge_cls == NULL || !ensure_bridge_natives(env, bridge_cls)) goto done;
+    if (bridge_cls == NULL || !register_bridge_natives(env, bridge_cls)) goto done;
 
-    jmethodID open_mid = get_static_method_id(
-        env,
-        bridge_cls,
-        "openWithLoader",
-        "(Ljava/lang/String;Ljava/lang/ClassLoader;JJJ)Lexact/app/JniSession;"
-    );
-    if (open_mid == NULL) goto done;
-
-    jstring cls_name = (*env)->NewStringUTF(env, exact_kotlin_app_class);
+    jstring cls_name = (*env)->NewStringUTF(env, app_class_dot_name);
     if (clear_if_exception(env) || cls_name == NULL) goto done;
 
-    jobject session = (*env)->CallStaticObjectMethod(
-        env,
-        bridge_cls,
-        open_mid,
-        cls_name,
-        loader,
-        (jlong)host->opening,
-        (jlong)(uintptr_t)host->context,
-        (jlong)(uintptr_t)host->wake
-    );
+    if (pass_loader) {
+        jmethodID open_mid = get_static_method_id(
+            env,
+            bridge_cls,
+            "openWithLoader",
+            "(Ljava/lang/String;Ljava/lang/ClassLoader;JJJ)Lexact/app/JniSession;"
+        );
+        if (open_mid == NULL) goto done;
+        session = (*env)->CallStaticObjectMethod(
+            env,
+            bridge_cls,
+            open_mid,
+            cls_name,
+            loader,
+            (jlong)host->opening,
+            (jlong)(uintptr_t)host->context,
+            (jlong)(uintptr_t)host->wake
+        );
+    } else {
+        jmethodID open_mid = get_static_method_id(
+            env, bridge_cls, "open", "(Ljava/lang/String;JJJ)Lexact/app/JniSession;"
+        );
+        if (open_mid == NULL) goto done;
+        session = (*env)->CallStaticObjectMethod(
+            env,
+            bridge_cls,
+            open_mid,
+            cls_name,
+            (jlong)host->opening,
+            (jlong)(uintptr_t)host->context,
+            (jlong)(uintptr_t)host->wake
+        );
+    }
     if (clear_if_exception(env) || session == NULL) goto done;
 
     jclass session_cls = (*env)->GetObjectClass(env, session);
     if (clear_if_exception(env) || session_cls == NULL) goto done;
+
+    close_mid = get_method_id(env, session_cls, "close", "()V");
+    if (close_mid == NULL) goto done;
+    if (force_mid_open_fail) goto done;
 
     jmethodID turn_mid = get_method_id(
         env,
@@ -196,29 +303,50 @@ static void *kotlin_open(const exact_host *host) {
         "(Ljava/nio/ByteBuffer;[J[Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;"
     );
     jmethodID release_mid = get_method_id(env, session_cls, "release", "()V");
-    jmethodID close_mid = get_method_id(env, session_cls, "close", "()V");
-    if (turn_mid == NULL || release_mid == NULL || close_mid == NULL) goto done;
+    if (turn_mid == NULL || release_mid == NULL) goto done;
 
     jobject session_ref = (*env)->NewGlobalRef(env, session);
     if (clear_if_exception(env) || session_ref == NULL) goto done;
+    TRACK_GLOBAL_REF_ADD();
 
     app = (kotlin_app_t *)calloc(1, sizeof(kotlin_app_t));
     if (app == NULL) {
         (*env)->DeleteGlobalRef(env, session_ref);
+        TRACK_GLOBAL_REF_SUB();
         goto done;
     }
     app->vm = vm;
-    app->attached = attached;
     app->session_ref = session_ref;
     app->turn_mid = turn_mid;
     app->release_mid = release_mid;
     app->close_mid = close_mid;
 
 done:
-    (*env)->PopLocalFrame(env, NULL);
-    if (app == NULL && attached) {
-        (*vm)->DetachCurrentThread(vm);
+    if (app == NULL && session != NULL && close_mid != NULL) {
+        (*env)->CallVoidMethod(env, session, close_mid);
+        clear_if_exception(env);
     }
+#ifdef EXACT_KOTLIN_SHIM_CORE_ONLY
+    if (force_mid_open_fail && session != NULL) {
+        int32_t closed = -1;
+        jclass js_cls = (*env)->GetObjectClass(env, session);
+        jfieldID f_sess = js_cls ? (*env)->GetFieldID(env, js_cls, "session", "Lexact/app/OpenSession;") : NULL;
+        jobject os = (!clear_if_exception(env) && f_sess) ? (*env)->GetObjectField(env, session, f_sess) : NULL;
+        jclass os_cls = os ? (*env)->GetObjectClass(env, os) : NULL;
+        jfieldID f_rt = os_cls ? (*env)->GetFieldID(env, os_cls, "runtime", "Lexact/app/Runtime;") : NULL;
+        jobject rt = (!clear_if_exception(env) && f_rt) ? (*env)->GetObjectField(env, os, f_rt) : NULL;
+        jclass rt_cls = rt ? (*env)->GetObjectClass(env, rt) : NULL;
+        jfieldID f_sh = rt_cls ? (*env)->GetFieldID(env, rt_cls, "shared", "Lexact/app/SharedState;") : NULL;
+        jobject sh = (!clear_if_exception(env) && f_sh) ? (*env)->GetObjectField(env, rt, f_sh) : NULL;
+        jclass sh_cls = sh ? (*env)->GetObjectClass(env, sh) : NULL;
+        jfieldID f_cl = sh_cls ? (*env)->GetFieldID(env, sh_cls, "closed", "Z") : NULL;
+        if (!clear_if_exception(env) && f_cl != NULL) {
+            closed = (*env)->GetBooleanField(env, sh, f_cl) ? 1 : 0;
+        }
+        atomic_store_explicit(&g_last_mid_open_closed, closed, memory_order_release);
+    }
+#endif
+    (*env)->PopLocalFrame(env, NULL);
     return app;
 }
 
@@ -231,13 +359,12 @@ static uint32_t read_u32_le(const uint8_t *p) {
 static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *work) {
     kotlin_app_t *app = (kotlin_app_t *)open;
     if (app == NULL || events == NULL || work == NULL) return 2;
+    if (events->view_count > EXACT_RECORDS) return 2;
 
-    JNIEnv *env = NULL;
-    void *raw = NULL;
-    if ((*app->vm)->GetEnv(app->vm, &raw, JNI_VERSION_1_6) != JNI_OK) return 1;
-    env = (JNIEnv *)raw;
+    JNIEnv *env = ensure_thread_attached(app->vm);
+    if (env == NULL || (*env)->ExceptionCheck(env)) return 1;
 
-    jint frame_cap = (jint)(16 + (events->view_count < 4096 ? events->view_count : 4096));
+    jint frame_cap = (jint)(16 + events->view_count);
     if ((*env)->PushLocalFrame(env, frame_cap) < 0) {
         clear_if_exception(env);
         return 1;
@@ -352,6 +479,7 @@ static void kotlin_release(void *open) {
     void *raw = NULL;
     if ((*app->vm)->GetEnv(app->vm, &raw, JNI_VERSION_1_6) != JNI_OK) return;
     JNIEnv *env = (JNIEnv *)raw;
+    if ((*env)->ExceptionCheck(env)) return;
     if ((*env)->PushLocalFrame(env, 8) < 0) {
         clear_if_exception(env);
         return;
@@ -366,71 +494,98 @@ static void kotlin_close(void *open) {
     kotlin_app_t *app = (kotlin_app_t *)open;
     if (app == NULL) return;
 
-    JNIEnv *env = NULL;
-    bool temp_attached = false;
-    if (get_or_attach_env(app->vm, &env, &temp_attached)) {
-        (*env)->CallVoidMethod(env, app->session_ref, app->close_mid);
-        clear_if_exception(env);
+    JNIEnv *env = ensure_thread_attached(app->vm);
+    if (env != NULL) {
+        if (!(*env)->ExceptionCheck(env)) {
+            bool pushed = ((*env)->PushLocalFrame(env, 8) == 0);
+            if (!pushed) clear_if_exception(env);
+            (*env)->CallVoidMethod(env, app->session_ref, app->close_mid);
+            clear_if_exception(env);
+            if (pushed) (*env)->PopLocalFrame(env, NULL);
+        }
         (*env)->DeleteGlobalRef(env, app->session_ref);
-    }
-    if (app->attached || temp_attached) {
-        (*app->vm)->DetachCurrentThread(app->vm);
+        TRACK_GLOBAL_REF_SUB();
     }
     free(app->out_views);
     free(app);
 }
 
-static pthread_once_t g_exports_once = PTHREAD_ONCE_INIT;
-static exact_library g_library;
+#ifndef EXACT_KOTLIN_SHIM_CORE_ONLY
 
-static void init_library(void) {
-    size_t count = exact_kotlin_source_count;
-    size_t total = 5;
-    for (size_t i = 0; i < count; i++) {
-        total += 5 + 9 + 5 + strlen(exact_kotlin_sources[i]) + 5;
+extern const char *const exact_kotlin_app_class;
+
+static kotlin_library_slot_t g_app_slot = KOTLIN_LIBRARY_SLOT_INIT;
+static const uint8_t g_empty_exports[5] = {EXACT_LIST, 0, 0, 0, 0};
+
+static void *kotlin_open(const exact_host *host) {
+    return kotlin_open_impl(&g_app_slot, host, exact_kotlin_app_class, true, false);
+}
+
+static exact_library g_library = {
+    EXACT_LIBRARY_VERSION,
+    sizeof(exact_library),
+    {g_empty_exports, sizeof(g_empty_exports)},
+    NULL,
+    0,
+    kotlin_open,
+    kotlin_turn,
+    kotlin_release,
+    kotlin_close,
+};
+
+static bool load_compiled_exports(kotlin_library_slot_t *slot, exact_bytes *out) {
+    JavaVM *vm = kotlin_slot_vm(slot);
+    JNIEnv *env = ensure_thread_attached(vm);
+    if (env == NULL || (*env)->ExceptionCheck(env)) return false;
+    if ((*env)->PushLocalFrame(env, 16) < 0) {
+        clear_if_exception(env);
+        return false;
     }
-    uint8_t *buf = (uint8_t *)malloc(total);
-    if (buf == NULL) abort();
-    size_t at = 0;
-    uint32_t c32 = (uint32_t)count;
-    buf[at++] = EXACT_LIST;
-    memcpy(buf + at, &c32, 4);
-    at += 4;
-    for (size_t i = 0; i < count; i++) {
-        uint32_t fields = 3;
-        double kind = (double)EXACT_EXPORT_SOURCE;
-        size_t len = strlen(exact_kotlin_sources[i]);
-        uint32_t len32 = (uint32_t)len;
-        uint32_t empty = 0;
-        buf[at++] = EXACT_LIST;
-        memcpy(buf + at, &fields, 4);
-        at += 4;
-        buf[at++] = EXACT_NUMBER;
-        memcpy(buf + at, &kind, 8);
-        at += 8;
-        buf[at++] = EXACT_TEXT;
-        memcpy(buf + at, &len32, 4);
-        at += 4;
-        memcpy(buf + at, exact_kotlin_sources[i], len);
-        at += len;
-        buf[at++] = EXACT_TEXT;
-        memcpy(buf + at, &empty, 4);
-        at += 4;
+
+    bool ok = false;
+    jobject loader = kotlin_slot_local_loader(slot, env);
+    size_t name_len = strlen(exact_kotlin_app_class);
+    char *slash = (char *)malloc(name_len + 1);
+    if (slash != NULL) {
+        for (size_t i = 0; i <= name_len; i++) {
+            slash[i] = exact_kotlin_app_class[i] == '.' ? '/' : exact_kotlin_app_class[i];
+        }
+        jclass entry_cls = find_app_class(env, loader, slash, exact_kotlin_app_class);
+        free(slash);
+        jmethodID mid = get_static_method_id(env, entry_cls, "encodedExports", "()[B");
+        if (mid != NULL) {
+            jbyteArray arr = (jbyteArray)(*env)->CallStaticObjectMethod(env, entry_cls, mid);
+            if (!clear_if_exception(env) && arr != NULL) {
+                jsize len = (*env)->GetArrayLength(env, arr);
+                if (len > 0 && (size_t)len <= EXACT_BYTES) {
+                    uint8_t *copy = (uint8_t *)malloc((size_t)len);
+                    if (copy != NULL) {
+                        (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte *)copy);
+                        if (!clear_if_exception(env)) {
+                            out->data = copy;
+                            out->length = (size_t)len;
+                            ok = true;
+                        } else {
+                            free(copy);
+                        }
+                    }
+                }
+            }
+        }
     }
-    g_library.version = EXACT_LIBRARY_VERSION;
-    g_library.size = (uint32_t)sizeof(exact_library);
-    g_library.exports.data = buf;
-    g_library.exports.length = at;
-    g_library.functions = NULL;
-    g_library.function_count = 0;
-    g_library.open = kotlin_open;
-    g_library.turn = kotlin_turn;
-    g_library.release = kotlin_release;
-    g_library.close = kotlin_close;
+    (*env)->PopLocalFrame(env, NULL);
+    return ok;
 }
 
 const exact_library *exact_library_app(const exact_platform *platform) {
-    take_platform(platform);
-    pthread_once(&g_exports_once, init_library);
+    kotlin_slot_take_platform(&g_app_slot, platform);
+    exact_bytes loaded = {NULL, 0};
+    if (load_compiled_exports(&g_app_slot, &loaded)) {
+        pthread_mutex_lock(&g_app_slot.lock);
+        g_library.exports = loaded;
+        pthread_mutex_unlock(&g_app_slot.lock);
+    }
     return &g_library;
 }
+
+#endif

@@ -205,7 +205,6 @@ internal final class Hold: @unchecked Sendable {
 }
 
 /// TaskExecutor owned by one open library. Jobs run strictly on Exact's turn thread.
-@available(macOS 15.0, iOS 18.0, *)
 internal final class LibraryExecutor: TaskExecutor, @unchecked Sendable {
   let shared: SharedState
 
@@ -345,7 +344,7 @@ private let threadEntry: @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutab
 public func thread<T: Sendable>(
   _ work: @escaping @Sendable () throws -> T
 ) async throws -> T {
-  guard #available(macOS 15.0, iOS 18.0, *), let runtime = currentRuntimeOnTurnThread() else {
+  guard let runtime = currentRuntimeOnTurnThread() else {
     throw ExactError.code(
       "E_CONTEXT", "only the code of a source can do this, on the library's thread")
   }

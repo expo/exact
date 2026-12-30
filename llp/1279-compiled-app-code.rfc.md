@@ -294,7 +294,7 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
 | Laser S | macOS. Its C compiled for the phones | Plain | Interpreted, not tried |
 | [MoonBit](https://docs.moonbitlang.com/) 1.0.0-rc3 | macOS. Its C compiled for the phones | From its documentation | Not tried |
 | [Alien](https://github.com/alienlang/alien) 0.1.1 | macOS, iPhone, Android, without its collector | From its documentation | Not tried |
-| Swift | macOS, iPhone (`app.swift`). Android and Web are refused until their SDK toolchains are wired | Refused | Interpreted, not tried |
+| Swift | macOS 15+, iPhone iOS 18+ (`app.swift`; `exact check` and `exact build` refuse earlier `host.macos.minimumOS` / `host.ios.minimumOS`). Android and Web are refused until their SDK toolchains are wired | Refused | Interpreted, not tried |
 | Go 1.26 | macOS, iPhone, Android | Plain, 1.8 MB for an empty library | Interpreted, not tried |
 | C# (.NET 10 Native AOT) | macOS, iPhone, Android, which [its maker calls experimental](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) | Not tried | An install |
 | Kotlin | Android (`app.kt`), on the platform's runtime through the JNI shim. macOS and iPhone are refused | [Browser](https://kotlinlang.org/docs/wasm-faq.html) (`app.kt`) | An install |

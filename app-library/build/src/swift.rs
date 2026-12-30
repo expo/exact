@@ -1,6 +1,9 @@
 //! Swift compilation for `app.swift` on Apple targets, caching the `ExactApp` module so edits
 //! recompile only `app.swift` and its entry shim.
-use crate::{depends, run, write_changed, Built, Package};
+use crate::{
+    apple_target, apple_triple, depends, fingerprint, run, sibling_temp, unique_tag, write_atomic,
+    write_changed, xcrun_sdk_path, Built, Package,
+};
 use std::{
     collections::BTreeSet,
     fs,
@@ -61,7 +64,7 @@ impl Package<'_> {
         let entry_swift = out_dir.join("ExactEntry.swift");
         write_changed(&entry_swift, ENTRY_SWIFT)?;
 
-        let app_obj = out_dir.join("app_swift.o");
+        let app_obj = sibling_temp(&out_dir.join("app_swift.o"), "o");
         let mut cmd = Command::new("xcrun");
         cmd.args(["swiftc", "-swift-version", "6"])
             .arg("-sdk")
@@ -89,17 +92,26 @@ impl Package<'_> {
             .arg(&app_obj)
             .arg(&source)
             .arg(&entry_swift);
-        run(cmd, "compile app.swift")?;
+        if let Err(err) = run(cmd, "compile app.swift") {
+            let _ = fs::remove_file(&app_obj);
+            return Err(err);
+        }
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
-        let _ = fs::remove_file(&library);
+        let tmp_lib = sibling_temp(&library, "a");
         let mut libtool = Command::new("xcrun");
         libtool
             .args(["libtool", "-static", "-o"])
-            .arg(&library)
+            .arg(&tmp_lib)
             .arg(&app_obj)
             .arg(&sdk_lib);
-        run(libtool, "archive app.swift")?;
+        let archived = run(libtool, "archive app.swift");
+        let _ = fs::remove_file(&app_obj);
+        if let Err(err) = archived {
+            let _ = fs::remove_file(&tmp_lib);
+            return Err(err);
+        }
+        fs::rename(&tmp_lib, &library).map_err(|e| format!("rename app.swift archive: {e}"))?;
 
         // Filter Xcode SDK files and generated work artifacts out of swiftc's depfile so dev
         // watchers track only the app's Swift source(s) and non-system inputs.
@@ -131,11 +143,27 @@ impl Package<'_> {
             dep_line.push_str(&escape_dep(path));
         }
         dep_line.push('\n');
-        fs::write(library.with_extension("d"), dep_line)
-            .map_err(|e| format!("write swift depfile: {e}"))?;
+        write_atomic(&library.with_extension("d"), dep_line.as_bytes())?;
 
         self.built_in("swift", release)
     }
+}
+
+/// Locates `swiftc` beside `sdk_path` without spawning a subprocess.
+fn swiftc_for_sdk(sdk_path: &Path) -> Option<PathBuf> {
+    for ancestor in sdk_path.ancestors() {
+        for rel in [
+            "Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+            "usr/bin/swiftc",
+        ] {
+            let candidate = ancestor.join(rel);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    let fallback = PathBuf::from("/usr/bin/swiftc");
+    fallback.is_file().then_some(fallback)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -159,13 +187,30 @@ fn ensure_exact_app_sdk(
         c_include.join("shim.h"),
     ];
     inputs.extend(sdk_sources.iter().cloned());
-    let stamp = fingerprint(swift_target, sdk_path, release, &inputs)?;
+
+    let mut meta_owned = Vec::new();
+    let settings = sdk_path.join("SDKSettings.plist");
+    if settings.is_file() {
+        meta_owned.push(settings);
+    }
+    if let Some(swiftc) = swiftc_for_sdk(sdk_path) {
+        meta_owned.push(swiftc);
+    }
+    let meta_refs: Vec<&Path> = meta_owned.iter().map(PathBuf::as_path).collect();
+    let sdk_str = sdk_path.to_string_lossy();
+    let mode = if release { "release" } else { "debug" };
+    let stamp = fingerprint(&[swift_target, &sdk_str, mode], &meta_refs, &inputs)?;
     if module_path.is_file()
         && archive_path.is_file()
         && fs::read_to_string(&stamp_path).ok().as_deref() == Some(stamp.as_str())
     {
         return Ok(archive_path);
     }
+
+    let tmp_dir = sdk_out.join(format!(".exact-sdk-{}", unique_tag()));
+    fs::create_dir_all(&tmp_dir).map_err(|e| format!("{}: {e}", tmp_dir.display()))?;
+    let tmp_module = tmp_dir.join("ExactApp.swiftmodule");
+    let tmp_archive = tmp_dir.join("libExactApp.a");
 
     let mut cmd = Command::new("xcrun");
     cmd.args(["swiftc", "-swift-version", "6", "-warnings-as-errors"])
@@ -184,17 +229,37 @@ fn ensure_exact_app_sdk(
         .arg("-I")
         .arg(c_include)
         .arg("-emit-module-path")
-        .arg(&module_path)
+        .arg(&tmp_module)
         .arg("-o")
-        .arg(&archive_path)
+        .arg(&tmp_archive)
         .args(if release {
             &["-O", "-whole-module-optimization"][..]
         } else {
             &["-Onone", "-gline-tables-only"][..]
         })
         .args(sdk_sources);
-    run(cmd, "compile ExactApp")?;
-    fs::write(&stamp_path, stamp).map_err(|e| format!("{}: {e}", stamp_path.display()))?;
+    if let Err(err) = run(cmd, "compile ExactApp") {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err(err);
+    }
+
+    // Rename every emitted SDK artifact atomically from the private sibling folder into `sdk_out`.
+    if let Ok(entries) = fs::read_dir(&tmp_dir) {
+        for entry in entries.flatten() {
+            let from = entry.path();
+            let to = sdk_out.join(entry.file_name());
+            if let Err(err) = fs::rename(&from, &to) {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err(format!(
+                    "rename {} -> {}: {err}",
+                    from.display(),
+                    to.display()
+                ));
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp_dir);
+    write_atomic(&stamp_path, stamp.as_bytes())?;
     Ok(archive_path)
 }
 
@@ -211,78 +276,33 @@ fn swift_sources(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-fn fingerprint(
-    swift_target: &str,
-    sdk_path: &Path,
-    release: bool,
-    files: &[PathBuf],
-) -> Result<String, String> {
-    // Simple FNV-1a 64-bit over target + SDK path + every input file's bytes so ExactApp rebuilds
-    // only when its sources, ABI header, or target change.
-    let mut hash: u64 = 0xcbf29ce484222325;
-    let mut mix = |bytes: &[u8]| {
-        for &b in bytes {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        hash ^= 0xff;
-        hash = hash.wrapping_mul(0x100000001b3);
-    };
-    mix(swift_target.as_bytes());
-    mix(sdk_path.to_string_lossy().as_bytes());
-    mix(if release { b"release" } else { b"debug" });
-    for file in files {
-        mix(file.to_string_lossy().as_bytes());
-        let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        mix(&bytes);
-    }
-    Ok(format!("{hash:016x}\n"))
-}
-
 fn apple_swift_target(
     target: &str,
     env: &[(&str, &str)],
 ) -> Result<(&'static str, String), String> {
-    let arch = target.split('-').next().unwrap_or_default();
-    let arch = arch.replace("aarch64", "arm64");
+    let apple = apple_target(target).map_err(|_| format!("app.swift does not target {target}"))?;
     let find_env = |key: &str| env.iter().rev().find_map(|&(k, v)| (k == key).then_some(v));
-    let (sdk, system, minimum, sim) = match target {
-        t if t.ends_with("-darwin") => (
-            "macosx",
-            "macos",
-            find_env("MACOSX_DEPLOYMENT_TARGET").unwrap_or("14.0"),
-            "",
-        ),
-        t if t.ends_with("-ios-sim") => (
-            "iphonesimulator",
-            "ios",
-            find_env("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or("16.0"),
-            "-simulator",
-        ),
-        t if t.ends_with("-ios") => (
-            "iphoneos",
-            "ios",
-            find_env("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or("16.0"),
-            "",
-        ),
-        other => return Err(format!("app.swift does not target {other}")),
+    let major = |ver: &str| ver.split('.').next().and_then(|p| p.parse::<u32>().ok());
+    let (default_min, min_major, refusal) = if apple.sdk == "macosx" {
+        (
+            "15.0",
+            15u32,
+            "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json.",
+        )
+    } else {
+        (
+            "18.0",
+            18u32,
+            "app.swift requires iOS 18.0 or later; set host.ios.minimumOS to \"18.0\" or later in app.json.",
+        )
     };
-    Ok((sdk, format!("{arch}-apple-{system}{minimum}{sim}")))
-}
-
-fn xcrun_sdk_path(sdk: &str) -> Result<PathBuf, String> {
-    let output = Command::new("xcrun")
-        .args(["--sdk", sdk, "--show-sdk-path"])
-        .output()
-        .map_err(|e| format!("xcrun --sdk {sdk} --show-sdk-path: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "xcrun --sdk {sdk} --show-sdk-path:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
+    let min = find_env(apple.min_env).unwrap_or(default_min);
+    if major(min).is_none_or(|m| m < min_major) {
+        return Err(refusal.into());
     }
-    Ok(PathBuf::from(
-        String::from_utf8_lossy(&output.stdout).trim(),
+    Ok((
+        apple.sdk,
+        apple_triple(target, apple.swift_system, min, apple.simulator),
     ))
 }
 

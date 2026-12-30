@@ -274,7 +274,7 @@ fn specialize_app_code(
     private: Option<&mut esm::PrivateMaps>,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
     let refuse = |id, message: String, fix: &str| Box::new(diagnostic::refusal(id, message, fix));
-    let (lang, app_rs_bytes, rust_offered) = code::read_and_parse_sources(app).map_err(|why| {
+    let (lang, app_rs_bytes) = code::read_app_code(app).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,
             why,
@@ -312,6 +312,13 @@ fn specialize_app_code(
     }
     let grants = code::parse_fetch_grants(manifest)
         .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
+    let rust_offered = exact_library_build::check_sources(app, lang, names).map_err(|why| {
+        refuse(
+            diagnostic::APP_CODE,
+            why,
+            "Check exported sources in compiled app code and app.ts",
+        )
+    })?;
     if names.is_empty() {
         return Ok(None);
     }
@@ -345,28 +352,19 @@ fn specialize_app_code(
                 "Save app.ts as UTF-8",
             )
         })?;
-        let ts_exports = code::ts_exported_names(ts_text)
+        let ts_exports = exact_library_build::ts_exported_names(ts_text)
             .map_err(|why| refuse(diagnostic::INPUT, why, "Check syntax in app.ts"))?;
         for name in names {
-            let in_rs = rust_offered.iter().any(|s| s == name);
-            let in_ts = ts_exports.contains(name);
-            match (in_rs, in_ts) {
-                (true, true) => {
-                    return Err(refuse(
-                        diagnostic::APP_CODE,
-                        format!("Source `{name}` is exported by both app.ts and {file}; keep `{name}` in only one of them."),
-                        "Remove the duplicate source export",
-                    ));
-                }
-                (false, false) => {
-                    return Err(refuse(
-                        diagnostic::APP_CODE,
-                        format!("Neither app.ts nor {file} exports `{name}`; export `{name}` from app.ts or from {file}."),
-                        "Export the missing source",
-                    ));
-                }
-                (true, false) => rust_sources.push(name.clone()),
-                (false, true) => ts_sources.push(name.clone()),
+            if rust_offered.iter().any(|s| s == name) {
+                rust_sources.push(name.clone());
+            } else if ts_exports.contains(name) {
+                ts_sources.push(name.clone());
+            } else {
+                return Err(refuse(
+                    diagnostic::APP_CODE,
+                    format!("Neither app.ts nor {file} exports `{name}`; export `{name}` from app.ts or from {file}."),
+                    "Export the missing source",
+                ));
             }
         }
         ts_entry = Some((ts_path, ts_bytes));

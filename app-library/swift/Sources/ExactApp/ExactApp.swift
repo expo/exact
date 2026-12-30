@@ -56,7 +56,7 @@ public struct Waker: @unchecked Sendable {
 
 /// Closes this library after the turn. The next call opens a new one.
 public func reopen() throws {
-  guard #available(macOS 15.0, iOS 18.0, *), let runtime = currentRuntimeOnTurnThread() else {
+  guard let runtime = currentRuntimeOnTurnThread() else {
     throw ExactError.code(
       "E_CONTEXT", "only the code of a source can do this, on the library's thread")
   }
@@ -65,7 +65,7 @@ public func reopen() throws {
 
 /// Returns a waker for the open library, callable from any thread.
 public func waker() throws -> Waker {
-  guard #available(macOS 15.0, iOS 18.0, *), let runtime = currentRuntimeOnTurnThread() else {
+  guard let runtime = currentRuntimeOnTurnThread() else {
     throw ExactError.code(
       "E_CONTEXT", "only the code of a source can do this, on the library's thread")
   }
@@ -75,8 +75,7 @@ public func waker() throws -> Waker {
 /// Number of executor jobs run during the previous turn of this opening (tests only).
 @_spi(ExactTesting)
 public func lastTurnJobCount() -> Int {
-  guard #available(macOS 15.0, iOS 18.0, *) else { return -1 }
-  return currentRuntimeOnTurnThread()?.lastTurnJobCount ?? -1
+  currentRuntimeOnTurnThread()?.lastTurnJobCount ?? -1
 }
 
 /// One entry in a library's `exports` list.
@@ -123,7 +122,6 @@ public func open(
   makeApp: @escaping (Bool) -> any App
 ) -> UnsafeMutableRawPointer? {
   guard let host else { return nil }
-  guard #available(macOS 15.0, iOS 18.0, *) else { return nil }
   let session = OpenSession(host: host.pointee, makeApp: makeApp)
   return Unmanaged.passRetained(session).toOpaque()
 }

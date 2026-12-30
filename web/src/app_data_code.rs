@@ -7,7 +7,6 @@ use exact_library_build::{CrateType, Package};
 pub(crate) use exact_library_build::{Host, Language};
 use exact_plan::{Plan, RenderPolicy, TypeKind, TypesId};
 use oxc_allocator::Allocator;
-use oxc_ast::ast;
 use oxc_parser::Parser as OxcParser;
 use oxc_span::SourceType;
 use sha2::{Digest, Sha256};
@@ -108,17 +107,14 @@ pub(crate) fn has_app_rs(app: &Path) -> bool {
     exact_library_build::file(app).is_some()
 }
 
-pub(crate) fn read_and_parse_sources(
-    app: &Path,
-) -> Result<(Language, Vec<u8>, Vec<String>), String> {
+pub(crate) fn read_app_code(app: &Path) -> Result<(Language, Vec<u8>), String> {
     let Some((lang, path)) = exact_library_build::detect_for(app, Host::Web)? else {
         return Err(format!("no compiled app code file in {}", app.display()));
     };
     let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let text = std::str::from_utf8(&bytes)
+    let _ = std::str::from_utf8(&bytes)
         .map_err(|_| format!("{} must be valid UTF-8", lang.file_name()))?;
-    let sources = lang.sources_in(text)?;
-    Ok((lang, bytes, sources))
+    Ok((lang, bytes))
 }
 
 /// Parses `net.fetch` lines from `app.json` `"grants"` using `exact_grants`.
@@ -644,47 +640,6 @@ pub(crate) fn build_module(
     )
 }
 
-/// Value export names declared by a TypeScript `app.ts` file.
-pub(super) fn ts_exported_names(source: &str) -> Result<BTreeSet<String>, String> {
-    let allocator = Allocator::default();
-    let parsed = OxcParser::new(&allocator, source, SourceType::ts()).parse();
-    if let Some(error) = parsed.diagnostics.first() {
-        return Err(format!("app.ts failed to parse: {error}"));
-    }
-    let mut exports = BTreeSet::new();
-    for stmt in &parsed.program.body {
-        match stmt {
-            ast::Statement::ExportDeclaration(decl) => match &decl.declaration {
-                ast::Declaration::FunctionDeclaration(f) => {
-                    if let Some(id) = &f.id {
-                        exports.insert(id.name.as_str().to_owned());
-                    }
-                }
-                ast::Declaration::VariableDeclaration(v) => {
-                    for d in &v.declarations {
-                        if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
-                            exports.insert(id.name.as_str().to_owned());
-                        }
-                    }
-                }
-                ast::Declaration::ClassDeclaration(c) => {
-                    if let Some(id) = &c.id {
-                        exports.insert(id.name.as_str().to_owned());
-                    }
-                }
-                _ => {}
-            },
-            ast::Statement::ExportNamedDeclaration(decl) if !decl.export_kind.is_type() => {
-                for spec in decl.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
-                    exports.insert(spec.exported.name().as_str().to_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(exports)
-}
-
 /// Combines a prepared `app.ts` `AppModule` with an `app.rs` `AppModule` into one ES module.
 pub(crate) fn combine_modules(
     ts: AppModule,
@@ -856,9 +811,14 @@ fn generate_esm(
         )
         .unwrap();
     }
+    let expected_list = rust_sources
+        .iter()
+        .map(|s| quote(s))
+        .collect::<Vec<_>>()
+        .join(",");
     writeln!(
         js,
-        "const $W=new URL({},import.meta.url),$d=new TextDecoder('utf-8',{{fatal:true,ignoreBOM:true}}),$K=['a number','a bool','a string','unit','null','an option','an array','an object'];",
+        "const $W=new URL({},import.meta.url),$T=[{expected_list}],$d=new TextDecoder('utf-8',{{fatal:true,ignoreBOM:true}}),$K=['a number','a bool','a string','unit','null','an option','an array','an object'];",
         quote(&format!("./{wasm_file}"))
     )
     .unwrap();
@@ -1054,7 +1014,7 @@ fn verify_esm(js: &str) -> Result<(), String> {
     let alloc = Allocator::default();
     let parsed = OxcParser::new(&alloc, js, SourceType::mjs()).parse();
     if let Some(error) = parsed.diagnostics.first() {
-        return Err(format!("generated app.rs module is not valid ESM: {error}"));
+        return Err(format!("generated app module is not valid ESM: {error}"));
     }
     Ok(())
 }
@@ -1068,9 +1028,14 @@ const LIBRARY_JS: &str = "\
 let $car=null,$g=0;\n\
 const $gone=()=>Error('the session closed');\n\
 function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
+function $check(c){\
+const o=new Set(c.exports.filter(e=>!e.function).map(e=>e.name));\
+for(const n of $T)if(!o.has(n)){c.close();throw Error('the compiled library does not export expected source `'+n+'`');}\
+for(const n of o)if(!$T.includes(n)){c.close();throw Error('the compiled library exports unexpected source `'+n+'`');}\
+return c;}\n\
 globalThis.addEventListener?.('pagehide',e=>{if(!e.persisted)$close();});\n\
 async function $ask(s,a){const g=$g,m=await $load();if(g!==$g)throw $gone();\
-try{return await ($car??=$open(m)).ask(s,a);}catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
+try{return await ($car??=$check($open(m))).ask(s,a);}catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
 
 const WRITER_JS: &str = "\
 const $e=new TextEncoder();\n\
