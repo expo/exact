@@ -381,6 +381,12 @@ unavailable, keep the read-only memory mapping. The primary window releases
 the last delivery reply at first pixel. A framed update borrows its expanded
 bytes only for the duration of the native call.
 
+A direct release that reads either refusal field in `exactDelivery()`
+links the Apple refusal reader and lists it among its signed capabilities.
+Each window observes the delegate's check and stops observing when it retires.
+Only the primary window starts the check. The `mac_push` test serves a damaged
+file for a signed update, relaunches and then serves the intact file.
+
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
@@ -2474,6 +2480,18 @@ clock rearming. Section 8 defines which windows use the engine worker.
 A closed window discards pending wakes and releases the session after the
 active turn returns. File I/O and JS execution never borrow an AppKit
 object or a live session on the worker.
+
+During workspace review (LLP 1115.002), suspend edits and cancel timer
+wakes in each window. When the workspace binds Save, also hold the live
+clock at its last sample so the button press cannot trigger an autosave.
+Start tracking the write only when both the app worker and its libraries
+are idle. A window saving a draft still pumps its worker replies. End the
+review if the worker stops or its connection closes.
+Run the review in AppKit's modal loop as well as the normal run loop.
+Resume editing as soon as a reviewed window declines to close. During
+quit, AppKit may hold the main dispatch queue until the quit reply arrives.
+Resume surviving windows when normal event processing returns so a
+discarded draft cannot autosave during shutdown.
 
 The Fieldbook editor keeps its key when a new note receives its store ID
 (LLP 1254). Two notes with equal text have distinct undo histories.

@@ -731,7 +731,7 @@ component App:
       text "After" testId="after"
 "##;
 
-fn hidden_from_assistive_technology(widget: &Widget) -> bool {
+pub(super) fn hidden_from_assistive_technology(widget: &Widget) -> bool {
     use gtk4::ffi;
     // GTK's variadic check takes a `gboolean` and returns an owned mismatch.
     let mismatch: Option<glib::GString> = unsafe {

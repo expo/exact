@@ -29,6 +29,7 @@ exports! {
     fn key(s, down: u32) { s.hear_text(|code| Input::Key(Key::new(code, down != 0))); }
     fn pointer(s, step: u32, contact: u32, button: u32, modifiers: u32, x: f32, y: f32) {
         let input = Input::Pointer(Pointer {
+            kind: exact_gpu_surface::PointerKind::Unknown,
             phase: phase(step),
             at: [x, y],
             contact: contact as u8,

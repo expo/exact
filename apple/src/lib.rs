@@ -1329,10 +1329,17 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
 pub mod app_bundle;
 #[cfg(feature = "gestures")]
 pub mod gestures;
+#[cfg(any(
+    all(feature = "ibex-carrier", any(exact_app_http, test)),
+    all(exact_app_library, exact_app_http)
+))]
+mod http_cookies;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
+#[cfg(all(exact_app_library, exact_app_http))]
+mod library_http;
 #[cfg(any(
     exact_mac_store,
     exact_live_queries,
@@ -1346,10 +1353,7 @@ mod share_handler;
 pub mod tier2_text;
 #[cfg(exact_update_script)]
 pub mod update_script;
-#[cfg(any(
-    all(feature = "ibex-carrier", any(exact_app_http, test)),
-    all(exact_app_library, exact_app_http)
-))]
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 mod url_session;
 #[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
 mod watch_queries;

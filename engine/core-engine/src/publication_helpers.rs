@@ -527,10 +527,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         paint: &mut exact_core_plan::paint::PaintInputs<'_>,
     ) {
         let declared = |id| Some(self.site(core, id)?.1.declaration);
-        if let Some(code) = paint.round(core, &declared, row) {
-            let held = self.concentric.take();
-            let mut held = held.unwrap_or_else(|| Box::new((code, Vec::new())));
-            held.1.push(row.id);
+        if let Some(code) = paint.concentric.following() {
+            let mut held = self.concentric.take().unwrap_or_default();
+            paint.round(core, &declared, row, &held.window);
+            held.code = Some(code);
+            held.boxes.push(row.id);
             self.concentric.set(Some(held));
         }
     }
@@ -546,7 +547,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         let Some(mut held) = self.concentric.take() else {
             return;
         };
-        let (code, boxes) = &mut *held;
         let (last, changed) = change.unzip();
         let declared = |id| Some(self.site(core, id)?.1.declaration);
         let differ = |id, corners: &exact_core_plan::paint::Corners| {
@@ -572,7 +572,16 @@ impl<const SELECT: u32> Sites<SELECT> {
             ];
             shown != *corners
         };
-        (code.refresh)(core, &declared, &differ, boxes, changed);
+        if let Some(code) = held.code {
+            (code.refresh)(
+                core,
+                &declared,
+                &differ,
+                &held.window,
+                &mut held.boxes,
+                changed,
+            );
+        }
         self.concentric.set(Some(held));
     }
 }

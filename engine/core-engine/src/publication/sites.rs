@@ -9,7 +9,12 @@ use super::*;
 pub(super) type RepeatedSites =
     core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>;
 
-pub(super) type Concentric = (&'static exact_core_plan::paint::Following, Vec<SlotId>);
+#[derive(Default)]
+pub(crate) struct Concentric {
+    pub code: Option<&'static exact_core_plan::paint::Following>,
+    pub boxes: Vec<SlotId>,
+    pub window: exact_core_plan::paint::WindowCorners,
+}
 
 pub(crate) struct Sites<const SELECT: u32> {
     // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
