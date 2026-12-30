@@ -211,6 +211,7 @@ final class SessionView: SessionViewBase {
     pointerInput.cancel()
     retireMacStatusItems(self)
     scrollReports.cancel()
+    closeMacScrollTimelines(self)
     fieldStorage = nil
     boxShadowHostStorage = nil
     idleTrim?.invalidate()
@@ -264,6 +265,7 @@ final class SessionView: SessionViewBase {
       return event
     }
     pendingContextMenu = nil
+    macPointerLook(self, event)
     if event.type == .leftMouseDown || event.type == .rightMouseDown {
       mountMacTexts(self, under: event)
     }
@@ -1488,3 +1490,5 @@ final class SessionView: SessionViewBase {
 @inline(__always) private func retryNativeSlotOffers<T>(_: T) {}
 
 @inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }
+
+@MainActor private func macPointerLook<T>(_: T, _: NSEvent) {}

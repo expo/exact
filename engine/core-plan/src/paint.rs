@@ -193,6 +193,7 @@ pub use offset::{Calculation, Offset, OffsetReader};
 mod gradients;
 #[cfg(any(
     exact_hover_look,
+    exact_focus_look,
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
 ))]
 pub mod hover;

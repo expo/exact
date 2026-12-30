@@ -658,7 +658,7 @@ struct MacShare {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);
-    swift_sources!(swift; selected.fades || selected.press_look => [if selected.archive_plan.box_transforms { exact_scene::LIST_MOTION_SWIFT } else { exact_scene::MOTION_SWIFT }]);
+    swift_sources!(swift; selected.fades || selected.press_look => [exact_apple_tool::build::motion_wire(selected.archive_plan.box_transforms, selected.view_timelines)]);
     swift_sources!(swift; selected.fades || selected.transform => [include_str!("../swift/ScaleFactors.swift")]);
     swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
 struct MacPress {
@@ -672,11 +672,31 @@ struct MacPress {
             "control.enclosingSessionView()?.press.forget(control)";
     }
     if selected.fades {
-        swift_sources!(swift; selected.drag_timelines => [
+        swift_sources!(swift; selected.timelines => [
             include_str!("../../../apple/motion/TimelineNames.swift"),
-            include_str!("../swift/DragTimelines.swift")
+            if selected.view_timelines {
+                include_str!("../../../apple/motion/ViewTimeline.swift")
+            } else {
+                exact_apple_tool::build::NO_VIEW_TIMELINE
+            },
+            include_str!("../swift/Timelines.swift"),
+            if selected.drag_timelines { include_str!("../swift/DragTimelines.swift") } else { r#"
+struct MacDragTargets {
+  func reset() {}
+  func remove(_: UInt32) {}
+  func bind(_: UInt32, _: UInt32) -> Bool { false }
+}
+"# },
+            if selected.scroll_timelines { include_str!("../swift/ScrollTimelines.swift") } else { r#"
+struct MacScrollTargets {
+  func reset() {}
+  func remove(_: UInt32) {}
+  func bind(_: UInt32, _: UInt32, _: ViewTimeline?, _: SessionView) -> Bool { false }
+  func sample(_: SessionView) {}
+}
+"# }
         ] else r#"
-struct MacDragTimelines {
+struct MacTimelines {
   func remove(_: UInt32) {}
   func update(_: UInt32, _: MotionTimeline?, _: [MotionAnimSpec]) -> Bool { false }
   func drives(_: UInt32) -> Bool { false }
@@ -684,6 +704,11 @@ struct MacDragTimelines {
 }
 "#);
     }
+    swift_sources!(swift; !selected.scroll_timelines => [
+        "@inline(__always) func closeMacScrollTimelines(_: SessionView) {}\n",
+        "@inline(__always) func sampleMacScrollTimeline(_: NSView?) {}\n",
+        "@inline(__always) func macTimelineCreditChange(_: NSView, _: NSEdgeInsets) -> (() -> Void)? { nil }\n"
+    ]);
     swift_sources!(swift; selected.swipes && !selected.drag_timelines => [
         "@inline(__always) func refreshMacSwipes(_: SessionView) {}\n",
         "@inline(__always) func followMacSwipe(_: SessionView, _: UInt32, _: CGFloat) {}\n"

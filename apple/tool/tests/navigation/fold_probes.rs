@@ -27,6 +27,9 @@ pub fn compile_applier_probe(
     let probe_path = root.join("apple/tool/tests/navigation/FoldApplierProbe.swift");
     let links_path = tmp.join("FoldLinks.swift");
     fs::write(&applier_path, &applier_src).unwrap();
+    let applier = include_str!("../../../swift/Applier.swift");
+    let placement = &applier[applier.find("  func placeLayer(").unwrap()
+        ..applier.find("  private func childPositions<").unwrap()];
     let extents = scroll_methods();
     let hooks = exact_apple_tool::build::emit_fold_hooks(true, true);
     let style = include_str!("../../../swift/Style.swift");
@@ -37,7 +40,7 @@ pub fn compile_applier_probe(
     let joins = include_str!("../../../keyboard/LayoutAnimation.swift");
     fs::write(
         &links_path,
-        format!("{hooks}\n{resize}\nextension SessionView {{\n{frame}}}\n{joins}\n{extents}\n{border}\n"),
+        format!("{hooks}\n{resize}\nextension SessionView {{\n{frame}\n{placement}}}\n{joins}\n{extents}\n{border}\n"),
     )
     .unwrap();
 
