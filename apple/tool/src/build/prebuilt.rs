@@ -214,6 +214,7 @@ impl Recipe {
             (shared || app.pointer_titles, "exact_pointer_titles"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
+            (shared || app.window_rotors, "exact_window_rotors"),
             (
                 route_motion(canvas, shared, app.route_motion),
                 "exact_route_motion",

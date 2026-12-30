@@ -218,10 +218,12 @@ than the beta still needs that reason answered.
   ratification. It authorizes the Apple toolchain to sign a separate
   development build on macOS with an explicitly supplied identity and
   profile. The owner waiver of 2026-12-23 releases one development profile
-  per bundle for apps with WidgetKit and share extensions.
-  Shop’s native modules are the beta consumer. Physical iPhone
-  verification is pending. Account access, automatic provisioning, device
-  registration and installation remain outside this waiver.
+  per bundle for apps with WidgetKit and share extensions. It also releases
+  installation, launch and live Contract saves for `exact dev ios --phone`
+  on a registered development device (LLP 1199 D3). Shop’s native modules
+  are the beta consumer. Physical iPhone verification is pending. Account
+  access, automatic provisioning and device registration remain outside
+  this waiver.
 
 - **Settings row reordering** (LLP 1215.004 D3). The owner waiver of
   2026-12-23 covers moving a string-keyed row within one grouped section
@@ -453,7 +455,8 @@ than the beta still needs that reason answered.
   Under the same waiver the owner released line bounds and language hints
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.
-  The owner released the app-owned reading editor under the same waiver.
+  The owner released the app-owned reading editor, including its
+  self-sizing iOS form field with a Next key, under the same waiver.
   The same waiver covers the app-owned folder outline in
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks

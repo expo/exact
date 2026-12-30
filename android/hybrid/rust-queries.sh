@@ -8,6 +8,7 @@ if grep -qx 'rust_queries=1' "$stage/providers.meta"; then
         exit 1
     fi
     rust_queries=1
+    query_files=$(provider_flag query_files)
     has_ibc=0
     all_features=0
 fi
@@ -16,6 +17,7 @@ query_flags() {
     if [ "$rust_queries" = 1 ]; then
         # The outer library exports JNI methods from its host dependency and unwinds a query panic.
         rustflags="--cfg exact_rust_sources $rustflags"
+        if [ "${query_files:-0}" = 1 ]; then rustflags="--cfg exact_query_files $rustflags"; fi
         exclude_libs=""
         frame_flags=""
     else

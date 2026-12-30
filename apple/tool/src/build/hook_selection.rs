@@ -124,6 +124,7 @@ impl SwiftHooks {
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
+        self.window_rotors = reloadable || exact_core_plan::window_rotors(plan);
         self.select_system_actions(plan, reloadable);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
@@ -477,6 +478,7 @@ impl SwiftHooks {
                 | "disclosure-access"
                 | "sidebar-disclosure"
                 | "collection-items"
+                | "radio-size"
                 | "system-actions"
                 | "page-turn"
                 | "page-turn-manual"
@@ -484,6 +486,8 @@ impl SwiftHooks {
                 | "page-turn-routes"
                 | "a-rotor"
                 | "a-rotor-pages"
+                | "a-rotor-window"
+                | "a-rotor-quiet"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"

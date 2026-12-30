@@ -1345,3 +1345,41 @@ type P = {
         assert_eq!(expand(false) != expand(true), folds, "{place}");
     }
 }
+
+#[test]
+fn only_unit_variants_decide_a_callers_arms() {
+    let file = crate::parse(
+        r#"enum Side = Left | Right | Panel(label: string)
+component App
+  state live: Side = Side.Left
+  view
+    column
+      Card(side=Side.Left)
+      Card(side=Side.Right)
+      Card(side=live)
+      Card(side=Side.Panel("left"))
+component Card(side: Side)
+  view
+    if side != Side.Left
+      text "other"
+    else
+      text "left"
+"#,
+    )
+    .unwrap();
+    let checked = super::expand(&file).unwrap();
+    let arms = |expanded: &super::Expanded| {
+        crate::Node::walk(&expanded.root.view)
+            .filter_map(|node| match node {
+                crate::Node::When {
+                    then, otherwise, ..
+                } => Some((then.len(), otherwise.len())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(arms(&checked), [(1, 1); 4]);
+    let (pruned, errors) = super::expand_pruned(&file, true, &checked);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(arms(&pruned), [(0, 1), (1, 0), (1, 1), (1, 1)]);
+}
