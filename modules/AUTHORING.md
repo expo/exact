@@ -251,6 +251,11 @@ call fails or the user declines.
   head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
   and right eye rotations relative to the head. Each quaternion is x, y, z, w.
   No sample passes through Contract.
+- For an Android app that already supplies camera frames, use the
+  [Kotlin avatar example](examples/face-tracking/README.md) on your camera
+  worker. It fills the same buffer from unmirrored images. The head turns
+  relative to the camera. The eyes stay at identity and tongue weight stays
+  zero. The installed `face-tracking` provider still requires iOS.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
