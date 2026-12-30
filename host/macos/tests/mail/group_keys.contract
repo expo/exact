@@ -31,7 +31,9 @@ component App:
       button "Before" testId="before" press=say("before")
       row role="toolbar" aria-label="Format" gap=4:
         for tool in tools key=tool:
-          button tool testId=tool press=drop(tool)
+          button tool testId=tool press=drop(tool) appearance="none":
+            :focus-visible:
+              opacity=0.6
         button "Off" testId="off" disabled=true press=say("off")
         input type="checkbox" checked=checked testId="check" aria-label="Check"
         input bind=query testId="search" aria-label="Search" width=80

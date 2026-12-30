@@ -291,6 +291,7 @@ extension MacToolbarHost.ItemSpec {
 /// Reuse windows by target and apply the app's appearance across sessions
 /// (LLP 1212.000, LLP 1252, LLP 1258.001 D2/D3).
 final class MacWindowRegistry: NSObject, NSWindowDelegate {
+  var files = MacFileOpens()
   private var windows: [UInt64: ExactWindow] = [:]
   // A link can request reuse even when the route has no window policy.
   private var requests: [UInt64: (target: String?, url: String, epoch: UInt64)] = [:]
@@ -415,7 +416,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
     reuse: Bool, epoch: UInt64, present: Bool = true,
     placement: Placement = .automatic, source: NSWindow? = nil,
-    prepare: (NSWindow) -> Void = { _ in }
+    prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
   ) -> ExactWindow {
     let named = macosHasNamedWindows && targetId?.hasPrefix("exact:window:") == true
     let settings = targetId == "exact:window:settings"
@@ -476,7 +477,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       win.appearance = ap
       view.appearance = ap
     }
-    prepare(win)
+    prepare(win, view)
     placeMacPage(win, view)
     win.sessionView = view
     win.initialFirstResponder = view

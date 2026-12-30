@@ -9,6 +9,7 @@ let styles: [(String, Font)] = [
 ]
 let sizes: [CGFloat] = [8, 11, 14, 19, 27, 40, 60]
 let fonts = styles + sizes.map { ("\(Int($0))", Font.system(size: $0)) }
+let labels = fonts.map { $0.0 } + ["bare"]
 /// Rows of text and boxes, by the names of what they contain.
 let rows = [
   "caption1", "caption1+headline", "title1+caption1", "caption1+box", "footnote+box+title1",
@@ -30,13 +31,13 @@ struct Probe: Layout {
     let down = { (a: ViewSpacing, b: ViewSpacing) in Double(a.distance(to: b, along: .vertical)) }
     let across = Double(box.distance(to: box, along: .horizontal))
     print(label, "box", down(box, box), across, 0.0, 0.0)
-    for (view, font) in zip(subviews.dropFirst(), fonts) {
+    for (view, name) in zip(subviews.dropFirst(), labels) {
       let text = view.spacing
       let height = Double(view.sizeThatFits(.unspecified).height)
       let below = down(subviews[1].spacing, text)
-      print(label, font.0, down(box, text), down(text, box), below, height)
+      print(label, name, down(box, text), down(text, box), below, height)
     }
-    for (view, name) in zip(subviews.dropFirst(1 + fonts.count), rows) {
+    for (view, name) in zip(subviews.dropFirst(1 + labels.count), rows) {
       let row = view.spacing
       let below = down(subviews[1].spacing, row)
       print(label, "row:" + name, down(box, row), down(row, box), below, down(row, row))
@@ -71,6 +72,7 @@ struct Probe: Layout {
         let probe = Probe(label: "\(index) \(scale)") {
           Rectangle()
           ForEach(0..<fonts.count, id: \.self) { Text("Ag").font(fonts[$0].1) }
+          Text("Ag")
           ForEach(rows, id: \.self) { row in
             HStack { ForEach(row.split(separator: "+"), id: \.self) { part(String($0)) } }
           }
