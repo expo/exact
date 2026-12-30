@@ -193,3 +193,30 @@ fn seeded_a_window_fills_its_monitor_and_comes_back() -> Result<()> {
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn the_awning_moves_the_lower_corners_on_the_window() -> Result<()> {
+    const PAGE: &str = r##"component App:
+  view:
+    column width=400 height=300 background-color="white":
+      box position="absolute" left=100 top=50 width=200 height=80 background-color="#ff0000" transform="skewX(-3deg) scaleY(1.06)" transform-origin="50% 0"
+"##;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        let scale = GetDpiForWindow(window.hwnd) as f64 / 96.;
+        let px = |n: i32| (n as f64 * scale).round() as i32;
+        until("the red awning", || {
+            let dc = GetDC(Some(window.hwnd));
+            let color = |x, y| GetPixel(dc, px(x), px(y)).0;
+            let shown = color(98, 52) == 0xffffff
+                && color(298, 52) == 0xff
+                && color(98, 132) == 0xff
+                && color(298, 132) == 0xffffff;
+            ReleaseDC(Some(window.hwnd), dc);
+            shown.then_some(())
+        });
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}

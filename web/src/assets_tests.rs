@@ -809,3 +809,26 @@ expect({{alt:'','aria-hidden':false}},{{'aria-hidden':false,'aria-label':''}});"
         include_str!("symbol.js")
     ));
 }
+
+#[test]
+fn shared_action_calls_supply_images_without_component_frames() {
+    let source = format!(
+        r#"component App:
+  state selected = "assets/start"
+  action pick(path: string):
+{}    selected = path
+  action tap:
+    pick("assets/chosen")
+  view:
+    column:
+      image selected alt="Choice" width=32 height=32
+      button "Pick" press=tap
+"#,
+        (0..14)
+            .map(|n| format!("    let n{n} = {n}\n"))
+            .collect::<String>()
+    );
+    let (mut found, _) = walk_images(&source);
+    found.sort();
+    assert_eq!(found, ["assets/chosen", "assets/start"]);
+}
