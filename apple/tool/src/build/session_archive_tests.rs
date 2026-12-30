@@ -954,8 +954,17 @@ fn only_reading_pointer_fields_links_touch_facts_or_history() {
         ("contextmenu", "width", false, true),
     ] {
         let plan = contract::compile(&format!(
-            "component Pad:\n  state n = 0\n  action read(e: PointerEvent):\n    n = e.{field}\n  view:\n    view {event}=read\n"
-        )).unwrap();
+            r#"component Pad:
+  state n = 0
+  action over(inside: bool, e: PointerEvent):
+    n = e.width
+  action read(e: PointerEvent):
+    n = e.{field}
+  view:
+    view hover=over {event}=read
+"#
+        ))
+        .unwrap();
         let mut hooks = SwiftHooks::default();
         hooks.select_plan_readers(&plan, &Selected::default(), false);
         let mut files = Vec::new();
@@ -994,6 +1003,35 @@ fn only_reading_pointer_fields_links_touch_facts_or_history() {
                 "{event} {field}"
             );
         }
+    }
+}
+
+#[test]
+fn a_hover_target_does_not_require_touch_measurements() {
+    for (reader, needs_facts) in [
+        (
+            "action touch(e: PointerEvent):\n    log = e.pointerType",
+            false,
+        ),
+        ("action touch:\n    log = \"down\"", false),
+        ("action touch(e: PointerEvent):\n    log = e.target", true),
+        (
+            "action touch(e: PointerEvent):\n    let saved = e\n    log = saved.target",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = e.target
+  {reader}
+  view:
+    box hover=over pointerdown=touch
+"#
+        ))
+        .unwrap();
+        assert_eq!(plan.reads_touch_facts(), needs_facts, "{reader}");
     }
 }
 

@@ -626,16 +626,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             false,
         ];
         parse_commit(kind, sample, [0.; 2], names, false, |facts| {
-            let session = self.session.as_ref().expect("mounted target");
-            self.plan
-                .optional_fields("PointerEvent")
-                .filter_map(|name| match name {
-                    "isPrimary" | "characterRange" => None,
-                    "samples" => Some(Value::list(Vec::new())),
-                    _ => Some(session.pointer_field(name, || Some(id), [0.; 2], facts.flags)),
-                })
-                .collect()
+            self.crossing_fields(Some(id), facts.flags)
         })
+    }
+
+    // Hover can add fields to the shared record even when the app never reads
+    // them on a touch or menu. Fill those slots without measuring a contact.
+    fn crossing_fields(&self, hover: Option<SlotId>, flags: u8) -> Vec<Value> {
+        if !cfg!(any(exact_hover_pointer, test)) || cfg!(exact_host_appkit) {
+            return Vec::new();
+        }
+        let session = self.session.as_ref().expect("mounted target");
+        self.plan
+            .optional_fields("PointerEvent")
+            .filter_map(|name| match name {
+                "isPrimary" | "characterRange" => None,
+                "samples" => hover.map(|_| Value::list(Vec::new())),
+                _ => Some(session.pointer_field(name, || hover, [0.; 2], flags)),
+            })
+            .collect()
     }
 
     fn pointer_fields(&self, target: Target, facts: PointerFacts) -> Vec<Value> {
@@ -654,8 +663,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 })
                 .collect();
         }
-        let _ = (target, facts);
-        Vec::new()
+        let _ = target;
+        self.crossing_fields(None, facts.flags)
     }
 
     pub(super) fn gesture_args(

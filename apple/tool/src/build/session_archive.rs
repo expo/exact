@@ -175,7 +175,7 @@ impl SessionArchive {
             hover_pointer: super::hover_look::pointer(plan),
             pointer_events: exact_core_plan::pointer_events(plan),
             pointer_samples: plan.names_samples(),
-            touch_facts: crate::selection::touch_facts(plan),
+            touch_facts: plan.reads_touch_facts(),
             context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
