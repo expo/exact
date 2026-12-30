@@ -195,7 +195,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .then(|| state.data.as_ref()?.mutation_rows())
             .flatten();
         #[cfg(exact_confirm_leave)]
-        let mut departing = Vec::new();
+        let mut departing = None;
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 #[cfg(exact_confirm_leave)]
@@ -736,8 +736,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     .as_ref()
                     .is_some_and(|r| r.departure.is_some())
             {
-                departing = guards::departures(&self.plan, state, &staging.candidate.changes, turn);
-                if !departing.is_empty() {
+                let changes = &staging.candidate.changes;
+                let visits = guards::departures(&self.plan, state, changes, turn);
+                if !visits.is_empty() {
+                    let slot = self.plan.router.unwrap().0 as usize;
+                    departing = Some((visits, changes[&slot].clone()));
                     // Roll back the entire proposal, including writes made alongside navigation.
                     return Err(CoreFault::InvalidPlan);
                 }
@@ -1203,14 +1206,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .as_mut()
             .and_then(|r| r.departure.as_mut())
         {
-            check.withheld = !departing.is_empty();
-            if check.withheld {
-                check.visits = departing;
+            check.withheld = departing.is_some();
+            if let Some((visits, target)) = departing {
+                // The question already on screen describes the first move.
+                if check.target.is_none() {
+                    check.ticket += 1;
+                    check.visits = visits;
+                    check.target = Some(target);
+                }
                 return Ok(Vec::new());
             }
             if let Ok((_, written)) = &result {
                 if self.plan.router.is_some_and(|id| written.contains(&id)) {
                     check.visits.clear();
+                    check.target = None;
                 }
             }
         }

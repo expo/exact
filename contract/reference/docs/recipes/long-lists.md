@@ -167,7 +167,7 @@ export function loadWindow(cursor: number) {
 
 - The list keeps the rows on screen in place when rows arrive or leave above
   them, at rest and while the reader scrolls. The app does not save or restore
-  a position.
+  a position. If a row on screen unfolds or grows, the rows below it move down.
 - Let each window overlap the one before it by several screens, and give an
   entry the same key in both. A row on screen can only stay if the next window
   has it.

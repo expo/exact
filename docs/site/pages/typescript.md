@@ -304,7 +304,7 @@ export function messages(channel: string): AsyncIterator<string[]> {
 
 In the root component, read the list while the account is signed in.
 
-```contract
+```text
 resource list = messages("general") when account.state == "signed-in" as shape string[] else empty()
 ```
 
