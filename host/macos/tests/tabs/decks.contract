@@ -43,6 +43,7 @@ component App:
         if accounts < 2:
           footer testId="sync":
             column background-color="-exact-secondary-background":
+              link "Sync now" href="/deck/41" testId="refresh" height=44
               text (renamed ? "Synced" : "Last sync today") font-size=42
         row role="toolbar" toolbarPlacement="bottom" testId="pinned" padding-bottom=(accounts == 1 ? 40 : 0):
           button "Account" testId="account" contextmenu=rename contextPopover="options" font-size=42 aria-keyshortcuts="Mod+J" press=account

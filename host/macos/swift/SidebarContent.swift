@@ -180,6 +180,10 @@ private final class SidebarContent: NSView {
   return content.pane(at: point)
 }
 
+@MainActor func resizeSidebarDocument(_ list: MacTabList) {
+  list.enclosingScrollView?.superview?.needsLayout = true
+}
+
 @MainActor func sidebarContainer(_ scroll: NSScrollView, _ list: MacTabList) -> NSView {
   SidebarContent(scroll, list)
 }

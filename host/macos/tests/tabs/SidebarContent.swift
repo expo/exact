@@ -30,28 +30,46 @@ extension ExactMacAppDelegate {
     // The offscreen window never receives AppKit’s key-window notification.
     host.isWindowKey = true
     let link = test.view("link")!
-    func mouse(_ type: NSEvent.EventType) -> NSEvent {
-      let box = frame(type == .rightMouseDown ? account : link)
-      return NSEvent.mouseEvent(
+    func mouse(_ type: NSEvent.EventType, _ box: NSRect) -> NSEvent {
+      NSEvent.mouseEvent(
         with: type, location: NSPoint(x: box.midX, y: box.midY), modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
     }
     func text(_ name: String) -> String? { test.id(name).flatMap { host.snapshot?.text($0) } }
-    host.mouseMoved(with: mouse(.mouseMoved))
+    for pane in [headerPane, footerPane, test.view("pinned")!.superview!] {
+      expect(
+        pane.trackingAreas.contains { $0.owner === host && $0.options.contains(.mouseMoved) },
+        "missing pointer tracking on \(pane)")
+    }
+    host.mouseMoved(with: mouse(.mouseMoved, frame(link)))
     expect(text("hover") == "Over", "profile hover \(frame(link))")
-    let click = mouse(.rightMouseDown)
+    let click = mouse(.rightMouseDown, frame(account))
     host.contentHit(at: click.locationInWindow)?.rightMouseDown(with: click)
     let menus = host.menuHostStorage as! MacMenuHost
     expect(menus.activeContextMenu?.items.map(\.title) == ["Refresh profile"], "Account menu")
     menus.activeContextMenu!.performActionForItem(at: 0)
-    let down = mouse(.leftMouseDown)
-    let hit = host.contentHit(at: down.locationInWindow)
-    expect(hit === link && host.currentCursor === NSCursor.pointingHand, "profile target")
-    hit?.mouseDown(with: down)
-    hit?.mouseUp(with: mouse(.leftMouseUp))
+    // An unordered window drops mouse clicks. Dispatch to the responder at each hit.
+    func clickLink(_ view: NSView) {
+      let box = frame(view)
+      let down = mouse(.leftMouseDown, box)
+      let hit = host.contentHit(at: down.locationInWindow)
+      expect(hit === view, "link hit \(String(describing: hit)) at \(box)")
+      hit?.mouseDown(with: down)
+      hit?.mouseUp(with: mouse(.leftMouseUp, box))
+    }
+    expect(host.currentCursor === NSCursor.pointingHand, "profile cursor")
+    clickLink(link)
     expect(text("url") == "/deck/42", "profile link")
     window.layoutIfNeeded()
+    let group = list.item(atRow: 2)!
+    let expanded = footerPane.frame.minY
+    list.collapseItem(group)
+    window.layoutIfNeeded()
+    expect(footerPane.frame.minY < expanded, "footer stayed below the collapsed decks")
+    list.expandItem(group)
+    window.layoutIfNeeded()
+    expect(footerPane.frame.minY == expanded, "footer did not follow the expanded decks")
     let pinned = frame(account)
     footer.scrollToVisible(footer.bounds)
     let last = list.convert(list.rect(ofRow: list.numberOfRows - 1), to: nil)
@@ -61,6 +79,19 @@ extension ExactMacAppDelegate {
       last.minY >= frame(footer).maxY && frame(footer).minY >= pinned.maxY
         && frame(clip).contains(frame(footer)) && frame(clip).contains(last),
       "last \(last) footer \(frame(footer)) account \(pinned)")
+    let point = NSPoint(x: last.midX, y: last.midY)
+    let root = window.contentView!
+    let hit = root.hitTest(root.superview!.convert(point, from: nil))
+    expect(hit?.isDescendant(of: list) == true && list.target === sidebar, "outline responder")
+    let row = list.row(at: list.convert(point, from: nil))
+    expect(row == list.numberOfRows - 1, "last row hit \(row)")
+    _ = sidebar.outlineView(list, selectionIndexesForProposedSelection: [row])
+    expect(text("url") == "/deck/39", "last deck \(text("url") ?? "-")")
+    window.layoutIfNeeded()
+    footer.scrollToVisible(footer.bounds)
+    clickLink(test.view("refresh")!)
+    expect(text("url") == "/deck/41", "footer link")
+    expect(!window.isVisible, "pointer test showed the window")
     func containsAccount(_ element: Any) -> Bool {
       guard let item = element as? NSAccessibilityProtocol else { return false }
       return item.accessibilityLabel() == "Account"

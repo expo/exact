@@ -197,6 +197,7 @@ component App:
         .contains(&"exact_mac_sidebar_sections"));
     let links = emit_links(&selected).1;
     assert!(links.contains("class SidebarHeading"));
+    assert!(!links.contains("list.enclosingScrollView?.superview?.needsLayout"));
     assert!(!links.contains("class SidebarContent"));
     assert!(!selected
         .archive_plan
@@ -209,10 +210,26 @@ component App:
         .archive_plan
         .product_rustflags()
         .contains(&"exact_sidebar_content"));
-    assert!(emit_links(&selected).1.contains("class SidebarContent"));
-    let mut origin = selected;
+    let mut content = selected;
+    content.native_chain = true;
+    let links = emit_links(&content).1;
+    assert!(links.contains("class SidebarContent"));
+    assert!(links.contains("list.enclosingScrollView?.superview?.needsLayout"));
+    assert!(links.contains("content.splitOwner != nil && content.split == nil"));
+    let mut origin = content;
     origin.origin = true;
     assert!(!emit_links(&origin).1.contains("class SidebarContent"));
+}
+
+#[test]
+fn inspector_geometry_requires_a_sheet_sample_without_sidebar_content() {
+    let cfg = MacosAppConfig::defaults_for("inspector");
+    let plan = contract::compile(include_str!("../mail/inspector.contract")).unwrap();
+    let selected = select_for_plan(&plan, &cfg, true);
+    assert!(selected.native_chain && selected.route_inspectors);
+    let links = emit_links(&selected).1;
+    assert!(links.contains("allocation.hierarchy.submit("));
+    assert!(!links.contains("content.splitOwner != nil && content.split == nil"));
 }
 
 #[test]
