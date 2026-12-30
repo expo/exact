@@ -35,7 +35,9 @@ struct ExactWindowFrames {
   if let monitor = view.window?.screen ?? NSScreen.main {
     let id =
       monitor.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! CGDirectDisplayID
-    precondition(display == displayOrientation(monitor.frame.size, CGDisplayRotation(id)))
+    var expected = displayOrientation(monitor.frame.size, CGDisplayRotation(id))
+    if #available(macOS 26, *) { expected |= 1 << 28 }
+    precondition(display == expected)
   }
   precondition(!hasScreen, "orientation alone must leave the screen insets absent")
   if hasScheme { view.schemes.append(dark) }
