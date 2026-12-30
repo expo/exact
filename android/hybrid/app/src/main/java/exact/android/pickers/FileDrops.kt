@@ -12,18 +12,18 @@ import kotlin.concurrent.thread
 internal const val FILE_DROPS = true
 
 open class DropHost : SelectHost() {
-    internal val dropFilters = HashMap<Int, String>()
+    internal val dropFilters = HashMap<Int, DropFilter>()
 }
 
 internal fun SceneState.readDrops(buf: ByteBuffer) {
     if (buf.remaining() < 4 || buf.getInt(buf.position()) != 0x504f5244) return // DROP
     buf.int
     dropFilters.clear()
-    repeat(buf.int) { dropFilters[buf.int] = readUtf8(buf) }
+    repeat(buf.int) { dropFilters[buf.int] = DropFilter(readUtf8(buf)) }
 }
 
-internal data class DropHit(val id: Int, val generation: Int, val filter: String, val x: Float, val y: Float) {
-    val accept = FileAccept(filter.split(',').joinToString(",") {
+internal class DropFilter(val value: String) {
+    val accept = FileAccept(value.split(',').joinToString(",") {
         when (it.trim().lowercase()) {
             "files", "x-exact/file" -> "*/*"
             else -> it
@@ -31,7 +31,11 @@ internal data class DropHit(val id: Int, val generation: Int, val filter: String
     })
 }
 
-private class DropPath(val scene: SceneState) : HashSet<Int>() {
+internal class DropHit(val id: Int, val generation: Int, val filter: DropFilter, val x: Float, val y: Float) {
+    fun same(other: DropHit) = id == other.id && generation == other.generation
+}
+
+internal class DropPath(val scene: SceneState) : HashSet<Int>() {
     val hits = ArrayList<DropHit>()
 }
 
@@ -76,20 +80,22 @@ internal class FileDrops(
     private val send: (DropHit, Int, String, (Boolean) -> Unit) -> Unit,
 ) {
     private var types = emptyList<String>()
+    private var offer = ""
     private var entered = emptyList<DropHit>()
     private var pending: DropHit? = null
     private val delivered = ArrayList<PickedFiles>()
+    private var lifetime = Any()
     private var x = 0f
     private var y = 0f
 
-    private fun wire(hit: DropHit) = "Files${types.joinToString("") { ",$it" }}\n$x\n$y\n${hit.x}\n${hit.y}\n"
+    private fun wire(hit: DropHit) = "$offer\n$x\n$y\n${hit.x}\n${hit.y}\n"
 
     private fun leave(hit: DropHit) = send(hit, LEAVE, wire(hit)) {}
 
     private fun change(next: List<DropHit>) {
-        entered.filter { old -> next.none { it.id == old.id && it.generation == old.generation } }.forEach(::leave)
+        for (hit in entered) if (next.none(hit::same)) leave(hit)
         for (hit in next.asReversed()) {
-            if (entered.none { it.id == hit.id && it.generation == hit.generation }) send(hit, ENTER, wire(hit)) {}
+            if (entered.none(hit::same)) send(hit, ENTER, wire(hit)) {}
         }
         entered = next
     }
@@ -103,13 +109,14 @@ internal class FileDrops(
                 types = (0 until description.mimeTypeCount).map {
                     Intent.normalizeMimeType(description.getMimeType(it)).orEmpty()
                 }.filter { '/' in it && !it.contains(',') && it.none(Char::isISOControl) }.distinct()
-                return scene.dropFilters.isNotEmpty() && types.isNotEmpty()
+                offer = types.joinToString(",", prefix = "Files,")
+                return types.isNotEmpty() && scene.dropFilters.values.any { types.all(it.accept::mayTake) }
             }
             DragEvent.ACTION_DRAG_LOCATION, DragEvent.ACTION_DROP -> {
                 val density = activity.resources.displayMetrics.density
                 x = event.x / density
                 y = event.y / density
-                change(hits(x, y).filter { types.all(it.accept::mayTake) })
+                change(hits(x, y).filter { types.all(it.filter.accept::mayTake) })
                 if (event.action == DragEvent.ACTION_DROP) return drop(event)
                 for (hit in entered) send(hit, OVER, wire(hit)) {}
             }
@@ -133,10 +140,11 @@ internal class FileDrops(
             finish(hit, null, false)
             return false
         }
-        val resolver = activity.applicationContext.contentResolver
-        val root = File(activity.cacheDir, "tmp/picked")
         thread(name = "ExactFiles") {
-            val result = runCatching { resolver.copyFiles(uris, hit.accept, root) }
+            val result = runCatching {
+                val resolver = activity.applicationContext.contentResolver
+                resolver.copyFiles(uris, hit.filter.accept, File(activity.cacheDir, "tmp/picked"))
+            }
             activity.runOnUiThread {
                 release()
                 finish(hit, result.getOrNull(), result.exceptionOrNull() is RefusedFile)
@@ -146,12 +154,17 @@ internal class FileDrops(
     }
 
     private fun finish(hit: DropHit, files: PickedFiles?, refused: Boolean) {
+        if (pending !== hit) {
+            files?.discard()
+            return
+        }
+        pending = null
         val node = scene.nodes[hit.id]
-        val live = pending === hit && !activity.isDestroyed && node?.generation == hit.generation &&
-            !node.isDisabled && !node.inert && scene.dropFilters[hit.id] == hit.filter
-        if (pending === hit) pending = null
+        val live = !activity.isDestroyed && node?.generation == hit.generation &&
+            !node.isDisabled && !scene.isHiddenByCoverOrInert(hit.id) && scene.dropFilters[hit.id]?.value == hit.filter.value
         if (!live) {
             files?.discard()
+            if (node?.generation == hit.generation && !activity.isDestroyed) leave(hit)
             return
         }
         if (files == null) {
@@ -159,12 +172,14 @@ internal class FileDrops(
             if (!refused) send(hit, FILE_ERROR, "") {}
             return
         }
+        val page = lifetime
         send(hit, DROP, wire(hit) + files.value) { taken ->
-            if (taken && !activity.isDestroyed) delivered.add(files) else files.discard()
+            if (page === lifetime && taken && !activity.isDestroyed) delivered.add(files) else files.discard()
         }
     }
 
     fun close() {
+        lifetime = Any()
         pending = null
         entered = emptyList()
         delivered.forEach { it.discard() }

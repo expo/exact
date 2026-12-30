@@ -1172,6 +1172,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/PointersStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/UniformStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FileDropsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FilePickerStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/RevealResultsStub.kt"))

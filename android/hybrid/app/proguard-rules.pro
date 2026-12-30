@@ -30,6 +30,7 @@
 -keep class exact.android.InterestKt
 -keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.DropHost
 -keep class exact.android.FileInputHost
 -keep class exact.android.ShowPickerKt
 -keep class exact.android.TimePickerKt

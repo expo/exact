@@ -49,6 +49,7 @@ FieldCommandsStubKt.class
 FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
+FileDropsStubKt.class
 FilePickerStubKt.class
 FocusGroupsStubKt.class
 FocusPairsStubKt.class

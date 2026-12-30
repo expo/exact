@@ -34,6 +34,7 @@ printf '%s' "$rustflags""#
         String::from_utf8(out.stdout).unwrap()
     };
     let built = [
+        "--has-file-drops",
         "--has-sizing-titles",
         "--has-select",
         "--has-live-options",
@@ -67,6 +68,7 @@ printf '%s' "$rustflags""#
     assert_eq!(
         built,
         [
+            "--cfg exact_android_file_drops --cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error ",
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
             "--cfg exact_live_options ",

@@ -151,7 +151,14 @@ fn android_and_mac_file_drop_targets_admit_import_errors() {
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     for host in ["ios", "android", "linux", "macos"] {
         let local = r#"dropAccept="x-exact/card" error=failed"#;
-        let out = check(host, if matches!(host, "macos" | "android") { local } else { files });
+        let out = check(
+            host,
+            if matches!(host, "macos" | "android") {
+                local
+            } else {
+                files
+            },
+        );
         let refusal = finding(&out, "handlers.drop-error").expect(host);
         assert!(refusal.message.contains("Remove `error`"), "{refusal:?}");
     }

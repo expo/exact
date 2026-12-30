@@ -153,11 +153,29 @@ class FilePickerTest {
         val b = provider.add("png2", "two.png")
         val csv = provider.add("csv", "data.csv")
         val broken = provider.add("broken", "bad.png")
-        scene.dropFilters[INPUT] = "image/*"
+        val buffer = ByteBuffer.allocate(23).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putInt(0x504f5244).putInt(1).putInt(INPUT).putInt(7).put("image/*".toByteArray())
+        scene.readDrops(buffer.flip() as ByteBuffer)
+        scene.roots = intArrayOf(INPUT)
+        scene.nodes.getValue(INPUT).apply {
+            width = 100f
+            height = 100f
+            flags = 0
+        }
+        var denied = true
         var grants = 0
         var releases = 0
-        val drops = FileDrops(activity, scene, { _, _ -> listOf(DropHit(INPUT, GENERATION, "image/*", 1f, 2f)) },
-            { grants++; { releases++ } }) { _, kind, value, done ->
+        val drops = FileDrops(activity, scene, { x, y ->
+            val path = DropPath(scene)
+            hitTestScene(scene, 0, { null }, x, y, over = path)
+            path.hits
+        }, {
+            if (denied) null else {
+                grants++
+                val release = { releases += 1 }
+                release
+            }
+        }) { _, kind, value, done ->
             sent += listOf(kind) to value
             done(true)
         }
@@ -171,14 +189,20 @@ class FilePickerTest {
                     DragEvent.ACTION_DROP, DragEvent.ACTION_DRAG_ENDED)) {
                 val e = ReflectionHelpers.callStaticMethod<DragEvent>(DragEvent::class.java, "obtain")
                 ReflectionHelpers.setField(e, "mAction", action)
+                ReflectionHelpers.setField(e, "mX", 10f)
+                ReflectionHelpers.setField(e, "mY", 20f)
                 ReflectionHelpers.setField(e, "mClipDescription", clip.description)
                 if (action == DragEvent.ACTION_DROP) ReflectionHelpers.setField(e, "mClipData", clip)
                 drops.drag(e)
-                if (action == DragEvent.ACTION_DROP) assertEquals(grants - 1, releases)
+                if (action == DragEvent.ACTION_DROP && !denied) assertEquals(grants - 1, releases)
             }
             settle(before)
             assertEquals(grants, releases)
         }
+        drag(b)
+        assertEquals(listOf(33, 34, 35, FILE_ERROR), sent.flatMap { it.first })
+        assertEquals(0, left())
+        denied = false
         drag(csv)
         assertEquals(listOf(33, 34, 35), sent.flatMap { it.first })
         assertEquals(0, left())

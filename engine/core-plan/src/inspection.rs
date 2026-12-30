@@ -40,7 +40,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let preview = links.preview(host);
     let file_targets = match host {
         AndroidCanvas => cfg!(any(not(exact_core_product), exact_android_file_drops)),
-        AppKit | UIKit => cfg!(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops)),
+        AppKit | UIKit => cfg!(any(
+            not(exact_core_product),
+            exact_core_dynamic,
+            exact_mac_file_drops
+        )),
         _ => false,
     };
     let controls = || SELECT & links.property_mask & CONTROLS != 0;

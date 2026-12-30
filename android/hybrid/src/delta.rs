@@ -1255,6 +1255,14 @@ impl Session {
         #[cfg(all(exact_native, any(exact_material_backdrop, not(target_os = "android"))))]
         push_records(&mut buf, u32::from_le_bytes(*b"BLUR"), &backdrops);
         #[cfg(all(exact_native, exact_android_file_drops))]
+        if whole
+            || !removed.is_empty()
+            || _rev.is_some_and(|r| {
+                !r.drop_targets.is_empty()
+                    || r.removals
+                        .iter()
+                        .any(|row| row.table == Table::DropTarget as u32)
+            })
         {
             let targets = self.snapshot.rows::<exact_scene::DropTarget>();
             push_u32(&mut buf, u32::from_le_bytes(*b"DROP"));

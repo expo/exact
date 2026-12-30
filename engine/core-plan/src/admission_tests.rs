@@ -535,11 +535,7 @@ fn apple_and_android_hosts_take_file_filters_on_native_drop_targets() {
                 accepted,
                 "files" | "text/csv" | "text/csv,.csv" | "image/*, .csv"
             );
-            let expected = if filter {
-                None
-            } else {
-                gap
-            };
+            let expected = if filter { None } else { gap };
             assert_eq!(missing.get("value.prop.dropAccept"), expected, "{accepted}");
         }
     }

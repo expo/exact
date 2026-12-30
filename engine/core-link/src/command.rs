@@ -58,12 +58,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-field-commands", link::plan_uses_field_commands),
     ("--has-field-decorations", features::field_decorations),
     ("--has-field-sizing", link::plan_uses_growing_textarea),
-    ("--has-file-drops", |plan| {
-        plan.bindings.iter().any(|b| {
-            b.is_prop(PropId::DropAccept)
-                && b.direct_text(plan).is_some_and(features::file_drop_filter)
-        })
-    }),
+    ("--has-file-drops", features::needs_file_drops),
     ("--has-file-input", features::needs_file_picker),
     ("--has-focus-groups", link::plan_uses_focus_groups),
     ("--has-focus-pairs", link::plan_uses_focus_pairs),

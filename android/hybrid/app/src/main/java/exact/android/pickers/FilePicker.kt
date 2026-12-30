@@ -32,7 +32,7 @@ internal const val FILE_ERROR = 73
 
 internal class FileInput(val generation: Int, val accept: String, val multiple: Boolean, var caption: String)
 
-// Only products with a file input add this state to the scene.
+// The picker and file drops share the file provider and copy lifetime.
 open class FileInputHost : DropHost() {
     internal val fileInputs = HashMap<Int, FileInput>()
 }
@@ -131,7 +131,7 @@ internal fun ContentResolver.copyFiles(files: List<Uri>, accept: FileAccept, roo
     try {
         if (!directory.mkdirs()) throw IOException("Cannot make a folder for the files")
         val names = ArrayList<String>()
-        val fields = files.flatMapIndexed { index, uri ->
+        val types = files.map { uri ->
             // Another app can answer the intent. A `file:` URI could name the app's own files.
             if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("The file has no provider")
             val shown = query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
@@ -139,7 +139,13 @@ internal fun ContentResolver.copyFiles(files: List<Uri>, accept: FileAccept, roo
             }
             val name = leaf(shown).also(names::add)
             val mime = getType(uri)?.ifEmpty { null } ?: "application/octet-stream"
+            if ('\u0000' in mime) throw IOException("Invalid media type")
             if (!accept.takes(name, mime)) throw RefusedFile()
+            mime
+        }
+        val fields = files.flatMapIndexed { index, uri ->
+            val name = names[index]
+            val mime = types[index]
             val copy = File(directory, copyName(index, name))
             val input = openInputStream(uri) ?: throw IOException("The provider has no file")
             val size = input.use { from -> copy.outputStream().use { from.copyTo(it) } }

@@ -39,6 +39,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "FieldCommandsStubKt.class",
         "FieldDecorationsStubKt.class",
         "FieldSchemeStubKt.class",
+        "FileDropsStubKt.class",
         "FilePickerStubKt.class",
         "FocusGroupsStubKt.class",
         "FocusPairsStubKt.class",
