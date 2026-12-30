@@ -146,7 +146,7 @@ extension SessionView {
     var readers: [() -> Void] = []
     let grid = PixelGrid(scale: textScale)
     let newScale = grid.scale != placementScale
-    let hasSurfaces = routeOwners.hasMounts || appHasDialogSurfaces(self)
+    let hasSurfaces = hasTemplates(snapshot) || routeOwners.hasMounts || appHasDialogSurfaces(self)
     var resnapRoots: [UInt32] = []
     func markScrollAncestors(_ ids: some Sequence<UInt32>) {
       var seen = Set<UInt32>()
@@ -428,14 +428,18 @@ extension SessionView {
             direct
             ? (upInert || ((snapshot.node(id)?.flags ?? 0) & SceneFlag.authoredInert) != 0)
             : snapshot.inert(id)
-          let hidden = upHidden || (hasHidden && snapshot.hiddenRoots.contains(id))
+          let hidesChildren = upHidden || (hasHidden && snapshot.hiddenRoots.contains(id))
+          let hidden =
+            hidesChildren && (!macosHasImageRole || upHidden || snapshot.hiddenByAuthor(id))
           if !set.contains(id)
             && (placementSet.contains(id)
               || !applyInheritedState(id, snapshot, inert: inert, hidden: inert || hidden))
           {
             set.insert(id)
           }
-          snapshot.withChildren(id) { for child in $0 { stack.append((child, inert, hidden)) } }
+          snapshot.withChildren(id) {
+            for child in $0 { stack.append((child, inert, hidesChildren)) }
+          }
         }
         touched = set.union(seen)
       }
@@ -470,6 +474,7 @@ extension SessionView {
           || macDrawsTextAlone(self, snapshot, node)
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
+          || macTemplateScale(snapshot, id) != nil
           ? .view : snapshot.tier(node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
@@ -506,8 +511,12 @@ extension SessionView {
         continue
       }
       if previous == nil { newlyMountedIds.append(id) }
+      // Hiding an image can change a toolbar or grid stop while its children stay hidden.
+      let member = macosHasImageRole && MacKeyGroups.enabled ? view as? SceneControlView : nil
+      let wasHidden = member?.axHidden
       try configureView(
         view, id: id, node: node, snapshot: snapshot, fonts: &fonts, fresh: fresh)
+      if member?.axHidden != wasHidden { focusTopologyChanged = true }
       // A text edit or resize can reveal a link behind an ellipsis without
       // changing the link control's own empty frame.
       if MacInlineRuns.enabled, macosHasLinks,
@@ -584,6 +593,12 @@ extension SessionView {
     for id in placementIds {
       guard let view = views[id], let node = snapshot.node(id) else { continue }
       placedCount += 1
+      // Descendants use this container for placement, even under a hidden ancestor.
+      if macTemplateScale(snapshot, id) != nil {
+        view.removeFromSuperview()
+        view.frame = CGRect(origin: .zero, size: node.frame.size)
+        continue
+      }
       let z = mountedRank(node, snapshot)
       if z != 0 { inOrder = false }
       if let layer = view.layer, layer.zPosition != z {
@@ -1340,6 +1355,7 @@ func macTextAlignment(_ style: ExactSceneTextStyle?) -> NSTextAlignment {
 /// The AX API mapping of https://www.w3.org/TR/core-aam-1.2/; an unnamed region is no landmark.
 func mapAppKitRole(_ role: SceneRole, pressable: Bool, named: () -> Bool = { true }) -> MacAXRole {
   if role == .region { return (.group, named() ? .init(rawValue: "AXLandmarkRegion") : nil) }
+  if macosHasImageRole && role == .image { return (.image, nil) }
   if let mapped = axRoles[role] { return mapped }
   return (pressable && role != .group && role != .dialog ? .button : .group, nil)
 }

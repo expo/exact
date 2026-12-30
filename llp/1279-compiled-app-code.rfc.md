@@ -5,7 +5,7 @@
 **Systems:** App sources, the TypeScript carrier, grants, host services, platform builders, delivery, the web publisher
 **Related:** LLP 1172 (P1, P3, P9, P11, P12, P15, P17, P18), LLP 1172.005 (E19, E20), LLP 1172.008.003 (D3), LLP 1172.010 (E11), LLP 1172.014 (E7), LLP 1172.026 (§3.2, §8), LLP 1177.010, LLP 1198.001 (D2), LLP 1208 (D1, D6), LLP 1208.001, LLP 1229 (D1, D2), LLP 1279.000, LLP 1279.001
 **Scope:** The foundations for app code in languages other than TypeScript: how it is compiled and run, how it exchanges data with Exact and TypeScript, and what an edit costs in time and disk. LLP 1279.000 says what such code can do. Implementer: the app-code lane. First consumer: `apps/caltrain`. Games and per-frame drawing stay as they are.
-**Governs:** `app-library/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `web/src/app_data_code.rs`
+**Governs:** `app-library/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `web/src/app_data_code.rs`, `js/api/src/direct.rs`, `js/ts-build/src/direct.rs`, `js/ibex/src/capsec_direct.rs`
 
 ## Properties
 
@@ -40,7 +40,7 @@ either would leave four questions open:
 - **Trust.** `app.ts` cannot open a socket without a grant. Rust linked into the app can.
 - **Iteration.** Seeing an edit to Rust on a phone takes a native build and an install.
 - **Data.** Ibex can share tables and bytes with native code without copying. Exact has the format of those tables, in
-  `js/value/src/slab.rs` and, for the web's collections, `store/collection-host/typed-slab.js`. No app code uses it.
+  `app-library/slab/src/lib.rs`, `js/value/src/slab.rs`, and, for the web's collections, `store/collection-host/typed-slab.js`. On macOS, iOS, Android, and the web, `app.rs` reads those tables directly in direct calls and through `EXACT_CALL` views.
 - **Languages.** Each language could get its own binding, and each binding its own faults.
 
 ## Design
@@ -111,6 +111,7 @@ typedef struct {
 **A function is called directly.** The build generates its C declaration and a typed import for `app.ts`. It takes records and
 views. It returns a value of fixed size, or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
 Two threads can call it at once, so it keeps nothing between calls. A number other than 0 as its result code becomes an exception in TypeScript.
+On macOS, iOS, Android, and the web, direct functions come from `app.rs` only (`app.c`, `app.swift`, and `app.kt` beside an `app.ts` that imports `"exact:app"` or `"exact:table"` are refused): record types are declared once in `app.contract` (or a file it `use`s), `app.rs` exports direct functions through `exact_app::export!(App: ...; fn_name)` (or `exact_app::export!(direct: fn_name)`) taking `Rows<'_, R>` borrowed for the call so the Rust compiler refuses keeping a view, and `app.ts` imports them from `"exact:app"` alongside `"exact:table"` (re-entering the same table constructor from a row getter on native hosts throws an error). Direct entry validates the IBSL v1 header, schema hash, stride, and length in O(1) while encoders enforce finiteness, bounds, and UTF-8; panics are caught before C (and on the web trap and reopen the Wasm instance on the next call, refusing handles from before the trap); and the SHA-256 digest of each function's canonical types is checked at build time and again when the library opens.
 The limit of 1 µs holds for a native library that is called without JNI. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
 the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls between languages, and this is an exception to it.
 
@@ -122,6 +123,9 @@ the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls 
 
 **On an iPhone 18 Pro Max,** the same example as a release app, three runs. A direct call from TypeScript cost at most 0.03 µs more than the function alone. A source answered in 2.0 to 3.3 µs, or
 3.1 to 4.3 µs at the 95th percentile. With 1,000 calls at once it was 0.2 to 0.4 µs for each.
+
+**In an ordinary app,** a release in which `app.ts` calls a function of `app.rs` with a table. The times include the loop that measures. On a Pixel 10 Pro XL, at the lowest of five rounds in each of two runs, a call with one row took 0.14 µs,
+an empty call 0.11 µs, a function that read 4,096 rows 2.1 µs, and making that table from JavaScript objects 0.17 ms. On an iPad Pro with an M1, over five rounds, they took 0.20 to 0.24 µs, 0.14 to 0.15 µs, 4.1 to 5.3 µs and 0.78 to 0.88 ms.
 
 **Swift, Kotlin and a browser,** on the same Mac with the same example. A source answered in 7.8 µs in Swift, and in 17 to 24 µs in Kotlin through JNI. A direct function in Kotlin cost 0.14 to 0.44 µs more than the function alone.
 In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct function returned in 0.3 µs.
@@ -240,6 +244,7 @@ shared data outside all of them.
   A list or a record inside a row needs a second table, and bytes need a handle of their own.
 - **Ordinary JavaScript objects and strings are not shared.** Ibex moves them, so they are converted. Put large data
   in a table or in bytes.
+- **Screen lists.** A call carries its arguments in one form: the plan's bytes. The library session (and its web carrier) turns a flat-record list parameter from those bytes straight into a table in one pass before handing the call to compiled code, leaving `app.ts` calls untouched. A list over 16 MiB or containing a non-finite number fails that call through the same error reply as any other library failure.
 
 **A trial shows that native code in each language can read a table in place.** Ibex held 4,096 rows. TypeScript passed the table in a direct
 call to the same function in seven languages, each built by its own compiler. The function added price times quantity over the active rows. The test

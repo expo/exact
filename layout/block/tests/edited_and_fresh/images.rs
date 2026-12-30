@@ -45,6 +45,9 @@ pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     if n == natural_heights::TAKING {
         return Some(Rc::new(natural_heights::Taking));
     }
+    if n >= shown_lines::WORD {
+        return Some(Rc::new(shown_lines::Word(n - shown_lines::WORD)));
+    }
     if n >= heights_in_grids::SHORT {
         return Some(Rc::new(heights_in_grids::Short(
             n - heights_in_grids::SHORT,

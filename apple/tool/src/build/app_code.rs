@@ -7,7 +7,7 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    check_sources, detect, detect_for, file, sends, sources, Host, Language,
+    check_sources, detect, detect_for, direct, file, sends, sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -60,7 +60,10 @@ pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
     let Ok(own) = sources(app) else {
         return false;
     };
-    exact_core_plan::app_source_names(plan).any(|name| own.iter().any(|source| source == name))
+    if exact_core_plan::app_source_names(plan).any(|name| own.iter().any(|source| source == name)) {
+        return true;
+    }
+    exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app)
 }
 
 pub fn c_headers(app: &Path, target: &str, minimum: &str) -> Vec<PathBuf> {
