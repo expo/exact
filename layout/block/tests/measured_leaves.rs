@@ -1,6 +1,5 @@
 //! Measured leaves positioned, beside floats and in lines.
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

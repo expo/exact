@@ -22,7 +22,7 @@ use exact_game_native::{Display, Gpu, Shown, Start, VIEW};
 use exact_game_render_core::Renderer;
 use std::path::{Path, PathBuf};
 
-mod support;
+use crate::support;
 
 assets! {
     RED: Picture = "red.png";
