@@ -783,3 +783,46 @@ component App:
     let prompt = r#""local/camera/requestCamera" -> setOf<String>("android.permission.CAMERA")"#;
     assert!(calls.contains(prompt), "{calls}");
 }
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn widgets_and_live_activities_compile_together() {
+    use super::tools;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = root.join("apps/caltrain");
+    let plan = android_plan(&app);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    super::stage_android_native_views(&plan, &app, &out).unwrap();
+    crate::stage_widgets(&app, &plan, &out.join("widgets")).unwrap();
+    let widget = out.join("Widget.kt");
+    std::fs::write(
+        &widget,
+        r#"package exact.android
+open class ExactWidget(kind: String, slug: String)
+class WidgetConfiguration(kind: String, title: String, parameters: List<WidgetParameter>)
+class WidgetParameter(name: String, title: String, rows: List<WidgetRow>, default: String)
+class WidgetRow(value: String, title: String)
+"#,
+    )
+    .unwrap();
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let result = kotlinc()
+        .args(["-no-stdlib", "-no-reflect", "-cp"])
+        .arg(std::env::join_paths([stdlib, tools::android_jar(36, false)]).unwrap())
+        .arg("-d")
+        .arg(out.join("classes"))
+        .arg(root.join("android/hybrid/tests/jvm/live_updates/Host.kt"))
+        .arg(root.join("android/hybrid/app/src/main/java/exact/android/activities/LiveUpdate.kt"))
+        .arg(widget)
+        .arg(out.join("widgets/Declared.kt"))
+        .arg(out.join("activities/Declared.kt"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        tools::diagnostic(&result.stderr)
+    );
+}

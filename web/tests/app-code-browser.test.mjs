@@ -201,15 +201,17 @@ function buildWeb(appDir, outDir, dev) {
   expect(res.exitCode, res.stdout.toString() + res.stderr.toString()).toBe(0);
 }
 
-test('app.rs runs beside a server-driven view under the recorded policy', async () => {
+for (const screen of [true, false]) test(`app.rs runs beside a head script${screen ? ' and a server-driven view' : ''} under the recorded policy`, async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-appcode-screen-'));
   const app = join(work, 'app'), out = join(work, 'site');
   const api = startApiServer();
   let browser;
   try {
-    mkdirSync(app);
-    writeFileSync(join(app, 'app.json'), notesManifest(api.origin));
-    writeFileSync(join(app, 'app.contract'), `${NOTES_CONTRACT}      remote-surface testId="slot":\n        text "Slot"\n`);
+    mkdirSync(join(app, 'assets'), { recursive: true });
+    const head = [{ script: { src: 'assets/setup.js' } }];
+    writeFileSync(join(app, 'app.json'), JSON.stringify({ ...JSON.parse(notesManifest(api.origin)), host: { web: { head } } }));
+    writeFileSync(join(app, 'assets/setup.js'), 'window.ready = true');
+    writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT + (screen ? '      remote-surface testId="slot":\n        text "Slot"\n' : ''));
     writeFileSync(join(app, 'app.rs'), notesAppRs(api.origin));
     const built = Bun.spawnSync([EXACT_BIN, '--static-web', 'build', app, '--out', out, '--json'], { cwd: ROOT });
     expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
@@ -220,12 +222,14 @@ test('app.rs runs beside a server-driven view under the recorded policy', async 
       page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
       page.on('pageerror', (error) => errors.push(String(error)));
       const response = await page.goto(origin);
-      expect(await response.headerValue('content-security-policy')).toContain("'wasm-unsafe-eval'; style-src");
+      expect(await response.headerValue('content-security-policy')).toContain(screen ? "'wasm-unsafe-eval'; style-src" : "'wasm-unsafe-eval'; worker-src");
       await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 0');
       await page.getByTestId('add').click();
       await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 milk');
-      expect(await page.evaluate(() => import('exact-sdui/surface-host').then((library) => typeof library.mountRemoteSurface))).toBe('function');
+      if (screen) expect(await page.evaluate(() => import('exact-sdui/surface-host').then((library) => typeof library.mountRemoteSurface))).toBe('function');
       expect(errors.filter((text) => !text.includes('favicon'))).toEqual([]);
+      expect((await page.goto(`${origin}absent`)).status()).toBe(404);
+      expect(await page.evaluate(() => window.ready)).toBe(true);
     });
   } finally {
     await browser?.close();
