@@ -2,6 +2,7 @@
 //! the author meant. They fail nothing; each names its repair; and what the
 //! compiler cannot see through is given the benefit of the doubt.
 
+use crate::folder::Folder;
 /// The ids and lines of the warnings `src` earns, after checking that it
 /// still compiles: a warning never fails a build. The buttons of these sources need no action.
 pub(crate) fn warned(src: &str) -> Vec<(String, u32)> {
@@ -468,9 +469,7 @@ fn a_builds_text_says_the_literal_colours_in_one_line_and_json_lists_each() {
     let view: String = (0..5)
         .map(|i| format!("  text \"{i}\" color=\"#1234{i:02}\"\n"))
         .collect();
-    let dir = std::env::temp_dir().join(format!("exact-one-scheme-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, screen(&format!("column\n{view}"))).unwrap();
     let run = |json: bool| {
@@ -491,7 +490,6 @@ fn a_builds_text_says_the_literal_colours_in_one_line_and_json_lists_each() {
         .filter(|w| w["id"] == ONE_SCHEME)
         .count();
     let text = String::from_utf8(run(false).stderr).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(listed, 6, "five sites and the closing line: {json}");
     let said: Vec<&str> = text.lines().filter(|l| l.contains(ONE_SCHEME)).collect();
     let file = path.display().to_string();
@@ -507,10 +505,8 @@ fn a_builds_text_says_the_literal_colours_in_one_line_and_json_lists_each() {
         "{text}"
     );
     // One site keeps its own line, whole.
-    std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(&path, screen("text \"a\" color=\"#123456\"")).unwrap();
     let text = String::from_utf8(run(false).stderr).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         text.contains("`#123456` on `color` stays the same in dark mode"),
         "{text}"
@@ -1204,17 +1200,14 @@ const ROUND_BUTTON: &str = "lower-round-button-label";
 
 /// The warnings of an app that uses `exact:content`'s `RoundButton`, as a build prints them:
 /// `body` is the view's lines, indented, from line 8.
-fn warned_circles(name: &str, body: &str) -> Vec<(String, u32, String)> {
+fn warned_circles(body: &str) -> Vec<(String, u32, String)> {
     let src = format!(
         "use RoundButton from \"exact:content\"\ncomponent App\n  state n = 0\n  state title = \"Start quiz\"\n  action go\n    n = n + 1\n  view\n    column\n{body}"
     );
-    let dir = std::env::temp_dir().join(format!("exact-circles-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, &src).unwrap();
     let (result, warnings) = contract::compile_path_all_warned(&path, false);
-    let _ = std::fs::remove_dir_all(&dir);
     if let Err(e) = result {
         panic!("a warning never fails a build: {e:?}\n{src}");
     }
@@ -1233,7 +1226,7 @@ fn a_round_button_label_longer_than_the_circle_holds_is_named_with_its_repair() 
             "      RoundButton(label={label}, tint=none, press=go, disabled=false, testId=\"start\")\n"
         )
     };
-    let got = warned_circles("long", &call("\"Start quiz\""));
+    let got = warned_circles(&call("\"Start quiz\""));
     assert_eq!(
         got.iter()
             .map(|(id, line, _)| (id.as_str(), *line))
@@ -1250,7 +1243,7 @@ fn a_round_button_label_longer_than_the_circle_holds_is_named_with_its_repair() 
         "{got:?}"
     );
     // One word too long for the circle: eight characters is past the seven it holds.
-    let got = warned_circles("word", &call("\"Continue\""));
+    let got = warned_circles(&call("\"Continue\""));
     assert!(
         got.len() == 1
             && got[0]
@@ -1270,14 +1263,14 @@ fn a_round_button_label_longer_than_the_circle_holds_is_named_with_its_repair() 
         "title",
         "`Go ${n}`",
     ] {
-        assert_eq!(warned_circles("fine", &call(label)), [], "{label}");
+        assert_eq!(warned_circles(&call(label)), [], "{label}");
     }
     // Every written call is named once, in a choice or a loop, at its own line.
     let body = format!(
         "{}      for t in [\"a\", \"b\"] key=t\n        RoundButton(label=\"Next question\", tint=none, press=go, disabled=false, testId=t)\n",
         call("\"Play again\"")
     );
-    let got = warned_circles("sites", &body);
+    let got = warned_circles(&body);
     assert_eq!(
         got.iter()
             .map(|(id, line, _)| (id.as_str(), *line))

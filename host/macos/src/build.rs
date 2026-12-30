@@ -401,7 +401,7 @@ fn admit_manifest(
     account: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
-    manifest.admit_data_actor(standalone, !release)?;
+    manifest.admit_data_actor(standalone || account, !release)?;
     let streams =
         exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
     Ok((manifest, streams))
@@ -581,7 +581,8 @@ fn build_compiled(
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
-    selected.archive_plan.app_http = plan::app_http(&config, &manifest, ibc.as_deref());
+    selected.archive_plan.app_http =
+        compiled.account.is_none() && plan::app_http(&config, &manifest, ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.app_secrets = exact_apple_tool::build::app_secrets(ibc.as_deref());
@@ -731,7 +732,7 @@ fn build_compiled(
         && packages.shares_compiler_work()
         && (dynamic || (config.store && !packages.selected()));
     let framed = dynamic || compiled.framed();
-    let ibex = dynamic || ibc.is_some();
+    let ibex = dynamic || (compiled.account.is_none() && ibc.is_some());
     let (mut links_h, mut links_swift) =
         crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibex, framed);
     links_h.push_str(&delivery_header);
@@ -816,6 +817,12 @@ fn build_compiled(
         work_dir,
         ibex || config.store || live || config.app_code,
     );
+    if selected.account.is_some()
+        && !selected.archive_plan.data_actor.is_empty()
+        && exact_apple_tool::build::app_http(ibc.as_deref())
+    {
+        swift_sources.push(ws.join("apple/account-origin/swift/ActorHTTP.swift"));
+    }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);

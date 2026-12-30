@@ -4,6 +4,7 @@
 //! Recipes must also compile without warnings (LLP 1116 D3). The async lane
 //! verifies an `exact new` app with each starter pattern (LLP 1116.001 D3).
 
+use crate::folder::Folder;
 use contract_syntax::fmt::format_canonical;
 use std::path::{Path, PathBuf};
 
@@ -264,7 +265,7 @@ fn keyboard_recipes_keep_typing_or_dismiss_on_submit() {
 }
 
 fn compile_module_example(doc: &str, package: &str, files: &[&str]) -> exact_plan::Plan {
-    let app = super::diagnostics::App::new(package);
+    let app = super::diagnostics::App::new();
     let manifest = serde_json::json!({
         "app": {"name": package, "id": format!("org.example.{package}")},
         "packages": [format!("local/{package}")],
@@ -663,7 +664,7 @@ fn check_recipe_plan(block: &Block, plan: &exact_plan::Plan, failures: &mut Vec<
 
 #[test]
 fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
-    let root = std::env::temp_dir().join(format!("exact-docs-{}", std::process::id()));
+    let root = Folder::new();
     let (mut compiled, mut parsed) = (0, 0);
     let mut failures = Vec::new();
     let mut termination = std::collections::BTreeMap::new();
@@ -764,7 +765,6 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
             _ => {}
         }
     }
-    std::fs::remove_dir_all(&root).unwrap();
     assert!(compiled > 0 && parsed > 0, "no examples found");
     assert!(
         failures.is_empty(),
@@ -799,8 +799,7 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
 /// block appended. The assembled app compiles with no diagnostics.
 #[test]
 fn every_split_app_in_the_guides_compiles_assembled() {
-    let dir = std::env::temp_dir().join(format!("exact-docs-app-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let mut docs: Vec<(PathBuf, Vec<Block>)> = Vec::new();
     for block in blocks() {
@@ -848,7 +847,6 @@ fn every_split_app_in_the_guides_compiles_assembled() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(
         failures.is_empty(),
         "{} failures in assembled guide apps:\n{}",
@@ -973,8 +971,7 @@ fn every_pattern_compiles_with_expected_diagnostics() {
 #[test]
 fn readout_examples_pass_native_admission_without_width_warnings() {
     let examples = blocks_of(is_recipe);
-    let dir = std::env::temp_dir().join(format!("exact-readouts-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let results = [
         "numeric-readout.md",
@@ -989,7 +986,6 @@ fn readout_examples_pass_native_admission_without_width_warnings() {
         std::fs::write(&path, &block.body).unwrap();
         (recipe, contract::compile_path_all_warned(&path, false))
     });
-    std::fs::remove_dir_all(&dir).unwrap();
     for (recipe, (result, warnings)) in results {
         let (plan, _) = result.unwrap();
         assert!(warnings.is_empty(), "{recipe}: {warnings:?}");

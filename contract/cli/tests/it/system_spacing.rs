@@ -82,7 +82,7 @@ fn system_gaps_allow_wrapping_rows_and_single_line_columns() {
 
 #[test]
 fn only_apple_hosts_have_the_systems_distances() {
-    let files = crate::diagnostics::App::new("system-spacing");
+    let files = crate::diagnostics::App::new();
     for (name, boxes) in [
         ("gap", r#"column gap="-exact-system""#),
         ("wrap", r#"row flex-wrap="wrap" gap="-exact-system""#),
