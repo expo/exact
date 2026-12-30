@@ -37,6 +37,7 @@ private final class ColumnReader: SelectableParagraph {
       return super.formatted(source, host, id, white)
     }
     if label == nil {
+      setReaderLayout(self, false)
       let ink = TypographyLabel(frame: bounds)
       ink.isAccessibilityElement = false
       ink.autoresizingMask = [.flexibleHeight, .flexibleWidth]

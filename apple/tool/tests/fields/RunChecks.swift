@@ -9,11 +9,12 @@ private final class HoverSample: UIEvent {
 @MainActor final class RunChecks {
   private weak var host: SessionView?
   private var failures: [String] = []
+  private var crossings: [String] = []
 
   init(_ host: SessionView) {
     self.host = host
     host.overrideUserInterfaceStyle = .light
-    wait({ self.label("presses").text == "0" }) { self.read() }
+    wait(self.label("presses").text == "0") { self.read() }
   }
 
   private func view(_ name: String) -> UIView {
@@ -178,9 +179,10 @@ private final class HoverSample: UIEvent {
       check(false, "the paragraph hears no pointer")
       return finish()
     }
-    // No test can place a pointer on an iPhone, so its two readings are written here.
+    // Feed the recognizers mounted on the labels. UIKit still resolves the hit.
     var (at, state) = (CGPoint.zero, UIGestureRecognizer.State.began)
-    let place: @convention(block) (AnyObject, UIView?) -> CGPoint = { text.convert(at, to: $1) }
+    var owner = text
+    let place: @convention(block) (AnyObject, UIView?) -> CGPoint = { owner.convert(at, to: $1) }
     let phase: @convention(block) (AnyObject) -> Int = { _ in state.rawValue }
     for (name, block, types) in [
       ("locationInView:", place as Any, "{CGPoint=dd}@:@"), ("state", phase as Any, "q@:"),
@@ -190,7 +192,10 @@ private final class HoverSample: UIEvent {
     }
     func move(_ point: CGPoint, _ next: UIGestureRecognizer.State) {
       (at, state) = (point, next)
-      host.perform(NSSelectorFromString("runHoverChanged:"), with: pointer)
+      guard
+        let target = owner.gestureRecognizers?.first(where: { type(of: $0) == type(of: pointer) })
+      else { return check(false, "missing inline hover recognizer") }
+      host.perform(NSSelectorFromString("runHoverChanged:"), with: target)
     }
     let star = view("star").frame
     func over() -> [String] { (label("over").text ?? "").components(separatedBy: ",") }
@@ -206,7 +211,7 @@ private final class HoverSample: UIEvent {
     let hit = host.window?.hitTest(grouped.convert(word, to: nil), with: HoverSample())
     check(hit === grouped, "a pointer in a selectable box reaches \(String(describing: hit))")
     move(CGPoint(x: boxes[1].midX, y: boxes[1].midY), .began)
-    wait({ over().first == "true" }) {
+    wait(over().first == "true") {
       let found = over()
       let numbers = found.dropFirst().dropLast().compactMap { Double($0) }
       let wanted = [box.minX, box.minY, box.width, box.height]
@@ -215,12 +220,149 @@ private final class HoverSample: UIEvent {
           && zip(numbers, wanted).allSatisfy { self.near($0, $1) },
         "a pointer over \(box) says \(found)")
       move(CGPoint(x: 2, y: 11), .changed)
-      self.wait({ over().first == "false" }) {
+      self.wait(over().first == "false") {
         self.check(over() == ["false", "0", "0", "0", "0", "mouse"], "it leaves with \(over())")
         // The pointer changed the color of the symbol, which keeps its place.
         let now = self.view("star").frame
         self.check(now == star, "a symbol with another color moves from \(star) to \(now)")
+        owner = grouped
+        move(word, .began)
+        self.wait(self.label("pointer").text?.hasPrefix("true word ") == true) {
+          let fields = self.crossing().split(separator: " ")
+          let x = fields.count == 12 ? Double(fields[4]) ?? -1 : -1
+          let fill = self.red("grouped", blue: true).first ?? .null
+          self.check(
+            self.near(x, word.x - fill.minX) && fields.count == 12 && fields[10] != "-1",
+            "inline character at \(word) in \(fill) gave \(fields)")
+          move(.zero, .changed)
+          self.wait(self.label("pointer").text?.hasPrefix("false word ") == true) {
+            let exit = self.crossing().split(separator: " ")
+            self.check(
+              exit.count == 12 && exit[0] == "false" && exit[1] == "word" && exit[10] == "-1"
+                && self.near(Double(exit[4]) ?? 0, x - word.x), "inline exit \(exit)")
+            self.point()
+          }
+        }
+      }
+    }
+  }
+
+  private func crossing() -> String {
+    let log = label("pointer").text ?? ""
+    crossings.append(log)
+    return log
+  }
+
+  private func point() {
+    let pad = view("pad")
+    guard let host,
+      let pointer = pad.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover
+    else {
+      check(false, "no hover recognizer on the pad")
+      return finish()
+    }
+    var owner = pad
+    var at = CGPoint(x: 30, y: 25)
+    var state = UIGestureRecognizer.State.began
+    let place: @convention(block) (AnyObject, UIView?) -> CGPoint = { owner.convert(at, to: $1) }
+    let phase: @convention(block) (AnyObject) -> Int = { _ in state.rawValue }
+    let keys: @convention(block) (AnyObject) -> Int = { _ in UIKeyModifierFlags.shift.rawValue }
+    let buttons: @convention(block) (AnyObject) -> UInt = { _ in 1 }
+    let height: @convention(block) (AnyObject) -> CGFloat = { _ in 0.4 }
+    for (name, block, types) in [
+      ("locationInView:", place as Any, "{CGPoint=dd}@:@"), ("state", phase as Any, "q@:"),
+      ("modifierFlags", keys as Any, "q@:"), ("buttonMask", buttons as Any, "Q@:"),
+      ("zOffset", height as Any, "d@:"),
+    ] {
+      class_addMethod(
+        type(of: pointer), NSSelectorFromString(name), imp_implementationWithBlock(block), types)
+    }
+    func send(_ phase: UIGestureRecognizer.State, _ expected: String, _ next: @escaping () -> Void)
+    {
+      state = phase
+      host.perform(NSSelectorFromString("hoverChanged:"), with: pointer)
+      self.wait(self.label("pointer").text == expected) {
+        let log = self.crossing()
+        self.check(log == expected, "pad \(phase) gave \(log), expected \(expected)")
+        next()
+      }
+    }
+    func scrolled() {
+      guard let list = view("rows") as? UIScrollView,
+        let sample = list.gestureRecognizers?.first(where: { $0 is SceneHover })
+      else {
+        check(false, "no list with a hover recognizer")
+        return finish()
+      }
+      list.contentOffset.y = 30
+      owner = list
+      at = CGPoint(x: 12, y: list.bounds.minY + 8)
+      check(list.bounds.minY == 30, "list did not scroll")
+      state = .began
+      host.perform(NSSelectorFromString("hoverChanged:"), with: sample)
+      self.wait(self.label("pointer").text?.hasPrefix("true rows ") == true) {
+        let log = self.crossing()
+        self.check(log.hasPrefix("true rows pen true 12 8 "), "scrolled list gave \(log)")
         self.finish()
+      }
+    }
+    // A control covers both lines. The pointer measures from the fill in its own line.
+    func command() {
+      let text = label("link")
+      let fills = red("link")
+      guard fills.count == 2, let control = text.subviews.first(where: { $0 is InlineControl }),
+        let sample = control.gestureRecognizers?.first(where: { $0 is SceneHover })
+      else {
+        check(false, "no wrapped control with a hover recognizer")
+        return finish()
+      }
+      owner = text
+      func cross(_ line: Int, _ inside: Bool, _ next: @escaping () -> Void) {
+        let fill = fills[line]
+        at = CGPoint(x: inside ? fill.minX + 10 : fill.maxX + 8, y: fill.midY)
+        state = inside ? .began : .ended
+        host.perform(NSSelectorFromString("hoverChanged:"), with: sample)
+        self.wait(self.label("pointer").text?.hasPrefix("\(inside) command ") == true) {
+          let fields = self.crossing().split(separator: " ")
+          self.check(
+            fields.count == 12 && fields[1] == "command"
+              && self.near(Double(fields[4]) ?? -1, at.x - fill.minX)
+              && self.near(Double(fields[5]) ?? -1, at.y - fill.minY)
+              && fields[10] == (inside ? (line == 0 ? "4" : "17") : "-1"),
+            "line \(line) at \(at) in \(fill) gave \(fields)")
+          next()
+        }
+      }
+      cross(0, true) { cross(0, false) { cross(1, true) { cross(1, false, scrolled) } } }
+    }
+    func report(_ inside: Bool) -> String {
+      let client = pad.convert(at, to: host)
+      return
+        "\(inside) pad pen true \(Int(at.x) - 4) \(Int(at.y) - 4) \(Int(client.x)) \(Int(client.y)) 1 0.5 -1 0"
+    }
+    let invalid = UIView()
+    invalid.tag = -1
+    check(hoverPointer(host, invalid, pointer, nil, "box") == "box", "invalid hover target")
+    at.x = .nan
+    for box in ["", "4,5,80,40,1"] {
+      check(
+        hoverPointer(host, pad, pointer, nil, box) == box,
+        "a nonfinite point produced a pointer sample")
+    }
+    at.x = 30
+    send(.began, report(true)) {
+      at.x = 105
+      send(.ended, report(false)) {
+        at.x = 20
+        send(.began, report(true)) {
+          send(.cancelled, "false pad mouse false 0 0 0 0 0 0 -1 0") {
+            at.x = 30
+            send(.began, report(true)) {
+              at.x = .nan
+              send(.ended, "false pad mouse false 0 0 0 0 0 0 -1 0", command)
+            }
+          }
+        }
       }
     }
   }
@@ -271,25 +413,29 @@ private final class HoverSample: UIEvent {
       check((hit === control) == hits, "\(name) at \(x) of \(box) hits \(String(describing: hit))")
     }
     control.sendActions(for: .touchUpInside)
-    wait({ self.label("presses").text == String(before + 1) }) {
+    wait(self.label("presses").text == String(before + 1)) {
       self.check(self.label("presses").text == String(before + 1), "\(name) takes no press")
       next()
     }
   }
 
   private func wait(
-    _ ready: @escaping () -> Bool, _ attempts: Int = 80, _ next: @escaping () -> Void
+    _ ready: @autoclosure @escaping () -> Bool, _ next: @escaping () -> Void
   ) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-      if attempts == 0 || self.host?.acknowledgement == nil && ready() { return next() }
-      self.wait(ready, attempts - 1, next)
+    func poll(_ attempts: Int) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+        if attempts == 0 || self.host?.acknowledgement == nil && ready() { return next() }
+        poll(attempts - 1)
+      }
     }
+    poll(80)
   }
 
   private func finish() {
     let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("runs.json")
-    try! JSONSerialization.data(withJSONObject: ["failures": failures]).write(
-      to: path, options: .atomic)
+    try! JSONSerialization.data(withJSONObject: ["failures": failures, "crossings": crossings])
+      .write(
+        to: path, options: .atomic)
   }
 }

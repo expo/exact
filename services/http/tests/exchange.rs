@@ -32,12 +32,14 @@ fn exchange_follows_granted_redirects_strips_credentials_and_blocks_private_lite
         None,
         HopTimeout::Idle,
     )
-    .unwrap();
+    .unwrap()
+    .with_tag(42);
 
     let hop1 = ex.next_hop().unwrap();
     assert_eq!(hop1.request.method, HttpMethod::Post);
     assert!(hop1.request.writes);
     assert_eq!(hop1.request.timeout, HopTimeout::Idle);
+    assert_eq!(hop1.request.tag, 42);
 
     let out1 = ex
         .finish_hop(
@@ -55,6 +57,7 @@ fn exchange_follows_granted_redirects_strips_credentials_and_blocks_private_lite
     assert_eq!(hop2.request.url, "https://cdn.example.com/final");
     assert_eq!(hop2.request.method, HttpMethod::Get);
     assert!(!hop2.request.writes);
+    assert_eq!(hop2.request.tag, 42);
     assert!(hop2.request.body.is_empty());
     assert_eq!(
         hop2.request.headers,
