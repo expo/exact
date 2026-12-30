@@ -882,6 +882,7 @@ impl MeasuredBlockFrame {
             && self.space.exclusions.is_none()
             && s.size[0].is_auto()
             && self.space.fixed[0].is_none()
+            && self.metrics.width_without_content().is_some()
             && s.aspect_ratio.is_none()
         {
             let mut max = self.space.clone();

@@ -34,10 +34,21 @@ pub enum Edit {
     },
 }
 
-/// A finger or the mouse. Two fingers that pinch cancel their contacts, and
+/// The device behind a contact. Contact zero can belong to any of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    /// The host did not identify the device.
+    Unknown,
+    Mouse,
+    Touch,
+    Pen,
+}
+
+/// A finger, a pen or the mouse. Two fingers that pinch cancel their contacts, and
 /// [`Input::Pinch`] follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pointer {
+    pub kind: PointerKind,
     pub phase: Phase,
     /// Points from the canvas's top left corner.
     pub at: [f32; 2],
@@ -54,6 +65,7 @@ impl Pointer {
         Self {
             phase,
             at,
+            kind: PointerKind::Unknown,
             contact: 0,
             button: 0,
             modifiers: Modifiers::default(),
@@ -97,7 +109,7 @@ pub struct Wheel {
     pub precise: bool,
     /// None from a wheel with steps, which has no start and no end.
     pub phase: Option<Phase>,
-    /// Those of the steps that arrive as one. Steps with others arrive apart. Only Android says.
+    /// Those of the steps that arrive as one. Steps with others arrive apart. Android, iOS and macOS report them.
     pub modifiers: Modifiers,
     /// Whether the fingers are off the trackpad and the scroll runs out by itself. It has a
     /// `Down` and an `Up` of its own.
@@ -122,13 +134,13 @@ pub struct Key<'a> {
     pub code: &'a str,
     /// The [`KeyboardEvent.key`](https://www.w3.org/TR/uievents-key/) value of the press: the text
     /// that the keyboard's layout gives it, such as `é`, or a name, such as `Enter`. A dead key is
-    /// `Dead`, and the next press has the whole character. Empty on a host that does not say, which
-    /// is every one but Android.
+    /// `Dead`, and the next press has the whole character. Empty on a host that does not say, including
+    /// Linux, Windows and the web.
     pub key: &'a str,
     pub down: bool,
     /// Whether the key was down already.
     pub repeat: bool,
-    /// Only Android says. `alt` is false when it chose the character, as AltGr does.
+    /// `alt` is false when it chose the character, as AltGr does.
     pub modifiers: Modifiers,
 }
 impl<'a> Key<'a> {

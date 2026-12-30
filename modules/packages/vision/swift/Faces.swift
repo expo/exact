@@ -31,7 +31,7 @@ extension ExactVisionModule {
             // Vision counts a lowered head and a head leaning to its right as positive.
             pose: FacePose(
               yaw: degrees(face.yaw), pitch: 0 - degrees(face.pitch), roll: 0 - degrees(face.roll)),
-            faceCaptureQuality: detail?.quality)
+            faceCaptureQuality: detail?.quality, android: nil)
         }, width: picture.width, height: picture.height)
     }
   }

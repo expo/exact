@@ -167,28 +167,56 @@ impl Resize {
     }
 }
 
-/// A set of runs, most of them of one pass, which numbered its own from after `base` on.
-struct Runs {
-    base: u64,
+/// A set of runs, most of them of the pass that numbered `runs`.
+pub(crate) struct Runs {
+    runs: Range<u64>,
+    /// Those in `runs`, one flag each, from the first insertion on: an edit seldom has any.
     new: Vec<bool>,
     /// A box laid out again in the space of its last layout keeps that run's number.
     old: HashSet<u64>,
 }
 
 impl Runs {
-    fn insert(&mut self, run: u64) {
-        if run > self.base {
-            self.new[(run - self.base - 1) as usize] = true;
+    pub(crate) fn of(runs: Range<u64>) -> Self {
+        Self {
+            runs,
+            new: Vec::new(),
+            old: HashSet::new(),
+        }
+    }
+
+    /// The place of the flag of a run in `runs`, and past the end that of any other.
+    fn at(&self, run: u64) -> usize {
+        usize::try_from(run.wrapping_sub(self.runs.start + 1)).unwrap_or(usize::MAX)
+    }
+
+    #[inline]
+    pub(crate) fn insert(&mut self, run: u64) {
+        let at = self.at(run);
+        match self.new.get_mut(at) {
+            Some(new) => *new = true,
+            None => self.insert_apart(run),
+        }
+    }
+
+    /// Inserts the first run of the pass, or one of another.
+    #[inline(never)]
+    fn insert_apart(&mut self, run: u64) {
+        if self.runs.start < run && run <= self.runs.end {
+            // Zeroed memory costs more to ask for than to fill, short as the list is.
+            let runs = self.runs.end - self.runs.start;
+            self.new.resize(runs as usize, false);
+            let at = self.at(run);
+            self.new[at] = true;
         } else {
             self.old.insert(run);
         }
     }
 
-    fn contains(&self, run: u64) -> bool {
-        if run > self.base {
-            self.new[(run - self.base - 1) as usize]
-        } else {
-            self.old.contains(&run)
+    pub(crate) fn contains(&self, run: u64) -> bool {
+        match self.new.get(self.at(run)) {
+            Some(&new) => new,
+            None => self.old.contains(&run),
         }
     }
 }
@@ -500,14 +528,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     ) {
         let state = &mut *self.state;
         state.arena.retain(layout);
-        // Zeroed memory costs more to ask for than to fill, short as the list is.
-        let mut new = Vec::new();
-        new.resize((state.pass_serial - base) as usize, false);
-        let mut runs = Runs {
-            base,
-            new,
-            old: HashSet::new(),
-        };
+        let mut runs = Runs::of(base..state.pass_serial);
         runs.insert(serial);
         let mut last = (0, false);
         // A box's answer is recorded after what it asked.
@@ -685,7 +706,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             // Where a box was measured before it was laid out, an edit in it stops only at a box
             // whose record holds what both asked.
             let measured = resize.measured.as_deref();
-            let shared = measured.map(|by| self.shared_runs(&resize.records, runs, None, by));
+            let shared = measured.map(|by| self.shared_runs(&resize.records, runs, None, by, true));
             let shared = (shared.as_ref()).map_or(Shared(base, &[], None), |(runs, joined)| {
                 Shared(base, runs, Some(joined))
             });

@@ -2,7 +2,8 @@
 //! sources, cancels dropped calls, maps failures and checks grants identically (P11).
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply as EngineReply};
 pub use exact_library_carrier::{
-    abi, Answer, Carrier, Failure, Library, Replies, Reply, Request, Services, Table, Token,
+    abi, Answer, Carrier, Failure, Library, Replies, Reply, Request, Services, Table, Timeout,
+    Token,
 };
 use std::{
     any::Any,
@@ -329,6 +330,7 @@ impl Services for NoNetwork {
     }
 
     fn stop(&mut self, _: Token) {}
+    fn close_opening(&mut self, _: u64) {}
 }
 
 #[cfg(test)]

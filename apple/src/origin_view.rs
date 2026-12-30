@@ -162,7 +162,7 @@ entry!(exact_origin_view_delivery_checked | exact_account_view_delivery_checked(
 });
 
 entry!(exact_origin_view_error | exact_account_view_error(s, len: *mut usize) -> *const u8 {
-    s.output = std::mem::take(&mut s.error);
+    s.output = std::mem::take(&mut s.error).into();
     *len = s.output.len();
     s.output.as_ptr()
 });
