@@ -274,7 +274,8 @@ fn ios_answer_before_scene_with_history() -> crate::Result<()> {
 }
 
 #[test]
-fn collection_binds_only_call_events() -> crate::Result<()> {
+fn collection_call_events_do_not_enable_clipboard_reads() -> crate::Result<()> {
+    let clipboard = local::clipboard::PACKAGE_ID;
     let dir = history_app()?;
     let entry = dir.path().join("app.contract");
     let path = dir.path().join("app.json");
@@ -282,7 +283,7 @@ fn collection_binds_only_call_events() -> crate::Result<()> {
     manifest["packages"]
         .as_array_mut()
         .unwrap()
-        .push("@exact/clipboard".into());
+        .push(clipboard.into());
     manifest["grants"]
         .as_array_mut()
         .unwrap()
@@ -299,7 +300,7 @@ fn collection_binds_only_call_events() -> crate::Result<()> {
         .replace("  view:", "  view:\n    button \"Import\" press=menu");
     fs::write(
         &entry,
-        format!("use hasProbableWebURL from \"@exact/clipboard\"\n{source}"),
+        format!("use hasProbableWebURL from \"{clipboard}\"\n{source}"),
     )?;
     let errors = contract::CompileSession::new()
         .compile_path_ported_for_target(&entry, "ios")
@@ -308,7 +309,7 @@ fn collection_binds_only_call_events() -> crate::Result<()> {
     assert!(
         errors.iter().any(|e| e
             .message
-            .contains("hasProbableWebURL from @exact/clipboard")
+            .contains(&format!("hasProbableWebURL from {clipboard}"))
             && e.message.contains("standalone")),
         "{errors:?}"
     );
