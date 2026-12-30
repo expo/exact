@@ -341,6 +341,10 @@ pub(super) fn engine<C: crate::Sources>(
                     None
                 };
             }
+            #[cfg(feature = "surfaces")]
+            if let Some(event) = input.composition.take() {
+                display.view.surfaces.edit(&event.0, event.1);
+            }
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
                 display.composed_text(input, animation, &show)?
@@ -440,6 +444,8 @@ pub(super) fn engine<C: crate::Sources>(
             if !minimized {
                 entry::publish(handle, &mut display)?;
             }
+            #[cfg(feature = "surfaces")]
+            ime::publish(handle, &targets, display.view.surfaces.target())?;
             // A document goes on behind a minimized window.
             #[cfg(feature = "web")]
             frames::publish(handle, &mut display)?;
