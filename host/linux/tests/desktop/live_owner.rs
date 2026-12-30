@@ -22,6 +22,7 @@ fn seeded_live_gtk_keeps_state_on_handoff_and_reconciles_edits_on_recovery() {
         session,
         content,
         (540, 480),
+        None,
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -94,6 +95,7 @@ theme
         session,
         content,
         (540, 480),
+        None,
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -170,6 +172,7 @@ fn seeded_live_gtk_shows_a_refusal_in_the_open_window_and_after_a_rollback() {
         session,
         content,
         (540, 480),
+        None,
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -281,7 +284,7 @@ fn seeded_live_gtk_text_has_the_fonts_of_the_release_that_it_shows() {
         };
         let measure = Box::new(font.measurer());
         let (mut owner, mut host) =
-            Owner::start(install, session, content, (540, 480), measure).unwrap();
+            Owner::start(install, session, content, (540, 480), None, measure).unwrap();
         owner.fonts = fonts;
         let start = Instant::now();
         let shown = |host: &Host| {
@@ -374,6 +377,7 @@ component Mode(name: string, press: action):
         session,
         content,
         (540, 480),
+        None,
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -408,6 +412,7 @@ fn seeded_live_gtk_keeps_the_offer_bound_to_the_release_that_was_shown() {
         session,
         content,
         (540, 480),
+        None,
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -453,6 +458,7 @@ fn seeded_live_gtk_second_swap_keeps_the_first_signed_release_for_recovery() {
         session,
         content,
         (540, 480),
+        None,
         Box::new(crate::font::Measurer),
     )
     .unwrap();
@@ -496,7 +502,7 @@ fn an_app_with_signed_updates_opens_in_the_second_language() {
         let content = install.load(&session).unwrap();
         let measurer = Box::new(crate::font::Measurer);
         let (mut owner, mut host) =
-            Owner::start(install, session, content, (540, 480), measurer).unwrap();
+            Owner::start(install, session, content, (540, 480), None, measurer).unwrap();
         host.frame().unwrap();
         assert_eq!(host.text("period").as_deref(), Some("Hallo, Exact"));
 
@@ -512,5 +518,59 @@ fn an_app_with_signed_updates_opens_in_the_second_language() {
         assert!(owner.adopt(&mut host).unwrap());
         host.frame().unwrap();
         assert_eq!(host.text("period").as_deref(), Some("Hallo, Update"));
+    });
+}
+
+/// The first page and the page of an update both write times with the clock that the person chose.
+#[cfg(feature = "origin")]
+#[test]
+fn a_live_window_opens_and_updates_with_the_chosen_clock() {
+    use crate::desktop::language::{tests, Hours};
+    let person = |test: &mut std::process::Command| {
+        test.env("LANG", "en_US.UTF-8").env_remove("LANGUAGE");
+    };
+    let name = "updates::live::tests::a_live_window_opens_and_updates_with_the_chosen_clock";
+    tests::alone(name, person, || {
+        let release = |label: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join("strings")).unwrap();
+            for (name, text) in tests::TABLES {
+                fs::write(dir.path().join(name), text).unwrap();
+            }
+            let time = "formatTime(54000000, 0, \"short\")";
+            let source = SOURCE
+                .replace(
+                    "  state count = 0\n",
+                    &format!("  state count = 0\n  state opened = {time}\n"),
+                )
+                .replace(
+                    "      button \"Check\"",
+                    &format!(
+                        "      text opened testId=\"opened\"\n      text {time} testId=\"time\"\n      button \"Check\""
+                    ),
+                )
+                .replace("Morning", label);
+            let slots = [SLOTS, &[("opened", "board.opened.v1")]].concat();
+            package_in(dir.path(), &source, &slots).unwrap()
+        };
+        let (f, install) = app(api::Provider::Live, release("Morning"));
+        let session = install.launch().unwrap();
+        let content = install.load(&session).unwrap();
+        let measure = Box::new(crate::font::Measurer);
+        let hours = Some(Hours::TwentyFour);
+        let (mut owner, mut host) =
+            Owner::start(install, session, content, (540, 480), hours, measure).unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.text("opened").as_deref(), Some("15:00"));
+        let start = Instant::now();
+        publish(&f, &owner.install, 1, &release("Evening"));
+        owner.painted(1, start).unwrap();
+        owner.healthy(1, start + Duration::from_secs(30)).unwrap();
+        owner.check(&mut host).unwrap();
+        press(&mut host, "apply", Some(Request::Activate));
+        assert!(owner.adopt(&mut host).unwrap());
+        host.frame().unwrap();
+        assert_eq!(host.text("period").as_deref(), Some("Evening"));
+        assert_eq!(host.text("time").as_deref(), Some("15:00"));
     });
 }

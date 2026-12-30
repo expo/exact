@@ -32,6 +32,7 @@ impl Render {
         entry: &Placement,
         state: &Value,
         clock: Option<Box<super::wall::Clock>>,
+        hours: Option<super::language::Hours>,
     ) -> Result<Render, String> {
         if !state.conforms(&entry.plan, entry.state) {
             return Err("wrong activity state".into());
@@ -42,6 +43,9 @@ impl Render {
             (1, "/", |engine| {
                 if let Some(c) = &clock {
                     c.boot(engine);
+                }
+                if hours.is_some() {
+                    super::language::follow(engine, hours);
                 }
             }),
             (),
@@ -174,6 +178,8 @@ pub(crate) struct Service {
     #[cfg(all(feature = "drawing-activities", feature = "signed-network"))]
     feeds: BTreeMap<String, remote::Feed>,
     revision: u64,
+    /// The clock that the person chose.
+    pub hours: Option<super::language::Hours>,
 }
 
 impl Service {
@@ -190,6 +196,7 @@ impl Service {
             #[cfg(all(feature = "drawing-activities", feature = "signed-network"))]
             feeds: BTreeMap::new(),
             revision: 0,
+            hours: None,
         }
     }
 
@@ -244,7 +251,7 @@ impl Service {
             return Err("activity is busy".into());
         }
         let clock = super::wall::Clock::new(&entry.plan)?;
-        let render = Render::new(entry, state, clock)?;
+        let render = Render::new(entry, state, clock, self.hours)?;
         let next = Active {
             entry: entry.clone(),
             state: state_json,
