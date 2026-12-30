@@ -459,7 +459,7 @@ mod domain {
 
     /// Select the option match only for a product whose display binding uses it.
     pub fn optional_displays(p: &Plan) -> u32 {
-        if p.bindings.iter().any(|b| {
+        if p.bindings.unique_iter().any(|b| {
             display(&b)
                 && decode(&p.code_at(b.expr))
                     .and_then(|(steps, ret)| optional_display(p, &b, &steps, ret))
@@ -901,7 +901,7 @@ mod domain {
 
     /// Select the conditional store proof only where a display slot needs it.
     pub fn display_toggles(p: &Plan) -> u32 {
-        if p.bindings.iter().any(|b| {
+        if p.bindings.unique_iter().any(|b| {
             display(&b)
                 && direct(&p.code_at(b.expr), Opcode::LoadSlot).is_some()
                 && super::closed_values(p, &b, |_| Some(())).is_none()

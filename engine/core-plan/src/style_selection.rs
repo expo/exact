@@ -548,7 +548,7 @@ pub fn grid_track_count<const CHOICES: bool>(
 pub fn position_choices(p: &Plan) -> u32 {
     let bound = p
         .bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_style(StyleId::PositionType) && crate::literal_value(p, &b).is_none());
     u32::from(bound) * (crate::POSITION_CHOICES | crate::STATEFUL)
 }
