@@ -27,7 +27,7 @@ pub(super) struct Presentation {
     #[cfg(exact_native)]
     identity: ShownIdentity,
     error: String,
-    output: String,
+    output: Vec<u8>,
     #[cfg(any(test, feature = "timer"))]
     clock: HostClock,
     #[cfg(feature = "startup-probe")]
@@ -91,7 +91,7 @@ impl Presentation {
             identity: started.engine.0.shown_identity(),
             started,
             error: String::new(),
-            output: String::new(),
+            output: Vec::new(),
             #[cfg(any(test, feature = "timer"))]
             clock: HostClock::default(),
             #[cfg(feature = "startup-probe")]
@@ -356,13 +356,37 @@ macro_rules! entry {
 
 include!("../../src/origin_view.rs");
 
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_origin_view_export_nav(s, len: *mut usize) -> *const u8 {
+    *len = 0;
+    let Some(record) = s.started.engine.0.engine().export_nav_snapshot() else {
+        return ptr::null();
+    };
+    s.output = record;
+    *len = s.output.len();
+    s.output.as_ptr()
+});
+
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_origin_view_restore_nav(s, bytes: *const u8, len: usize) -> bool {
+    if bytes.is_null() || len == 0 {
+        return false;
+    }
+    s.call(|engine| {
+        let before = engine.next_turn_index();
+        let result = engine.engine_mut().restore_nav_snapshot(slice::from_raw_parts(bytes, len));
+        engine.settle(before);
+        result
+    }).is_some()
+});
+
 #[cfg(exact_widget_values)]
 entry!(exact_origin_view_widget_values(s, names: *const u8, len: usize, text: *mut *const u8, size: *mut usize) -> i32 {
     let (Ok(names), Ok(view)) = (read(names, len), s.engine()) else {
         return 0;
     };
     match exact_apple_session::widget_values::snapshot(view.engine, names) {
-        Ok(value) => s.output = value,
+        Ok(value) => s.output = value.into_bytes(),
         Err(status) => return status,
     }
     (*text, *size) = (s.output.as_ptr(), s.output.len());

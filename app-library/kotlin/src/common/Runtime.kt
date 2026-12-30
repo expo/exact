@@ -148,6 +148,7 @@ private class WorkItem(
     val request: Long?,
     val fields: MutableList<Value>,
     val body: ByteArray?,
+    val timeout: Http.Timeout? = null,
 )
 
 private class ReplyEntry(val call: Long, val waiter: Waiter<Http.Reply>)
@@ -250,6 +251,29 @@ internal class Runtime(val shared: SharedState) {
         return deferred
     }
 
+    internal fun startSpawned(block: suspend () -> Unit) {
+        val spawnedId = nextChildId--
+        val state = CallState(Abi.SESSION)
+        childCalls[spawnedId] = state
+        val completion = object : Continuation<Unit> {
+            override val context: CoroutineContext = dispatcher + CallContext(this@Runtime, spawnedId)
+            override fun resumeWith(result: Result<Unit>) {
+                childCalls.remove(spawnedId)
+                state.cancel()
+                result.onFailure { error ->
+                    if (error !is CallCancelledException) {
+                        turnFailed = true
+                    }
+                }
+            }
+        }
+        val wrapped: suspend () -> Unit = {
+            if (state.cancelled) throw CallCancelledException()
+            block()
+        }
+        wrapped.createCoroutine(completion).resume(Unit)
+    }
+
     private fun rootCallIdOf(callId: Long): Long =
         if (callId >= 0) callId else (childCalls[callId]?.id ?: callId)
 
@@ -259,10 +283,11 @@ internal class Runtime(val shared: SharedState) {
         url: String,
         headers: List<Http.Header>,
         body: ByteArray?,
+        timeout: Http.Timeout = Http.Timeout.Idle,
     ): Http.Reply {
         val rootId = rootCallIdOf(callId)
         val state = callState(callId)
-        if (state == null || state.cancelled || !calls.containsKey(rootId)) {
+        if (state == null || state.cancelled || (rootId != Abi.SESSION && !calls.containsKey(rootId))) {
             throw ExactError("E_NETWORK", "the call that sent it was dropped")
         }
         val number = ++nextRequest
@@ -284,6 +309,7 @@ internal class Runtime(val shared: SharedState) {
                     encodedHeaders,
                 ),
                 body = body,
+                timeout = timeout,
             )
         )
         return awaitWaiter(callId, waiter)
@@ -520,6 +546,12 @@ internal class Runtime(val shared: SharedState) {
                     Value.none
                 }
                 item.fields.add(place)
+                val encodedTimeout = when (val t = item.timeout ?: Http.Timeout.Idle) {
+                    Http.Timeout.Idle -> Value.none
+                    Http.Timeout.None -> Value.some(Value.Number(0.0))
+                    is Http.Timeout.Milliseconds -> Value.some(Value.Number(t.ms.toDouble()))
+                }
+                item.fields.add(encodedTimeout)
             }
             if (!Value.List(item.fields).tryEncode(recordsOut, 1)) {
                 recordsOut.truncate(start)
@@ -537,7 +569,10 @@ internal class Runtime(val shared: SharedState) {
             }
             if (count == room || recordsOut.size + bodyBytesTotal + bodyLen + spare > maxBytes) {
                 recordsOut.truncate(start)
-                if (item.request != null) item.fields.removeAt(item.fields.lastIndex)
+                if (item.request != null) {
+                    item.fields.removeAt(item.fields.lastIndex)
+                    item.fields.removeAt(item.fields.lastIndex)
+                }
                 work.addFirst(item)
                 more = true
                 break

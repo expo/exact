@@ -143,7 +143,7 @@ fn readers(plan: &str) -> Selection {
         send_keys: code.send_keys,
         dials: code.dials,
         surface_colors: false,
-        restoration_state: false,
+        restoration_state: std::env::var_os("CARGO_CFG_EXACT_RESTORATION_STATE").is_some(),
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");

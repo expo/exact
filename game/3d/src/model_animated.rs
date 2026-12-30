@@ -51,11 +51,14 @@ pub(super) fn sync<M: Moving>(
                 out.remove(owner, part as u32 + 1);
             }
         }
-        // A stand-in while the model has not arrived; one written before is kept
-        // until its owner's look changes, and not drawn once the model is.
-        let stands = look
-            .zip(next)
-            .and_then(|(l, i)| l.stand_in.as_ref().filter(|_| !s.models[i].ready));
+        // A stand-in while the model has not arrived, and always at a late place,
+        // which can empty again. One written before is kept until its owner's
+        // look changes, and not drawn once the model is.
+        let stands = look.zip(next).and_then(|(l, i)| {
+            l.stand_in
+                .as_ref()
+                .filter(|_| !s.models[i].ready || s.models[i].late)
+        });
         if stands.is_some() || out.record(owner, stand_part).is_some() {
             let i = next.unwrap_or(0);
             assert!(

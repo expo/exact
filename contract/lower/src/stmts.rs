@@ -480,7 +480,234 @@ impl Lowerer<'_> {
         self.emit_command(asm, action, &command, held.len() + usize::from(moves), span)
     }
 
+    /// Each kind that holds statements has a function of its own, so that a level of nesting
+    /// takes only that kind's stack frame.
     fn stmt(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        match stmt {
+            Stmt::Call { .. } => self.call(action, asm, stmt, scope, locals),
+            Stmt::If { .. } => self.if_else(action, asm, stmt, scope, locals),
+            Stmt::Match { .. } => self.match_option(action, asm, stmt, scope, locals),
+            Stmt::MatchArms { .. } => self.match_arms(action, asm, stmt, scope, locals),
+            _ => self.step(action, asm, stmt, scope, locals),
+        }
+    }
+
+    #[inline(never)]
+    fn call(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let Stmt::Call {
+            action: callee,
+            args,
+            body,
+            span,
+            ..
+        } = stmt
+        else {
+            unreachable!()
+        };
+        let index = self.action_names.get(callee.as_str()).copied();
+        if let Some(i) = index.filter(|&i| {
+            self.components.active_def.is_none()
+                && self.origin.is_none()
+                && self.actions[i] != action
+                && self.b.plan().action(self.actions[i]).params.len as usize == args.len()
+                && calls::size(body) >= 16
+                && self.shareable(i, body)
+        }) {
+            let params = &self.types.components[self.components.active_component].actions[i];
+            for (arg, want) in args.iter().zip(params) {
+                let have = expr::compile(self, asm, arg, scope, locals)?;
+                crate::tagged_enums::coerce_id(asm, &have, want);
+            }
+            asm.call_action_prop(self.actions[i], arguments(args.len(), *span)?);
+            return Ok(());
+        }
+        let outer = self.sites.as_mut().map(|sites| {
+            let own = index.and_then(|i| sites.actions.get(i)).map(|a| a.instance);
+            std::mem::replace(&mut sites.callee, own)
+        });
+        let result = self.block(action, asm, body, scope, locals, Some(args.len()));
+        if let Some(sites) = &mut self.sites {
+            sites.callee = outer.flatten();
+        }
+        result
+    }
+
+    #[inline(never)]
+    fn if_else(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let Stmt::If {
+            cond,
+            then,
+            otherwise,
+            ..
+        } = stmt
+        else {
+            unreachable!()
+        };
+        expr::compile(self, asm, cond, scope, locals)?;
+        let els = asm.label();
+        let end = asm.label();
+        asm.jump_if_false(els);
+        self.block(action, asm, then, scope, locals, None)?;
+        asm.jump(end);
+        asm.place(els);
+        self.block(action, asm, otherwise, scope, locals, None)?;
+        asm.place(end);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn match_option(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let Stmt::Match {
+            subject,
+            some,
+            none,
+            ..
+        } = stmt
+        else {
+            unreachable!()
+        };
+        let bound_ty = match expr::compile(self, asm, subject, scope, locals)? {
+            Ty::Option(t) => *t,
+            _ => Ty::Unknown,
+        };
+        let is_none = asm.label();
+        let end = asm.label();
+        asm.jump_if_none(is_none);
+        asm.simple(Opcode::Unwrap);
+        asm.bind_local();
+        let index = crate::next_local(locals, subject.span())?;
+        let mut inner = scope.clone();
+        inner.push(vec![(
+            some.0.clone(),
+            Ref::Local(u32::from(index)),
+            bound_ty,
+        )]);
+        self.block(action, asm, &some.1, &inner, locals, None)?;
+        *locals -= 1;
+        asm.drop_local();
+        asm.jump(end);
+        asm.place(is_none);
+        asm.simple(Opcode::Pop);
+        self.block(action, asm, none, scope, locals, None)?;
+        asm.place(end);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn match_arms(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let Stmt::MatchArms {
+            subject,
+            outcome,
+            arms,
+            span,
+        } = stmt
+        else {
+            unreachable!()
+        };
+        let kind =
+            crate::match_view::classify_subject(self, subject, outcome.as_deref(), scope, *span)?;
+        let subj_local = if outcome.is_none() {
+            expr::compile(self, asm, subject, scope, locals)?;
+            asm.bind_local();
+            Some(crate::next_local(locals, subject.span())?)
+        } else {
+            None
+        };
+        let mut load_subject = crate::match_view::subject_loader(subject, subj_local);
+        let end = asm.label();
+        for (idx, arm) in arms.iter().enumerate() {
+            let is_last = idx + 1 == arms.len();
+            let next = asm.label();
+            if !is_last {
+                crate::match_view::emit_pattern_cond(
+                    self,
+                    asm,
+                    &kind,
+                    &arm.pattern,
+                    scope,
+                    locals,
+                    &mut load_subject,
+                )?;
+                asm.jump_if_false(next);
+            }
+            let bindings =
+                crate::match_view::resolve_arm_bindings(self, &kind, &arm.pattern, arm.span)?;
+            let mut inner = scope.clone();
+            let mut bound_count = 0u16;
+            let mut bound_entries = Vec::new();
+            for (bname, bty, source) in bindings {
+                crate::match_view::emit_arm_binding_value(
+                    self,
+                    asm,
+                    &source,
+                    &bty,
+                    scope,
+                    locals,
+                    &mut load_subject,
+                )?;
+                asm.bind_local();
+                let slot_idx = crate::next_local(locals, arm.span)?;
+                bound_count += 1;
+                bound_entries.push((bname, Ref::Local(u32::from(slot_idx)), bty));
+            }
+            if !bound_entries.is_empty() {
+                inner.push(bound_entries);
+            }
+            self.block(action, asm, &arm.body, &inner, locals, None)?;
+            for _ in 0..bound_count {
+                *locals -= 1;
+                asm.drop_local();
+            }
+            if !is_last {
+                asm.jump(end);
+                asm.place(next);
+            }
+        }
+        asm.place(end);
+        if subj_local.is_some() {
+            *locals -= 1;
+            asm.drop_local();
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn step(
         &mut self,
         action: ActionsId,
         asm: &mut Asm,
@@ -491,6 +718,9 @@ impl Lowerer<'_> {
         let root = self.root;
         match stmt {
             Stmt::Let { .. } => unreachable!("bound by the block"),
+            Stmt::Call { .. } | Stmt::If { .. } | Stmt::Match { .. } | Stmt::MatchArms { .. } => {
+                unreachable!("compiled by `stmt`")
+            }
             Stmt::Assign { target, expr, span } => {
                 let have = expr::compile(self, asm, expr, scope, locals)?;
                 if let Some(Ok(si)) = self.slot_names.get(target.as_str()).copied() {
@@ -607,41 +837,6 @@ impl Lowerer<'_> {
                     };
                     asm.op(op, &[exact_plan::asm::Arg::Idx(r.0)]);
                 }
-            }
-            Stmt::Call {
-                action: callee,
-                args,
-                body,
-                span,
-                ..
-            } => {
-                let index = self.action_names.get(callee.as_str()).copied();
-                if let Some(i) = index.filter(|&i| {
-                    self.components.active_def.is_none()
-                        && self.origin.is_none()
-                        && self.actions[i] != action
-                        && self.b.plan().action(self.actions[i]).params.len as usize == args.len()
-                        && calls::size(body) >= 16
-                        && self.shareable(i, body)
-                }) {
-                    let params =
-                        &self.types.components[self.components.active_component].actions[i];
-                    for (arg, want) in args.iter().zip(params) {
-                        let have = expr::compile(self, asm, arg, scope, locals)?;
-                        crate::tagged_enums::coerce_id(asm, &have, want);
-                    }
-                    asm.call_action_prop(self.actions[i], arguments(args.len(), *span)?);
-                    return Ok(());
-                }
-                let outer = self.sites.as_mut().map(|sites| {
-                    let own = index.and_then(|i| sites.actions.get(i)).map(|a| a.instance);
-                    std::mem::replace(&mut sites.callee, own)
-                });
-                let result = self.block(action, asm, body, scope, locals, Some(args.len()));
-                if let Some(sites) = &mut self.sites {
-                    sites.callee = outer.flatten();
-                }
-                result?
             }
             // Hosts receive records positionally, so the field names are sent
             // as arguments: `observe(name, Shape(a=x), sev)` becomes
@@ -794,133 +989,6 @@ impl Lowerer<'_> {
                 }
                 if let Some(then) = then {
                     self.command_then(name, action, asm, then, scope, locals)?;
-                }
-            }
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                expr::compile(self, asm, cond, scope, locals)?;
-                let els = asm.label();
-                let end = asm.label();
-                asm.jump_if_false(els);
-                self.block(action, asm, then, scope, locals, None)?;
-                asm.jump(end);
-                asm.place(els);
-                self.block(action, asm, otherwise, scope, locals, None)?;
-                asm.place(end);
-            }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                let bound_ty = match expr::compile(self, asm, subject, scope, locals)? {
-                    Ty::Option(t) => *t,
-                    _ => Ty::Unknown,
-                };
-                let is_none = asm.label();
-                let end = asm.label();
-                asm.jump_if_none(is_none);
-                asm.simple(Opcode::Unwrap);
-                asm.bind_local();
-                let index = crate::next_local(locals, subject.span())?;
-                let mut inner = scope.clone();
-                inner.push(vec![(
-                    some.0.clone(),
-                    Ref::Local(u32::from(index)),
-                    bound_ty,
-                )]);
-                self.block(action, asm, &some.1, &inner, locals, None)?;
-                *locals -= 1;
-                asm.drop_local();
-                asm.jump(end);
-                asm.place(is_none);
-                asm.simple(Opcode::Pop);
-                self.block(action, asm, none, scope, locals, None)?;
-                asm.place(end);
-            }
-            Stmt::MatchArms {
-                subject,
-                outcome,
-                arms,
-                span,
-            } => {
-                let kind = crate::match_view::classify_subject(
-                    self,
-                    subject,
-                    outcome.as_deref(),
-                    scope,
-                    *span,
-                )?;
-                let subj_local = if outcome.is_none() {
-                    expr::compile(self, asm, subject, scope, locals)?;
-                    asm.bind_local();
-                    Some(crate::next_local(locals, subject.span())?)
-                } else {
-                    None
-                };
-                let mut load_subject = crate::match_view::subject_loader(subject, subj_local);
-                let end = asm.label();
-                for (idx, arm) in arms.iter().enumerate() {
-                    let is_last = idx + 1 == arms.len();
-                    let next = asm.label();
-                    if !is_last {
-                        crate::match_view::emit_pattern_cond(
-                            self,
-                            asm,
-                            &kind,
-                            &arm.pattern,
-                            scope,
-                            locals,
-                            &mut load_subject,
-                        )?;
-                        asm.jump_if_false(next);
-                    }
-                    let bindings = crate::match_view::resolve_arm_bindings(
-                        self,
-                        &kind,
-                        &arm.pattern,
-                        arm.span,
-                    )?;
-                    let mut inner = scope.clone();
-                    let mut bound_count = 0u16;
-                    let mut bound_entries = Vec::new();
-                    for (bname, bty, source) in bindings {
-                        crate::match_view::emit_arm_binding_value(
-                            self,
-                            asm,
-                            &source,
-                            &bty,
-                            scope,
-                            locals,
-                            &mut load_subject,
-                        )?;
-                        asm.bind_local();
-                        let slot_idx = crate::next_local(locals, arm.span)?;
-                        bound_count += 1;
-                        bound_entries.push((bname, Ref::Local(u32::from(slot_idx)), bty));
-                    }
-                    if !bound_entries.is_empty() {
-                        inner.push(bound_entries);
-                    }
-                    self.block(action, asm, &arm.body, &inner, locals, None)?;
-                    for _ in 0..bound_count {
-                        *locals -= 1;
-                        asm.drop_local();
-                    }
-                    if !is_last {
-                        asm.jump(end);
-                        asm.place(next);
-                    }
-                }
-                asm.place(end);
-                if subj_local.is_some() {
-                    *locals -= 1;
-                    asm.drop_local();
                 }
             }
         }

@@ -18,6 +18,7 @@ pub(super) fn check_standalone(
     host: &str,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
+    groups: &mut Value,
 ) -> Result<Option<Diagnostic>, String> {
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     // A check that names no host pack also serves the store build of such an app.
@@ -55,6 +56,7 @@ pub(super) fn check_standalone(
     }
     let root = map.compiled_app_root();
     if host == "ios" {
+        let mut compiled = Vec::new();
         if let Some((manifest, _)) = map
             .admitted_manifest()
             .filter(|(m, _)| m.json.pointer("/host/ios/extensions").is_some())
@@ -73,13 +75,24 @@ pub(super) fn check_standalone(
                 exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
                     .map_err(|error| error.message)?
             };
-            exact_apple_tool::build::extensions::check(
+            compiled = exact_apple_tool::build::extensions::check(
                 root,
                 manifest,
                 id,
                 sdk == exact_apple_stamp::SdkTarget::Simulator,
             )
             .map_err(|error| error.to_string())?;
+        }
+        if request.verb == "check" || flag("plan") {
+            if let Some((manifest, _)) = map.admitted_manifest() {
+                let id =
+                    exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
+                let bundles =
+                    exact_apple_tool::build::extensions::app_groups(manifest, id, compiled);
+                if !bundles.is_empty() {
+                    *groups = json!(bundles);
+                }
+            }
         }
     }
     use exact_apple_tool::build::app_code;

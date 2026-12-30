@@ -1036,15 +1036,22 @@ pub fn generate_rust_provider_with_programs(
     }
     let host = service::Host {
         name: "Rust",
-        bytes: matches!(
-            target,
-            Target::Ios | Target::Macos | Target::Android | Target::Web
-        ),
+        bytes: target != Target::Tvos,
         nested: matches!(
             target,
             Target::Linux | Target::Windows | Target::Macos | Target::Web
         ),
     };
+    let desktop = matches!(target, Target::Linux | Target::Windows);
+    for stream in streams.iter().filter(|_| desktop) {
+        let mut types = stream.args.iter().map(|arg| &arg.ty).chain([&stream.item]);
+        if types.any(|ty| schema.holds_bytes(ty)) {
+            return Err(format!(
+                "A stream cannot carry bytes on {system}, so it refuses `stream {}` of {id}. Send a file name or a counter, and read the bytes with an `async` operation",
+                stream.name
+            ));
+        }
+    }
     let operations = worker_operations(host, schema)?;
     if operations.is_empty() {
         return Err(format!("{id} needs an operation in Rust"));

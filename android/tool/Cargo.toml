@@ -23,6 +23,7 @@ exact-shader-build = { path = "../../toolchain/shader", features = ["vulkan"] }
 exact-surface-build = { path = "../../toolchain/surfaces" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
+exact-grants = { path = "../../grants" }
 exact-library-build = { path = "../../app-library/build" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
