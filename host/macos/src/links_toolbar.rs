@@ -231,7 +231,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
   // Labels and title images can change without any change to the actions.
 "#,
-        "  let titleChanged = named && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }",
+        "  let titleChanged = named",
+        optional(selected.archive_plan.bar_groups, " || !revision.roles.isEmpty || revision.removals.contains { $0.table == SceneTable.authored.rawValue }"),
+        optional(!selected.archive_plan.bar_groups, " && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }"),
         optional(selected.wordmark, " || th.wordmarkChanged(snapshot, revision, named || reordered)"),
         optional(selected.wordmark && route_toolbars(selected), " || host.routeSheets.windows.contains { ($0.toolbarStorage as? MacToolbarHost)?.wordmarkChanged(snapshot, revision, named || reordered) == true }"),
         "\n",
@@ -283,7 +285,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       return !action.field && onPage(action)
     }.sorted {
       $0.item.leading != $1.item.leading ? $0.item.leading : $0.ordinal < $1.ordinal
-    }.map(\.item)
+    }.map(\.item)"#,
+        optional(selected.archive_plan.bar_groups, ".grouped(in: snapshot)"),
+        r#"
     if let route = backRoute, route != 0,
       let chrome: ExactSceneChrome = snapshot.row(route, .chrome),
       chrome.header != 0, chrome.bar != 2, chrome.back != 0 {
