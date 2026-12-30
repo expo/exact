@@ -1023,7 +1023,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             ]
             .contains(&name)
         {
-            let mut message = format!("Windows does not supply `{name}()` yet.");
+            let mut message = if name == "exactGeometry" {
+                "Windows supplies only `scroll.visibleKeys` in `exactGeometry`. Remove other fields from the geometry shape.".into()
+            } else {
+                format!("Windows does not supply `{name}()` yet.")
+            };
             if exact_core_plan::geometry_tab_presentation(plan, &resource) {
                 message.push_str(" Only UIKit and AppKit report `tabBarPlacement` and `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.");
             }
