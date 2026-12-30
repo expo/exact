@@ -26,6 +26,7 @@ internal fun ExactCanvasView.autofocusKeys(dialog: Int) {}
 internal inline fun ExactCanvasView.pairKeys(isActive: () -> Boolean, pair: (id: Int, gen: Int, focused: Boolean, send: (String) -> Unit) -> Unit) {}
 internal fun SceneState.noteKeys(node: SceneNode, previous: Int?) {}
 internal val SceneState.newKeys: MutableList<Int> get() = mutableListOf()
+internal fun SceneState.pressKey(canvas: ExactCanvasView, node: SceneNode, event: KeyEvent, releaseOnly: Boolean = false) = false
 internal fun SceneState.releaseKey(event: KeyEvent) {}
 internal fun KeyEditText.hearKeys(canvas: ExactCanvasView, id: Int) {}
 internal fun ExactActivity.dispatchKeyOnOwner(canvas: ExactCanvasView, rev: Long, node: Int, gen: Int, key: String) {}

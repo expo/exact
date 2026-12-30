@@ -326,6 +326,7 @@ component App:
     }
 }
 
+#[test]
 fn rollback_restores_and_retirement_releases_the_cached_step_count() {
     let script = r#"
 let routeSeen=scopeNew();

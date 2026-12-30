@@ -403,7 +403,7 @@ class MacMenuView: SceneSelectView {
         } else {
             area
         };
-        if selected.archive_plan.paste {
+        if selected.field_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
             swift.push_str(include_str!("../../../apple/scene/PasteOrder.swift"));
@@ -1075,7 +1075,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     let accessibility = crate::links_desktop::field_cell_accessibility(selected);
     swift_sources! { swift;
         selected.field => [
-            optional(!selected.archive_plan.paste, "final "),
+            optional(!selected.field_paste, "final "),
             r#"class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
 "#, optional(selected.spaced_field, SPACING), r#"
   // The first keystroke can precede controlTextDidBeginEditing.
