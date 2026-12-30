@@ -506,6 +506,9 @@ fn verify_redirects_and_write_at_most_once() {
     server_b.join().unwrap();
 }
 
+/// `abcdefghij` 200 times.
+const GZIP: &[u8] = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\x4b\x4c\x4a\x4e\x49\x4d\x4b\xcf\xc8\xcc\x4a\x1c\x65\x8d\xb2\x46\x59\xa3\xac\x51\xd6\x28\x6b\x94\x35\x44\x59\x00\x98\xfd\x6d\x5d\xd0\x07\x00\x00";
+
 fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -535,6 +538,17 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none() {
                                 let _ = writer.write_all(
                                     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n",
                                 );
+                            } else if path == "/cut-gzip" || path == "/whole-gzip" {
+                                let sent = match path.as_str() {
+                                    "/cut-gzip" => GZIP.len() / 2,
+                                    _ => GZIP.len(),
+                                };
+                                let head = format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+                                    GZIP.len()
+                                );
+                                let _ = writer.write_all(head.as_bytes());
+                                let _ = writer.write_all(&GZIP[..sent]);
                             } else if path == "/trickle" {
                                 if writer
                                     .write_all(
@@ -607,10 +621,18 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none() {
     assert_eq!(reply.body, b"late");
 
     // 5. A reply that ends before its declared length, or before its last chunk, is a failure.
-    for (id, path) in [(5, "/cut"), (6, "/cut-chunk")] {
+    for (id, path) in [(5, "/cut"), (6, "/cut-chunk"), (7, "/cut-gzip")] {
         let (res, _) = send(id, path, HopTimeout::Idle);
-        assert!(res.is_err(), "{path} passed for a whole reply");
+        if let Ok(reply) = res {
+            let (status, headers) = (reply.status, reply.headers);
+            panic!(
+                "{path} passed for a whole reply: {status} {headers:?} {} bytes",
+                reply.body.len()
+            );
+        }
     }
+    let (res, _) = send(8, "/whole-gzip", HopTimeout::Idle);
+    assert_eq!(res.unwrap().body, b"abcdefghij".repeat(200));
 
     drop(client);
     stop.store(true, Ordering::Relaxed);

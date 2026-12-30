@@ -7,7 +7,9 @@
 //! WinHTTP attempts to retry after a dropped connection.
 
 use super::winhttp_ca::ExclusiveRoot;
-use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, HopTimeout, OnHopDone};
+use exact_service_http::{
+    AsyncHttpClient, HopReply, HopRequest, HopTimeout, HttpMethod, OnHopDone,
+};
 use std::{
     cell::UnsafeCell,
     cmp::Reverse,
@@ -585,6 +587,7 @@ struct RequestState {
     handles: Arc<SessionHandles>,
     id: u64,
     writes: bool,
+    head: bool,
     secure: bool,
     host_wide: Vec<u16>,
     body: Vec<u8>,
@@ -605,6 +608,8 @@ struct RequestState {
 
 struct ReplyBuffer {
     status: u16,
+    /// The declared length, which WinHTTP does not hold a reply to.
+    expected: Option<u64>,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     chunk: Vec<u8>,
@@ -621,6 +626,20 @@ impl RequestState {
             let next = self.pool.now_ns().saturating_add(self.idle_ns);
             self.deadline_ns.store(next, Ordering::Release);
         }
+    }
+
+    /// The reply once WinHTTP has no more bytes, or an error if the connection ended early.
+    fn received(&self) -> Result<HopReply, String> {
+        // SAFETY: Exclusive sequential access for this request handle.
+        let buf = unsafe { &mut *self.reply.get() };
+        if buf.expected.is_some_and(|n| n != buf.body.len() as u64) {
+            return Err("Connection terminated unexpectedly".into());
+        }
+        Ok(HopReply {
+            status: buf.status,
+            headers: std::mem::take(&mut buf.headers),
+            body: std::mem::take(&mut buf.body),
+        })
     }
 
     fn close_handle(&self) {
@@ -772,6 +791,7 @@ impl AsyncHttpClient for WinHttpClient {
             handles: self.pool.handles.clone(),
             id,
             writes: req.writes,
+            head: req.method == HttpMethod::Head,
             secure,
             host_wide: to_wide(host),
             body: req.body,
@@ -788,6 +808,7 @@ impl AsyncHttpClient for WinHttpClient {
             cert_error: Mutex::new(None),
             reply: UnsafeCell::new(ReplyBuffer {
                 status: 0,
+                expected: None,
                 headers: Vec::new(),
                 body: Vec::new(),
                 chunk: vec![0u8; READ_CHUNK_BYTES],
@@ -1001,6 +1022,9 @@ unsafe extern "system" fn status_callback(
                 // SAFETY: Exclusive sequential access for this request handle.
                 let reply = unsafe { &mut *state.reply.get() };
                 reply.status = status_code;
+                reply.expected = (!state.head)
+                    .then(|| declared_length(status_code, &headers))
+                    .flatten();
                 reply.headers = headers;
             }
             let ok = unsafe { WinHttpQueryDataAvailable(h_internet, ptr::null_mut()) };
@@ -1020,15 +1044,7 @@ unsafe extern "system" fn status_callback(
                 0
             };
             if avail == 0 {
-                let reply = {
-                    let buf = unsafe { &mut *state.reply.get() };
-                    HopReply {
-                        status: buf.status,
-                        headers: std::mem::take(&mut buf.headers),
-                        body: std::mem::take(&mut buf.body),
-                    }
-                };
-                state.finish(Ok(reply));
+                state.finish(state.received());
                 return;
             }
             let (buf_ptr, to_read) = {
@@ -1052,15 +1068,7 @@ unsafe extern "system" fn status_callback(
             }
             let read = status_info_len as usize;
             if read == 0 {
-                let reply = {
-                    let buf = unsafe { &mut *state.reply.get() };
-                    HopReply {
-                        status: buf.status,
-                        headers: std::mem::take(&mut buf.headers),
-                        body: std::mem::take(&mut buf.body),
-                    }
-                };
-                state.finish(Ok(reply));
+                state.finish(state.received());
                 return;
             }
             {
@@ -1181,6 +1189,21 @@ fn query_raw_headers(h_req: Hinternet) -> Result<Vec<(String, String)>, String> 
         }
     }
     Ok(headers)
+}
+
+/// The length that the body must have. A decompressed body has another length than declared.
+fn declared_length(status: u16, headers: &[(String, String)]) -> Option<u64> {
+    let value = |name: &str| {
+        let mut found = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
+        found.next().map(|(_, v)| v.as_str())
+    };
+    if status == 204 || status == 304 || value("transfer-encoding").is_some() {
+        return None;
+    }
+    match value("content-encoding") {
+        Some(coding) if !coding.eq_ignore_ascii_case("identity") => None,
+        _ => value("content-length")?.parse().ok(),
+    }
 }
 
 fn request_target(url: &str) -> String {
