@@ -3,10 +3,12 @@
 use super::*;
 use crate::test_driver::{self, messages, CompileMode, SuitePlan, TestResult};
 use crate::Carrying;
+use contract::PortCompiled;
 use contract_syntax::TestDecl;
 use std::collections::{BTreeMap, BTreeSet};
 
 const ENDING: &str = ".test.contract";
+const COLLECTION: &str = "a collection belongs to an app. Test this file through the app's tests";
 
 /// The files to run, each once. A folder stands for every test file below it, in name
 /// order, and is refused if it has none.
@@ -73,9 +75,10 @@ struct TestFile {
 impl TestFile {
     // The file is read and classified before any app is looked for, so a
     // named file that is missing, does not parse or has a root that takes
-    // props is refused for itself, app or none. A file that declares a
-    // component is run standalone: its first component is the root, and
-    // the session compiles the file itself.
+    // props is refused for itself, app or none. `app.contract` stands for
+    // its app. Any other file that declares a component is run standalone:
+    // its first component is the root, and the session compiles the file
+    // itself.
     fn read(request: &Request, name: PathBuf) -> Result<Self, Diagnostic> {
         let path = request.cwd.join(&name);
         let text = std::fs::read_to_string(&path).map_err(|e| refused(&name, &e.to_string()));
@@ -86,7 +89,8 @@ impl TestFile {
             })?,
             Err(why) if request.target.is_some() => return Err(why.clone()),
             Err(_) => None,
-        };
+        }
+        .filter(|_| path.file_name() != Some("app.contract".as_ref()));
         let fixtures = path.parent().unwrap_or(&request.cwd).to_owned();
         let holds_app = |folder: &&Path| folder.join("app.contract").is_file();
         let app = match &component {
@@ -107,6 +111,10 @@ impl TestFile {
             .map_err(|why| refused(&name, &why.to_string()))?;
         if tests.is_empty() {
             return Err(refused(&name, "declare at least one test"));
+        }
+        let collects = |file: contract_syntax::File| !file.collections().is_empty();
+        if component.is_some() && contract_syntax::parse(&text).is_ok_and(collects) {
+            return Err(refused(&name, COLLECTION));
         }
         Ok(Self {
             name,
@@ -171,6 +179,10 @@ impl Builds {
                 Err(error) => {
                     findings.push(compile_finding(cwd, &file.app, error));
                     None
+                }
+                // A component that this file uses has the collection.
+                Ok(PortCompiled::Collection(_)) if file.component.is_some() => {
+                    return Err(refused(&file.name, COLLECTION));
                 }
                 Ok(compiled) => {
                     admitted = file.admit(mode, Some(test_driver::test_plan(&compiled)));

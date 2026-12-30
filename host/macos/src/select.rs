@@ -642,7 +642,8 @@ selection_flags! {
             || exact_core_plan::lists::uses_selection(plan),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
-        nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
+        nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan)
+            || plan.pane_slots().next().is_some(),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
         clear_bars: true from selection::clear_bars(plan),
@@ -679,6 +680,8 @@ selection_flags! {
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
+        sized_switch: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Switch),
+        sized_checkbox: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Checkbox),
         sized_button: true from sized_control(plan, exact_schema::text::ControlSample::Button),
         sized_field: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Field),
         sized_select: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Select),

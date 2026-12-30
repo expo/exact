@@ -165,35 +165,65 @@ pub(crate) struct BindingInputs {
     pub separate_frame: bool,
 }
 
+// Several conditional bindings can reach the same derive in different rows.
+// Keep the projection next to its read. Resolve frames, instance keys and
+// component arguments in the caller.
+struct InputBody {
+    conditional: bool,
+    reads: Vec<(Opcode, u64, String)>,
+}
+
+impl InputBody {
+    fn new(plan: &Plan, code: Code) -> Self {
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.input_body_decodes);
+        let ops: Vec<_> = instructions(plan.code(code)).map(Result::unwrap).collect();
+        // A call following a callback consumes the map or filter result.
+        let direct = !ops
+            .iter()
+            .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
+        let mut conditional = false;
+        let mut reads = vec![];
+        for (at, i) in ops.iter().enumerate() {
+            use Opcode::*;
+            conditional |= matches!(i.op, JumpIfFalse | JumpIfNone);
+            let collection = matches!(i.op, LoadSlot | LoadDerive | LoadItem | LoadBound);
+            if !collection && i.op != LoadIndex && !crate::active::reads_request_state(i.op) {
+                continue;
+            }
+            let nav = i.op == LoadSlot && plan.router.is_some_and(|r| r.0 == i.args[0] as u32);
+            let suffix = projected(
+                &ops[at + 1..],
+                if nav { "nav".into() } else { String::new() },
+                direct && collection,
+            );
+            reads.push((i.op, i.args[0], suffix));
+        }
+        Self { conditional, reads }
+    }
+}
+
 pub(crate) fn binding_inputs(
     plan: &Plan,
     code: Code,
     scope: &Scope,
 ) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
-    let conditional = instructions(plan.code(code))
-        .any(|i| i.is_ok_and(|i| matches!(i.op, Opcode::JumpIfFalse | Opcode::JumpIfNone)));
+    let root = InputBody::new(plan, code);
     let rows = scope.pending_derives.is_some() && scope.frame_region(0).is_some();
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
-    let mut pending = vec![(code, 0)];
+    let mut pending = vec![(code, 0, &root)];
     let mut seen = BTreeSet::new();
-    while let Some((code, offset)) = pending.pop() {
+    while let Some((code, offset, body)) = pending.pop() {
         if !seen.insert((code.offset, code.len, offset)) {
             continue;
         }
-        let ops = instructions(plan.code(code))
-            .map(Result::unwrap)
-            .collect::<Vec<_>>();
-        // A call following a callback consumes the map or filter result.
-        let direct = !ops
-            .iter()
-            .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
-        for (at, i) in ops.iter().enumerate() {
-            let id = i.args[0] as u32;
-            let depth = || i.args[0] + u64::from(offset);
-            let value = match i.op {
+        for &(op, operand, ref suffix) in &body.reads {
+            let id = operand as u32;
+            let depth = || operand + u64::from(offset);
+            let mut value = match op {
                 Opcode::LoadIndex if rows => scope.index(plan, depth()).ok_or("derive index")?,
                 Opcode::LoadItem | Opcode::LoadBound if rows => {
                     scope.item(plan, depth()).ok_or("derive item")?
@@ -202,7 +232,8 @@ pub(crate) fn binding_inputs(
                     lexical = true;
                     continue;
                 }
-                Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => "nav".into(),
+                // The router projection already includes nav or routeTop().
+                Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => String::new(),
                 Opcode::LoadSlot => scope.slot(
                     plan,
                     id,
@@ -223,7 +254,7 @@ pub(crate) fn binding_inputs(
                     if !effects(plan, body).nonliteral {
                         continue;
                     }
-                    if conditional
+                    if root.conditional
                         || page_derive(plan, id as usize).is_some()
                         || lazy_input(plan, id)
                         || scope.component_def.is_some()
@@ -236,7 +267,10 @@ pub(crate) fn binding_inputs(
                         } else {
                             0
                         };
-                        pending.push((body, offset));
+                        let reads = checks(plan, id)
+                            .inputs
+                            .get_or_init(|| InputBody::new(plan, body));
+                        pending.push((body, offset, reads));
                         continue;
                     }
                     call(plan, id, scope)?
@@ -246,12 +280,8 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
-            let collection = direct
-                && matches!(
-                    i.op,
-                    Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadItem | Opcode::LoadBound
-                );
-            inputs.insert(projected(&ops[at + 1..], value, collection));
+            value.push_str(suffix);
+            inputs.insert(value);
         }
     }
     // A direct reader outside a cached derive needs the whole frame.
@@ -279,6 +309,7 @@ fn lazy_input(plan: &Plan, id: u32) -> bool {
 pub(crate) struct BodyChecks {
     read: std::cell::OnceCell<bool>,
     candidate: std::cell::OnceCell<bool>,
+    inputs: std::cell::OnceCell<InputBody>,
 }
 
 /// Cache only checks of the declared body. Route selection still decides if it validates.
@@ -583,17 +614,29 @@ fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
     })
 }
 
-// Read a checked record in the body, where a refusal belongs. Caching
-// one field separately would pull the record's dependencies all over again.
-fn checked_field(plan: &Plan, body: Code) -> bool {
-    let Some([read, field]) = crate::plan::pair(plan, body) else {
+// The record already checks its inputs. Read it once, in the body,
+// so a field or its comparison to a short literal needs no second cache.
+fn row_field(plan: &Plan, body: Code) -> bool {
+    use Opcode::{Eq, Field, LoadDerive, Ne, Return, Str};
+    let mut ops = instructions(plan.code(body)).map(Result::unwrap);
+    if !plan.facts.derive_cache.get()
+        || !ops.next().is_some_and(|i| i.op == LoadDerive)
+        || !ops.next().is_some_and(|i| i.op == Field)
+    {
+        return false;
+    }
+    let Some(tail) = ops.find(|i| i.op != Field) else {
         return false;
     };
-    read.op == Opcode::LoadDerive
-        && field.op == Opcode::Field
-        && plan.facts.derive_cache.get()
-        && lazy_input(plan, read.args[0] as u32)
-        && !effects(plan, body).instance
+    let direct = match tail.op {
+        Return => true,
+        Str if plan.str(exact_plan::StrId(tail.args[0] as u32)).len() <= 32 => {
+            ops.next().is_some_and(|i| matches!(i.op, Eq | Ne))
+                && ops.next().is_some_and(|i| i.op == Return)
+        }
+        _ => false,
+    };
+    direct && ops.next().is_none() && !effects(plan, body).instance
 }
 
 // A body needs only the names of its callees. Queue them in read order so
@@ -617,14 +660,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 plan.type_(d.ty).kind,
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             );
-        let field = release_scalar && checked_field(plan, d.body);
+        let field = release_scalar && row_field(plan, d.body);
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
         declared.shares_fns = true;
         declared.pending_derives = Some(pending.clone());
         // A cached root can be reached first by either a view or a request.
         declared.page = d.owner.is_none() && !plan.resource_pages.is_empty();
-        // A single field has no second operand to order against its source.
+        // There is no other read to order against the field.
         declared.ordered = !field
             && (string_checks(plan, d.body)
                 || instructions(plan.code(d.body)).any(|i| {

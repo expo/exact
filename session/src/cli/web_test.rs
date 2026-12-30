@@ -181,6 +181,7 @@ fn unsupported(source: &str, step: &Step) -> Error {
             | Step::Prefer { .. }
             | Step::AnswerSocket { .. }
             | Step::ExpectSocket { .. }
+            | Step::ExpectSound { .. }
     ) {
         why.push_str(". Run this test with `exact test` without a host, from a file of its own that `exact test web` does not name.");
     }

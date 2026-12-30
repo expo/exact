@@ -235,6 +235,7 @@ fn swift_files_are_formatted() {
         "account-origin/swift",
         "row-raster",
         "selection",
+        "vertical",
         "image-pipeline",
         "video",
         "native-views",
