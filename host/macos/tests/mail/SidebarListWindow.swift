@@ -46,10 +46,11 @@ extension ExactMacAppDelegate {
     func key(_ special: NSEvent.SpecialKey, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
       send(String(special.unicodeScalar), code, flags)
     }
+    var stamp = ProcessInfo.processInfo.systemUptime
     func send(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
       let event = NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: flags,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        timestamp: stamp, windowNumber: window.windowNumber,
         context: nil, characters: characters, charactersIgnoringModifiers: characters,
         isARepeat: false, keyCode: code)!
       if flags.contains(.command) {
@@ -192,6 +193,41 @@ extension ExactMacAppDelegate {
     check(window.makeFirstResponder(list.flippedDoc), "return to Birds")
     send("k", 40, .command)
     until("shortcut from sidebar") { !darkScheme() }
+    key(.end, 119)
+    check(first.maxY < clip.bounds.minY, "End left Birds visible")
+    send("b", 11)
+    check(first.minY >= clip.bounds.minY + clip.contentInsets.top, "reveal selected Birds")
+
+    stamp += 2
+    send(" ", 49)
+    send("T", 17, .shift)
+    until("Travel after a pause and Space") { selects(22) }
+    send("r", 15)
+    send("x", 7)
+    send("e", 14)
+    up()
+    until("trxe leaves Travel selected before Up") { selects(21) }
+    send("b", 11)
+    until("arrow clears the prefix") { selects(0) }
+    check(window.makeFirstResponder(compose), "leave the list")
+    check(window.makeFirstResponder(list.flippedDoc), "refocus the list")
+    send("t", 17)
+    until("focus clears the prefix") { selects(22) }
+    stamp += 2
+    send("4", 21)
+    up()
+    until("the count is not a title") { selects(21) }
+    send("d", 2)
+    send("é", 14)
+    send("c", 8)
+    send("k", 40)
+    send(" ", 49)
+    send("2", 19)
+    until("case, accents and a space inside a title") { selects(2) }
+    stamp += 2
+    send("b", 11)
+    until("a pause clears the prefix") { selects(0) }
+    stamp += 2
     typeName()
     until("tre opens Trees") { selects(23) }
     check(

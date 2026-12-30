@@ -218,6 +218,8 @@ import AppKit
       let text = event.characters, !text.isEmpty,
       text.rangeOfCharacter(from: .controlCharacters) == nil
     else { return nil }
+    if event.timestamp - typedAt > 1 { prefix = "" }
+    if prefix.isEmpty && text.first?.isWhitespace == true { return nil }
     return text
   }
 
@@ -245,7 +247,7 @@ import AppKit
     }
     let from = pressed?.row ?? selected
     var target = up ? open.last : open.first
-    if text == nil || time - typedAt > 1 { prefix = "" }
+    if text == nil { prefix = "" }
     if let text {
       prefix += text
       typedAt = time
@@ -256,7 +258,8 @@ import AppKit
       let next = at + (up ? -1 : 1)
       target = open.indices.contains(next) ? open[next] : nil
     }
-    guard let target, target != from, let view = host.views[target] else { return nil }
+    guard let target, let view = host.views[target] else { return nil }
+    if target == from { return text == nil ? nil : view }
     pressed = (target, time)
     _ = host.performAccessiblePress(target)
     return view
