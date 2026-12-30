@@ -5121,6 +5121,7 @@ dependencies = [
  "exact-scene",
  "exact-schema",
  "exact-toolchain-api",
+ "exact-uniform",
  "exact-uniform-windows",
  "exact-vector",
  "exact-windows-editor",
