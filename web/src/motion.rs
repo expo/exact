@@ -898,6 +898,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
 
 pub(crate) fn dynamic_style(
     plan: &Plan,
+    node_site: usize,
     id: exact_plan::BindingsId,
     b: &exact_plan::BindingsRow,
     scope: &crate::expr::Scope,
@@ -926,7 +927,7 @@ pub(crate) fn dynamic_style(
     let expr = if shaped {
         expr
     } else {
-        crate::bindings::value(plan, b.expr, scope, id, expr, census)?
+        crate::bindings::value(plan, b.expr, scope, node_site, id, expr, census)?
     };
     Ok(Some(expr))
 }

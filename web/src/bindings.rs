@@ -3,7 +3,7 @@ use crate::control_emission::{choose, optional, pick, select, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode, TypeKind};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[path = "binding-constants.rs"]
 mod constants;
 pub(crate) use constants::{evaluate, initial, keeps, settled, ConstantScope};
@@ -437,17 +437,18 @@ pub(crate) fn value(
     plan: &Plan,
     code: Code,
     scope: &Scope,
+    node_site: usize,
     id: BindingsId,
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
-    let value = prepare_value(plan, code, scope, id, value, census)?;
+    let value = prepare_value(plan, code, scope, node_site, id, value, census)?;
     Ok(value.emit(plan, scope, census))
 }
 
 pub(crate) struct ValueBinding {
     js: String,
-    cache: Option<(BindingsId, crate::derive::BindingInputs)>,
+    cache: Option<(usize, BindingsId, Code, crate::derive::BindingInputs)>,
 }
 
 impl ValueBinding {
@@ -456,10 +457,10 @@ impl ValueBinding {
     }
 
     fn emit(self, plan: &Plan, scope: &Scope, census: &mut crate::census::Census) -> String {
-        let Some((id, inputs)) = self.cache else {
+        let Some((node_site, id, code, inputs)) = self.cache else {
             return self.js;
         };
-        let id = format!("\"binding:{}\"", runtime_id(plan, id));
+        let binding_id = compact_binding_key(plan, node_site, id);
         // The inputs already include any forwarded values. Only a miss can
         // need the enclosing rows, and only if the callback refers to them.
         if inputs.separate_frame {
@@ -472,16 +473,32 @@ impl ValueBinding {
             let compute = census
                 .view_functions
                 .declare(params, &format!("return {}", self.js));
-            return format!("kept({id},k,[{deps}],{compute}{frame})");
+            return format!("kept({binding_id},k,[{deps}],{compute}{frame})");
         }
-        keep(plan, scope, &id, inputs.values, &self.js, census)
+        if scope.flat {
+            if let Some((templated, site_expr)) =
+                parameterize_binding_refs(plan, code, &self.js, census)
+            {
+                return keep_with_site(
+                    plan,
+                    scope,
+                    &binding_id,
+                    inputs.values,
+                    &templated,
+                    &site_expr,
+                    census,
+                );
+            }
+        }
+        keep(plan, scope, &binding_id, inputs.values, &self.js, census)
     }
 }
 
-fn prepare_value(
+pub(super) fn prepare_value(
     plan: &Plan,
     code: Code,
     scope: &Scope,
+    node_site: usize,
     id: BindingsId,
     value: String,
     census: &mut crate::census::Census,
@@ -507,8 +524,231 @@ fn prepare_value(
     let inputs = crate::derive::binding_inputs(plan, code, scope)?;
     Ok(ValueBinding {
         js: value,
-        cache: Some((id, inputs)),
+        cache: Some((node_site, id, code, inputs)),
     })
+}
+
+/// True when more than one node references `id`, so its cache key must include `node_site`.
+pub(crate) fn is_shared_binding(plan: &Plan, id: BindingsId) -> bool {
+    let shared = plan.facts.shared_bindings.get_or_init(|| {
+        let mut seen = vec![0u8; plan.bindings.len()];
+        for node in plan.nodes.iter() {
+            for bid in node.bindings.iter() {
+                if let Some(slot) = seen.get_mut(bid.0 as usize) {
+                    *slot = slot.saturating_add(1);
+                }
+            }
+        }
+        seen.into_iter().map(|c| c > 1).collect()
+    });
+    shared.get(id.0 as usize).copied().unwrap_or(false)
+}
+
+pub(crate) fn compact_binding_key(plan: &Plan, node_site: usize, id: BindingsId) -> String {
+    let rid = crate::shapes::base62(runtime_id(plan, id));
+    if is_shared_binding(plan, id) {
+        format!("\"binding:{}:{rid}\"", crate::shapes::base62(node_site))
+    } else {
+        format!("\"binding:{rid}\"")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum BindingRef {
+    Derive(u32),
+    RouteLocal(u32),
+}
+
+/// Collect emitted `Opcode::LoadDerive` IDs (never `Opcode::CallFn` IDs, which index
+/// `plan.functions`) and owned `Opcode::LoadSlot` IDs from `code`, then parameterize
+/// single-derive wrappers via `site = d<id>` and multi-ref wrappers via `static_descriptor`.
+pub(crate) fn parameterize_binding_refs(
+    plan: &Plan,
+    code: Code,
+    value: &str,
+    census: &mut crate::census::Census,
+) -> Option<(String, String)> {
+    let derive_fns = plan.facts.derive_functions.borrow();
+    let mut allowed_derives: HashSet<u32> = HashSet::new();
+    let mut allowed_locals: HashSet<u32> = HashSet::new();
+    let mut pending = vec![code];
+    let mut visited_derives: HashSet<u32> = HashSet::new();
+    while let Some(chunk) = pending.pop() {
+        for ins in exact_plan::bytecode::instructions(plan.code(chunk)) {
+            let ins = ins.ok()?;
+            match ins.op {
+                Opcode::LoadDerive => {
+                    let id = ins.args[0] as u32;
+                    if derive_fns.contains_key(&id) {
+                        allowed_derives.insert(id);
+                    } else if visited_derives.insert(id) {
+                        if let Some(d) = plan.derives.get(id as usize) {
+                            pending.push(d.body);
+                        }
+                    }
+                }
+                Opcode::LoadSlot => {
+                    let id = ins.args[0] as u32;
+                    if plan.slots.get(id as usize).is_some_and(|s| s.owner.is_some()) {
+                        allowed_locals.insert(id);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    drop(derive_fns);
+    if allowed_derives.is_empty() && allowed_locals.is_empty() {
+        return None;
+    }
+    let single_derive = (allowed_derives.len() == 1 && allowed_locals.is_empty())
+        .then(|| *allowed_derives.iter().next().unwrap());
+    let single_local = (allowed_derives.is_empty() && allowed_locals.len() == 1)
+        .then(|| *allowed_locals.iter().next().unwrap());
+    let (templated, holes) = rewrite_binding_refs(
+        value,
+        &allowed_derives,
+        &allowed_locals,
+        single_derive,
+        single_local,
+    )?;
+    if let Some(id) = single_derive {
+        return Some((templated, format!("d{id}")));
+    }
+    if let Some(slot_id) = single_local {
+        return Some((templated, slot_id.to_string()));
+    }
+    if holes.len() < 2 {
+        return None;
+    }
+    let descriptor = format!("[{}]", holes.join(","));
+    let site_ref = census.view_functions.static_descriptor(descriptor);
+    Some((templated, site_ref))
+}
+
+pub(crate) fn rewrite_binding_refs(
+    value: &str,
+    allowed_derives: &HashSet<u32>,
+    allowed_locals: &HashSet<u32>,
+    single_derive: Option<u32>,
+    single_local: Option<u32>,
+) -> Option<(String, Vec<String>)> {
+    let bytes = value.as_bytes();
+    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    let mut holes: Vec<String> = Vec::new();
+    let mut hole_map: HashMap<BindingRef, usize> = HashMap::new();
+    let mut out = String::with_capacity(value.len());
+    let mut i = 0usize;
+    let mut replaced = 0usize;
+    let mut prev_sig = 0u8;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' || b == b'"' || b == b'`' {
+            let start = i;
+            let q = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if q == b'`' && bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
+                    return None;
+                }
+                if bytes[i] == q {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push_str(&value[start..i]);
+            prev_sig = q;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_id(bytes[i]) {
+                i += 1;
+            }
+            let ident = &value[start..i];
+            let is_prop = prev_sig == b'.'
+                || (matches!(prev_sig, b'{' | b',') && bytes.get(i) == Some(&b':'));
+            if !is_prop {
+                if ident == "s" {
+                    return None;
+                }
+                if ident == "routeLocal"
+                    && bytes.get(i) == Some(&b'(')
+                    && single_derive.is_none()
+                {
+                    let d_start = i + 1;
+                    let mut d_end = d_start;
+                    while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
+                        d_end += 1;
+                    }
+                    if d_end > d_start && bytes.get(d_end) == Some(&b',') {
+                        if let Ok(slot_id) = value[d_start..d_end].parse::<u32>() {
+                            if allowed_locals.contains(&slot_id) {
+                                if single_local == Some(slot_id) {
+                                    out.push_str("routeLocal(s");
+                                } else {
+                                    let idx = *hole_map
+                                        .entry(BindingRef::RouteLocal(slot_id))
+                                        .or_insert_with(|| {
+                                            let at = holes.len();
+                                            holes.push(slot_id.to_string());
+                                            at
+                                        });
+                                    out.push_str(&format!("routeLocal(s[{idx}]"));
+                                }
+                                i = d_end;
+                                replaced += 1;
+                                prev_sig = b']';
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if let Some(rest) = ident.strip_prefix('d') {
+                    if !rest.is_empty()
+                        && rest.bytes().all(|c| c.is_ascii_digit())
+                        && (bytes.get(i) == Some(&b'(')
+                            || (bytes.get(i) == Some(&b',') && value[..start].ends_with("$fc(")))
+                    {
+                        if let Ok(did) = rest.parse::<u32>() {
+                            if allowed_derives.contains(&did) {
+                                if single_derive == Some(did) {
+                                    out.push('s');
+                                } else {
+                                    let idx = *hole_map
+                                        .entry(BindingRef::Derive(did))
+                                        .or_insert_with(|| {
+                                            let at = holes.len();
+                                            holes.push(ident.to_owned());
+                                            at
+                                        });
+                                    out.push_str(&format!("s[{idx}]"));
+                                }
+                                replaced += 1;
+                                prev_sig = b']';
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            out.push_str(ident);
+            prev_sig = b'a';
+            continue;
+        }
+        out.push(b as char);
+        if !b.is_ascii_whitespace() {
+            prev_sig = b;
+        }
+        i += 1;
+    }
+    (replaced > 0).then_some((out, holes))
 }
 
 pub(crate) fn inputs(plan: &Plan, codes: Vec<Code>, scope: &Scope) -> Result<Vec<String>, String> {
@@ -984,8 +1224,32 @@ pub(crate) fn keep(
     body: &str,
     census: &mut crate::census::Census,
 ) -> String {
+    keep_inner(plan, scope, id, deps, body, None, census)
+}
+
+pub(crate) fn keep_with_site(
+    plan: &Plan,
+    scope: &Scope,
+    id: &str,
+    deps: Vec<String>,
+    body: &str,
+    site: &str,
+    census: &mut crate::census::Census,
+) -> String {
+    keep_inner(plan, scope, id, deps, body, Some(site), census)
+}
+
+fn keep_inner(
+    plan: &Plan,
+    scope: &Scope,
+    id: &str,
+    deps: Vec<String>,
+    body: &str,
+    site: Option<&str>,
+    census: &mut crate::census::Census,
+) -> String {
     let deps = crate::shapes::inputs(plan, scope, deps);
-    keep_with_inputs(plan, scope, id, &deps, body, census)
+    keep_with_inputs_site(plan, scope, id, &deps, body, site, census)
 }
 
 pub(crate) fn keep_with_inputs(
@@ -996,11 +1260,30 @@ pub(crate) fn keep_with_inputs(
     body: &str,
     census: &mut crate::census::Census,
 ) -> String {
+    keep_with_inputs_site(plan, scope, id, deps, body, None, census)
+}
+
+pub(crate) fn keep_with_inputs_site(
+    plan: &Plan,
+    scope: &Scope,
+    id: &str,
+    deps: &str,
+    body: &str,
+    site: Option<&str>,
+    census: &mut crate::census::Census,
+) -> String {
     if scope.flat {
-        let compute = census
-            .view_functions
-            .callback(plan, scope, &census.css_sheet, body);
-        format!("kept({id},k,{deps},{compute})")
+        if let Some(site) = site {
+            let compute = census
+                .view_functions
+                .callback_with_site(plan, scope, &census.css_sheet, body);
+            format!("kept({id},k,{deps},{compute},{site})")
+        } else {
+            let compute = census
+                .view_functions
+                .callback(plan, scope, &census.css_sheet, body);
+            format!("kept({id},k,{deps},{compute})")
+        }
     } else {
         format!("kept({id},k,{deps},()=>{body})")
     }

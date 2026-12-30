@@ -770,8 +770,14 @@ test('rectangle, restore, exact counts and live paint checks reject their seeded
       'persisted pageshow kept stale viewport facts: continuous,2,1'],
     [mediaCountAcceptance, html => activationSeed(html, 'return low;', 'return Math.min(2, low);'),
       'media-only counts 2,1, expected 3,1'],
-    [presentationAcceptance, html => activationSeed(html, 'style:kept("binding:17",k,[resources[0].value?.[2]],j9)',
-      'style:kept("binding:17",k,[],j9)'), 'live pane or style differs from cold publication'],
+    [presentationAcceptance, html => {
+      const at = html.lastIndexOf('<script>');
+      if (at < 0) throw Error('activation script is absent');
+      const script = html.slice(at);
+      const re = /style:kept\(([^,]+),k,\[resources\[0\]\.value\?\.\[2\]\],([^,)]+)\)/g;
+      if ([...script.matchAll(re)].length !== 1) throw Error('seed anchor must match once: topology style kept');
+      return html.slice(0, at) + script.replace(re, 'style:kept($1,k,[],$2)');
+    }, 'live pane or style differs from cold publication'],
     [presentationAcceptance, html => activationSeed(html,
       '...((resources[0].value[1]==="folded")?j13(k):j14(k))', '...j14(k)'),
       'live pane or style differs from cold publication'],

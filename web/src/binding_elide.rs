@@ -8,6 +8,7 @@
 //! cached under `P1`.
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind};
+use std::collections::HashMap;
 
 /// Maximum bytecode instruction count for a proven O(1) scalar leaf binding.
 const MAX_LEAF_OPS: usize = 32;
@@ -329,19 +330,58 @@ pub(crate) fn row_with(
     scope: &Scope,
     rp: RowPlan,
     row: String,
+    site_key: bool,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
     let (inputs, fast): (&str, &[usize]) = match &rp {
         RowPlan::Shared(inputs) => (inputs, &[]),
         RowPlan::Local(inputs, fast) => (inputs, fast),
     };
-    let id = format!("'n{id}'");
+    let node_key = format!("'n{id}'");
     if fast.is_empty() {
         let body = if scope.flat { row } else { format!("({row})") };
+        if scope.flat
+            && census.development
+            && plan.node(exact_plan::NodesId(id as u32)).handlers.len == 0
+        {
+            let derive_fns = plan.facts.derive_functions.borrow();
+            let parameterized = parameterize_vnode_row_holes(
+                id,
+                &body,
+                site_key,
+                census.view_functions.prefix(),
+                |did| derive_fns.contains_key(&did),
+            );
+            drop(derive_fns);
+            if let Some((templated, holes)) = parameterized {
+                let site_ref = census.view_functions.static_descriptor_holes(holes);
+                return Ok(crate::bindings::keep_with_inputs_site(
+                    plan,
+                    scope,
+                    &node_key,
+                    inputs,
+                    &templated,
+                    Some(&site_ref),
+                    census,
+                ));
+            }
+        }
+        if site_key {
+            return Ok(crate::bindings::keep_with_inputs_site(
+                plan,
+                scope,
+                &node_key,
+                inputs,
+                &body,
+                Some(&node_key),
+                census,
+            ));
+        }
         return Ok(crate::bindings::keep_with_inputs(
-            plan, scope, &id, inputs, &body, census,
+            plan, scope, &node_key, inputs, &body, census,
         ));
     }
+    let id = node_key;
     let slots = crate::resource::comma(fast.iter());
     Ok(if scope.flat {
         let version = census.view_functions.read(plan, scope, inputs);
@@ -353,6 +393,267 @@ pub(crate) fn row_with(
     } else {
         format!("leaf({id},k,()=>{inputs},()=>({row}),[{slots}])")
     })
+}
+
+/// B2 handler-free vnode structural parameterization for containers (`key:'n<id>'+k`) and
+/// leaf keyed rows (`site_key == true`, `key:s+k`). Handles compact base-62 binding keys
+/// (`"binding:<b62>[:<b62>]"`), short worker prefixes (`j_<b62>_<b62>`, `jd<b62>_<b62>`),
+/// descriptor refs (`_v<prefix>(<idx>)`), repeated child node keys `'n<digits>'` (deduplicated
+/// per descriptor), compiler-known bare derive site refs (`,d<id>)`), and dev `'data-site':<digits>`.
+pub(crate) fn parameterize_vnode_row_holes(
+    node_id: usize,
+    body: &str,
+    site_key: bool,
+    self_prefix: &str,
+    is_emitted_derive: impl Fn(u32) -> bool,
+) -> Option<(String, Vec<crate::shapes::DescriptorHole>)> {
+    parameterize_row(node_id, body, site_key, true, Some(self_prefix), &is_emitted_derive)
+}
+
+fn parameterize_row(
+    node_id: usize,
+    body: &str,
+    site_key: bool,
+    child_keys: bool,
+    self_prefix: Option<&str>,
+    is_emitted_derive: &dyn Fn(u32) -> bool,
+) -> Option<(String, Vec<crate::shapes::DescriptorHole>)> {
+    let self_key = if site_key {
+        "key:s+k".to_owned()
+    } else {
+        format!("key:'n{node_id}'+k")
+    };
+    if !body.contains(&self_key) {
+        return None;
+    }
+    let bytes = body.as_bytes();
+    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    let mut holes: Vec<crate::shapes::DescriptorHole> = Vec::new();
+    let mut hole_idx: HashMap<String, usize> = HashMap::new();
+    let push_expr = |holes: &mut Vec<crate::shapes::DescriptorHole>,
+                     hole_idx: &mut HashMap<String, usize>,
+                     val: String|
+     -> usize {
+        if let Some(&idx) = hole_idx.get(&val) {
+            return idx;
+        }
+        let idx = holes.len();
+        hole_idx.insert(val.clone(), idx);
+        holes.push(crate::shapes::DescriptorHole::Expr(val));
+        idx
+    };
+    let push_self = |holes: &mut Vec<crate::shapes::DescriptorHole>,
+                     hole_idx: &mut HashMap<String, usize>,
+                     key: String,
+                     self_idx: usize|
+     -> usize {
+        if let Some(&idx) = hole_idx.get(&key) {
+            return idx;
+        }
+        let idx = holes.len();
+        hole_idx.insert(key, idx);
+        holes.push(crate::shapes::DescriptorHole::SelfIndex(self_idx));
+        idx
+    };
+    let mut out = String::with_capacity(body.len());
+    let mut i = 0usize;
+    let mut prev_sig = 0u8;
+    let mut replaced_self = false;
+    while i < bytes.len() {
+        if !replaced_self
+            && body[i..].starts_with(&self_key)
+            && (i == 0 || !is_id(bytes[i - 1]))
+        {
+            let idx = push_expr(&mut holes, &mut hole_idx, format!("'n{node_id}'"));
+            out.push_str(&format!("key:s[{idx}]+k"));
+            replaced_self = true;
+            i += self_key.len();
+            prev_sig = b'k';
+            continue;
+        }
+        if child_keys && body[i..].starts_with("'data-site':") {
+            let d_start = i + "'data-site':".len();
+            let mut d_end = d_start;
+            while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
+                d_end += 1;
+            }
+            if d_end > d_start {
+                let idx = push_expr(&mut holes, &mut hole_idx, body[d_start..d_end].to_owned());
+                out.push_str(&format!("'data-site':s[{idx}]"));
+                i = d_end;
+                prev_sig = b']';
+                continue;
+            }
+        }
+        let b = bytes[i];
+        if b == b'\'' || b == b'"' || b == b'`' {
+            let start = i;
+            let q = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if q == b'`' && bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
+                    return None;
+                }
+                if bytes[i] == q {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            let lit = &body[start..i];
+            if child_keys && q == b'\'' {
+                if let Some(digits) = lit
+                    .strip_prefix("'n")
+                    .and_then(|rest| rest.strip_suffix('\''))
+                {
+                    if !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) {
+                        let idx = push_expr(&mut holes, &mut hole_idx, lit.to_owned());
+                        out.push_str(&format!("s[{idx}]"));
+                        prev_sig = b']';
+                        continue;
+                    }
+                }
+            }
+            if q == b'"' {
+                if let Some(rest) = lit
+                    .strip_prefix("\"binding:")
+                    .and_then(|rest| rest.strip_suffix('"'))
+                {
+                    let valid = !rest.is_empty()
+                        && rest
+                            .split(':')
+                            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric()));
+                    if valid {
+                        let idx = push_expr(&mut holes, &mut hole_idx, format!("'binding:{rest}'"));
+                        out.push_str(&format!("s[{idx}]"));
+                        prev_sig = b']';
+                        continue;
+                    }
+                }
+            }
+            out.push_str(lit);
+            prev_sig = q;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_id(bytes[i]) {
+                i += 1;
+            }
+            let ident = &body[start..i];
+            let is_prop = prev_sig == b'.'
+                || (matches!(prev_sig, b'{' | b',') && bytes.get(i) == Some(&b':'));
+            if !is_prop {
+                if ident == "s" {
+                    return None;
+                }
+                if ident == "$bv" && bytes.get(i) == Some(&b'[') {
+                    let d_start = i + 1;
+                    let mut d_end = d_start;
+                    while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
+                        d_end += 1;
+                    }
+                    if d_end > d_start && bytes.get(d_end) == Some(&b']') {
+                        let idx = push_expr(&mut holes, &mut hole_idx, body[d_start..d_end].to_owned());
+                        out.push_str(&format!("{ident}[s[{idx}]]"));
+                        i = d_end + 1;
+                        prev_sig = b']';
+                        continue;
+                    }
+                }
+                if child_keys && is_descriptor_call_ident(ident) && bytes.get(i) == Some(&b'(') {
+                    let d_start = i + 1;
+                    let mut d_end = d_start;
+                    while d_end < bytes.len() && bytes[d_end].is_ascii_digit() {
+                        d_end += 1;
+                    }
+                    if d_end > d_start && bytes.get(d_end) == Some(&b')') {
+                        let call = &body[start..=d_end];
+                        let idx = if let (Some(prefix), Ok(target_idx)) =
+                            (self_prefix, body[d_start..d_end].parse::<usize>())
+                        {
+                            if ident.strip_prefix("_v") == Some(prefix) {
+                                push_self(&mut holes, &mut hole_idx, call.to_owned(), target_idx)
+                            } else {
+                                push_expr(&mut holes, &mut hole_idx, call.to_owned())
+                            }
+                        } else {
+                            push_expr(&mut holes, &mut hole_idx, call.to_owned())
+                        };
+                        out.push_str(&format!("s[{idx}]"));
+                        i = d_end + 1;
+                        prev_sig = b']';
+                        continue;
+                    }
+                }
+                let is_derive = ident.len() >= 2
+                    && ident.as_bytes()[0] == b'd'
+                    && ident.as_bytes()[1..].iter().all(u8::is_ascii_digit)
+                    && (bytes.get(i) == Some(&b'(')
+                        || (bytes.get(i) == Some(&b',') && body[..start].ends_with("$fc("))
+                        || (prev_sig == b','
+                            && bytes.get(i) == Some(&b')')
+                            && ident[1..].parse::<u32>().is_ok_and(is_emitted_derive)));
+                if is_derive || is_view_fn_ident(ident) {
+                    let idx = push_expr(&mut holes, &mut hole_idx, ident.to_owned());
+                    out.push_str(&format!("s[{idx}]"));
+                    prev_sig = b']';
+                    continue;
+                }
+            }
+            out.push_str(ident);
+            prev_sig = b'a';
+            continue;
+        }
+        out.push(b as char);
+        if !b.is_ascii_whitespace() {
+            prev_sig = b;
+        }
+        i += 1;
+    }
+    if !replaced_self || holes.len() < 2 {
+        return None;
+    }
+    Some((out, holes))
+}
+
+fn is_view_fn_ident(ident: &str) -> bool {
+    let Some(rest) = ident.strip_prefix('j') else {
+        return false;
+    };
+    if !rest.is_empty() && rest.bytes().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    if let Some(arm_rest) = rest.strip_prefix("ca").or_else(|| rest.strip_prefix("cd")) {
+        if let Some((a, b)) = arm_rest.split_once('_') {
+            return !a.is_empty()
+                && !b.is_empty()
+                && a.bytes().all(|c| c.is_ascii_digit())
+                && b.bytes().all(|c| c.is_ascii_alphanumeric());
+        }
+    }
+    if let Some(b62_rest) = rest.strip_prefix('_').or_else(|| rest.strip_prefix('d')) {
+        if let Some((a, b)) = b62_rest.split_once('_') {
+            return !a.is_empty()
+                && !b.is_empty()
+                && a.bytes().all(|c| c.is_ascii_alphanumeric())
+                && b.bytes().all(|c| c.is_ascii_alphanumeric());
+        }
+    }
+    false
+}
+
+fn is_descriptor_call_ident(ident: &str) -> bool {
+    let Some(rest) = ident.strip_prefix("_v") else {
+        return false;
+    };
+    rest.bytes()
+        .all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 #[cfg(test)]

@@ -459,7 +459,15 @@ impl<'a> NodeContext<'a> {
                     {
                         Ok(value)
                     } else {
-                        crate::bindings::value(plan, b.expr, inner_scope, id, value, census)
+                        crate::bindings::value(
+                            plan,
+                            b.expr,
+                            inner_scope,
+                            node_id.0 as usize,
+                            id,
+                            value,
+                            census,
+                        )
                     }
                 };
                 if b.kind == BindingKind::Style {
@@ -1159,7 +1167,20 @@ impl<'a> NodeContext<'a> {
                 })
                 .map(|kind| events::node_field(plan, node_id, kind))
                 .unwrap_or_default();
-            let mut fields = range_rows::fields(census, scope, id, level, &attrs);
+            let site_key = scope.flat
+                && shape.is_none()
+                && shell_children.is_none()
+                && node.handlers.len == 0
+                && {
+                    let (cn, cr, cu, cs) = plan.children_all(Some(node_id), node.arm);
+                    cn.is_empty() && cr.is_empty() && cu.is_empty() && cs.is_empty()
+                }
+                && plan.facts.binding_graph.get()
+                && row_plan.as_ref().is_some_and(|rp| match rp {
+                    crate::binding_elide::RowPlan::Shared(_) => true,
+                    crate::binding_elide::RowPlan::Local(_, fast) => fast.is_empty(),
+                });
+            let mut fields = range_rows::fields(census, scope, id, level, site_key, &attrs);
             fields.push_str(&plan.facts.motion.exit_row(
                 plan,
                 scope,
@@ -1212,7 +1233,7 @@ impl<'a> NodeContext<'a> {
                 return Ok(shapes.row(site, row));
             }
             let row = match row_plan {
-                Some(rp) => crate::binding_elide::row_with(plan, id, scope, rp, row, census)?,
+                Some(rp) => crate::binding_elide::row_with(plan, id, scope, rp, row, site_key, census)?,
                 None => row,
             };
             Ok(Some(match shown {

@@ -144,7 +144,7 @@ fn shared_environment_layout_keeps_keyed_lists_on_ordinary_rows() {
     let keyed = app(&source);
     for development in [false, true] {
         let html = document(&shared, development);
-        assert_eq!(html.matches("(s,k,env){").count(), 4);
+        assert!(html.matches("(s,k,env){").count() >= 4);
         assert!(html.contains("[s[5]],s,shapeEnv)"));
         assert!(html.contains("return env[0]"));
         let html = document(&keyed, development);

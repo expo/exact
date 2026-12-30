@@ -259,7 +259,7 @@ impl Site<'_> {
             let css = if shaped {
                 css
             } else {
-                crate::bindings::value(plan, b.expr, scope, id, css, census)?
+                crate::bindings::value(plan, b.expr, scope, node_site, id, css, census)?
             };
             live_styles.push((b.id, super::ValueBinding::plain(css)));
             return Ok(());
@@ -286,7 +286,7 @@ impl Site<'_> {
                     census.press_rule(number, &rule);
                     Ok(quote(&key))
                 })?;
-                let value = crate::bindings::value(plan, b.expr, scope, id, value, census)?;
+                let value = crate::bindings::value(plan, b.expr, scope, node_site, id, value, census)?;
                 attrs.push(format!("'{attr}':{value}"));
             }
             return Ok(());
@@ -325,7 +325,7 @@ impl Site<'_> {
             let length = if shaped {
                 length
             } else {
-                crate::bindings::value(plan, b.expr, scope, id, length, census)?
+                crate::bindings::value(plan, b.expr, scope, node_site, id, length, census)?
             };
             attrs.push(format!("{name}:{length}"));
             census.record(format!("binding {}", id.0), "script");
@@ -345,7 +345,7 @@ impl Site<'_> {
         {
             if plan.facts.motion.enabled() {
                 if let Some(css_expr) =
-                    crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
+                    crate::motion::dynamic_style(plan, node_site, id, b, scope, shaped, census, &site)?
                 {
                     live_styles.push((b.id, super::ValueBinding::plain(css_expr)));
                     return Ok(());
@@ -377,7 +377,7 @@ impl Site<'_> {
             let value = if shaped {
                 value
             } else {
-                crate::bindings::value(plan, b.expr, scope, id, value, census)?
+                crate::bindings::value(plan, b.expr, scope, node_site, id, value, census)?
             };
             let ink = format!(
                 "((v)=>{{if(v==='inherit')return '{inherit}';if(v==='LinkText')return {};throw Error('A live routed link tint needs LinkText or inherit')}})({value})",
@@ -437,7 +437,7 @@ impl Site<'_> {
             && crate::active::reads_state(plan, b.expr)
         {
             if let Some(css_expr) =
-                crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
+                crate::motion::dynamic_style(plan, node_site, id, b, scope, shaped, census, &site)?
             {
                 live_styles.push((b.id, super::ValueBinding::plain(css_expr)));
                 return Ok(());
@@ -551,7 +551,7 @@ impl Site<'_> {
         } else {
             live_styles.push((
                 b.id,
-                super::prepare_value(plan, b.expr, scope, id, css, census)?,
+                super::prepare_value(plan, b.expr, scope, node_site, id, css, census)?,
             ));
         }
         Ok(())

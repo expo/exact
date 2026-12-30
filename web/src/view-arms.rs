@@ -125,6 +125,75 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
     Some(format!(",items.map((v,i)=>i==={at}?{value}:v)"))
 }
 
+/// Parse a single-element `[kept(<key>,k,[<deps>],<fn>[,<extra>])]` arm-array expression.
+fn parse_single_kept_arm(expr: &str) -> Option<(&str, &str, &str, Option<&str>)> {
+    let inner = expr.strip_prefix("[kept(")?.strip_suffix(")]")?;
+    let mut args = Vec::with_capacity(5);
+    let bytes = inner.as_bytes();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' | b'`' => {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                        continue;
+                    }
+                    if bytes[i] == q {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                args.push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    args.push(&inner[start..]);
+    if (args.len() != 4 && args.len() != 5) || args[1] != "k" {
+        return None;
+    }
+    let deps = args[2].strip_prefix('[')?.strip_suffix(']')?;
+    Some((args[0], deps, args[3], args.get(4).copied()))
+}
+
+/// Check whether `s` mentions identifier `ident` (outside property access).
+fn mentions_ident(s: &str, ident: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut from = 0usize;
+    while let Some(rel) = s[from..].find(ident) {
+        let at = from + rel;
+        let before_ok = at == 0
+            || !matches!(
+                bytes[at - 1],
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$' | b'.'
+            );
+        let end = at + ident.len();
+        let after_ok = end == bytes.len()
+            || !matches!(
+                bytes[end],
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$'
+            );
+        if before_ok && after_ok {
+            return true;
+        }
+        from = at + 1;
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments, reason = "Grouping adds a one-use type.")]
 pub(super) fn emit(
     plan: &Plan,
@@ -161,6 +230,61 @@ pub(super) fn emit(
             return expr.clone();
         }
         let names = environment(plan, arm);
+        // Compact single-element `[kept(...)]` arm-array wrappers when `names == ["items"]`.
+        // Stays a hoisted `function` declaration so route-arm splitting (`data_arms::split`)
+        // works identically while sharing repeated `[kept(n,k,[a],f,...)]` bodies.
+        if names.len() == 1 && names[0] == "items" {
+            if let Some((key, deps, f, extra)) = parse_single_kept_arm(expr) {
+                let compact = if deps == "items" {
+                    match extra {
+                        Some(e) if e == key => {
+                            let h = census
+                                .view_functions
+                                .declare("n,k,a,f", "return [kept(n,k,[a],f,n)]");
+                            Some(("k,a", format!("return {h}({key},k,a,{f})")))
+                        }
+                        None => {
+                            let h = census
+                                .view_functions
+                                .declare("n,k,a,f", "return [kept(n,k,[a],f)]");
+                            Some(("k,a", format!("return {h}({key},k,a,{f})")))
+                        }
+                        Some(s) => {
+                            let h = census
+                                .view_functions
+                                .declare("n,k,a,f,s", "return [kept(n,k,[a],f,s)]");
+                            Some(("k,a", format!("return {h}({key},k,a,{f},{s})")))
+                        }
+                    }
+                } else if let Some(prefix) = deps.strip_suffix(",items") {
+                    if !mentions_ident(prefix, "items") {
+                        match extra {
+                            Some(e) if e == key => {
+                                let h = census
+                                    .view_functions
+                                    .declare("n,k,d,f", "return [kept(n,k,d,f,n)]");
+                                Some(("k,a", format!("return {h}({key},k,[{prefix},a],{f})")))
+                            }
+                            None => Some(("k,a", format!("return [kept({key},k,[{prefix},a],{f})]"))),
+                            Some(s) => {
+                                Some(("k,a", format!("return [kept({key},k,[{prefix},a],{f},{s})]")))
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((c_params, c_body)) = compact {
+                    let orig_len = "k,items".len() + "return ".len() + expr.len();
+                    if c_params.len() + c_body.len() < orig_len {
+                        let name = census.view_functions.declare(c_params, &c_body);
+                        return format!("{name}(k{args})");
+                    }
+                }
+            }
+        }
         let mut params = vec!["k".to_owned()];
         params.extend(names);
         let name = census
@@ -192,7 +316,30 @@ pub(super) fn emit(
                     return Ok("...[]".into());
                 }
                 selects(census, &yes);
-                format!("({subject}?{yes}:{no})")
+                let route_selector = census.route_targets.contains(id)
+                    || (plan.router.is_some()
+                        && crate::regions::data_arms::subject_reads_route(plan, id, false));
+                if joined && !route_selector {
+                    let yes_fn = yes.strip_suffix(&format!("(k{params})"));
+                    let no_fn = no.strip_suffix(&format!("(k{params})"));
+                    match (yes_fn, no_fn) {
+                        (Some(yf), Some(nf)) => {
+                            let h = census
+                                .view_functions
+                                .declare("c,k,a,y,n", "return (c?y:n)(k,a)");
+                            format!("{h}({subject},k,items,{yf},{nf})")
+                        }
+                        (Some(yf), None) if no == "[]" => {
+                            let h = census
+                                .view_functions
+                                .declare("c,k,a,y", "return c?y(k,a):[]");
+                            format!("{h}({subject},k,items,{yf})")
+                        }
+                        _ => format!("({subject}?{yes}:{no})"),
+                    }
+                } else {
+                    format!("({subject}?{yes}:{no})")
+                }
             }
         }
         (RegionKind::Match, [(some, some_scope), (none, none_scope)]) => {
@@ -207,11 +354,44 @@ pub(super) fn emit(
             if some == "[]" && none == "[]" {
                 return Ok("...[]".into());
             }
-            let select = census.view_functions.declare(
-                &format!("k{params},{item}"),
-                &format!("return {item}===null?{none}:{some}"),
-            );
-            format!("{select}(k{params},{subject})")
+            if joined {
+                let some_fn = some.strip_suffix(&format!("(k{some_args})"));
+                let none_fn = none.strip_suffix(&format!("(k{params})"));
+                let some_frame = if index.is_some() {
+                    "[v,undefined,...a]"
+                } else {
+                    "[v,...a]"
+                };
+                match (some_fn, none_fn) {
+                    (Some(sf), Some(nf)) => {
+                        let h = census.view_functions.declare(
+                            "v,k,a,s,n",
+                            &format!("return v===null?n(k,a):s(k,{some_frame})"),
+                        );
+                        format!("{h}({subject},k,items,{sf},{nf})")
+                    }
+                    (Some(sf), None) if none == "[]" => {
+                        let h = census.view_functions.declare(
+                            "v,k,a,s",
+                            &format!("return v===null?[]:s(k,{some_frame})"),
+                        );
+                        format!("{h}({subject},k,items,{sf})")
+                    }
+                    _ => {
+                        let select = census.view_functions.declare(
+                            &format!("k{params},{item}"),
+                            &format!("return {item}===null?{none}:{some}"),
+                        );
+                        format!("{select}(k{params},{subject})")
+                    }
+                }
+            } else {
+                let select = census.view_functions.declare(
+                    &format!("k{params},{item}"),
+                    &format!("return {item}===null?{none}:{some}"),
+                );
+                format!("{select}(k{params},{subject})")
+            }
         }
         (RegionKind::Each, [(arm, _)]) => {
             let item_scope = scope
@@ -307,6 +487,12 @@ pub(super) fn emit(
                     format!(
                         "(parentKey?parentKey.slice(0,-1)+',':'[')+'[{id},'+JSON.stringify(key)+']]'"
                     )
+                } else if census.development {
+                    let qk = census.view_functions.declare(
+                        "p,r,k",
+                        "return JSON.stringify([...JSON.parse(p||'[]'),[r,k]])",
+                    );
+                    format!("{qk}(parentKey,{id},key)")
                 } else {
                     format!("JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]])")
                 }

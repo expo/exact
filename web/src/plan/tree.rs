@@ -245,7 +245,7 @@ impl Plan<'_> {
         self.baked_arms().is_empty() || self.arm_path(arm).all(|(id, _)| self.baked_arm(id))
     }
 
-    fn children_all(&self, parent: Option<exact_plan::NodesId>, arm: Option<ArmsId>) -> &Children {
+    pub(crate) fn children_all(&self, parent: Option<exact_plan::NodesId>, arm: Option<ArmsId>) -> &Children {
         static EMPTY: Children = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         if arm.is_some_and(|id| !self.baked_arm(id)) {
             return &EMPTY;

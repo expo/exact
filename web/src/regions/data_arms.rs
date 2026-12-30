@@ -114,7 +114,7 @@ pub(crate) fn reads_route(plan: &Plan, id: usize) -> bool {
     subject_reads_route(plan, id, false)
 }
 
-fn subject_reads_route(plan: &Plan, id: usize, argument: bool) -> bool {
+pub(crate) fn subject_reads_route(plan: &Plan, id: usize, argument: bool) -> bool {
     let row = &plan.regions[id];
     let each = exact_plan::RegionsId(id as u32);
     let plain = crate::route_scroll::router_tabs(plan, each)

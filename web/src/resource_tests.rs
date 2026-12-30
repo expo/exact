@@ -31,6 +31,7 @@ fn empty_dynamic_binding_skips_cache_and_work_counter() {
         &plan,
         plan.bindings.iter().next().unwrap().expr,
         &super::Scope::default(),
+        0,
         exact_plan::BindingsId(0),
         String::new(),
         &mut census,
