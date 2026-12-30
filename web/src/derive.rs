@@ -15,7 +15,9 @@ pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 
 #[path = "derive_emit.rs"]
 mod emit;
-pub(crate) use emit::{emit_definitions, emit_reachable_definitions, DeriveEntry};
+#[cfg(test)]
+pub(crate) use emit::emit_reachable_definitions;
+pub(crate) use emit::{emit_definitions, emit_reachable_definitions_checked, DeriveEntry};
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
 
 pub(crate) fn equality() -> &'static str {
@@ -629,7 +631,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     ))
 }
 
-/// Define only the deferred `pending` derives whose `d<id>(` call actually survived in `js`.
+/// Define only the deferred `pending` derives whose `d<id>` reference actually survived in `js`.
 /// Derives queued during `expr::finite()` probing that were unfolded into static CSS or
 /// discarded on probe fallback are dropped without lowering or entering `derive_functions`.
 pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> Result<(), String> {
@@ -637,9 +639,8 @@ pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> R
     if queued.is_empty() {
         return Ok(());
     }
-    let retained: BTreeSet<_> = emit::derive_refs(js)
-        .filter_map(|(id, call)| call.then_some(id))
-        .collect();
+    let mut retained = BTreeSet::new();
+    emit::collect_derive_ident_refs(js, &mut retained);
     let to_define: Vec<u32> = queued
         .drain(..)
         .filter(|id| retained.contains(id))

@@ -682,36 +682,70 @@ fn dt_helper_len(param_arity: usize, extra_arity: usize) -> usize {
     s.len()
 }
 
-// Generated calls use d<number>(...). A longer name or a property with
-// the same suffix does not refer to the page's derive.
-pub(super) fn derive_refs(script: &str) -> impl Iterator<Item = (u32, bool)> + '_ {
-    let identifier = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$');
+/// Collect every standalone JS identifier `d<id>` in `script`, skipping quoted strings,
+/// regex literals, line/block comments, template literal text (while scanning inside `${...}`),
+/// property accesses (`.d<id>`), and object keys (`{d<id>: ...}` / `,d<id>: ...`).
+pub(super) fn collect_derive_ident_refs(script: &str, out: &mut BTreeSet<u32>) {
     let bytes = script.as_bytes();
-    script.match_indices('d').filter_map(move |(at, _)| {
-        if at > 0 && (identifier(bytes[at - 1]) || bytes[at - 1] == b'.') {
-            return None;
+    let mut prev_sig = 0u8;
+    crate::expr::fns::scan_js_code(script, |start, end| {
+        let mut i = start;
+        while i < end {
+            let b = bytes[i];
+            if b == b'd' {
+                let prev_ok = i == start
+                    || !(bytes[i - 1].is_ascii_alphanumeric()
+                        || matches!(bytes[i - 1], b'_' | b'$' | b'.'));
+                if prev_ok {
+                    let mut j = i + 1;
+                    while j < end && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    let mut next_sig = j;
+                    while next_sig < end && bytes[next_sig].is_ascii_whitespace() {
+                        next_sig += 1;
+                    }
+                    let is_obj_key =
+                        bytes.get(next_sig) == Some(&b':') && matches!(prev_sig, b'{' | b',');
+                    let next_ok = j > i + 1
+                        && !is_obj_key
+                        && (j == end
+                            || !(bytes[j].is_ascii_alphanumeric()
+                                || matches!(bytes[j], b'_' | b'$')));
+                    if next_ok {
+                        if let Ok(id) = script[i + 1..j].parse::<u32>() {
+                            out.insert(id);
+                        }
+                    }
+                    prev_sig = b'd';
+                    i = j;
+                    continue;
+                }
+            }
+            if !b.is_ascii_whitespace() {
+                prev_sig = b;
+            }
+            i += 1;
         }
-        let start = at + 1;
-        let mut end = start;
-        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-        if start == end || bytes.get(end).is_some_and(|&b| identifier(b)) {
-            return None;
-        }
-        Some((
-            script[start..end].parse().ok()?,
-            bytes.get(end) == Some(&b'('),
-        ))
-    })
+    });
 }
 
-fn scan_derive_refs(script: &str, entries: &BTreeMap<u32, DeriveEntry>, out: &mut BTreeSet<u32>) {
-    out.extend(
-        derive_refs(script)
-            .map(|(id, _)| id)
-            .filter(|id| entries.contains_key(id)),
-    );
+fn scan_derive_refs(
+    script: &str,
+    entries: &BTreeMap<u32, DeriveEntry>,
+    derive_count: u32,
+    out: &mut BTreeSet<u32>,
+    missing: &mut BTreeSet<u32>,
+) {
+    let mut idents = BTreeSet::new();
+    collect_derive_ident_refs(script, &mut idents);
+    for id in idents {
+        if entries.contains_key(&id) {
+            out.insert(id);
+        } else if id < derive_count {
+            missing.insert(id);
+        }
+    }
     let bytes = script.as_bytes();
     let needle = "deriveCache.get(";
     let mut pos = 0;
@@ -735,10 +769,15 @@ fn scan_derive_refs(script: &str, entries: &BTreeMap<u32, DeriveEntry>, out: &mu
     }
 }
 
-fn reachable_derives(entries: &BTreeMap<u32, DeriveEntry>, root_scripts: &[&str]) -> BTreeSet<u32> {
+fn reachable_derives_checked(
+    entries: &BTreeMap<u32, DeriveEntry>,
+    derive_count: u32,
+    root_scripts: &[&str],
+) -> (BTreeSet<u32>, BTreeSet<u32>) {
     let mut live = BTreeSet::new();
+    let mut missing = BTreeSet::new();
     for &s in root_scripts {
-        scan_derive_refs(s, entries, &mut live);
+        scan_derive_refs(s, entries, derive_count, &mut live, &mut missing);
     }
     let mut queue: VecDeque<u32> = live.iter().copied().collect();
     while let Some(id) = queue.pop_front() {
@@ -748,13 +787,29 @@ fn reachable_derives(entries: &BTreeMap<u32, DeriveEntry>, root_scripts: &[&str]
         match entry {
             DeriveEntry::Structured(t) => {
                 for &c in t.callees.iter() {
-                    if entries.contains_key(&c) && live.insert(c) {
-                        queue.push_back(c);
+                    if entries.contains_key(&c) {
+                        if live.insert(c) {
+                            queue.push_back(c);
+                        }
+                    } else if c < derive_count {
+                        missing.insert(c);
                     }
                 }
                 let mut found = BTreeSet::new();
-                scan_derive_refs(&t.body_template, entries, &mut found);
-                scan_derive_refs(&t.deps_template, entries, &mut found);
+                scan_derive_refs(
+                    &t.body_template,
+                    entries,
+                    derive_count,
+                    &mut found,
+                    &mut missing,
+                );
+                scan_derive_refs(
+                    &t.deps_template,
+                    entries,
+                    derive_count,
+                    &mut found,
+                    &mut missing,
+                );
                 for c in found {
                     if c != id && live.insert(c) {
                         queue.push_back(c);
@@ -763,7 +818,7 @@ fn reachable_derives(entries: &BTreeMap<u32, DeriveEntry>, root_scripts: &[&str]
             }
             DeriveEntry::Raw(s) => {
                 let mut found = BTreeSet::new();
-                scan_derive_refs(s, entries, &mut found);
+                scan_derive_refs(s, entries, derive_count, &mut found, &mut missing);
                 for c in found {
                     if c != id && live.insert(c) {
                         queue.push_back(c);
@@ -772,19 +827,47 @@ fn reachable_derives(entries: &BTreeMap<u32, DeriveEntry>, root_scripts: &[&str]
             }
         }
     }
-    live
+    (live, missing)
 }
 
 pub(crate) fn emit_definitions(plan: &Plan) -> String {
     emit_definitions_filtered(plan, None)
 }
 
+#[cfg(test)]
 pub(crate) fn emit_reachable_definitions(plan: &Plan, root_scripts: &[&str]) -> String {
     if root_scripts.is_empty() || plan.facts.tx_split {
         return emit_definitions_filtered(plan, None);
     }
-    let live = reachable_derives(&plan.facts.derive_functions.borrow(), root_scripts);
+    let entries = plan.facts.derive_functions.borrow();
+    let (live, _) = reachable_derives_checked(&entries, plan.derives.len() as u32, root_scripts);
+    drop(entries);
     emit_definitions_filtered(plan, Some(&live))
+}
+
+pub(crate) fn emit_reachable_definitions_checked(
+    plan: &Plan,
+    root_scripts: &[&str],
+) -> Result<String, String> {
+    let entries = plan.facts.derive_functions.borrow();
+    let derive_count = plan.derives.len() as u32;
+    if root_scripts.is_empty() {
+        drop(entries);
+        return Ok(emit_definitions_filtered(plan, None));
+    }
+    let (live, missing) = reachable_derives_checked(&entries, derive_count, root_scripts);
+    drop(entries);
+    if !missing.is_empty() {
+        let names: Vec<String> = missing.into_iter().map(|id| format!("d{id}")).collect();
+        return Err(format!(
+            "web derive liveness violation: referenced derives lack definitions: {}",
+            names.join(", ")
+        ));
+    }
+    if plan.facts.tx_split {
+        return Ok(emit_definitions_filtered(plan, None));
+    }
+    Ok(emit_definitions_filtered(plan, Some(&live)))
 }
 
 fn wrappers_len(rows: usize, count: usize, tpl_idx: usize, params: &str) -> usize {
