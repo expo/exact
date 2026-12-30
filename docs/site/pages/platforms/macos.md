@@ -193,7 +193,9 @@ component App:
       text moved
 ```
 
-The `separator` on Move to draws the line in Message. Inside the submenu, use `hr` for a line and `role="group"` with `aria-label` for a section heading on macOS 14 and later. Press ⌘R to reply or ⌘K to move the message to Trash.
+The `separator` on Move to draws the line in Message. Inside the submenu, use `hr` for a line and `column role="group"` with `aria-label` for a section heading on macOS 14 and later. Press ⌘R to reply or ⌘K to move the message to Trash.
+
+To put independent actions in a [submenu](../interactions.md#open-a-submenu), group their buttons in a named row, such as `row role="group" aria-label="Text size"`. In a route’s native header, the same row shows the buttons side by side until the window gets too narrow. Add `toolbarPlacement="menu"` to the header row to keep the menu at every width.
 
 With `only`, the item takes the button's place. The window has no button, no gap for it and no Tab stop. To dim the item, set `disabled`. To remove it, put the button inside `if`. iOS, Android and the web draw the button, and Linux and Windows refuse the word. To write the button for the Mac alone, put it inside `if page.platform == "macos":`, with `page` from `exactPage()`.
 
@@ -401,6 +403,12 @@ exact build macos --release --profile direct \
 Exact checks a Mac App Store profile in the same way.
 
 To sign externally, inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+
+### Add a desktop widget
+
+Declare [a widget in app.json](../../../@main/contract/reference/APP-JSON.md#mac-widgets) and write its component in Contract. The Mac build generates a WidgetKit extension for the desktop and Notification Center. Include at least one system family, such as `systemSmall`.
+
+Set `refresh` to a root value to publish changes from the running app. The app and extension need a shared App Group. To calculate a timeline independently of the app, export a function of the same name from a grant-free `app.ts`. A signed-in refresh needs `requiresSecrets` and profiles for both the app and the extension. Run `exact check macos` to check the component and the timeline.
 
 ### Keep a secret on the Mac
 

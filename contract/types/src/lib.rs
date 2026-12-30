@@ -90,7 +90,8 @@ pub use payload::{
     handler_signature, is_handler, HANDLERS,
 };
 pub use selection::{
-    defaults_to_empty, event_hands, event_record, optional_field, OPTIONAL_EVENT_FIELDS,
+    alternate_event_record, defaults_to_empty, event_hands, event_record, optional_field,
+    OPTIONAL_EVENT_FIELDS,
 };
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).

@@ -263,7 +263,7 @@ source-line = ( "url" STRING
 | --- | --- |
 | `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
 | `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
-| `origin serving` | Lets `url` be a path on the server that serves the app. |
+| `origin serving` | Lets `url` be a path on the server that serves the web page. A build for another host refuses it unless only the web uses the source. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
 | `body json` | Sends the parameters as one JSON object, without any that only a `header` line names. Set a method other than `GET`, except with `socket`, which takes no `method`. |
@@ -1430,7 +1430,7 @@ A screen reader also uses `lang` to choose its voice. See [Name the language of 
 
 An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On Linux a text area changes to a font that the system prefers for the language, so two languages with one font look the same there. On iOS and macOS the text in an editable field stays in the system's language, and so do the options of a `select` and the titles in bars and tabs.
 
-#### Vertical text on the web and macOS
+#### Vertical text on the web, iOS and macOS
 
 Use `writing-mode="vertical-rl"` on a `text` block to read down each column, starting at the right. Japanese characters stand upright, punctuation takes its vertical form and Latin words and half-width digits run sideways. Inline text follows the block. The controls around it stay horizontal.
 
@@ -1439,15 +1439,15 @@ component App:
   view:
     column:
       text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl"
-      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" align-self="flex-start" user-select="text"
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" align-self="flex-start"
       text "Font size"
 ```
 
 Each column of text is 130 px tall. The first block stretches to the width of its parent. With `align-self="flex-start"`, the second takes only the width of its columns. Without `height`, the available height can limit the line length. Use `max-height` to set a limit even when the parent grows with its contents.
 
-Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. Add `user-select="text"` to the block, as in the second preview, to select across columns. Copy keeps the original reading order. On macOS, `selectionchange` reports UTF-16 offsets into the string and rectangles in the window. Changing direction keeps the selected range. Switching back to horizontal text wraps the lines at the block’s width.
+Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. On the web and macOS, add `user-select="text"` to the block to select across columns. Copy keeps the original reading order. On macOS, `selectionchange` reports UTF-16 offsets into the string and rectangles in the window. Changing direction keeps the selected range. Switching back to horizontal text wraps the lines at the block’s width.
 
-On macOS, keep `user-select="text"` off the runs and ancestors and omit `text-decoration` throughout the vertical paragraph and its ancestors. On other native hosts and in terminal entries, omit `writing-mode`.
+On iPhone and iPad, vertical text supports display only. Omit `user-select="text"` on the block, its runs and its ancestors. On macOS, keep it off the runs and ancestors. On both platforms, omit `text-decoration` throughout the vertical paragraph and its ancestors. On other native hosts and in terminal entries, omit `writing-mode`.
 
 On the vertical `text` itself, use physical sides such as `padding-top` and `margin-right`. Exact refuses `padding-inline`, `margin-inline`, their `-start` and `-end` sides, `padding-block` and `margin-block` there. Keep Markdown and inline images outside the preview. Leave `text-overflow`, `line-clamp` and `text-box-trim` at their defaults. Set `hyphens="auto"` and `text-wrap="balance"` only on a surrounding box if you want the preview to inherit them. Put `columns`, `column-count` or `column-width` on a surrounding box so each vertical line can use the full height.
 
@@ -1476,6 +1476,16 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. The web and Android draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`, and standalone iOS and macOS apps draw a still one. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL, on iOS with `sandbox=""` only. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
+
+In a standalone iOS or macOS app, the size of an inline video and its `object-fit` tell the player how much detail an HLS picture needs. For short clips, ask to start with the sharpest rendition that fits:
+
+```text
+video clip.url -exact-video-start="best" autoplay=true muted=true playsinline=true width="100%" height="100%" object-fit="contain"
+```
+
+The player can still switch down on a slow connection. Omit the attribute to let the player choose the start. Web, Android, Linux and Windows refuse the attribute.
+
+Use this preference with a simple `.m3u8` playlist for an unencrypted recording. Before playback, the app reads the master and up to eight media playlists on the same server to check for encryption. That can add a round trip before the first frame. Files, live or protected streams, separate audio groups, and expensive or constrained connections keep the ordinary start. External playback uses the original URL.
 
 On the web, jumping in a long `video` or `audio` needs a server that [sends parts of a file](../../@main/web/REFERENCE.md#deployment). From one that always sends the whole file, Chrome starts again at 0:00.
 
@@ -1949,7 +1959,7 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. iOS on a [button, box, range or text](interactions.md#track-one-hold). Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. [Linux](interactions.md#track-one-hold): as Android, and not inside a button or a link |
 | `pointercancel` | Any element | | `PointerEvent` | Web, macOS. iOS on a button, box, range or text. Android, Windows and Linux: as `pointerdown` |
-| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five, Windows. The web, iOS, macOS and Linux accept the record, including on text inside other text. Elsewhere, take just the boolean. Windows sends `hover` on text inside other text. On Android, only a module's view can send the event. |
+| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All five, Windows. The web and macOS accept `PointerEvent`. The web, iOS, macOS and Linux accept `HoverEvent`, including on text inside other text. Elsewhere, take just the boolean. Windows sends `hover` on text inside other text. On Android, only a module's view can send the event. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web, iOS, macOS and Android need a matching `gesture`. macOS sends it from a button, a box, a text or an image. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"` on a container. |
@@ -2021,6 +2031,7 @@ These events end a drag that resizes or moves an element:
 | `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web sends `dragenter` and `dragleave` for a drag that an element with `drop` takes, and refuses `dragover`. |
 | `drop` | A drop target | | `DragEvent` | On iOS, omitting `dropAccept` takes any typed item from this session. For files use `dropAccept="x-exact/file"`. macOS and Android require `dropAccept`. Linux needs a drag source in the same app. On the web `dropAccept` is optional and [names files, text or links](interactions.md#drag-and-drop), and an action that takes the record needs a module that picks files, unless the element takes only text or links. |
 | `reorderdrop` | A vertical virtualized `list` (omit `display="flex"` and `flex-direction="row"`) | `item: string`, `before: string?` | `ReorderEvent` | All five |
+| `reorderdrop` | A virtualized `list` with `display="flex"` and `flex-direction="row"` | `item: string`, `before: string?` | `ReorderEvent` | Standalone iOS and macOS |
 | `reorderdrop` | A vertical virtualized `list` whose `bind` selects [several rows](interactions.md#drag-and-drop) | `keys: string[]`, `before: string?` | `ReorderEvent` | iOS, macOS |
 | `reorderdrop` | One keyed section in a `grouped` or `inset-grouped` list | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS |
 | `reorderdrop` | A [fully mounted grid of tiles](interactions.md#reorder-a-grid-of-tiles) | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS, Android |
@@ -2110,7 +2121,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android, Linux and Windows raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
-| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. iOS and macOS with `sandbox=""` |
+| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page or, with `sandbox=""`, a document of the app. iOS and macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page |
 | `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with `sandbox=""` |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
@@ -2120,7 +2131,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
 
-An HTML document in a `data:` URL loads nothing from the web in a [standalone iOS app](platforms/ios.md#build-a-standalone-simulator-app) or on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC.
+An HTML document in a `data:` URL loads nothing from the web in a [standalone iOS app](platforms/ios.md#build-a-standalone-simulator-app) or on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC. The document can hold PNG, JPEG, WebP and GIF pictures as `data:` addresses. iOS and macOS show no SVG from such an address.
 
 To show a whole message in a scrolling page, let the frame take the height of its document. This example keeps scripts off on Android, macOS, Linux, Windows and standalone iOS. Leave `height` unset. If the message is taller than `max-height`, it scrolls inside the frame.
 
@@ -2175,11 +2186,11 @@ component App
 | `currententrychange` | When the page shows another document, or its title or history changes. After a redirect, `e.url` is the final address. |
 | `navigatesuccess` | When the document has loaded. |
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
-| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page follows the link without waiting for the action unless the Android reader below stops it. |
+| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. A web page follows the link without waiting for the action. A message can stay, as below. |
 
-Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On Windows and Linux, `exact check` refuses these events on a document of the app. All three platforms leave the other fields empty.
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. All three platforms leave the other fields empty.
 
-To keep a message visible on Android, use a `data:text/html` source with `sandbox=""` and call `preventDefault()` before any branch in the `navigate=` action. Android reads that decision before showing the message. The action can then choose which links to open in the browser.
+To choose what the links of a message do, use a `data:text/html` source with `sandbox=""` and call `preventDefault()` before any branch in the `navigate=` action. The message then stays visible on Android, iOS, macOS, Windows and Linux, and the action can open a link in the browser.
 
 ```contract
 component App
@@ -2191,11 +2202,13 @@ component App
     iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" height=200 navigate=follow
 ```
 
-The reader reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a path relative to the reader’s private address has no public destination. The reader blocks those links, automatic refreshes, forms and embedded frames without a report.
+On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a relative path has no public destination. The message blocks those links, automatic refreshes, forms and embedded frames, so none of them sends a request.
 
-No external page loads in the frame, so there is no server redirect to report. A `navigate(id, url)` command fails with `NotSupportedError`. Use `openURL` to leave the app or change `src` to show another message.
+No external page loads in the frame, so there is no server redirect to report. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
 
-Android refuses a conditional veto or a veto on a web page or scripted frame. Windows and Linux refuse a veto. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
+Android reads the decision before it shows the message, so it refuses a conditional veto, and a message without a veto follows its links. On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
+
+`exact check` refuses `preventDefault()` in this action on a web page and on a document with `sandbox="allow-scripts"`. Android reports the links of such a document and follows them. The other platforms refuse `navigate=` on it. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 
@@ -2504,6 +2517,21 @@ Three records have more fields. An app that reads none of them sends no more tha
 | `samples: PointerSample[]` | `PointerEvent` | [Points in time order](interactions.md#track-one-hold), each with `offsetX: number`, `offsetY: number` and `timeStamp: number` in milliseconds. All belong to the event's `pointerId`. | Web, iOS |
 | `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux, a press and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, Linux |
 
+On the web and macOS, write `action over(inside: bool, e: PointerEvent)` for
+`hover=over` to read the pointer on entry and exit. For example, `e.shiftKey`
+tells whether Shift is down and `e.target` names the element entered or left
+or its nearest ancestor with an ID. On entry and exit, `movementX` and
+`movementY` are zero. Use `pointermove=` for movement within the element.
+The offsets start just inside its border. When a page is restored or a row
+is removed and the host sends a leave without a pointer position, both
+client coordinates and both offsets are zero. On the web, that leave has no
+samples. On macOS, hover follows left, right and other mouse drags. `buttons`
+reports the held buttons and `pressure` is zero with none held. While a button
+is held, a device that supplies no pressure gives 0.5.
+
+For the element's size, take a `HoverEvent` instead. The width and height of a
+`PointerEvent` measure the contact.
+
 `e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, macOS, iOS, Android and Linux, and on `PointerEvent` on the web, macOS and Linux. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
 
 `exact check` refuses a field on a host that does not send it, and names what works there. On Linux, a `contextmenu` action gets no `PointerEvent`. Not every element sends keys. On Android, a keyboard sends keys only to a focused text field, `canvas` or `view`. A `canvas` or `view` needs `tabindex` and its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture`, or a `keycapture` around it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus. [Keyboard](interactions.md#keyboard) describes each host.
@@ -2564,6 +2592,8 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. | Web, macOS, Linux |
+
+In a list, the field of every row can have the same `id`. On the web, iOS, macOS and Android, a command from an action of a row then takes the field in that row. On Linux and Windows, give each field its own `id`, for example ``id=`note-${note.id}` ``.
 
 When the app changes the value of a focused field, the caret stays beside the text it was next to on the web, iOS and macOS, without `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
 
@@ -2751,10 +2781,10 @@ one press opens one picker:
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows |
+| `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows, Linux [in an app with an `iframe`](platforms/linux.md#show-a-page-in-an-iframe) |
 | `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS |
 | `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if iOS accepted the handoff or `"failed"` otherwise. | Standalone iOS |
-| `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
+| `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept `"#id"` pictures of visible elements. Standalone iOS and macOS apps also accept [app files with a read grant](../../@main/modules/BUILTINS.md#open-a-link-and-share). The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
 | `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Standalone iOS and macOS (without a collection, `surfaces`, `worlds` or, on iOS, a Canvas drawer), standalone Android, Windows from a press, and web with `shareFiles` in `app.ts` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |

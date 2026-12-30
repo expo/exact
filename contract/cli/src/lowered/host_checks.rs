@@ -2,6 +2,49 @@
 
 use super::*;
 
+/// Only a web page has a server to complete the path of `origin serving`. `file` is the program
+/// for `host`; a request that it never makes can keep the path.
+pub(super) fn serving_origin(
+    file: &File,
+    host: Option<&str>,
+) -> Result<(), contract_lower::LowerError> {
+    let Some(host) = host.filter(|host| *host != "web") else {
+        return Ok(());
+    };
+    let mut serving = (file.sources.iter())
+        .filter_map(|s| Some((s, s.lines.iter().find(|l| l.key == "origin")?)))
+        .peekable();
+    if serving.peek().is_none() {
+        return Ok(());
+    }
+    let shown = contract_lower::shown(file);
+    let shown = || (file.components.iter().zip(&shown)).filter_map(|(c, shown)| shown.then_some(c));
+    let opens = |component, gate: &contract_syntax::Expr| {
+        !contract_syntax::platform_closes(file, component, gate, host, &exact_plan::page::PLATFORMS)
+    };
+    let asked = |name: &str| {
+        let served = |c: &contract_syntax::CollectionDecl| {
+            c.served.as_ref().is_some_and(|from| from.source == name)
+        };
+        file.collections().iter().any(served)
+            || shown().any(|c| {
+                (c.actions.iter())
+                    .any(|a| contract_lower::send_using(&a.body, name, false).is_some())
+                    || (c.resources.iter()).any(|r| {
+                        r.source == name && r.gate.as_ref().is_none_or(|gate| opens(c, gate))
+                    })
+            })
+    };
+    let Some((source, line)) = serving.find(|(source, _)| asked(&source.name)) else {
+        return Ok(());
+    };
+    Err(contract_lower::LowerError {
+        id: "source-line",
+        message: format!("`{}` has no address on `{host}`, where no server serves the app. Remove `origin serving` and write an absolute `url`, such as `https://api.example.com/items`, or use `{0}` only where `exactPage().platform` is `\"web\"`.", source.name),
+        span: line.span,
+    })
+}
+
 /// The attribute's value if it is a literal string.
 pub(crate) fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
     match &attrs.iter().rev().find(|a| a.name == name)?.value {
@@ -169,7 +212,7 @@ pub(crate) fn reader_actions(
             if tag == "button"
                 && word(attrs, "-exact-menu").is_some_and(contract_syntax::selection_menu)
             {
-                let valid = matches!(host, None | Some("ios"))
+                let valid = matches!(host, None | Some("ios" | "macos"))
                     && passive
                     && id.is_some_and(|s: &str| !s.is_empty())
                     && word(attrs, "aria-controls") == id
@@ -188,7 +231,7 @@ pub(crate) fn reader_actions(
                 if !valid {
                     return Err(contract_lower::LowerError {
                         id: "lower-menu-placement",
-                        message: r#"`-exact-menu="selection"` on a reader requires iOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button."#.into(),
+                        message: r#"`-exact-menu="selection"` on a reader requires iOS or macOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button."#.into(),
                         span: menu.span,
                     });
                 }

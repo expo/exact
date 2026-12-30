@@ -1250,8 +1250,22 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         "bundle": null,
     });
     let profile = profile.as_str();
+    let options = exact_static_web::Build {
+        app: request.cwd.clone(),
+        out: request
+            .cwd
+            .join(request.string("out").unwrap_or(".exact/build/web")),
+        development: !release,
+        fragment: None,
+    };
     if request.flag("plan") {
-        return Outcome::new(result, format!("build web ({profile}, plan): ok"));
+        let findings = exact_static_web::check_options(&options);
+        if Verdict::of(&findings, request.flag("strict")) != Verdict::Pass {
+            return Outcome::refused(findings);
+        }
+        let mut outcome = Outcome::new(result, format!("build web ({profile}, plan): ok"));
+        outcome.findings = findings;
+        return outcome;
     }
     let revision = match crate::build_why::revision() {
         Ok(r) => r,
@@ -1260,14 +1274,6 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
                 Diagnostic::new(ids::CLI_INTERNAL, message).lost("No web site was published.")
             ]);
         }
-    };
-    let options = exact_static_web::Build {
-        app: request.cwd.clone(),
-        out: request
-            .cwd
-            .join(request.string("out").unwrap_or(".exact/build/web")),
-        development: !release,
-        fragment: None,
     };
     let envelope = publish_web(&options, &revision);
     if envelope.verdict != Verdict::Pass {

@@ -1,4 +1,6 @@
 //! Load the package beside this program, check it and run it (LLP 1271.000).
+#[cfg(all(windows, feature = "login-item"))]
+pub mod login;
 #[cfg(feature = "modules")]
 pub mod modules;
 #[cfg(feature = "standard")]
@@ -34,6 +36,8 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
     let (first, package) = (args.next(), args.next().map(PathBuf::from));
     let request = match first.as_deref() {
         None => Request::Open,
+        #[cfg(feature = "login-item")]
+        Some(arg) if arg == exact_windows::LOGIN_ARGUMENT => Request::Open,
         Some(arg) if arg == "--protocol" => Request::Protocol,
         Some(arg) if arg == "--verify" => Request::Verify,
         Some(arg) if arg == "--dev" => Request::Dev,
@@ -246,6 +250,19 @@ impl Sources for Standard {
         plan: &Plan,
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<Box<dyn exact_windows::Http>>, String> {
+        #[cfg(feature = "picture-cache")]
+        if let Some(cache) = self
+            .app
+            .as_ref()
+            .and_then(|app| app.picture_cache.as_deref())
+        {
+            let kept = self.kept.as_ref().ok_or("the app has no folder")?;
+            let root = kept.folder.path.join("pictures");
+            return Ok(Some(Box::new(exact_windows::Reads::cached(
+                root,
+                cache.clone(),
+            )?)));
+        }
         let local = self.app.as_ref().and_then(|app| app.local.clone());
         if local.is_none() && !writes(plan) {
             return Ok(None);

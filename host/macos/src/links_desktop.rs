@@ -603,19 +603,27 @@ struct NativeGradient {
     swift_sources!(swift; selected.share || selected.archive_plan.copy_image => [
         include_str!("../swift/MountedPicture.swift")
     ]);
-    hooks! { swift, selected.archive_plan.share_results;
+    let files = selected.archive_plan.share_files;
+    let observe = selected.archive_plan.share_results || files;
+    hooks! { swift, observe;
         @MainActor "retireMacShares(_ host: SessionView)" => "host.sharing.results.pending.removeAll()";
     }
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
         include_str!("../swift/Share.swift"),
-        optional(selected.archive_plan.share_results, include_str!("../../../apple/share-outcome/ShareAnswer.swift")),
-        if selected.archive_plan.share_results {
+        optional(files, include_str!("../../../apple/share-files/ShareCopies.swift")),
+        if files {
+            include_str!("../../../apple/share-files/ShareFiles.swift")
+        } else {
+            include_str!("../../../apple/share-files/NoFiles.swift")
+        },
+        optional(observe, include_str!("../../../apple/share-outcome/ShareAnswer.swift")),
+        if observe {
             include_str!("../swift/ShareResult.swift")
         } else {
             r#"
 struct MacShareResults {
-  @inline(__always) func observe(_: SessionView, _: UInt64?, _: NSSharingServicePicker) -> NSSharingServicePickerDelegate? { nil }
+  @inline(__always) func observe(_: SessionView, _: UInt64?, _: NSSharingServicePicker, _: (@MainActor () -> Void)?) -> NSSharingServicePickerDelegate? { nil }
   @inline(__always) func refuse(_: SessionView, _: UInt64?) {}
 }
 "#
@@ -1294,19 +1302,63 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }
 "#;
     }
-    if selected.collects_menu_rows() && selected.archive_plan.images && selected.menu_palettes {
+    let palettes = rows && images && selected.menu_palettes;
+    let menu_groups = rows && selected.menu_groups;
+    let toolbar_groups = selected.archive_plan.bar_groups && selected.nav_chrome;
+    hooks! { swift, toolbar_groups;
+        "macToolbarAnchor(_ toolbar: NSToolbar?, _ id: UInt32?, requireEnabled: Bool) -> NSToolbarItem?" => [r#"{
+  guard let id, id != 0 else { return nil }
+  return toolbar?.items.first { item in
+    if item.tag == Int(id) { return true }
+    guard let group = item as? NSToolbarItemGroup else { return false }
+    return group.subitems.contains { $0.tag == Int(id) && (!requireEnabled || $0.isEnabled) }
+  }
+}"#], "toolbar?.items.first { $0.tag != 0 && $0.tag == id.map(Int.init) }";
+    }
+    if toolbar_groups || menu_groups || palettes {
         writeln!(
             swift,
             "let macHorizontalGroup: UInt32 = {}",
             exact_scene::state::HORIZONTALGROUP
         )
         .unwrap();
+    }
+    swift_sources!(swift; toolbar_groups || menu_groups => [include_str!("../swift/ButtonGroups.swift")]);
+    if toolbar_groups {
+        writeln!(
+            swift,
+            "let macCompactGroup: UInt32 = {}",
+            exact_scene::state::COMPACTGROUP
+        )
+        .unwrap();
+        swift.push_str(include_str!("../swift/ToolbarGroups.swift"));
+    } else if selected.has_window_registry() {
+        swift.push_str("struct MacToolbarGroup: Equatable {\n  @inline(__always) func item(_: MacToolbarHost, _: MacToolbarHost.ItemSpec) -> NSToolbarItem? { nil }\n}\n");
+    }
+    if palettes {
         swift.push_str(include_str!("../swift/MenuPalettes.swift"));
     } else if selected.has_menu_host() {
         swift.push_str("@inline(__always) func macMenuPalettes(_ scene: Snapshot, _ owner: UInt32, _ menu: NSMenu) {}\n");
     }
-    hooks! { swift, selected.collects_menu_rows();
+    hooks! { swift, menu_groups;
+        "macGroupEnabled(_ scene: Snapshot, _ id: UInt32) -> Bool" => [r#"{
+  guard let node = scene.node(id), node.width > 0 || node.height > 0 else { return false }
+  return node.flags & SceneFlag.disabled == 0 && !scene.inert(id)
+    && snapshotEffectRow(scene, id)?.interactive != 0
+}"#], "false";
+        "macGroupRow(_ scene: Snapshot, _ id: UInt32) -> MacMenuRow?" => [r#"{
+  guard scene.role(id) == .group, let group = macButtonGroup(scene, id) else { return nil }
+  let enabled = macGroupEnabled(scene, id) && scene.children(id).contains {
+    !scene.displayNone($0) && macGroupEnabled(scene, $0)
+  }
+  return MacMenuRow(title: group.title, nodeId: id, enabled: enabled, destructive: false, checked: false)
+}"#], "nil";
+    }
+    hooks! { swift, rows;
         "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
+  macInvokedMenu(snapshot, id) ?? macGroupRow(snapshot, id)?.nodeId
+}"#], "nil";
+        "macInvokedMenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
     inv.command == 4 || inv.command == 6, snapshot.role(inv.target) == .menu
   else { return nil }
@@ -1316,9 +1368,11 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false, nodes: [UInt32]? = nil
 ) -> [MacMenuRow]"# => [r#"{
   var items: [MacMenuRow] = []
+  let grouped = macMenuGroups && snapshot.role(menuId) == .group
+  let active = !grouped || macGroupEnabled(snapshot, menuId)
   let nodes = nodes ?? snapshot.subtree([menuId])
   // A submenu can be authored inside the menu that opens it.
-  var nested = submenus ? Set(nodes.compactMap { macSubmenu(snapshot, $0) }) : []
+  var nested = submenus ? Set(nodes.compactMap { macInvokedMenu(snapshot, $0) }) : []
   for sub in nodes where sub != menuId {
     let parent = UInt32(exactly: snapshot.parent(sub))
     if snapshot.displayNone(sub) || nested.contains(sub) || parent.map({ $0 != menuId && nested.contains($0) }) == true {
@@ -1330,6 +1384,11 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     let part: ExactSceneDialogPart? = snapshot.row(sub, .dialogpart)
     if role == .separator {
       items.append(MacMenuRow(title: "-", nodeId: 0, enabled: false, destructive: false, checked: false))
+      continue
+    }
+    if role == .group, let group = macGroupRow(snapshot, sub) {
+      items.append(group)
+      nested.insert(sub)
       continue
     }
     guard part?.part == 4 || role == .menuitem || role == .menuitemcheckbox || role == .menuitemradio else { continue }
@@ -1344,7 +1403,8 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
       title: title.isEmpty ? "Action" : title, subtitle: subtitle,
       label: label.isEmpty ? nil : label,
       image: image, informative: !alt.isEmpty, nodeId: sub,
-      enabled: (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
+      enabled: grouped ? active && macGroupEnabled(snapshot, sub)
+        : (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
       destructive: (part?.style ?? 0) == 2,
       checked: ((authored?.state ?? 0) & macChoiceMask) != 0))
   }

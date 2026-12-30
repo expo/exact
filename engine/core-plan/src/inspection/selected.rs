@@ -67,7 +67,6 @@ impl BoxCache {
             return build(kind, &mut |key| record_gap(&key));
         }
         let kind_bits = u8::from(kind.text)
-            | (u8::from(kind.unmeasured_control) << 2)
             | (u8::from(kind.field) << 3)
             | (u8::from(kind.image) << 4)
             | (u8::from(kind.metadata) << 5)
@@ -180,7 +179,9 @@ pub(super) fn style_refusal<const SELECT: u32, const VECTOR_CLIPS: bool>(
             host == crate::AdmissionHost::Gtk
                 || matches!(
                     host,
-                    crate::AdmissionHost::UIKit | crate::AdmissionHost::AppKit
+                    crate::AdmissionHost::UIKit
+                        | crate::AdmissionHost::AppKit
+                        | crate::AdmissionHost::AndroidCanvas
                 ) && n.node_type != NodeType::Svg as u8
         };
         if !drawn {

@@ -67,7 +67,7 @@ fn check_release_and_retirement<const CALLS: bool>() {
             held: Default::default(),
             family: None,
             binding: 0,
-            sample: SampleKind::None,
+            sample: SampleKind::None.into(),
             fetch: None,
         }],
         mutations: vec![Mutation::default()],

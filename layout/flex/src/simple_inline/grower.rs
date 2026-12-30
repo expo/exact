@@ -2,7 +2,7 @@
 //! its content, but where the content fits it grows to the height its siblings leave whatever
 //! that size is (CSS Flexbox 1 §9.7). So it is laid out at that height first, and its content
 //! height is then added up from the layouts of its items.
-use super::height_readers::{grows, reads_incoming_percent};
+use super::height_readers::reads_incoming_percent;
 use super::*;
 
 /// How deep growing items inside each other are followed.

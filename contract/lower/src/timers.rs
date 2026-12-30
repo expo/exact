@@ -7,9 +7,6 @@ use contract_syntax::{Expr, Sequence, Task, TaskKind};
 use contract_types::Scope;
 use exact_plan::{SequencesRow, Value};
 
-/// Private mount slot that identifies a screen task in a saved plan.
-pub const VISIT_TIMER_SLOT: &str = "#timer";
-
 /// Apply the same interval rule to literals and to delays resolved at build time.
 pub fn timer_interval(t: &Task, ms: f64) -> Result<u32, Vec<LowerError>> {
     if ms.is_finite() && ms.fract() == 0.0 && ms >= 1.0 && ms <= u32::MAX as f64 {
@@ -72,7 +69,7 @@ impl Lowerer<'_> {
             // Only a frame with local state survives rendering. Give the timer
             // a mount of its own without moving any authored state out of the visit.
             let ty = self.b.primitive(exact_plan::TypeKind::Unit);
-            let mount = self.b.slot(VISIT_TIMER_SLOT, ty, unit);
+            let mount = self.b.slot(exact_plan::Plan::VISIT_TIMER_SLOT, ty, unit);
             self.b.set_slot_owner(mount, body);
             self.b.component_def_frame(
                 def,

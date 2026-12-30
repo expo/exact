@@ -207,6 +207,11 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - `1fr` written several times in a row sizes as `repeat()` of it does, in a grid as wide as its content. An item of
   180px across seven such columns makes the grid 180px wide, here, in Firefox and in Chromium with `repeat(7, 1fr)`.
   With `1fr 1fr 1fr 1fr 1fr 1fr 1fr` it is 179.98px wide in Chromium, and a text of 180px breaks there.
+  An item of a given width makes such a grid wider there, as each column is rounded up: an item of 67 units of 1/64 px
+  across `1fr 1fr 1fr` gives 69 units in Chromium, and 67 here and with `repeat(3, 1fr)` in Chromium. Firefox gives
+  67.2 with both, as it counts in 1/60 px.
+- Between columns of `minmax(0, 1fr)` that each hold an item, Chromium loses a unit of 1/64 px. An item of 14 units
+  across three of them gets a grid of 13 there, and of 14 here. With 65 units it is 64 there and 65 here.
 - Many rows under several items of different heights add up their roundings, up to 1/64 px for each row. With
   `repeat(200, auto)` rows under items of 20px and 21px a grid is 21.38px high here, and 21px in both browsers.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
@@ -393,6 +398,17 @@ This is a gap and not a choice. It shows where such a text is narrower than its 
   not been checked.
 - It is rare: of about 17,000 texts on 204 pages, 9 are a flex row or a grid, and 3 of those are narrower than
   their longest word. Each of the 3 is a single word, whose height is right.
+
+## Grids at a maximum height in a column
+
+Here Exact follows Chromium and not the specification. This is not settled.
+
+- In a column of automatic height, a grid with `max-height: 20px` holds an item with `overflow: hidden` around a
+  box 40px high, and a second item 10px high. If the grid's own height is `auto`, a percentage or `max-content`,
+  Chromium and Exact keep the first item at 40px. Firefox makes it 10px.
+- CSS Grid 2 §12.6 supports Firefox: if the grid would be larger than its `max-height` allows, its rows are sized
+  again for that height. Chromium and Exact do so too if the grid also has a definite height, such as
+  `height: 120px`.
 
 ## Vertical text
 

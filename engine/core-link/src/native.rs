@@ -334,6 +334,7 @@ pub fn enable_plan_updates(links: &mut String) {
     }
     for marker in [
         FAMILY_HEADINGS,
+        SWIPE_GROUPS,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
@@ -747,6 +748,11 @@ pub(super) fn admit_product(
         sites.calculations.extend(length_refusals(plan, links));
     }
     let host = target.presenter();
+    if host == AdmissionHost::UIKit {
+        sites
+            .calculations
+            .extend(crate::appkit::uikit_vertical_refusals(plan));
+    }
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
     if with_images {

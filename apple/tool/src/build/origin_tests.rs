@@ -197,6 +197,36 @@ fn frame_health_requires_the_app_window_delegate() {
 }
 
 #[test]
+fn an_account_collection_links_the_text_fallback_without_the_file_reader() {
+    let source = include_str!("../../../../contract/tests/fixtures/account/app.contract")
+        .replace(
+            "type Note",
+            "type Page = { canShareFiles: bool }\ntype Note",
+        )
+        .replace(
+            "  view:",
+            r#"  resource page = exactPage() as shape Page
+  action send:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+    else:
+      share(text="Words")
+  view:"#,
+        )
+        .replace(
+            "    column:",
+            "    column:\n      button \"Share\" press=send",
+        );
+    let app = App::new("account-share", &source).with_sign_in();
+    let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+    let plan = compiled.plan.plan();
+    let commands = sharing::select(plan, false, true, false).unwrap();
+    assert!(commands.share);
+    assert!(!commands.share_files);
+    assert!(!delivery::ios_needs(plan).contains("host.ios.v1.share_files"));
+}
+
+#[test]
 fn standalone_ios_selects_local_rows_without_account_links() {
     use crate::selection::OriginCollection::{Flat, Projected};
     let source = include_str!("../../tests/origin/outbox.contract");
@@ -314,6 +344,14 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
             "image",
             child(r#"image "https://example.org/picture.png" alt="Cover" width=22 height=22"#),
             "images or vector drawings",
+        ),
+        (
+            "frames",
+            child("text `${frames.late}`").replace(
+                "component App:",
+                "type Frames = { late: number }\ncomponent App:\n  resource frames = exactFrames() as shape Frames",
+            ),
+            "`exactFrames()`",
         ),
         (
             "page",

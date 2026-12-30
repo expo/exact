@@ -739,6 +739,43 @@ fn selecting_text_names_the_editor_that_a_press_mounts_or_finds() {
     assert_eq!(scene.reveals, [[editor, 6, 0, i32::MAX as u32, 0, 0]]);
 }
 
+#[cfg(exact_field_commands)]
+#[test]
+fn field_commands_name_the_row_whose_action_ran() {
+    let plan = contract::compile(
+        r#"component App:
+  action all:
+    focus("name")
+    selectText("name")
+    setSelectionRange("name", 0, 1)
+    blur("name")
+  view:
+    column:
+      for row in ["a", "b"] key=row:
+        column:
+          input id="name" value="Draft" aria-label=row testId=`field-${row}`
+          button "All" press=all testId=`all-${row}`
+"#,
+    )
+    .unwrap();
+    #[cfg(all(exact_native, exact_android_canvas))]
+    exact_core_link::emit(&plan).unwrap();
+    let mut session = boot_plan(&plan).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    for row in ["b", "a"] {
+        press(&mut session, &scene, &format!("all-{row}"));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let editor = scene.by_test_id(&format!("field-{row}")).unwrap();
+        let named: Vec<_> = scene.reveals.iter().map(|r| (r[0], r[1])).collect();
+        assert_eq!(
+            named,
+            [3, 6, 5, 4].map(|command| (editor, command)),
+            "{row}"
+        );
+    }
+}
+
 #[cfg(all(exact_list_reveals, exact_field_commands))]
 #[test]
 fn the_new_editor_and_keyed_reveal_share_one_ordered_frame() {

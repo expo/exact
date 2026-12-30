@@ -32,6 +32,9 @@ pub(crate) fn viewport_admit(
             }
             continue;
         }
+        if plan.str(row.source) == exact_plan::FRAMES {
+            continue;
+        }
         if matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain") {
             geometry_platform(plan, row).map_err(|why| (row.name, why))?;
             continue;
@@ -336,10 +339,21 @@ fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Str
         let gate = gate(plan, row)?;
         return Ok(format!("((missing,rows)=>({{platform:{{read:()=>missing.map((x,i)=>i==={at}?rows.keys&&[rows.keys]:x),key:JSON.stringify,valid:v=>Array.isArray(v)&&v.length===missing.length&&(v[{at}]===null||Array.isArray(v[{at}][0]))}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}))({sample},visibleRows({watch}))"));
     }
-    Ok(format!("(missing=>({{platform:{{read:()=>missing,key:()=>0,valid:v=>Array.isArray(v)&&v.length===missing.length&&missing.every((x,i)=>v[i]===x)}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}))({sample})"))
+    Ok(constant_platform(&sample, true, "true"))
+}
+
+fn constant_platform(sample: &str, enabled: bool, gate: &str) -> String {
+    format!("(missing=>({{platform:{{read:()=>missing,key:()=>0,valid:v=>Array.isArray(v)&&v.length===missing.length&&missing.every((x,i)=>v[i]===x)}},value:missing,enabled:{enabled},pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}))({sample})")
 }
 
 pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    if plan.str(row.source) == exact_plan::FRAMES {
+        let fields = vec![0; plan.type_(row.ty).fields.len as usize];
+        let baked = plan.facts.viewport_bake.get(&row.name.0);
+        let enabled = baked.is_none_or(|(_, enabled)| *enabled);
+        let gate = gate(plan, row)?;
+        return Ok(constant_platform(&format!("{fields:?}"), enabled, &gate));
+    }
     if let Some(route) = crate::routes::split::read_route(plan, row) {
         let name = super::quote(plan.str(plan.routes[route.0 as usize].name));
         let (baked, _) = plan
