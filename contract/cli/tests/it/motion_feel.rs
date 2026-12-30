@@ -289,7 +289,7 @@ fn the_pressed_paint_is_three_rows_set_only_where_authored() {
 /// refuses the migration, names why and leaves the file as it was.
 #[test]
 fn migrate_keeps_the_scale_a_retired_press_factor_held() {
-    let app = super::diagnostics::App::new("migrate-press-scale");
+    let app = super::diagnostics::App::new();
     let source = |rows: &str| {
         format!("component App\n  state on = true\n  action go\n  view\n    button appearance=\"none\" testId=\"b\" press=go{rows} width=100\n      text \"b\"\n")
     };

@@ -1352,10 +1352,12 @@ accept `disablepictureinpicture` and `poster`.
 On Android, the floating video window includes a Play or Pause button.
 To float a playing video when the viewer presses Home or switches apps, set
 `canStartPictureInPictureAutomaticallyFromInline=true`. The default is
-`false`. A video behind an open dialog stays on the page.
-The same enter and leave events tell you when the window opens
-and closes, whether Home or your button started it. If Android refuses
-to open the window, only a request from your app sends
+`false`, and `exact check` refuses the attribute for the web, iOS and macOS.
+Leave it out there and [float the video from a
+press](../web/INTERACTIONS.md#float-a-video). On Android, a video behind an
+open dialog stays on the page. The same enter and leave events tell you
+when the window opens and closes, whether Home or your button started it.
+If Android refuses to open the window, only a request from your app sends
 `pictureinpictureerror`.
 
 ```contract

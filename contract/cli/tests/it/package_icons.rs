@@ -9,8 +9,9 @@
 
 use super::forma_package_params::package;
 use super::forma_serve::{app, Serve};
+use crate::folder::Folder;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// One shape, its path `d`: a template every host draws.
 fn shape(d: &str) -> String {
@@ -28,8 +29,8 @@ const APP_STAR: &str = "M9 9h1v1H9Z";
 /// whose view draws `symbol:<symbol>`; the package's design declares
 /// `icons` (its lines) and its `assets/star.svg` is [`PACKAGE_STAR`], the
 /// app's own `assets/star.svg` [`APP_STAR`]. It ships iOS and the web.
-fn reading(tag: &str, design: &str, symbol: &str, icons: &str) -> PathBuf {
-    let dir = app(tag, design);
+fn reading(design: &str, symbol: &str, icons: &str) -> Folder {
+    let dir = app(design);
     package(
         &dir,
         "reading",
@@ -73,17 +74,12 @@ fn form(sf: &str, path: &str, svg: &str) -> String {
 
 #[test]
 fn a_packages_icon_is_named_under_its_namespace() {
-    let dir = reading("pkgicon-named", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let plan = build(&dir);
     let star = form("star", PACKAGE_STAR, "star.svg");
     assert!(plan.strings.iter().any(|s| s == star), "{:?}", plan.strings);
     // One named outside its namespace is refused, at its line in its file.
-    let dir = reading(
-        "pkgicon-misnamed",
-        APP,
-        "icon.star",
-        "  icon.star = icon(sf \"star\")\n",
-    );
+    let dir = reading(APP, "icon.star", "  icon.star = icon(sf \"star\")\n");
     let e = refused(&dir);
     assert_eq!(e.id, "forma-package-name", "{e}");
     assert!(
@@ -92,13 +88,12 @@ fn a_packages_icon_is_named_under_its_namespace() {
         "{e}"
     );
     assert!(format!("{e}").contains("reading.forma:7:"), "{e}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_packages_icon_may_name_its_own_and_no_other() {
     let icons = format!("{STAR}  reading.alias = reading.star\n");
-    let dir = reading("pkgicon-alias", APP, "reading.alias", &icons);
+    let dir = reading(APP, "reading.alias", &icons);
     let plan = build(&dir);
     // The alias is drawn as the star, its SVG the package's.
     let star = form("star", PACKAGE_STAR, "star.svg");
@@ -106,13 +101,13 @@ fn a_packages_icon_may_name_its_own_and_no_other() {
     // The app's icon naming the package's reads the package's file too:
     // the path is written in the package's design.
     let design = format!("{APP}\nicons\n  icon.mine = reading.star\n");
-    let dir = reading("pkgicon-app-alias", &design, "icon.mine", STAR);
+    let dir = reading(&design, "icon.mine", STAR);
     let plan = build(&dir);
     assert!(plan.strings.iter().any(|s| s == star), "{:?}", plan.strings);
     // A package's icon naming the app's is refused, as a token is.
     let design = format!("{APP}\nicons\n  icon.home = icon(sf \"house\", svg \"star.svg\")\n");
     let icons = "  reading.home = icon.home\n";
-    let dir = reading("pkgicon-foreign", &design, "reading.home", icons);
+    let dir = reading(&design, "reading.home", icons);
     let e = refused(&dir);
     assert_eq!(e.id, "forma-unknown-token", "{e}");
     assert!(
@@ -122,13 +117,12 @@ fn a_packages_icon_may_name_its_own_and_no_other() {
         "{e}"
     );
     assert!(format!("{e}").contains("reading.forma:7:"), "{e}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn the_apps_override_takes_a_package_icon_whole() {
     let design = format!("{APP}\nicons\n  reading.star = icon(sf \"heart\", svg \"star.svg\")\n");
-    let dir = reading("pkgicon-override", &design, "reading.star", STAR);
+    let dir = reading(&design, "reading.star", STAR);
     let plan = build(&dir);
     // The app's line, its SVG the app's own file; nothing of the package's.
     let heart = form("heart", APP_STAR, "star.svg");
@@ -145,22 +139,20 @@ fn the_apps_override_takes_a_package_icon_whole() {
         "{:?}",
         plan.strings
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn d7_keeps_a_package_icon_only_when_read() {
     let icons = format!("{STAR}  reading.unused = icon(sf \"trash\", svg \"star.svg\")\n");
-    let dir = reading("pkgicon-d7", APP, "reading.star", &icons);
+    let dir = reading(APP, "reading.star", &icons);
     let plan = build(&dir);
     let kept: Vec<&str> = plan.icons.iter().map(|i| plan.str(i.name)).collect();
     assert_eq!(kept, ["reading.star"], "{kept:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_package_svg_is_read_from_the_packages_assets() {
-    let dir = reading("pkgicon-assets", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let entry = dir.join("app.contract");
     let icon = dir
         .join("node_modules/@acme/reading/assets/star.svg")
@@ -202,7 +194,6 @@ fn a_package_svg_is_read_from_the_packages_assets() {
     assert_eq!(refused(&dir).id, "forma-icon-svg");
     assert_eq!(build().unwrap_err().id, "forma-icon-svg");
     assert_eq!(session.cache_stats().plan_hits, 2);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Package icons must remain templates, including on hosts that draw an
@@ -210,7 +201,7 @@ fn a_package_svg_is_read_from_the_packages_assets() {
 #[test]
 fn a_packages_svg_of_more_than_one_colour_is_refused() {
     let icons = "  reading.two = icon(sf \"star\", svg \"two.svg\")\n";
-    let dir = reading("pkgicon-two", APP, "reading.two", icons);
+    let dir = reading(APP, "reading.two", icons);
     std::fs::write(
         dir.join("app.json"),
         r#"{"app": {"id": "dev.test.pkgicons", "name": "Icons"}, "host": {"web": {}, "linux": {}}}"#,
@@ -231,13 +222,12 @@ fn a_packages_svg_of_more_than_one_colour_is_refused() {
     )
     .unwrap();
     build(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn the_source_graph_lists_a_package_svg() {
     let icons = format!("{STAR}  reading.later = icon(sf \"clock\", svg \"later.svg\")\n");
-    let dir = reading("pkgicon-graph", APP, "reading.star", &icons);
+    let dir = reading(APP, "reading.star", &icons);
     let graph = contract::source_graph(&dir.join("app.contract"));
     let stars: Vec<_> = graph
         .sources
@@ -266,12 +256,11 @@ fn the_source_graph_lists_a_package_svg() {
         "{:?}",
         graph.consulted
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn describe_and_explain_name_a_package_icons_package_and_file() {
-    let dir = reading("pkgicon-describe", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let mut s = Serve::start(&dir, &[]);
     let (described, _) = s.ask(json!({"method": "describe"}));
     let rows = described["ok"]["ir"]["icons"]
@@ -332,14 +321,13 @@ fn describe_and_explain_name_a_package_icons_package_and_file() {
         "{explained}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The levels walker (stage 12 B2-levels) reads a package's icons as its
 /// tokens: an app param naming one reaches the package's line.
 #[test]
 fn a_param_naming_a_package_icon_reaches_its_line() {
-    let dir = reading("pkgicon-levels", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     std::fs::write(
         dir.join("app.contract"),
         "use Card from \"@acme/reading\"\ncomponent Badge\n  params\n    mark: icon = \"reading.star\"\n  view\n    image \"symbol:param.mark\"\ncomponent App\n  view\n    column\n      Card()\n      Badge()\n",
@@ -353,7 +341,6 @@ fn a_param_naming_a_package_icon_reaches_its_line() {
         "{resolved}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A write's check of an icon param's SVG (`param_values`) reads a package
@@ -361,7 +348,7 @@ fn a_param_naming_a_package_icon_reaches_its_line() {
 /// same-named file doesn't stand in for it.
 #[test]
 fn a_writes_check_reads_a_package_defaults_svg_in_the_package() {
-    let dir = reading("pkgicon-ops", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let design = dir.join("node_modules/@acme/reading/reading.forma");
     let text = std::fs::read_to_string(&design).unwrap();
     std::fs::write(
@@ -383,7 +370,6 @@ fn a_writes_check_reads_a_package_defaults_svg_in_the_package() {
         "{done}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a literal `icon(svg …)` default written in a package's `.contract` reads the package's
@@ -392,7 +378,7 @@ fn a_writes_check_reads_a_package_defaults_svg_in_the_package() {
 /// and a write's check reads it there.
 #[test]
 fn a_package_contracts_icon_param_reads_its_packages_assets() {
-    let dir = reading("pkgicon-contract", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let package = dir.join("node_modules/@acme/reading");
     std::fs::write(
         package.join("index.contract"),
@@ -459,14 +445,13 @@ fn a_package_contracts_icon_param_reads_its_packages_assets() {
     )
     .unwrap();
     assert_eq!(drawn(&dir), APP_STAR);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a package component's icon param may name its own package's icon, drawn from the
 /// package's file.
 #[test]
 fn a_package_param_may_name_its_own_packages_icon() {
-    let dir = reading("pkgicon-param-own", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let design = dir.join("node_modules/@acme/reading/reading.forma");
     let text = std::fs::read_to_string(&design).unwrap();
     std::fs::write(
@@ -481,7 +466,6 @@ fn a_package_param_may_name_its_own_packages_icon() {
         .find(|i| plan.str(i.name).ends_with(".Map.glyph"))
         .unwrap_or_else(|| panic!("{:?}", plan.icons));
     assert_eq!(icon_path(&plan, glyph), PACKAGE_STAR);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a write's plan folds the package's icons beside the app's design, so an app icon
@@ -489,7 +473,7 @@ fn a_package_param_may_name_its_own_packages_icon() {
 #[test]
 fn a_write_folds_the_packages_icons() {
     let design = format!("{APP}\nicons\n  icon.mine = reading.star\n");
-    let dir = reading("pkgicon-write", &design, "reading.star", STAR);
+    let dir = reading(&design, "reading.star", STAR);
     let file = dir.join("app.forma");
     let mut s = Serve::start(&dir, &[]);
     let op = json!({"op": "set-token", "name": "ink", "value": "#222222"});
@@ -498,14 +482,13 @@ fn a_write_folds_the_packages_icons() {
     let (done, _) = s.ask(json!({"method": "transaction", "client": "one", "files": {"app.forma": super::forma_serve::digest(&file)}, "ops": [op]}));
     assert_eq!(done["ok"]["written"], json!(["app.forma"]), "{done}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a package's SVG that links out of its `assets/` (to the app's file, or a linked
 /// `assets/` into another package) is refused in the build, drawn as none, and no source.
 #[test]
 fn a_package_svg_linked_out_of_its_package_is_refused() {
-    let dir = reading("pkgicon-link-file", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let assets = dir.join("node_modules/@acme/reading/assets");
     std::fs::remove_file(assets.join("star.svg")).unwrap();
     std::os::unix::fs::symlink(dir.join("assets/star.svg"), assets.join("star.svg")).unwrap();
@@ -570,14 +553,13 @@ fn a_package_svg_linked_out_of_its_package_is_refused() {
         "{done}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// with no app design and no params, a package's design still lists the SVGs its
 /// icons read.
 #[test]
 fn a_package_only_design_lists_its_svgs() {
-    let dir = reading("pkgicon-package-only", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     std::fs::remove_file(dir.join("app.forma")).unwrap();
     build(&dir);
     let graph = contract::source_graph(&dir.join("app.contract"));
@@ -588,14 +570,13 @@ fn a_package_only_design_lists_its_svgs() {
         "{:?}",
         graph.sources
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// the local wire's watcher's `hello {paths: true}` gives each package its SVGs'
 /// digest, which an edit of one moves.
 #[test]
 fn a_package_svg_edit_moves_its_assets_digest() {
-    let dir = reading("pkgicon-assets-digest", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let assets = |s: &mut Serve| {
         let (hello, _) = s.ask(json!({"method": "hello", "paths": true}));
         hello["ok"]["packages"][0]["assets"].clone()
@@ -617,14 +598,12 @@ fn a_package_svg_edit_moves_its_assets_digest() {
         "{hello}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
     // An app with no packages lists none: no key, never null.
-    let dir = app("pkgicon-no-packages", APP);
+    let dir = app(APP);
     let mut s = Serve::start(&dir, &[]);
     let (hello, _) = s.ask(json!({"method": "hello", "paths": true}));
     assert!(hello["ok"].get("packages").is_none(), "{hello}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a vendored package's assets are its own, whichever route reached it: inside
@@ -651,7 +630,7 @@ fn a_vendored_packages_icon_default_reads_its_own_assets() {
         icon_path(&plan, g).to_string()
     };
     for inside_package in [true, false] {
-        let dir = app(&format!("pkgicon-vendored-{inside_package}"), APP);
+        let dir = app(APP);
         std::fs::write(
             dir.join("app.json"),
             r#"{"app": {"id": "dev.test.pkgicons", "name": "Icons"}, "host": {"web": {}}}"#,
@@ -691,7 +670,6 @@ fn a_vendored_packages_icon_default_reads_its_own_assets() {
             "{:?}",
             graph.sources
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -699,20 +677,19 @@ fn a_vendored_packages_icon_default_reads_its_own_assets() {
 /// inside), not missing.
 #[test]
 fn a_dangling_link_in_a_packages_assets_leaves_it() {
-    let dir = reading("pkgicon-dangling", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let assets = dir.join("node_modules/@acme/reading/assets");
     std::fs::remove_file(assets.join("star.svg")).unwrap();
     std::os::unix::fs::symlink(dir.join("nowhere.svg"), assets.join("star.svg")).unwrap();
     let e = refused(&dir);
     assert!(e.message.contains("leaves the package"), "{e}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 ///: a package with no design whose SVGs the build reads (a Contract component's
 /// icon param) is listed in `watch.assets`, its digest moved by an edit.
 #[test]
 fn a_contract_only_packages_svgs_are_watched() {
-    let dir = reading("pkgicon-contract-watch", APP, "reading.star", STAR);
+    let dir = reading(APP, "reading.star", STAR);
     let package = dir.join("node_modules/@acme/reading");
     std::fs::remove_file(package.join("reading.forma")).unwrap();
     std::fs::write(
@@ -732,7 +709,6 @@ fn a_contract_only_packages_svgs_are_watched() {
     let after = listed(&mut s);
     assert_ne!(after[0]["assets"], before[0]["assets"], "{after}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 ///: a package vendored in the app and reached by a relative `use` owns its SVG
@@ -740,7 +716,7 @@ fn a_contract_only_packages_svgs_are_watched() {
 /// its directory watched), so an edit of it moves its digest.
 #[test]
 fn an_app_vendored_packages_svg_is_its_packages() {
-    let dir = app("pkgicon-app-vendored", APP);
+    let dir = app(APP);
     let vendor = dir.join("vendor/reading");
     std::fs::create_dir_all(vendor.join("assets")).unwrap();
     std::fs::write(
@@ -800,7 +776,6 @@ fn an_app_vendored_packages_svg_is_its_packages() {
         "{after}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Narrow re-check, an app-vendored package whose SVG isn't there yet still owns it: its
@@ -808,7 +783,7 @@ fn an_app_vendored_packages_svg_is_its_packages() {
 /// moves the digest.
 #[test]
 fn an_app_vendored_packages_missing_svg_is_still_watched() {
-    let dir = app("pkgicon-app-vendored-missing", APP);
+    let dir = app(APP);
     let vendor = dir.join("vendor/reading");
     std::fs::create_dir_all(vendor.join("assets")).unwrap();
     std::fs::write(
@@ -860,7 +835,6 @@ fn an_app_vendored_packages_missing_svg_is_still_watched() {
         "{after}"
     );
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A kept icon's path, read through `exact_plan_kernel_helpers::bridge::icon_of` (stage 14 C2:
