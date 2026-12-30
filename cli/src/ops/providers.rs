@@ -190,7 +190,7 @@ impl Sdk<'_> {
         cargo: &Path,
         release: bool,
         (program, output): (&str, &Path),
-        configure: impl FnOnce(&mut Command),
+        configure: impl FnOnce(&mut Command, &Path, Option<&Path>) -> Result<(), String>,
     ) -> Result<(), String> {
         let host = self.host;
         let io = |e: std::io::Error| format!("{host} module SDK {}: {e}", self.root.display());
@@ -237,8 +237,9 @@ impl Sdk<'_> {
         let vendor = self
             .root
             .with_file_name(format!("{}-vendor", host.to_ascii_lowercase()));
-        if vendor.is_dir() {
-            let path = quoted(&vendor)?;
+        let vendor = vendor.is_dir().then_some(vendor.as_path());
+        if let Some(dir) = vendor {
+            let path = quoted(dir)?;
             cargo
                 .arg("--config")
                 .arg(r#"source.crates-io.replace-with="vendored""#)
@@ -252,7 +253,7 @@ impl Sdk<'_> {
         if release {
             cargo.arg("--release");
         }
-        configure(&mut cargo);
+        configure(&mut cargo, &target, vendor)?;
         let result = cargo
             .args(["--", "--emit=dep-info=inputs.d"])
             .output()

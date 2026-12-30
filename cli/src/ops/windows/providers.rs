@@ -402,15 +402,13 @@ pub(super) fn link(
         builds: &builds.join("v1"),
         key: key(&source)?,
     };
-    sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {
-        // The program then runs on a computer without the C runtime's installer. Every crate
-        // gets the flag, because some compile C or C++ for the same runtime.
-        let more = if uniform { UNIFORM_FLAGS } else { "" };
-        cargo.env(
-            "RUSTFLAGS",
-            format!("-Ctarget-feature=+crt-static {more}").trim_end(),
-        );
-    })?;
+    sdk.build(
+        &stage,
+        cargo,
+        release,
+        (PROGRAM, output),
+        |cargo, target, vendor| configure(cargo, release, uniform, &source, target, vendor),
+    )?;
     if stage.queries.is_some() || !stage.libraries.is_empty() {
         let mut now = app.clone();
         collect(root, plan, &mut now)?;
@@ -419,6 +417,58 @@ pub(super) fn link(
         }
     }
     Ok(built_surface)
+}
+
+fn configure(
+    cargo: &mut Command,
+    release: bool,
+    uniform: bool,
+    source: &Path,
+    target: &Path,
+    vendor: Option<&Path>,
+) -> Result<(), String> {
+    // Every crate, including those that compile C or C++, needs the same static runtime.
+    let mut flags = vec!["-Ctarget-feature=+crt-static".to_owned()];
+    if uniform {
+        flags.extend(UNIFORM_FLAGS.split_whitespace().map(str::to_owned));
+    }
+    if release {
+        use local::rust::build::{remap_paths, variables};
+        let cwd = cargo.get_current_dir().expect("SDK workspace");
+        let mut roots = vec![
+            (target.to_owned(), "target"),
+            (sysroot(cwd)?, "rust"),
+            (source.to_owned(), "exact"),
+        ];
+        if let Some(vendor) = vendor {
+            roots.push((vendor.to_owned(), "cargo"));
+        }
+        let env = variables(std::env::vars_os(), cfg!(windows));
+        flags.push(remap_paths(cwd, &env, roots));
+    }
+    cargo.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
+    Ok(())
+}
+
+/// Ask in the staged workspace, where the SDK pins Cargo's toolchain.
+fn sysroot(cwd: &Path) -> Result<PathBuf, String> {
+    let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let rust = Command::new(compiler)
+        .current_dir(cwd)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .args(["--print", "sysroot"])
+        .output()
+        .map_err(|e| format!("Cannot run rustc --print sysroot: {e}"))?;
+    let root = std::str::from_utf8(&rust.stdout)
+        .unwrap_or_default()
+        .trim_end();
+    if !rust.status.success() || !Path::new(root).is_absolute() {
+        return Err(format!(
+            "Cannot locate the Rust toolchain. Run rustc --print sysroot. {}",
+            String::from_utf8_lossy(&rust.stderr)
+        ));
+    }
+    Ok(root.into())
 }
 
 fn program(
