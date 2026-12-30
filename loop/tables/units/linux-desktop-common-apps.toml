@@ -22,6 +22,7 @@ paths = [
   "apps/apple-text",
   "apps/caltrain/assets/caltrain.png",
   "apps/chronobounce",
+  "apps/custom-sidebar/app.contract",
   "apps/fieldbook",
   "apps/forma-starter",
   "apps/hello/app.contract",

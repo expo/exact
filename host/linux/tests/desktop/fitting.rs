@@ -205,14 +205,14 @@ fn seeded_a_text_that_wraps_shrinks_to_its_lines_and_no_further() {
             panic!("{id}: {sizes:?}")
         };
         assert!((12. ..24.).contains(&size), "{id}: {size}");
-        // The box is 1/64 px wider than a line that has shrunk, and the size is on that grid.
+        // A line can be exactly as wide as its box. The size is on a grid of 1/64 px.
         let lines = |size: f32| {
             let layout = layout.copy();
             let attributes = pango::AttrList::new();
             attributes.insert(pango::AttrSize::new_size_absolute(text::units(size)));
             layout.set_attributes(Some(&attributes));
             layout.set_ellipsize(pango::EllipsizeMode::None);
-            layout.set_width(text::units(200. - 1. / 64.));
+            layout.set_width(text::units(200.));
             layout.set_height(-1);
             layout.line_count() <= 2 && layout.pixel_size().1 <= height
         };

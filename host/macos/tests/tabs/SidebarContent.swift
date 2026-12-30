@@ -10,6 +10,8 @@ extension ExactMacAppDelegate {
     edge.isCollapsed = false
     window.layoutIfNeeded()
     expect(!window.isVisible && list.numberOfRows == 43, "offscreen decks \(list.numberOfRows)")
+    expect(
+      test.view("inline")?.isDescendant(of: host) == true, "tab sidebar displaced the inline aside")
     let profile = test.view("profile")!
     let footer = test.view("sync")!
     let account = test.view("account")!

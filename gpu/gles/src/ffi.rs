@@ -9,6 +9,7 @@
 
 use crate::limits::Limits;
 use std::{
+    cell::Cell,
     ffi::{CStr, CString, c_char, c_int, c_uint, c_void},
     ptr::{null, null_mut},
     rc::Rc,
@@ -131,6 +132,7 @@ calls! {
         glBindBufferRange(target: c_uint, unit: c_uint, buffer: c_uint, offset: isize, size: isize);
         glActiveTexture(unit: c_uint);
         glBindTexture(target: c_uint, texture: c_uint);
+        glCopyTexSubImage2D(target: c_uint, level: i32, dx: i32, dy: i32, x: i32, y: i32, width: i32, height: i32);
         glTexStorage2D(target: c_uint, levels: c_int, format: c_uint, width: c_int, height: c_int);
         glTexStorage3D(target: c_uint, levels: c_int, format: c_uint, width: c_int, height: c_int, layers: c_int);
         glTexParameteri(target: c_uint, name: c_uint, value: c_int);
@@ -319,8 +321,17 @@ impl Egl {
     }
 
     fn failed(&self, what: &str) -> String {
+        self.failure(what, None)
+    }
+
+    fn failure(&self, what: &str, lost: Option<&Cell<bool>>) -> String {
         // SAFETY: the call reads this thread's last error.
         let code = unsafe { (self.eglGetError)() };
+        if code == 0x300E
+            && let Some(lost) = lost
+        {
+            lost.set(true);
+        }
         format!("OpenGL ES: {what} failed with EGL error {code:#x}; fix: use the Vulkan device")
     }
 
@@ -367,6 +378,7 @@ pub(crate) struct Context {
     surface: Ptr,
     calls: Calls,
     base_vertex: Option<BaseVertexDraw>,
+    pub lost: Cell<bool>,
     pub limits: Limits,
     pub name: String,
 }
@@ -431,6 +443,7 @@ impl Context {
             let cx = Self {
                 base_vertex: base_vertex
                     .map(|found| std::mem::transmute::<Ptr, BaseVertexDraw>(found)),
+                lost: Default::default(),
                 name: string((calls.glGetString)(0x1F01)),
                 egl,
                 #[cfg(target_os = "android")]
@@ -452,6 +465,9 @@ impl Context {
 
     /// Makes the context current on this thread, which another device may have used since.
     pub fn enter(&self) -> Result<(), String> {
+        if self.lost.get() {
+            return Err("OpenGL ES context lost".into());
+        }
         // SAFETY: the handles live as long as `self`, which stays on its thread.
         unsafe {
             let current = (self.egl.eglGetCurrentContext)() == self.context
@@ -463,7 +479,7 @@ impl Context {
                 ) != 0;
             current
                 .then_some(())
-                .ok_or_else(|| self.egl.failed("the context"))
+                .ok_or_else(|| self.egl.failure("the context", Some(&self.lost)))
         }
     }
 
@@ -480,6 +496,10 @@ impl Context {
                 0x0502 => "GL_INVALID_OPERATION",
                 0x0505 => "GL_OUT_OF_MEMORY",
                 0x0506 => "GL_INVALID_FRAMEBUFFER_OPERATION",
+                0x0507 => {
+                    self.lost.set(true);
+                    "GL_CONTEXT_LOST"
+                }
                 _ => "a GL error",
             };
             first.get_or_insert(name);
@@ -814,12 +834,19 @@ mod android {
 
     pub(crate) struct Window {
         cx: Rc<Context>,
-        id: SurfaceId,
+        pub(crate) id: SurfaceId,
         visible: bool,
         surface: Ptr,
     }
 
     impl GlesDevice {
+        pub(crate) fn require_live(&self) -> Result<(), String> {
+            if self.lost || self.cx.lost.get() {
+                return Err("OpenGL ES device lost; fix: open another".into());
+            }
+            Ok(())
+        }
+
         /// Presents to one Android window until detached. The context keeps its textures across windows.
         ///
         /// # Safety
@@ -829,9 +856,7 @@ mod android {
             id: SurfaceId,
             window: *mut c_void,
         ) -> Result<(), String> {
-            if self.lost {
-                return Err("OpenGL ES device lost; fix: open another".into());
-            }
+            self.require_live()?;
             if self.window.is_some() {
                 return Err(
                     "OpenGL ES already has a window. Detach it before attaching another.".into(),
@@ -858,9 +883,7 @@ mod android {
 
         /// A hidden window stays attached but receives no buffers until shown again.
         pub fn set_android_visible(&mut self, shown: bool) -> Result<(), String> {
-            if self.lost {
-                return Err("OpenGL ES device lost; fix: open another".into());
-            }
+            self.require_live()?;
             let window = self.window.as_mut().ok_or_else(|| {
                 "OpenGL ES has no window. Attach one before changing visibility.".to_owned()
             })?;
@@ -888,7 +911,7 @@ mod android {
             let cx = &self.cx;
             // SAFETY: both surfaces have the context's config and live on this thread.
             if unsafe { (cx.egl.eglMakeCurrent)(cx.display, surface, surface, cx.context) } == 0 {
-                return Err(cx.egl.failed("eglMakeCurrent"));
+                return Err(cx.egl.failure("eglMakeCurrent", Some(&cx.lost)));
             }
             Ok(())
         }
@@ -910,7 +933,7 @@ mod android {
                     (cx.egl.eglQuerySurface)(cx.display, self.surface, attribute, &mut value)
                 } == 0
                 {
-                    return Err(cx.egl.failed("eglQuerySurface"));
+                    return Err(cx.egl.failure("eglQuerySurface", Some(&cx.lost)));
                 }
                 Ok(value)
             };
@@ -943,7 +966,7 @@ mod android {
             }
             // SAFETY: this thread owns the current surface.
             if unsafe { (cx.egl.eglSwapBuffers)(cx.display, self.surface) } == 0 {
-                return Err(cx.egl.failed("eglSwapBuffers"));
+                return Err(cx.egl.failure("eglSwapBuffers", Some(&cx.lost)));
             }
             Ok(Presentation::NotReported)
         }

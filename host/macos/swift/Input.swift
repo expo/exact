@@ -417,10 +417,13 @@ extension SessionView {
     guard let node = pressTarget() else { return queuedGeneration != nil }
     if let queuedGeneration, queuedGeneration != node.generation { return true }
     // The edit can remove or disable the command before the press is posted.
-    let ready = prepareAppFieldPress(self, action: id) {
-      self.session == session && self.snapshot === snapshot
-        && pressTarget()?.generation == node.generation
-    }
+    let keepsMark = mouse != nil && macRetainsFocus(snapshot, id) && macWorkspaceComposing(self)
+    let ready =
+      keepsMark
+      || prepareAppFieldPress(self, action: id) {
+        self.session == session && self.snapshot === snapshot
+          && pressTarget()?.generation == node.generation
+      }
     guard ready else { return shortcut }
     guard stillEligible() else { return false }
     // A checkbox or a switch has a new value to send, and no press.

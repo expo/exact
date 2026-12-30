@@ -266,6 +266,28 @@ fn hooks(record: &str, windows: bool, header: &mut String, ios: bool) -> String 
     )
 }
 
+pub(super) fn link_wall_clock(
+    archive: crate::selection::OriginArchive,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if !archive.wall_clock {
+        return;
+    }
+    *header += "int32_t exact_account_view_refresh_wall_clock(void *);\n";
+    *swift += include_str!("../../../account-origin/swift/WallClock.swift");
+}
+
+#[cfg(test)]
+pub(super) fn assert_wall_clock_links(archive: crate::selection::OriginArchive, expected: bool) {
+    let (mut header, mut swift) = Default::default();
+    link_wall_clock(archive, &mut header, &mut swift);
+    let entry = "exact_account_view_refresh_wall_clock";
+    assert_eq!(header.contains(entry), expected);
+    assert_eq!(swift.contains(entry), expected);
+    assert_eq!(swift.contains("sceneDidBecomeActive"), expected);
+}
+
 /// The account product's scene, its view entries and its Swift host, in place of the origin
 /// start's: the origin registry, which the door's own link selection replaces, is dropped,
 /// and the registry's opener and the identifiers entry are the account view's.

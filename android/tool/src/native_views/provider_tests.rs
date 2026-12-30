@@ -873,7 +873,7 @@ class WidgetRow(value: String, title: String)
 fn reminder_clicks_link_only_for_a_bound_root() {
     let dir = tempfile::tempdir().unwrap();
     let fixtures = std::path::Path::new("../../modules/packages/notifications/tests");
-    for (name, listens) in [("clicks", true), ("ring", false)] {
+    for (name, listens) in [("clicks", true), ("status", false)] {
         let out = dir.path().join(name);
         let app = fixtures.join(name);
         let plan = android_plan(&app);

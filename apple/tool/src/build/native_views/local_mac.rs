@@ -13,6 +13,9 @@ pub fn macos_mapped(
     map: Option<&contract::SourceMap>,
 ) -> Result<Packages, String> {
     let mut packages = check_macos(plan, app, map).map_err(messages)?;
+    if let Some(map) = map {
+        packages.preview_setup(app, map)?;
+    }
     packages.documents = contract::Manifest::read(app)?
         .host("macos")
         .contains_key("document");
