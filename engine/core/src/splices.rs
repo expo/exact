@@ -55,11 +55,11 @@ enum Kind {
     Fork(Rope, Rope),
 }
 impl Rope {
-    fn children_span(ids: &[SlotId], len: u32) -> Self {
+    fn children_span(ids: Rc<[SlotId]>) -> Self {
         Self::leaf(Span {
-            source: Source::Children(Rc::from(ids)),
+            len: ids.len() as u32,
+            source: Source::Children(ids),
             start: 0,
-            len,
         })
     }
     fn leaf(span: Span) -> Self {
@@ -205,11 +205,38 @@ impl Rope {
             }
         }
     }
+    // A replacement discards the cut. On a single leaf, allocate only
+    // the sides that survive.
+    fn overwrite(&mut self, at: u32, count: u32, new: Self) {
+        if let Some(Kind::Leaf(s)) = self.0.as_deref().map(|node| &node.kind) {
+            if count != 0 {
+                let end = at + count;
+                let left = Self::leaf(s.part(0, at));
+                let right = Self::leaf(s.part(end, s.len - end));
+                *self = Self::concat(Self::concat(left, new), right);
+                return;
+            }
+        }
+        self.replace(at, count, new);
+    }
     fn replace(&mut self, index: u32, count: u32, new: Self) -> Self {
         let (left, rest) = self.split(index);
         let (cut, right) = rest.split(count);
         *self = Self::concat(Self::concat(left, new), right);
         cut
+    }
+    fn child(&self, index: u32) -> Option<SlotId> {
+        if index >= self.len() {
+            return None;
+        }
+        let mut value = None;
+        self.visit(index, 1, &mut |s, i, _| {
+            let Source::Children(ids) = &s.source else {
+                unreachable!()
+            };
+            value = Some(ids[(s.start + i) as usize]);
+        });
+        value
     }
     fn visit(&self, start: u32, len: u32, f: &mut impl FnMut(&Span, u32, u32)) {
         if len == 0 {
@@ -231,6 +258,8 @@ enum OrderRepr {
     Empty,
     One(SlotId),
     Two([SlotId; 2]),
+    // A whole replacement has one span. Only a later partial edit needs a tree.
+    Flat(Rc<[SlotId]>),
     Rope(Rope),
 }
 
@@ -238,49 +267,30 @@ enum OrderRepr {
 pub struct ChildOrder(OrderRepr);
 impl ChildOrder {
     fn from_rope(rope: Rope) -> Self {
-        match rope.len() {
-            0 => Self(OrderRepr::Empty),
-            1 => {
-                let mut a = SlotId::initial(0);
-                rope.visit(0, 1, &mut |s, i, _| {
-                    let Source::Children(ids) = &s.source else {
-                        unreachable!()
-                    };
-                    a = ids[(s.start + i) as usize];
-                });
-                Self(OrderRepr::One(a))
-            }
-            2 => {
-                let mut pair = [SlotId::initial(0); 2];
-                let mut at = 0usize;
-                rope.visit(0, 2, &mut |s, i, n| {
-                    let Source::Children(ids) = &s.source else {
-                        unreachable!()
-                    };
-                    let start = (s.start + i) as usize;
-                    for &id in &ids[start..start + n as usize] {
-                        pair[at] = id;
-                        at += 1;
-                    }
-                });
-                Self(OrderRepr::Two(pair))
-            }
-            _ => Self(OrderRepr::Rope(rope)),
+        let order = Self(OrderRepr::Rope(rope));
+        let len = order.len();
+        if len > 2 {
+            return order;
+        }
+        let mut pair = [SlotId::initial(0); 2];
+        let mut at = 0;
+        order.visit_children(0, len, |ids| {
+            let end = at + ids.len();
+            pair[at..end].copy_from_slice(ids);
+            at = end;
+        });
+        match len {
+            0 => Self::default(),
+            1 => Self(OrderRepr::One(pair[0])),
+            _ => Self(OrderRepr::Two(pair)),
         }
     }
     fn to_rope(&self) -> Rope {
         match &self.0 {
             OrderRepr::Empty => Rope::default(),
-            OrderRepr::One(a) => Rope::leaf(Span {
-                source: Source::Children(Rc::from([*a])),
-                start: 0,
-                len: 1,
-            }),
-            OrderRepr::Two(pair) => Rope::leaf(Span {
-                source: Source::Children(Rc::from(*pair)),
-                start: 0,
-                len: 2,
-            }),
+            OrderRepr::One(a) => Rope::children_span(Rc::from([*a])),
+            OrderRepr::Two(pair) => Rope::children_span(Rc::from(*pair)),
+            OrderRepr::Flat(ids) => Rope::children_span(ids.clone()),
             OrderRepr::Rope(r) => r.clone(),
         }
     }
@@ -294,6 +304,7 @@ impl ChildOrder {
             OrderRepr::Empty => 0,
             OrderRepr::One(_) => 1,
             OrderRepr::Two(_) => 2,
+            OrderRepr::Flat(ids) => ids.len() as u32,
             OrderRepr::Rope(r) => r.len(),
         }
     }
@@ -316,6 +327,7 @@ impl ChildOrder {
                 let e = (start + len) as usize;
                 f(&pair[s..e]);
             }
+            OrderRepr::Flat(ids) => f(&ids[start as usize..(start + len) as usize]),
             OrderRepr::Rope(r) => r.visit(start, len, &mut |s, i, n| {
                 let Source::Children(ids) = &s.source else {
                     unreachable!()
@@ -333,19 +345,8 @@ impl ChildOrder {
             OrderRepr::Empty => None,
             OrderRepr::One(a) => (index == 0).then_some(*a),
             OrderRepr::Two(pair) => pair.get(index as usize).copied(),
-            OrderRepr::Rope(r) => {
-                if index >= r.len() {
-                    return None;
-                }
-                let mut value = None;
-                r.visit(index, 1, &mut |s, i, _| {
-                    let Source::Children(ids) = &s.source else {
-                        unreachable!()
-                    };
-                    value = Some(ids[(s.start + i) as usize]);
-                });
-                value
-            }
+            OrderRepr::Flat(ids) => ids.get(index as usize).copied(),
+            OrderRepr::Rope(r) => r.child(index),
         }
     }
 }
@@ -676,12 +677,12 @@ pub(crate) fn coalesce_splices_batches(
         }] = *edits
         {
             if *remove == p.order.len() {
-                let len = u32::try_from(insert.len()).map_err(|_| CoreFault::IntegerOverflow)?;
+                u32::try_from(insert.len()).map_err(|_| CoreFault::IntegerOverflow)?;
                 p.order = ChildOrder(match insert.as_slice() {
                     [] => OrderRepr::Empty,
                     [id] => OrderRepr::One(*id),
                     [a, b] => OrderRepr::Two([*a, *b]),
-                    ids => OrderRepr::Rope(Rope::children_span(ids, len)),
+                    ids => OrderRepr::Flat(Rc::from(ids)),
                 });
                 p.origins = Origins::Inserted;
                 return Ok(p);
@@ -690,7 +691,7 @@ pub(crate) fn coalesce_splices_batches(
     }
     let edits = || batches.iter().copied().flatten();
     // A mount can alternate between the parent and each new child's subtree.
-    // Join the parent's consecutive appends into one leaf.
+    // Join the parent's consecutive appends into one slice.
     if p.order.is_empty() && p.base_len == 0 {
         let total = edits().try_fold(0usize, |n, edit| match edit {
             SpliceEdit::Replace {
@@ -702,12 +703,15 @@ pub(crate) fn coalesce_splices_batches(
         });
         if let Some(total) = total {
             let len = u32::try_from(total).map_err(|_| CoreFault::IntegerOverflow)?;
-            let mut handles = edits().flat_map(|edit| {
-                let SpliceEdit::Replace { insert, .. } = edit else {
-                    unreachable!()
-                };
-                insert.iter().copied()
-            });
+            let slices = || {
+                edits().map(|edit| {
+                    let SpliceEdit::Replace { insert, .. } = edit else {
+                        unreachable!()
+                    };
+                    insert.as_slice()
+                })
+            };
+            let mut handles = slices().flatten().copied();
             p.order = ChildOrder(match len {
                 0 => OrderRepr::Empty,
                 1 => OrderRepr::One(handles.next().unwrap()),
@@ -715,15 +719,24 @@ pub(crate) fn coalesce_splices_batches(
                 _ => {
                     let mut ids = Vec::new();
                     ids.try_reserve_exact(total)?;
-                    ids.extend(handles);
-                    OrderRepr::Rope(Rope::children_span(&ids, len))
+                    for slice in slices() {
+                        if let [id] = slice {
+                            ids.push(*id)
+                        } else {
+                            ids.extend_from_slice(slice)
+                        }
+                    }
+                    OrderRepr::Flat(ids.into())
                 }
             });
             p.origins = Origins::Inserted;
             return Ok(p);
         }
     }
+    // Without a retained base span the order alone describes the replacement.
+    let inserted = matches!(p.origins, Origins::Inserted);
     let (mut spans, mut moved) = match p.origins {
+        Origins::Inserted => (Rope::default(), None),
         Origins::Edited(spans) => (spans, None),
         Origins::Moved { spans, originals } => (spans, Some(originals)),
         whole => (Rope::leaf(whole.span(p.order.len())), None),
@@ -733,16 +746,7 @@ pub(crate) fn coalesce_splices_batches(
     let mut run = Vec::new();
     while let Some(edit) = edits.next() {
         if let SpliceEdit::Require { index, handle } = edit {
-            let mut found = None;
-            if *index < order_rope.len() {
-                order_rope.visit(*index, 1, &mut |s, i, _| {
-                    let Source::Children(ids) = &s.source else {
-                        unreachable!()
-                    };
-                    found = Some(ids[(s.start + i) as usize]);
-                });
-            }
-            if found != Some(*handle) {
+            if order_rope.child(*index) != Some(*handle) {
                 return Err(CoreFault::StaleBase);
             }
             continue;
@@ -790,16 +794,24 @@ pub(crate) fn coalesce_splices_batches(
                 (order_rope.len() - count)
                     .checked_add(len)
                     .ok_or(CoreFault::IntegerOverflow)?;
-                order_rope.replace(index, count, Rope::children_span(insert, len));
+                let children = if insert.is_empty() {
+                    Rope::default()
+                } else {
+                    Rope::children_span(Rc::from(insert))
+                };
+                order_rope.overwrite(index, count, children);
+                if inserted {
+                    continue;
+                }
                 let insertion = Rope::leaf(Span {
                     source: Source::Insert,
                     start: 0,
                     len,
                 });
                 if let Some(origins) = &mut moved {
-                    origins.replace(index, count, insertion.clone());
+                    origins.overwrite(index, count, insertion.clone());
                 }
-                spans.replace(index, count, insertion);
+                spans.overwrite(index, count, insertion);
             }
             SpliceEdit::Move {
                 dest_after_removal: dest,
@@ -811,11 +823,14 @@ pub(crate) fn coalesce_splices_batches(
                 if *dest == index || count == 0 {
                     continue;
                 }
+                let cut = order_rope.replace(index, count, Rope::default());
+                order_rope.replace(*dest, 0, cut);
+                if inserted {
+                    continue;
+                }
                 let origins = moved.get_or_insert_with(|| spans.clone());
                 let carried = origins.replace(index, count, Rope::default());
                 origins.replace(*dest, 0, carried);
-                let cut = order_rope.replace(index, count, Rope::default());
-                order_rope.replace(*dest, 0, cut);
                 spans.replace(index, count, Rope::default());
                 spans.replace(
                     *dest,
@@ -831,6 +846,7 @@ pub(crate) fn coalesce_splices_batches(
     }
     p.order = ChildOrder::from_rope(order_rope);
     p.origins = match moved {
+        _ if inserted => Origins::Inserted,
         Some(r) if r.0.as_ref().is_some_and(|n| !n.monotone) => Origins::Moved {
             spans,
             originals: r,

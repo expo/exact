@@ -84,7 +84,7 @@ component App:
     let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
       "event_streams":{"value":{"on_event":"record"}}}"#;
     app.write("app.json", manifest);
-    for target in ["ios", "macos", "android", "linux", "windows"] {
+    for target in ["ios", "macos", "android", "linux", "windows", "web"] {
         let mut args = PLAIN.to_vec();
         args.extend(["--target", target]);
         let run = app.run(&args);

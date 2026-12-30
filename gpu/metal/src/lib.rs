@@ -31,6 +31,8 @@ pub use indirect::CountedDrawPath;
 mod pipeline_cache;
 mod planner;
 mod prepared;
+mod shared;
+pub use shared::{SharedFrame, SharedTarget};
 mod submission;
 pub use submission::MetalSubmission;
 mod mesh;

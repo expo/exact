@@ -762,6 +762,7 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
+ "exact-slab",
  "sha2",
 ]
 
@@ -771,6 +772,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-slab",
  "exact-sort",
  "serde_json",
 ]
@@ -838,11 +840,14 @@ dependencies = [
 name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
+ "contract-syntax",
  "exact-grants",
+ "exact-js-api",
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
  "serde_json",
+ "syn 2.0.119",
  "toml",
 ]
 
@@ -1000,6 +1005,10 @@ dependencies = [
 
 [[package]]
 name = "exact-scroll-placement"
+version = "0.1.0"
+
+[[package]]
+name = "exact-slab"
 version = "0.1.0"
 
 [[package]]

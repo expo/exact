@@ -473,6 +473,16 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
         let mut max_y = 0.0f32;
         for &id in ids {
             let Some(item) = scene.item(id) else { continue };
+            // A share template and its descendants belong to a detached view.
+            // Only inert boxes can be templates. Bit 8 reserves the scale bits for swipe actions.
+            #[cfg(exact_native)]
+            if item.node.flags & exact_scene::flag::AUTHOREDINERT != 0
+                && scene.row::<exact_scene::Site>(id).is_some_and(|(site, _)| {
+                    site.grouped_edges & 256 == 0 && site.grouped_edges & (3 << 14) != 0
+                })
+            {
+                continue;
+            }
             // UIKit mounts a commanded dialog in its own controller or storage, outside this scroll view.
             #[cfg(exact_native)]
             if scene

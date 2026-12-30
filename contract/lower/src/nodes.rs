@@ -129,12 +129,22 @@ impl Lowerer<'_> {
         let (mut button_context, mut separated, mut acting, mut shadow_part) =
             (None, None, None, None);
         let (mut sheet, mut unmarked) = (Vec::new(), None);
+        let mut grouped_heading = false;
         if attrs
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
-            if tag == "strong" && attrs.iter().any(|a| a.name == grouped::HEADING) {
-                t.fixed_styles = &[];
+            grouped_heading = attrs.iter().any(|a| a.name == grouped::HEADING);
+            if grouped_heading {
+                // The section supplies the font even when the title is a heading.
+                match tag.as_str() {
+                    "strong" => t.fixed_styles = &[],
+                    "text" => {
+                        t.fixed_props =
+                            &[(exact_kernel_style::PropId::AccessibilityRole, "heading")]
+                    }
+                    _ => {}
+                }
             }
             button_context = grouped::button_context(attrs);
             separated = grouped::row_separator(attrs);
@@ -881,7 +891,9 @@ impl Lowerer<'_> {
             locals,
             &mut bindings,
         );
-        self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        if !grouped_heading {
+            self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        }
         // UIKit presents the options inside the field. Keep their control out of the flow.
         if self.cx.ios_target && kind == Some("select multiple") {
             use exact_kernel_style::StyleId;
@@ -1164,7 +1176,15 @@ impl Lowerer<'_> {
                 &self.components,
             )?;
         }
-        self.record_text_style(tag, native_font, expanded, *span, *instance);
+        self.record_text_style(
+            tag,
+            native_font,
+            t.fixed_props
+                .contains(&(exact_kernel_style::PropId::AccessibilityRole, "heading")),
+            expanded,
+            *span,
+            *instance,
+        );
         // Before the node is made: a refusal leaves no node behind.
         let looks = states.as_ref().map_or(&[][..], |s| s.looks.as_slice());
         let class = class_label.as_deref().map(|label| (label, &class_spans));

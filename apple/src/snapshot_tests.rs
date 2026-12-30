@@ -250,7 +250,7 @@ fn inset_scroll_extent(r: &Revision, inset: f32) -> (f32, f32) {
 
 #[cfg(exact_native)]
 #[test]
-fn a_dialog_only_extends_the_scroll_view_when_mounted_inline() {
+fn only_inline_content_extends_the_scroll_view() {
     use exact_scene::{flag, Dialog, Item, Kind, Node, Producer, Tables};
     let mut tables = Tables {
         roots: vec![1],
@@ -284,7 +284,20 @@ fn a_dialog_only_extends_the_scroll_view_when_mounted_inline() {
         measure_scroll_extent(&revision)
     };
     assert_eq!(extent(tables.clone(), 1, 1), (200., 250.));
-    assert_eq!(extent(tables, 0, 0), (200., 500.));
+    assert_eq!(extent(tables.clone(), 0, 0), (200., 500.));
+
+    let with_site = |edges| {
+        let mut scene = tables.clone();
+        scene.items[2].node.width = 360.;
+        scene.items[2].node.flags = flag::AUTHOREDINERT;
+        let mut site = exact_scene::Site::new(3, 3);
+        site.grouped_edges = edges;
+        scene.sides.sites.insert(3, (site, String::new()));
+        measure_scroll_extent(&Producer::new(1, 1).unwrap().walked(scene).unwrap().unwrap())
+    };
+    assert_eq!(with_site(2 << 14), (200., 250.));
+    // Swipe button counts use the same bits.
+    assert_eq!(with_site(256 | (2 << 14)), (360., 500.));
 }
 
 #[test]

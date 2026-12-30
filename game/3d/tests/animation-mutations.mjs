@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 // Run alone: each seed changes the production source, keeps the workload,
 // and must fail its acceptance assertion before the source is restored.
-const source = 'game/3d/src/animate.rs', draw = 'game/3d/src/animate_upload.rs';
+const source = 'game/3d/src/animate.rs', draw = 'game/3d/src/animate_upload.rs', layer = 'game/3d/src/joint_layer.rs';
 const state = name => ['animation_states', name, false];
 const law = ['animated', 'palette_work_follows_playing_instances_and_views_share_composition', true];
 const cases = [
@@ -136,6 +136,43 @@ const cases = [
   ],
   ['unused-node-rows', ['animated', 'a_dirty_crowd_writes_only_consumed_rows_in_one_run', true], [source, 'binding.weights == u32::MAX && binding.node == node', 'binding.node == node']],
   ['split-palette-write', ['animated', 'a_dirty_crowd_writes_only_consumed_rows_in_one_run', true], [draw, 'out.write(12, start, &p.staged[start as usize..end as usize]);', 'out.write(12, start, &p.staged[start as usize..end as usize]); out.write(12, start, &p.staged[start as usize..end as usize]);']],
+  // Joint turns.
+  ['turn-ignored', ['joint_turns', 'an_added_turn_follows_the_clip_and_a_replacing_one_stands_in_for_it', false],
+    [source, 'self.turns.apply(key, phase, &mut self.scratch);', 'let _ = key;']],
+  ['turn-parent-axes', ['joint_turns', 'an_added_turn_is_about_the_joints_own_axes', false],
+    [layer, 'base * rotation', 'rotation * base']],
+  ['turn-weight', ['joint_turns', 'an_added_turn_follows_the_clip_and_a_replacing_one_stands_in_for_it', false],
+    [layer, 'base.lerp(whole, self.look.weight)', 'whole']],
+  ['turn-stepped', ['joint_turns', 'turns_move_with_a_moving_clip_and_mix_between_ticks', false],
+    [layer, '.filter(|_| phase < 1.0);', '.filter(|_| false);']],
+  ['turn-mixed-twice', ['joint_turns', 'turns_of_one_joint_apply_in_order_and_mix_once', false],
+    [layer, 'self.from[node] = poses[node].rotation;', '']],
+  ...[['now', 'row.now.iter()'], ['before', 'before.iter()']].map(([tick, turns]) =>
+    ['turn-order-' + tick, ['joint_turns', 'turns_of_one_joint_about_different_axes_keep_their_order', false],
+      [layer, `in ${turns}.filter_map(`, `in ${turns}.rev().filter_map(`]]),
+  ['turn-rest-phase', ['joint_turns', 'a_held_turn_over_a_clip_the_model_lacks_starts_from_rest', false],
+    [source, 'self.turn_rest(i, phase, phase_key);', 'self.turn_rest(i, phase, 0);']],
+  ['turn-rest-shadow', ['joint_turns', 'a_turned_arm_and_its_shadow_draw_as_the_clip_that_ends_there', true],
+    [source, 'if p.vertex == "model_vertex" {', 'if p.vertex == "model_vertex" && p.role == exact_game_render_core::Role::Color {'],
+    ['game/3d/src/socket_motion.rs', '"model_vertex" => "socket_vertex",', '"model_vertex" if p.role == exact_game_render_core::Role::Color => "socket_vertex",']],
+  ['turn-without-clip', ['joint_turns', 'turns_need_no_clip_and_adding_or_removing_the_look_is_a_cut', false],
+    [source, '            if turned.is_some() {\n                self.turn_rest(i, phase, if turning { phase.to_bits() } else { 0 });\n            }', '']],
+  ['turn-no-deadline', ['joint_turns', 'a_changed_turn_draws_until_its_interval_ends_then_costs_nothing', false],
+    [source, '|| turning)', ')']],
+  ['turn-held', ['joint_turns', 'a_changed_turn_draws_until_its_interval_ends_then_costs_nothing', false],
+    [layer, 'if tick > row.tick {', 'if false {']],
+  ['turn-put-back', ['joint_turns', 'an_edit_that_puts_a_turn_back_ends_its_interval', false],
+    [layer, 'if before.is_some_and(', 'if false && before.is_some_and(']],
+  ['turn-edit-cut', ['joint_turns', 'an_edit_of_a_tick_already_drawn_mixes_from_the_last_tick', false],
+    [layer, ' || matches!(row.before, Before::Same)', '']],
+  ['turn-restored', ['joint_turns', 'a_rolled_back_turn_is_a_cut', false],
+    [layer, 'if restart || tick < row.tick {', 'if tick < row.tick {']],
+  ['turn-stale-node', ['joint_turns', 'a_replaced_model_finds_the_names_again', false],
+    [layer, 'if !kept {', 'if false {']],
+  ['turn-value', ['joint_turns', 'faults_name_their_cause_and_leave_the_other_joints_turning', false],
+    [layer, 'filter(|_| self.valid())', 'filter(|_| true)']],
+  ['turn-socket', ['joint_turns', 'a_socket_follows_a_turned_joint_between_ticks', false],
+    ['game/3d/src/socket_motion.rs', '                self.queue_host(key);', '                let _ = key;']],
 ];
 const selected = process.argv[2];
 for (const [name, [target, test, ignored], ...edits] of cases.filter(c => !selected || selected.split(",").includes(c[0]) || selected.endsWith("*") && c[0].startsWith(selected.slice(0, -1)))) {

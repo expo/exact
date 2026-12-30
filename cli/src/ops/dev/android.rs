@@ -30,7 +30,10 @@ struct Installed {
     language: app_code::Language,
     /// What compiled app code answers there. The rest of the app was built for these.
     sources: Vec<String>,
+    direct: Vec<(String, String)>,
 }
+
+use super::direct_fingerprint;
 
 pub(super) struct AndroidRunner {
     app: PathBuf,
@@ -144,6 +147,11 @@ impl AndroidRunner {
             Ok(_) => return None,
             Err(why) => return Some(Err(why)),
         }
+        match direct_fingerprint(&self.app) {
+            Ok(direct) if direct == installed.direct => {}
+            Ok(_) => return None,
+            Err(why) => return Some(Err(why)),
+        }
         let work = self.work(&device);
         let code = work.join("app-code");
         let file = lang.file_name();
@@ -227,6 +235,7 @@ impl AndroidRunner {
                 minimum,
                 language,
                 sources: app_code::sources(&self.app).map_err(refusal)?,
+                direct: direct_fingerprint(&self.app).map_err(refusal)?,
             });
         } else {
             self.kotlin_compiler = None;

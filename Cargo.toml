@@ -32,6 +32,7 @@ members = [
     "app-library/kotlin/fixture",
     "app-library/sdk",
     "app-library/session",
+    "app-library/slab",
     "app-library/swift/fixture",
     "apps/caltrain",
     "apps/caltrain/data",
