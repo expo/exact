@@ -24,7 +24,7 @@ abstract class PoiCarAppService : CarAppService() {
             HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
         } else {
             val builder = HostValidator.Builder(this)
-            for ((host, signers) in HOSTS) for (signer in signers) builder.addAllowedHost(host, signer)
+            forEachCarSigner { host, signer -> builder.addAllowedHost(host, signer) }
             builder.build()
         }
 

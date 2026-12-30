@@ -2,6 +2,10 @@ package dev.exact.car
 
 import android.content.pm.PackageManager
 
+internal fun forEachCarSigner(add: (String, String) -> Unit) {
+    for ((host, signers) in HOSTS) for (signer in signers) add(host, signer)
+}
+
 internal fun PackageManager.signedCarHost(name: String): Boolean =
     HOSTS[name].orEmpty().any {
         val digest = it.chunked(2) { byte -> byte.toString().toInt(16).toByte() }.toByteArray()

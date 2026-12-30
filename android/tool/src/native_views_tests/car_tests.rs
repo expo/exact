@@ -349,6 +349,9 @@ fn a_car_service_answers_only_car_hosts() {
         )
         .unwrap();
         let (out, _) = stage(if screens { "both" } else { "catalog" });
+        assert!(fs::read_to_string(out.join("release.kt"))
+            .unwrap()
+            .contains("listOf<dev.exact.media.CatalogService>"));
         let tree = linked_manifest(&out, "com.example.charge");
         let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
         let (table, xml) = car_resources(&out);
@@ -651,14 +654,6 @@ fn media_browser_requires_the_checked_base() {
     assert!(error.contains("dev.exact.media.CatalogService"), "{error}");
     fs::write(&service, include_str!("car/Radio.kt")).unwrap();
     crate::check_manifests(&plan, root, 29).unwrap();
-    let staged = root.join("staged");
-    crate::stage_android_native_views(&plan, root, &staged).unwrap();
-    assert!(fs::read_to_string(staged.join("release.kt"))
-        .unwrap()
-        .contains("listOf<dev.exact.media.CatalogService>"));
-    assert!(fs::read_to_string(staged.join("AndroidManifest.xml"))
-        .unwrap()
-        .contains("android.media.browse.MediaBrowserService"));
 }
 
 fn car_resources(staged: &Path) -> (String, String) {
