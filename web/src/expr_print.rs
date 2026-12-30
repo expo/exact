@@ -642,7 +642,7 @@ pub(super) fn joins_lists(i: &Instruction) -> bool {
     i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64
 }
 
-/// Whether two actions that the page can run count their list steps. They then share the code of
+/// Whether two different actions that the page can run join lists and count their steps. They then share the code of
 /// the counter.
 pub(super) fn shares_list_budget(plan: &Plan) -> bool {
     *plan.facts.shares_list_budget.get_or_init(|| {
@@ -653,8 +653,10 @@ pub(super) fn shares_list_budget(plan: &Plan) -> bool {
                     .any(|op| joins_lists(&op))
             })
             .filter(|action| crate::active::reached(plan).codes.contains(&action.body))
-            .nth(1)
-            .is_some()
+            .map(|action| action.body.offset)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            > 1
     })
 }
 
