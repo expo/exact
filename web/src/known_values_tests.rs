@@ -177,6 +177,7 @@ component App:
       text mix(known, s, n)
       text mix(s, known, n)
       text mix(s, "z", 3)
+      text [known, s, n > 1 ? "first" : "last", match list.at(n) { case some(v) => v, case none => known }].join(",")
       text (s == "x" && known == "x" ? "both" : "one")
       text (known == "y" || s == "x" ? "either" : "none")
       text `${1 / 4}${-n}${known.length}`
