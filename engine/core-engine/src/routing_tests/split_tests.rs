@@ -47,6 +47,61 @@ component Pane:
     assert_eq!(orders, [root, root]);
 }
 
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+#[test]
+fn a_default_detail_owns_search_results_and_toolbar_items_on_its_page() {
+    use exact_scene::{Chrome, ChromeItem, Covered};
+    let mut h = wide(
+        r#"routes nav:
+  tab start "/" split Page width=320 default=one:
+    one "/one" First
+  tab home "/library" split Page width=320 default=all:
+    all "/library/all" Decks
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column flex=1:
+        outlet
+      row role="tablist":
+        button "Start" role="tab" aria-controls="panel-start" aria-selected=(nav.tab == "start") press=pick("start")
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home")
+component Page:
+  view:
+    text "Page"
+component First:
+  view:
+    column:
+      header:
+        h2 "First"
+component Decks:
+  action add:
+    nav = push(nav, "/library/all")
+  view:
+    column:
+      header:
+        h2 "All Decks"
+        input type="search" aria-label="Find" aria-controls="found" searchResultsPlacement="detail" testId="field"
+      column id="found" testId="results":
+        text "Matches"
+      row role="toolbar" toolbarPlacement="bottom" testId="tools":
+        button "Add" press=add testId="add"
+"#,
+    );
+    let entry = selected(&h)[1];
+    let [field, results, tools, add] = ["field", "results", "tools", "add"].map(|id| h.node(id));
+    let (chrome, title) = h.scene.row::<Chrome>(entry.node).unwrap();
+    let search = h.scene.row::<ChromeItem>(field).unwrap().0;
+    let button = h.scene.row::<ChromeItem>(add).map(|(item, _)| item.route);
+    assert_eq!(title, "All Decks");
+    assert_eq!((search.route, search.results), (entry.node, results));
+    assert_eq!(button, Some(entry.node));
+    assert!(h.scene.native_chrome_control_exposed(add));
+    assert!(h.scene.row::<Covered>(tools).is_some());
+    assert_eq!(chrome.implicit_backgrounds, 1);
+}
+
 #[test]
 fn the_selected_list_owns_its_mounted_placeholder() {
     let source = r#"routes nav:
@@ -64,8 +119,10 @@ component Page:
 component First:
   view:
     column:
-      column navigationSplit="placeholder":
-        text "First"
+      column navigationSplit="placeholder" testId="first":
+        column:
+          header testId="inactive-header":
+            h2 "First"
 component Second:
   state shown = true
   action turn:
@@ -75,7 +132,9 @@ component Second:
       button "Turn" press=turn testId="turn"
       if shown:
         column navigationSplit="placeholder" testId="second":
-          text "Second"
+          column:
+            header:
+              h2 "Second"
 "#;
     let single = source.replace(
         "  tab start \"/\" split First width=320:",
@@ -84,6 +143,13 @@ component Second:
     for app in [source, &single] {
         let mut h = wide(app);
         let list = selected(&h)[0].node;
+        #[cfg(all(exact_native, not(exact_host_appkit)))]
+        if app == source {
+            let first = h.node("first");
+            let header = h.node("inactive-header");
+            assert!(h.scene.row::<exact_scene::Chrome>(first).is_none());
+            assert!(h.scene.row::<exact_scene::Covered>(header).is_none());
+        }
         for panes in [1, 0, 1] {
             assert_eq!(selected(&h).len(), 1 + panes);
             if panes == 1 {

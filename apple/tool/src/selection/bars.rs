@@ -73,16 +73,7 @@ pub(crate) fn split_detail_bar(plan: &Plan) -> bool {
     }
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
-    plan.nodes.iter().any(|node| {
-        is_header(plan, &node)
-            && projects_bar(plan, &node)
-            && mounts.ancestors(&node).into_iter().any(|id| {
-                node_props(plan, &plan.node(id)).any(|b| {
-                    b.is_prop(PropId::NavigationSplit)
-                        && literal_string(plan, b.expr) == Some("placeholder")
-                })
-            })
-    })
+    !exact_core_plan::uikit_bars(plan, &mounts, true).is_empty()
 }
 
 fn in_header(plan: &Plan, mut nodes: impl Iterator<Item = NodesRow>, bar: bool) -> bool {

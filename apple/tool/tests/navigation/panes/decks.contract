@@ -25,6 +25,8 @@ component Decks:
     nav = push(nav, "/settings")
   action add:
     count = count + 1
+  action reset:
+    count = 0
   action search(value: string):
     query = value
   view:
@@ -33,11 +35,16 @@ component Decks:
         button "Settings" press=settings
         h2 "All Decks"
         button "Add" press=add
-        input type="search" aria-label="Find decks" value=query input=search
+        input type="search" aria-label="Find decks" value=query input=search aria-controls="matches" searchResultsPlacement="detail"
+      if query != "":
+        column id="matches":
+          text `Matches for ${query}` height=44
       text `Added ${count}` height=44
       scroll flex=1 min-height=0:
         for row in range(80) key=row:
           text `Deck ${row}` height=48
+      row role="toolbar" toolbarPlacement="bottom":
+        button "Reset" press=reset
 
 component Deck:
   action leave:

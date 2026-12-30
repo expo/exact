@@ -19,6 +19,7 @@ final class Observe: XCTestCase {
       XCTAssertFalse(bar.buttons["Back"].exists)
       XCTAssertTrue(sidebar.isHittable)
       XCTAssertTrue(bar.searchFields.firstMatch.exists)
+      XCTAssertTrue(app.buttons["Reset"].isHittable)
     }
     XCTAssertTrue(app.staticTexts["Added 0"].waitForExistence(timeout: 10))
     checkBar()
@@ -46,6 +47,8 @@ final class Observe: XCTestCase {
     checkBar()
     XCTAssertTrue(app.staticTexts["Added 1"].exists)
     XCTAssertEqual(row.frame.minY, y, accuracy: 1)
+    app.toolbars.buttons["Reset"].tap()
+    XCTAssertTrue(app.staticTexts["Added 0"].exists)
     open.tap()
     XCTAssertTrue(app.navigationBars["Deck"].waitForExistence(timeout: 5))
     device.orientation = .portrait
@@ -59,6 +62,11 @@ final class Observe: XCTestCase {
     XCTAssertFalse(bar.exists || sidebar.exists)
     device.orientation = .landscapeLeft
     checkBar()
+    let field = bar.searchFields.firstMatch
+    field.tap()
+    field.typeText("123")
+    XCTAssertTrue(app.staticTexts["Matches for 123"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Matches for 123"].isHittable)
 
     app.terminate()
     device.orientation = .portrait

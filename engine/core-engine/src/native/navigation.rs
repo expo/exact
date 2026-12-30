@@ -8,7 +8,7 @@ mod shared;
 const SPLIT_DETAIL_BAR: bool = cfg!(any(
     exact_host_appkit,
     exact_split_detail_bar,
-    all(target_os = "ios", not(exact_core_product))
+    all(any(test, target_os = "ios"), not(exact_core_product))
 ));
 
 const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_titles))
@@ -481,19 +481,49 @@ impl Navigation {
             };
             let tree = RouteTree(&self.nodes, route_back);
             let pushed = r.key.is_some_and(|k| pushed.contains(&k));
+            let detail = SPLIT_DETAIL_BAR && r.key == Some(exact_route::PLACEHOLDER_VISIT_BIT);
+            // A mounted placeholder has no visit key. Only the active one owns a column,
+            // whose visit includes the split route number.
+            let entry = if detail && !cfg!(exact_host_appkit) {
+                let Some(active) = sides.entries.values().find(|(e, _)| e.node == r.node) else {
+                    continue;
+                };
+                Some(active)
+            } else {
+                r.key.and_then(|key| sides.entries.get(&key))
+            };
             // The navigation root can carry the key of its top page. Only a page has a bar, so the
             // root draws its own header and toolbar. A Mac window has a toolbar without a page.
-            let page = r
-                .key
-                .and_then(|key| sides.entries.get(&key))
-                .is_none_or(|(entry, _)| {
-                    entry.node == r.node || cfg!(exact_host_appkit) && entry.node == 0
-                });
-            // The outlet wraps its default page in the box that receives the column bounds.
-            // Keep the box as the toolbar owner, but read the page's own header.
-            let shape = if SPLIT_DETAIL_BAR && r.key == Some(exact_route::PLACEHOLDER_VISIT_BIT) {
+            let page = entry.is_none_or(|(entry, _)| {
+                entry.node == r.node || cfg!(exact_host_appkit) && entry.node == 0
+            });
+            let implicit_backgrounds = if entry.is_some_and(|(entry, _)| {
+                entry.node == r.node
+                    && (entry.modal_group != 0 || self.column_routes.contains(&entry.route))
+            }) {
+                let implicit = |id| {
+                    u32::from(
+                        self.nodes
+                            .get(&id)
+                            .is_some_and(|n| n.props.implicit_background),
+                    )
+                };
+                implicit(r.node) | (implicit(scroll) << 1)
+            } else {
+                0
+            };
+            // UIKit keeps the items on the column and finds the search results and
+            // bottom toolbar beside the projected header inside it.
+            let mut content = r.node;
+            let shape = if detail {
                 match self.nodes[&r.node].children.as_slice() {
-                    [child] => header_bar(&tree, *child, false),
+                    [child] => {
+                        let shape = header_bar(&tree, *child, false);
+                        if !cfg!(exact_host_appkit) && shape.is_some() {
+                            content = *child;
+                        }
+                        shape
+                    }
                     _ => None,
                 }
             } else {
@@ -553,7 +583,7 @@ impl Navigation {
                     if let Some(id) = shape.search {
                         let disabled = self.nodes[&id].props.disabled;
                         let (flags, results, watched) =
-                            self.search_item(reader, numbers, id, r.node, header);
+                            self.search_item(reader, numbers, id, content, header);
                         if let Some(name) = watched {
                             self.watched_names.insert(name);
                         }
@@ -615,27 +645,8 @@ impl Navigation {
             if page && !self.drawn_bars {
                 let search =
                     bar != Bar::Hidden as u32 && shape.as_ref().is_none_or(|s| s.search.is_none());
-                self.publish_toolbar(reader, numbers, sides, r.node, search);
+                self.publish_toolbar(reader, numbers, sides, r.node, content, search);
             }
-            let implicit_backgrounds =
-                if r.key
-                    .and_then(|key| sides.entries.get(&key))
-                    .is_some_and(|(entry, _)| {
-                        entry.node == r.node
-                            && (entry.modal_group != 0 || self.column_routes.contains(&entry.route))
-                    })
-                {
-                    let implicit = |id| {
-                        u32::from(
-                            self.nodes
-                                .get(&id)
-                                .is_some_and(|n| n.props.implicit_background),
-                        )
-                    };
-                    implicit(r.node) | (implicit(scroll) << 1)
-                } else {
-                    0
-                };
             let (mut grabber, mut available) = (0, 0);
             let (selected, serial) = r
                 .key
