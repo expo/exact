@@ -451,7 +451,7 @@ impl CoreLayoutDriver {
         if let Some([s, e]) = style.grid_row() {
             out.grid_item.placement[1] = [decode_grid_line(s), decode_grid_line(e)];
         }
-        if kind == LayoutKind::ButtonBox && self.buttons.is_some() {
+        if kind == LayoutKind::ButtonBox {
             exact_layout_block::configure_button_content(&mut out)
                 .map_err(|_| CoreFault::MalformedStyle)?;
         }

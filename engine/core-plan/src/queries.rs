@@ -32,6 +32,24 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
     calls_command(plan, "fastSeek") || crate::native_tables::moves_audio(plan)
 }
 
+pub fn music_without_host(plan: &Plan) -> impl Iterator<Item = &'static str> + '_ {
+    let host =
+        move |name: &str| plan.module_named(name).is_none() && plan.fetch_named(name).is_none();
+    let sources = ["exactTransport", "exactMIDI"]
+        .into_iter()
+        .filter(move |&name| {
+            host(name) && plan.resources.iter().any(|r| plan.str(r.source) == name)
+        });
+    let commands = ["requestMIDIAccess", "sendMIDI"]
+        .into_iter()
+        .filter(move |&name| host(name) && any_command(plan, |c, _| c == name));
+    (!plan.sequences.is_empty())
+        .then_some("sequence")
+        .into_iter()
+        .chain(sources)
+        .chain(commands)
+}
+
 /// Whether an action writes a file of what a canvas shows with `captureScreenshot`.
 pub fn uses_canvas_capture(plan: &Plan) -> bool {
     calls_command(plan, "captureScreenshot")
