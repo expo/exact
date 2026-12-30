@@ -44,7 +44,7 @@ impl DataSource for InertPreviewData {
 /// Validated preview environment options.
 #[derive(Debug, Clone)]
 struct PreviewOptions {
-    setup: Option<String>,
+    setup: Option<Box<(String, Span)>>,
     width: f32,
     height: f32,
     scheme: String,
@@ -252,7 +252,7 @@ fn parse_preview_options<T>(
         match attr.name.as_str() {
             "setup" => match &attr.value {
                 Expr::Str(s, _) if opts.setup.is_none() && valid_setup(s) => {
-                    opts.setup = Some(s.clone())
+                    opts.setup = Some(Box::new((s.clone(), attr.span)))
                 }
                 _ => diags.push(diagnostic(
                     "preview-invalid-option",
@@ -511,7 +511,7 @@ pub(crate) fn select(
     strings: Option<Arc<Strings>>,
     target: Option<&str>,
     prepare: impl FnOnce(&mut File) -> Result<(), Vec<CompileError>>,
-) -> Result<(File, Option<String>), Vec<CompileError>> {
+) -> Result<(File, Option<Box<(String, Span)>>), Vec<CompileError>> {
     use crate::sources::name_error;
     let mut matches = file.previews().iter().filter(|p| p.name == name);
     let Some(p) = matches.next() else {
@@ -548,10 +548,10 @@ pub(crate) fn select(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    if options.setup.is_some() && target != Some("macos") {
+    if options.setup.is_some() && !matches!(target, Some("macos" | "ios")) {
         return Err(vec![name_error(
             "preview-invalid-option",
-            "Swift preview setup requires exact dev macos --preview. Remove setup to use sample props on this host.".into(),
+            "Swift preview setup requires exact dev ios --preview on a Simulator or exact dev macos --preview. Remove setup to use sample props on this host.".into(),
             p.span,
         )]);
     }

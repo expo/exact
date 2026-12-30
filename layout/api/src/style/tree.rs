@@ -318,6 +318,10 @@ impl LayoutTree for SimpleTree {
         self.node(k).style_epoch
     }
     #[inline]
+    fn turn_epoch(&self) -> Option<Epoch> {
+        Some(self.turn)
+    }
+    #[inline]
     fn natural_gen(&self) -> Option<u64> {
         Some(self.natural_gen)
     }

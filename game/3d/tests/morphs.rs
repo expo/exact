@@ -14,7 +14,7 @@ use exact_game_render_core::Renderer;
 use face::Face;
 
 #[path = "../../asset-bake/tests/models/morph.rs"]
-mod face;
+pub(crate) mod face;
 
 /// What the scene's one face shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
