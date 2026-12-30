@@ -415,7 +415,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.view.scene.snapshot().padding_edge(target.node),
             self.pointer_names(),
             cancelled,
-            |_, _, _, _| Vec::new(),
+            |_, _, _, flags| self.uikit_pointer_fields(None, flags),
         );
         #[cfg(not(exact_pointer_samples))]
         let parsed = self.gesture_args(target, kind, value, [0.; 2]);
@@ -539,6 +539,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         )) && self.plan.names_primary();
         let measures = cfg!(any(
             exact_mac_characters,
+            exact_hover_pointer,
             exact_context_events,
             exact_pointer_samples
         ));
@@ -553,23 +554,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         kind: NativeEvent,
         sample: &str,
     ) -> Option<Vec<Value>> {
-        let session = self.session.as_ref()?;
         let names = [
             self.plan.names_primary(),
             self.plan.names_character(),
             false,
         ];
         parse_commit(kind, sample, [0.; 2], names, false, |_, _, _, flags| {
-            // The target is the element crossed, even over a child with its own ID.
-            self.plan
-                .optional_fields("PointerEvent")
-                .filter(|name| !matches!(*name, "isPrimary" | "characterRange"))
-                .map(|name| match name {
-                    "samples" => Value::list(Vec::new()),
-                    _ => session.pointer_field(name, || Some(id), [0.; 2], flags),
-                })
-                .collect()
+            self.uikit_pointer_fields(Some(id), flags)
         })
+    }
+
+    // All handlers use one record type. A touch or menu must fill even the fields
+    // that only hover can read. Its sample list already came from the touch parser.
+    fn uikit_pointer_fields(&self, hover: Option<SlotId>, flags: u8) -> Vec<Value> {
+        if !cfg!(any(exact_hover_pointer, test)) || cfg!(exact_host_appkit) {
+            return Vec::new();
+        }
+        let session = self.session.as_ref().expect("mounted target");
+        self.plan
+            .optional_fields("PointerEvent")
+            .filter_map(|name| match name {
+                "isPrimary" | "characterRange" => None,
+                "samples" => hover.map(|_| Value::list(Vec::new())),
+                _ => Some(session.pointer_field(name, || hover, [0.; 2], flags)),
+            })
+            .collect()
     }
 
     pub(super) fn gesture_args(
@@ -603,7 +612,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             );
         }
         let _ = target;
-        parse_core_gesture_commit(kind, value, edge, names)
+        parse_commit(kind, value, edge, names, false, |_, _, _, flags| {
+            self.uikit_pointer_fields(None, flags)
+        })
     }
 
     pub(super) fn dispatch_gesture(

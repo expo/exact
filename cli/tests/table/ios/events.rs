@@ -494,7 +494,31 @@ fn ios_sends_pointer_fields_only_to_hover_readers() {
   view:
     box id="row" height=60 hover=over pointerdown=touch
 "#;
+    let saved = r#"component App:
+  state saved: PointerEvent? = none
+  state log = ""
+  action touch(e: PointerEvent):
+    saved = some(e)
+  action over(inside: bool, e: PointerEvent):
+    log = e.target
+  action show:
+    log = saved?.target ?? ""
+  view:
+    column:
+      button "Show" press=show
+      box id="row" height=60 hover=over pointerdown=touch
+"#;
+    let during_hover = saved
+        .replace("log = e.target\n  action show:\n    ", "")
+        .replace("      button \"Show\" press=show\n", "");
     for (app, admitted) in [
+        (saved.to_owned(), false),
+        (saved.replace("saved?.target", "saved?.pointerType"), true),
+        (
+            during_hover.replace("bool, e: PointerEvent", "bool, e: HoverEvent"),
+            false,
+        ),
+        (during_hover, false),
         (source.to_owned(), true),
         (source.replace("e.pointerType", "e.target"), false),
         (
@@ -514,7 +538,7 @@ fn ios_sends_pointer_fields_only_to_hover_readers() {
                 ),
             ],
         );
-        assert_eq!(report.exit_code, i32::from(!admitted), "{report:?}");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{app} {report:?}");
         if !admitted {
             assert!(
                 report

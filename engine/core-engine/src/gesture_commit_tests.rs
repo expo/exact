@@ -261,13 +261,15 @@ fn uikit_hover_delivers_the_record_of_the_mounted_handler() {
   state log = ""
   action point(tag: string, inside: bool, e: PointerEvent):
     log = `${tag} ${inside} ${e.target} ${e.pointerType} ${e.offsetX} ${e.clientY} ${e.button} ${e.buttons} ${e.pressure} ${e.isPrimary} ${e.shiftKey} ${e.getModifierState("CapsLock")} ${e.movementX} ${e.width}`
+  action touch(e: PointerEvent):
+    log = e.pointerType
   action box(inside: bool, e: HoverEvent):
     log = `${inside} ${e.width}`
   action plain(inside: bool):
     log = `${inside}`
   view:
     column id="bar":
-      view testId="tool" width=80 height=40 hover=point("tool")
+      view testId="tool" width=80 height=40 hover=point("tool") pointerdown=touch
       view testId="box" height=40 hover=box
       view testId="plain" height=40 hover=plain
 "#,
@@ -277,6 +279,8 @@ fn uikit_hover_delivers_the_record_of_the_mounted_handler() {
     let pen = "tool true bar pen 11 17 -1 0 0 true true true 0 1";
     for (name, kind, value, verdict, log) in [
         ("tool", HoverEnter, enter, Verdict::Accepted, pen),
+        ("tool", HoverEnter, "", Verdict::AppRefused, pen),
+        ("tool", HoverEnter, "4,5,80,40,1", Verdict::AppRefused, pen),
         (
             "tool",
             HoverEnter,
@@ -321,6 +325,14 @@ fn uikit_hover_delivers_the_record_of_the_mounted_handler() {
             "false 0",
         ),
         ("plain", HoverEnter, enter, Verdict::Accepted, "true"),
+        #[cfg(exact_pointer_events)]
+        (
+            "tool",
+            NativeEvent::PointerDown,
+            "2,3,4,5,1,1,16,1",
+            Verdict::Accepted,
+            "touch",
+        ),
     ] {
         let node = host.node(name);
         let generation = host.scene.item(node).unwrap().node.generation;
@@ -544,6 +556,8 @@ fn a_bordered_pad_receives_local_samples_and_cancellation_clears_them() {
         r#"component Pad:
   state locked = false
   state result = -1
+  action over(inside: bool, e: PointerEvent):
+    result = e.width
   action read(e: PointerEvent):
     result = match e.samples.at(0) { case some(p) => p.offsetX + 100 * p.offsetY, case none => -2 }
   action lock:
@@ -554,7 +568,7 @@ fn a_bordered_pad_receives_local_samples_and_cancellation_clears_them() {
     column:
       button "Pad" testId="pad" disabled=locked pointerdown=lock pointerup=end(10) pointercancel=end(20)
       button "Fallback" testId="fallback" disabled=locked pointerup=end(30)
-      view testId="border" width=50 height=50 border="3px solid black" pointerdown=read pointermove=read pointerup=read
+      view testId="border" width=50 height=50 border="3px solid black" hover=over pointerdown=read pointermove=read pointerup=read
 "#,
     );
     for (name, kind, value, result) in [
@@ -596,10 +610,12 @@ fn a_context_menu_carries_no_stroke_samples() {
     let mut host = crate::measured_tests::open(
         r#"component Pad:
   state count = -1
+  action over(inside: bool, e: PointerEvent):
+    count = e.movementX
   action menu(e: PointerEvent):
     count = e.samples.length
   view:
-    text "Pad" testId="pad" contextmenu=menu
+    text "Pad" testId="pad" hover=over contextmenu=menu
 "#,
     );
     let node = host.node("pad");

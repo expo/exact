@@ -31,9 +31,9 @@ fn remedy(record: &str, field: &str) -> &'static str {
 
 /// A reader shared with a touch or a menu must work for both events.
 fn hover_only(plan: &Plan, readers: &BTreeSet<ActionsId>) -> bool {
-    use EventKind::{Contextmenu, Hover, Pointercancel, Pointerdown, Pointermove, Pointerup};
+    use EventKind::{Contextmenu, Pointercancel, Pointerdown, Pointermove, Pointerup};
     let reads = |id| readers.contains(&id);
-    let over = plan.handlers.iter().filter(|h| h.event == Hover);
+    let over = plan.handlers.iter().filter(|h| plan.hover_pointer(h));
     let other = plan.handlers.iter().filter(|h| {
         matches!(
             h.event,
