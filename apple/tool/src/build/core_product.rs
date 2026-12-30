@@ -42,6 +42,7 @@ impl Own {
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
+    pub(super) phone: bool,
     pub(super) embedded: bool,
     /// The module host stays on this machine ([`push_quick`]).
     pub(super) quick: bool,
@@ -195,7 +196,7 @@ impl Selected {
 
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
-            BuildAction::ModuleHost(..) => (Some(Own::DynamicCore), false),
+            BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
             BuildAction::LinkPath { core: true, .. }
             | BuildAction::SignPath { .. }
             | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
@@ -207,6 +208,7 @@ impl Selected {
         };
         Self {
             own,
+            phone: matches!(action, BuildAction::PhoneHost),
             module_host: matches!(action, BuildAction::ModuleHost(..)),
             embedded: matches!(action, BuildAction::Embed { .. }),
             observed,
@@ -625,7 +627,7 @@ impl Selected {
     }
 
     pub(super) fn simulator_checks(&self, options: Options) -> bool {
-        options.simulator && !self.module_host
+        options.simulator && !self.module_host && !self.phone
     }
 
     pub(super) fn is_shared_host(&self) -> bool {
@@ -680,6 +682,9 @@ impl Selected {
 
     /// What names the product apart from the default one; nothing for the default.
     pub(super) fn suffix(&self) -> &'static str {
+        if self.phone {
+            return "-dev-phone";
+        }
         self.own.map_or("", |own| own.suffix(self.observed))
     }
 
