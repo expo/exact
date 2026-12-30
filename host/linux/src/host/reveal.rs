@@ -52,7 +52,7 @@ pub struct Align {
 
 impl Align {
     /// How the browser shows the target of a fragment link.
-    pub(crate) const FRAGMENT: Self = Self {
+    pub const FRAGMENT: Self = Self {
         block: Edge::Start,
         inline: Edge::Nearest,
         smooth: false,
@@ -122,9 +122,8 @@ pub(crate) fn named(
     inert: impl Fn(u32) -> bool,
 ) -> Option<u32> {
     let nodes = companion.nodes.iter();
-    let named = nodes.filter(|(_, m)| {
-        m.id.as_deref() == Some(name) || m.test_id.as_deref() == Some(name)
-    });
+    let named =
+        nodes.filter(|(_, m)| m.id.as_deref() == Some(name) || m.test_id.as_deref() == Some(name));
     named.map(|(&node, _)| node).min_by_key(|&node| inert(node))
 }
 

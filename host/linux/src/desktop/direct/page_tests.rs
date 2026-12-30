@@ -959,7 +959,7 @@ fn a_reveal_follows_its_block_through_nested_scrollers() {
             text `Row ${n}` height=20
 "##;
     let mut window = Window::open(source, 1);
-    let mut tops = |y: f64| {
+    let mut tops = |y: f32| {
         window.click(10., y);
         let controls = window.host.frame.controls.iter();
         let ports = controls.filter(|c| c.port.is_some());

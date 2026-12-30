@@ -764,8 +764,16 @@ fn scroll_into_view_follows_its_options() {
     // In view, it stays.
     assert_eq!(show(&["nearest"]), [280., 180.]);
     #[cfg(feature = "pointing")]
-    for (inline, across) in [("start", 300.), ("end", 200.), ("center", 250.), ("nearest", 250.)] {
-        show(&["nearest", inline]);
+    for (inline, across) in [
+        ("start", 300.),
+        ("end", 200.),
+        ("center", 250.),
+        ("nearest", 250.),
+    ] {
+        let args = ["target", "nearest", inline].map(Value::str);
+        host.command("scrollIntoView", &args);
+        host.settle().unwrap();
+        host.frame().unwrap();
         assert_eq!(host.offset_across(inner), across, "{inline}");
     }
 }
@@ -817,7 +825,10 @@ component App
     };
     act("deeper");
     assert_eq!(act("element")[0], [0., 200.]);
-    let [_, outer, rows] = act("row");
-    // The scroller around the list moves to the row too.
-    assert_eq!((outer, rows), (vec![0., 200.], vec![0., 400.]));
+    #[cfg(feature = "list-seek")]
+    {
+        let [_, outer, rows] = act("row");
+        // The scroller around the list moves to the row too.
+        assert_eq!((outer, rows), (vec![0., 200.], vec![0., 400.]));
+    }
 }

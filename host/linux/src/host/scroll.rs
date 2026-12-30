@@ -144,9 +144,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             let rest = |edge: Option<reveal::Edge>, start: f32, length: f32, offset, port| {
                 let end = start + length - port;
                 match edge {
-                    Some(edge) => {
-                        edge.rest([start, end].map(f64::from), f64::from(offset)) as f32
-                    }
+                    Some(edge) => edge.rest([start, end].map(f64::from), f64::from(offset)) as f32,
                     None if start < offset || length > port => start,
                     None => end.max(offset),
                 }
@@ -165,9 +163,10 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 use reveal::Edge::{End, Start};
                 let across = self.offset_across(scroller);
                 let (from, port) = (_x + clip.x, clip.width);
-                let leftward = self.snapshot.item(scroller).is_some_and(|item| {
-                    item.node.flags & exact_scene::flag::LAYOUTRTL != 0
-                });
+                let leftward = self
+                    .snapshot
+                    .item(scroller)
+                    .is_some_and(|item| item.node.flags & exact_scene::flag::LAYOUTRTL != 0);
                 let inline = align.map(|a| match a.inline {
                     Start if leftward => End,
                     End if leftward => Start,

@@ -701,7 +701,11 @@ impl Display {
     }
 
     /// Hand the scroll commands of the last turns to the window, which owns the offsets.
-    fn scroll(&mut self, engine: &exact_core_engine::CoreEngine, commands: Vec<(String, Vec<Value>)>) {
+    fn scroll(
+        &mut self,
+        engine: &exact_core_engine::CoreEngine,
+        commands: Vec<(String, Vec<Value>)>,
+    ) {
         let inert = |node| {
             self.nav.covered(&self.scene, node)
                 || self.nav.inert(&self.scene, &self.companion, node)

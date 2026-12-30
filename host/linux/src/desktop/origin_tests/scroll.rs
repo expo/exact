@@ -69,34 +69,39 @@ fn seeded_collection_hands_scrolls_to_its_window() {
     use crate::host::{reveal::Edge, Aimed};
     let root = tempfile::tempdir().unwrap();
     let source = with_controls(COMMANDS, SCROLLERS);
-    device(root.path(), &source, LaunchUrl::default(), |input, pages| {
-        let mut shown = wait_for(input, pages, |f| target(f, "Row 0").is_some());
-        let mut act = |name: &str| {
-            input.send(Action::Presented(shown.receipt.id)).unwrap();
-            let button = target(&shown, name).unwrap();
-            input.send(Action::Press(button)).unwrap();
-            shown = wait_for(input, pages, |f| !f.aim.is_empty());
-            (std::mem::take(&mut shown.aim), target(&shown, "Row 30"))
-        };
-        let (aims, _) = act("Down");
-        let by = |x: f32, y: f32| Aimed::ScrollBy([x, y].map(f32::to_bits));
-        let [(feed, first), (page, second)] = &aims[..] else {
-            panic!("{aims:?}");
-        };
-        assert_eq!((first, second, feed), (&by(0., 40.), &by(5., 6.), page));
-        let (aims, _) = act("Element");
-        let [(_, Aimed::Reveal(align))] = aims[..] else {
-            panic!("{aims:?}");
-        };
-        assert_eq!((align.block, align.smooth), (Edge::Center, true));
-        // The frame that asks for the row also shows it.
-        let (aims, row) = act("Row");
-        let [(_, Aimed::ScrollWithin(aim))] = aims[..] else {
-            panic!("{aims:?}");
-        };
-        assert_eq!(aim.within.map(f64::from_bits), [31. * 20. - 100.; 2]);
-        assert!(row.is_some());
-    });
+    device(
+        root.path(),
+        &source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let mut shown = wait_for(input, pages, |f| target(f, "Row 0").is_some());
+            let mut act = |name: &str| {
+                input.send(Action::Presented(shown.receipt.id)).unwrap();
+                let button = target(&shown, name).unwrap();
+                input.send(Action::Press(button)).unwrap();
+                shown = wait_for(input, pages, |f| !f.aim.is_empty());
+                (std::mem::take(&mut shown.aim), target(&shown, "Row 30"))
+            };
+            let (aims, _) = act("Down");
+            let by = |x: f32, y: f32| Aimed::ScrollBy([x, y].map(f32::to_bits));
+            let [(feed, first), (page, second)] = &aims[..] else {
+                panic!("{aims:?}");
+            };
+            assert_eq!((first, second, feed), (&by(0., 40.), &by(5., 6.), page));
+            let (aims, _) = act("Element");
+            let [(_, Aimed::Reveal(align))] = aims[..] else {
+                panic!("{aims:?}");
+            };
+            assert_eq!((align.block, align.smooth), (Edge::Center, true));
+            // The frame that asks for the row also shows it.
+            let (aims, row) = act("Row");
+            let [(_, Aimed::ScrollWithin(aim))] = aims[..] else {
+                panic!("{aims:?}");
+            };
+            assert_eq!(aim.within.map(f64::from_bits), [31. * 20. - 100.; 2]);
+            assert!(row.is_some());
+        },
+    );
 }
 
 #[cfg(all(feature = "commands", feature = "context-menus"))]

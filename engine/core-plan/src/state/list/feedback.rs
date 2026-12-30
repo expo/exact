@@ -324,7 +324,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// before moving any window so an unrelated sibling is never scrolled or misrouted.
     pub fn seek_window_by_id(&mut self, list_id: &str, key: &Value) -> Result<bool, ActionError> {
         Ok(self
-            .seek_row(list_id.into(), key, ["start"; 2], None, None, Seek::Prepared)?
+            .seek_row(
+                list_id.into(),
+                key,
+                ["start"; 2],
+                None,
+                None,
+                Seek::Prepared,
+            )?
             .is_some())
     }
 
@@ -656,7 +663,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     block.as_str().unwrap_or("start"),
                     inline.as_str().unwrap_or("nearest"),
                 ];
-                self.seek_row(id.into(), key, align, outer, offset.as_number(), Seek::Prepared)?;
+                self.seek_row(
+                    id.into(),
+                    key,
+                    align,
+                    outer,
+                    offset.as_number(),
+                    Seek::Prepared,
+                )?;
             }
         }
         for id in self.virtualized_list_slots() {

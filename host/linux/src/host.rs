@@ -1253,7 +1253,8 @@ impl<
 
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
-            self.aimed.push(Aim::Element(Aimed::Reveal(reveal::Align::FRAGMENT), target));
+            self.aimed
+                .push(Aim::Element(Aimed::Reveal(reveal::Align::FRAGMENT), target));
         }
         self.settle()
     }
