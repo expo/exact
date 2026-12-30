@@ -217,7 +217,13 @@ pub(super) fn face<const HARDWARE: bool>(
                     .get(&id)
                     .cloned()
                     .or_else(|| view.snapshot.name(id).filter(|name| !name.is_empty()))
-                    .unwrap_or_else(|| "Choose file".into())
+                    .unwrap_or_else(|| {
+                        #[cfg(all(feature = "slider", feature = "toggles"))]
+                        if view.suggestions.is_some_and(|e| e.takes_folder(id)) {
+                            return "Choose folder".into();
+                        }
+                        "Choose file".into()
+                    })
             } else {
                 label(view.snapshot, id)
             };

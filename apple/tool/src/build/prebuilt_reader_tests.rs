@@ -8,15 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Swift that an app's own build links and the device template leaves out, for an app that the
 /// template accepts. Each row says why the app does not need it there, or what it goes without.
-const OWN_BUILD_ONLY: [(&str, &str); 19] = [
+const OWN_BUILD_ONLY: [(&str, &str); 18] = [
     ("apple/row-raster/", "draws rows ahead of a fast scroll"),
     (
         "apple/controls/SwitchHolder",
         "offers a switch the taps beside its row; the template's styled boxes offer them to any child",
-    ),
-    (
-        "apple/list-placement/",
-        "holds rows in place; an app that opens at the end is refused (LLP 1172.002.001)",
     ),
     (
         "apple/worker/",
@@ -254,6 +250,8 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
         "apple/panes/ContentPane.swift",
         "apple/share-files/ShareFiles.swift",
         "apple/swift/Reports.swift",
+        "apple/list-placement/ListPlacement.swift",
+        "apple/list-placement/AppliedPlacement.swift",
     ] {
         assert!(template.names.contains(reader), "{reader}");
     }
