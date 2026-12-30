@@ -1464,7 +1464,10 @@ fn only_ios_accepts_a_speech_audio_session() {
     fs::write(&entry, card).unwrap();
     check("ios", None);
     for host in ["macos", "android", "web"] {
-        check(host, Some("Omit `speechSynthesisAudioStatus`"));
+        check(
+            host,
+            Some("Remove `speechSynthesisAudioStatus` from `local/speech-synthesis`"),
+        );
     }
     fs::write(&entry, page.replace("ambient", "recording")).unwrap();
     check("ios", Some("recording"));

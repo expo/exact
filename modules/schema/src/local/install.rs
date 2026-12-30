@@ -452,10 +452,7 @@ pub(super) fn restrict_declaration(schema: &mut crate::ModuleSchema) {
         add_slice(schema, "ios");
         for row in &mut schema.providers[0].targets {
             if row.target != Target::Ios && row.supported {
-                restrict_to_core(
-                    row,
-                    format!("Omit `{AUDIO_STATUS}` outside iOS and offer manual playback."),
-                );
+                restrict_to_core(row, "Offer manual playback instead.".into());
             }
         }
         return;
