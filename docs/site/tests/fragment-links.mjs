@@ -1,19 +1,23 @@
 import { expect, test } from 'bun:test';
 
 export function registerFragmentLinkTests({ visit, withPage, headingInView }) {
-  test('bookmarks follow moved sections and keep new Learn sections on their own page', () => withPage({}, async page => {
-    for (const [from, section, to] of [
-      ['data', 'offline-data-on-the-web', 'data-on-the-web'],
-      ['interactions', 'declare-editor-shortcuts', 'browser-interactions'],
-      ['contract-for-humans', 'records', 'contract-for-humans/values-and-types'],
-      ['data', 'save-a-small-value', 'data'],
-      ['interactions', 'keyboard', 'interactions'],
+  test('bookmarks follow moved sections and keep existing sections on their own page', () => withPage({}, async page => {
+    for (const [from, section, to, target = section] of [
+      ['/docs/learn/data', 'offline-data-on-the-web', '/docs/learn/data-on-the-web'],
+      ['/docs/learn/interactions', 'declare-editor-shortcuts', '/docs/learn/browser-interactions'],
+      ['/docs/learn/contract-for-humans', 'records', '/docs/learn/contract-for-humans/values-and-types'],
+      ['/docs/reference/contract-grammar', 'names-1', '/docs/reference/contract-grammar/semantic-restrictions', 'names'],
+      ['/docs/reference/contract-grammar', 'host-support', '/docs/reference/contract-grammar'],
+      ['/docs/reference/pitfalls', 'icons-in-a-row-have-different-heights', '/docs/reference/pitfalls/layout'],
+      ['/docs/reference/pitfalls', 'lists-and-scrolling', '/docs/reference/pitfalls/lists-and-scrolling', ''],
+      ['/docs/learn/data', 'save-a-small-value', '/docs/learn/data'],
+      ['/docs/learn/interactions', 'keyboard', '/docs/learn/interactions'],
     ]) {
-      const suffix = `?via=bookmark#${section}`;
-      await visit(page, `/docs/learn/${from}${suffix}`);
+      await visit(page, `${from}?via=bookmark#${section}`);
       const url = new URL(page.url());
-      expect(url.pathname + url.search + url.hash).toBe(`/docs/learn/${to}${suffix}`);
-      await headingInView(page, `h-${section}`);
+      expect(url.pathname + url.search + url.hash).toBe(`${to}?via=bookmark${target && `#${target}`}`);
+      if (target) await headingInView(page, `h-${target}`);
+      else expect(await page.evaluate(() => scrollY)).toBe(0);
     }
   }));
 

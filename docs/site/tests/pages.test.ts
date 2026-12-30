@@ -524,7 +524,10 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   for (const [id, path, section, start] of [
     [14, '/docs/learn/contract-for-humans', 'records', '# Values and types\n## Records\n'],
     [15, '/docs/reference/contract-grammar', 'names', '# Lexical rules\n## Names\n'],
-    [16, '/docs/reference/pitfalls', 'lists-and-scrolling', '# Lists and scrolling\n'],
+    [16, '/docs/reference/contract-grammar', 'names-1', '# Semantic restrictions\n## Names\n'],
+    [17, '/docs/reference/contract-grammar', 'host-support', '# Contract language reference\n## Host support\n'],
+    [18, '/docs/reference/pitfalls', 'lists-and-scrolling', '# Lists and scrolling\n'],
+    [19, '/docs/reference/pitfalls', 'icons-in-a-row-have-different-heights', '# Layout\n## Icons in a row have different heights\n'],
   ] as const) {
     expect(await textOf(id, 'get_page_markdown', { path, section })).toStartWith(start);
   }
@@ -540,12 +543,20 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
 });
 
 test('a bookmark that moved from a split guide opens a page with its heading', async () => {
-  const forwarded = pages.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
+  const sources = pages.filter(({ movedHeadings }: { movedHeadings?: [string, { path: string; fragment: string }][] }) => movedHeadings?.length);
+  const forwarded = sources.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
     movedHeadings.map(([anchor, target]) => ({ bookmark: `${path}#${anchor}`, ...target })));
   expect(forwarded.map(({ bookmark }: { bookmark: string }) => bookmark)).toContain('/docs/learn/games#14-a-page');
   const splitGuides = sections.flatMap(section => section.pages).filter(page => page.split).map(page => page.path);
-  expect(splitGuides).toContain('/docs/reference/pitfalls');
+  expect(splitGuides).toEqual(expect.arrayContaining(['/docs/learn/contract-for-humans', '/docs/reference/contract-grammar', '/docs/reference/pitfalls']));
   expect(splitGuides.filter(guide => !forwarded.some(({ bookmark }: { bookmark: string }) => bookmark.startsWith(`${guide}#`)))).toEqual([]);
+  for (const { path, route, movedHeadings = [] } of sources as { path: string; route: string; movedHeadings?: [string, { path: string; fragment: string }][] }[]) {
+    const overviewHtml = await Bun.file(resolve(site, 'dist.pages', `${path.slice(1)}.html`)).text();
+    expect(overviewHtml, path).toContain(`new Map(${JSON.stringify(movedHeadings).replace(/</g, '\\u003c')})`);
+    expect(overviewHtml, path).toContain('location.replace(');
+    const { moved } = await Bun.file(resolve(site, `dist.pages/assets/markdown/tools/${route}.json`)).json();
+    expect(moved, path).toEqual(Object.fromEntries(movedHeadings));
+  }
   for (const { bookmark, path, fragment } of forwarded) {
     const file = Bun.file(resolve(site, 'dist.pages', `${path.slice(1)}.html`));
     expect([bookmark, await file.exists() && (!fragment || (await file.text()).includes(` id="${fragment}"`))]).toEqual([bookmark, true]);
