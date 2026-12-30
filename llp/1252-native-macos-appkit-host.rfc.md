@@ -2469,10 +2469,13 @@ A closed window discards pending wakes and releases the session after the
 active turn returns. File I/O and JS execution never borrow an AppKit
 object or a live session on the worker.
 
-During workspace review (LLP 1115.002), suspend edits and the app clock
-in each window. A window saving a draft still pumps its worker replies.
+During workspace review (LLP 1115.002), suspend edits and cancel timer
+wakes in each window. When the workspace binds Save, also hold the live
+clock at its last sample so the button press cannot trigger an autosave.
+A window saving a draft still pumps its worker replies.
 Run the review in AppKit's modal loop as well as the normal run loop.
 AppKit may hold the main dispatch queue until the quit reply arrives.
+If AppKit returns to normal event processing, resume each surviving window.
 
 The Fieldbook editor keeps its key when a new note receives its store ID
 (LLP 1254). Two notes with equal text have distinct undo histories.

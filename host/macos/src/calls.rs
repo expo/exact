@@ -353,8 +353,13 @@ void exact_mac_calls_close(void *);
     })
 }
 "#);
-    } else {
-        swift.push_str(r#"@MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) { completion(true) }
+    } else if selected.workspace {
+        // AppKit needs the terminateLater return before the reply, even without a store.
+        swift.push_str(r#"@MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) {
+  RunLoop.main.perform(inModes: [.common, .modalPanel]) {
+    MainActor.assumeIsolated { completion(true) }
+  }
+}
 "#);
     }
     if selected.embedded_session {

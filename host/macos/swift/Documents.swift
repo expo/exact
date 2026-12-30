@@ -257,6 +257,12 @@ extension MacWorkspace: NSWindowDelegate {
         warning.messageText = failure
         warning.informativeText = "The window will stay open. Save your changes or try again."
         warning.runModal()
+      } else {
+        // A later quit check can keep the app open. Resume surviving windows only
+        // when AppKit leaves the modal loop, so a discarded draft cannot autosave on exit.
+        RunLoop.main.perform(inModes: [.default]) {
+          MainActor.assumeIsolated { resumeEditing() }
+        }
       }
       completion(failure == nil)
     }
@@ -276,8 +282,8 @@ extension MacWorkspace: NSWindowDelegate {
     return .terminateLater
   }
 
-  private static func save(_ hosts: [SessionView], completion: @escaping @MainActor (Bool) -> Void)
-  {
+  static func save(_ hosts: [SessionView], completion: @escaping @MainActor (Bool) -> Void) {
+    guard !hosts.isEmpty else { return completion(true) }
     let limit = DispatchTime.now() + 2
     var started = [(SessionView, UInt64)]()
     func settle() {

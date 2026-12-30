@@ -1091,6 +1091,9 @@ extension ExactMacAppDelegate {
     let cancel = MacWorkspace.review(windows: [window]) { _ in fatalError("cancel replied twice") }
     precondition(cancel == .terminateCancel && macDraftReady(host))
     precondition(window.isDocumentEdited && FileManager.default.fileExists(atPath: journal.path))
+    var readyToDiscard = false
+    MacWorkspace.save([]) { readyToDiscard = $0 }
+    precondition(readyToDiscard, "discard waited for a save that was never requested")
     pauseMacDraft(host, true)
     var acknowledged: Bool?
     discardMacDraft(host) { acknowledged = $0 }
@@ -1107,13 +1110,15 @@ extension ExactMacAppDelegate {
       (try! Data(contentsOf: generation)).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }
     }
     let registry = windowRegistryStorage as! MacWindowRegistry
-    func sibling() -> ExactWindow {
+    func sibling(keepClock: Bool = false) -> ExactWindow {
       let win = registry.openAuxiliaryWindow(
         planData: planData, url: "/", title: "Fieldbook", size: window.contentLayoutRect.size,
         reuse: false, epoch: exact_app_auth_epoch(appHandle), present: false)
       let view = win.sessionView!
-      cancelAppClock(view)
-      if macCoreOffMain { _ = exact_session_live_clock(view.session!, { 0 }) }
+      if !keepClock {
+        cancelAppClock(view)
+        if macCoreOffMain { _ = exact_session_live_clock(view.session!, { 0 }) }
+      }
       until { macDraftReady(view) && view.testIds.values.contains("editor-body") }
       return win
     }
@@ -1159,6 +1164,10 @@ extension ExactMacAppDelegate {
     precondition(fresh.snapshot?.text(field) == selection.title)
     fresh.deliverFieldText(nodeId: field, value: "First draft")
     until { third.isDocumentEdited && macDraftReady(fresh) }
+    let clean = sibling(keepClock: true)
+    let untouched = clean.sessionView!
+    let clock = untouched.wakeStorage
+    precondition(!clean.isDocumentEdited && clock != nil)
     app.choices = ["Save", "Save"]
     app.focusDuringReview = second
     let quit = applicationShouldTerminate(app)
@@ -1173,6 +1182,13 @@ extension ExactMacAppDelegate {
     precondition((try! Data(contentsOf: note)).range(of: Data("First draft".utf8)) != nil)
     precondition(peer.snapshot?.text(titleID) == "Second draft")
     precondition(!FileManager.default.fileExists(atPath: otherJournal.path))
+    // The test application records the approval and keeps running.
+    until { untouched.wakeStorage === clock && [peer, fresh, untouched].allSatisfy(macDraftReady) }
+    let again = MacWorkspace.review(windows: [second, third, clean]) { _ in
+      fatalError("clean windows needed another review")
+    }
+    precondition(again == .terminateNow)
+    clean.close()
     second.close()
     third.close()
     print("Checked workspace edits, close and quit review, worker=\(macCoreOffMain)")

@@ -321,7 +321,7 @@ Set `host.macos.workspace` in `app.json` for a window that shows a list beside a
 | `rows` | The `scroll` that holds the list, or a `table` that is the only child of its `scroll`. |
 | `documentTitle`, `documentField` | The text fields for the title and the body of the open item. |
 | `unsavedIndicator` | Optional. An element that the view shows only while an edit is unsaved. The window then shows that it has changes and asks before it closes. |
-| `saveButton` | Optional. A button whose `press` sends one mutation to an app source. Set `unsavedIndicator` too. |
+| `saveButton` | Optional in standalone apps. A button whose `press` sends one mutation to an app source. Set `unsavedIndicator` too. |
 
 ```json app.json
 {
