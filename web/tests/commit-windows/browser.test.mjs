@@ -18,7 +18,7 @@ const failures = ['failure-local', 'failure-late', 'failure-kept', 'failure-keye
 const fixtures = ['interaction', 'popover', 'route', 'admitted', 'delivery', 'scalar-delivery', 'handoff', 'handoff-literal',
   'dialog-cache', 'dialog-rows', 'dialog-scope', 'dialog-next', 'dialog-mounted', 'dialog-order', 'dialog-clock', 'leaving',
   'leaving-large', 'leaving-viewport', 'leaving-split', 'leaving-range', 'leaving-window',
-  'leaving-window-viewport', 'leaving-route', 'leaving-media', 'leaving-pane', ...failures];
+  'leaving-window-viewport', 'leaving-shared', 'leaving-route', 'leaving-media', 'leaving-pane', ...failures];
 const sites = new Map();
 const caseIds = new Set();
 let browser, temp;

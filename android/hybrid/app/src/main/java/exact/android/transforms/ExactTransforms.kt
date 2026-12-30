@@ -7,14 +7,14 @@ import java.nio.ByteBuffer
  * declaring translation or planar rotation (`--has-transforms == 1`, `P9`, `P12`).
  */
 internal class ExactTransforms {
-    private class Entry(
+    internal class Entry(
         var tx: Float,
         var ty: Float,
         var txPct: Float,
         var tyPct: Float,
         var tz: Float,
         var angle: Float,
-    ) {
+    ) : BoxListEntry() {
         var rotated: GestureController.TransformState? =
             if (angle != 0f) GestureController.TransformState() else null
 
@@ -103,7 +103,7 @@ internal class ExactTransforms {
         if (id == lastId) lastEntry = entry
     }
 
-    private fun entryOf(id: Int): Entry? {
+    internal fun entryOf(id: Int): Entry? {
         if (entries.isEmpty()) return null
         val chunks = entryChunks
         val ci = id ushr CHUNK_SHIFT
@@ -172,7 +172,7 @@ internal class ExactTransforms {
         }
         check(buf.remaining() >= 9) { "truncated EXTF transform tail header" }
         val flags = buf.get().toInt()
-        check(flags in 0..3) { "unknown EXTF flags" }
+        check(flags in 0..(if (BOX_LISTS) 7 else 3)) { "unknown EXTF flags" }
         val whole = flags and 1 != 0
         val angles = flags and 2 != 0
         val remCount = buf.int
@@ -183,7 +183,9 @@ internal class ExactTransforms {
         buf.position(remStart + remCount * 4)
         check(buf.remaining() >= 4) { "truncated EXTF upsert count" }
         val upsertCount = buf.int
-        val stride = if (angles) 28 else 24
+        val base = if (angles) 28 else 24
+        val lists = BOX_LISTS && flags and 4 != 0
+        val stride = base + if (lists) 36 else 0
         check(upsertCount >= 0 && upsertCount <= buf.remaining() / stride) {
             "truncated EXTF upserts: count=$upsertCount remaining=${buf.remaining()}"
         }
@@ -198,6 +200,10 @@ internal class ExactTransforms {
                 buf.getFloat(scan + 20).isFinite() &&
                 (!angles || buf.getFloat(scan + 24).isFinite())
             ) { "non-finite EXTF transform value" }
+            if (lists) {
+                check(buf.getInt(scan + base) in 0..1)
+                for (j in 1..8) check(buf.getFloat(scan + base + 4 * j).isFinite())
+            }
             scan += stride
         }
         buf.position(upsertStart + upsertCount * stride)
@@ -238,21 +244,25 @@ internal class ExactTransforms {
             val tyPct = buf.getFloat(off + 16)
             val tz = buf.getFloat(off + 20)
             val angle = if (angles) buf.getFloat(off + 24) else 0f
+            val list = if (lists && buf.getInt(off + base) == 1) off + base + 4 else -1
             off += stride
-            val nonZero = tx != 0f || ty != 0f || txPct != 0f || tyPct != 0f || tz != 0f || angle != 0f
+            val nonZero = list >= 0 || tx != 0f || ty != 0f || txPct != 0f || tyPct != 0f || tz != 0f || angle != 0f
             if (nonZero) {
                 val existing = entryOf(id)
                 if (existing == null) {
-                    putEntry(id, Entry(tx, ty, txPct, tyPct, tz, angle))
+                    val entry = Entry(tx, ty, txPct, tyPct, tz, angle)
+                    if (BOX_LISTS) entry.updateList(buf, list)
+                    putEntry(id, entry)
                     topologyChanged = true
                     valueChanged = true
                     scene.markEnclosingRowDirty(id)
                 } else {
                     val prevAngle = existing.angle
                     val changed = existing.update(tx, ty, txPct, tyPct, tz, angle)
-                    if (changed) {
+                    val relisted = BOX_LISTS && existing.updateList(buf, list)
+                    if (changed || relisted) {
                         valueChanged = true
-                        if (prevAngle != angle) {
+                        if (prevAngle != angle || relisted) {
                             scene.markEnclosingRowDirty(id)
                         } else {
                             // Pure translation update: dirty enclosing parent once, keeping

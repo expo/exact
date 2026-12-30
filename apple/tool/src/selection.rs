@@ -1190,6 +1190,10 @@ pub fn numerals(plan: &Plan) -> bool {
     selects_style(plan, |style| style == StyleId::ContentTransition)
 }
 
+pub(crate) fn vertical_text(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::WritingMode)
+}
+
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
