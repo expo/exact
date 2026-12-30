@@ -19,7 +19,6 @@ extension SessionView {
     removePresentation(id)
   }
   func detachView(_ id: UInt32, _ view: UIView, pool: Bool = true) {
-    if detachInlineSearch(self, view) { return }
     if !pool || chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view) {
       view.removeFromSuperview()
     }
@@ -197,9 +196,7 @@ extension SessionView {
         if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
       #endif
       type = foregroundTextType(self, id, type)
-      if let held = views[id],
-        Swift.type(of: mountedEditor(self, held)) != type || hatchBindingLost(self, id, held)
-      {
+      if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
         // A side row can change the view class without changing the node or its frame.
         onViewSwap()
         remove(id)
@@ -210,10 +207,6 @@ extension SessionView {
       let view: UIView
       if let held = views[id] {
         view = held
-      } else if let field = makeInlineSearch(self, type) {
-        (view, views[id], field.tag) = (field, field, Int(id))
-        field.accessibilityIdentifier = testIdentifier(id)
-        worked("created", id)
       } else if let pooled = takePooledView(type) {
         (view, views[id], pooled.tag) = (pooled, pooled, Int(id))
         worked("created", id)
@@ -384,7 +377,7 @@ extension SessionView {
     #endif
     let key = ObjectIdentifier(target)
     var moved = false
-    let view = views[id].map { mountedEditor(self, $0) }
+    let view = views[id]
     if let view, view.superview !== target,
       target.isDescendant(of: view) || wouldCycle(view.layer, under: target.layer)
     {
@@ -526,9 +519,6 @@ func wouldCycle(_ layer: CALayer, under parent: CALayer) -> Bool {
 @inline(__always) private func pointerView<T>(_: T, _: UInt32) -> Bool { false }
 /// `ContextClick` replaces this for an app that handles `contextmenu`.
 @inline(__always) private func contextView(_: some UIView, _: ExactSceneNode) -> Bool { false }
-private func makeInlineSearch(_: some UIView, _: UIView.Type) -> UIView? { nil }
-private func mountedEditor(_: some UIView, _ view: UIView) -> UIView { view }
-private func detachInlineSearch(_: some UIView, _: UIView) -> Bool { false }
 // Opt-in multiline textarea hooks (`LLP 1245.000` S2, `P9`); concrete `Links.swift`
 // overloads outrank these only when the plan contains a `textarea`.
 private func installEditor(_: some UIView, _: UIView) {}

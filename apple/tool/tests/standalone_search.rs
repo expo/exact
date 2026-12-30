@@ -64,10 +64,55 @@ import ObjectiveC
 import UIKit
 
 enum KeyboardHost {
-  @MainActor static func firstResponder(in window: UIWindow) -> UIResponder? { nil }
+  @MainActor static func firstResponder(in window: UIWindow) -> UIView? {
+    func focused(_ view: UIView) -> UIView? {
+      view.isFirstResponder ? view : view.subviews.lazy.compactMap(focused).first
+    }
+    return focused(window)
+  }
+  @MainActor static func owns(_ view: UIView, in host: SessionView) -> Bool {
+    view.isDescendant(of: host)
+  }
+}
+struct HeldKeyFocus { let id: UInt32? }
+let sendsKeyTarget = false
+let sendsKeyCaps = false
+extension ExactSceneTarget { var target: Self { self } }
+final class SearchKey: UIKey {
+  override var keyCode: UIKeyboardHIDUsage { .keyboardA }
+  override var characters: String { "a" }
+  override var charactersIgnoringModifiers: String { "a" }
+  override var modifierFlags: UIKeyModifierFlags { [] }
+}
+final class ScreenController: UIViewController {
+  var sessions: [SessionView] = []
+  var soleSession: SessionView? { sessions.first }
+}
+final class SearchWindow: UIWindow {
+  override var isKeyWindow: Bool { true }
 }
 extension SessionView {
-  func focusEditor(_ id: UInt32) -> Bool { views[id]?.isFirstResponder == true }
+  static func releaseKeysWhenInactive(_ window: KeyWindow) -> NSObjectProtocol? { nil }
+  func releaseKey(_ node: UInt32, _ generation: UInt32, _ record: String) {}
+  func focusIsFree(in window: UIWindow) -> Bool { KeyboardHost.firstResponder(in: window) == nil }
+  func dispatchPress(_ id: UInt32, generation: UInt32, snapshot: Snapshot) {}
+}
+enum Placement { case keyboard }
+struct FieldSuggestion: Equatable {
+  let label, subtitle, value: String
+}
+func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { scene.list }
+extension Snapshot {
+  func parent(_ id: UInt32) -> Int64 { -1 }
+  func displayNone(_ id: UInt32) -> Bool { false }
+  func node(_ id: Int) -> ExactSceneNode? { nodes[UInt32(id)] }
+  func selectionActions(after id: UInt32, in placement: Placement) -> [(ExactSceneNode, Bool)] { [] }
+  func selectionEditor(before id: UInt32) -> UInt32? { nil }
+  func runs(_ node: ExactSceneNode) -> Bool { true }
+  func name(_ id: UInt32) -> String { "" }
+  func choices(for id: UInt32, draft: String) -> [FieldSuggestion] {
+    [FieldSuggestion(label: list, subtitle: "", value: list)]
+  }
 }
 extension NSTextLayoutManager {
   func frame(of range: NSRange, _ font: (Int) -> PlatformFont?) -> CGRect? { nil }
@@ -163,6 +208,8 @@ final class Snapshot {
   var insets: [UInt32: ExactSceneFieldInsets] = [:]
   var hints: [UInt32: ExactSceneFieldHints] = [:]
   var placeholderBuffers: [UInt32: (UnsafeMutablePointer<UInt8>, Int)] = [:]
+  let hasModal = false
+  var list = ""
   var inertIds = Set<UInt32>()
 
   init() {
@@ -207,8 +254,10 @@ final class Snapshot {
 
 extension SessionView {
   @discardableResult func nativeInput(
-    _ target: ExactSceneTarget, _ kind: SceneNativeEvent, request: UInt64, value: String
+    _ target: ExactSceneTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String, reportError: Bool = true
   ) -> Bool {
+    if kind == .key { keys.append(target.node) }
+    if kind == .selectionchange { selections.append(value) }
     if kind == .requestclose { cancels.append(target.node) }
     if kind == .compositionend { completions.append(value) }
     return true
@@ -219,6 +268,10 @@ final class SessionView: UIView {
   let textAreaSelections = TextAreaSelections()
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var postedTexts: [(UInt32, String)] = []
+  var mountedRoots: [UInt32] = []
+  var heldKeys: [UIKeyboardHIDUsage: HeldKey] = [:]
+  var keys: [UInt32] = []
+  var selections: [String] = []
   var cancels: [UInt32] = []
   var completions: [String] = []
   var snapshot: Snapshot? = Snapshot()
@@ -633,43 +686,127 @@ struct Runner {
     snap.hints[1] = makeHints(1, keyboard: 7, returnkey: 4, search: 1)
     snap.hints[1]!.editor_events = 256
     let type = selectedViewType(host, snap.nodes[1]!)!
-    guard let field = makeInlineSearch(host, type) as? UISearchTextField,
-      let bar = mountedEditor(host, field) as? UISearchBar, let events = bar.delegate
-    else { fail("cancel handler needs a search bar") }
+    guard let field = type.init() as? InlineSearch else { fail("missing inline Cancel") }
     field.tag = 1
     host.views[1] = field
-    bar.frame = CGRect(x: 0, y: 0, width: 360, height: 52)
-    scroll.addSubview(bar)
-    bar.layoutIfNeeded()
-    check(field.becomeFirstResponder(), "inline search focus")
-    check(bar.showsCancelButton, "Cancel visible while editing")
+    installEditor(host, field)
+    field.frame = CGRect(x: 0, y: 0, width: 360, height: 52)
+    scroll.addSubview(field)
+    check(field.textInputHost === host && field.delegate === host, "editor owner")
+    let full = field.editingRect(forBounds: field.bounds)
+    snap.list = "Kyoto"
+    snap.hints[1]!.editor_events |= 3
+    host.fieldFace(1)
+    host.applyAutofocus([1], owner: host.session!)
+    check(field.isFirstResponder, "inline autofocus")
+    field.sendActions(for: .editingDidBegin)
+    check(window.subviews.contains { $0 is FieldSuggestions }, "missing suggestions")
+    check(field.actions(forTarget: host, forControlEvent: .editingDidBegin)?.contains(
+      NSStringFromSelector(#selector(SessionView.beginKeyboardActions))) == true, "missing keyboard actions")
+    snap.list = ""
+    host.applyEditorCommand(3, 1)
+    check(!field.isFirstResponder && field.cancelBar == nil, "blur command")
+    host.applyEditorCommand(2, 1)
+    check(field.isFirstResponder, "focus command")
+    snap.nodes[1]!.flags |= SceneFlag.fieldKey
+    KeyWindow().routeSearchKey(field)
+    check(host.keys == [1], "missing keydown")
+    check(host.replaceTextCommand([(61, 1), (64, 65), (65, 3)]) && field.text == "A", "replaceText")
+    host.textFieldDidChangeSelection(field)
+    wait { host.selections.contains { $0.hasPrefix("1 1 none change") } }
+    check(host.selections.contains { $0.hasPrefix("1 1 none change") }, "selectionchange")
+    field.tokens = [UISearchToken(icon: nil, text: "Study")]
+    field.text = "abcd"
+    snap.hints[1]!.max_length_plus_one = 5
+    field.selectedTextRange = field.textInputRange(NSRange(1..<3))
+    _ = host.textField(field, shouldChangeCharactersIn: NSRange(1..<3), replacementString: "XYZ")
+    check(field.text == "aXYd" && field.tokens.count == 1, "token prefix shifted maxlength")
+    field.tokens = []
+    snap.hints[1]!.max_length_plus_one = 0
+    field.layoutIfNeeded()
+    guard let bar = field.cancelBar, let item = bar.items?.first else { fail("Cancel missing") }
+    check(inlineSearchActions(host, field)?.last as? UIView === bar &&
+      inlineSearchList(host, [field]).last as? UIView === bar, "Cancel missing from accessibility")
+    check(bar.superview === field && field.bounds.contains(bar.frame), "Cancel outside the row")
+    check(field.editingRect(forBounds: field.bounds).width < full.width &&
+      field.clearButtonRect(forBounds: field.bounds).maxX <= bar.frame.minX, "Cancel overlaps clear")
+    check(field.hitTest(bar.center, with: nil)?.isDescendant(of: bar) == true, "Cancel not tappable")
+    field.semanticContentAttribute = .forceRightToLeft
+    field.setNeedsLayout()
+    field.layoutIfNeeded()
+    check(bar.frame.minX == 0 && field.editingRect(forBounds: field.bounds).minX >= bar.frame.maxX,
+      "RTL Cancel overlaps text")
+    field.semanticContentAttribute = .forceLeftToRight
+    field.alpha = 0.4
+    field.layer.zPosition = 5
+    check(bar.superview?.alpha == field.alpha && bar.superview?.layer.zPosition == 5, "paint order")
+    func tap(_ item: UIBarButtonItem) { _ = (item.target as? NSObject)?.perform(item.action!, with: item) }
     field.text = "東"
+    host.fieldValues[1] = "東"
     field.setMarkedText("きょ", selectedRange: NSRange(2..<2))
     check(field.markedTextRange != nil, "missing marked text")
-    events.searchBar?(bar, textDidChange: field.text!)
+    field.sendActions(for: .editingChanged)
     host.postedTexts.removeAll()
-    events.searchBarCancelButtonClicked?(bar)
-    events.searchBar?(bar, textDidChange: "東京")
-    events.searchBarCancelButtonClicked?(bar)
-    check(!field.isFirstResponder && !bar.showsCancelButton && field.markedTextRange == nil && field.text == "",
+    tap(item)
+    field.sendActions(for: .editingChanged)
+    tap(item)
+    check(!field.isFirstResponder && bar.superview == nil && field.markedTextRange == nil && field.text == "東",
       "Cancel must discard the mark and dismiss")
-    check(host.cancels == [1] && host.postedTexts.isEmpty, "late candidate or repeated Cancel")
+    check(host.cancels == [1] && host.postedTexts.isEmpty && host.completions.isEmpty, "late candidate or repeated Cancel")
     check(field.becomeFirstResponder(), "refocus")
+    check(host.textFieldShouldClear(field), "clear refused")
     field.text = ""
-    events.searchBar?(bar, textDidChange: "")
+    field.sendActions(for: .editingChanged)
     check(field.isFirstResponder && host.postedTexts.map { $0.1 } == [""], "clear keeps focus")
     field.text = "東京"
-    events.searchBar?(bar, textDidChange: "東京")
-    events.searchBarSearchButtonClicked?(bar)
+    field.sendActions(for: .editingChanged)
+    if host.textFieldShouldReturn(field) { field.sendActions(for: .editingDidEndOnExit) }
     check(!field.isFirstResponder && field.text == "東京" && host.cancels == [1],
       "Search must keep the query and dismiss")
-    check(detachInlineSearch(host, field) && bar.superview == nil, "leaked search bar")
+    host.fieldValues[1] = nil
+    check(field.becomeFirstResponder(), "unbound focus")
+    field.selectedTextRange = field.textInputRange(NSRange(2..<2))
+    field.setMarkedText("え", selectedRange: NSRange(1..<1))
+    tap(field.cancelBar!.items!.first!)
+    check(field.text == "東京" && host.cancels == [1, 1], "unbound draft erased")
+    for gate in [\InlineSearch.isEnabled, \.isUserInteractionEnabled, \.isHidden] {
+      check(field.becomeFirstResponder(), "focus before gate")
+      let old = field[keyPath: gate]
+      field[keyPath: gate] = !old
+      check(field.cancelBar == nil && !field.isFirstResponder, "inactive field shows Cancel")
+      field[keyPath: gate] = old
+    }
+    check(field.becomeFirstResponder(), "focus before recycle")
+    host.views[1] = nil
+    host.resetRecycledInput(1, field)
+    check(!field.isFirstResponder && field.cancelBar == nil && field.text == "", "recycled Cancel")
+    host.views[1] = field
+    check(field.becomeFirstResponder(), "focus before removal")
+    snap.inertIds.insert(1)
+    tap(field.cancelBar!.items!.first!)
+    check(host.cancels == [1, 1], "covered Cancel activated")
+    snap.inertIds.remove(1)
+    host.views.removeValue(forKey: 1)?.removeFromSuperview()
+    check(field.cancelBar == nil && field.delegate == nil && field.superview == nil, "leaked editor")
+    let replacement = InlineSearch()
+    host.views[1] = replacement
+    replacement.tag = 1
+    installEditor(host, replacement)
+    scroll.addSubview(replacement)
+    check(replacement.becomeFirstResponder(), "focus before disposal")
+    replacement.textInputRetireDelegate()
+    host.retireField(1, replacement)
+    host.views.values.forEach { $0.removeFromSuperview() }
+    check(replacement.cancelBar == nil && replacement.delegate == nil && scroll.subviews.allSatisfy {
+      !($0 is UISearchTextField || $0 is UIToolbar)
+    }, "disposed editor")
     host.removeFromSuperview()
   }
 
   static func main() {
     installKeyboard()
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let window = SearchWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.isHidden = false
     keyboard.sendsEdits = true
     limits(window, SessionView.PlatformTextField())
     limits(window, SessionView.PlatformSearchField())
@@ -679,6 +816,7 @@ struct Runner {
       print("\(rtl ? "RTL" : "LTR") edits, drafts and adopted editors passed")
     }
     keyboard.sendsEdits = true
+    limits(window, InlineSearch())
     inlineCancel(window)
     print("STANDALONE_SEARCH_SIM_PASSED")
   }
@@ -972,6 +1110,16 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
             .split_once("@MainActor func searchQueryRange")
             .unwrap();
         source.push_str(offsets);
+        source.push_str(include_str!("../../keyboard/FieldKeys.swift"));
+        source.push_str("\nextension KeyWindow { func routeSearchKey(_ field: UITextField) { route(SearchKey(), from: field, on: ScreenController()) } }\n");
+        source.push_str(include_str!("../../swift/FieldFocus.swift"));
+        source.push_str(include_str!("../../swift/TakeFocus.swift"));
+        source.push_str(include_str!("../../swift/FieldAutofocus.swift"));
+        source.push_str(include_str!("../../swift/TextAreaSelection.swift"));
+        source.push_str(include_str!("../../selection/TextReplacement.swift"));
+        source.push_str(include_str!("../../swift/ReplaceText.swift"));
+        source.push_str(include_str!("../../search/FieldSuggestions.swift"));
+        source.push_str(include_str!("../../keyboard/KeyboardActions.swift"));
         source.push_str(include_str!("../../swift/SelectEditorText.swift"));
         source.push_str(include_str!("../../swift/FieldRangeUIKit.swift"));
         source.push_str(include_str!("../../swift/RangeFrames.swift"));
@@ -999,9 +1147,44 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
     let seeds = [
         (
             compile(
+                "access",
+                false,
+                Some(("return [field, bar]", "return [field]")),
+            ),
+            "Cancel missing from accessibility",
+        ),
+        (
+            compile(
+                "recycle",
+                false,
+                Some((
+                    "input as? InlineSearch, field.isFirstResponder",
+                    "input as? InlineSearch, false",
+                )),
+            ),
+            "recycled Cancel",
+        ),
+        (
+            compile(
+                "draft-cancel",
+                false,
+                Some(("replace(mark, withText: \"\")", "text = \"\"")),
+            ),
+            "unbound draft erased",
+        ),
+        (
+            compile(
+                "width",
+                false,
+                Some(("bounds.width - actionWidth", "bounds.width")),
+            ),
+            "Cancel overlaps clear",
+        ),
+        (
+            compile(
                 "late",
                 false,
-                Some(("if !cancelled { owner?.edit", "if true { owner?.edit")),
+                Some(("if cancelled && action", "if false && action")),
             ),
             "late candidate or repeated Cancel",
         ),

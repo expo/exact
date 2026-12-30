@@ -1278,3 +1278,10 @@ fn embedded_hosts_refuse_a_checkbox_without_a_presenter() {
         .expect("missing checkbox");
     assert!(error.to_string().contains("checkbox"), "{error}");
 }
+
+#[test]
+fn embedded_host_refuses_inline_search_cancel() {
+    let app = plan(r#"input type="search" bind=text cancel=go aria-label="Search""#);
+    let error = host_without("").emit(&app).err().expect("embedded Cancel");
+    assert!(error.to_string().contains("Remove `cancel`"));
+}

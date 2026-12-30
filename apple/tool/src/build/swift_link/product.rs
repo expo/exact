@@ -237,6 +237,7 @@ pub(super) fn link_and_finalize(
     }
     // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
+        ctx.own.config.uikit.inline_cancel, "inline search with `cancel`", "InlineSearch.swift" => ["InlineSearch"];
         ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "FilePreview", "FilePreviewCommand"];
         ctx.own.config.uikit.show_file || ctx.own.config.share_files, "file previews or shares", "apple/share-files" => ["ShareCopies"];
         ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool", "openWindowless", "adoptPendingSession", "windowlessSession", "deferIntentURL", "finishWindowlessWake"];

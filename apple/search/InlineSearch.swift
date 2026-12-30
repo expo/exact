@@ -1,100 +1,156 @@
 import UIKit
 
-// The scene addresses the editor for binding, focus and accessibility. Mount its
-// bar as the row so UIKit owns the Cancel button and the editor's frame.
 @MainActor func inlineSearchType(_: SessionView, _ hints: ExactSceneFieldHints) -> UIView.Type? {
   hints.editor_events & 256 != 0 ? InlineSearch.self : nil
 }
 
-@MainActor func makeInlineSearch(_ host: SessionView, _ type: UIView.Type) -> UIView? {
-  guard type == InlineSearch.self else { return nil }
-  let bar = InlineSearch()
-  bar.host = host
-  bar.searchBarStyle = .minimal
-  bar.delegate = bar
-  let field = bar.searchTextField
-  objc_setAssociatedObject(
-    host, Unmanaged.passUnretained(field).toOpaque(), bar, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-  return field
+@MainActor func inlineSearchActions(_: SessionView, _ element: Any) -> [Any]? {
+  guard let field = element as? InlineSearch, !field.accessibilityElementsHidden,
+    let bar = field.cancelBar
+  else { return nil }
+  return [field, bar]
 }
 
-@MainActor func mountedEditor(_ host: SessionView, _ view: UIView) -> UIView {
-  guard view is UISearchTextField else { return view }
-  return objc_getAssociatedObject(host, Unmanaged.passUnretained(view).toOpaque()) as? InlineSearch
-    ?? view
+@MainActor func inlineSearchList(_ host: SessionView, _ elements: [Any]) -> [Any] {
+  elements.flatMap { inlineSearchActions(host, $0) ?? [$0] }
 }
 
-@MainActor func detachInlineSearch(_ host: SessionView, _ view: UIView) -> Bool {
-  guard let bar = mountedEditor(host, view) as? InlineSearch else { return false }
-  bar.delegate = nil
-  bar.removeFromSuperview()
-  objc_setAssociatedObject(
-    host, Unmanaged.passUnretained(view).toOpaque(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-  return true
+@MainActor func recycleSearch(_: SessionView, _ input: TextInputView) {
+  if let field = input as? InlineSearch, field.isFirstResponder { field.resignFirstResponder() }
 }
 
-private final class InlineSearch: UISearchBar, UISearchBarDelegate {
-  weak var host: SessionView?
+// The field remains the scene view. UIKit supplies the localized action and
+// chooses its presentation, including the glass close button on iOS 26.
+final class InlineSearch: SessionView.PlatformSearchField {
+  private(set) var cancelBar: UIToolbar?
+  private var measuring = false
   private var cancelled = false
 
-  private var owner: SessionView? {
-    guard let host, host.views[UInt32(clamping: searchTextField.tag)] === searchTextField else {
-      return nil
+  override func becomeFirstResponder() -> Bool {
+    guard super.becomeFirstResponder() else { return false }
+    if cancelBar == nil && isFirstResponder {
+      cancelled = false
+      let bar = UIToolbar()
+      let appearance = UIToolbarAppearance()
+      appearance.configureWithTransparentBackground()
+      bar.standardAppearance = appearance
+      bar.compactAppearance = appearance
+      bar.items = [
+        UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+      ]
+      cancelBar = bar
+      addSubview(bar)
+      setNeedsLayout()
     }
-    return host
+    return true
   }
 
-  func searchBarShouldBeginEditing(_ bar: UISearchBar) -> Bool {
-    guard let host = owner, host.textInputPermitsEdit(searchTextField) else { return false }
-    return (host as UITextFieldDelegate).textFieldShouldBeginEditing?(searchTextField) ?? true
+  @discardableResult override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    cancelBar?.removeFromSuperview()
+    cancelBar = nil
+    setNeedsLayout()
+    return true
   }
 
-  func searchBarTextDidBeginEditing(_ bar: UISearchBar) {
-    cancelled = false
-    setShowsCancelButton(true, animated: true)
-    owner?.textInputDidBegin(searchTextField)
+  override var isEnabled: Bool {
+    didSet { if !isEnabled && isFirstResponder { resignFirstResponder() } }
   }
 
-  func searchBarTextDidEndEditing(_ bar: UISearchBar) {
-    setShowsCancelButton(false, animated: true)
-    owner?.textInputDidEnd(searchTextField)
+  override var isHidden: Bool {
+    didSet { if isHidden && isFirstResponder { resignFirstResponder() } }
   }
 
-  func searchBar(_ bar: UISearchBar, shouldChangeTextIn range: NSRange, replacementText: String)
-    -> Bool
-  {
-    owner?.textInputPermitsEdit(searchTextField, replacing: (range, replacementText)) == true
+  override var isUserInteractionEnabled: Bool {
+    didSet { if !isUserInteractionEnabled && isFirstResponder { resignFirstResponder() } }
   }
 
-  func searchBar(_ bar: UISearchBar, textDidChange _: String) {
-    if !cancelled { owner?.edit(searchTextField) }
+  override func removeFromSuperview() {
+    if isFirstResponder { resignFirstResponder() }
+    if let host = textInputHost, host.views[UInt32(clamping: tag)] !== self { delegate = nil }
+    super.removeFromSuperview()
   }
 
-  func searchBarSearchButtonClicked(_ bar: UISearchBar) {
-    let field = searchTextField
-    guard let host = owner, !cancelled, field.markedTextRange == nil else { return }
-    if (host as UITextFieldDelegate).textFieldShouldReturn?(field) != false {
-      field.resignFirstResponder()
-    }
+  private var actionWidth: CGFloat {
+    guard cancelBar != nil else { return 0 }
+    if #available(iOS 26, *) { return min(bounds.width, 56) }
+    return min(bounds.width, 116)
   }
 
-  func searchBarCancelButtonClicked(_ bar: UISearchBar) {
-    let field = searchTextField
-    let id = UInt32(clamping: field.tag)
-    guard !cancelled, let host = owner, host.textInputPermitsEdit(field),
-      let target = host.snapshot?.nativeTarget(id)
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard let bar = cancelBar else { return }
+    let edge: CGRectEdge =
+      effectiveUserInterfaceLayoutDirection == .rightToLeft ? .minXEdge : .maxXEdge
+    bar.frame = bounds.divided(atDistance: actionWidth, from: edge).slice
+    bringSubviewToFront(bar)
+  }
+
+  private func editorRect(_ bounds: CGRect, _ body: (CGRect) -> CGRect) -> CGRect {
+    guard !measuring, cancelBar != nil else { return body(bounds) }
+    measuring = true
+    defer { measuring = false }
+    var box = bounds
+    box.size.width = max(0, bounds.width - actionWidth)
+    let rect = body(box)
+    return effectiveUserInterfaceLayoutDirection == .rightToLeft
+      ? rect.offsetBy(dx: actionWidth, dy: 0) : rect
+  }
+
+  override func borderRect(forBounds bounds: CGRect) -> CGRect {
+    editorRect(bounds) { super.borderRect(forBounds: $0) }
+  }
+
+  override func textRect(forBounds bounds: CGRect) -> CGRect {
+    editorRect(bounds) { super.textRect(forBounds: $0) }
+  }
+
+  override func editingRect(forBounds bounds: CGRect) -> CGRect {
+    editorRect(bounds) { super.editingRect(forBounds: $0) }
+  }
+
+  override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+    editorRect(bounds) { super.placeholderRect(forBounds: $0) }
+  }
+
+  override func leftViewRect(forBounds bounds: CGRect) -> CGRect {
+    editorRect(bounds) { super.leftViewRect(forBounds: $0) }
+  }
+
+  override func rightViewRect(forBounds bounds: CGRect) -> CGRect {
+    editorRect(bounds) { super.rightViewRect(forBounds: $0) }
+  }
+
+  override func clearButtonRect(forBounds bounds: CGRect) -> CGRect {
+    editorRect(bounds) { super.clearButtonRect(forBounds: $0) }
+  }
+
+  @objc private func cancel(_ sender: UIBarButtonItem) {
+    let id = UInt32(clamping: tag)
+    guard sender === cancelBar?.items?.first, !cancelled, let host = textInputHost,
+      host.textInputPermitsEdit(self), let target = host.snapshot?.nativeTarget(id)
     else { return }
-    // Resigning can synchronously commit marked text, then send another change.
     cancelled = true
-    host.forgetMarkedRange(field)
+    host.forgetMarkedRange(self)
     host.composingFields[id] = nil
     host.dirtyFields[id] = nil
-    host.clearUnpostedFieldCapture(field)
-    host.fieldCompletion(field, .cancel)
+    host.clearUnpostedFieldCapture(self)
+    host.fieldCompletion(self, .cancel)
     host.clearTextInputChange(id)
-    field.unmarkText()
-    field.text = host.fieldValues[id] ?? ""
+    host.forgetFieldLength(self)
+    if let value = host.fieldValues[id] {
+      text = value
+    } else if let mark = markedTextRange {
+      replace(mark, withText: "")
+    }
+    unmarkText()
     host.nativeInput(target, .requestclose, request: 0, value: "")
-    field.resignFirstResponder()
+    resignFirstResponder()
+  }
+
+  // UIKit can send one more edit after resignation. Ignore it until the next focus.
+  override func sendAction(_ action: Selector, to target: Any?, for event: UIEvent?) {
+    if cancelled && action == #selector(SessionView.edit(_:)) { return }
+    super.sendAction(action, to: target, for: event)
   }
 }

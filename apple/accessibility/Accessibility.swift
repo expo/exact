@@ -396,6 +396,7 @@ import UIKit
           if !forAutomation, role.access == nil, isStructure(id) { return children() }
           let element: NSObject
           if let view = views[id] {
+            if let actions = inlineSearchActions(self, view) { return actions }
             element = view
           } else {
             guard let synthesized = accessObject(id) else { return [] }
@@ -894,6 +895,7 @@ private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
 @inline(__always) func coveredSearchRoots<T: UIView>(_: T) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func syncExpanded(_: some NSObject, _: UInt32) {}
+private func inlineSearchActions(_: some UIView, _: Any) -> [Any]? { nil }
 private func clearSectionAccessory(_: some UIView) {}
 private func syncSectionAccessory(_: some UIView, _: Snapshot, _: UInt32, _: UInt32) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }

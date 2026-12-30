@@ -5,7 +5,7 @@ import UIKit
   if let held = view.views[id] as? UITextField,
     nativeSearchField(held) || held.markedTextRange != nil
   {
-    return type(of: mountedEditor(view, held))
+    return type(of: held)
   }
   if node.flags & SceneFlag.fieldBare == 0,
     let r: ExactSceneFieldHints = view.snapshot?.row(id, .fieldhints), r.search != 0
@@ -16,7 +16,6 @@ import UIKit
 }
 
 private func inlineSearchType(_: some UIView, _: ExactSceneFieldHints) -> UIView.Type? { nil }
-private func mountedEditor(_: some UIView, _ view: UIView) -> UIView { view }
 
 @inline(__always) func tracksFieldSwaps(_: SessionView) -> Bool { true }
 
