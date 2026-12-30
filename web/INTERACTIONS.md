@@ -146,6 +146,12 @@ On iPad with a keyboard, a `role="grid"` also gets one Tab stop, arrow keys and 
 
 On the web, macOS, Linux, Windows and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop.
 
+On Android, a `role="tablist"` of `role="tab"` buttons also gets one Tab stop, arrow keys and focus recovery. In all three groups, the arrows move focus between pressable controls, such as buttons, links, checkboxes and switches, without pressing them.
+
+On Android, a `keydown`, `keycapture` or `keyup` action on one of these controls leaves the built-in arrow keys on. The control hears `keydown` before the arrow moves focus, so its action can call `preventDefault()` to cancel the move.
+
+On Android, a key action on the group itself turns the built-in arrow keys off and leaves each control its own Tab stop. So does one on any other element inside the group, except a text field or an element in a nested toolbar, grid, tab list, radio group, menu or dialog. A button outside the cells of a grid, or without `role="tab"` in a tab list, counts as such an element.
+
 To handle a web toolbar’s keys yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. If the focused button disappears or becomes disabled, an available button you mark with `tabindex=0` takes precedence over a neighbour.
 
 ## Show selected words

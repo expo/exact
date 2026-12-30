@@ -110,7 +110,7 @@ impl Parser<'_> {
                     let _ = self.discarding(|p| {
                         let mut dummy = c.clone();
                         if let TokenKind::Ident(w) = p.peek_kind().clone() {
-                            match w.as_str() {
+                            match w.as_ref() {
                                 "state" | "derive" | "resource" | "mutation" | "action"
                                 | "task" | "sequence" | "tool" => p.member(&mut dummy, &w),
                                 "fragment" => p.parse_fragment_member(&dummy.name),
@@ -148,7 +148,7 @@ impl Parser<'_> {
                     self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
                 }
                 TokenKind::Ident(w) => {
-                    let section_kind: Option<&'static str> = match w.as_str() {
+                    let section_kind: Option<&'static str> = match w.as_ref() {
                         "bind" => Some("bind"),
                         "props" => Some("props"),
                         "inject" => Some("inject"),
@@ -177,7 +177,7 @@ impl Parser<'_> {
                         }
                         sections.push((sec, section_span));
                     }
-                    match w.as_str() {
+                    match w.as_ref() {
                         "bind" => {
                             let span = self.bump();
                             let (value, _) = self.ident()?;
@@ -342,7 +342,7 @@ impl Parser<'_> {
                                     self.tokens.get(start + 1).map(|t| &t.kind)
                                 {
                                     self.hidden.push(Hidden {
-                                        name: name.clone(),
+                                        name: name.to_string(),
                                         kind: kind.into(),
                                         component: Some(c.name.clone()),
                                         lines: None,
@@ -383,7 +383,7 @@ impl Parser<'_> {
                 // resource's `else` under it).
                 TokenKind::Indent
                     if matches!(self.peek2(), TokenKind::Ident(w)
-                        if matches!(w.as_str(), "else" | "then" | "refreshes" | "as" | "on")) =>
+                        if matches!(w.as_ref(), "else" | "then" | "refreshes" | "as" | "on")) =>
                 {
                     let TokenKind::Ident(w) = self.peek2() else {
                         unreachable!()
