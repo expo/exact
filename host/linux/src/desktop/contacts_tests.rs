@@ -878,10 +878,11 @@ async fn use_crossed() {
     at(&hand, 0., [150., 50.], &[]).await;
     log += "child:out pad 146,46 150,50 -1 0 0 false 0,0; ";
     logs(&hand, &log).await;
-    at(&hand, 0., [150., 50.], &["click", "1"]).await;
+    at(&hand, 0., [150., 50.], &["mousedown", "1"]).await;
     log += "down 146,46; ";
     logs(&hand, &log).await;
-    at(&hand, 0., [300., 50.], &[]).await;
+    // GTK tells of a crossing only once the button is up.
+    at(&hand, 0., [300., 50.], &["mouseup", "1"]).await;
     log += "pad:out pad 296,46 300,50 -1 0 0 false 0,0; ";
     logs(&hand, &log).await;
     // Each action of one component gets the record that it takes.

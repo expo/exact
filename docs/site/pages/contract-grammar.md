@@ -2531,8 +2531,10 @@ samples. On macOS, hover follows left, right and other mouse drags. `buttons`
 reports the held buttons and `pressure` is zero with none held. While a button
 is held, a device that supplies no pressure gives 0.5.
 
-On Linux, `pointerType` on `hover` is always `"mouse"`. When the pointer leaves
-the window, the coordinates are its last place over the element.
+On Linux, `pointerType` on `hover` is always `"mouse"`. While a mouse button is
+held, `hover` waits for its release, and an element that the pointer only passed
+over hears nothing. When the pointer leaves the window, the coordinates are its
+last place over the element.
 
 For the element's size, take a `HoverEvent` instead. The width and height of a
 `PointerEvent` measure the contact.

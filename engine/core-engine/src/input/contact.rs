@@ -89,7 +89,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The `PointerEvent` of a `hover` action that takes one. Without a crossing the pointer has no
-    /// place. An element that goes away can hear such a leave.
+    /// place, and the record has zeros.
     pub(super) fn crossing_record(&self, node: u32, crossing: Option<&Crossing>) -> Option<Value> {
         let (session, id) = self.mounted_node(node)?;
         let handler = session.handler_row(id, EventKind::Hover)?;
