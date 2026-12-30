@@ -188,7 +188,8 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         host.font = font
         mounted = host
         view.addSubview(host)
-        host.open(openingShortcut(self, "exact3:///"), launching: true)
+        host.open(
+          openingShortcut(self, "exact3:///"), launching: true, restoring: takeOriginRecord(self))
         originStartupWitness(self, "mounted")
         dropStart()
       default:
@@ -272,6 +273,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
     guard let scene = scene as? UIWindowScene else { return }
+    connectOriginRecord(self, session, options)
     connectShortcut(self, options)
     let window = UIWindow(windowScene: scene)
     originStartupWitness(self, "connected")
@@ -310,6 +312,11 @@ private func originDeliveryPlan(_: some UIViewController) -> String? { nil }
 private func transferOriginDelivery(_: some UIViewController, to _: SessionView) {}
 
 private func closeOriginDelivery(_: some UIViewController) {}
+
+@MainActor private func connectOriginRecord(
+  _: some UIViewController, _: UISceneSession, _: UIScene.ConnectionOptions
+) {}
+@MainActor private func takeOriginRecord(_: some UIViewController) -> NSUserActivity? { nil }
 
 @MainActor private func connectShortcut(_: some UIViewController, _: UIScene.ConnectionOptions) {}
 @MainActor private func openingShortcut(_: some UIViewController, _ fallback: String) -> String {

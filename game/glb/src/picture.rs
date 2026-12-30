@@ -1,13 +1,10 @@
 //! Decodes a model's pictures. Colour is resampled and filtered in linear light.
 
 use crate::{png, Fault, Seeds};
-use exact_game_asset::model_picture::{Encoding, CLASSES};
+use exact_game_asset::model_picture::{Encoding, CLASSES, USUAL};
 use exact_game_core::math;
 
 pub(crate) const JPEG_SIGNATURE: [u8; 2] = [0xff, 0xd8];
-
-/// The largest side a model picture is kept at.
-pub const LARGEST: u32 = CLASSES[CLASSES.len() - 1];
 
 /// The most scans a JPEG may hold. Each may visit every pixel again, whatever
 /// its bytes, and an encoder writes about ten.
@@ -23,14 +20,21 @@ pub(crate) struct Header {
 
 /// Decodes a PNG or JPEG and resamples its complete RGBA8 mip chain (exact IEEE `f32`,
 /// no FMA, `exact_game_core::math::powf`) so multiple encodings share one decode.
-pub fn build_rgba_chain(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<(u32, Vec<u8>), Fault> {
-    let (size, level, linear) = first_level(bytes, srgb, seeds)?;
+///
+/// A picture with a side past `largest`, a class, is refused.
+pub fn build_rgba_chain(
+    bytes: &[u8],
+    srgb: bool,
+    largest: u32,
+    seeds: Seeds,
+) -> Result<(u32, Vec<u8>), Fault> {
+    let (size, level, linear) = first_level(bytes, srgb, largest, seeds)?;
     Ok((size, chain(level, size, &linear)))
 }
 
 /// [`build_rgba_chain`] for a picture of any side, kept at `size`, a class.
 pub(crate) fn chain_at(bytes: &[u8], srgb: bool, size: u32) -> Result<Vec<u8>, Fault> {
-    let image = decode(bytes, u32::MAX, Seeds::default())?;
+    let image = decode(bytes, Seeds::default())?;
     let linear = linear(srgb);
     Ok(chain(level(image, size, &linear), size, &linear))
 }
@@ -61,14 +65,25 @@ pub(crate) fn class([width, height]: [u32; 2]) -> Option<u32> {
     CLASSES.into_iter().find(|n| width.max(height) <= *n)
 }
 
-fn size_class(size: [u32; 2]) -> Result<u32, Fault> {
-    class(size).ok_or_else(|| picture_fault("picture exceeds the largest size class".into()))
+fn size_class(size: [u32; 2], largest: u32) -> Result<u32, Fault> {
+    class(size).filter(|n| *n <= largest).ok_or_else(|| {
+        let [width, height] = size;
+        let mut fault = picture_fault(format!(
+            "picture exceeds the largest size class: {width} by {height} pixels, and {largest} a side is the most"
+        ));
+        if largest == USUAL {
+            fault.fix += ", or write `picture-side 2048` in the `.import` file of the model or picture";
+        } else {
+            fault.fix = format!("export it at no more than {largest} pixels on either side");
+        }
+        fault
+    })
 }
 
 type Jpeg<'a> = zune_jpeg::JpegDecoder<zune_jpeg::zune_core::bytestream::ZCursor<&'a [u8]>>;
 
-/// A JPEG's decoder with its header read, refusing a side past `limit`.
-fn jpeg(bytes: &[u8], limit: u32) -> Result<(Jpeg<'_>, Header), Fault> {
+/// A JPEG's decoder with its header read.
+fn jpeg(bytes: &[u8]) -> Result<(Jpeg<'_>, Header), Fault> {
     use zune_jpeg::zune_core::{
         bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
     };
@@ -80,22 +95,16 @@ fn jpeg(bytes: &[u8], limit: u32) -> Result<(Jpeg<'_>, Header), Fault> {
     if bytes.windows(2).filter(|w| *w == [0xff, 0xda]).count() > SCANS {
         return Err(picture_fault(format!("JPEG has more than {SCANS} scans")));
     }
-    let side = limit.min(u16::MAX.into()) as usize;
+    let side = usize::from(u16::MAX);
     let options = DecoderOptions::default()
         .set_max_width(side)
         .set_max_height(side)
         .set_strict_mode(true)
         .jpeg_set_out_colorspace(ColorSpace::RGBA);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    decoder.decode_headers().map_err(|_| {
-        picture_fault(if limit == LARGEST {
-            format!(
-                "expected a JPEG header within the largest size class ({limit} pixels per side)"
-            )
-        } else {
-            "expected a JPEG header".into()
-        })
-    })?;
+    decoder
+        .decode_headers()
+        .map_err(|_| picture_fault("expected a JPEG header".into()))?;
     let (w, h) = decoder
         .dimensions()
         .ok_or_else(|| picture_fault("missing JPEG dimensions".into()))?;
@@ -110,20 +119,20 @@ fn jpeg(bytes: &[u8], limit: u32) -> Result<(Jpeg<'_>, Header), Fault> {
     Ok((decoder, Header { size, decoding }))
 }
 
-/// Reads a PNG's or JPEG's header, refusing a JPEG with a side past `limit`.
-pub(crate) fn header(bytes: &[u8], limit: u32, seeds: Seeds) -> Result<Header, Fault> {
+/// Reads a PNG's or JPEG's header.
+pub(crate) fn header(bytes: &[u8], seeds: Seeds) -> Result<Header, Fault> {
     if bytes.starts_with(&JPEG_SIGNATURE) {
-        return jpeg(bytes, limit).map(|(_, header)| header);
+        return jpeg(bytes).map(|(_, header)| header);
     }
     let (size, decoding) = png::measure(bytes, seeds).map_err(picture_fault)?;
     Ok(Header { size, decoding })
 }
 
-fn decode(bytes: &[u8], limit: u32, seeds: Seeds) -> Result<png::Image, Fault> {
+fn decode(bytes: &[u8], seeds: Seeds) -> Result<png::Image, Fault> {
     if !bytes.starts_with(&JPEG_SIGNATURE) {
         return png::decode(bytes, seeds).map_err(picture_fault);
     }
-    let (mut decoder, header) = jpeg(bytes, limit)?;
+    let (mut decoder, header) = jpeg(bytes)?;
     let [width, height] = header.size;
     let rgba = decoder
         .decode()
@@ -141,10 +150,11 @@ fn decode(bytes: &[u8], limit: u32, seeds: Seeds) -> Result<png::Image, Fault> {
 pub fn first_level(
     bytes: &[u8],
     srgb: bool,
+    largest: u32,
     seeds: Seeds,
 ) -> Result<(u32, Vec<u8>, [f32; 256]), Fault> {
-    let size = size_class(header(bytes, LARGEST, seeds)?.size)?;
-    let image = decode(bytes, LARGEST, seeds)?;
+    let size = size_class(header(bytes, seeds)?.size, largest)?;
+    let image = decode(bytes, seeds)?;
     let linear = linear(srgb);
     Ok((size, level(image, size, &linear), linear))
 }
