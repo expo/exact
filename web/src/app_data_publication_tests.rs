@@ -872,3 +872,24 @@ fn a_read_of_the_environment_names_the_module_that_it_needs() {
         assert!(message.contains("`import.meta`") && message.contains("app-sources"), "{message}");
     }
 }
+
+#[test]
+fn a_typescript_package_names_the_module_that_it_needs() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, RESOURCE);
+    let package = exact_js_ts_build::CONVEX;
+    let source = format!(
+        "import {{ convex }} from \"{package}\";
+const client = convex(\"https://a.example.test\");
+export function countLetters(value: string) {{ return value.length }}
+"
+    );
+    fs::write(app.join("app.ts"), source).unwrap();
+    let result = publish(&app, &temp.path().join("out"), false);
+    let message = &result.findings[0].message;
+    assert!(
+        message.contains(package) && message.contains("app-sources"),
+        "{message}"
+    );
+}

@@ -313,6 +313,7 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
     let string = plan.primitive(TypeKind::String);
     plan.source("watch", &[], string);
     plan.source("send", &[], string);
+    plan.source("act", &[], string);
     let app = Carrier::from_plan(plan.finish().unwrap(), bytes, EngineConfig::default()).unwrap();
     let mut h = Host::of(app);
     let frames = |h: &mut Host| {
@@ -330,6 +331,7 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
     let mut first = None;
     let mut now = 0.;
     let mut waits = Vec::new();
+    let mut open = 0;
     assert_eq!(h.call("watch"), "nothing");
     for (attempt, value) in ["7", "7", "7", "9"].into_iter().enumerate() {
         let from = now;
@@ -350,6 +352,7 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
             continue;
         }
         h.0.hear_socket(id, SocketEvent::Open(String::new()));
+        open = id;
         let sent = frames(&mut h);
         assert_eq!(sent[0]["type"], "Connect");
         assert_eq!(sent[1]["modifications"][0]["udfPath"], "widgets:list");
@@ -404,6 +407,15 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
             assert_eq!(h.call("watch"), value);
         }
     }
+    h.start("act");
+    let [asked] = frames(&mut h).try_into().unwrap();
+    assert_eq!(
+        (&asked["type"], &asked["udfPath"]),
+        (&"Action".into(), &"widgets:act".into())
+    );
+    let done = serde_json::json!({"type":"ActionResponse","requestId":asked["requestId"],"success":true,"result":"done","logLines":[]});
+    h.0.hear_socket(open, message(text(&done.to_string())));
+    assert_eq!(h.answer(), "done");
     println!("waits before each connection, in ms: {waits:?}");
     // The client doubles a second for each retry and moves it by at most half.
     for (retry, wait) in waits[1..].iter().enumerate() {

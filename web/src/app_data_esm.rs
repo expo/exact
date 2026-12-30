@@ -281,15 +281,16 @@ pub(crate) fn prepare_with_direct(
                 if direct_surface.is_none_or(|s| s.functions.is_empty()) {
                     return Err(exact_js_api::direct::NO_DIRECT_TABLE_REFUSAL.to_owned());
                 }
-                for imported in &names {
-                    if imported != "table" {
-                        return Err(format!(
-                            "exact:table only exports `table`, not `{imported}`"
-                        ));
-                    }
+                if let Some(other) = names.iter().find(|name| *name != "table") {
+                    return Err(format!("exact:table only exports `table`, not `{other}`"));
                 }
                 direct_table = true;
                 return Ok(DIRECT_SENTINEL.to_owned());
+            }
+            if specifier == exact_js_ts_build::CONVEX {
+                return Err(format!(
+                    "{specifier} runs in the page; add \"modules\": [\"app-sources\"] to app.json"
+                ));
             }
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {

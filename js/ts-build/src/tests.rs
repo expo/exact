@@ -1084,3 +1084,34 @@ fn stage_cache_respects_the_language_of_a_symlink() {
     let warm = snapshot::stage_cached(app, "alias.js", None, None, Some(&mut cache)).unwrap_err();
     assert_eq!(warm.to_string(), cold.to_string());
 }
+
+#[test]
+fn the_convex_package_names_what_the_app_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = "import { convex } from '@exact/convex'\nexport const { connection } = convex('https://a.example.test')";
+    fs::write(app.join("app.ts"), source).unwrap();
+    let req = BuildRequest {
+        app_dir: app,
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let refusal = |actor| {
+        native_product(&req, &Default::default(), actor)
+            .unwrap_err()
+            .message
+    };
+    let missing = refusal(true);
+    assert!(missing.contains("Run `bun add convex`"), "{missing}");
+    let inputs = snapshot::watch_hoisted_inputs(app, "app.ts");
+    let watched = |path: &PathBuf| path.ends_with("node_modules/convex");
+    assert!(inputs.iter().any(watched), "{inputs:?}");
+
+    fs::create_dir_all(app.join("node_modules/convex")).unwrap();
+    let stateless = refusal(false);
+    assert!(stateless.contains("`dataActor`"), "{stateless}");
+}

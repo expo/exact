@@ -22,6 +22,12 @@ use lex::{follows_name_op, import_meta_at, tokenize, Tok, TokKind};
 pub use locals::check_actor_globals;
 use std::{borrow::Cow, cell::OnceCell, ops::Range};
 
+/// The standard package that is TypeScript itself. No host has a provider or a declaration for it.
+pub const CONVEX: &str = "@exact/convex";
+
+/// Why a function outside the session actor cannot use [`CONVEX`].
+pub const CONVEX_NEEDS_ACTOR: &str = "`@exact/convex` keeps a connection open, which needs a session actor. In app.json, name its functions in `dataActor`, as in \"dataActor\": {\"scope\": \"session-reset\", \"sources\": [\"messages\"]}.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModuleOrigin {
     AppAuthored,

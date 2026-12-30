@@ -355,6 +355,18 @@ fn typescript_declared_grant_and_publication_are_checked_through_the_cli() {
 }
 
 #[test]
+fn a_typescript_package_in_contract_is_sent_to_app_ts() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "use convex from \"@exact/convex\"\ncomponent App\n  view\n    text \"hello\"\n",
+    );
+    let errors = diagnostics(&app.run(&["app.contract", "--json", "-o", "out.plan"]), 1);
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("Import it in app.ts"), "{message}");
+}
+
+#[test]
 fn a_missing_standard_module_has_a_named_refusal_and_a_fix() {
     let app = App::new();
     app.write(
