@@ -619,6 +619,53 @@ fn row_choice(
     ))
 }
 
+#[derive(PartialEq)]
+enum ModeTest {
+    Comparison(String),
+    Position(Vec<exact_plan::StrId>),
+}
+
+// A leading list of literals cannot take its items from another branch.
+// For both includes and indexOf keep the first match, so a hit at a
+// different position still checks the new amount of list work.
+fn mode_test(
+    plan: &Plan,
+    field: bool,
+    before: &[u8],
+    ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
+) -> Option<ModeTest> {
+    use exact_plan::{
+        Opcode::{Call, List, Number, Str},
+        Stdlib, StrId,
+    };
+    let next = ops.peek()?;
+    // Reading a numeric field can check finiteness, so retain its value.
+    if next.op == Str || (!field && next.op == Number) {
+        return comparison_key(plan, ops.next()?, ops.peek()?.op).map(ModeTest::Comparison);
+    }
+    if next.op != Call
+        || !matches!(
+            Stdlib::from_wire(next.args[0] as u8),
+            Some(Stdlib::Includes | Stdlib::IndexOf)
+        )
+    {
+        return None;
+    }
+    let mut items = exact_plan::bytecode::instructions(before)
+        .map(Result::unwrap)
+        .peekable();
+    let mut words = Vec::new();
+    while let Some(word) = items.next_if(|i| i.op == Str) {
+        if words.len() == 4 {
+            return None;
+        }
+        words.push(StrId(word.args[0] as u32));
+    }
+    let list = items.next()?;
+    (list.op == List && list.args[0] as usize == words.len() && items.next().is_none())
+        .then_some(ModeTest::Position(words))
+}
+
 // Equality and inequality change together. Keep the direction and boundary
 // of an ordered comparison so distinct tests fall back to the input.
 fn comparison_key(
@@ -666,7 +713,8 @@ fn version_inputs(
         if !seen.insert((code.offset, code.len)) {
             continue;
         }
-        let mut ops = exact_plan::bytecode::instructions(plan.code(code))
+        let bytes = plan.code(code);
+        let mut ops = exact_plan::bytecode::instructions(bytes)
             .map(Result::unwrap)
             .peekable();
         // At a callback boundary a length call can count the mapped list.
@@ -743,20 +791,15 @@ fn version_inputs(
                         let slot = &plan.slots[id as usize];
                         let root = slot.owner.is_none();
                         let field = ops.next_if(|i| root && i.op == Opcode::Field);
-                        // Extracting a number from a record can check finiteness
-                        // at the read. Keep watching the field in that case.
-                        if let Some(test) = ops
-                            .next_if(|i| {
-                                root && !callback
-                                    && count.is_none()
-                                    && (i.op == Opcode::Str
-                                        || field.is_none() && i.op == Opcode::Number)
-                            })
-                            .and_then(|literal| comparison_key(plan, literal, ops.peek()?.op))
-                        {
-                            let key = (index, field.map(|i| i.args[0]));
-                            if *comparisons.entry(key).or_insert_with(|| test.clone()) == test {
-                                continue;
+                        if root && !callback && count.is_none() {
+                            if let Some(test) =
+                                mode_test(plan, field.is_some(), &bytes[..i.pc], &mut ops)
+                            {
+                                let key = (index, field.map(|i| i.args[0]));
+                                if comparisons.get(&key).is_none_or(|prior| *prior == test) {
+                                    comparisons.insert(key, test);
+                                    continue;
+                                }
                             }
                         }
                         let entry = slots.entry(index).or_insert_with(|| Some(BTreeSet::new()));
@@ -813,7 +856,14 @@ fn version_inputs(
         } else if matches!(kind, Version::Membership(view) if view.contains(&input)) {
             values.insert(input);
         } else {
-            values.insert(format!("{input}{test}"));
+            let quoted = |id| crate::resource::quote(plan.str(id));
+            values.insert(match test {
+                ModeTest::Comparison(test) => format!("{input}{test}"),
+                ModeTest::Position(words) => {
+                    let list = crate::resource::comma(words.into_iter().map(quoted));
+                    format!("[{list}].indexOf({input})")
+                }
+            });
         }
     }
     // A full text or list read covers its count. Membership reuses that
@@ -1410,6 +1460,9 @@ pub(crate) fn scope_wire(
     Ok(source)
 }
 
+#[cfg(test)]
+#[path = "binding_comparison_tests.rs"]
+mod comparison_tests;
 #[cfg(test)]
 #[path = "binding_length_tests.rs"]
 mod length_tests;

@@ -168,6 +168,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         visit_visible: plan.covered_slot().is_some(),
         swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
+        action_calls: calls_actions(plan),
     }
 }
 
@@ -251,6 +252,15 @@ fn selected(enabled: bool, link: &str) -> &str {
     } else {
         "None"
     }
+}
+
+/// Whether an action runs another action by its index.
+fn calls_actions(plan: &Plan) -> bool {
+    plan.actions.iter().any(|row| {
+        exact_plan::bytecode::instructions_of(plan.code_at(row.body))
+            .flatten()
+            .any(|op| plan.direct_call(&op).is_some())
+    })
 }
 
 fn authored_swipes(plan: &Plan) -> bool {
