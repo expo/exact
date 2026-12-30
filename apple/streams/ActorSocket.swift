@@ -10,7 +10,11 @@ func installIbexSockets(_ worker: UnsafeMutableRawPointer) {
     { head, count, out, event in
       let text = String(decoding: UnsafeBufferPointer(start: head, count: count), as: UTF8.self)
       let socket = ActorSocket(out, event!)
-      socket.queue.async { socket.open(text.components(separatedBy: "\n")) }
+      let head = text.components(separatedBy: "\0")
+      socket.queue.async {
+        socket.open(
+          head[0].components(separatedBy: "\n"), authorization: head.count == 2 ? head[1] : nil)
+      }
       return Unmanaged.passRetained(socket).toOpaque()
     },
     { handle, kind, code, bytes, count in
@@ -39,6 +43,7 @@ private final class ActorSocket: @unchecked Sendable {
   private let out: UnsafeRawPointer?
   private let event: Event
   private var connection: NWConnection?
+  private var bearer: Data?
   private enum State { case connecting, open, closing, ended }
   private var state = State.connecting
 
@@ -50,6 +55,10 @@ private final class ActorSocket: @unchecked Sendable {
 
   private func tell(_ kind: UInt8, _ code: UInt16 = 0, _ data: Data = Data()) {
     guard state != .ended else { return }
+    if let bearer, data.range(of: bearer) != nil {
+      self.bearer = nil
+      return fail("The server returned a credential")
+    }
     if kind >= 4 {
       state = .ended
       connection?.cancel()
@@ -64,13 +73,17 @@ private final class ActorSocket: @unchecked Sendable {
     tell(5, 0, Data(why.utf8))
   }
 
-  func open(_ head: [String]) {
+  func open(_ head: [String], authorization: String?) {
     guard let url = URL(string: head[0]) else { return fail("The address is not a URL") }
     let protocols = Array(head.dropFirst())
     let options = NWProtocolWebSocket.Options()
     options.autoReplyPing = true
     options.maximumMessageSize = 1 << 20
     options.setSubprotocols(protocols)
+    if let authorization {
+      bearer = Data(authorization.dropFirst("Bearer ".count).utf8)
+      options.setAdditionalHeaders([("Authorization", authorization)])
+    }
     let parameters = url.scheme == "ws" ? NWParameters.tcp : NWParameters.tls
     parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
     let socket = NWConnection(to: .url(url), using: parameters)

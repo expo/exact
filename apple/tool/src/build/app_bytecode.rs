@@ -66,13 +66,7 @@ pub fn admit_kept(
 }
 
 /// Both Apple account workers return one complete in-memory response per request.
-pub fn admit_account_actor(dir: &Path, bytes: &[u8], actor: &[String]) -> Result<(), String> {
-    if super::app_socket(Some(bytes), actor) {
-        return Err(
-            "An account dataActor cannot use WebSocket. Use exact:http or a declared HTTP source."
-                .into(),
-        );
-    }
+pub fn admit_account_actor(dir: &Path, bytes: &[u8]) -> Result<(), String> {
     if super::app_upload(Some(bytes))
         || super::app_download(Some(bytes))
         || calls::imports_reader(dir)
@@ -148,7 +142,7 @@ pub fn resolve(
         )?;
         admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
         if map.collection_source().is_some() && !actor.is_empty() {
-            admit_account_actor(dir, &bytes, &actor)?;
+            admit_account_actor(dir, &bytes)?;
         }
         return Ok(Some(bytes));
     }

@@ -2,7 +2,7 @@
 //! checked hop into a request and retry it after a refresh.
 use super::*;
 use exact_js_api::ExecutionMode;
-use exact_js_ibex::actor::{http::FetchReply, ActorTicket};
+use exact_js_ibex::actor::ActorRead;
 use exact_js_ibex::{IbexActorRuntime, JsHttpTransport};
 use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use std::io::{Cursor, Read};
@@ -80,19 +80,33 @@ pub(super) struct Actor {
     vm: Option<IbexActorRuntime>,
     pending: Vec<(ActorTicket, Job)>,
     owner: Arc<()>,
+    #[cfg(feature = "account-sockets")]
+    sockets: sockets::Connections,
+    caller: Option<(Weak<Inbox>, DoorCapability)>,
 }
 
 impl Actor {
-    pub(super) fn reset(&mut self, invalid: Option<&ActorTicket>) {
-        self.vm = None;
+    pub(super) fn next(&self, receiver: &mpsc::Receiver<Work>) -> Option<Work> {
+        let Some(wait) = self.vm.as_ref().and_then(IbexActorRuntime::next_timer_ms) else {
+            return receiver.recv().ok();
+        };
+        match receiver.recv_timeout(std::time::Duration::from_secs_f64(wait / 1000.)) {
+            Err(mpsc::RecvTimeoutError::Timeout) => Some(Work::Timer),
+            event => event.ok(),
+        }
+    }
+
+    fn reset(&mut self) {
         self.owner = Arc::default();
-        for (ticket, job) in self.pending.drain(..) {
-            let reply = if invalid == Some(&ticket) {
-                failure("An account dataActor must return one result. Await only fetch from exact:http and leave no timers running.")
-            } else {
-                let source = &job.call.as_ref().unwrap().source;
-                failure(&format!("{source}: [js:retired]"))
-            };
+        self.caller = None;
+        #[cfg(feature = "account-sockets")]
+        self.sockets.clear();
+        if let Some(mut vm) = self.vm.take() {
+            vm.retire();
+        }
+        for (_, job) in self.pending.drain(..) {
+            let source = &job.call.as_ref().unwrap().source;
+            let reply = failure(&format!("{source}: [js:retired]"));
             job.finish(reply);
         }
     }
@@ -122,15 +136,16 @@ impl Actor {
                 }
             },
         };
+        self.caller = Some((job.reply.clone(), call.capability.clone()));
         let instance = vm.instance();
         match vm.start_local_call(&instance, carrier, &call.source, &call.args) {
             Ok(ticket) => {
-                self.pending.push((ticket.clone(), job));
-                self.drain(ticket, worker);
+                self.pending.push((ticket, job));
+                self.drain(instance, worker);
             }
             Err(error) => {
                 if vm.instance() != instance {
-                    self.reset(None);
+                    self.reset();
                 }
                 let reply = Reply::Called(Err(error.to_call_failure(&call.source)));
                 job.finish(reply);
@@ -138,75 +153,105 @@ impl Actor {
         }
     }
 
-    pub(super) fn resume(
-        &mut self,
-        reply: FetchReply,
-        ticket: ActorTicket,
-        worker: &Weak<mpsc::Sender<Work>>,
-    ) {
-        if let Some(vm) = self
-            .vm
-            .as_mut()
-            .filter(|vm| vm.instance() == ticket.instance)
-        {
-            vm.complete_fetch(reply);
-            self.drain(ticket, worker);
+    pub(super) fn turn(&mut self, event: Work, worker: &Weak<mpsc::Sender<Work>>) {
+        let Some(vm) = &mut self.vm else { return };
+        let instance = vm.instance();
+        match event {
+            Work::Reset => return self.reset(),
+            Work::Timer => {
+                if vm.run_timer().is_none() {
+                    return;
+                }
+            }
+            #[cfg(feature = "account-sockets")]
+            Work::Socket(issued, id, event) if issued == instance => {
+                self.sockets.hear(vm, id, event);
+            }
+            Work::Fetched(reply, issued) if issued == instance => vm.complete_fetch(reply),
+            Work::Pull(ticket, more) if ticket.instance == instance => {
+                vm.resume_read(&ticket, !more);
+                if !more {
+                    if let Some(i) = self.pending.iter().position(|(id, _)| *id == ticket) {
+                        self.pending
+                            .swap_remove(i)
+                            .1
+                            .finish(failure("Actor read cancelled"));
+                    }
+                }
+            }
+            _ => return,
         }
+        self.drain(instance, worker);
     }
 
-    fn drain(&mut self, ticket: ActorTicket, worker: &Weak<mpsc::Sender<Work>>) {
+    fn drain(&mut self, instance: ActorInstance, worker: &Weak<mpsc::Sender<Work>>) {
         let vm = self.vm.as_mut().unwrap();
-        // A containment fault ends every outstanding hop, including a sibling's
-        // write. Preserve the fault Ibex queued for each caller.
-        if vm.instance() != ticket.instance {
+        if vm.instance() != instance {
             self.owner = Arc::default();
+            #[cfg(feature = "account-sockets")]
+            self.sockets.clear();
         }
-        if vm.next_timer_ms().is_some()
-            || !vm.take_requests().is_empty()
-            || !vm.take_sockets().is_empty()
-            || !vm.take_reads().is_empty()
-        {
-            return self.reset(Some(&ticket));
+        #[cfg(feature = "account-sockets")]
+        self.sockets
+            .drain(vm, self.caller.as_ref().unwrap(), worker);
+        if !vm.take_requests().is_empty() || !vm.take_sockets().is_empty() {
+            return self.reset();
         }
-        let replies = vm.take_replies();
+        for (_, error) in vm.take_diagnostics() {
+            eprintln!("dataActor: {error}");
+        }
         while let Some(fetch) = vm.take_fetch() {
-            // Settling a shared promise can finish this call and start another
-            // waiter's request in the same turn. The realm owns the hop.
-            let Some((waiter, job)) = self
-                .pending
-                .iter()
-                .filter(|(id, _)| !replies.iter().any(|(done, _)| done == id))
-                .max_by_key(|(id, _)| id == &ticket)
-            else {
-                return self.reset(Some(&ticket));
-            };
-            let waiter = waiter.clone();
+            // A timer or a shared promise can issue a request after its caller has returned.
+            let (inbox, cap) = self.caller.clone().unwrap();
+            let transport = Transport(Some((inbox, cap, Arc::downgrade(&self.owner))));
             let sender = worker.clone();
-            let transport = Transport(Some((
-                job.reply.clone(),
-                job.call.as_ref().unwrap().capability.clone(),
-                Arc::downgrade(&self.owner),
-            )));
+            let issued = instance.clone();
             if std::thread::Builder::new()
                 .spawn(move || {
                     let reply = fetch.send(Arc::new(transport));
                     if let Some(sender) = sender.upgrade() {
-                        let _ = sender.send(Work::Fetched(reply, waiter));
+                        let _ = sender.send(Work::Fetched(reply, issued));
                     }
                 })
                 .is_err()
             {
-                return self.reset(Some(&ticket));
+                return self.reset();
             }
         }
-        for (ticket, reply) in replies {
-            if matches!(&reply, Reply::Called(Err(error)) if error.message.starts_with("[js:unsettled-microtask]"))
-            {
-                return self.reset(Some(&ticket));
-            }
+        for (ticket, read) in vm.take_reads() {
+            use exact_auth_door::ActorRead as Step;
+            let Some(i) = self.pending.iter().position(|(id, _)| *id == ticket) else {
+                continue;
+            };
+            let job = &mut self.pending[i].1;
+            let Some(queue) = job.queue() else { continue };
+            let cap = job.call.as_ref().unwrap().capability.clone();
+            let step = match read {
+                ActorRead::Open => {
+                    queue.owe();
+                    Step::Open
+                }
+                ActorRead::Value(bytes) => {
+                    job.sequence += 1;
+                    Step::Value(job.sequence, bytes)
+                }
+                ActorRead::End => {
+                    self.pending.swap_remove(i).1.call.take();
+                    Step::End
+                }
+            };
+            queue.push(Completion::Read(cap, ticket, step));
+        }
+        for (ticket, reply) in vm.take_replies() {
             if let Some(index) = self.pending.iter().position(|(id, _)| *id == ticket) {
                 self.pending.swap_remove(index).1.finish(reply);
             }
         }
+    }
+}
+
+impl Drop for Actor {
+    fn drop(&mut self) {
+        self.reset();
     }
 }

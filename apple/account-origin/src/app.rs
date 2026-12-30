@@ -13,6 +13,10 @@ use std::sync::{mpsc, Arc, Weak};
 
 #[cfg(feature = "account-actor")]
 mod actor;
+#[cfg(feature = "account-sockets")]
+pub(crate) mod sockets;
+#[cfg(feature = "account-actor")]
+use exact_js_ibex::actor::{ActorInstance, ActorTicket};
 
 type Scope = (u64, u64);
 
@@ -33,6 +37,8 @@ struct Worker {
     sender: mpsc::Sender<Work>,
     #[cfg(feature = "account-actor")]
     sender: Arc<mpsc::Sender<Work>>,
+    #[cfg(feature = "account-actor")]
+    readers: Vec<(DoorCapability, ActorTicket)>,
 }
 
 enum Work {
@@ -40,22 +46,41 @@ enum Work {
     #[cfg(feature = "account-actor")]
     Reset,
     #[cfg(feature = "account-actor")]
-    Fetched(
-        exact_js_ibex::actor::http::FetchReply,
-        exact_js_ibex::actor::ActorTicket,
+    Fetched(exact_js_ibex::actor::http::FetchReply, ActorInstance),
+    #[cfg(feature = "account-actor")]
+    Pull(ActorTicket, bool),
+    #[cfg(feature = "account-actor")]
+    Timer,
+    #[cfg(feature = "account-sockets")]
+    Socket(
+        ActorInstance,
+        u64,
+        exact_js_ibex::actor::sockets::SocketEvent,
     ),
 }
 
 struct Job {
     reply: Weak<Inbox>,
+    #[cfg(feature = "account-actor")]
+    sequence: u64,
     call: Option<Call<DoorCapability>>,
     #[cfg(feature = "account-files")]
     files: Option<crate::files::Partition>,
 }
 
 impl Job {
+    fn queue(&self) -> Option<Arc<Inbox>> {
+        let queue = self.reply.upgrade()?;
+        // The first value settles the call. Later updates wake the host only as they arrive.
+        #[cfg(feature = "account-actor")]
+        if self.sequence != 0 {
+            queue.owe();
+        }
+        Some(queue)
+    }
+
     fn finish(mut self, reply: Reply) {
-        if let Some(queue) = self.reply.upgrade() {
+        if let Some(queue) = self.queue() {
             queue.push(Completion::Called(
                 self.call.take().unwrap().capability,
                 reply,
@@ -66,7 +91,8 @@ impl Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        if let (Some(queue), Some(call)) = (self.reply.upgrade(), self.call.take()) {
+        if let Some(call) = self.call.take() {
+            let Some(queue) = self.queue() else { return };
             queue.push(Completion::Called(
                 call.capability,
                 failure("app worker stopped"),
@@ -106,6 +132,38 @@ impl App {
                 let _ = worker.sender.send(Work::Reset);
             }
             self.epoch = epoch;
+        }
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn cancel_left(&mut self, mut accepts: impl FnMut(&DoorCapability) -> bool) {
+        if let Some(worker) = &mut self.live {
+            worker.readers.retain(|(cap, ticket)| {
+                if accepts(cap) {
+                    return true;
+                }
+                let _ = worker.sender.send(Work::Pull(ticket.clone(), false));
+                false
+            });
+        }
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn reader(
+        &mut self,
+        cap: &DoorCapability,
+        ticket: ActorTicket,
+        opens: bool,
+    ) -> impl FnOnce(bool) + use<> {
+        let worker = self.live.as_mut().unwrap();
+        if opens {
+            worker.readers.push((cap.clone(), ticket.clone()));
+        }
+        let sender = Arc::downgrade(&worker.sender);
+        move |more| {
+            if let Some(sender) = sender.upgrade() {
+                let _ = sender.send(Work::Pull(ticket, more));
+            }
         }
     }
 
@@ -168,17 +226,21 @@ impl App {
                 let mut carrier = carrier;
                 #[cfg(feature = "account-actor")]
                 let mut actor = actor::Actor::default();
-                for work in receiver {
+                loop {
+                    #[cfg(feature = "account-actor")]
+                    let work = actor.next(&receiver);
+                    #[cfg(not(feature = "account-actor"))]
+                    let work = receiver.recv().ok();
+                    let Some(work) = work else { break };
+                    #[cfg(feature = "account-actor")]
+                    if worker.strong_count() == 0 {
+                        break;
+                    }
                     let job = match work {
                         Work::Call(job) => job,
                         #[cfg(feature = "account-actor")]
-                        Work::Reset => {
-                            actor.reset(None);
-                            continue;
-                        }
-                        #[cfg(feature = "account-actor")]
-                        Work::Fetched(reply, ticket) => {
-                            actor.resume(reply, ticket, &worker);
+                        event => {
+                            actor.turn(event, &worker);
                             continue;
                         }
                     };
@@ -206,11 +268,15 @@ impl App {
                 scope,
                 inbox,
                 sender,
+                #[cfg(feature = "account-actor")]
+                readers: Vec::new(),
             }
         });
         worker.inbox.owe();
         let _ = worker.sender.send(Work::Call(Job {
             reply: Arc::downgrade(&worker.inbox),
+            #[cfg(feature = "account-actor")]
+            sequence: 0,
             call: Some(call),
             #[cfg(feature = "account-files")]
             files,
