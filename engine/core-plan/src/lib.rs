@@ -1022,7 +1022,11 @@ impl Links {
             }
             #[cfg(exact_surface_colors)]
             if key == "table.surface_colors" {
-                return metadata(authored || apple || host == AdmissionHost::AndroidCanvas);
+                return metadata(
+                    authored
+                        || apple
+                        || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk),
+                );
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {
