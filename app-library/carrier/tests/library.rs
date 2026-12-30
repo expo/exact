@@ -1,5 +1,6 @@
 //! The same tests over the same small app in Rust and in C (LLP 1279, step 1).
-use exact_app::{http, Answering, App};
+use exact_app::__private::{self as app_priv, Answering, App, RawTable, Value as AppValue};
+use exact_app::http;
 use exact_js_value::slab::{encode_rows, ColumnKind, SlabLayout, StringOffsetUnit};
 use exact_library_abi as abi;
 use exact_library_carrier::{
@@ -68,27 +69,20 @@ fn the_header_and_the_rust_types_agree() {
 #[test]
 fn a_reply_runs_one_of_the_calls_that_wait() {
     static POLLS: AtomicU32 = AtomicU32::new(0);
+    #[derive(Default)]
     struct Waiting;
     impl App for Waiting {
-        fn open(_: bool) -> Self {
-            Self
-        }
-        fn call(
-            self: Rc<Self>,
-            _: &str,
-            _: Vec<exact_app::Value>,
-            _: Vec<exact_app::Table>,
-        ) -> Answering {
+        fn call(self: Rc<Self>, _: &str, _: Vec<AppValue>, _: Vec<RawTable>) -> Answering {
             let mut reply = Box::pin(http::get("https://notes.test/").send());
             Box::pin(poll_fn(move |context| {
                 POLLS.fetch_add(1, Ordering::Relaxed);
                 let reply = reply.as_mut().poll(context);
-                reply.map(|reply| reply.map(|_| exact_app::Value::Unit))
+                reply.map(|reply| reply.map(|_| AppValue::Unit).map_err(Into::into))
             }))
         }
     }
     let exports = Value::list(vec![]).to_bytes().leak();
-    let library = Box::leak(Box::new(exact_app::library::<Waiting>(exports, &[])));
+    let library = Box::leak(Box::new(app_priv::library::<Waiting>(exports, &[])));
     let library = unsafe { Library::new(library) }.unwrap();
     for waiting in [10, 100, 1_000] {
         let session = Session::new(library.clone());
@@ -108,7 +102,7 @@ static READ_AT_CLOSE: Mutex<Option<bool>> = Mutex::new(None);
 /// An app that uses the SDK in unusual ways that Rust allows.
 #[derive(Default)]
 struct Careless {
-    table: Cell<Option<exact_app::Table>>,
+    table: Cell<Option<RawTable>>,
     lent: RefCell<Option<Answering>>,
 }
 
@@ -121,19 +115,10 @@ impl Drop for Bomb {
 }
 
 impl App for Careless {
-    fn open(_: bool) -> Self {
-        Self::default()
-    }
-
-    fn call(
-        self: Rc<Self>,
-        source: &str,
-        args: Vec<exact_app::Value>,
-        tables: Vec<exact_app::Table>,
-    ) -> Answering {
+    fn call(self: Rc<Self>, source: &str, args: Vec<AppValue>, tables: Vec<RawTable>) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
-            let number = |n: usize| Ok(exact_app::Value::Number(n as f64));
+            let number = |n: usize| Ok(AppValue::Number(n as f64));
             match source.as_str() {
                 "keep twice" => {
                     let (one, two) = (tables[0].keep(), tables[0].keep());
@@ -174,23 +159,23 @@ impl App for Careless {
                     .await;
                     number(0)
                 }
-                "large" => Ok(exact_app::Value::Text("x".repeat(abi::limit::BYTES))),
+                "large" => Ok(AppValue::Text("x".repeat(abi::limit::BYTES))),
                 "as large as a batch" => {
-                    let Some(exact_app::Value::Number(less)) = args.first() else {
+                    let Some(AppValue::Number(less)) = args.first() else {
                         unreachable!("the test passes a number")
                     };
                     let text = "x".repeat(abi::limit::BYTES - *less as usize);
-                    Ok(exact_app::Value::Text(text))
+                    Ok(AppValue::Text(text))
                 }
                 "large post" => {
                     let body = vec![0; abi::limit::BYTES];
-                    let sent = http::post("https://notes.test/", body).send().await;
+                    let sent = http::post("https://notes.test/").body(body).send().await;
                     number(usize::from(sent.is_err()))
                 }
                 "lend" => {
                     let mut reply: Answering = Box::pin(async {
                         let reply = http::get("https://notes.test/").send().await;
-                        reply.map(|_| exact_app::Value::Unit)
+                        reply.map(|_| AppValue::Unit).map_err(Into::into)
                     });
                     poll_fn(|context| Poll::Ready(reply.as_mut().poll(context).is_ready())).await;
                     *self.lent.borrow_mut() = Some(reply);
@@ -280,7 +265,7 @@ fn an_answer_that_no_batch_can_hold_fails_at_every_size() {
 
 fn careless() -> Session {
     let exports = Value::list(vec![]).to_bytes().leak();
-    let library = Box::leak(Box::new(exact_app::library::<Careless>(exports, &[])));
+    let library = Box::leak(Box::new(app_priv::library::<Careless>(exports, &[])));
     Session::new(unsafe { Library::new(library) }.unwrap())
 }
 
@@ -390,7 +375,7 @@ fn panics_while_a_library_closes_stay_inside_it() {
 #[test]
 fn a_reply_takes_one_turn() {
     static TURNS: AtomicU32 = AtomicU32::new(0);
-    static LIBRARY: abi::Library = exact_app::library::<Careless>(&[6, 0, 0, 0, 0], &[]);
+    static LIBRARY: abi::Library = app_priv::library::<Careless>(&[6, 0, 0, 0, 0], &[]);
     unsafe extern "C" fn turn(
         app: *mut c_void,
         events: *const abi::Batch,
@@ -459,9 +444,9 @@ fn a_library_gives_each_function_that_it_exports() {
     };
     let exports = Value::list(vec![export("one"), export("two")]);
     let exports = exports.to_bytes().leak();
-    static ONE: [exact_app::Function; 1] = [exact_app::Function(std::ptr::null())];
+    static ONE: [app_priv::Function; 1] = [app_priv::Function(std::ptr::null())];
     for functions in [&[][..], &ONE] {
-        let library = exact_app::library::<Careless>(exports, functions);
+        let library = app_priv::library::<Careless>(exports, functions);
         assert!(unsafe { Library::new(Box::leak(Box::new(library))) }.is_err());
     }
 }

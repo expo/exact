@@ -124,7 +124,7 @@ Each Apple host measures its own controls. UIKit keeps Dynamic Type for text fie
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
-The web accepts `buttonStyle` and ignores it: every style is the browser's plain button. To draw a prominent button there, give the button its own `background-color` in place of `buttonStyle`.
+The web accepts `buttonStyle` and ignores it: every style is the browser's plain button. To draw a prominent button there, give the button its own `background-color` in place of `buttonStyle`. If a condition chooses the style, as in `buttonStyle=(on ? "bordered-prominent" : "bordered")`, nothing on the web shows the choice, and `exact check web` warns with `web.button-style-ignored`.
 
 On Windows, `button "Review now" buttonStyle="bordered-prominent" press=review` is filled with the nearest `accent-color` while the button is enabled. Its label is black or white, whichever has more contrast. In a Windows contrast theme, the button takes the theme's highlight colors instead.
 
@@ -977,9 +977,11 @@ component App:
         button tool press=drop(tool)
 ```
 
-On Linux, removing, disabling or setting `aria-hidden=true` on the focused button moves focus to the next available control in the old row, or the preceding one if none follows, also in a group whose `keydown` action supplies the keys. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. Android and Windows lack this automatic recovery.
+On Android, use `role="toolbar"` in place of `role="group"` in the example above. Each control in a toolbar or grid keeps its own Tab stop. Keyboard focus recovery applies to pressable controls such as buttons, links, checkboxes and switches. Text fields, sliders and links inside a paragraph do not take part.
 
-Android and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS accepts `role="toolbar"` only with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a row that also ships on iOS, Android or Windows, write `role=(page.platform == "web" || page.platform == "macos" || page.platform == "linux" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+On Android and Linux, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. On Windows the action must move focus itself.
+
+Android and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS accepts `role="toolbar"` only with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS or Windows, write `role=(page.platform == "web" || page.platform == "macos" || page.platform == "linux" || page.platform == "android" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`.
 
 ## Press a widget on the web
 

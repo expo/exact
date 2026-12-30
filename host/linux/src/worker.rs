@@ -3,8 +3,9 @@
 use crate::app_files::AppFiles;
 use crate::{Answer, Calls};
 use exact_engine_api::Reply;
-use exact_js_ibex::{capsec_carriers::HttpCalls, IbexAppCarrier};
+use exact_js_ibex::IbexAppCarrier;
 use exact_plan::{Plan, Value};
+use exact_service_http::HttpCalls;
 use std::{
     fs::File,
     ops::Range,

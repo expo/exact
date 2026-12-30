@@ -434,7 +434,7 @@ component App:
 }
 
 #[test]
-fn only_apple_scene_links_take_transform_lists() {
+fn apple_and_android_scene_links_take_transform_lists() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
 
     let link = |stop: &str, host| {
@@ -448,12 +448,10 @@ fn only_apple_scene_links_take_transform_lists() {
         };
         emit_for(&plan, false, false, false, Some(target), true, false)
     };
-    for host in [UIKit, AppKit] {
+    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid] {
         link("transform=\"skewX(5deg)\"", host).unwrap();
     }
-    for host in [AndroidCanvas, AndroidHybrid, Gtk] {
-        link("transform=\"skewX(5deg)\"", host).unwrap_err();
-    }
+    link("transform=\"skewX(5deg)\"", Gtk).unwrap_err();
     link("rotate=\"5deg\"", UIKit).unwrap();
 }
 
@@ -1214,6 +1212,27 @@ component App:
 }
 
 #[test]
+fn only_a_plan_that_calls_an_action_links_the_call() {
+    use exact_plan::code_links::ACTION_CALLS;
+    for (statements, linked) in [(1, false), (16, true)] {
+        let lets: String = (0..statements)
+            .map(|i| format!("    let n{i} = {i}\n"))
+            .collect();
+        let plan = contract::compile(&format!(
+            "component App:\n  state count = 0\n  action add:\n{lets}    count = count + 1\n  action go:\n    add()\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        let archive = crate::archive_code(&plan);
+        assert_eq!(archive.links(ACTION_CALLS), linked);
+        assert!(archive.with_any_expression().links(ACTION_CALLS));
+        for emit in [emit_uikit, emit_appkit] {
+            let links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(ACTION_CALLS), linked);
+        }
+    }
+}
+
+#[test]
 fn only_authored_swipe_groups_move_cell_insets() {
     use exact_plan::code_links::SWIPE_GROUPS;
     let group = r#"swipeContent="body" swipeTrailing=SwipeActions(ids=["save"])"#;
@@ -1241,4 +1260,77 @@ fn only_authored_swipe_groups_move_cell_insets() {
             assert_eq!(links.matches(SWIPE_GROUPS).count(), 1);
         }
     }
+}
+
+#[test]
+fn android_list_keyframes_share_the_origin() {
+    let plan = contract::compile(
+        r#"keyframes sway:
+  to transform="skewX(5deg)" scale=2 rotate="15deg" translate="8px 4px"
+component App:
+  view:
+    box transform-origin="50% 0" animation="sway 1s" transition="translate 300ms"
+"#,
+    )
+    .unwrap();
+    emit_android(&plan).unwrap();
+}
+
+#[test]
+fn android_list_cannot_move_a_field() {
+    let source = r#"keyframes sway:
+  to transform="skewX(5deg)"
+style Moving:
+  animation="sway 1s"
+component App:
+  state on = true
+  view:
+    column class=Moving:
+      input aria-label="Name"
+"#;
+    for attr in ["class=Moving", r#"animation=(on ? "sway 1s" : "none")"#] {
+        let plan = contract::compile(&source.replace("class=Moving", attr)).unwrap();
+        let refusal = emit_android(&plan).expect_err("the field would stay behind");
+        assert!(refusal.contains("cannot move this `input`"), "{refusal}");
+    }
+    let look = source.replace(
+        " class=Moving:",
+        ":\n      :hover:\n        animation=\"sway 1s\"",
+    );
+    let error = contract::compile(&look).err().unwrap();
+    assert_eq!(error.id, "lower-state-row");
+}
+
+#[test]
+fn android_conditional_list_keeps_the_pivot_checks() {
+    let mut admitted = Vec::new();
+    for (arm, transition, repair) in [
+        ("turn 1s", "", "Move the `rotate` or `translate` keyframes"),
+        ("slide 1s", "", "Move the `rotate` or `translate` keyframes"),
+        (
+            "none",
+            r#"transition="translate 300ms""#,
+            "Remove `translate` from the `transition`",
+        ),
+    ] {
+        let source = format!(
+            r#"keyframes sway:
+  to transform="skewX(5deg)"
+keyframes turn:
+  to rotate="30deg"
+keyframes slide:
+  to translate="40px 0px"
+component App:
+  state on = false
+  view:
+    box transform-origin="50% 0" animation=(on ? "sway 1s" : "{arm}") {transition}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        match emit_android(&plan) {
+            Ok(_) => admitted.push(arm),
+            Err(refusal) => assert!(refusal.contains(repair), "{refusal}"),
+        }
+    }
+    assert!(admitted.is_empty(), "admitted {admitted:?}");
 }

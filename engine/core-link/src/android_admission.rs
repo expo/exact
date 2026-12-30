@@ -201,7 +201,7 @@ pub fn check_android_commands(
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRefusal> {
     use exact_core_plan::binding_closed_values;
     use exact_core_plan::presentation::{
-        carries, drag, may_have_gesture, scale_origin, slop_edge, transition_text,
+        carries, drag, list_pivot, may_have_gesture, scale_origin, slop_edge, transition_text,
     };
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
@@ -210,6 +210,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     enum Gap {
         Transition(Property),
         ListTransition,
+        ListExit,
+        ListControl(&'static str),
         OpenTransition,
         OpenAnimation,
         PivotTracks,
@@ -344,23 +346,89 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         })
         .flat_map(|node| node.bindings.iter())
         .collect();
+    let mut moving = BTreeSet::new();
+    if crate::animates_list(p) {
+        for (i, node) in p.nodes.iter().enumerate() {
+            for (id, b) in node
+                .bindings
+                .iter()
+                .zip(exact_core_plan::node_bindings(p, &node))
+            {
+                let exit = b.is_style(StyleId::ExitAnimation);
+                if !exit && !b.is_style(StyleId::Animation) {
+                    continue;
+                }
+                let mut plays = false;
+                let _ = binding_closed_values(p, &b, |v| {
+                    if let Some(list) = v
+                        .as_str()
+                        .and_then(|s| exact_core_plan::named_animations(p, s.trim()))
+                    {
+                        plays |= list
+                            .0
+                            .iter()
+                            .any(|a| a.keyframes.transforms().next().is_some());
+                    }
+                    Some(())
+                });
+                if plays {
+                    if exit {
+                        record(Gap::ListExit, AdmissionSite::Binding(id));
+                    } else {
+                        moving.insert(NodesId(i as u32));
+                    }
+                }
+            }
+        }
+    }
+    if !moving.is_empty() {
+        use exact_core_plan::vocab::NodeType;
+        let mut cache = Default::default();
+        let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(p, &mut cache);
+        for (i, node) in p.nodes.iter().enumerate() {
+            let kind = match NodeType::from_wire(node.node_type) {
+                Some(NodeType::TextInput) => "input",
+                Some(NodeType::WebView) => "iframe",
+                Some(NodeType::Video) => "video",
+                Some(NodeType::NativeView) => "native view",
+                Some(NodeType::Control) => {
+                    match exact_core_plan::literal_text(p, &node, PropId::Type) {
+                        Some("button" | "progress") => continue,
+                        _ => "input",
+                    }
+                }
+                _ => continue,
+            };
+            let id = NodesId(i as u32);
+            if moving.contains(&id) || mounts.ancestors(&node).iter().any(|n| moving.contains(n)) {
+                record(Gap::ListControl(kind), AdmissionSite::Node(id));
+            }
+        }
+    }
     let listed: BTreeSet<_> = p
         .nodes
         .iter()
-        .filter(|node| {
-            exact_core_plan::vocab::NodeType::from_wire(node.node_type)
-                .is_some_and(|ty| ty.svg_tag().is_none())
-                && exact_core_plan::node_bindings(p, node).any(|b| b.is_style(StyleId::Transform))
+        .enumerate()
+        .filter(|(i, node)| {
+            moving.contains(&NodesId(*i as u32))
+                || exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+                    .is_some_and(|ty| ty.svg_tag().is_none())
+                    && exact_core_plan::node_bindings(p, node)
+                        .any(|b| b.is_style(StyleId::Transform))
         })
-        .flat_map(|node| node.bindings.iter())
+        .flat_map(|(_, node)| node.bindings.iter())
         .collect();
     // A list carries its own pivot. Only a separate scale reserves translation.
     let pivots: BTreeSet<_> = p
         .nodes
         .iter()
         .filter(|node| exact_core_plan::node_bindings(p, node).any(|b| scale_origin(p, node, &b)))
+        .filter(|node| {
+            !list_pivot(p, node)
+                || exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+                    .is_some_and(|ty| ty.svg_tag().is_some())
+        })
         .flat_map(|node| node.bindings.iter())
-        .filter(|id| !listed.contains(id))
         .collect();
     // The canvas receives the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
@@ -439,6 +507,16 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     format!("Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin` on a box without a `transform` list. On such a photo, write the lengths of `translate` in px, not as a percentage."),
                 )
             }
+            Gap::ListExit => (
+                "host.android.exit-animation.transform".into(),
+                "Android cannot play a `transform` list in `-exact-exit-animation`.".into(),
+                "Use `translate`, `rotate` and `scale` for the exit.".into(),
+            ),
+            Gap::ListControl(kind) => (
+                "host.android.animation.transform".into(),
+                format!("Android cannot move this `{kind}` with `transform` keyframes."),
+                "Place the control outside the animated box.".into(),
+            ),
             Gap::ListTransition => (
                 "host.android.transition.transform".into(),
                 "Android cannot transition `transform`.".into(),

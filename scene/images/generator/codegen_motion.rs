@@ -149,7 +149,7 @@ fn parse_spec(table: &Value) -> MotionSpec {
 
 pub(super) fn generate(table: &Value, lists: bool) -> (String, String, String) {
     let spec = parse_spec(table);
-    let mut rust = generate_rust(&spec);
+    let mut rust = generate_rust(&spec, lists);
     rust += "\npub mod hover_flag {\n";
     for (name, bits) in table["hover_flags"].as_object().unwrap() {
         writeln!(rust, "    pub const {}: u32 = {bits};", name.to_uppercase()).unwrap();
@@ -170,7 +170,8 @@ pub(super) fn generate(table: &Value, lists: bool) -> (String, String, String) {
     (rust, generate_swift(&spec, false, lists), views)
 }
 
-fn generate_rust(s: &MotionSpec) -> String {
+fn generate_rust(s: &MotionSpec, lists: bool) -> String {
+    let list_cfg = if lists { "all()" } else { "exact_box_transforms" };
     let [m0, m1, m2, m3] = s.magic_bytes;
     let entry_valid = s.entry_infinite | s.entry_paused;
     let prop_valid = s.prop_valid();
@@ -216,7 +217,7 @@ pub const MAX_STEPS: u16 = {max_steps};
 pub const VIEW_Y: u32 = {view_y};
 pub const VIEW_X: u32 = {view_x};
 pub const MAX_LINEAR_STOPS: usize = {max_linear_stops};
-const LIST_FLAG: u8 = if cfg!(exact_box_transforms) {{ {transforms} }} else {{ 0 }};
+const LIST_FLAG: u8 = if cfg!({list_cfg}) {{ {transforms} }} else {{ 0 }};
 pub const ENTRY_VALID_MASK: u8 = {entry_valid} | LIST_FLAG;
 
 pub const PROP_OPACITY: u8 = {prop_opacity};
@@ -264,9 +265,9 @@ pub struct WireAnim {{
     pub direction: u8,
     pub fill_mode: u8,
     pub easing: WireEasing,
-    #[cfg(exact_box_transforms)]
+    #[cfg({list_cfg})]
     pub transforms: Vec<[f32; 7]>,
-    #[cfg(exact_box_transforms)]
+    #[cfg({list_cfg})]
     pub transform_stops: u32,
     pub stops: Vec<WireStop>,
 }}
@@ -366,13 +367,13 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
     if a.fill_mode > MAX_FILL_MODE {{
         return Err("invalid animation fill mode");
     }}
-    #[cfg(exact_box_transforms)]
+    #[cfg({list_cfg})]
     if a.transform_stops.checked_shr(a.stops.len() as u32).unwrap_or(0) != 0
         || (a.transform_stops == 0) != a.transforms.is_empty()
     {{
         return Err("invalid transform stops");
     }}
-    #[cfg(exact_box_transforms)]
+    #[cfg({list_cfg})]
     if !a.transforms.is_empty() && (a.transforms.len() > {max_samples}
         || a.transforms[0][0] != 0. || a.transforms.last().unwrap()[0] != 1.
         || a.transforms.iter().flatten().any(|v| !v.is_finite())
@@ -469,11 +470,11 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
     out.push(a.fill_mode);
     let flags = (if a.infinite {{ ENTRY_INFINITE }} else {{ 0 }})
         | (if a.paused {{ ENTRY_PAUSED }} else {{ 0 }});
-    #[cfg(exact_box_transforms)]
+    #[cfg({list_cfg})]
     let flags = if a.transforms.is_empty() {{ flags }} else {{ flags | LIST_FLAG }};
     out.push(flags);
     push_easing(out, &a.easing);
-    #[cfg(exact_box_transforms)]
+    #[cfg({list_cfg})]
     if !a.transforms.is_empty() {{
         push_u32(out, a.transform_stops);
         out.push(a.transforms.len() as u8);
@@ -702,11 +703,11 @@ impl<'a> WireCursor<'a> {{
             return Err("unknown animation entry flags");
         }}
         let easing = self.easing()?;
-        #[cfg(exact_box_transforms)]
+        #[cfg({list_cfg})]
         let transform_stops = if flags & LIST_FLAG != 0 {{ self.u32()? }} else {{ 0 }};
-        #[cfg(exact_box_transforms)]
+        #[cfg({list_cfg})]
         let mut transforms = Vec::new();
-        #[cfg(exact_box_transforms)]
+        #[cfg({list_cfg})]
         if flags & LIST_FLAG != 0 {{
             let count = self.u8()?;
             if !(2..={max_samples}).contains(&count) {{ return Err("invalid sample count"); }}
@@ -766,9 +767,9 @@ impl<'a> WireCursor<'a> {{
             delay_ms,
             iterations,
             infinite: (flags & ENTRY_INFINITE) != 0,
-            #[cfg(exact_box_transforms)]
+            #[cfg({list_cfg})]
             transforms,
-            #[cfg(exact_box_transforms)]
+            #[cfg({list_cfg})]
             transform_stops,
             paused: (flags & ENTRY_PAUSED) != 0,
             direction,
