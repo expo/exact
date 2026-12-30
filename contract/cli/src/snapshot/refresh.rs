@@ -107,7 +107,7 @@ pub fn bake_app_with_warnings(
     crate::bake_with_warnings(plan, data)
 }
 
-fn names_value(app: &Plan, entry: &Entry) -> bool {
+pub(crate) fn names_value(app: &Plan, entry: &Entry) -> bool {
     let refresh = entry.plan.snapshot_refresh;
     refresh.is_some_and(|id| is_value(app, entry.plan.str(entry.plan.source(id).name)))
 }
@@ -182,6 +182,81 @@ fn mismatch(plan: &Plan, ty: TypesId, value: &Value, at: &str) -> Option<String>
             }
         )),
     }
+}
+
+/// Copy app sources (optionally restricted to `only`) and named records from `extra` into `base`,
+/// preserving `base`'s existing source declarations and checking that any shared source agrees in
+/// parameter and result shape.
+pub(crate) fn merge_app_sources(
+    base: Plan,
+    extra: &Plan,
+    only: Option<&[&str]>,
+    include_records: bool,
+) -> Result<Plan, String> {
+    let mut builder = PlanBuilder::from_plan(base.clone());
+    let mut signatures = BTreeMap::new();
+    for source in &base.sources {
+        signatures.insert(base.str(source.name).to_string(), signature(&base, source));
+    }
+    let mut changed = false;
+    for source in &extra.sources {
+        let name = extra.str(source.name);
+        if exact_plan::runner_owned_source(name)
+            || extra.module_named(name).is_some()
+            || extra.fetch_named(name).is_some()
+        {
+            continue;
+        }
+        if let Some(only) = only {
+            if !only.contains(&name) {
+                continue;
+            }
+        }
+        let wanted = signature(extra, source);
+        if let Some(existing) = signatures.get(name) {
+            if existing != &wanted {
+                return Err(format!(
+                    "source `{name}` has different signatures across Contract entries; make its parameters and result agree"
+                ));
+            }
+            continue;
+        }
+        signatures.insert(name.into(), wanted);
+        let params: Vec<_> = source
+            .params
+            .iter()
+            .map(|id| copy_type(&mut builder, extra, extra.source_param(id).ty))
+            .collect();
+        let result = copy_type(&mut builder, extra, source.ty);
+        builder.source(name, &params, result);
+        changed = true;
+    }
+    if include_records {
+        let existing_records: std::collections::BTreeSet<&str> = base
+            .types
+            .iter()
+            .filter(|row| row.kind == TypeKind::Record)
+            .map(|row| base.str(row.name))
+            .filter(|name| !name.is_empty())
+            .collect();
+        for (i, row) in extra.types.iter().enumerate() {
+            if row.kind != TypeKind::Record {
+                continue;
+            }
+            let name = extra.str(row.name);
+            if name.is_empty() || existing_records.contains(name) {
+                continue;
+            }
+            copy_type(&mut builder, extra, TypesId(i as u32));
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(base);
+    }
+    builder
+        .finish()
+        .map_err(|e| format!("invalid merged source contract: {e:?}"))
 }
 
 /// The combined data contract for tooling such as TypeScript declarations.

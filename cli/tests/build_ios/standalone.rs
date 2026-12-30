@@ -224,12 +224,18 @@ export function validate({draft}: {draft: string}) {
     )
     .unwrap();
     let report = plan("--release --profile direct");
+    let keys =
+        &report["result"]["bundle_requirements"]["com.exact.notebookauth.share"]["info_plist"];
     assert_eq!(
-        report["result"]["bundle_requirements"]["com.exact.notebookauth.share"]["info_plist"]
-            ["ExactShareSession"][0],
-        "auth.access_token",
+        keys["ExactShareSession"][0], "auth.access_token",
         "{report}"
     );
+    let endpoint = shared["auth"]["tokenEndpoint"].as_str().unwrap();
+    assert!(keys["ExactShareAccount"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .any(|line| line == endpoint));
     fs::write(dir.join("app.contract"), original).unwrap();
     fs::copy(notes.join("app.json"), dir.join("app.json")).unwrap();
 

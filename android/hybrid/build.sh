@@ -1002,8 +1002,14 @@ if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sy
 android_lock="$root/target/android/android-target.lock"
 # Cargo compiles the host again for flags it has not seen.
 compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" | cksum | tr ' ' -)"
+# A flag can carry another name than the property or element that asks for it, so both are listed.
 # shellcheck disable=SC2086
-printf '%s\n' $rustflags | sed -n 's/^exact_//p' | sort -u > "$stage/features"
+{
+    printf '%s\n' $rustflags | sed -n 's/^exact_//p'
+    for feature in $plan_variables; do eval "[ \"\$$feature\" != 1 ] || echo ${feature#has_}"; done
+} | sort -u > "$stage/features"
+# A development host has nearly every feature. Compare a build with the last one of its kind.
+last_features="$storage/features-$profile-$dev_host"
 if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
     which="with the features this app uses"
     if [ "$dev_host" = 1 ]; then
@@ -1012,8 +1018,8 @@ if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
         echo "This app has text that the full text engine draws, so it needs a host of its own." >&3
     fi
     echo "Compiling the Android host $which. This takes a few minutes, and later builds reuse it." >&3
-    if [ -f "$storage/features" ]; then
-        echo "Features that only this build or only the last one has: $(comm -3 "$storage/features" "$stage/features" | tr -d '\t' | paste -sd ' ' -)" >&3
+    if [ -f "$last_features" ]; then
+        echo "Features that only this build or only the last one has: $(comm -3 "$last_features" "$stage/features" | tr -d '\t' | paste -sd ' ' -)" >&3
     fi
 elif [ "$installed" = 0 ] && [ -n "$links" ] && ! cmp -s "$links" "$storage/core-links.rs"; then
     echo "Compiling part of the Android host again, because the edit changed the code that this app links." >&3
@@ -1068,7 +1074,7 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
                 --target "$rust_target" --message-format=json-render-diagnostics
         )
     fi
-    [ "$installed" = 1 ] || { : > "$compiled" && cp "$stage/features" "$storage/features"; }
+    [ "$installed" = 1 ] || { : > "$compiled" && cp "$stage/features" "$last_features"; }
     strip_library android
 
     delivery_library

@@ -5,14 +5,14 @@ component App:
   state stage = 0
   action advance:
     stage = stage + 1
-  derive hard = FitAction(id="hard", titles=["Beaucoup trop difficile", "Trop\ndifficile"], symbol=some("minus"))
-  derive easy = FitAction(id="easy", titles=["Trop facile", "Trop\nfacile"], symbol=none)
-  derive choices = stage == 0 || stage == 3 ? [hard, easy] : (stage == 1 ? [easy, hard] : [hard])
+  derive hard = FitAction(id="hard", titles=["Beaucoup trop difficile", "Trop\ndifficile"], disabled=(stage == 1), symbol=some("minus"))
+  derive easy = FitAction(id="easy", titles=["Trop facile", "Trop\nfacile"], disabled=false, symbol=none)
+  derive choices = stage <= 2 || stage == 5 ? [hard, easy] : (stage == 3 ? [easy, hard] : [hard])
   action choose(value: string):
     picked = value
   view:
     column:
       fit-actions items=choices activated=choose width="100%" min-height=1 testId="row"
       fit-actions items=[hard, easy] tabindex=-1 width="100%" min-height=1 testId="aside"
-      button "Next" press=advance disabled=(stage == 3) testId="next"
+      button "Next" press=advance disabled=(stage == 5) testId="next"
       text picked testId="picked"

@@ -10,7 +10,12 @@ pub const MAC_STANDALONE: &str = "Live queries from rust.module.package need a s
 pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build with the direct profile. Build from source without a host pack. Add `--release` for an unsigned release.";
 
 /// The crate that answers live queries. One in `rust/` has fixed answers instead.
+/// A drawing-only crate (`export_draw!` without `export!`) beside compiled app code draws its
+/// canvas without answering data queries.
 pub fn package<'a>(app: &Path, manifest: &'a contract::Manifest) -> Option<&'a str> {
+    if app_code::file(app).is_some() && app_code::drawing_only_module(app) {
+        return None;
+    }
     let package = manifest.json.pointer("/rust/module/package")?.as_str()?;
     unanswered(app).then_some(package)
 }
