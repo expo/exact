@@ -90,6 +90,7 @@ pub struct Packages {
     notification_shows: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
+    call_launch: String,
     push_handlers: String,
     /// The only package allowed to resolve a Spotlight selection.
     pub(super) spotlight: Option<String>,
@@ -728,7 +729,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, push registration, playback levels or app.spotlight");
+            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, push registration, callEvents, playback levels or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -1156,7 +1157,11 @@ impl Packages {
             )
             .unwrap();
             if !separate {
-                registry.push_str(LAUNCH_HOST);
+                if self.call_launch.is_empty() {
+                    registry.push_str(LAUNCH_HOST);
+                } else {
+                    writeln!(registry, "@MainActor func launchAppModules(_ host: AppModuleHost) {{\n  let resolve = host.module\n  launchRegisteredModules(resolve)\n{}}}", self.call_launch).unwrap();
+                }
             }
         }
         if self.push_registration() {

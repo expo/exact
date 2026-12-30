@@ -139,3 +139,73 @@ fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
         assert_eq!(result.status.success(), passes, "{name}: {result:?}");
     }
 }
+
+/// The app gets the code `busy` for each, so only the log tells the author what to change.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_mac_presentation_names_its_cause_in_the_log() {
+    let runtime = root().join("modules/apple-runtime");
+    let dir = tempfile::tempdir().unwrap();
+    let swift = |args: &[&str], sources: &[&str]| {
+        let result = std::process::Command::new("xcrun")
+            .current_dir(dir.path())
+            .args(["swiftc", "-swift-version", "6", "-parse-as-library"])
+            .args(args)
+            .args(sources.iter().map(|file| runtime.join(file)))
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    };
+    let test = root().join("apple/tool/tests/PresentationRefusalTest.swift");
+    let files = root().join("apple/image-pipeline/ExactAppFiles.swift");
+    let picked = root().join("apple/scene/PickedFiles.swift");
+    swift(
+        &[
+            "-emit-module",
+            "-emit-object",
+            "-module-name",
+            "ExactModules",
+            "-o",
+            "ExactModules.o",
+        ],
+        &["ExactModules.swift"],
+    );
+    swift(
+        &[
+            "-I",
+            ".",
+            "ExactModules.o",
+            test.to_str().unwrap(),
+            files.to_str().unwrap(),
+            picked.to_str().unwrap(),
+            "-o",
+            "refusals",
+        ],
+        &[
+            "ExactAppModules.swift",
+            "ExactSDK.swift",
+            "ExactTemporaryFiles.swift",
+            "ExactFileSnapshot.swift",
+            "ExactPickedFiles.swift",
+        ],
+    );
+    let result = std::process::Command::new(dir.path().join("refusals"))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let log = String::from_utf8_lossy(&result.stderr);
+    let named: Vec<_> = log
+        .lines()
+        .filter_map(|line| line.split_once("Exact refused the screen of a module: "))
+        .map(|(_, cause)| cause)
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "the window is hidden or minimized. --exact-background hides it.",
+            "another app is active.",
+            "the window already has a sheet.",
+        ],
+        "{log}"
+    );
+}

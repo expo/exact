@@ -47,6 +47,21 @@ pub fn two_states(plan: &Plan) -> bool {
         })
 }
 
+/// Whether an element can be a toolbar or a grid, whose keys a desktop host supplies.
+pub fn key_groups(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        let mut found = false;
+        b.is_prop(crate::vocab::PropId::AccessibilityRole)
+            && (!closed_words(plan, &b, |words| {
+                found |= words.split_ascii_whitespace().any(|word| {
+                    ["toolbar", "grid"]
+                        .iter()
+                        .any(|role| word.eq_ignore_ascii_case(role))
+                });
+            }) || found)
+    })
+}
+
 /// Whether a button or link opens a hint.
 pub fn interest_hints(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Interestfor)

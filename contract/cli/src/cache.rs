@@ -30,6 +30,7 @@ pub(crate) struct LoweredKey {
     pub(crate) tier: contract_lower::ComponentTier,
     pub(crate) host: Option<String>,
     pub(crate) web_target: bool,
+    pub(crate) web_mounted_references: bool,
     pub(crate) declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
 }
 

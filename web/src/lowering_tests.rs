@@ -519,3 +519,61 @@ fn witness_reuses_a_refused_input_only_at_the_same_depth() {
         Some(first)
     );
 }
+
+#[test]
+fn scroll_binding_cannot_fold_a_component_argument() {
+    use exact_kernel_style::PropId;
+    let raw = contract::compile_at_tier(
+        r#"component App:
+  view:
+    column:
+      Pane(offset=10)
+      Pane(offset=20)
+component Pane(offset: number):
+  view:
+    scroll height=80 scrollTop=offset:
+      view height=200
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let binding = plan
+        .view_bindings()
+        .find(|b| crate::grouped::is_prop(b, PropId::ScrollTop))
+        .unwrap();
+    assert!(super::lower(&plan, binding.expr).is_err());
+}
+
+#[test]
+fn scroll_binding_omits_empty_offsets_and_keeps_zero() {
+    use exact_kernel_style::PropId;
+    let raw =
+        contract::compile("component App:\n  view:\n    scroll height=80 scrollTop=0\n").unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let code = plan
+        .view_bindings()
+        .find(|b| crate::grouped::is_prop(b, PropId::ScrollTop))
+        .unwrap()
+        .expr;
+    for prop in [PropId::ScrollTop, PropId::ScrollLeft] {
+        let emit = |value, kept: &str| {
+            crate::projection::props::expression_scoped(
+                &plan,
+                0,
+                prop,
+                code,
+                value,
+                "div",
+                crate::projection::nodes::HTML,
+                &Default::default(),
+                &mut Default::default(),
+                |_, _| Ok(kept.into()),
+            )
+            .unwrap()
+        };
+        assert_eq!(emit("", "wrapped()"), "...{}");
+        assert_eq!(emit("0", ""), "...{}");
+        assert_eq!(emit("0", "0"), format!("'{}':0", prop.name()));
+    }
+}

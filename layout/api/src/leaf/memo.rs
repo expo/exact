@@ -35,7 +35,9 @@ pub(super) fn lookup_memo(
         if memo.last_w == w.raw()
             && baseline_safe(memo.last_baseline, memo.last_block_cap, known[1])
         {
-            return Some(metrics(w, U::from_raw(memo.last_h), memo.last_baseline));
+            let mut out = metrics(w, U::from_raw(memo.last_h), memo.last_baseline);
+            out.widest_line = U::from_raw(memo.last_line);
+            return Some(out);
         }
     }
     if !baseline_safe(memo.nat_baseline, memo.nat_block_cap, known[1]) {
@@ -92,6 +94,7 @@ pub(super) fn record_memo(
         memo.last_h = nat_h;
         memo.last_baseline = baseline;
         memo.last_block_cap = cap;
+        memo.last_line = m.widest_line.raw();
         let Some(floor) = inv.filter(|&f| f <= w && cap == NO_LEAF_UNIT) else {
             return;
         };
