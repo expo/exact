@@ -49,6 +49,10 @@ impl Output for Out {
     fn describe(&self, _text: String) {
         // The Windows accessibility tree uses the canvas's aria-label.
     }
+
+    fn caret(&self, _place: [f32; 3]) {
+        // The host passes on no drafts, whose list of words would go there.
+    }
 }
 
 struct Live {

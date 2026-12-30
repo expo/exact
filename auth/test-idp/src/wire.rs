@@ -34,7 +34,7 @@ impl Response {
     }
 }
 
-fn read_request(stream: &TcpStream) -> Option<Request> {
+fn read_request(stream: &TcpStream, upgrade: &mut Option<String>) -> Option<Request> {
     let mut reader = BufReader::new(stream);
     let mut head = Vec::new();
     let mut limited = reader.by_ref().take(LIMIT as u64);
@@ -63,6 +63,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         return None;
     }
     let value = |name| std::str::from_utf8(header(name).next()?.value).ok();
+    *upgrade = value("sec-websocket-key").map(str::to_owned);
     let content = value("content-type").and_then(|value| value.split(';').next());
     let sent = |kind| content.is_some_and(|c| c.trim().eq_ignore_ascii_case(kind));
     let (form, json) = (sent(FORM), sent("application/json"));
@@ -82,12 +83,12 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
 
 /// Read one request from `stream`: `None` when the stream cannot be given its timeouts, and
 /// `Some(None)` when what arrived is not a request the fixture reads.
-pub fn read(stream: &TcpStream) -> Option<Option<Request>> {
+pub fn read(stream: &TcpStream, upgrade: &mut Option<String>) -> Option<Option<Request>> {
     let timeout = Some(Duration::from_secs(2));
     if stream.set_read_timeout(timeout).is_err() || stream.set_write_timeout(timeout).is_err() {
         return None;
     }
-    Some(read_request(stream))
+    Some(read_request(stream, upgrade))
 }
 
 pub fn bad_request() -> Response {

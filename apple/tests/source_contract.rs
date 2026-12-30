@@ -36,6 +36,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "calendar",
     "uniform",
     "confirmation",
+    "departure",
     "display-corner",
     "embedding",
     "excerpt",
