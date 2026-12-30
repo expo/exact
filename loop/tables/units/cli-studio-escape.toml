@@ -1,0 +1,18 @@
+check = "cargo test -p exact-cli --test all -- --ignored --exact studio::escape_dismisses_only_the_mac_sheet"
+
+builds = "Studio builds the Mac and iOS previews of the navigation app."
+exclusive = ["build-directory", "simulator"]
+simulator_slots = 1
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-cli"
+paths = ["cli", "studio", "session", "host/macos", "apple", "apps/apple-navigation"]
+requires = [
+    'test "$EXACT_UNATTENDED_MAC" = 1',
+    "swift -e 'import AppKit\nexit(CGPreflightPostEventAccess() ? 0 : 1)'",
+    "xcrun --find simctl",
+]
+
+reason = "Set EXACT_UNATTENDED_MAC only on a dedicated test desktop. This test posts Escape to the Mac preview and checks that the phone sheet stays open."

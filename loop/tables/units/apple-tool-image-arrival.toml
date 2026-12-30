@@ -1,0 +1,12 @@
+check = "cargo test -p exact-apple-tool --test images -- --ignored --nocapture --exact reuse::image_arrival_belongs_to_the_requested_row"
+
+exclusive = ["simulator"]
+simulator_slots = 1
+
+gate = false
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["apple/tool", "apple/swift", "apple/image-pipeline"]
+requires = ["xcrun --find simctl"]
+
+reason = "Scroll recycled image rows against a slow server and check that each response reaches its requested row."

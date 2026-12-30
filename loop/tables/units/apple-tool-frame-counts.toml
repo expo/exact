@@ -1,0 +1,13 @@
+check = "cargo test -p exact-apple-tool --test clock_selection -- --ignored --nocapture --exact frame_counts_in_a_release_app"
+
+builds = "Build both release apps with the window counter fixture."
+exclusive = ["simulator", "build:apple-session"]
+simulator_slots = 1
+
+gate = false
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["apple", "scene", "engine", "apps/hello/app.json"]
+requires = ["xcrun --find simctl"]
+
+reason = "Read the release window counters with frame health reporting off and after clearing a report."

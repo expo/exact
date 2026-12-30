@@ -1,0 +1,12 @@
+check = "cargo test -p exact-cli --test all -- --ignored --exact process::android_press::seeded_android_element_actions_use_the_names_talkback_offers"
+
+builds = "Build and install the element actions APK on the selected emulator."
+exclusive = ["build:android-tool-apk"]
+
+gate = false
+platform = "macos"
+package = "exact-cli"
+paths = ["cli", "android"]
+requires = ['case "$ANDROID_SERIAL" in emulator-*) adb -s "$ANDROID_SERIAL" get-state | grep -qx device ;; *) exit 1 ;; esac']
+
+reason = "Run element actions by their TalkBack names on the emulator selected by ANDROID_SERIAL. Verify the visible result and the refusal for unavailable actions."
