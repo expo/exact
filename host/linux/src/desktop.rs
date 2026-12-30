@@ -84,15 +84,8 @@ mod tray;
 mod turn;
 /// The build gives an app that reads the orientation to no presenter without the feature.
 #[cfg(not(feature = "orientation"))]
-mod turn {
-    pub(super) enum Door {}
-
-    impl Door {
-        pub fn follow(&self) -> u32 {
-            match *self {}
-        }
-    }
-}
+#[path = "desktop/no_turn.rs"]
+mod turn;
 #[cfg(feature = "uniform")]
 mod uniform;
 #[cfg(feature = "signed-updates")]
