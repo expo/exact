@@ -1152,14 +1152,18 @@ fn allows_route(
     })
 }
 
-/// The sheet routes whose visits can show this keyed page. The compiler inlines navigation
-/// attributes at each call, so the enclosing arms include the guards at that call.
+/// The routes among `of` whose visits can show this keyed page. The compiler inlines navigation
+/// attributes at each call, so the enclosing arms include the guards at that call. The list is
+/// empty for a page outside a loop over a stack.
 #[cfg(not(exact_core_no_std))]
-fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
-    use exact_plan::{RegionKind, RoutePresentation::*, Stdlib};
+pub fn page_routes<'p>(
+    plan: &'p Plan,
+    node: &NodesRow,
+    of: impl Fn(&&RoutesRow) -> bool,
+) -> Vec<&'p RoutesRow> {
+    use exact_plan::{RegionKind, Stdlib};
     use Opcode::{Call, Field, LoadItem, LoadSlot, Return};
-    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
-    let mut routes: Vec<_> = plan.routes.iter().filter(sheet).collect();
+    let mut routes: Vec<_> = plan.routes.iter().filter(of).collect();
     let around = |arm| {
         core::iter::successors(arm, |&arm| plan.region(plan.arm(arm).region).arm)
             .map(|arm| (arm, plan.region(plan.arm(arm).region)))
@@ -1214,7 +1218,9 @@ pub fn limited_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow>
     {
         return Vec::new();
     }
-    let routes = page_routes(plan, node);
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+    let routes = page_routes(plan, node, sheet);
     if routes.iter().any(|r| plan.sheet_stops(r).next().is_none()) {
         return Vec::new();
     }

@@ -468,6 +468,21 @@ pub fn turns_flat(plan: &Plan, b: &BindingsRow) -> bool {
     angles::<ROTATION_GUARDS>(plan, b, true).is_some()
 }
 
+/// Whether only the condition refuses a rotation that chooses between literal flat angles.
+pub fn refuses_condition(plan: &Plan, site: crate::AdmissionSite) -> bool {
+    use Angles::{Moving, Still};
+    let crate::AdmissionSite::NodeBinding(node, id) = site else {
+        return false;
+    };
+    let b = plan.binding(id);
+    crate::literal_value(plan, &b).is_none()
+        && matches!(
+            angles::<ROTATION_GUARDS>(plan, &b, true),
+            Some(Moving | Still)
+        )
+        && !scalar_choice::<ROTATION_GUARDS>(plan, plan.node(node).arm, &b, true, false)
+}
+
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.kind == BindingKind::Style
         && (binding.id == StyleId::Scale as u16

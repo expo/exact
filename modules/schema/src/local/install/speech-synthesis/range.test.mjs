@@ -19,6 +19,8 @@ async function readAlong(seed) {
   const idle = {utterance: "", charIndex: 0, charLength: 0, paused: false};
   assert.deepEqual(await take(), idle);
   const tea = reader.speak({text: "🍵を飲む", lang: "ja-JP"});
+  assert.throws(() => reader.speak({text: "tea", lang: "en", audioSession: "ambient"}), {code: "invalidArgument"});
+  assert.equal(cancels, 0);
   const first = current;
   first.onstart();
   assert.equal(first.lang, "ja-JP");

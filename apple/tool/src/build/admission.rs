@@ -171,6 +171,10 @@ pub(super) fn admit(
         if let Some(account) = origin.as_mut().filter(|o| o.account_sources) {
             account.account_secrets = super::app_secrets(app_bytecode.as_deref());
         }
+        if !compile_only {
+            exact_apple_stamp::classify::alarm_countdown(app_dir, &compiled.0, false)
+                .map_err(Failure::check)?;
+        }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
             publication::check_extensions(app_dir, manifest, &compiled.0, shares)?;

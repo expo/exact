@@ -81,6 +81,11 @@ pub fn check_ios_product(
         refusals.push(app_error(Some("app.rs".into()), message, None));
     }
     let standalone = !is_origin && !canvas && !has_world;
+    if release || !standalone || build::widgets::alarms::other_widgets(&manifest) {
+        if let Err(message) = classify::alarm_countdown(app_dir, plan, false) {
+            refusals.push(app_error(Some("local/alarms".into()), message, None));
+        }
+    }
     if let Err(message) = build::widgets::check(&manifest, plan, standalone) {
         refusals.push(app_error(Some("controls".into()), message, None));
     }

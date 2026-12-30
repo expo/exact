@@ -616,10 +616,10 @@ component App:
 #[test]
 fn only_an_app_that_hears_the_microphone_asks_to_record() {
     let dir = tempfile::tempdir().unwrap();
-    let stage = |name: &str, manifest: &str, body: &str| {
+    let stage = |name: &str, provider: &str, manifest: &str, body: &str| {
         let app = dir.path().join(name);
-        let module = app.join("modules/microphone");
-        for (file, text) in exact_module_schema::local::install::files("microphone").unwrap() {
+        let module = app.join("modules").join(provider);
+        for (file, text) in exact_module_schema::local::install::files(provider).unwrap() {
             let file = module.join(file);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
@@ -633,6 +633,7 @@ fn only_an_app_that_hears_the_microphone_asks_to_record() {
     };
     let hears = stage(
         "hears",
+        "microphone",
         r#","packages":["local/microphone"],"grants":["media.microphone"],"android":{"permissions":["android.permission.RECORD_AUDIO"]}"#,
         r#"use openMicrophone from "local/microphone"
 component App:
@@ -654,11 +655,34 @@ component App:
         r#""local/microphone/openMicrophone" -> setOf<String>("android.permission.RECORD_AUDIO")"#;
     assert!(calls.contains(prompt), "{calls}");
 
-    let silent = stage("silent", "", "component App:\n  view:\n    text \"Hi\"\n");
+    let commands = stage(
+        "commands",
+        "speech",
+        r#","packages":["local/speech"],"grants":["media.microphone","speech.recognize"],"android":{"permissions":["android.permission.RECORD_AUDIO"]}"#,
+        include_str!("../../../../modules/schema/src/local/install/speech/commands.contract"),
+    );
+    let manifest = std::fs::read_to_string(commands.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(
+        manifest
+            .matches("android.speech.RecognitionService")
+            .count(),
+        1
+    );
+    assert!(manifest.contains("android.permission.RECORD_AUDIO"));
+    assert!(!manifest.contains("TTS_SERVICE"));
+
+    let silent = stage(
+        "silent",
+        "microphone",
+        "",
+        "component App:\n  view:\n    text \"Hi\"\n",
+    );
     for entry in std::fs::read_dir(silent).into_iter().flatten() {
         let text = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
         assert!(
-            !text.contains("RECORD_AUDIO") && !text.contains("microphone"),
+            !text.contains("RECORD_AUDIO")
+                && !text.contains("microphone")
+                && !text.contains("RecognitionService"),
             "{text}"
         );
     }
