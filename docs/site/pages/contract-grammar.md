@@ -1512,7 +1512,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
-In a standalone iOS or macOS app, the size of an inline video and its `object-fit` tell the player how much detail an HLS picture needs. For short clips on Android, iOS and macOS, ask to start with the sharpest rendition that fits:
+On Android and in standalone iOS and macOS apps, use `-exact-video-start="best"` to request the sharpest HLS rendition that fits the video’s box and `object-fit` at the start of a clip.
 
 ```text
 video clip.url -exact-video-start="best" autoplay=true muted=true playsinline=true width="100%" height="100%" object-fit="contain"
@@ -1522,7 +1522,7 @@ The player can still switch down on a slow connection. Omit the attribute to let
 
 On Android, use an HTTPS `.m3u8` master with up to eight renditions on the same server. Each needs a `RESOLUTION`. For example, with 180p, 360p and 540p versions of a landscape clip, a 640 × 360 pixel box starts at 360p. The player can switch above or below that size later. On a metered connection Android keeps the ordinary start. On an unmetered connection the app reads the master before playback. If the order changes, it serves the master once on loopback. The player still fetches the media from the original server.
 
-On iOS and macOS, use this preference with a simple `.m3u8` playlist for an unencrypted recording. Before playback, the app reads the master and up to eight media playlists on the same server to check for encryption. That can add a round trip before the first frame. Files, live or protected streams, separate audio groups, and expensive or constrained connections keep the ordinary start. External playback uses the original URL.
+In standalone iOS and macOS apps, the player also uses the inline picture size as a preferred limit during playback. Use this preference with a simple `.m3u8` playlist for an unencrypted recording. Before playback, the app reads the master and up to eight media playlists on the same server to check for encryption. That can add a round trip before the first frame. Files, live or protected streams, separate audio groups, and expensive or constrained connections keep the ordinary start. External playback uses the original URL.
 
 On the web, jumping in a long `video` or `audio` needs a server that [sends parts of a file](../../@main/web/REFERENCE.md#deployment). From one that always sends the whole file, Chrome starts again at 0:00.
 

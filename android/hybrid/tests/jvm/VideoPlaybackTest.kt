@@ -28,7 +28,7 @@ internal object VideoPlaybackTest {
     private const val CONTROLS = 1 shl 5
     private const val BACKGROUND = 1 shl 6
     private const val BEST = 1 shl 11
-    private const val TICKS = 1 shl 12
+    private const val TICKS = 1 shl 13
     private const val STACKED = 1 shl 9
     private const val PART = 1 shl 10
 
@@ -515,7 +515,7 @@ internal object VideoPlaybackTest {
     private fun eventsWithoutTimes() {
         val clip = Clip {
             hear()
-            row(PLAYING)
+            row(PLAYING or (1 shl 12))
         }
         clip.player.prepare()
         check(!clip.heard.ticking) { "the clock runs without a handler" }

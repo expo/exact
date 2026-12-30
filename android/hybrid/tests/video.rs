@@ -268,7 +268,7 @@ mod video_tests {
             .upserts;
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].flags >> 11, 1);
-        assert_eq!(rows[1].flags >> 11, 2);
+        assert_eq!(rows[1].flags >> 11, 0b100);
     }
 
     const VIDEO_APP: &str = r##"
@@ -1384,7 +1384,7 @@ fn a_video_sends_the_times_of_its_part_after_its_source() {
     let rows = first.video.unwrap().upserts;
     assert_eq!(rows[0].src, part(1.5));
     // Bit 10 names the part. The clock of `timeupdate` has a bit of its own.
-    assert_eq!(rows[0].flags >> 10, 5);
+    assert_eq!(rows[0].flags >> 10, 0b1001);
     assert_eq!(rows[1].src, "assets/whole.mp4");
     assert_eq!(rows[1].flags >> 10, 0);
     let next = mirror.by_test_id("next").unwrap();

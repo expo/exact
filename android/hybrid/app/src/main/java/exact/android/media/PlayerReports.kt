@@ -46,7 +46,7 @@ internal class PlayerReports(
         val old = players[node]
         if (old?.generation == generation && old.source == source) return
         old?.rest()
-        players[node] = Player(node, generation, source, flags and TICKS != 0, position)
+        players[node] = Player(node, generation, source, flags and PLAYER_TICKS != 0, position)
     }
 
     fun drop(node: Int) {
@@ -206,8 +206,6 @@ internal class PlayerReports(
         const val DURATION = 57
         const val PLAYING = 72
 
-        /** `PLAYER_TICKS` in `android/hybrid/src/player.rs`. */
-        private const val TICKS = 1 shl 12
         private const val TICK_MS = 250L
     }
 }

@@ -8,6 +8,11 @@ import exact.android.images.AppFiles
 import java.io.FileDescriptor
 import java.io.FileInputStream
 
+// VideoMedia uses bits 0 through 12. Android adds the listener bit to audio and video rows.
+internal const val VIDEO_BEST = 1 shl 11
+internal const val VIDEO_AUTOMATIC = 1 shl 12
+internal const val PLAYER_TICKS = 1 shl 13
+
 /**
  * Follows the moves of one player. Android makes one at a time. Of the moves that come during it, Android
  * makes only the last, if that goes elsewhere.

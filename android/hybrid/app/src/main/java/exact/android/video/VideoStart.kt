@@ -1,6 +1,7 @@
 package exact.android
 
 import android.content.Context
+import android.media.MediaPlayer
 import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
@@ -13,8 +14,33 @@ import kotlin.concurrent.thread
 
 internal const val VIDEO_START = true
 
+internal fun startPlayer(): MediaPlayer = StartPlayer()
+
+internal class StartPlayer : MediaPlayer() {
+    private var cancel: (() -> Unit)? = null
+    private var retired = false
+
+    @Synchronized fun track(close: (() -> Unit)?): Boolean {
+        if (retired) return false
+        cancel = close
+        return true
+    }
+
+    override fun release() {
+        val close = synchronized(this) {
+            retired = true
+            cancel.also { cancel = null }
+        }
+        try {
+            close?.invoke()
+        } finally {
+            super.release()
+        }
+    }
+}
+
 /** Android starts at the bandwidth listed first, then measures the connection itself. */
-internal fun startVideo(
+internal fun MediaPlayer.startVideo(
     context: Context, url: String, width: Int, height: Int, fit: Int, ready: (String) -> Unit,
 ) {
     val source = android.net.Uri.parse(url).normalizeScheme().toString()
@@ -23,22 +49,23 @@ internal fun startVideo(
         uri.userInfo != null || !uri.path.endsWith(".m3u8", true) || width <= 0 || height <= 0
     ) return ready(source)
 
+    val player = this as StartPlayer
     val main = Handler(Looper.getMainLooper())
     thread(name = "HLS start") {
         val master = try {
             val network = context.getSystemService(ConnectivityManager::class.java)
-            firstVariant(uri, width, height, fit) { network == null || network.isActiveNetworkMetered }
+            player.firstVariant(uri, width, height, fit) { network == null || network.isActiveNetworkMetered }
         } catch (_: Exception) {
             null
         }
         if (master == null) main.post { ready(source) }
-        else serveMaster(master, source) { url -> main.post { ready(url) } }
+        else player.serveMaster(master, source) { url -> main.post { ready(url) } }
     }
 }
 
 private class Variant(val pixels: Long, val fits: Boolean, val lines: String)
 
-internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int, metered: () -> Boolean): String? {
+internal fun StartPlayer.firstVariant(uri: URI, width: Int, height: Int, fit: Int, metered: () -> Boolean): String? {
     if (metered()) return null
     val deadline = System.nanoTime() + 2_000_000_000L
     val request = uri.toURL().openConnection() as HttpURLConnection
@@ -46,6 +73,7 @@ internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int, metered: 
         request.connectTimeout = 2000
         request.readTimeout = 2000
         request.instanceFollowRedirects = false
+        if (!track(request::disconnect)) return null
         if (request.responseCode != 200) return null
         request.inputStream.use { input ->
             val bytes = ByteArray(128 * 1024 + 1)
@@ -60,9 +88,16 @@ internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int, metered: 
             String(bytes, 0, size, Charsets.UTF_8)
         }
     } finally {
+        track(null)
         request.disconnect()
     }
     if (metered()) return null
+    return orderMaster(uri, text, width, height, fit)
+}
+
+private fun URI.effectivePort() = if (port >= 0) port else if (scheme.equals("https", true)) 443 else 80
+
+internal fun orderMaster(uri: URI, text: String, width: Int, height: Int, fit: Int): String? {
     val lines = text.lineSequence().filter { it.isNotBlank() }.iterator()
     if (!lines.hasNext() || lines.next() != "#EXTM3U") return null
     val header = StringBuilder("#EXTM3U\n")
@@ -81,7 +116,9 @@ internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int, metered: 
         val path = lines.next()
         if (w <= 0 || h <= 0 || path.startsWith('#')) return null
         val url = uri.resolve(path)
-        if (!url.scheme.equals(uri.scheme, ignoreCase = true) || url.rawAuthority != uri.rawAuthority) return null
+        if (url.userInfo != null || !url.scheme.equals(uri.scheme, true) ||
+            !url.host.equals(uri.host, true) || url.effectivePort() != uri.effectivePort()
+        ) return null
         val fits = if (fit == 3) w <= width || h <= height else w <= width && h <= height
         val link = url.toString().replaceBefore(':', uri.scheme)
         variants.add(Variant(w.toLong() * h, fits, "$tag\n$link\n"))
@@ -94,7 +131,7 @@ internal fun firstVariant(uri: URI, width: Int, height: Int, fit: Int, metered: 
 }
 
 /** MediaPlayer needs an HTTP URL for HLS. Only the master passes through this one-use socket. */
-internal fun serveMaster(master: String, original: String, ready: (String) -> Unit) {
+internal fun StartPlayer.serveMaster(master: String, original: String, ready: (String) -> Unit) {
     val server = try {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
     } catch (_: Exception) {
@@ -102,31 +139,48 @@ internal fun serveMaster(master: String, original: String, ready: (String) -> Un
     }
     server.use {
         val path = "/${UUID.randomUUID()}.m3u8"
-        ready("http://127.0.0.1:${server.localPort}$path")
         try {
-            server.soTimeout = 5000
-            server.accept().use { client ->
-                client.soTimeout = 1000
-                val input = client.getInputStream().buffered()
-                val deadline = System.nanoTime() + 1_000_000_000L
-                val request = StringBuilder()
-                while (request.length < 8192 && !request.endsWith("\r\n\r\n")) {
-                    if (System.nanoTime() > deadline) return
-                    val byte = input.read()
-                    if (byte < 0) return
-                    request.append(byte.toChar())
+            val bytes = master.toByteArray()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            if (!track(server::close)) return
+            ready("http://127.0.0.1:${server.localPort}$path")
+            while (true) {
+                val left = deadline - System.nanoTime()
+                if (left <= 0) return
+                server.soTimeout = (left / 1_000_000).toInt().coerceAtLeast(1)
+                server.accept().use { client ->
+                    if (!track(client::close)) return
+                    if (!client.probe(path, bytes)) return
                 }
-                if (!request.startsWith("GET $path HTTP/")) return
-                val bytes = master.toByteArray()
-                val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\n" +
-                    "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
-                client.getOutputStream().apply {
-                    write(headers.toByteArray())
-                    write(bytes)
-                }
+                if (!track(server::close)) return
             }
         } catch (_: java.io.IOException) {
-            // A player released before preparation may never ask for its master.
+            // Releasing the player closes the socket even while accept or read is blocked.
+        } finally {
+            track(null)
         }
     }
+}
+
+/** Only a HEAD probe leaves the master available for a subsequent GET. */
+private fun java.net.Socket.probe(path: String, bytes: ByteArray): Boolean {
+    soTimeout = 1000
+    val input = getInputStream().buffered()
+    val deadline = System.nanoTime() + 1_000_000_000L
+    val request = StringBuilder()
+    while (!request.endsWith("\r\n\r\n")) {
+        if (request.length >= 8192 || System.nanoTime() > deadline) return false
+        val byte = input.read()
+        if (byte < 0) return false
+        request.append(byte.toChar())
+    }
+    val head = request.startsWith("HEAD $path HTTP/")
+    if (!head && !request.startsWith("GET $path HTTP/")) return false
+    val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\n" +
+        "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+    getOutputStream().apply {
+        write(headers.toByteArray())
+        if (!head) write(bytes)
+    }
+    return head
 }

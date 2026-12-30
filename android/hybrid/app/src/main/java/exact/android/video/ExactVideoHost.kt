@@ -57,7 +57,7 @@ internal class ExactVideoHost(
         /** `disablepictureinpicture` keeps the video on its page. */
         val stays: Boolean get() = (flags and (1 shl 8)) != 0
         val stacked: Boolean get() = VIDEO_ALPHA && (flags and (1 shl 9)) != 0
-        val automatic: Boolean get() = (flags and (1 shl 12)) != 0
+        val automatic: Boolean get() = (flags and VIDEO_AUTOMATIC) != 0
 
         /** A pause in the floating window lasts until Play or a new source. */
         fun keepPause(value: PlaybackOverride?, previousPaused: Boolean = paused): PlaybackOverride? = when {
@@ -1202,7 +1202,8 @@ internal class ExactVideoHost(
         val surface = surfaceOf(binding) ?: return
         if (spec.src.isEmpty()) return
 
-        val mp = MediaPlayer()
+        val best = VIDEO_START && spec.flags and VIDEO_BEST != 0 && !spec.bundled && !spec.src.startsWith("app:/")
+        val mp = if (VIDEO_START && best) startPlayer() else MediaPlayer()
         try {
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -1210,7 +1211,6 @@ internal class ExactVideoHost(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             )
-            val best = VIDEO_START && spec.flags and (1 shl 11) != 0 && !spec.bundled && !spec.src.startsWith("app:/")
             if (!best && !mp.open(context, spec.src, spec.bundled, ".mp4 .m4v", address)) {
                 mp.release()
                 if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
@@ -1301,7 +1301,7 @@ internal class ExactVideoHost(
             }
             binding.player = mp
             if (VIDEO_START && best) {
-                startVideo(context, address(spec.src).trim(), binding.widthPx, binding.heightPx, spec.fit) { url ->
+                mp.startVideo(context, address(spec.src).trim(), binding.widthPx, binding.heightPx, spec.fit) { url ->
                     if (binding.player !== mp || destroyed) return@startVideo
                     try {
                         mp.setDataSource(context, requireNotNull(webMediaUri(url)))
