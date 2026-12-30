@@ -709,7 +709,12 @@ pub(super) fn check_report(
             }
         }
         if host == "windows" {
-            for refusal in windows::check(app_dir, map, &plan) {
+            for refusal in windows::check(
+                app_dir,
+                map,
+                &plan,
+                request.args.get("host-pack").is_some_and(Option::is_some),
+            ) {
                 refuse(
                     refusal.message,
                     None,
@@ -899,6 +904,7 @@ pub(super) fn check_report(
             refuse(r.message, r.key, r.guidance, sites);
         }
         findings.append(&mut in_app_module);
+        admit::join_rotations(&mut findings);
         if (release || host == "ios" && exact_apple_tool::build::app_code::file(app_dir).is_some())
             && !findings.iter().any(is_error)
         {

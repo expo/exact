@@ -150,7 +150,7 @@ impl<'a> BarReads<'a> {
     pub(super) fn new(nav: &'a Navigation, sides: &'a Sides, scene: &'a Snapshot) -> Self {
         let mut above = BTreeSet::new();
         let backs = sides.chrome.values().map(|(c, _)| c.back);
-        for tip in backs.filter(|&n| n != 0).chain(nav.routes.keys().copied()) {
+        for tip in backs.filter(|&n| n != 0).chain(nav.bar_roots()) {
             let mut next = Some(tip);
             while let Some(node) = next.filter(|&n| above.insert(n)) {
                 next = scene.parent(node);

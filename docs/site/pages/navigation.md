@@ -697,7 +697,24 @@ routes nav:
     deck "/deck" Deck
 ```
 
-At `/`, a wide window shows the library and All Decks. On macOS the toolbar uses the All Decks header, with no Back button. A [wordmark](#what-a-header-becomes) stays centered over the detail and yields to the buttons when space runs short. A narrow window shows the library and its header first. Opening `/deck` replaces the default view. Back returns to `/` in one step. Opening `/all` explicitly gives All Decks its own visit even in a narrow window.
+At `/`, a wide window shows the library and All Decks. Put the [header](#what-a-header-becomes) first in the outer column of `Decks`. The [iPad example](../../@main/apple/tool/tests/navigation/panes/decks.contract) uses this header above a scrolling list.
+
+```text
+header:
+  button "Settings" press=settings
+  h2 "All Decks"
+  button "Add" press=add
+  input type="search" aria-label="Find decks" value=query input=search aria-controls="matches" searchResultsPlacement="detail"
+if query != "":
+  column id="matches":
+    text `Matches for ${query}` height=44
+```
+
+On iPad, the detail's navigation bar shows the title, buttons and search field without a Back button. Search results appear over the list in the same column. When you dismiss the Settings sheet, the list keeps its scroll position.
+
+On macOS the toolbar uses the All Decks header, with no Back button. The Mac toolbar keeps a [wordmark](#what-a-header-becomes) centered over the detail and gives the buttons priority when space runs short.
+
+A narrow window shows the library and its header first. Opening `/deck` replaces the default view. The deck stays open as the window narrows or widens. Back returns to `/` in one step. Opening `/all` explicitly gives All Decks its own visit even in a narrow window.
 
 The default leaves the URL and `top(nav)` at the library. In `Library`, mark the row for the current page using the split width and the route together.
 
@@ -711,7 +728,7 @@ Use an `outlet` and a direct child page without parameters, a guard, a presentat
 
 The component must work without route props, resources, mutations or values supplied by the list. Provide shared values from the app root. A guard on the split also protects its default. The default and an explicit visit have separate state.
 
-On the web and iPad the default shows its header and actions in the page. Windows refuses the empty pane. Android refuses the `splitCollapsed` call in this example.
+On the web the default shows its header and actions in the page. Windows refuses the empty pane. Android refuses the `splitCollapsed` call in this example.
 
 For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=Empty:` starts the list at 440 points. Drag its edge to give the list between 390 and 610 points. The article wraps to fit the remaining space. Opening another article keeps the chosen width. A smaller window can temporarily narrow the list.
 
@@ -798,6 +815,7 @@ component Compose:
 - Give the list an `id` and name it in `navigationScroll` on the split’s primary page. Keep the two names in sync if you compute them. The compiler refuses the style outside a split.
 - A row is selected when its `href` is the whole address of the first page in the next column. If two rows link there, or none does, no row is selected. A sheet or a page pushed by the detail leaves the selection and scroll position in place.
 - `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
+- On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
 - On a Mac, click a destination to give the list the keyboard. Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
 - On a Mac the list can also be the middle column of a nested split. The rows have the medium size, whatever “Sidebar icon size” says in System Settings. Typing a name does not select a row.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.

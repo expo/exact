@@ -78,6 +78,12 @@ impl Scope {
             } else {
                 format!("routeLocal({index},k).value")
             }
+        } else if plan.instance_value(id) {
+            if let Some(capture) = &self.derive_callees {
+                capture.borrow_mut().mark_route_slot(index)
+            } else {
+                format!("s{index}")
+            }
         } else {
             format!("s{index}")
         }
@@ -116,7 +122,7 @@ impl Scope {
     /// A condition takes no position in it.
     pub(crate) fn key_arguments(mut self, plan: &Plan, parent: &str) -> Self {
         let width = if indexed(plan) { 2 } else { 1 };
-        self.named_key = true;
+        self.named_frames = true;
         let outer = self.frames.iter_mut().rev().skip(1);
         for (i, (value, index, ..)) in outer.filter(|frame| frame.0.is_some()).enumerate() {
             *value = Some(format!("{parent}[{}]", i * width));
@@ -126,9 +132,9 @@ impl Scope {
         }
         self
     }
-    /// Component factories and flat keys bind row arguments by name.
+    /// Component factories, flat keys and proof scans bind row arguments by name.
     pub(crate) fn uses_route_frames(&self, plan: &Plan) -> bool {
-        !self.named_key && self.component_def.is_none() && crate::routes::joined(plan)
+        !self.named_frames && self.component_def.is_none() && crate::routes::joined(plan)
     }
     pub(super) fn visible_frames(&self) -> &[Frame] {
         &self.frames[..self.frames.len() - self.shift as usize]

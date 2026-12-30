@@ -9,7 +9,7 @@ use exact_game_core::Game;
 use exact_game_core::PointerPhase;
 use exact_game_input::PointerButton;
 use exact_game_native::{shared, Display, Event, Gpu, Next, Note, Renewal, Seed, Side};
-use exact_game_native::{Summary, World, VIEW};
+use exact_game_native::{Summary, Wake, World, VIEW};
 use exact_gpu_device::Presentation;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
@@ -725,6 +725,45 @@ fn seeded_play_that_keeps_every_frames_times_is_refused() {
 }
 
 // 14 (of the fixes). At rest the loop blocks: turns follow events, not time.
+
+#[test]
+fn a_consumer_can_request_a_tick_from_rest() -> Check {
+    let count = Count::default();
+    let mut world = world(STILL, None, Box::new(count.clone()))?;
+    let mut now = Duration::ZERO;
+    settle(&mut world, &mut now)?;
+    let frames = count.frames();
+    let before = world.sim().tick().0;
+    let (events, rx) = mpsc::channel();
+    let events = Arc::new(events);
+    let wake = Wake::new(&events);
+    now += Duration::from_secs(30);
+    let reader = world.reader();
+    let (sent, taken) = mpsc::channel();
+    world.consume(
+        reader,
+        Box::new(
+            move |sim: &exact_game_core::Sim, _: exact_game_session::Unread<'_>| {
+                sent.send(sim.tick().0).unwrap();
+            },
+        ),
+    );
+    assert!(wake.wake());
+    world.apply(rx.try_recv().unwrap())?;
+    assert_eq!(taken.try_recv().unwrap(), before);
+    assert_eq!(world.turn(now)?, Next::Wait);
+    for _ in 0..2 {
+        assert!(wake.request_tick());
+        world.apply(rx.try_recv().unwrap())?;
+    }
+    settle(&mut world, &mut now)?;
+    assert_eq!(world.sim().tick().0, before + 1);
+    assert_eq!(count.frames(), frames);
+    assert_eq!(taken.try_iter().last(), Some(before + 1));
+    drop(events);
+    assert!(!wake.request_tick());
+    Ok(())
+}
 
 fn blocks(seed: Option<Seed>) -> Check {
     // The bound, stated before the run: at most one turn and one idle turn an

@@ -480,6 +480,31 @@ pub mod wasm {
         })
     }
 
+    /// Allocates `length` 8-byte-aligned bytes in linear memory for a host-owned table.
+    pub fn alloc(length: usize) -> *mut u8 {
+        let size = length.max(8);
+        let Ok(layout) = std::alloc::Layout::from_size_align(size, 8) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: `size >= 8` and alignment 8 is a valid non-zero power of two.
+        unsafe { std::alloc::alloc(layout) }
+    }
+
+    /// Frees a buffer previously returned by `alloc` with the same `length`.
+    ///
+    /// # Safety
+    /// `ptr` must have been returned by `alloc(length)` and not yet freed.
+    pub unsafe fn free(ptr: *mut u8, length: usize) {
+        if ptr.is_null() {
+            return;
+        }
+        let size = length.max(8);
+        if let Ok(layout) = std::alloc::Layout::from_size_align(size, 8) {
+            // SAFETY: caller guarantees `ptr` came from `alloc(length)`.
+            unsafe { std::alloc::dealloc(ptr, layout) };
+        }
+    }
+
     /// # Safety
     /// `host` must point to a valid `abi::Host` in linear memory for the duration of this call.
     pub unsafe fn open<A: App>(host: *const abi::Host) -> *mut c_void {

@@ -69,6 +69,8 @@ mod ratios;
 mod scroll;
 #[path = "cold_and_general/sheets.rs"]
 mod sheets;
+#[path = "cold_and_general/shown_lines.rs"]
+mod shown_lines;
 #[path = "cold_and_general/sidebars.rs"]
 mod sidebars;
 #[path = "cold_and_general/sticky.rs"]

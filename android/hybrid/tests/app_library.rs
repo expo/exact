@@ -506,4 +506,134 @@ mod network {
         window.wait_text("201 ok");
         assert_eq!(writes.load(Ordering::SeqCst), 2);
     }
+
+    #[cfg(all(exact_app_direct, exact_local_calls, feature = "ibex-carrier"))]
+    #[test]
+    fn ts_mutation_uses_both_exact_http_and_exact_app_direct() {
+        use exact_js_api::direct::{DirectFunction, DirectParam, DirectReturn, DirectTrailer};
+
+        unsafe extern "C" fn scale_fn(
+            args: *const abi::DirectArg,
+            out: *mut std::ffi::c_void,
+        ) -> i32 {
+            out.cast::<f64>().write((*args).number * 3.0);
+            0
+        }
+
+        fn scale_spec() -> DirectFunction {
+            DirectFunction {
+                name: "scale".into(),
+                params: vec![DirectParam::Number],
+                ret: DirectReturn::Number,
+            }
+        }
+
+        unsafe extern "C" fn direct_entry(_: *const abi::Platform) -> *const abi::Library {
+            static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
+            LIBRARY.get_or_init(|| {
+                let digest = scale_spec().digest();
+                exact_app::library::<Probe>(
+                    exact_app::exports_with_functions(&[], &[("scale", digest.as_str())]),
+                    &[exact_app::Function(scale_fn as *const std::ffi::c_void)],
+                )
+            })
+        }
+
+        let source = r#"import { fetch } from "exact:http";
+import { scale } from "exact:app";
+function save(url) {
+    const reply = fetch(url, { method: "POST", body: "ok" });
+    return reply.status + ":" + scale(7);
+}
+export { save };"#;
+        let range = source.rfind("export {").unwrap()..source.len();
+        let bindings = vec![("save".to_owned(), "save".to_owned())];
+        let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &bindings)
+            .unwrap()
+            .with_http()
+            .with_direct_app();
+        let trailer = DirectTrailer {
+            tables: Vec::new(),
+            functions: vec![scale_spec()],
+        };
+        let ibc = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+            .unwrap()
+            .with_fetch_grants(&["net.fetch https://127.0.0.1:4433".into()])
+            .with_direct_trailer(&trailer)
+            .bytes;
+
+        let plan = contract::compile(
+            r#"component App:
+  mutation saved as shape string
+  action go:
+    send saved = save("https://127.0.0.1:4433/items")
+  view:
+    column:
+      button "Save" press=go testId="save"
+      text `${saved ?? "idle"}`
+"#,
+        )
+        .unwrap()
+        .encode();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan,
+            1,
+            Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc),
+        )
+        .unwrap();
+        let (tx, wakes) = mpsc::channel::<()>();
+        let tx = Mutex::new(tx);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        let read = AtomicBool::new(false);
+        session.install_app_http(
+            Arc::new(move |step, _id, _data| match step {
+                Step::Open | Step::Close => None,
+                Step::Write => Some(Vec::new()),
+                Step::Head => {
+                    Some(encode_http_headers(&[(":status".into(), "201".into())]).unwrap())
+                }
+                Step::Read => Some(if read.swap(true, Ordering::AcqRel) {
+                    Vec::new()
+                } else {
+                    b"ok".to_vec()
+                }),
+                _ => None,
+            }),
+            wake.clone(),
+        );
+        let entries: &'static [abi::Entry] = &[direct_entry as abi::Entry];
+        let app = AppLibraries::linked(entries, "");
+        // SAFETY: `entries` and `Platform::NONE` live for `'static`.
+        unsafe {
+            session
+                .install_app_libraries(&app, &abi::Platform::NONE, wake, 0)
+                .unwrap();
+        }
+        let mut mirror = Mirror::default();
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        let node = mirror.by_test_id("save").unwrap();
+        let gen = mirror.nodes[&node].generation;
+        assert!(session.press(mirror.revision, node, gen, 1));
+        wakes.recv_timeout(LIMIT).unwrap();
+        assert!(session.wake_app_http(2));
+        let delta = session.take_and_acknowledge_delta().unwrap();
+        mirror.apply(&delta);
+        let texts = mirror.texts_under(mirror.roots[0]);
+        assert!(
+            texts.iter().any(|t| t == "201:21"),
+            "expected exact:http + exact:app direct reply 201:21, got {texts:?}"
+        );
+    }
 }

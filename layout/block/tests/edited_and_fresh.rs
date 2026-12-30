@@ -82,6 +82,8 @@ mod scene;
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
 mod shown_items;
+#[path = "edited_and_fresh/shown_lines.rs"]
+mod shown_lines;
 #[path = "edited_and_fresh/sidebars.rs"]
 mod sidebars;
 #[path = "edited_and_fresh/sticky.rs"]

@@ -185,6 +185,11 @@ impl Host {
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
             ));
         }
+        if selection::inline_cancel(plan) {
+            return Err(Failure::check(
+                "Remove `cancel` from the embedded search field or use a standalone UIKit app.",
+            ));
+        }
         if selection::tab_presentation(plan) {
             return Err(Failure::check("Read `tabBarPlacement` and `isTabBarShowingSections` in a standalone app or always show the page shortcuts."));
         }
@@ -432,6 +437,7 @@ impl Host {
         hooks.field_length = selection::field_length(plan);
         hooks.vertical_input = exact_core_link::plan_uses_vertical_input(plan);
         hooks.list_rotors = exact_core_plan::list_rotors(plan);
+        hooks.window_rotors = exact_core_plan::window_rotors(plan);
         hooks.keyboard_context = selection::keyboard_context(plan);
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
@@ -520,6 +526,7 @@ impl Host {
                 (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
+                (hooks.window_rotors, "exact_window_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (number, "exact_number_field"),
@@ -617,6 +624,7 @@ impl Host {
         hooks.gesture_companions(plan, false, files);
         files.element_actions();
         files.swift(hooks.list_rotors, "accessibility/ListRotors");
+        files.swift(hooks.window_rotors, "accessibility/WindowRotors");
         // A later plan can restrict scrolling above a nested scroll view.
         let scroll = flags.back_guards || (hooks.transform && hooks.scroll);
         hooks.scroll_policy(plan, scroll, files, swift);

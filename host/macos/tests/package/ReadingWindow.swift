@@ -17,7 +17,23 @@ extension ExactMacAppDelegate {
       return views.count == 2 && views.allSatisfy { $0.instance != nil && !$0.bounds.isEmpty }
     }
     views.sort { $0.convert($0.bounds, to: host).minY < $1.convert($1.bounds, to: host).minY }
-    let button = host.views.first { host.snapshot?.name($0.key) == "東京" }!.value
+    for (view, name) in zip(views, ["face", "fallback"]) {
+      let id = host.testIds.first { $0.value == name }!.key
+      let plain = (host.views[id] as! SceneTextView).label!
+      let base = view.instance!.view.subviews.compactMap { $0 as? NSTextView }.first!.textStorage!
+      let font = base.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
+      precondition(base.string == plain.text && font.pointSize == 21)
+      precondition(
+        font.fontName == plain.font.fontName && font.pointSize == plain.font.pointSize,
+        "\(font) differs from \(plain.font)")
+      let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+      precondition(
+        base.attribute(language, at: 0, effectiveRange: nil) as? String == plain.language.tag)
+      precondition(
+        base.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+          == .secondaryLabelColor)
+    }
+    let button = host.views[host.testIds.first { $0.value == "station" }!.key]!
     let point = NSPoint(x: 10, y: 15)
     func hit(_ view: NSView) -> NSView? {
       host.hitTest(view.convert(point, to: host.superview))

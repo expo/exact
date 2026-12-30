@@ -1,5 +1,7 @@
 //! What the program of an app with native modules links (LLP 1271.008).
 use crate::{App, Plan, Standard};
+#[cfg(feature = "queries")]
+pub use exact_linux::live::Queries;
 #[cfg(feature = "login-item")]
 pub use exact_windows::launched_at_login;
 pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service};
@@ -9,6 +11,37 @@ use exact_windows::modules::{Services, SessionGrants, Target};
 pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
 pub use exact_windows_api::Runner;
 use std::path::PathBuf;
+
+#[cfg(feature = "queries")]
+pub(crate) struct Provider {
+    pub names: &'static [&'static str],
+    pub worker: Option<Queries>,
+}
+
+#[cfg(feature = "queries")]
+impl Provider {
+    fn new(
+        request: crate::Request,
+        names: &'static [&'static str],
+        queries: fn() -> Result<Queries, String>,
+    ) -> Result<Self, String> {
+        let worker = (request != crate::Request::Verify)
+            .then(queries)
+            .transpose()?;
+        Ok(Self { names, worker })
+    }
+}
+
+#[cfg(feature = "queries")]
+#[test]
+fn verify_checks_names_without_starting_a_worker() {
+    let provider = Provider::new(crate::Request::Verify, &["articles"], || {
+        panic!("started query worker")
+    })
+    .unwrap();
+    assert_eq!(provider.names, ["articles"]);
+}
+
 /// The app's own window or null, for a provider in a library of its own.
 #[cfg(windows)]
 pub extern "C" fn window() -> *mut std::ffi::c_void {
@@ -225,6 +258,8 @@ pub fn main(
     #[cfg(feature = "surfaces")] digest: [u8; 32],
     #[cfg(all(feature = "portable", feature = "surfaces"))] surface: &[u8],
     #[cfg(feature = "clipboard-image")] clipboard: &'static [u8],
+    #[cfg(feature = "queries")] names: &'static [&'static str],
+    #[cfg(feature = "queries")] queries: fn() -> Result<Queries, String>,
 ) {
     #[cfg(windows)]
     let folder = |app: &App| crate::folder(app).ok();
@@ -269,7 +304,12 @@ pub fn main(
             };
             page.surface = Some(library.into());
         }
-        load(app, plan, page)
+        load(app, plan, page)?;
+        #[cfg(feature = "queries")]
+        {
+            page.queries = Some(Box::new(Provider::new(request, names, queries)?));
+        }
+        Ok(())
     });
 }
 
