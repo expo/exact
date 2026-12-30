@@ -97,6 +97,7 @@ const PROPS: &[PropId] = {
         AccessibilityRole,
         AccessibilityHeadingLevel,
         AccessibilityElementsHidden,
+        AccessibilityOrientation,
         AccessibilityChecked,
         Checked,
         Min,
@@ -118,6 +119,7 @@ const PROPS: &[PropId] = {
         ListRows,
         ListItemKey,
         EstimatedItemHeight,
+        EstimatedItemWidth,
         ReachMargin,
         Command,
         Commandfor,
@@ -190,7 +192,7 @@ const STATUS: &[PropId] = {
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[
-    "button", "submit", "progress", "checkbox", "radio", "switch", "range", "select",
+    "button", "submit", "progress", "checkbox", "radio", "switch", "range", "select", "file",
 ];
 
 /// The single-line fields. Each edits plain text and differs in its keyboard.
@@ -238,6 +240,9 @@ const COMMANDS: &[(&str, u64)] = &[
     ("focus", 1),
     ("setSelectionRange", 3),
     ("setSelectionRange", 4),
+    ("setRangeText", 2),
+    ("setRangeText", 4),
+    ("setRangeText", 5),
     ("preventDefault", 0),
     ("stopPropagation", 0),
     ("scrollIntoView", 4),
@@ -611,6 +616,18 @@ impl Report<'_> {
                 }
                 continue;
             }
+            if (binding.is_prop(PropId::Accept)
+                || binding.is_prop(PropId::Multiple)
+                || binding.is_prop(PropId::Webkitdirectory))
+                && exact_core_plan::file_input(self.plan, node)
+            {
+                if binding.is_prop(PropId::Webkitdirectory)
+                    && exact_core_plan::takes_folder(self.plan, node)
+                {
+                    self.refuse("Windows cannot choose a folder in a file input. Replace `webkitdirectory` with `multiple` to choose individual files.".into(), Some(site));
+                }
+                continue;
+            }
             if binding.is_prop(PropId::Name)
                 && kind == NodeType::Control
                 && literal(self.plan, node, PropId::Type) == Some("radio")
@@ -920,8 +937,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         .iter()
         .any(|n| n.node_type == NodeType::TextInput as u8);
     exact_core_plan::any_command(plan, |name, arity| {
-        if name == "setSelectionRange" && !fields {
-            report.refuse("Windows needs an `input` or `textarea` for `setSelectionRange`. Add the field or remove the command.".into(), None);
+        if matches!(name, "setSelectionRange" | "setRangeText") && !fields {
+            report.refuse(format!("Windows needs an `input` or `textarea` for `{name}`. Add the field or remove the command."), None);
         }
         outside |= matches!(
             (name, arity),
@@ -1191,6 +1208,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || frames
         || fonts
         || report.scales
+        || exact_core_plan::key_groups(plan)
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
