@@ -287,32 +287,3 @@ fn exclusive(a: &[Branch], b: &[Branch]) -> bool {
     let split = a.iter().zip(b).find(|(a, b)| a != b);
     split.is_some_and(|(a, b)| a.at == b.at && a.arm != b.arm)
 }
-
-/// A named grip is a button on every host, with the actions that move its row. A box has no role,
-/// so assistive technology would pass over it. One that holds controls stays a box: a button
-/// hides its content.
-pub(crate) fn grip_button(
-    tag: &str,
-    attrs: &[Attr],
-    children: &[Node],
-    span: Span,
-) -> Option<Vec<Attr>> {
-    let has = |names: &[&str]| attrs.iter().any(|a| names.contains(&&*a.name));
-    let picture =
-        |n: &Node| matches!(n, Node::Element { tag, .. } if matches!(&**tag, "image" | "text"));
-    let named = has(&["reorderFor"]) && has(&["aria-label", "aria-labelledby"]);
-    if !matches!(tag, "box" | "view" | "row" | "column")
-        || !named
-        || has(&["role"])
-        || !children.iter().all(picture)
-    {
-        return None;
-    }
-    let role = Attr {
-        name: "role".into(),
-        value: Expr::Str("button".into(), span),
-        span,
-        written: crate::IMPLIED,
-    };
-    Some([attrs, &[role]].concat())
-}
