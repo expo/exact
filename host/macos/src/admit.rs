@@ -92,13 +92,17 @@ pub(crate) fn collection_product(
         ));
     }
     let collection = &compiled.plan;
+    let plan = collection.plan();
     let Some(account) = account_origin::select(dir, collection)? else {
+        reject_if!(exact_core_plan::native_tables::plan_uses_window_links(plan)
+            || exact_core_link::plan_uses_open_window(plan)
+            || !plan.route_windows.is_empty() =>
+            r#"A local macOS collection supports one window. Remove `target="_blank"`, named window targets and `openWindow`. Use a link in the current window."#);
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
             .map_err(|failure| format!("On macOS, {}", failure.message()));
     };
     let config = MacosAppConfig::load(dir)?;
-    let plan = collection.plan();
     let selected =
         crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;
@@ -164,11 +168,19 @@ pub fn admit_plan(plan: &Plan, app_dir: &Path, is_origin: bool) -> AdmissionResu
     check_macos_plan(plan, app_dir, None, is_origin, true)
 }
 
-/// Opening a list at its end needs the scene consumer of placement requests, which only a
-/// standalone product with a captured session links (LLP 1172.002.001). Following later
-/// appends needs no consumer.
+/// Only standalone products with captured sessions can apply a strip's anchor
+/// corrections or open a list at its end (LLP 1070 H6, LLP 1172.002.001).
 pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), MacosAdmissionRefusal> {
-    if linked || !exact_core_plan::lists::starts_at_end(plan) {
+    if linked {
+        return Ok(());
+    }
+    if exact_core_plan::lists::uses_strip(plan) {
+        return Err(keyed(
+            "list.window-axis",
+            "Build a standalone Mac app without an origin to window a horizontal list, or omit `virtualized=true` and `estimated-item-width` to build every card.",
+        ));
+    }
+    if !exact_core_plan::lists::starts_at_end(plan) {
         return Ok(());
     }
     Err(keyed(

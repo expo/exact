@@ -7,6 +7,7 @@
 }
 
 let macosHasDialogs = true
+let macosHasMaterial = true
 final class ShiftedDocument: NSView {}
 func macScrollDocumentNode(_ view: NSView) -> UInt32? { view is ShiftedDocument ? 2 : nil }
 @MainActor func isExternallyHostedAppDialog(_ host: SessionView, _ id: UInt32) -> Bool {
