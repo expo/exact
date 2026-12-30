@@ -431,6 +431,8 @@ fn popup_titles_fit_the_available_row() {
       row align-items="center" -exact-control-size=(step == 0 ? "mini" : step == 1 ? "small" : "regular"):
         input type="checkbox" switch checked=true testId="sound" aria-label="Sound"
         input type="checkbox" checked=true testId="repeat" aria-label="Repeat"
+        input type="checkbox" checked=true width=32 height=32 testId="boxed" aria-label="Boxed"
+        input type="color" testId="tint" aria-label="Tint"
         input aria-label="Title" testId="editor" width=120
         select aria-label="Status" testId="status":
           option "Open" value="open"

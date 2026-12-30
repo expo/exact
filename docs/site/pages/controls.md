@@ -105,7 +105,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 `destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. For example, a plain iOS button outside a list can keep its accent color when the role changes. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
 
-On iOS and macOS, set `-exact-control-size` once on a row or column of native controls. The nearest size reaches buttons, single-line text inputs and menu pickers (`select`) through child components. A control can choose its own size. If a conditional class or optional size leaves one arm unset, that arm inherits the surrounding size. With no size, the control keeps the host default.
+On iOS and macOS, set `-exact-control-size` once on a row or column of native controls. The nearest size reaches buttons, single-line text inputs and menu pickers (`select`) through child components. On macOS, it also reaches switches and checkboxes. A control can choose its own size. If a conditional class or optional size leaves one arm unset, that arm inherits the surrounding size. With no size, the control keeps the host default.
 
 If a size depends on a resource or local state that a child with `key=` cannot read, the compiler reports `lower-component-style`. Pass the choice as a prop, such as `Edit(compact=(host.platform == "ios")) key=1`, and set the size inside the child.
 
@@ -120,7 +120,7 @@ component App:
 
 Choose `mini`, `small`, `regular` (also called `medium`), `large` or `extra-large`. A pair gives the smallest and largest sizes that fit. Here Save uses small. If the row changes to large, Save uses regular. A pair on a container limits the size it passes down. An explicit size inside still wins.
 
-Each Apple host measures its own controls. UIKit keeps Dynamic Type for text fields and uses large for extra-large buttons. On macOS, switches and checkboxes also inherit the row’s size. On iOS, switches and checkboxes keep their natural size. Wheel pickers and date pickers ignore this setting. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges. Other hosts do not provide Apple control sizing.
+Each Apple host measures its own controls. UIKit keeps Dynamic Type for text fields and uses large for extra-large buttons. On iOS, switches and checkboxes keep their natural size. Wheel pickers and date pickers ignore this setting. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges. Other hosts do not provide Apple control sizing.
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 

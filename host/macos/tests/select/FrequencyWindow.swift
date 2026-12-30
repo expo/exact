@@ -13,6 +13,11 @@ extension ExactMacAppDelegate {
     let status = control("status")
     let sound = host.views[host.nodeByTestId("sound")!] as! SceneSwitchView
     let repeatBox = host.views[host.nodeByTestId("repeat")!] as! SceneCheckboxView
+    let boxed = host.views[host.nodeByTestId("boxed")!] as! SceneCheckboxView
+    let tint = host.views[host.nodeByTestId("tint")!] as! SceneColorWellView
+    tint.control.controlSize = .small
+    tint.configure(host, tint.nodeId, host.snapshot!, false, "Tint", "tint")
+    precondition(tint.control.controlSize == .small)
     precondition(window.makeFirstResponder(field))
     let editor = field.currentEditor() as! NSTextView
     editor.setMarkedText("かな", selectedRange: NSRange(1..<1), replacementRange: NSRange(0..<0))
@@ -54,6 +59,10 @@ extension ExactMacAppDelegate {
         reuse(id)
         verify()
       }
+      precondition(boxed.bounds.size == NSSize(width: 32, height: 32))
+      precondition(boxed.button.frame.size == repeatBox.button.frame.size)
+      precondition(boxed.button.frame.midX == 16 && boxed.button.frame.midY == 16)
+      precondition(boxed.button.controlSize == size && boxed.button.state == .on)
       let sample = NSTextField()
       let menu = NSPopUpButton()
       menu.addItem(withTitle: "Open")

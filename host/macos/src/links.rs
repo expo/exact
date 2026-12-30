@@ -140,7 +140,7 @@ func macFormSize(_ snapshot: Snapshot, _ id: UInt32) -> UInt32 {
     view.needsLayout = true
   }
 }
-"#] else "@MainActor func sizeMacToggle(_: MacFormView, _: Snapshot, _: UInt32) {}\n");
+"#] else "@MainActor @inline(__always) func sizeMacToggle(_: MacFormView, _: Snapshot, _: UInt32) {}\n");
         swift_sources!(swift; selected.sized_select => [r#"
 class MacMenuView: SceneSelectView {
   override func updateChoices(_ snapshot: Snapshot) {

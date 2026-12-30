@@ -470,6 +470,14 @@ fn only_the_sized_control_samples_its_bezel() {
             r#"input type="checkbox" switch aria-label="Sound" -exact-control-size="small""#,
             "SizedSwitch",
         ),
+        (
+            r#"list listStyle="inset-grouped":
+      section:
+        row:
+          text "Sound"
+          input type="checkbox" switch checked=true aria-label="Sound""#,
+            "SizedSwitch",
+        ),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
         let selected = super::select_for_plan(&plan, &config, true);

@@ -118,11 +118,12 @@ class MacFormView: NSView, MacFormControl {
       range.updateBounds(flags & 4 != 0 ? row : nil)
       return speakMacRange(self, snapshot)
     }
-    sizeMacToggle(self, snapshot, id)
-    let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
-      box.updateState(checked, mixed: flags & 2 != 0)
+      sizeMacToggle(box, snapshot, id)
+      box.updateState(snapshot.formChecked(id, flags: flags), mixed: flags & 2 != 0)
     } else if let view = self as? SceneSwitchView {
+      sizeMacToggle(view, snapshot, id)
+      let checked = snapshot.formChecked(id, flags: flags)
       let state: NSControl.StateValue = checked ? .on : .off
       if view.toggle.state != state { view.toggle.state = state }
     }
@@ -377,6 +378,13 @@ final class SceneCheckboxView: MacFormView {
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: button, action: #selector(toggled))
+  }
+
+  override var controlFrame: NSRect {
+    let size = button.intrinsicContentSize
+    return NSRect(
+      x: (bounds.width - size.width) * 0.5, y: (bounds.height - size.height) * 0.5,
+      width: size.width, height: size.height)
   }
 
   override func resetForRecycle(newId: UInt32) {
