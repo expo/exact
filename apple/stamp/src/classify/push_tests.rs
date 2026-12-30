@@ -30,10 +30,12 @@ fn remote_notification_links_the_app_with_or_without_a_swift_provider() {
     let plain = classify_and_compile(&req).unwrap();
     assert!(plain.plist.background_modes.is_empty());
     let mut builder = exact_plan::builder::PlanBuilder::from_plan(plain.plan);
+    let body = builder.code(exact_plan::asm::Asm::new());
+    let action = builder.action("receive", &[], &[], body);
     builder.module_event(
         ("", local::NOTIFICATIONS),
         "pushmessage",
-        exact_plan::ActionsId(0),
+        action,
         "wake",
         1,
         25000,
