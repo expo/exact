@@ -916,12 +916,14 @@ Check [which standard package calls run on each host](../../modules/PACKAGES.md#
 Standalone iOS, macOS and Android apps without collections can also use the following calls. On iOS, omit Canvas drawers in `data/` too. For iOS and macOS, build an app with `surfaces` or `worlds` [from an Exact checkout](../../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 
 - Read the clipboard with [`readText`](../../modules/PACKAGES.md#exactclipboard) or [`readImage`](../../modules/PACKAGES.md#paste-a-picture) on a press. Copy HTML with `writeHtml` or a picture with `writeImage`. iOS and macOS also support `writeUrl`, `writeItems`, `hasProbableWebURL` and `clipboardKinds`.
-- Record audio and [read the level](../../modules/PACKAGES.md#show-a-live-recording-level) with `@exact/media`. You can also record video with sound on [iOS](../../modules/PACKAGES.md#exactmedia) and [Android](../../modules/PACKAGES.md#record-video-on-android).
+- Record audio and [read the level](../../modules/PACKAGES.md#show-a-live-recording-level) with `@exact/media`. You can also record video with sound on [iOS](../../modules/PACKAGES.md#exactmedia), [Android](../../modules/PACKAGES.md#record-video-on-android) and [the web](../../modules/PACKAGES.md#record-video-on-the-web).
 - [Ask for biometry or the device passcode](../../modules/PACKAGES.md#exactlocal-auth) with `@exact/local-auth`.
 - Schedule a reminder with `scheduleLocal` and dismiss it by id with `cancelLocal` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). iOS and Android also support [`subscribePush` and `unsubscribePush`](../../modules/PACKAGES.md#push-on-android).
 - [Show a number on the app's icon](../../modules/PACKAGES.md#show-a-number-on-the-apps-icon) on iOS and macOS with `setAppBadge`, and remove it with `clearAppBadge`. Linux apps can too, as can installed web apps in browsers that support it.
 
 On Linux, apps with or without a collection can call `readText` on a press and use `writeHtml`, with or without `app.ts`. Apps without an account can also call `readImage` on a press. Ordinary apps and apps with device-local collections can call `scheduleLocal` and `cancelLocal` with or without `app.ts`. For [Linux reminders](../../modules/PACKAGES.md#exactnotifications), omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. On iOS, macOS, Android and Linux, pass `tapUrl` to `scheduleLocal` to open a local path on click.
+
+On Windows, a Contract action can copy a picture with [`writeImage`](../../modules/PACKAGES.md#copy-a-picture-by-its-address), which needs `clipboard.write`. A button press can paste one with [`readImage`](../../modules/PACKAGES.md#paste-a-picture), which needs `clipboard.read`. Both calls fail unless the app is in front. To copy text on Windows, use the built-in [`copyText`](../../modules/BUILTINS.md#copy-text) with `clipboard.write`.
 
 - For `manifest-usage-description-missing`, add the Apple usage text in `apple.permissions`.
 - For `manifest-android-permission-missing`, add the Android permission and its purpose in top-level `permissions`.
@@ -950,7 +952,7 @@ Contract accepts these standard package streams.
 - [`networkChanges`](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device` on the web and in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`exitReasons`](../../modules/PACKAGES.md#read-how-the-app-ended-before) from `@exact/device` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on iOS, macOS and Linux. On iOS and macOS the app must omit collections, and on iOS also Canvas drawers in `data/`.
-- [`loginItem`](../../modules/PACKAGES.md#exactlogin-item) from `@exact/login-item` in standalone macOS apps without collections.
+- [`loginItem`](../../modules/PACKAGES.md#exactlogin-item) from `@exact/login-item` in standalone macOS apps without collections and on Windows.
 - [`nearbyServices`](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network` in standalone iOS, macOS, Android and Linux apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`promptStreaming`](../../modules/PACKAGES.md#exactlanguage-model) from `@exact/language-model` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`hingeChanges`](../../modules/PACKAGES.md#exactsensors) from `@exact/sensors` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.

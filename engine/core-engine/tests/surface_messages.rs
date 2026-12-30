@@ -572,9 +572,9 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
                     }
                 })
                 .unwrap();
-            let expected = engine.shown_surfaces_with(|_, name| {
+            let expected = engine.shown_surfaces_with(|_, colour| {
                 Some(
-                    if name == "AccentColor" {
+                    if colour.value == "AccentColor" {
                         dot
                     } else {
                         background
@@ -588,6 +588,122 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
             );
         }
     }
+}
+
+/// Every box and the canvas beside it have the same colour, whatever changed it. A canvas alone
+/// changes too, though the page around it does not.
+#[test]
+fn a_canvas_has_the_colour_of_its_box_in_each_mode_and_at_each_dial() {
+    let design = "forma board
+
+axes
+  palette = calm | vivid
+  brand = blue | green
+
+dials
+  hue: number = 295 in 0..360 step=1 runtime
+
+theme
+  board = light-dark(#fafafa, oklch(0.3 0.04 250))
+    when palette=vivid: light-dark(oklch(0.9 0.1 120), #000000)
+    when brand=green: #00802080
+    when palette=vivid brand=green: oklch(0.6 0.15 30 / 0.5)
+  ink = light-dark(oklch(0.54 0.11 hue), color-mix(in oklch, #336699, oklch(0.6 0.1 hue) 15%))
+    when palette=vivid: Canvas
+  Canvas = light-dark(#fefefe, #010203)
+  AccentColor = light-dark(oklch(0.5 0.1 hue), #66aaff)
+";
+    let source = r##"component App:
+  action more:
+    setMode("palette", "vivid")
+  action green:
+    setMode("brand", "green")
+  action turn:
+    setDial("hue", 40)
+  action both:
+    setMode("palette", "calm")
+    setDial("hue", 200)
+  view:
+    column:
+      button "More" press=more testId="more"
+      button "Green" press=green testId="green"
+      button "Turn" press=turn testId="turn"
+      button "Both" press=both testId="both"
+      Pairs()
+      column -exact-mode="palette=vivid":
+        Pairs()
+      canvas surface=alone(a=color("ink")) width=20 height=20
+
+component Pairs:
+  view:
+    column:
+      box background-color="board" width=20 height=20
+      box background-color="ink" width=20 height=20
+      box background-color="AccentColor" width=20 height=20
+      canvas surface=board(a=color("board"), b=color("ink"), c=color("AccentColor")) width=20 height=20
+"##;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(&app, source).unwrap();
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let plan = contract::compile_path(&app).unwrap();
+    let links = exact_core_plan::Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::apple_development(false, true)
+    };
+    let mut engine: CoreEngine = CoreEngine::product(plan, 1, inputs(), links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    let mut seen = std::collections::BTreeSet::new();
+    for press in ["", "turn", "more", "green", "both"] {
+        if !press.is_empty() {
+            let question = Question::Find {
+                test_id: press.into(),
+            };
+            let Ok(Answered::Node(Some(node))) = engine.sync(question) else {
+                panic!("no {press}");
+            };
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        if let Some(revision) = engine.take_revision().unwrap() {
+            let h = &revision.header;
+            scene.apply(&revision).unwrap();
+            let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+            assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+        }
+        for dark in [false, true] {
+            let place = |key| if key == 0 { dark.into() } else { u64::MAX };
+            let shown = engine.shown_surfaces_with(|_, _| Some([0; 4]));
+            assert_eq!(shown.len(), 3);
+            let drawn: Vec<_> = shown
+                .iter()
+                .map(|(node, generation, ..)| {
+                    let args = engine.placed_surface_args(*node, *generation, place);
+                    colours(&args.expect("each colour has a value"))
+                })
+                .collect();
+            let boxes = scene.all_reading_order().into_iter().filter_map(|node| {
+                let paint = scene.row::<exact_scene::Paint>(node)?.0;
+                let pair = [paint.background_light, paint.background_dark];
+                (pair != [0; 2]).then_some(pair[usize::from(dark)])
+            });
+            let boxes: Vec<_> = boxes.collect();
+            assert_eq!(drawn[..2].concat(), boxes, "{press} dark={dark}");
+            assert_eq!(drawn[2], [boxes[1]], "{press} dark={dark}");
+            seen.insert(boxes);
+        }
+    }
+    assert_eq!(seen.len(), 10, "each step changes a colour");
+}
+
+/// The colours among the arguments of one canvas.
+fn colours(args: &[u8]) -> Vec<u32> {
+    let kind = [&5u32.to_le_bytes()[..], b"color", &4u32.to_le_bytes()].concat();
+    let rows = args.windows(kind.len() + 4);
+    rows.filter(|w| w.starts_with(&kind))
+        .map(|w| u32::from_be_bytes(*w.last_chunk().unwrap()))
+        .collect()
 }
 
 #[test]

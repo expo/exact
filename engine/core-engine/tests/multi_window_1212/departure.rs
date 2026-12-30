@@ -1,4 +1,5 @@
 use super::*;
+use exact_engine_api::DepartureAnswer::{Discard, KeepEditing, Saved};
 
 const NOTES: &str = r#"
 routes nav:
@@ -75,6 +76,48 @@ fn only_replacing_a_dirty_visit_asks() {
 }
 
 #[test]
+fn a_second_move_cannot_replace_the_first_request() {
+    let (mut engine, visit) = editor(NOTES);
+    edit(&mut engine, "Draft");
+    press(&mut engine, "b");
+    let first = engine.departure_ticket().unwrap();
+    assert_eq!(
+        engine.answer_departure(first, KeepEditing),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.back_top_visit(), Some(visit));
+    assert!(engine.departing_visits().is_empty());
+    press(&mut engine, "b");
+    let second = engine.departure_ticket().unwrap();
+    assert_eq!(engine.answer_departure(first, Discard), Verdict::Dropped);
+    send(&mut engine, Event::Back);
+    assert_eq!(engine.departing_visits(), &[visit]);
+    assert_eq!(engine.url(), "/notes/1");
+    assert!(engine.take_revision().unwrap().is_none());
+    assert_eq!(engine.answer_departure(second, Discard), Verdict::Accepted);
+    assert_eq!(engine.url(), "/notes/2");
+    take_and_ack(&mut engine);
+    assert_eq!(engine.answer_departure(second, Discard), Verdict::Dropped);
+    assert!(engine.take_revision().unwrap().is_none());
+}
+
+#[test]
+fn save_rechecks_the_departing_visit() {
+    let (mut engine, visit) = editor(NOTES);
+    edit(&mut engine, "Draft");
+    press(&mut engine, "b");
+    let ticket = engine.departure_ticket().unwrap();
+    assert_eq!(engine.answer_departure(ticket, Saved), Verdict::Accepted);
+    assert_eq!(engine.back_top_visit(), Some(visit));
+    let next = engine.departure_ticket().unwrap();
+    assert_ne!(ticket, next);
+    edit(&mut engine, "");
+    assert_eq!(engine.answer_departure(next, Saved), Verdict::Accepted);
+    assert_eq!(engine.url(), "/notes/2");
+    assert!(engine.departure_ticket().is_none());
+}
+
+#[test]
 fn compact_back_removes_the_editor_but_resize_keeps_it() {
     let (mut engine, visit) = editor(NOTES);
     edit(&mut engine, "Draft");
@@ -84,7 +127,9 @@ fn compact_back_removes_the_editor_but_resize_keeps_it() {
     send(&mut engine, Event::Back);
     assert_eq!(engine.departing_visits(), &[visit]);
     assert_eq!(engine.back_top_visit(), Some(visit));
+    let ticket = engine.departure_ticket().unwrap();
     assert_eq!(engine.reset("/"), Verdict::Accepted);
+    assert_eq!(engine.answer_departure(ticket, Discard), Verdict::Dropped);
     assert!(engine.departing_visits().is_empty());
     assert_eq!(engine.url(), "/");
 }
@@ -170,6 +215,10 @@ fn departure_requires_a_boolean_on_the_routed_root() {
     for &target in contract::MODULE_TARGETS {
         for sites in [Some(&map), None] {
             let result = contract::check_plan_target(&plan, target, sites, path);
+            if matches!(target, "ios" | "macos") {
+                result.unwrap();
+                continue;
+            }
             let errors = result.unwrap_err();
             assert!(
                 errors[0].message.contains("-exact-confirm-leave"),
@@ -316,6 +365,9 @@ source loadItem() -> Item:
     assert_eq!(engine.departing_visits(), &[visit]);
     assert_eq!(engine.resize(host(390.).viewport), Verdict::Accepted);
     assert_eq!(engine.departing_visits(), &[visit]);
+    let ticket = engine.departure_ticket().unwrap();
+    assert_eq!(engine.answer_departure(ticket, Discard), Verdict::Accepted);
+    assert_eq!(engine.url(), "/notes/2");
 }
 
 #[cfg(feature = "app-modules")]
@@ -460,4 +512,37 @@ component App:
     let work = engine.take_work();
     assert_eq!(work.len(), 1);
     assert_eq!(work[0].url, "https://example.test/visitor");
+}
+
+#[test]
+fn compact_back_is_intercepted_before_the_host_pops() {
+    let plan = contract::compile(NOTES).unwrap();
+    assert!(exact_core_plan::back_guards_required(&plan));
+    let mut engine = CoreEngine::new(&plan, 1, host(390.)).unwrap();
+    engine.select_back_guards().unwrap();
+    engine.open("/notes/1").unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    let visit = engine.back_top_visit().unwrap();
+    for draft in ["", "one", "", "two"] {
+        if !scene.entries().is_empty() {
+            let node = find_node(&mut engine, "title");
+            send(
+                &mut engine,
+                Event::Text {
+                    node,
+                    text: draft.into(),
+                },
+            );
+        }
+        apply_entries(&mut scene, &take_and_ack(&mut engine));
+        let entry = sorted_entries(&scene)
+            .into_iter()
+            .find(|e| e.visit == visit)
+            .unwrap();
+        assert_eq!(entry.back_guarded(), !draft.is_empty());
+    }
+    send(&mut engine, Event::Back);
+    let ticket = engine.departure_ticket().unwrap();
+    assert_eq!(engine.answer_departure(ticket, Discard), Verdict::Accepted);
+    assert_eq!(engine.url(), "/");
 }
