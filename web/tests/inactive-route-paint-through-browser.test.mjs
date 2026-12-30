@@ -1,5 +1,5 @@
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, test} from 'bun:test';
-import {copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
@@ -323,10 +323,11 @@ describe('web inactive-route paint-through refusal', () => {
     if (temp) rmSync(temp, {recursive: true, force: true});
   });
 
-  async function publish(name, mode, source) {
+  async function publish(name, mode, source, web_routes) {
     const dir = mkdtempSync(join(temp, `${name}-${mode}-`));
     const out = join(dir, 'site');
-    copyFileSync('apps/hello/app.json', join(dir, 'app.json'));
+    const manifest = JSON.parse(readFileSync('apps/hello/app.json', 'utf8'));
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({...manifest, web_routes}));
     writeFileSync(join(dir, 'app.contract'), source);
     const args = ['--static-web', 'build', dir, '--out', out, '--json'];
     if (mode === 'development') args.push('--dev');
@@ -709,8 +710,9 @@ describe('web inactive-route paint-through refusal', () => {
 
   // `links` has no action, timer or guard. In a release, built pages run a session only for what
   // the root reads.
-  test('a page covers the one below it in an app that moves only by links', async () => {
-    const links = ({root = 'main', render = 'client', declares = '', reads = '', home = '', more = ''}) => `type Port = { width: number }
+  const links = ({root = 'main', render = 'client', declares = '', reads = '', home = '', far = '', more = ''}) => `type Port = { width: number }
+source items() -> string[]:
+  url "https://items.example/list"
 routes nav:
   home "/" Home render=${render}:
     far "/far" Far render=${render}
@@ -724,10 +726,16 @@ component Home:
       link "Go" href=path("far") testId="go"
 component Far:
   view:
-    column testId="far":
+    column testId="far"${far}:
       text "Far"
 ${more}`;
-    const byUrl = 'main navigationKey=top(nav).url';
+  const byUrl = 'main navigationKey=top(nav).url';
+  const look = `['home', 'far'].map(id => get(id) && [getComputedStyle(get(id)).visibility, !!get(id).closest('[inert]')].join())`;
+  const answers = html => once(html, '<head>',
+    "<head><script>globalThis.fetch=async()=>Response.json(['a','b'])</script>");
+  const topShows = ['hidden,true', 'visible,false'];
+
+  test('a page covers the one below it in an app that moves only by links', async () => {
     const cases = {
       'no key': {},
       'a URL key': {root: byUrl},
@@ -735,14 +743,13 @@ ${more}`;
         root: byUrl, more: 'component Card:\n  view:\n    column navigationKey="card":\n      text "Card"\n'},
       'a URL key and a key on one screen': {root: byUrl, home: ' navigationKey="/"'},
       'a key on one screen alone': {home: ' navigationKey="/"'},
+      'a URL key and a literal key on every screen': {root: byUrl, home: ' navigationKey="/"', far: ' navigationKey="/far"'},
       'a derived key': {root: 'main navigationKey=key', declares: '  derive key = top(nav).url\n'},
       'a literal key': {root: 'main navigationKey="rooms"'},
       'built pages that read the URL': {render: 'build', reads: '      text top(nav).url\n'},
       'built pages that read the window': {render: 'build', reads: '      text `${port.width}`\n',
         declares: '  resource port = exactViewport() as shape Port\n'},
     };
-    const look = `['home', 'far'].map(id => get(id) && [getComputedStyle(get(id)).visibility, !!get(id).closest('[inert]')].join())`;
-    const covered = ['hidden,true', 'visible,false'];
     await Promise.all(Object.entries(cases).map(async ([name, options]) => {
       for (const mode of modes) {
         const product = await publish('links', mode, links(options));
@@ -750,21 +757,126 @@ ${more}`;
           expect(await evaluate(look), `${name}/${mode}`).toEqual(['visible,false', null]);
           await evaluate("get('go').click()");
           await evaluate(frames);
-          expect(await evaluate(look), `${name}/${mode} link`).toEqual(covered);
+          expect(await evaluate(look), `${name}/${mode} link`).toEqual(topShows);
         }, frame);
         const direct = {...product, html: readFileSync(join(product.out, 'far/index.html'), 'utf8')};
         await withPage(direct, async ({evaluate}) =>
-          expect(await evaluate(look), `${name}/${mode} address`).toEqual(covered), {...frame, start: '/far'});
+          expect(await evaluate(look), `${name}/${mode} address`).toEqual(topShows), {...frame, start: '/far'});
       }
     }));
-    // Static documents need no script: each holds its own page alone.
-    await Promise.all(['main', byUrl].map(async root => {
-      const {out, html} = await publish('links', 'release', links({root, render: 'build'}));
-      const far = readFileSync(join(out, 'far/index.html'), 'utf8');
-      expect(html + far, root).not.toContain('<script');
-      expect([html, far].map(text => ['home', 'far'].filter(id => text.includes(`data-testid="${id}"`))), root)
-        .toEqual([['home'], ['far']]);
+  }, 60000);
+
+  // No page is the top one then, so none is hidden or left out.
+  test('a page shows where the key of the root is the key of no page', async () => {
+    const keys = {home: ' navigationKey="h"', far: ' navigationKey="f"'};
+    const list = {declares: '  resource rows = items() as shape string[] else empty()\n',
+      reads: '      for row in rows key=row:\n        text row\n'};
+    const cases = {
+      'built pages': links({root: 'main navigationKey="rooms"', render: 'build', ...keys}),
+      'built pages and a list': links({root: 'main navigationKey="rooms"', render: 'build', ...keys, ...list}),
+      'a URL key': links({root: byUrl, ...keys}),
+    };
+    await Promise.all(Object.entries(cases).flatMap(([name, source]) => modes.map(async mode => {
+      const product = await publish('unmatched', mode, source);
+      for (const [start, index] of [['/', 0], ['/far', 1]]) {
+        const page = {...product, html: readFileSync(join(product.out, start, 'index.html'), 'utf8')};
+        await withPage(page, async ({evaluate}) =>
+          expect((await evaluate(look))[index], `${name}/${mode} ${start}`).toBe('visible,false'), {...frame, start, mutate: answers});
+      }
+    })));
+  }, 60000);
+
+  // A release without a session has no use for the client shell.
+  test('a development build covers pages beside a client shell that its release ignores', async () => {
+    const product = await publish('shell', 'development', links({render: 'build'}), {client_shell: true});
+    await withPage(product, async ({evaluate}) => {
+      await evaluate("get('go').click()");
+      await evaluate(frames);
+      expect(await evaluate(look)).toEqual(topShows);
+    }, frame);
+  }, 60000);
+
+  test('a document without a session holds its top page alone', async () => {
+    const tabs = source => source.replace(/  home (.*):\n    far /, '  tab home $1\n  tab far ');
+    const list = 'resource rows = items() as shape string[] else empty()';
+    const rows = '      for row in rows key=row:\n        text row testId="row"\n';
+    const documents = {
+      'no script': [links({render: 'build'})],
+      'a URL key': [links({root: byUrl, render: 'build'})],
+      tabs: [tabs(links({render: 'build'}))],
+      'linked tabs': [tabs(links({render: 'build', root: 'main navigationKey=key', declares: '  derive key = top(nav).url\n',
+        reads: `      row role="tablist":
+        link "Home" href=path("home") role="tab" aria-controls="panel-home"
+        link "Far" href=path("far") role="tab" aria-controls="panel-far"
+`})), 0, true],
+      'a page in a tab': [links({render: 'build', more: 'component Other:\n  view:\n    text "Other"\n'})
+        .replace('  home "/"', '  tab other "/other" Other render=build\n  tab home "/"')],
+      'a list': [links({render: 'build', declares: `  ${list}\n`, reads: rows}), 2],
+      'a list in one tab': [links({render: 'build', declares: `  ${list}\n`, reads: rows}).replace('  home ', '  tab home '), 2],
+      'a list and literal keys': [links({render: 'build', declares: `  ${list}\n`, reads: rows,
+        home: ' navigationKey="/"', far: ' navigationKey="/far"'}), 2],
+      'a kept list': [links({render: 'build', declares: `  ${list} keep\n`, reads: rows}), 2],
+    };
+    await Promise.all(Object.entries(documents).map(async ([name, [source, count = 0, script = count > 0]]) => {
+      const product = await publish('links', 'release', source);
+      const far = {...product, html: readFileSync(join(product.out, 'far/index.html'), 'utf8')};
+      for (const [page, start, expected] of [
+        [product, '/', ['visible,false', null]], [far, '/far', [null, 'visible,false']],
+      ]) {
+        expect(page.html.includes('<script'), name).toBe(script);
+        // No code of such a page reads the flag.
+        expect(/inert:(false|children)/.test(page.html), name).toBe(false);
+        await withPage(page, async ({evaluate}) => {
+          expect(await evaluate(look), `${name} ${start}`).toEqual(expected);
+          // An empty panel of another tab must not take the press.
+          const box = "get(location.pathname === '/' ? 'home' : 'far')";
+          expect(await evaluate(`(b => ${box}.contains(document.elementFromPoint(b.x + 2, b.y + 2)))(${box}.getBoundingClientRect())`),
+            `${name} ${start} press`).toBe(true);
+        }, {...frame, start, mutate: count ? answers : undefined,
+          readySignal: `document.querySelectorAll('[data-testid=row]').length === ${count}`});
+      }
     }));
+  }, 60000);
+
+  // `Form` draws the visit above it in a loop of its own.
+  test('a document without a session leaves out a covered page that reads the draft of its parent', async () => {
+    const product = await publish('draft', 'release', `source items() -> string[]:
+  url "https://items.example/list"
+routes nav:
+  form "/" Form render=build:
+    home "/start" Home render=build:
+      far "/start/far" Far render=build
+component App:
+  resource rows = items() as shape string[] else empty()
+  view:
+    main:
+      for row in rows key=row:
+        text row testId="row"
+      outlet
+component Form:
+  state draft = "Draft"
+  provide:
+    draft
+  view:
+    text "Form" testId="form"
+component Home:
+  inject:
+    draft: string
+  view:
+    column testId="home":
+      text draft
+component Far:
+  view:
+    column testId="far":
+      text "Far"
+`);
+    for (const [start, expected] of [['/start', ['visible,false', null]], ['/start/far', [null, 'visible,false']]]) {
+      const page = {...product, html: readFileSync(join(product.out, start, 'index.html'), 'utf8')};
+      await withPage(page, async ({evaluate}) => {
+        expect(await evaluate("get('form')"), start).toBe(null);
+        expect(await evaluate(look), start).toEqual(expected);
+      }, {...frame, start, mutate: answers, readySignal: "document.querySelectorAll('[data-testid=row]').length === 2"});
+    }
   }, 60000);
 
   test('a page stays in place under a modal and is covered in its latest size', async () => {
