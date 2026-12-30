@@ -27,6 +27,14 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
         include_str!("../swift/ListMenus.swift")
     ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);
+    if selected.archive_plan.list_selection {
+        swift_sources!(swift; selected.list_menus && selected.shortcuts => [
+            include_str!("../swift/ListClipboard.swift")
+        ] else r#"extension FlippedDocumentView {
+  @inline(__always) func offersListEdit(_: Selector) -> Bool? { nil }
+}
+"#);
+    }
     // `Menus.swift` is linked with each menu host.
     swift_sources!(swift; !selected.list_menus && selected.has_menu_host() => [r#"struct MacListMenus {
   @inline(__always) var onList: Bool {
@@ -123,7 +131,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
     at = UInt32(exactly: snapshot.parent(node))
   }
   defer { previous = group }
-  guard at != nil, let group, previous != group else { return nil }
+  guard at != nil, let group, previous != group, macSubmenu(snapshot, group) != group else { return nil }
   let title = snapshot.name(group)
   let item = existing ?? NSMenuItem.sectionHeader(title: title)
   if item.title != title { item.title = title }

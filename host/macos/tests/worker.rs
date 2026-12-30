@@ -240,7 +240,13 @@ fn only_possible_toolbars_and_grids_link_group_keys() {
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &config, true);
-        let (_, swift) = emit_links(&selected);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(header.contains("ExactFocusCell"), linked, "{attr}");
+        assert_eq!(
+            header.contains("exact_mac_recovery_order"),
+            linked,
+            "{attr}"
+        );
         assert_eq!(selected.archive_plan.mac_key_groups, linked, "{attr}");
         assert_eq!(
             swift.contains(include_str!("../swift/GroupKeys.swift").trim()),

@@ -9,6 +9,14 @@ use exact_apple_tool::swift_sources;
 use exact_scene::state::{DISPLAYNONE, VALUED};
 use std::fmt::Write;
 
+pub(crate) const CONTROL_METRICS: &str = r#"
+@_cdecl("exact_mac_control_metrics")
+func macControlMetrics(
+  _ kind: UInt32, _ size: UInt32, _ inset: UnsafeMutablePointer<Float>,
+  _ height: UnsafeMutablePointer<Float>, _ font: UnsafeMutablePointer<Float>
+) {
+"#;
+
 // The implementation and its inline fallback share one Swift signature.
 // Give a single statement or a complete Swift block in brackets.
 // Omit the fallback for a no-op.
@@ -137,15 +145,7 @@ class MacMenuView: SceneSelectView {
 "#] else "typealias MacMenuView = SceneSelectView\n");
     }
     if selected.styled_measure && selected.account.is_none() {
-        swift.push_str(
-            r#"
-@_cdecl("exact_mac_control_metrics")
-func macControlMetrics(
-  _ kind: UInt32, _ size: UInt32, _ inset: UnsafeMutablePointer<Float>,
-  _ height: UnsafeMutablePointer<Float>, _ font: UnsafeMutablePointer<Float>
-) {
-"#,
-        );
+        swift.push_str(CONTROL_METRICS);
         use exact_schema::text::ControlSample;
         for (enabled, kind, samples) in [
             (
@@ -245,6 +245,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(header; selected.uniform => ["#include \"Uniform.h\"\n"]);
 
     crate::calls::emit(selected, &mut header, &mut swift);
+    if selected.archive_plan.list_rotors {
+        exact_apple_tool::build::CoreArchivePlan::emit_list_rotor(false, &mut header, &mut swift);
+        swift.push_str(include_str!("../swift/ListRotors.swift"));
+    }
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
     emit_feature_flags_and_rows(selected, &mut swift);
@@ -269,6 +273,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
         swift.push_str(include_str!("../swift/MarkdownImages.swift"));
         swift.push_str(include_str!("../swift/MarkdownPaste.swift"));
+        swift_sources!(swift; selected.markdown_format => [
+            include_str!("../../../apple/selection/WaitingFormats.swift"),
+            include_str!("../swift/FormatMarkdown.swift")
+        ]);
         swift_sources!(swift; selected.block_moves => [
             include_str!("../../../apple/selection/BlockMove.swift"),
             include_str!("../swift/BlockMoves.swift")
@@ -278,8 +286,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
              @inline(__always) func macEditsMarkdown(_ editor: NSTextView?) -> Bool { false }\n\
-             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n\
-             @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
+             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
         );
     }
     swift_sources!(swift; selected.archive_plan.field_decorations => [
@@ -408,7 +415,8 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 }
 "#] else "@inline(__always) func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool { true }\n");
     }
-    swift_sources!(swift; selected.selection_actions || selected.archive_plan.text_ranges => [
+    let selection_actions = selected.selection_actions || selected.archive_plan.reader_selection;
+    swift_sources!(swift; selection_actions || selected.archive_plan.text_ranges => [
         include_str!("../../../apple/scene/ActionButtons.swift")
     ]);
     swift_sources!(swift; selected.selection_actions => [include_str!("../swift/SelectionActions.swift")]);
@@ -428,7 +436,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 "#,
         );
     } else {
-        hooks! { swift, selected.selection_actions;
+        hooks! { swift, selection_actions;
             "macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool" => "snapshot.isMenuOnly(id)", "false";
         }
     }
@@ -507,6 +515,14 @@ extension SessionView {
     crate::links_optional::emit_wheel_links(selected, &mut swift);
     crate::links_desktop::emit_desktop_links(selected, &mut header, &mut swift);
     swift_sources!(&mut swift; !selected.archive_plan.mac_table => ["@inline(__always) func macTableHeaderAction(_ host: SessionView, _ id: UInt32) -> Bool { false }\n"]);
+    if !selected.archive_plan.uikit.widget_values {
+        swift.push_str(
+            "@inline(__always) func saveWidgetValues(_ session: UnsafeMutableRawPointer) {}\n",
+        );
+    } else if selected.origin {
+        header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
+        swift.push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
+    }
     (header, swift)
 }
 
@@ -527,6 +543,14 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
     let worker_picker = selected.worker_engine && selected.archive_plan.date_picker;
     appkit::emit_picker_check(header, swift, worker_picker);
     swift_sources!(swift; selected.origin || selected.captured.is_none() => [appkit::DIRECT_INPUTS]);
+    swift_sources!(swift; selected.embedded_session => ["@inline(__always) func retireMacCalls(_ view: SessionView) {}\n"]
+        else r#"@inline(__always) func attachMacServices(_ window: ExactWindow, _ view: SessionView) {}
+@inline(__always) func bindMacServicePaste(_ item: NSMenuItem, _ app: ExactMacAppDelegate) {}
+@MainActor func retireMacCalls(_ view: SessionView) { view.callsStorage = nil }
+@inline(__always) func closeMacServices(_ view: SessionView) {}
+@inline(__always) func reconcileMacServices(_ view: SessionView, _ session: UnsafeMutableRawPointer) {}
+@inline(__always) func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply { .terminateNow }
+"#);
     if selected.origin {
         return appkit::origin(
             header,
@@ -706,9 +730,10 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
         .map(|enabled| enabled && shown && !selected.worker_engine);
     exact_apple_tool::build::emit_installers(header, swift, prefix, false, installers);
 
-    swift.push_str(
-        "func appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { openAtCreation ? nil : UnsafeMutableRawPointer(bitPattern: 1) }\n",
-    );
+    swift_sources!(swift; !selected.embedded_session => [r#"func appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? {
+  openAtCreation ? nil : UnsafeMutableRawPointer(bitPattern: 1)
+}
+"#]);
     let worker_fonts = selected.worker_engine && selected.worker_needs_faces();
     if worker_fonts {
         swift.push_str(include_str!("../swift/WorkerFonts.swift"));
@@ -1334,6 +1359,8 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
             "UniformPages.of(host)?.scrolled(node, view: view)";
         @MainActor "turnMacUniform(_ host: SessionView, over node: UInt32, _ on: Bool, _ scales: Bool)" =>
             "UniformPages.of(host)?.state(.over, node, on, scales: scales)";
+        @MainActor "turnMacUniform(_ host: SessionView, keyed node: UInt32, _ on: Bool, _ scales: Bool)" =>
+            "UniformPages.of(host)?.state(.keyed, node, on, scales: scales)";
         @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool, _ scales: Bool)" =>
             "UniformPages.of(host)?.state(.held, node, on, scales: scales)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";

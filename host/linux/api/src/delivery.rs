@@ -208,7 +208,7 @@ pub(super) fn standalone(
     page: bool,
 ) -> Result<(), String> {
     let allowed = |name: &str| {
-        matches!(name, "exactViewport" | "exactGeometry")
+        matches!(name, "exactViewport" | "exactGeometry" | exact_plan::FRAMES)
             || (page && name == "exactPage")
             || status(name, timed)
     };

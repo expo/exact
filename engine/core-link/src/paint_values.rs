@@ -54,6 +54,15 @@ pub(super) fn gradient(
     Some(Some(fill.into()))
 }
 
+/// Whether the native painter can bake this background without the layer
+/// reader that places stops after layout.
+pub fn single_linear_gradient(css: &str) -> bool {
+    exact_kernel_style::gradient::BackgroundImage::check(css).is_ok_and(|image| {
+        matches!(image.layers(), [g] if matches!(g.kind, GradientKind::Linear(_))
+            && !g.needs_box() && layer(g, 0).is_some())
+    })
+}
+
 /// Bake both appearances once. The host only resolves the current appearance
 /// and Core Animation interpolates the kernel's premultiplied ramp.
 fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<LinearFill> {
@@ -328,11 +337,25 @@ pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
         && active_bindings(p, &[StyleId::AnimationTimeline]).any(|id| follows(&p.binding(id)))
 }
 
+pub(crate) fn has_scroll_container(p: &Plan) -> bool {
+    use exact_kernel_style::generated::NodeType;
+    p.nodes.iter().any(|node| {
+        matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::ScrollView | NodeType::List)
+        )
+    })
+}
+
 // A subject need not animate itself. Keep its source if any animation
 // can read the name, including from a sibling through timeline-scope.
 #[cfg(exact_view_timelines)]
 fn reads_view_timeline(plan: &Plan, name: &str) -> bool {
     use exact_core_plan::{binding_closed_values, node_bindings};
+    // Without a scroll container the presenter omits the view source reader.
+    if !has_scroll_container(plan) {
+        return false;
+    }
     plan.nodes.iter().any(|node| {
         let can_match = |style, accepts: &dyn Fn(&str) -> bool| {
             node_bindings(plan, &node).any(|b| {

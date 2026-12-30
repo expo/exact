@@ -68,6 +68,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &mut self,
             next: alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>,
         ) -> Result<(), CoreVerdict>;
+        /// Record the layout that the host shows, before its texts answer otherwise.
+        #[cfg(exact_host_appkit)]
+        pub fn settle_layout(&mut self);
         #[cfg(exact_host_appkit)]
         pub fn remeasure_text(&mut self) -> Result<(), CoreVerdict>;
         /// Constrain every root to a new viewport in one layout turn.
@@ -522,10 +525,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         page: exact_plan::page::Page,
     ) -> Result<bool, super::ActionError> {
-        let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) else {
-            return Ok(false);
-        };
-        let current = data
+        let current = self
             .host_facts()
             .and_then(|f| f.window_page)
             .unwrap_or_default();
@@ -533,6 +533,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Ok(false);
         }
         let mut intents = ActionIntents::default();
+        let counting = current.hidden != page.hidden
+            && self
+                .host_facts()
+                .is_some_and(HostFacts::samples_frames_on_visibility);
+        if counting {
+            self.sample_frames(&mut intents);
+        }
+        let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) else {
+            return Ok(false);
+        };
         for &i in data.host_fact_rows() {
             let row = &self.plan.resources[i];
             if crate::host_facts::reads_window(&self.plan, row, Some((current, page))) {
@@ -540,6 +550,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         if intents.demands.is_empty() {
+            // An unchanged sample on departure must still allow the next one on return.
+            if counting {
+                data.replace_window_page(Some(page));
+            }
             return Ok(false);
         }
         let previous = data.replace_window_page(Some(page));
@@ -552,27 +566,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         result.map(|_| true)
     }
 
+    fn sample_frames(&self, intents: &mut ActionIntents) {
+        let Some(facts) = self.host_facts() else {
+            return;
+        };
+        for (i, row) in self.plan.resources.iter().enumerate() {
+            if self.plan.str(row.source) == exact_plan::FRAMES
+                && crate::host_facts::project(&self.plan, row, facts).as_ref()
+                    != self.resource_value(i)
+            {
+                intents.demands.insert(i, Demand::Refresh);
+            }
+        }
+    }
+
     /// Read the host's current counts into the mounted `exactFrames()` resources.
     pub fn refresh_frame_counts(&mut self) -> Result<bool, super::ActionError> {
-        let Some(facts) = self.host_facts() else {
-            return Ok(false);
-        };
-        let rows: Vec<usize> = self
-            .plan
-            .resources
-            .iter()
-            .enumerate()
-            .filter(|(i, row)| {
-                self.plan.str(row.source) == exact_plan::FRAMES
-                    && crate::host_facts::project(&self.plan, row, facts).as_ref()
-                        != self.resource_value(*i)
-            })
-            .map(|(i, _)| i)
-            .collect();
-        if rows.is_empty() {
+        let mut intents = ActionIntents::default();
+        self.sample_frames(&mut intents);
+        if intents.demands.is_empty() {
             return Ok(false);
         }
-        self.settle_intents(refresh_rows(&rows)).map(|_| true)
+        self.settle_intents(intents).map(|_| true)
     }
 
     /// Settle the locale, host resources and live time elements in one turn.

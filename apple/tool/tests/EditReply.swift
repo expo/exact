@@ -48,7 +48,12 @@ final class Listener {
     return length == 1 && bytes?.pointee == 42
   }
   func takeOpening(_ attempt: OpenPresentation) { frame = attempt }
-  func send(_ reply: [String: Bool]) { answers.append(reply["applied"]!) }
+  var reason: String?
+  func sessionError() -> String { "program changed" }
+  func send(_ reply: [String: Any]) {
+    answers.append(reply["applied"] as! Bool)
+    reason = reply["reason"] as? String
+  }
   func send(_ reply: [String: String]) { urls.append(reply["url"]!) }
   func disconnect() { connection += 1 }
   // receiveEdit
@@ -62,6 +67,7 @@ final class Listener {
     frame.end = accept ? .presented : .refused("frame refused")
     pending?()
     return answers == (leave == 2 ? [] : [accept]) && connection == 2
+      && reason == (leave == 2 || accept ? nil : "frame refused")
   }
 }
 
@@ -70,6 +76,12 @@ for leave in 0...2 {
     precondition(Listener().run(leave, accept))
   }
 }
+
+let refused = Listener()
+refused.request([0, 0, 0, 1, 0])
+refused.pending?()
+precondition(
+  refused.reason == "program changed" && refused.answers == [false] && refused.frame == nil)
 
 let short = Listener()
 short.request([0, 0, 0, 2, 42])

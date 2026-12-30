@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+use exact_plan::Value;
+use exact_web_bake::{Module, Work};
 use std::{
     fs,
     io::Write,
@@ -179,6 +181,168 @@ crate-type = ["cdylib"]
             warm.len()
         );
     }
+}
+
+#[test]
+fn caltrain_builds_schedule_and_widget_queries_in_one_portable_module() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain");
+    let target = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    accepted(
+        Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
+            .env("CARGO_TARGET_DIR", target.path())
+            .arg("build")
+            .arg(&app)
+            .arg("caltrain-logic")
+            .args([
+                "defaultLocation",
+                "station",
+                "board",
+                "nearest",
+                "stations",
+                "search",
+                "nextTrains",
+            ])
+            .output()
+            .unwrap(),
+    );
+    let release = target.path().join("wasm32-unknown-unknown/release");
+    let modules: Vec<_> = fs::read_dir(release)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "wasm"))
+        .collect();
+    assert_eq!(modules.len(), 1);
+    let work = Work::default();
+    let module = Module::compile(&fs::read(&modules[0]).unwrap(), &work).unwrap();
+    let call = |source: &str, args| {
+        let request = Value::record(vec![Value::str(source), Value::list(args)]).to_bytes();
+        let mut batch = module.batch(&work);
+        let answer = batch.evaluate(&request).unwrap();
+        batch.finish().unwrap();
+        Value::from_bytes(&answer).unwrap()
+    };
+    let location = call("defaultLocation", vec![]);
+    assert_eq!(
+        location,
+        Value::record(vec![Value::Number(37.3947), Value::Number(-122.0763)])
+    );
+    let mv = Value::str("mv");
+    let station = call("station", vec![mv.clone(), location.clone()]);
+    assert_eq!(
+        station,
+        Value::record(vec![
+            mv.clone(),
+            Value::str("Mountain View"),
+            Value::Number(4.),
+            Value::Number(0.)
+        ])
+    );
+    assert_eq!(
+        call("nearest", vec![location.clone(), Value::Number(1.)]),
+        Value::list(vec![station.clone()])
+    );
+    assert_eq!(
+        call("search", vec![Value::str("VIEW"), location.clone()]),
+        Value::list(vec![station])
+    );
+    assert!(matches!(call("stations", vec![location]), Value::List(rows) if rows.len() == 9));
+
+    let first = 1_787_890_080_000.;
+    let north = Value::str("north");
+    let Value::List(board) = call(
+        "board",
+        vec![mv.clone(), north.clone(), Value::Number(first)],
+    ) else {
+        panic!("expected departures")
+    };
+    assert_eq!(
+        board[0],
+        Value::record(vec![
+            Value::str("mv-north-101"),
+            Value::Number(101.),
+            Value::str("Local"),
+            Value::str("San Francisco"),
+            Value::Number(first)
+        ])
+    );
+    assert_eq!(
+        call("board", vec![mv, north, Value::Number(first + 1.)]),
+        Value::list(board[1..].to_vec())
+    );
+    let Value::List(timeline) = call("nextTrains", vec![Value::Number(first)]) else {
+        panic!("expected timeline")
+    };
+    assert_eq!(timeline.len(), 20);
+    assert_eq!(
+        timeline[0],
+        Value::record(vec![
+            Value::Number(first),
+            Value::record(vec![
+                Value::str("Mountain View"),
+                Value::list(board[..2].to_vec())
+            ])
+        ])
+    );
+    caltrain_session(&app, module);
+}
+
+fn caltrain_session(app: &Path, module: Module) {
+    use exact_core_engine::CoreEngine;
+    use exact_data_seam::{DataError, DataSource};
+    use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
+
+    let compiled =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("expected the Caltrain app")
+    };
+    let mut queries = module.resource_queries(&plan);
+    // The host answers `exactTime`; the module must not.
+    assert!(matches!(
+        queries.query("exactTime", &[]),
+        Err(DataError::UnknownSource(_))
+    ));
+    for name in ["board", "nextTrains"] {
+        assert!(matches!(
+            queries.query(name, &[]),
+            Err(DataError::Interface(_))
+        ));
+    }
+    let mut inputs = caltrain::host_inputs();
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = CoreEngine::new(plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    assert!(caltrain::drain_calls(&mut engine, &mut queries) > 0);
+    caltrain::present(&mut engine);
+    let node = |engine: &mut CoreEngine, id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}")
+        };
+        node
+    };
+    for id in ["change-station", "station-sf"] {
+        let node = node(&mut engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        caltrain::drain_calls(&mut engine, &mut queries);
+        caltrain::present(&mut engine);
+    }
+    for (id, expected) in [
+        ("station-name", "San Francisco"),
+        ("board-north", "No more trains today"),
+    ] {
+        let node = node(&mut engine, id);
+        let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
+            panic!("missing {id} text")
+        };
+        assert!(texts.iter().any(|text| text == expected), "{texts:?}");
+    }
+    let mut south = 0;
+    engine.test_identifiers(None, |_, _, id| {
+        south += usize::from(id.starts_with("dep-sf-south"));
+    });
+    assert!(south > 3);
 }
 
 #[test]

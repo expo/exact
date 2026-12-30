@@ -29,7 +29,7 @@ kernel-override = []
 
 [dependencies]
 exact-core = { path = "../../engine/core" }
-exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-engine = { path = "../../engine/core-engine", features = ["dialog-facts"] }
 exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-fetch = { path = "../../engine/core-fetch" }
 exact-core-layout = { path = "../../engine/core-layout" }

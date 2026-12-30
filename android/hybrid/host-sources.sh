@@ -234,6 +234,7 @@ for f in "$host_dir"/*.kt; do
         "$has_clipboard:ExactClipboardWriterStub.kt" \
         "$has_hit_slop:geometry/HitSlop.kt" \
         "$has_keyframes:keyframes/Keyframes.kt" \
+        "$has_box_lists:transforms/BoxLists.kt" \
         "$has_transforms:transforms/ExactTransforms.kt" \
         "$has_gradients:gradients/ExactGradients.kt" \
         "$has_atoms:atoms/Atoms.kt" \

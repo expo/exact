@@ -17,7 +17,7 @@
 | `1181/other-hosts-refuse` | A host that cannot draw a shader canvas refuses it by name when the app is checked (D7). | `cargo test -p contract --test it shader::a_shader_canvas_is_named_by_its_id_and_needs_a_supported_host` | holds |
 | `1181/native-time-and-frames` | The native canvas keeps `time` through a changed rate, a hidden view and removed animations, and draws a still shader once (D4, D5). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-shader` | holds |
 | `1181/android-host` | The Android page gives a shader its buffer at `renderScale`, runs it only while the page shows it and the activity is started, and reports a failure in its state (D3, D4, D7). | `cargo test -p exact-android --test jvm_regressions -- --include-ignored an_app_surface` | holds |
-| `1181/apple-host` | Standalone Apple builds accept still shaders and refuse a shader that declares time or lacks an argument (D7). | `cargo test -p exact-cli --lib apple_bakes_only_still_shader_canvases_in_standalone_apps` | holds |
+| `1181/apple-host` | Standalone Apple builds accept moving and still shaders and refuse a missing argument (D7). | `cargo test -p exact-cli --lib apple_bakes_shader_canvases_in_standalone_apps` | holds |
 | `1181/apple-scale` | A changed scale resizes the picture and a refused value keeps the last scale (D3). | `cargo test -p exact-macos --test surface_panes canvases_of_one_name_are_apart_and_a_fifth_is_refused` | holds |
 
 ## D1. A canvas names the shader
@@ -99,8 +99,7 @@ without WebGPU, the canvas's `background-color` shows.
 
 ## D7. Hosts
 
-The web and Android draw shader canvases. Standalone iOS and macOS apps draw
-still shaders. tvOS, Linux and Windows refuse
+The web, Android and standalone iOS and macOS apps draw shader canvases. tvOS, Linux and Windows refuse
 `@exact/shader` when the app is checked, and refuse a compiled plan that places
 one.
 
@@ -111,8 +110,14 @@ the display scale times `renderScale`, rounded to the nearest pixel with at leas
 one pixel on each axis. The layer fills the original box even when rounding
 changes the aspect ratio. The canvas leaves pointer input and scrolling to
 the page. A terminal failure publishes its reason as `error`. Up to four
-surfaces can be mounted at once. Apple builds refuse a `time` uniform and
-signed updates.
+surfaces can be mounted at once. Apple builds refuse signed updates.
+
+The Apple view sums elapsed seconds at the old rate on each binding change.
+It sends the sum, the display clock reading and the new rate together. A frame
+can then use the latest binding even when several changes fell between frames.
+The view sets the effective rate to zero under Reduce Motion, while the app is
+inactive and while the canvas is outside the visible part of its ancestors.
+The frame thread uses the display link only while another frame is due.
 
 On Android the build adds a type for each canvas to the app's `libexact_surface.so` that holds the names,
 kinds and offsets of its uniforms, over the one `Surface` in `gpu/shader`, and bakes

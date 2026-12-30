@@ -25,6 +25,11 @@ pub(super) fn check_standalone(
     let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = is_standalone(request, host);
+    if host == "ios" && linked && !standalone && exact_core_plan::host_facts::reads_frames(plan) {
+        return Err(
+            "`exactFrames()` needs a window counter. Build from source without a host pack.".into(),
+        );
+    }
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();

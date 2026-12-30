@@ -277,6 +277,9 @@ pub(super) fn linux_findings(
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
                 }
+                if key == "command.openURL" {
+                    return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
+                }
                 if key == DROP_ACCEPT {
                     return Some(linux::DROP_REPAIR.into());
                 }
@@ -423,7 +426,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
-        "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android, iOS or macOS.",
+        "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android, iOS, macOS or a Windows Rust surface.",
         "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe`.",
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS, macOS and Linux can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
@@ -438,7 +441,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, iOS, macOS, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
         "style.text_underline_offset" => "Omit `text-underline-offset` in this entry. The web and Android draw an underline at a distance. Here it is where the font puts it.",
         "value.style.text_underline_offset" => "Give `text-underline-offset` a length such as `4px`, `0.2em` or `1vw`, a percentage of the font size, `auto`, or a `calc()`, `min()`, `max()` or `clamp()` of px, rem, viewport units and percentages. It cannot read `env()`.",
-        "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
+        "value.style.grid_template_columns" | "value.style.grid_template_rows" => "Write at most 4,096 tracks on each axis. A native host sizes a track by a length in px or rem, a percentage, `fr`, `auto`, `min-content`, `max-content`, `minmax()`, `fit-content()` or the `min()` of two lengths.",
+        "style.writing_mode" => contract::WRITING_MODE_REPAIR,
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
@@ -830,6 +834,29 @@ pub(super) fn refusal_ranges(
             .unwrap_or_default();
     }
     mapped_ranges(ctx, sites)
+}
+
+/// The pictures and media that the plan names and the app does not hold. The web, Linux and
+/// Windows read each file while they check the plan, and need no such list.
+pub(super) fn missing_files(ctx: &AdmissionContext<'_>) -> Vec<Diagnostic> {
+    let mut missing = BTreeMap::<String, BTreeSet<AdmissionSite>>::new();
+    for (node, binding, name) in exact_static_web::named_files(ctx.plan) {
+        if !ctx.map.compiled_app_root().join(&name).is_file() {
+            let site = AdmissionSite::NodeBinding(node, binding);
+            missing.entry(name).or_default().insert(site);
+        }
+    }
+    let finding = |(name, sites): (String, _)| {
+        let hint = "Add the file to the app or correct its path.";
+        let message = format!("The app has no file `{name}`. {hint}");
+        host_finding(
+            message,
+            Some(name),
+            Some(hint.into()),
+            mapped_ranges(ctx, &sites),
+        )
+    };
+    missing.into_iter().map(finding).collect()
 }
 
 fn host_style(key: &str) -> Option<(usize, &str)> {

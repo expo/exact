@@ -42,6 +42,7 @@ impl Own {
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
+    pub(super) embedded: bool,
     /// The module host stays on this machine ([`push_quick`]).
     pub(super) quick: bool,
     pub(super) account_files: bool,
@@ -207,6 +208,7 @@ impl Selected {
         Self {
             own,
             module_host: matches!(action, BuildAction::ModuleHost(..)),
+            embedded: matches!(action, BuildAction::Embed { .. }),
             observed,
             stress_lab: own == Some(Own::Tier2),
             quick: matches!(action, BuildAction::ModuleHost(_, true)),
@@ -225,7 +227,7 @@ impl Selected {
 
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
-        self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
+        self.embedded || self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
     }
 
     /// Whether the product links only its plan's record.
@@ -269,7 +271,7 @@ impl Selected {
         self.config.button_hints = selection::control_hints(plan);
         self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
-        self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
+        self.config.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.focus_pairs = plan.reads_focus_pairs();
@@ -322,6 +324,8 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_reader(plan) {
             reject_if!(!per_app => message.into());
             self.config.reader = true;
+            self.config.reader_fetch = !reader::illustrations(plan).is_empty();
+            self.config.reader_edges = exact_core_link::reader::covered(plan);
             self.config.reader_selection = exact_core_link::reader::selection(plan);
             self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
             self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
@@ -362,9 +366,7 @@ impl Selected {
             && !(per_app && (self.config.show_picker || self.config.uikit.url_results))
             && !(standalone && self.config.geometry_observers)
             && !(standalone
-                && (self.config.list_selection
-                    || self.config.list_pins
-                    || self.config.uikit.list_strip))
+                && (self.config.list_selection || self.config.list_pins || self.config.list_strip))
             && !screen
             && !self.config.uikit.scene_capture
             && !self.background_tasks
@@ -449,11 +451,11 @@ impl Selected {
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
-        self.config.uikit.list_strip = exact_core_plan::lists::uses_strip(plan);
+        self.config.list_strip = exact_core_plan::lists::uses_strip(plan);
         if !app_host {
             list_placement::check_unlinked(plan)?;
         } else {
-            reject_if!(self.config.uikit.list_strip && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore))) =>
+            reject_if!(self.config.list_strip && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore))) =>
                 exact_apple_stamp::classify::STRIP_REMEDY.into());
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
@@ -567,9 +569,6 @@ impl Selected {
     pub(super) fn link_frameworks(&self, canvas: bool, has_engine: bool, args: &mut Vec<String>) {
         if self.is_tier2() {
             args.extend(swift_args("-framework", ["CoreText", "CoreFoundation"]));
-        }
-        if self.config.uikit.show_file {
-            args.extend(swift_args("-framework", ["QuickLook"]));
         }
         if has_engine && (canvas || self.config.worlds) {
             args.extend(swift_args(
@@ -702,6 +701,7 @@ impl Selected {
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.lossless_changes = exact_core_plan::lossless_changes(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
+        self.config.frame_counts = exact_core_plan::host_facts::reads_frames(plan);
         self.config.uikit.scroll_drag_end = crate::selection::scroll_drag_end(plan);
         self.config.snap_changes = exact_core_plan::snap_changes(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
@@ -710,10 +710,16 @@ impl Selected {
         self.config.uikit.tile_reorder = exact_core_plan::lists::uses_tile_reorder(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);
-        if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
+        if !self.text_root && !self.is_core() && !self.is_dynamic_core() {
             return Ok(());
         }
         self.config.images = images;
+        let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
+        if self.embedded {
+            // The host supplies its own session. Its images live in the primary scene.
+            *registry += image_shims;
+            return Ok(());
+        }
         // The shared text session holds the links of a fixed text.
         if matches!(self.own, Some(Own::Core | Own::Tier2)) && !self.text_root {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
@@ -769,7 +775,6 @@ impl Selected {
         } else {
             "extension SessionView { func presentEntries() throws {} }\n"
         };
-        let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
         *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
         // A fixed label has no commands, callbacks or changing links.
         if self.text_root {

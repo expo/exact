@@ -688,18 +688,18 @@ fn shown(text: &str, wraps: bool) -> Shown {
         run.apply(&attrs, at);
         at = run.end;
     }
+    let item = view.snapshot.item(node).unwrap().node;
     let size = |attrs: Option<&pango::AttrList>| {
         let layout = pango::Layout::new(&context);
         layout.set_text(&title);
         layout.set_attributes(attrs);
         if wraps {
             layout.set_wrap(pango::WrapMode::WordChar);
-            layout.set_width(units(300.));
+            layout.set_width(units(item.width));
         }
         layout.pixel_size()
     };
     let (drawn, plain) = (size(Some(&attrs)), size(None));
-    let item = view.snapshot.item(node).unwrap().node;
     Shown {
         links: parts.links,
         runs,
@@ -794,4 +794,28 @@ fn a_markdown_run_inside_a_text_stays_plain_and_keeps_its_padding() {
     assert_eq!(text.title, "Before \u{2060}A link\u{2060} after");
     assert_eq!((text.runs.len(), text.links.len()), (3, 0));
     assert!(text.drawn.0 as f32 <= text.measured.0);
+}
+
+#[test]
+fn a_soft_hyphen_breaks_the_lines_that_it_breaks_when_measured() {
+    for (hyphens, shy) in [("none", '\u{34f}'), ("manual", '\u{ad}')] {
+        let style = format!(r#"hyphens="{hyphens}" width=110 font-size=16 testId="line""#);
+        let words = "one extra\u{ad}ordinary one";
+        let heights = [
+            format!(r#"text "{words}" {style}"#),
+            format!(r#"text "{words}" markup="markdown" {style}"#),
+            format!("text {style}:\n        text \"{words}\""),
+        ]
+        .map(|text| {
+            let text = shown(&text, true);
+            assert_eq!(text.drawn.1 as f32, text.measured.1, "{hyphens}");
+            assert_eq!(text.title, words.replace('\u{ad}', &shy.to_string()));
+            text.drawn.1
+        });
+        let one = shown(r#"text "one" font-size=16 testId="line""#, true)
+            .drawn
+            .1;
+        let lines = if hyphens == "none" { 3 } else { 2 };
+        assert_eq!(heights, [lines * one; 3], "{hyphens}");
+    }
 }

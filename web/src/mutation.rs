@@ -128,7 +128,10 @@ pub(crate) fn script(
         .leaving
         .set(crate::leaving::held(cap_plan, media));
     let instances = selection::instances(cap_plan, authored);
-    let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
+    let mut instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
+    // A task's mount retires as state of its own does.
+    instance_slots.ordinary |=
+        instances && crate::component_factories::mounts_tasks(plan, &instance_slots);
     let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
     let reached = slots(plan);
@@ -520,6 +523,7 @@ pub(crate) fn script(
         bare,
         direct,
         app_mutations,
+        copies: crate::commands::orders_sent_copies(plan),
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
@@ -785,7 +789,7 @@ pub(crate) fn script(
     }
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
-    let tools = crate::webmcp::runtime(plan)?;
+    let tools = crate::routes::covered::opened(plan).to_owned() + &crate::webmcp::runtime(plan)?;
     let module_events = crate::modules::events(plan)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
@@ -1092,6 +1096,7 @@ pub(crate) fn script(
             (routed, root_only, reply_cause),
         )?;
     }
+    crate::routes::covered::wire(plan, &mut js)?;
     // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");

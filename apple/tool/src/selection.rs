@@ -1,4 +1,4 @@
-pub use crate::build::sharing::share_html_required;
+pub use crate::build::sharing::{share_files_required, share_html_required};
 use crate::Result;
 pub use exact_apple_stamp::classify::uses_any_prop as native_property;
 use exact_apple_stamp::classify::{self, container_nodes, has_heading};
@@ -360,6 +360,7 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
         || accessibility_focus(plan)
@@ -737,7 +738,8 @@ pub use exact_origin_state::time::reads_region;
 pub use fields::{
     alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
     field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
-    password_field, prompt_fields, search_field, spaced_field, textarea, textarea_input,
+    markdown_format, password_field, prompt_fields, search_field, spaced_field, textarea,
+    textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
@@ -1190,6 +1192,10 @@ pub fn numerals(plan: &Plan) -> bool {
     selects_style(plan, |style| style == StyleId::ContentTransition)
 }
 
+pub(crate) fn vertical_text(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::WritingMode)
+}
+
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
@@ -1404,54 +1410,12 @@ pub(crate) fn canvas_traits(plan: &Plan) -> impl Iterator<Item = (&'static str, 
     .flatten()
 }
 
-pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    file_drops(plan).then_some((
-        "dropAccept",
-        "Use dropAccept=\"x-exact/file\" in a standalone UIKit app without Canvas or an origin collection, or remove the file target.",
-    ))
-}
+mod drops;
+pub(crate) use drops::unlinked_file_drops;
+pub use drops::{
+    drag_assets, drag_files, drag_links, drag_results, file_drops, link_moves, local_drops,
+};
 
-pub fn file_drops(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|binding| {
-        binding.is_prop(PropId::DropAccept)
-            && binding
-                .direct_text(plan)
-                .is_some_and(exact_core_plan::file_drop_filter)
-    })
-}
-
-pub fn local_drops(plan: &Plan) -> bool {
-    use EventKind::{Dragenter, Dragleave, Dragover, Drop};
-    native_property(plan, &[PropId::TransferType])
-        && (native_property(plan, &[PropId::DropAccept])
-            || plan
-                .handlers
-                .iter()
-                .any(|h| matches!(h.event, Drop | Dragenter | Dragover | Dragleave)))
-}
-
-pub fn link_moves(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferEffect])
-}
-
-pub fn drag_results(plan: &Plan) -> bool {
-    plan.takes_event_record(EventKind::Dragend, 0)
-}
-
-pub fn drag_links(plan: &Plan) -> bool {
-    native_property(
-        plan,
-        &[
-            PropId::TransferText,
-            PropId::TransferType,
-            PropId::TransferFiles,
-        ],
-    )
-}
-pub use exact_apple_stamp::drag_files::drag_files;
-pub fn drag_assets(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferPictures, PropId::TransferFiles])
-}
 pub fn spring_links(plan: &Plan) -> bool {
     native_property(plan, &[PropId::Springload])
 }

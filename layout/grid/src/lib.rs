@@ -6,6 +6,7 @@ extern crate alloc;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use exact_layout::no_std_prelude::{self, *};
+mod box_geometry;
 mod contribution;
 mod geometry;
 mod lanes;
@@ -196,6 +197,8 @@ pub struct GridFrame {
     laid_out: Vec<LaidOutItem>,
     laid_out_held_from: usize,
     row_measured: Vec<Option<RowMeasured>>,
+    /// The geometry that sized each item's row, where its place in the row follows from it.
+    row_geometry: Vec<Option<ItemGeometry>>,
     children: ChildList,
     out_of_flow: Vec<OutOfFlow>,
     positioned: VecDeque<OutOfFlow>,
@@ -252,6 +255,7 @@ impl GridFrame {
             laid_out: Vec::new(),
             laid_out_held_from: 0,
             row_measured: Vec::new(),
+            row_geometry: Vec::new(),
             children: ChildList::default(),
             out_of_flow: Vec::new(),
             positioned: VecDeque::new(),

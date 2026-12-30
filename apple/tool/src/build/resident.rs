@@ -16,7 +16,7 @@ pub enum InteractiveHost {
 }
 
 /// Whether `exact dev ios` can link an app whole. An installed toolchain has no sources to link.
-fn links_whole_apps() -> bool {
+pub fn links_whole_apps() -> bool {
     cfg!(target_os = "macos") && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
 }
 
@@ -29,6 +29,17 @@ pub struct InteractivePreview {
 
 pub struct Resident;
 impl Resident {
+    /// Previews and Canvas hosts read their plan from the stamped bundle.
+    pub fn live_server(preview: bool, draws: bool) -> Option<String> {
+        if preview || draws {
+            return None;
+        }
+        std::env::var("EXACT_IOS_LIVE_SERVER")
+            .ok()
+            .map(|url| url.trim().to_owned())
+            .filter(|url| !url.is_empty())
+    }
+
     pub(crate) fn accepts_edits(plan: &exact_plan::Plan, bundle: &Path) -> bool {
         !super::has_shader(plan)
             && !publication::supports_multiple_scenes(plan)
@@ -290,7 +301,7 @@ fn resident_links() -> exact_core_plan::Links {
         .with_clipboard_writer(true)
         .with_wakelock(true)
         .with_orientationlock(true);
-    links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_OBSERVER);
     links
 }
 
@@ -475,6 +486,8 @@ pub(super) fn check_swift(
     uses_app_code: bool,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
+    reject_if!(exact_core_plan::host_facts::reads_frames(plan) =>
+        Failure::check("`exactFrames()` needs a window counter. Build a standalone iOS app from source."));
     if uses_app_code {
         check_kept_secrets(app)?;
     }
@@ -629,6 +642,13 @@ fn inspect(
             admission.push(error, located(AdmissionSite::Node(node), &message));
         }
     }
+    for refusal in exact_core_link::uikit_vertical_refusals(plan) {
+        let message = format!("{}. {}", refusal.message, refusal.repair);
+        for site in refusal.sites {
+            let detail = located(site, &message);
+            admission.push(detail.clone().into(), detail);
+        }
+    }
     let live_core = live && canvas.drawers.is_empty();
     if !live_core && exact_core_plan::clipboard_writer_required(plan) {
         let message = if canvas.drawers.is_empty() {
@@ -639,7 +659,8 @@ fn inspect(
         admission.push(message.into(), message.into());
     }
     let checks = [
-        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
+        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false)
+            .or_else(|| classify::unlinked_template(plan)),
         classify::unlinked_list_strip(plan),
         classify::unlinked_list_placement(plan),
         classify::unlinked_list_pins(plan),
@@ -654,6 +675,7 @@ fn inspect(
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
         classify::unlinked_video_events(plan),
+        classify::unlinked_video_start(plan),
         classify::unlinked_video_poster(plan),
         classify::unlinked_video_part(plan),
         classify::unlinked_video_picture(plan),

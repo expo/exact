@@ -86,6 +86,44 @@ impl FindFr {
         };
     }
 
+    /// `step` for the joined tracks from `first` on, in a grid without a known size.
+    #[cold]
+    fn step_joined<const N: usize>(
+        &mut self,
+        tracks: &mut [Track],
+        first: usize,
+        nonzero_flex: &mut SmallBuf<u32, N>,
+    ) {
+        let (end, weight, base) = joined_sum(tracks, first);
+        let track = &mut tracks[first];
+        if let Some(Fraction {
+            numerator,
+            denominator,
+        }) = self.fraction
+        {
+            // An item gives the tracks whole units, so they can have less than one over their share.
+            // They would all keep that, and leave the others a sum of factors below 1.
+            let exceeds = i128::from(base - 1) * denominator > i128::from(numerator) * weight;
+            if !track.fr_frozen && exceeds {
+                track.fr_frozen = true;
+                self.remaining -= base;
+                self.weights -= weight;
+                self.changed = true;
+            }
+            return;
+        }
+        self.index = end;
+        if weight == 0 {
+            self.remaining -= base;
+            return;
+        }
+        track.fr_frozen = false;
+        self.weights += weight;
+        if base > 0 {
+            nonzero_flex.push(first as u32);
+        }
+    }
+
     fn step<const N: usize>(
         &mut self,
         tracks: &mut [Track],
@@ -107,6 +145,10 @@ impl FindFr {
             }
             let track_index = nonzero_flex[self.index] as usize;
             self.index += 1;
+            if !definite && is_joined(tracks, track_index + 1) {
+                self.step_joined(tracks, track_index, nonzero_flex);
+                return None;
+            }
             let track = &mut tracks[track_index];
             let weight = track.weight();
             let base = i64::from(track.base.raw());
@@ -142,6 +184,10 @@ impl FindFr {
         }
         let index = self.index;
         self.index += 1;
+        if !definite && is_joined(tracks, self.index) {
+            self.step_joined(tracks, index, nonzero_flex);
+            return None;
+        }
         let track = &mut tracks[index];
         let weight = track.weight();
         let base = i64::from(track.base.raw());
@@ -255,7 +301,11 @@ pub(crate) struct TrackFit {
     find_fr: Option<FindFr>,
     nonzero_flex: SmallBuf<u32, 8>,
     fraction: Fraction,
+    /// Whether any track is joined to the one before it.
+    joined: bool,
     fr_remainder: FrRemainder,
+    /// In place of `fr_remainder` for the columns of a grid without a known width.
+    column_shares: Option<ColumnShares>,
     index: usize,
     base_sum: LayoutSum,
     growth_count: usize,
@@ -437,6 +487,13 @@ impl AxisSizing {
     }
 
     pub fn contribution(&mut self, span: Range<usize>, mut contribution: Contribution) {
+        if self.fit.joined {
+            for line in [span.start, span.end] {
+                if let Some(track) = self.tracks.get_mut(line) {
+                    track.joined = false;
+                }
+            }
+        }
         if let Some((end, [distance, _])) = contribution.baseline {
             if self.baseline_groups.is_empty() {
                 self.baseline_groups
@@ -572,6 +629,18 @@ impl AxisSizing {
                 || self.tracks.iter().any(shrinks))
     }
 
+    /// Whether several flexible tracks can get other shares once the container is given the size
+    /// that they add up to. Equal shares, at a factor of 1, 2, 4 and so on, stay unless they lost a
+    /// part of that size.
+    pub fn round_again(&self) -> bool {
+        let mut flexible = self.tracks.iter().filter(|t| t.weight() > 0);
+        let Some(first) = flexible.next() else {
+            return false;
+        };
+        let rounds = first.weight().count_ones() > 1 || unit(self.fit.total()) != self.fit.inner;
+        flexible.any(|t| rounds || t.base != first.base)
+    }
+
     /// Whether these rows tell the columns nothing new: browsers size the columns first as if rows
     /// had their fixed maximum (CSS Grid 2 §12.1).
     pub fn assumed_by_columns(&self, rows: &Range<usize>) -> bool {
@@ -673,6 +742,14 @@ impl AxisSizing {
                     cyclic_percentage = false;
                 }
                 self.cyclic_percentages |= cyclic_percentage;
+                // Rows are sized without the height of the grid and then in it. Both have to split
+                // them alike, for what stands at a line between them.
+                if axis == 0 && self.fit.basis.is_none() && self.table.is_none() {
+                    let same = |last: &Track| (last.min, last.max) == (track.min, track.max);
+                    track.joined = self.tracks.last().is_some_and(same);
+                    self.fit.joined |= track.joined;
+                    self.fit.column_shares.get_or_insert_default();
+                }
                 let mut prefix = self.counts[self.index];
                 let no_content = matches!(track.min, Breadth::Fixed(_))
                     && (matches!(track.max, Breadth::Fixed(_))
@@ -892,8 +969,9 @@ impl AxisSizing {
             }
             Phase::Commit => {
                 if let Some((index, increase)) = self.planned.pop() {
-                    self.intrinsic_stage.apply(
-                        &mut self.tracks[index],
+                    self.intrinsic_stage.apply_at(
+                        &mut self.tracks,
+                        index,
                         increase,
                         self.group_serial,
                     );
@@ -1007,13 +1085,22 @@ impl TrackFit {
             self.base_sum = self.base_sum.add_unit(t.base);
             self.growth_count += usize::from(t.limit() > t.base);
             self.auto_count += usize::from(t.max == Breadth::Auto);
-            if t.weight() > 0 {
+            // A factor of 0 counts as 1 here, as every factor below 1 does (CSS Grid 2 §12.7.1).
+            if matches!(t.max, Breadth::Flex(_)) {
                 // Only the full sizing pass collects intrinsic flex contributions.
                 self.flexible |= self.basis.is_some();
-                self.fraction.include(Fraction::new(
-                    i64::from(t.base.raw()),
-                    t.weight().max(ONE_FR),
-                ));
+                let (mut base, mut weight) = (i64::from(t.base.raw()), t.weight().max(ONE_FR));
+                if self.joined {
+                    if is_joined(tracks, self.index + 1) {
+                        self.index += 1;
+                        return;
+                    }
+                    let start = joined_start(tracks, self.index);
+                    let set = &tracks[start..=self.index];
+                    base = set.iter().map(|t| i64::from(t.base.raw())).sum();
+                    weight *= set.len() as i128;
+                }
+                self.fraction.include(Fraction::new(base, weight));
             }
             self.index += 1;
             return;
@@ -1097,17 +1184,33 @@ impl TrackFit {
         }
     }
 
+    fn share_of(&mut self, weight: i128, base: LayoutUnit) -> LayoutUnit {
+        let (space, sum) = (self.fraction.numerator, self.fraction.denominator);
+        match &mut self.column_shares {
+            Some(shares) => shares.expand(space, sum, weight, base),
+            None => self.fr_remainder.expand(space, sum, weight, base),
+        }
+    }
+
     fn expand(&mut self, tracks: &mut [Track]) {
+        if self.joined && is_joined(tracks, self.index + 1) {
+            let end = joined_end(tracks, self.index);
+            let set = &mut tracks[self.index..end];
+            let count = set.len() as i128;
+            let old = set.iter().map(|t| i64::from(t.base.raw())).sum();
+            let new = self.share_of(set[0].weight() * count, unit(old));
+            let new = i64::from(new.raw());
+            if new > old {
+                self.base_sum = self.base_sum.add_unit(unit(new - old));
+                share_out(set, new, |track, part| track.base = unit(part));
+            }
+            self.index = end;
+            return;
+        }
         if let Some(t) = tracks.get_mut(self.index) {
             let weight = t.weight();
-            let fraction = self.fraction;
             if weight > 0 {
-                let base = self.fr_remainder.expand(
-                    fraction.numerator,
-                    fraction.denominator,
-                    weight,
-                    t.base,
-                );
+                let base = self.share_of(weight, t.base);
                 self.base_sum = self.base_sum.add_unit(base - t.base);
                 t.base = base;
             }

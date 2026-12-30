@@ -1208,6 +1208,8 @@ fn a_constant_condition_leaves_only_its_taken_arm() {
         ("name == \"cart\"", 1),
         ("name != \"cart\"", 0),
         ("!(name == \"cart\")", 0),
+        ("name == \"cart\" && name == \"search\"", 0),
+        ("name == \"search\" || name == \"cart\"", 1),
     ] {
         let source = format!(
             "component App\n  view\n    Label(name=\"cart\")\ncomponent Label(name: enum<\"cart\", \"search\">)\n  view\n    column\n      if {condition}:\n        Box()\ncomponent Box\n  state wide = 4\n  view\n    column width=wide\n"
@@ -1292,6 +1294,11 @@ type P = {
             "  view\n    column\n      for id in [1, 2] key=id\n        column\n          if true\n            Box()\n",
         ),
         ("derived value", true, "  view\n    column\n      if true\n        Doubled(n=2)\n"),
+        (
+            "live operand",
+            false,
+            "  state busy = false\n  view\n    column\n      if true || busy\n        Box()\n",
+        ),
         (
             "state from a value, beside a request",
             false,

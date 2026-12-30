@@ -62,6 +62,7 @@ fn a_hatch_names_the_sdk_it_needs() {
         route_bar,
         ..Default::default()
     };
+    admit_hatches(&policy(true, true), "").unwrap();
     for sdk in ["26.4", "27.0", "27.1"] {
         for (panes, bar) in [(false, false), (true, false), (false, true), (true, true)] {
             let admitted = with_sdk(&version(sdk), |sdk| admit_hatches(&policy(panes, bar), sdk));

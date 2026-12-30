@@ -2,18 +2,21 @@
 use super::*;
 
 pub const PACKAGE_ID: &str = "@exact/vision";
-pub(super) const CALLS: &[(&str, &[&str])] =
-    &[("barcodes", &["detectBarcodes"]), ("text", &["detectText"])];
+pub(super) const CALLS: &[(&str, &[&str])] = &[
+    ("barcodes", &["detectBarcodes"]),
+    ("faces", &["detectFaces"]),
+    ("text", &["detectText"]),
+];
 
 pub fn schema() -> ModuleSchema {
     let (interface, _) =
         parse::read(include_str!("../module.contract"), PACKAGE_ID).expect("vision interface");
     let mut schema = interface.schema;
-    schema.doc = "Read barcodes and text in a still image.".into();
+    schema.doc = "Read barcodes and text and find faces in a still image.".into();
     apple_only(
         &mut schema,
         ("Vision", None),
-        "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry.",
+        "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
     );
     let apple = [Target::Ios, Target::Macos];
     let core = schema.slices.pop().unwrap();

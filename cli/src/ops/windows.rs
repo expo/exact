@@ -26,9 +26,18 @@ struct SurfaceBuild {
 }
 
 fn surfaces(map: &contract::SourceMap, plan: &Plan) -> Result<Option<Surfaces>, String> {
-    (!plan.surfaces.is_empty())
-        .then(|| Surfaces::new(map, plan))
-        .transpose()
+    if plan.surfaces.is_empty() {
+        return Ok(None);
+    }
+    let surfaces = Surfaces::new(map, plan)?;
+    if exact_core_plan::uses_canvas_capture(plan) {
+        let mut config = contract::Manifest::read(map.compiled_app_root())?;
+        if let Some(grants) = config.json["grants"].as_array_mut() {
+            grants.retain(|value| value.as_str().is_some_and(api::App::capture_write));
+        }
+        exact_apple_tool::build::capture_folders(plan, &config.json, &surfaces.rows)?;
+    }
+    Ok(Some(surfaces))
 }
 
 const PACKAGE: &str = "app.exact";
@@ -60,6 +69,7 @@ fn verify_runner(
         let features = match runner {
             api::Runner::Plain => "",
             api::Runner::Standard => " --features standard",
+            api::Runner::PictureCache => " --features picture-cache",
             api::Runner::Script => " --features script",
             api::Runner::Web => " --features web",
             api::Runner::Streams => " --features streams",
@@ -85,13 +95,17 @@ fn verify_runner(
     }
 }
 
-/// Every program an app can need is installed. The answer is what an app with native
-/// modules needs in addition.
+/// Every general program is installed. The answer is what an app with native modules needs
+/// in addition.
 pub(super) fn setup() -> Result<Option<String>, String> {
-    for runner in api::Runner::ALL {
-        probe(runner, false)?;
-    }
+    general(|runner| probe(runner, false))?;
     Ok(providers::cargo(api::Runner::Standard).err())
+}
+
+fn general(probe: impl Fn(api::Runner) -> Result<PathBuf, String>) -> Result<(), String> {
+    api::Runner::GENERAL
+        .into_iter()
+        .try_for_each(|runner| probe(runner).map(drop))
 }
 
 /// The streams that the app declares, as its package holds them.
@@ -685,6 +699,19 @@ export function ask(token: string): string {
         .unwrap();
         let found = check(root, &map, &plan);
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn setup_needs_each_general_program_and_no_picture_cache() {
+        let without = |missing: api::Runner| {
+            general(|runner| match runner == missing {
+                true => Err(runner.program()),
+                false => Ok(PathBuf::new()),
+            })
+        };
+        without(api::Runner::PictureCache).unwrap();
+        without(api::Runner::Standard).unwrap_err();
+        without(api::Runner::Sockets).unwrap_err();
     }
 
     #[test]
