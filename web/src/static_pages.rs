@@ -3,6 +3,7 @@
 
 use crate::diagnostic::{invalid, refusal, unsupported, INPUT, URL_CONTINUITY};
 use crate::plan::Plan;
+use crate::routes;
 use exact_diag::Diagnostic;
 use exact_plan::{RenderPolicy, RoutesRow};
 use std::collections::BTreeSet;
@@ -45,18 +46,38 @@ pub(crate) fn parse_exact_paths(manifest: &serde_json::Value) -> Result<bool, Bo
     }
 }
 
-/// Whether the routes' `render` alone makes a page run a session: a route that no build can write
-/// needs one, and a development page always has one. Built routes cannot share a client shell, and
-/// a release without a session ignores that setting, so its development build keeps no session.
-/// An unbuilt not-found route beside built routes is refused in both.
+/// Whether a page whose `outlet` keys its pages runs a session. The development page of built routes
+/// always has one. An unbuilt not-found route beside them is refused in both modes instead.
 pub(crate) fn runs(plan: &Plan) -> bool {
-    let mut unbuilt = (plan.routes.iter())
-        .filter(|r| r.render != RenderPolicy::Build)
-        .peekable();
-    match unbuilt.peek() {
-        None => plan.facts.development && !plan.facts.route_options.client_shell,
-        Some(_) => unbuilt.any(|r| !r.notfound),
-    }
+    let built = |r: &RoutesRow| r.render == RenderPolicy::Build;
+    plan.facts.development && plan.routes.iter().all(built) || release_runs(plan)
+}
+
+fn release_runs(plan: &Plan) -> bool {
+    // No build can write these routes.
+    let unbuilt = |r: &RoutesRow| r.render != RenderPolicy::Build && !r.notfound;
+    !(plan.handlers.is_empty() && plan.timers.is_empty())
+        || routes::split::declared_sheets(plan) && routes::has_href(plan)
+        || plan.routes.iter().any(unbuilt)
+        || routes::stateful_unkeyed(plan)
+}
+
+/// Whether a development build leaves out `client_shell` because its release does: built routes
+/// cannot share a shell, and a release that runs no session publishes each as a document.
+pub(crate) fn ignores_shell(plan: &Plan) -> bool {
+    plan.facts.development
+        && plan.facts.route_options.client_shell
+        && !(routes::enabled_unkeyed(plan) || release_runs(plan))
+}
+
+/// Whether the page leaves out the visits below its top one. Its links open other documents, so
+/// nothing can bring them back.
+pub(crate) fn draws_top(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && plan.facts.cold_region.is_none()
+        && !routes::activated(plan, plan.facts.development)
+        && crate::resource::outlet_key(plan).is_some()
+        && (routes::layered(plan) || crate::active::reached(plan).tabs)
 }
 
 /// True when `plan` has only literal / `pages="@static"` routes plus root scalar

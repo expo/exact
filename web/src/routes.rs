@@ -148,7 +148,7 @@ pub(crate) fn has_navigate_handler(plan: &Plan) -> bool {
     })
 }
 
-fn has_href(plan: &Plan) -> bool {
+pub(crate) fn has_href(plan: &Plan) -> bool {
     *plan.facts.view.has_href.get_or_init(|| {
         plan.bindings.iter().any(|b| {
             #[cfg(test)]
@@ -319,7 +319,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 }
 
 // Each `_unkeyed` form leaves out `keyed_stack`, which asks them and makes every answer true.
-fn enabled_unkeyed(plan: &Plan) -> bool {
+pub(crate) fn enabled_unkeyed(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
             || retained(plan) && client(plan)
@@ -572,7 +572,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
     keyed_stack(plan) || stateful_unkeyed(plan)
 }
 
-fn stateful_unkeyed(plan: &Plan) -> bool {
+pub(crate) fn stateful_unkeyed(plan: &Plan) -> bool {
     session_unkeyed(plan)
         || !plan.route_guards.is_empty()
         || crate::page_scroll::offset(plan)
@@ -839,18 +839,16 @@ pub(crate) fn layered(plan: &Plan) -> bool {
 }
 
 // A page that runs a session draws its whole stack: the pages below a direct address, and those
-// that a link covers. A static document draws its top page alone.
+// that a link covers. Any other page draws its top page alone (`static_pages::draws_top`).
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
         crate::resource::outlet_key(plan).is_some()
             && (reached(plan).stack || reached(plan).tabs)
             && (reached(plan).can_stack
                 || plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some())
-            && plan.nodes.iter().any(|n| visit_row(plan, &n).is_some())
-            && (!(plan.handlers.is_empty() && plan.timers.is_empty())
-                || split::declared_sheets(plan) && has_href(plan)
-                || crate::static_pages::runs(plan)
-                || stateful_unkeyed(plan))
+            && (plan.nodes.iter())
+                .any(|n| visit_row(plan, &n).is_some() || split::visit_page(plan, &n))
+            && crate::static_pages::runs(plan)
     })
 }
 

@@ -810,6 +810,9 @@ fn prepare_inner(
         })
         .transpose()?;
     let exact_paths = static_pages::parse_exact_paths(manifest)?;
+    if static_pages::ignores_shell(&plan) {
+        plan.facts.route_options.client_shell = false;
+    }
     let routed = routes::enabled(&plan) && snapshot.is_none();
     if routed {
         regions::admit_stack_entry(&mut plan)?;

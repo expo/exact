@@ -195,6 +195,8 @@ struct Context<'a> {
     split: bool,
     split_root: Option<String>,
     outlet: ColdOutlet<'a>,
+    /// The key of the one page that a document without a session draws.
+    top: Option<&'a str>,
     ids: props::MountedIds,
 }
 
@@ -369,6 +371,7 @@ pub(crate) fn project_plan<'p>(
     if split {
         page.covered = true;
     }
+    let draws_top = !split && (!live || crate::static_pages::draws_top(plan));
     let row_markup = census.row_markup.clone();
     let mut context = Context {
         resource_keys: live && crate::resource::adopts_by_key(plan, census.development),
@@ -383,6 +386,7 @@ pub(crate) fn project_plan<'p>(
         split,
         split_root: split.then(|| split::cold_root(plan, runner)).flatten(),
         outlet: ColdOutlet::Absent,
+        top: None,
         ids: props::MountedIds::default(),
     };
     for (index, root) in runner.roots().iter().enumerate() {
@@ -402,6 +406,7 @@ pub(crate) fn project_plan<'p>(
             Some(key) => ColdOutlet::Known(key),
             None => ColdOutlet::Absent,
         };
+        context.top = key.filter(|_| draws_top && node.props.str(PropId::NavigationBack).is_some());
         let collect_links = context.census.split_regions;
         emit(
             node,
