@@ -76,7 +76,6 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         "share-files/ShareCopies.swift",
         "share-files/ActivityFile.swift",
         "clipboard/MountedPicture.swift",
-        "swift/Share.swift",
         "share-outcome/ShareAnswer.swift",
         "share-outcome/ActivityResult.swift",
         "excerpt/Excerpt.swift",
@@ -202,7 +201,10 @@ final class ShareOwner: UIViewController {
   }
 }
 
+@MainActor func presentedRouteView(_ host: SessionView) -> UIView? { host.route }
+
 final class SessionView: UIView {
+  var route: UIView?
   var button: (UIViewController, UIBarButtonItem)?
   func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? { id == 77 ? button : nil }
   var session: UnsafeMutableRawPointer? = nil
@@ -387,7 +389,18 @@ struct DialogPopoverAnchorMain {
       try! checkFiles(in: host)
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
-      checkBox(in: host)
+      checkBox(in: host, on: host)
+      let detached = SessionView()
+      detached.snapshot = snap
+      detached.route = host
+      checkBox(in: detached, on: host)
+      let message = AppleShareDecoder.Request(text: "Text")
+      let link = AppleShareDecoder.Request(origin: 77, url: "https://example.org/")
+      detached.route = child.view
+      check(message.activity(in: detached)?.0 === child, "share from the route without an invoker")
+      check(link.activity(in: detached)?.0 === child, "share after the button leaves")
+      detached.route = nil
+      check(message.activity(in: detached) == nil, "a retired route cannot present a share")
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil

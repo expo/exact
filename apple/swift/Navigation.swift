@@ -1,7 +1,10 @@
 import UIKit
 
-@MainActor func presentedRouteWindow(_ host: SessionView) -> UIWindow? {
-  host.modals.presentedWindow
+@MainActor func presentedRouteView(_ host: SessionView) -> UIView? {
+  guard let group = host.modals.order.last, let nav = host.modals.navigation[group],
+    !host.modals.isRetiring(nav)
+  else { return nil }
+  return nav.topViewController?.viewIfLoaded
 }
 
 @MainActor func detachStack(_ controller: UIViewController) {

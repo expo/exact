@@ -18,6 +18,15 @@ fn share_from_a_fullscreen_route() -> Result<()> {
     results "/results" fullscreen
 component App:
   mutation outcome as shape string
+  state sharing = false
+  state scheduled = false
+  action replace:
+    sharing = true
+    send outcome = share(text="12 reviewed")
+  action later:
+    scheduled = true
+  task delayed when scheduled key=scheduled:
+    after(100, message)
   action open:
     nav = push(nav, "/results")
   action back:
@@ -40,6 +49,10 @@ component App:
             button "Share text" press=message testId="message"
             button "Share link" press=link testId="link"
             button "Share picture" press=picture testId="picture"
+            if !sharing:
+              button "Share once" press=replace testId="replace"
+            button "Share later" press=later testId="later"
+            text (outcome ?? "Unshared")
             if failed(outcome):
               text "Share refused"
 "##;
@@ -60,28 +73,37 @@ component App:
 import XCTest
 
 final class ShareTests: XCTestCase {
+  @MainActor private func waitUntil(_ ready: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(20)
+    while !ready() {
+      if Date() >= deadline { return false }
+      _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.08))
+    }
+    return true
+  }
+
   @MainActor private func share(_ id: String) -> String {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
     app.launch()
     for name in ["open", id] {
       let button = app.buttons[name]
-      XCTAssertTrue(button.waitForExistence(timeout: 20), app.debugDescription)
+      guard waitUntil({ button.exists && button.isHittable }) else { return app.debugDescription }
       button.tap()
     }
     let copy = app.descendants(matching: .any)["Copy"].firstMatch
     let refused = app.staticTexts["Share refused"]
-    let deadline = Date().addingTimeInterval(20)
-    while !copy.exists && !refused.exists && Date() < deadline {
-      RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-    }
+    guard waitUntil({ copy.exists || refused.exists }) else { return app.debugDescription }
     if refused.exists { return "refused" }
-    if copy.exists { return "presented" }
-    return app.debugDescription
+    if id == "link" { return "presented" }
+    copy.tap()
+    let completed = app.staticTexts["completed"]
+    guard waitUntil({ completed.exists || refused.exists }) else { return app.debugDescription }
+    return completed.exists ? "completed" : "refused"
   }
 
   @MainActor func testShare() {
-    for id in ["message", "picture", "link"] {
+    for id in ["replace", "later", "message", "picture", "link"] {
       print("SHARE \(id) \(share(id))")
     }
   }
@@ -89,8 +111,9 @@ final class ShareTests: XCTestCase {
 "#
     .replace("BUNDLE_ID", &product.identifier);
     let log = observer::observe(&phone.udid, dir, &test, "SHARE ")?;
-    for id in ["message", "picture", "link"] {
-        assert!(log.contains(&format!("SHARE {id} presented")), "{log}");
+    for id in ["replace", "later", "message", "picture"] {
+        assert!(log.contains(&format!("SHARE {id} completed")), "{log}");
     }
+    assert!(log.contains("SHARE link presented"), "{log}");
     Ok(())
 }

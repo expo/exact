@@ -104,7 +104,8 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
             "partially clipped invoker must anchor to its visible rect",
         ),
     ];
-    let mut seed_targets = Vec::with_capacity(seeds.len());
+    let share = repo_root().join("apple/swift/Share.swift");
+    let mut seed_targets = Vec::with_capacity(seeds.len() + 1);
     for (name, src, expected) in &seeds {
         assert_ne!(
             src, &dialogs_src,
@@ -113,18 +114,37 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         let src_path = tmp.path().join(format!("Dialogs-{name}-seed.swift"));
         let bin_path = tmp.path().join(format!("dialog_anchor_{name}_seed"));
         fs::write(&src_path, src).unwrap();
-        seed_targets.push((*name, src_path, bin_path, *expected));
+        seed_targets.push((*name, src_path, share.clone(), bin_path, *expected));
     }
+    let detached = tmp.path().join("Share-seed.swift");
+    let source = fs::read_to_string(&share).unwrap();
+    let seed = source.replacen(
+        "source?.0 ?? owner ?? page",
+        "source?.0 ?? owner ?? host",
+        1,
+    );
+    assert_ne!(seed, source, "W1 share seed missed the fallback presenter");
+    fs::write(&detached, seed).unwrap();
+    seed_targets.push((
+        "share",
+        dialogs_path.clone(),
+        detached,
+        tmp.path().join("share_seed"),
+        "share from the route without an invoker",
+    ));
 
     let update_path = repo_root().join("apple/swift/AlertUpdate.swift");
-    let compile = |dialogs: &Path, bin: &Path| {
-        compile_swift(&[&anim_path, dialogs, &update_path, &harness_path], bin)
+    let compile = |dialogs: &Path, share: &Path, bin: &Path| {
+        compile_swift(
+            &[&anim_path, dialogs, share, &update_path, &harness_path],
+            bin,
+        )
     };
     std::thread::scope(|scope| {
-        let ctrl = scope.spawn(|| compile(&dialogs_path, &bin));
+        let ctrl = scope.spawn(|| compile(&dialogs_path, &share, &bin));
         let built: Vec<_> = seed_targets
             .iter()
-            .map(|(_, src_path, bin_path, _)| scope.spawn(|| compile(src_path, bin_path)))
+            .map(|(_, dialogs, share, bin, _)| scope.spawn(|| compile(dialogs, share, bin)))
             .collect();
         ctrl.join().unwrap();
         for handle in built {
@@ -154,7 +174,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         "dialog popover anchor test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 
-    for (name, _, bin_path, expected) in &seed_targets {
+    for (name, _, _, bin_path, expected) in &seed_targets {
         let seed_res = run(bin_path);
         let seed_err = String::from_utf8_lossy(&seed_res.stderr);
         assert!(!seed_res.status.success(), "W1 {name} seed must fail");

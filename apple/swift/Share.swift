@@ -79,7 +79,7 @@ extension AppleShareDecoder {
 
 @MainActor private func shareLayer<T>(_: T, _: UInt32) -> CALayer? { nil }
 @MainActor private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
-@MainActor private func presentedRouteWindow(_: some UIView) -> UIWindow? { nil }
+@MainActor private func presentedRouteView(_: some UIView) -> UIView? { nil }
 
 @MainActor private struct SharePictureSource {
   /// The view that a popover can point at, and the box in it that a picture without a view fills.
@@ -146,7 +146,9 @@ extension AppleShareDecoder.Request {
   @MainActor func activity(in host: SessionView, ticket: UInt64? = nil) -> (
     UIViewController, UIActivityViewController
   )? {
-    guard let window = host.window ?? presentedRouteWindow(host), !window.isHidden,
+    // A fullscreen route can leave the session view outside the window.
+    let page = host.window == nil ? presentedRouteView(host) : host
+    guard let page, let window = page.window, !window.isHidden,
       var items = initialItems()
     else { return nil }
     func mounted(_ id: UInt32) -> UIView? { host.mountedPictureView(id, in: window) }
@@ -165,7 +167,7 @@ extension AppleShareDecoder.Request {
     let shown = preview.node.flatMap { SharePictureSource(host, $0, window) }
     guard preview.node == nil || shown != nil else { return nil }
     let bar = origin.flatMap { host.sharingBarItem($0, in: window) }
-    var responder: UIResponder? = source?.0 ?? owner ?? host
+    var responder: UIResponder? = source?.0 ?? owner ?? page
     while let next = responder, !(next is UIViewController) { responder = next.next }
     guard let presenter = bar?.0 ?? (responder as? UIViewController),
       let container = presenter.viewIfLoaded, container.window === window,
