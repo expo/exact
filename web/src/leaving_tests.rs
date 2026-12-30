@@ -128,6 +128,7 @@ fn a_held_patch_claims_only_the_children_its_parent_lists() {
     ));
 }
 
+#[test]
 fn only_a_departure_needs_the_parent_getter() {
     crate::tests::run_js(&format!(
         r#"let gone, Node;
