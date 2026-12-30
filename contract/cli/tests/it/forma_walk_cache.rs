@@ -13,6 +13,7 @@
 
 use super::forma_package_params::package;
 use super::forma_serve::{app, Serve};
+use crate::folder::Folder;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -33,8 +34,8 @@ fn package_design(pin: &str, svg: &str) -> String {
 
 const CARD: &str = "component Card\n  view\n    column\n      text \"card\"\n";
 
-fn setup(tag: &str) -> PathBuf {
-    let dir = app(tag, &design("#111111", "200ms", "ink", "a.svg"));
+fn setup() -> Folder {
+    let dir = app(&design("#111111", "200ms", "ink", "a.svg"));
     let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><path d=\"M0 0h1v1z\"/></svg>";
     std::fs::create_dir_all(dir.join("assets")).unwrap();
     for name in ["a.svg", "b.svg"] {
@@ -115,7 +116,7 @@ fn start(dir: &Path) -> (Serve, PathBuf) {
 
 #[test]
 fn a_colour_edit_folds_the_designs_and_keeps_the_params() {
-    let dir = setup("walk-colour");
+    let dir = setup();
     let (mut s, log) = start(&dir);
     let (first, _) = s.ask(json!({"method": "hello", "paths": true}));
     assert!(first.get("ok").is_some(), "{first}");
@@ -141,7 +142,7 @@ fn a_colour_edit_folds_the_designs_and_keeps_the_params() {
 
 #[test]
 fn each_input_the_params_read_loads_them_again() {
-    let dir = setup("walk-params");
+    let dir = setup();
     let (mut s, log) = start(&dir);
     s.ask(json!({"method": "hello", "paths": true}));
     s.ask(json!({"method": "describe"}));
@@ -199,7 +200,7 @@ fn each_input_the_params_read_loads_them_again() {
 /// the SVG: the one now named walks again (a source of the build), the one no longer named is nothing to it.
 #[test]
 fn a_design_edit_that_moves_the_graph_is_a_cold_walks() {
-    let dir = setup("walk-graph");
+    let dir = setup();
     let (mut s, log) = start(&dir);
     s.ask(json!({"method": "hello", "paths": true}));
     let app_design = dir.join("app.forma");
@@ -273,7 +274,7 @@ fn a_design_edit_that_moves_the_graph_is_a_cold_walks() {
 /// files are read, folded and checked cold.
 #[test]
 fn the_default_design_made_again_and_a_private_packages_design_are_cold_walks() {
-    let dir = setup("walk-again");
+    let dir = setup();
     let manifest = dir.join("node_modules/@acme/reading/package.json");
     std::fs::write(
         &manifest,
@@ -322,7 +323,7 @@ fn the_default_design_made_again_and_a_private_packages_design_are_cold_walks() 
 /// there is in the params whole (the package's text), so they load again, checked cold.
 #[test]
 fn an_app_design_that_is_a_packages_design_keys_the_params_by_its_text() {
-    let dir = setup("walk-shared");
+    let dir = setup();
     std::fs::write(
         dir.join("app.json"),
         r#"{"forma": "node_modules/@acme/reading/reading.forma"}"#,
@@ -349,7 +350,7 @@ fn an_app_design_that_is_a_packages_design_keys_the_params_by_its_text() {
 /// again, never kept, checked cold.
 #[test]
 fn a_package_design_linked_out_with_the_same_bytes_and_no_app_design_loads_the_params_again() {
-    let dir = setup("walk-linked");
+    let dir = setup();
     // (A package design naming no SVG: the graph then reads the same files either way, so only the read's failure
     // moves the params' key.)
     let package = dir.join("node_modules/@acme/reading/reading.forma");

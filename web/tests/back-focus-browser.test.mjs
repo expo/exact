@@ -663,7 +663,7 @@ ${secret ? '            input type="password" autocomplete="new-password" aria-l
         expect(errors).toEqual([]);
         expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Open');
         await page.evaluate(() => self.arrive());
-        expect(new URL(page.url()).pathname).toBe('/');
+        await page.waitForURL(url => url.pathname === '/');
       }, {init: hold});
     } finally { await browser.close(); }
   });
