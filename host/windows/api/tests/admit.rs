@@ -158,6 +158,9 @@ fn a_text_app_with_a_translation_uses_the_standard_program() {
 fn a_package_round_trips() {
     let (app, plan) = hello();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let header = bytes[32..].split(|&b| b == b'\n').next().unwrap();
+    let header: serde_json::Value = serde_json::from_slice(header).unwrap();
+    assert!(header["art"].get("video").is_none());
     let (read, back, _) = decode(&bytes, Runner::Plain).unwrap();
     assert_eq!((read, back.encode()), (app, plan.encode()));
 }
@@ -323,10 +326,6 @@ fn a_sidebar_for_another_host_is_admitted() {
 #[test]
 fn seeded_what_the_window_does_not_perform_is_refused() {
     for (body, reason) in [
-        (
-            "text \"a\" text-transform=\"uppercase\"",
-            "`text-transform`",
-        ),
         // Decoration reaches only the text it is written on.
         (
             "column text-decoration-line=\"underline\"",
@@ -414,6 +413,18 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         r#""ui-monospace, monospace""#,
     ] {
         assert!(family(value).contains("generic font"), "{value}");
+    }
+}
+
+#[test]
+fn seeded_text_transform_is_admitted() {
+    for transform in ["none", "uppercase", "lowercase", "capitalize"] {
+        for body in [
+            format!("text \"Straße\" text-transform=\"{transform}\""),
+            format!("column text-transform=\"{transform}\":\n        button \"Straße\""),
+        ] {
+            assert_eq!(refused(&view(&body)), "", "{body}");
+        }
     }
 }
 

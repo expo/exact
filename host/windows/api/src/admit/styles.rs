@@ -103,6 +103,7 @@ pub(super) const ANY: &[StyleId] = {
         LineHeight,
         TextAlign,
         TextColor,
+        TextTransform,
         WhiteSpace,
         TextWrapStyle,
         OverflowWrap,
@@ -229,7 +230,12 @@ impl Report<'_> {
     ) {
         let name = css(style);
         let drawn = |(nodes, styles): &(&[NodeType], &[StyleId])| {
-            styles.contains(&style).then(|| nodes.contains(&on))
+            styles.contains(&style).then(|| {
+                nodes.contains(&on)
+                    || cfg!(feature = "video")
+                        && on == NodeType::Video
+                        && style == StyleId::ObjectFit
+            })
         };
         let unframed = on == NodeType::WebView && UNFRAMED.contains(&style);
         match ONLY.iter().find_map(drawn) {

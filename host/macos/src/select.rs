@@ -1172,7 +1172,8 @@ pub(crate) fn select_with_modules(
     } else {
         selection::appkit_window_insets(plan)
     };
-    s.viewport = s.system_scheme
+    s.viewport = config.any_expression
+        || s.system_scheme
         || s.archive_plan.mac_margins
         || s.window_corners
         || has_prop(PropId::ViewportFit)
