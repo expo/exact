@@ -81,6 +81,7 @@ fn a_recycled_row_releases_its_pointer() -> crate::Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let mut sources = vec![
         crate::root().join("apple/swift/PointerInput.swift"),
+        crate::root().join("apple/pointer/TouchFacts.swift"),
         crate::root().join("apple/pointer/PointerSamples.swift"),
         crate::root().join("apple/tool/tests/gestures/PointerReuse.swift"),
     ];

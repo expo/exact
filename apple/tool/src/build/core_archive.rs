@@ -251,6 +251,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.key_routes, "exact_key_routes"),
             (plan.uikit.pointer_events, "exact_pointer_events"),
             (plan.uikit.pointer_samples, "exact_pointer_samples"),
+            (plan.uikit.touch_facts, "exact_touch_facts"),
             (plan.uikit.context_events, "exact_context_events"),
             (plan.uikit.bar_menus, "exact_bar_menus"),
             (plan.uikit.split_detail_bar, "exact_split_detail_bar"),
@@ -431,6 +432,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_hover_pointer"),
         (true, "exact_pointer_events"),
         (true, "exact_pointer_samples"),
+        (true, "exact_touch_facts"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_event_facts"),
@@ -571,6 +573,7 @@ pub struct UIKitFeatures {
     pub(super) hover_pointer: bool,
     pub(super) pointer_events: bool,
     pub(super) pointer_samples: bool,
+    pub(super) touch_facts: bool,
     pub(super) scroll_drag_end: bool,
     pub(super) resource_usage: bool,
     /// A `contextmenu` handler outside the links that open a menu.

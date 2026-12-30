@@ -27,7 +27,7 @@ final class ContextClick: NSObject, UIGestureRecognizerDelegate {
   private let click = SecondaryPress()
   private var target: UInt32?
   // The last touch in the window, or where UIKit opens a link's menu.
-  private var touch = UITouch.TouchType.direct
+  private var touch = (type: UITouch.TouchType.direct, facts: MenuFacts())
   private var place = CGPoint.zero
   // The native tab there, with its frame in the window.
   private var tab: (id: UInt32, frame: CGRect)?
@@ -60,7 +60,8 @@ final class ContextClick: NSObject, UIGestureRecognizerDelegate {
   }
 
   func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    self.touch = touch.type
+    self.touch.type = touch.type
+    self.touch.facts.sample(touch)
     ran = nil
     place = touch.location(in: nil)
     if recognizer === click && touch.type != .indirectPointer { return false }
@@ -167,14 +168,14 @@ final class ContextClick: NSObject, UIGestureRecognizerDelegate {
     // A modal has a window of its own.
     let client = host.window === view.window ? host.convert(place, from: nil) : place
     let inside = CGPoint(x: offset.x - view.bounds.minX, y: offset.y - view.bounds.minY)
-    return value(inside, client) + characterRange(view, offset)
+    return touch.facts.value(value(inside, client) + characterRange(view, offset))
   }
 
   /// The value for the native tab under the press.
   fileprivate func tabValue(_ host: SessionView) -> String {
     let origin = tab?.frame.origin ?? place
-    return value(
-      CGPoint(x: place.x - origin.x, y: place.y - origin.y), host.convert(place, from: nil))
+    let point = CGPoint(x: place.x - origin.x, y: place.y - origin.y)
+    return touch.facts.value(value(point, host.convert(place, from: nil)))
   }
 
   private func value(_ offset: CGPoint, _ client: CGPoint) -> String {
@@ -182,10 +183,11 @@ final class ContextClick: NSObject, UIGestureRecognizerDelegate {
     for (bit, key) in [UIKeyModifierFlags.shift, .control, .alternate, .command].enumerated()
     where held.contains(key) { flags |= 1 << bit }
     // As in Chromium, a long press has no button.
-    let finger = touch != .indirectPointer
-    if finger { flags |= touch == .pencil ? 32 : 16 }
+    let finger = touch.type != .indirectPointer
+    if finger { flags |= touch.type == .pencil ? 32 : 16 }
     let buttons = secondary ? 2 : finger ? 0 : 1
-    return "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(flags)"
+    return
+      "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(touch.facts.flags(held, flags))"
   }
 }
 

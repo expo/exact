@@ -484,7 +484,7 @@ fn select_reports_formats_on_the_web_and_linux() {
 }
 
 #[test]
-fn ios_sends_pointer_fields_only_to_hover_readers() {
+fn ios_sends_the_same_pointer_fields_to_hover_touch_and_menu_readers() {
     let source = r#"component App:
   state log = ""
   action over(inside: bool, e: PointerEvent):
@@ -527,24 +527,19 @@ component Pad(onTouch: action(PointerEvent)):
     let during_hover = saved
         .replace("log = e.target\n  action show:\n    ", "")
         .replace("      button \"Show\" press=show\n", "");
-    for (app, admitted) in [
-        (forwarded.to_owned(), false),
-        (forwarded.replace("pointerdown", "contextmenu"), false),
-        (saved.to_owned(), false),
-        (saved.replace("saved?.target", "saved?.pointerType"), true),
-        (
-            during_hover.replace("bool, e: PointerEvent", "bool, e: HoverEvent"),
-            false,
-        ),
-        (during_hover, false),
-        (source.to_owned(), true),
-        (source.replace("e.pointerType", "e.target"), false),
-        (
-            source
-                .replace("e.pointerType", "e.target")
-                .replace("pointerdown", "contextmenu"),
-            false,
-        ),
+    for app in [
+        forwarded.to_owned(),
+        forwarded.replace("pointerdown", "contextmenu"),
+        saved.to_owned(),
+        saved.replace("saved?.target", "saved?.pointerType"),
+        during_hover.replace("bool, e: PointerEvent", "bool, e: HoverEvent"),
+        during_hover,
+        source.to_owned(),
+        source.replace("e.pointerType", "e.target"),
+        source
+            .replace("e.pointerType", "e.target")
+            .replace("pointerdown", "contextmenu"),
+        include_str!("../../../../apple/tool/tests/gestures/touch-facts/app.contract").to_owned(),
     ] {
         let (report, _) = run(
             "exact check ios",
@@ -556,15 +551,6 @@ component Pad(onTouch: action(PointerEvent)):
                 ),
             ],
         );
-        assert_eq!(report.exit_code, i32::from(!admitted), "{app} {report:?}");
-        if !admitted {
-            assert!(
-                report
-                    .findings
-                    .iter()
-                    .any(|d| d.message.contains("PointerEvent.target")),
-                "{report:?}"
-            );
-        }
+        assert_eq!(report.exit_code, 0, "{app} {report:?}");
     }
 }

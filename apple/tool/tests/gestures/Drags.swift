@@ -108,6 +108,36 @@ final class Observe: XCTestCase {
     XCTAssertEqual(feed.frame.minY, scrolled, accuracy: 1)
   }
 
+  func testTouchFacts() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func contact(_ name: String, _ target: String) throws -> [Substring] {
+      let fields = app.staticTexts[name].label.split(separator: " ")
+      print("UIKIT FIELD \(name) \(fields)")
+      XCTAssertEqual(fields.first, Substring(target))
+      let size = fields.dropFirst().prefix(2).compactMap { Double($0) }
+      let width = try XCTUnwrap(size.first)
+      XCTAssertGreaterThan(width, 0)
+      XCTAssertEqual(size, [width, width])
+      return fields
+    }
+    let drag = app.staticTexts["Drag"]
+    XCTAssertTrue(drag.waitForExistence(timeout: 10))
+    let start = CGPoint(x: drag.frame.minX + 10, y: drag.frame.midY)
+    let end = CGPoint(x: start.x + 120, y: start.y + 80)
+    try touches([[(start, 0), (end, 0.3), (end, 0.4)]])
+    _ = try contact("start", "handle")
+    let result = app.staticTexts["end"].label.split(separator: " ")
+    guard result.count == 4 else { return XCTFail(app.debugDescription) }
+    XCTAssertEqual(result.prefix(2), ["card", "true"])
+    XCTAssertEqual(try XCTUnwrap(Double(result[2])), 120, accuracy: 2)
+    XCTAssertEqual(try XCTUnwrap(Double(result[3])), 80, accuracy: 2)
+    app.staticTexts["Hold"].press(forDuration: 1)
+    let menu = try contact("menu", "label")
+    XCTAssertEqual(menu.dropFirst(3), ["0", "0", "false", "false"])
+  }
+
   func testPointerPad() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

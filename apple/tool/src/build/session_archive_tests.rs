@@ -275,6 +275,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             hover_pointer: false,
             pointer_events: mask & 256 != 0,
             pointer_samples: mask & 512 != 0,
+            touch_facts: false,
             context_events: mask & 4096 != 0,
             shortcuts: false,
             button_hints: false,
@@ -938,17 +939,19 @@ fn pointer_and_context_handlers_link_only_what_the_app_reads() {
 }
 
 #[test]
-fn only_reading_the_sample_list_links_the_touch_history() {
+fn only_reading_pointer_fields_links_touch_facts_or_history() {
     use crate::build::{
         core_product::{registered_product, Own, Selected},
         swift_hooks::SwiftHooks,
         swift_link::context_sources,
     };
-    for (event, field, samples) in [
-        ("pointermove", "offsetX", false),
-        ("pointermove", "samples.length", true),
-        ("contextmenu", "offsetX", false),
-        ("contextmenu", "samples.length", true),
+    for (event, field, samples, facts) in [
+        ("pointermove", "offsetX", false, false),
+        ("pointermove", "samples.length", true, false),
+        ("pointermove", "movementY", false, true),
+        ("contextmenu", "offsetX", false, false),
+        ("contextmenu", "samples.length", true, false),
+        ("contextmenu", "width", false, true),
     ] {
         let plan = contract::compile(&format!(
             "component Pad:\n  state n = 0\n  action read(e: PointerEvent):\n    n = e.{field}\n  view:\n    view {event}=read\n"
@@ -970,19 +973,27 @@ fn only_reading_the_sample_list_links_the_touch_history() {
                 .any(|p| p.ends_with("pointer/PointerSamples.swift")),
             moves && samples
         );
+        assert_eq!(
+            files
+                .iter()
+                .any(|p| p.ends_with("pointer/TouchFacts.swift")),
+            facts
+        );
         let core = registered_product(&plan, Own::Core, true, true);
         let flags = core.config.product_rustflags();
-        assert_eq!(
-            flags.contains(&"exact_pointer_samples"),
-            samples,
-            "{event} {field}"
-        );
         let archive = SessionArchive::for_plan(&plan, false, None).unwrap();
         let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_pointer_samples")),
-            samples
-        );
+        for (flag, linked) in [
+            ("exact_pointer_samples", samples),
+            ("exact_touch_facts", facts),
+        ] {
+            assert_eq!(flags.contains(&flag), linked, "{event} {field}");
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(flag)),
+                linked,
+                "{event} {field}"
+            );
+        }
     }
 }
 

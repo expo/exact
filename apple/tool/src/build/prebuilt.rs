@@ -289,6 +289,7 @@ impl Recipe {
             (!canvas, "exact_key_routes"),
             (!canvas, "exact_pointer_events"),
             (!canvas, "exact_pointer_samples"),
+            (!canvas, "exact_touch_facts"),
             (!canvas, "exact_context_events"),
             (
                 !canvas || app.localized || app.wall_clock,

@@ -609,6 +609,7 @@ pub(super) struct SwiftHooks {
     pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
+    pub touch_facts: bool,
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
@@ -1020,6 +1021,26 @@ struct HistoryPop {
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
                 else "typealias ExactSduiHostRef = Void\n";
         }
+        out.when(
+            self.pointer_events && !self.touch_facts,
+            r#"
+@MainActor struct TouchFacts {
+  @inline(__always) func sample(_: UITouch, _: UIEvent, _: CGPoint, _: CGPoint, _: Bool) {}
+  @inline(__always) func flags(_ device: Int) -> Int { device }
+  @inline(__always) func value(_ point: String, _: Bool) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.context_events && !self.touch_facts,
+            r#"
+@MainActor struct MenuFacts {
+  @inline(__always) func sample(_: UITouch) {}
+  @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
+  @inline(__always) func value(_ point: String) -> String { point }
+}
+"#,
+        );
         out.when(
             self.pointer_events && !self.pointer_samples,
             r#"

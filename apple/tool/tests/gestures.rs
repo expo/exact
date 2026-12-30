@@ -283,6 +283,12 @@ fn a_pointer_hold_has_one_end() -> Result<()> {
 }
 
 #[test]
+#[ignore = "drags a card and holds a label on an owned iOS simulator"]
+fn a_touch_reports_its_target_size_and_travel() -> Result<()> {
+    drag_test("gestures/touch-facts", "touch-facts", "testTouchFacts")
+}
+
+#[test]
 #[ignore = "draws two strokes on a fresh iPad simulator"]
 fn a_pointer_pad_separates_two_strokes() -> Result<()> {
     drag_test_on(

@@ -1,0 +1,59 @@
+import UIKit
+
+@MainActor private func diameter(_ touch: UITouch) -> CGFloat {
+  guard touch.type != .indirectPointer, touch.majorRadius > 0 else { return 1 }
+  return 2 * touch.majorRadius
+}
+
+@MainActor struct MenuFacts {
+  private var size: CGFloat = 1
+
+  mutating func sample(_ touch: UITouch) { size = diameter(touch) }
+
+  func flags(_ held: UIKeyModifierFlags, _ flags: Int) -> Int {
+    held.contains(.alphaShift) ? flags | 64 : flags
+  }
+
+  func value(_ point: String) -> String { "\(point)|\(size),0,0" }
+}
+
+/// UIKit can replace several moves before the display link sends one. Measure from
+/// the last point sent, starting at the press even without a pointerdown action.
+@MainActor struct TouchFacts {
+  private var origin = CGPoint.zero
+  private var previous = CGPoint.zero
+  private var current = CGPoint.zero
+  private var hit = CGPoint.zero
+  private var captured = false
+  private var size: CGFloat = 1
+  private var modifiers = 0
+
+  mutating func sample(
+    _ touch: UITouch, _ event: UIEvent, _ local: CGPoint, _ client: CGPoint, _ began: Bool
+  ) {
+    if began {
+      origin = client
+      previous = client
+      hit = local
+      captured = false
+    }
+    if touch.type == .indirectPointer { hit = local }
+    current = client
+    size = diameter(touch)
+    let held = event.modifierFlags
+    modifiers = held.contains(.alphaShift) ? 64 : 0
+    for (bit, key) in [UIKeyModifierFlags.shift, .control, .alternate, .command].enumerated()
+    where held.contains(key) { modifiers |= 1 << bit }
+  }
+
+  func flags(_ device: Int) -> Int { device | modifiers }
+
+  mutating func value(_ point: String, _ drags: Bool) -> String {
+    var value = "\(point)|\(size),\(current.x - previous.x),\(current.y - previous.y)"
+    previous = current
+    if !captured { value += ",\(hit.x),\(hit.y)" }
+    // As on the web, capture takes effect on the event after the drag crosses four points.
+    if drags && hypot(current.x - origin.x, current.y - origin.y) > 4 { captured = true }
+    return value
+  }
+}

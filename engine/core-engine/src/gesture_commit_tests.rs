@@ -630,3 +630,88 @@ fn a_context_menu_carries_no_stroke_samples() {
     assert_eq!(host.engine.run(), Verdict::Accepted);
     assert_eq!(host.engine.slot_by_name("count"), Some(&Value::Number(0.)));
 }
+
+#[test]
+#[cfg(all(
+    exact_touch_facts,
+    exact_pointer_samples,
+    exact_pointer_events,
+    exact_context_events
+))]
+fn a_contact_reports_the_hit_and_then_the_holder_with_each_batch() {
+    use NativeEvent::{Contextmenu, PointerCancel, PointerDown, PointerMove, PointerUp};
+    let mut host = crate::measured_tests::open(
+        r#"component App:
+  state log = ""
+  action read(e: PointerEvent):
+    log = `${e.target} ${e.width} ${e.height} ${e.movementX} ${e.movementY} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")} ${e.samples.length} ${e.characterRange?.start ?? -1}`
+  view:
+    box width=160 height=120 id="pad" testId="pad" pointerdown=read pointermove=read pointerup=read pointercancel=read contextmenu=read:
+      box width=50 height=50 id="child"
+"#,
+    );
+    let node = host.node("pad");
+    let generation = host.scene.item(node).unwrap().node.generation;
+    for (kind, value, result) in [
+        (
+            PointerDown,
+            "8,10,40,50,1,1,80,17|12,0,0,8,10;8,10,1",
+            "child 12 12 0 0 true false 1 -1",
+        ),
+        (
+            PointerMove,
+            "18,4,50,44,1,1,16,17|14,10,-6,8,10;12,7,2;18,4,3",
+            "child 14 14 10 -6 false false 2 -1",
+        ),
+        (
+            PointerUp,
+            "20,4,52,44,0,0,16,17|1,2,0;20,4,4",
+            "pad 1 1 2 0 false false 1 -1",
+        ),
+        (
+            PointerCancel,
+            "8,10,40,50,0,0,80,18|12,0,0,8,10",
+            "child 12 12 0 0 true false 0 -1",
+        ),
+        (
+            Contextmenu,
+            "8,10,40,50,0,0,80,2,3|11,0,0",
+            "child 11 11 0 0 true false 0 2",
+        ),
+        (
+            Contextmenu,
+            "8,10,40,50,0,0,16|11,0,0",
+            "child 11 11 0 0 false false 0 -1",
+        ),
+    ] {
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), Verdict::Accepted, "{value}");
+        assert_eq!(
+            host.engine.slot_by_name("log"),
+            Some(&Value::str(result)),
+            "{value}"
+        );
+    }
+    for bad in [
+        "1,0,0",
+        "0,0,0,0,0",
+        "1,1,0,0,0",
+        "-1,0,0,0,0",
+        "NaN,0,0,0,0",
+        "1,0,1e90,0,0",
+        "1,0,0,3",
+        "1,0,0,NaN,0",
+    ] {
+        let value = format!("8,10,40,50,1,1,16,17|{bad};8,10,1");
+        assert!(
+            parse_core_gesture_commit(PointerDown, &value, [0.; 2], [false; 3]).is_none(),
+            "{value}"
+        );
+    }
+}

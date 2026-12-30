@@ -879,6 +879,13 @@ pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item =
         .map(|b| b.expr)
 }
 
+/// The optional fields shared by touches and menus. A crossing alone has its own reader.
+pub(crate) fn touch_facts(plan: &Plan) -> bool {
+    plan.optional_fields("PointerEvent")
+        .any(|field| !matches!(field, "isPrimary" | "characterRange" | "samples"))
+        && (exact_core_plan::pointer_events(plan) || context_events(plan))
+}
+
 /// UIKit's own interaction sends `contextmenu` for a link that opens a menu, without the event's
 /// record. A tab's menu asks whether the tab has such an action.
 pub(crate) fn context_events(plan: &Plan) -> bool {
