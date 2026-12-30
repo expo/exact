@@ -41,7 +41,7 @@ impl StyleTarget {
             refused.set(Some(*binding));
         }
         let source = || Some((*binding, *view));
-        refused.leave_unset(plan, turn, (*site, *field), source, result)
+        refused.leave_unset(plan, paint, turn, (*site, *field), source, result)
     }
 }
 

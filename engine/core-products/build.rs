@@ -61,6 +61,9 @@ fn main() {
     clip_choice(&output);
     every_product(&output, "saved-word");
     every_product(&output, "saved-display");
+    every_product(&output, "saved-text");
+    every_product(&output, "cleared-style");
+    cleared_level(&output);
     any_expression(&output);
 
     let engine = "../core-engine/tests/fixtures";
@@ -185,6 +188,16 @@ fn every_product(output: &Path, fixture: &str) -> String {
         fs::write(output.join(format!("{fixture}.{name}.rs")), links).unwrap();
     }
     source
+}
+
+/// Android and the web have no symbol levels.
+fn cleared_level(output: &Path) {
+    let path = "fixtures/cleared-level.contract";
+    println!("cargo:rerun-if-changed={path}");
+    let plan = contract::compile(&fs::read_to_string(path).unwrap()).unwrap();
+    fs::write(output.join("cleared-level.plan"), plan.encode()).unwrap();
+    let links = emit_uikit(&plan, true, true, true, true).unwrap();
+    fs::write(output.join("cleared-level.ios.rs"), links).unwrap();
 }
 
 /// An app that toggles its clips and hidden texts, and the two apps that write each state.

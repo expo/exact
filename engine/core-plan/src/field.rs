@@ -97,7 +97,8 @@ pub(super) fn valid_level(n: f64) -> bool {
 pub(super) struct RefusedStyle {
     /// The binding that refused the turn. The row and its slot can disappear on rollback.
     binding: Cell<Option<BindingsId>>,
-    /// The journal's lines for the styles left unset. Only development builds read them.
+    /// The journal's lines for the styles left unset. A product leaves them out, except an Android
+    /// development build.
     #[cfg(any(not(exact_core_product), exact_android_diagnostics))]
     unset: core::cell::RefCell<Vec<String>>,
 }
@@ -125,12 +126,13 @@ impl RefusedStyle {
     pub fn leave_unset(
         &self,
         plan: &Plan,
+        paint: Option<&crate::paint::PaintRows>,
         turn: &Turn<'_>,
         (node, field): (SlotId, Field),
         source: impl FnOnce() -> Option<(BindingsId, u32)>,
         result: Result<(), CoreFault>,
     ) -> Result<(), CoreFault> {
-        if result.is_ok() || !unread(field, result) || shows(turn, node, field) {
+        if result.is_ok() || !unread(field, result) || shows(paint, turn, node, field) {
             return result;
         }
         self.set(None);
@@ -157,12 +159,18 @@ pub(super) fn unread(field: Field, result: Result<(), CoreFault>) -> bool {
 /// Whether the page shows a node with a value of its own for a style.
 #[cold]
 #[inline(never)]
-fn shows(turn: &Turn<'_>, node: SlotId, field: Field) -> bool {
+fn shows(
+    paint: Option<&crate::paint::PaintRows>,
+    turn: &Turn<'_>,
+    node: SlotId,
+    field: Field,
+) -> bool {
     turn.read(node).is_some_and(|row| match field {
         Field::Style(prop, _) => turn.inline_style_value(node, prop).is_some(),
         Field::HostStyle(ordinal) | Field::Border { ordinal, .. } => {
             let choice = row.properties.style_choice(ordinal);
-            choice.is_some_and(|choice| choice != u32::MAX)
+            let cleared = |choice| paint.is_some_and(|paint| paint.cleared(ordinal, choice));
+            choice.is_some_and(|choice| choice != u32::MAX && !cleared(choice))
                 || row.properties.style_choice_pair(ordinal).is_some()
         }
         _ => true,
@@ -271,7 +279,7 @@ pub(super) fn repeated<'a, const SELECT: u32>(
             let binding = style_binding(plan, turn, node, field)?;
             Some((binding, turn.declaration(node)? + 1))
         };
-        refused.leave_unset(plan, turn, (node, field), source, result)
+        refused.leave_unset(plan, paint, turn, (node, field), source, result)
     };
     #[cfg(exact_core_product)]
     let write = move |field, turn: &mut Turn<'_>, node, value: Option<&Value>| {
