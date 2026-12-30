@@ -602,17 +602,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             );
         }
         let (frame, quads) = show(painted.frame, commands, dest, text.clone())?;
+        painted.frame = frame;
         if let Some(v) = view.as_mut() {
             let revision = host.snapshot().header.revision;
             // Focus ink alone must not cancel a button-up already in the queue.
             let moved = host.presented().is_none_or(|old| {
-                old.controls != painted.controls || old.scrollers != painted.scrollers
+                let moved = old.controls != painted.controls || old.scrollers != painted.scrollers;
+                #[cfg(feature = "pointers")]
+                let moved = moved || old.pointers != painted.pointers;
+                #[cfg(feature = "scales")]
+                let moved = moved || (scales && !old.same_target_poses(&painted));
+                moved
             });
-            #[cfg(feature = "pointers")]
-            let moved = moved
-                || host
-                    .presented()
-                    .is_some_and(|old| old.pointers != painted.pointers);
             let changed = moved || v.revision != revision;
             #[cfg(feature = "shell")]
             let moved = {
@@ -658,7 +659,6 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 v.pending = previous;
             }
         }
-        painted.frame = frame;
         let retired = host.present_recycling(painted)?;
         #[cfg(all(windows, feature = "directwrite"))]
         if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
