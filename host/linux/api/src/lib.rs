@@ -498,6 +498,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
+            _ if exact_core_plan::field_decorations(p) => {
+                return Err(presenter::DECORATIONS_REFUSAL.into())
+            }
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
         }
         if let Some(workspace) = &app.workspace {

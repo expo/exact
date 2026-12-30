@@ -492,3 +492,34 @@ component {name}:
     );
     assert_eq!(refused.list()[0].sites.len(), 1);
 }
+
+/// Only a presenter with commands links what paints ranges.
+#[test]
+fn seeded_decorations_select_the_command_presenter() {
+    use exact_linux_api::{decode_desktop, describe, encode, Provider};
+    let dir = tempfile::tempdir().unwrap();
+    for (decorations, expected) in [
+        ("", Provider::Plain),
+        (
+            " decorations=TextDecorations(value=draft, spans=[])",
+            Provider::Commands,
+        ),
+    ] {
+        let source = format!(
+            r##"decoration comment color="#15803d"
+component App:
+  state draft = "// note"
+  action edit(next: string):
+    draft = next
+  view:
+    textarea aria-label="Source" value=draft input=edit{decorations}
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let app = describe(dir.path(), &plan, false).unwrap();
+        assert_eq!(app.provider(&plan), expected);
+        let bytes = encode(&app, &plan).unwrap();
+        let (app, loaded) = decode_desktop::<false, false>(&bytes).unwrap();
+        assert_eq!(app.provider(&loaded), expected);
+    }
+}
