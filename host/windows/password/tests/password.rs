@@ -100,3 +100,22 @@ fn an_action_selects_whole_bullets_even_inside_a_grapheme() {
         );
     }
 }
+
+#[test]
+fn an_action_replaces_a_range_of_the_secret() {
+    use exact_windows_editor::AfterReplacement::*;
+    let mut password = Password::new(FIELD, 1, "a👍🏽b", 8).unwrap();
+    let edit = password.replace_range(None, "c", End).unwrap().unwrap();
+    assert_eq!((edit.replaced, &*edit.inserted), (6..6, "c"));
+    let edit = password.replace_range(Some([1, 5]), "xy", Select).unwrap();
+    assert_eq!(edit.unwrap().replaced, 1..5);
+    assert_eq!(password.mask().selection, 1..3);
+    let mut password = Password::new(FIELD, 1, "👍🏽", 8).unwrap();
+    for (range, text) in [([1, 2], "x"), ([0, 0], "12345")] {
+        assert!(password
+            .replace_range(Some(range), text, End)
+            .unwrap()
+            .is_none());
+    }
+    assert_eq!(password.mask().text, "•");
+}

@@ -30,6 +30,8 @@ pub use display::{
     Http,
 };
 pub use display::{Answer, Calls, Frame, Held};
+#[cfg(feature = "forms")]
+pub use display::{EditorCommand, ReplacementSelection, TextReplacement};
 #[cfg(feature = "player")]
 pub use display::{AudioEvent, AudioTrack};
 #[cfg(all(windows, feature = "own-pictures"))]
@@ -667,7 +669,7 @@ impl Program {
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
             #[cfg(feature = "forms")]
-            ("setSelectionRange", 3 | 4) if C::FORMS => false,
+            ("setSelectionRange", 3 | 4) | ("setRangeText", 2 | 4 | 5) if C::FORMS => false,
             ("copyText", 1) if writer => false,
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
@@ -1138,6 +1140,12 @@ impl<C: Sources> Display<C> {
     #[cfg(feature = "forms")]
     pub fn forms(&self) -> forms::Shown {
         self.view.forms.publish(&self.host, self.view.shown)
+    }
+
+    /// What the app asked of that editor since the last call, in order.
+    #[cfg(feature = "forms")]
+    pub fn field_commands(&mut self) -> Vec<display::EditorCommand> {
+        forms::commands(&mut self.host)
     }
 
     /// The web views that the shown frame needs.

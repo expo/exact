@@ -531,3 +531,52 @@ fn action_selects_and_typing_replaces_only_the_named_word() -> Result<()> {
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn an_action_replaces_a_range_as_one_step_of_undo() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state note = "a🦊b"
+  state inputs = 0
+  state secret = "a👍🏽b"
+  action edit(value: string):
+    note = value
+    inputs = inputs + 1
+  action insert:
+    setRangeText("note", "XYZ", 1, 3, "select")
+  action hide:
+    setRangeText("secret", "x", 1, 5)
+  view:
+    column:
+      textarea id="note" value=note input=edit maxlength=4 aria-label="Note" width=200 height=60
+      input type="password" id="secret" bind=secret aria-label="Secret" width=200 height=32
+      button "Insert" press=insert
+      button "Hide" press=hide
+      text `Note ${note} ${inputs}`
+      text `Replaced ${secret == "axb"}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        window.press("Insert")?;
+        // The text may pass `maxlength`, which limits only the person.
+        window.shows("Note aXYZb 1");
+        let selected = |word: &str| {
+            until("the selection", || {
+                let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+                let element = window.client.ElementFromHandle(child).ok()?;
+                let text: IUIAutomationTextPattern =
+                    element.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+                let range = text.GetSelection().ok()?.GetElement(0).ok()?;
+                (range.GetText(-1).ok()?.to_string() == word).then_some(child)
+            })
+        };
+        let editor = selected("XYZ");
+        PostMessageW(Some(editor), WM_UNDO, WPARAM(0), LPARAM(0))?;
+        window.shows("Note a🦊b 2");
+        selected("");
+        window.press("Hide")?;
+        window.shows("Replaced true");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}

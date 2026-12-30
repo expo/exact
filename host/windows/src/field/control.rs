@@ -353,11 +353,11 @@ impl Control {
         self.paint()
     }
 
-    #[cfg(feature = "range-text")]
+    #[cfg(any(feature = "forms", feature = "range-text"))]
     pub(crate) unsafe fn replace_range(
         &self,
         window: &dyn FieldHost,
-        revision: u64,
+        revision: Option<u64>,
         edit: &display::TextReplacement,
     ) -> Result<bool> {
         use display::ReplacementSelection;
@@ -369,11 +369,17 @@ impl Control {
             ReplacementSelection::Select => AfterReplacement::Select,
             ReplacementSelection::Preserve => AfterReplacement::Preserve,
         };
-        if self.private.is_some()
-            || !self
-                .store()
-                .replace_range(revision, edit.range, &edit.text, mode)?
-        {
+        if let Some(private) = &self.private {
+            let replace = |p: &mut Password| p.replace_range(edit.range, &edit.text, mode);
+            self.change(window, private, replace)?;
+            self.paint()?;
+            return Ok(true);
+        }
+        let store = self.store();
+        let Some((_, live)) = store.command_target() else {
+            return Ok(false);
+        };
+        if !store.replace_range(revision.unwrap_or(live), edit.range, &edit.text, mode)? {
             return Ok(false);
         }
         self.flush(window)?;

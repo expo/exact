@@ -959,7 +959,9 @@ impl Links {
             if windows_fields
                 && matches!(
                     key,
-                    "command.setSelectionRange" | "handlers.event.compositionstart"
+                    "command.setSelectionRange"
+                        | "command.setRangeText"
+                        | "handlers.event.compositionstart"
                 )
             {
                 return Some(Lower::Metadata);

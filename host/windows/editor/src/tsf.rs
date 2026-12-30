@@ -20,7 +20,7 @@ pub use span::{Span, SpanUnit};
 mod viewport;
 mod wheel;
 mod word;
-pub use crate::Decoration;
+pub use crate::{AfterReplacement, Decoration};
 use crate::{Document, Edit, Refused, Top};
 pub use binding::{character, Binding, PendingChar};
 #[cfg(feature = "gpu-fields")]
@@ -93,13 +93,6 @@ enum Reveal {
     Left(f32),
     Text(usize, bool),
     Row(Top),
-}
-
-pub enum AfterReplacement {
-    Preserve,
-    Select,
-    Start,
-    End,
 }
 
 #[derive(PartialEq)]
@@ -442,34 +435,9 @@ impl Store {
         if target.revision != revision {
             return Ok(false);
         }
-        let old = &target.selection;
-        let doc = self.document.borrow();
-        let range = match offsets {
-            Some([a, b]) if a <= b => (a as usize).min(doc.units())..(b as usize).min(doc.units()),
-            Some(_) => return Ok(false),
-            None => old.clone(),
-        };
-        let inserted = text.encode_utf16().count();
-        if doc.chars(&range).is_err() || !doc.fits(range.len(), inserted) {
+        let replacement = self.document.borrow().replacement(offsets, text, mode);
+        let Some((range, selection)) = replacement else {
             return Ok(false);
-        }
-        drop(doc);
-        let start = range.start;
-        let end = start + inserted;
-        let shift = |offset, inside| {
-            if offset > range.end {
-                offset - range.end + end
-            } else if offset > start {
-                inside
-            } else {
-                offset
-            }
-        };
-        let selection = match mode {
-            AfterReplacement::Preserve => shift(old.start, start)..shift(old.end, end),
-            AfterReplacement::Select => start..end,
-            AfterReplacement::Start => start..start,
-            AfterReplacement::End => end..end,
         };
         self.commit_replacement(&target, range, text, selection)
     }

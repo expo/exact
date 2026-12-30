@@ -5,7 +5,7 @@ use crate::{
     field::{Event, Face, Keyboard},
     Host, Input, Sources, Targets,
 };
-use display::{host::Editor, Rect};
+use display::{host::Editor, EditorCommand, Rect};
 use exact_windows_editor::{
     draft::{Ledger, Published, Sent},
     Field, Top,
@@ -353,6 +353,26 @@ impl Forms {
             }),
         })
     }
+}
+
+pub(crate) fn commands<C: Sources>(host: &mut Host<C>) -> Vec<EditorCommand> {
+    let mut commands = host.take_field_commands();
+    let several = host.focused_field().is_some_and(|n| multiline(host, n));
+    for command in &mut commands {
+        if let EditorCommand::Replace(edit) = command {
+            edit.text = fit(&edit.text, several).into_owned();
+        }
+    }
+    commands
+}
+
+/// Whether these commands name no place in a text. They then keep their meaning when
+/// the person has typed since the app gave them.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn placeless(commands: &[EditorCommand]) -> bool {
+    commands
+        .iter()
+        .all(|c| matches!(c, EditorCommand::Replace(edit) if edit.range.is_none()))
 }
 
 fn multiline<C: Sources>(host: &Host<C>, node: u32) -> bool {
