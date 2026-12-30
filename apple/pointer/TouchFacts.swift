@@ -30,7 +30,7 @@ import UIKit
 
   mutating func sample(
     _ touch: UITouch, _ event: UIEvent, _ local: CGPoint, _ client: CGPoint, _ began: Bool,
-    in view: UIView?
+    on recognizer: UIGestureRecognizer
   ) {
     if began {
       origin = client
@@ -39,7 +39,7 @@ import UIKit
     }
     if began || touch.type == .indirectPointer {
       // Scene hit testing adds the scroll offset to the point in the visible box.
-      let origin = view?.bounds.origin ?? .zero
+      let origin = recognizer.view?.bounds.origin ?? .zero
       hit = CGPoint(x: local.x - origin.x, y: local.y - origin.y)
     }
     current = client
