@@ -1133,9 +1133,10 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
                 development: true,
                 check_fn: Some("check"),
                 label: format!("\"field#{id}\"").into(),
-                deps_template: "[v,\x010\x01]".into(),
+                deps_template: "[v,\x010\x01,\x001\x00]".into(),
                 body_template: "\x000\x00(k)+v+\x010\x01".into(),
-                callees: Box::new([id + 20]),
+                // The second column mixes a tabled function with a named one.
+                callees: Box::new([id + 20, if id == 0 { 1 } else { 20 }]),
                 route_slots: Box::new([id as usize]),
                 route_slot_decls: Box::new([0]),
             })),
@@ -1152,11 +1153,14 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
     drop(entries);
     let roots: String = (0..16).map(|id| format!("verify({id},d{id});")).collect();
     let js = emit_reachable_definitions(&plan, &[&roots]);
-    assert!(js.contains("$dt1_3") && js.len() < raw.len(), "{js}");
+    assert!(js.contains("$dt1_4") && js.len() < raw.len(), "{js}");
     let script = format!(
         r#"
         const $work={{derives:{{}}}}, routeLocal=i=>({{value:i*10}});
-        function derived(id,k,deps,f){{return f()}}
+        function derived(id,k,deps,f){{
+            if(deps[2] !== (id===0 ? d1 : d20))throw Error(id);
+            return f();
+        }}
         function check(value,label){{return [value,label]}}
         function verify(i,f){{
             const [v,label]=f('',[3]);
@@ -1167,8 +1171,8 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
     );
     assert!(execute(&script));
     let one = emit_reachable_definitions(&plan, &["d1('',[3]);obj.d2();$d3();"]);
-    assert!(one.contains("function d21("));
-    assert_eq!(one.matches("function d").count(), 2);
+    assert!(one.contains("function d20(") && one.contains("function d21("));
+    assert_eq!(one.matches("function d").count(), 3);
 }
 
 #[test]
