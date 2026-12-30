@@ -271,8 +271,11 @@ fn a_control_that_goes_gives_its_neighbour_the_focus() {
 fn a_toolbar_behind_a_dialog_keeps_its_tab_stop() {
     let mut display = open(
         r#"component App:
+  state inside = 0
   action ask:
     showModal("card")
+  action count:
+    inside = inside + 1
   view:
     column:
       row role="toolbar" aria-label="Format":
@@ -280,7 +283,7 @@ fn a_toolbar_behind_a_dialog_keeps_its_tab_stop() {
         button "Italic"
       button "Ask" press=ask
       dialog id="card" aria-label="Card" width=200:
-        button "Inside"
+        button `Inside ${inside}` press=count
 "#,
     );
     walk(
@@ -289,10 +292,78 @@ fn a_toolbar_behind_a_dialog_keeps_its_tab_stop() {
             ("Tab", "Bold"),
             ("ArrowRight", "Italic"),
             ("Tab", "Ask"),
-            ("Enter", "Inside"),
-            ("Tab", "Inside"),
+            ("Enter", "Inside 0"),
+            ("Tab", "Inside 0"),
+            ("Enter", "Inside 1"),
             ("Escape", "Ask"),
             ("shift+Tab", "Italic"),
+        ],
+    );
+}
+
+#[test]
+fn a_toolbar_whose_controls_were_all_off_starts_again() {
+    let mut display = open(
+        r#"component App:
+  state busy = false
+  action turn:
+    busy = !busy
+  view:
+    column:
+      row role="toolbar" aria-label="Format":
+        button "Bold" disabled=busy
+        button "Italic" disabled=busy
+      button "Turn" press=turn
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Bold"),
+            ("ArrowRight", "Italic"),
+            ("Tab", "Turn"),
+            ("Enter", "Turn"),
+            ("Enter", "Turn"),
+            ("shift+Tab", "Bold"),
+        ],
+    );
+}
+
+#[test]
+fn a_toolbar_under_another_page_keeps_its_tab_stop() {
+    let mut display = open(
+        r#"routes nav:
+  home "/" Home:
+    edit "/edit" Edit
+component App:
+  action edit:
+    nav = push(nav, "/edit")
+  view:
+    column width="100%" height="100%":
+      button "Edit" press=edit
+      outlet
+component Home:
+  view:
+    row role="toolbar" aria-label="Format":
+      button "Bold"
+      button "Italic"
+component Edit:
+  view:
+    button "Inside"
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Edit"),
+            ("Tab", "Bold"),
+            ("ArrowRight", "Italic"),
+            ("shift+Tab", "Edit"),
+            ("Enter", "Edit"),
+            ("Tab", "Inside"),
+            ("BrowserBack", "nothing"),
+            ("Tab", "Edit"),
+            ("Tab", "Italic"),
         ],
     );
 }

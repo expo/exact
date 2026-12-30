@@ -220,6 +220,11 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 continue;
             }
             let Some(&next) = held.near.iter().find(|stop| live.contains(stop)) else {
+                // A group with no control left starts again. One under another page keeps its stop.
+                let covered = self.inert(held.owner.0);
+                if let Some(last) = self.last_stops.as_mut().filter(|_| !covered) {
+                    last.remove(&held.owner);
+                }
                 continue;
             };
             if let Some(last) = &mut self.last_stops {
