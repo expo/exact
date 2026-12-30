@@ -279,7 +279,9 @@ extension SessionView {
     let rests = SnapRests(self, snapshot, revision)
     captureAppListRows(self, revision)
     let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
+    let unpaired = macTokenFields(snapshot, removed)
     accessibilityRoots += try snapshot.apply(revision)
+    pruneMacURLQueries(self, snapshot, removed, whole)
     applyMacUniform(self, revision, snapshot)
     defer { showMacUniform(self) }
     // A view that changed under another page took its inert state.
@@ -397,6 +399,8 @@ extension SessionView {
       addMacEditorKeepers(&set, revision)
       addVectorTouched(&set, revision, snapshot)
       includeMacOwners(&set, &placementSet, parent: snapshot.parent, node: snapshot.node)
+      set.formUnion(unpaired)
+      set.formUnion(macTokenFields(snapshot, set))
       // Even unchanged frames depend on the absolute pixel grid. A fractional
       // move can change a local edge at any depth below a mounted view.
       if newScale {
@@ -462,7 +466,8 @@ extension SessionView {
       guard let node = snapshot.node(id) else { continue }
       let projected = node.kind == SceneKind.field.rawValue && isAppToolbarChromeNode(snapshot, id)
       let tier: SceneTier =
-        projected || macDrawsTextAlone(self, snapshot, node)
+        projected || projectsSearchTokens(snapshot, id)
+          || macDrawsTextAlone(self, snapshot, node)
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
           ? .view : snapshot.tier(node)
@@ -691,6 +696,7 @@ extension SessionView {
       if !whole { syncAppSmoothing(self, snapshot, revision, mounted: newlyMountedIds) }
     }
     syncMacTabs(self, snapshot, placementIds)
+    sidebarLists.sync(self, snapshot, revision, touched)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
     rests.restore(self, snapshot)
@@ -955,7 +961,7 @@ extension SessionView {
       let multiline = (node.flags & SceneFlag.fieldMultiline) != 0
       let hints = multiline ? nil : snapshotFieldHints(snapshot, id)
       if let existing,
-        matchesMacFieldView(existing, multiline: multiline, hints: hints)
+        matchesMacFieldView(existing, node, snapshot, multiline: multiline, hints: hints)
       {
         return (existing, false)
       }

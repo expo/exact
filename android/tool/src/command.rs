@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--offline], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool app-code-info <app-dir> <plan-file> <has-collection> <has-pack>, exact-android-tool build-app-code <app-dir> <work-dir> <target> <api-level> <dev|release> <out-so>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--offline] [--allow-cleartext], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery] [--expect-app-code-dev]";
 
 pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
     use exact_module_schema::local::{device, provider_interface};
@@ -97,6 +97,39 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 surfaces::bake(&workspace, app_dir, plan, table, built)?
             );
         }
+        [command, app_dir, plan_file, collection, pack] if command == "app-code-info" => {
+            let plan = read_plan(Path::new(plan_file))?;
+            let info =
+                host::app_code::info(Path::new(app_dir), &plan, collection == "1", pack == "1")?;
+            println!("has_app_code={}", u8::from(info.has_app_code));
+            println!("is_kotlin={}", u8::from(info.is_kotlin));
+            println!("needs_ts={}", u8::from(info.needs_ts));
+            println!("sends_http={}", u8::from(info.sends_http));
+            println!("plain_http={}", u8::from(info.plain_http));
+        }
+        [command, app_dir, work_dir, target, api_level, mode, out_so]
+            if command == "build-app-code" =>
+        {
+            let target = target.to_str().ok_or(USAGE)?;
+            let api_level: u32 = api_level
+                .to_str()
+                .ok_or(USAGE)?
+                .parse()
+                .map_err(|_| USAGE)?;
+            let release = match mode.to_str() {
+                Some("dev") => false,
+                Some("release") => true,
+                _ => return Err(USAGE.into()),
+            };
+            host::app_code::build(
+                Path::new(app_dir),
+                Path::new(work_dir),
+                target,
+                api_level,
+                release,
+                Path::new(out_so),
+            )?;
+        }
         [command, file] if command == "ibex-links" => {
             let ibc = std::fs::read(file)
                 .map_err(|e| format!("read {}: {e}", Path::new(file).display()))?;
@@ -161,20 +194,28 @@ fn command(args: Vec<OsString>) -> Result<()> {
         }
         [command, plan_file, app_dir, out_dir, module @ ..] if command == "stage-native-views" => {
             let plan = read_plan(Path::new(plan_file))?;
-            let offline = module.last().is_some_and(|arg| arg == "--offline");
-            let module = &module[..module.len() - usize::from(offline)];
-            if module.len() > 1 {
+            let mut rest = module;
+            let allow_cleartext = rest.last().is_some_and(|arg| arg == "--allow-cleartext");
+            if allow_cleartext {
+                rest = &rest[..rest.len() - 1];
+            }
+            let offline = rest.last().is_some_and(|arg| arg == "--offline");
+            if offline {
+                rest = &rest[..rest.len() - 1];
+            }
+            if rest.len() > 1 {
                 return Err(USAGE.into());
             }
-            let module = module.first().map(|file| {
+            let module = rest.first().map(|file| {
                 std::fs::read(file).map_err(|e| format!("read {}: {e}", Path::new(file).display()))
             });
-            let (count, min_sdk) = host::native_views::stage_or_check(
+            let (count, min_sdk) = host::native_views::stage_or_check_with_cleartext(
                 &plan,
                 Path::new(app_dir),
                 Some(Path::new(out_dir)),
                 module.transpose()?.as_deref(),
                 offline,
+                allow_cleartext,
             )?;
             println!("staged_native_views={count}");
             println!("min_sdk={min_sdk}");
@@ -182,7 +223,9 @@ fn command(args: Vec<OsString>) -> Result<()> {
             if exact_core_plan::has_app_sources(&plan) {
                 let app = Path::new(app_dir);
                 let manifest = host::hybrid_verify::app_manifest(app)?;
-                if host::queries::select(app, &manifest, &plan, true, false)?.is_some() {
+                if let Some(query) = host::queries::select(app, &manifest, &plan, true, false)? {
+                    flag("app_secrets", query.keeps_secrets());
+                    flag("query_files", query.keeps_files());
                     flag("rust_queries", true);
                 }
             }

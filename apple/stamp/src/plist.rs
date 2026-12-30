@@ -158,7 +158,8 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "SC_Info",
 ];
 
-fn apfs_fold(s: &str) -> String {
+/// Compare bundle paths under canonical decomposition and case folding.
+pub fn apfs_fold(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
@@ -861,6 +862,13 @@ impl Entitlements {
         self.extension(manifest, "widgets", groups.collect())
     }
 
+    pub fn alarm_extension(&self, manifest: &contract::Manifest) -> Self {
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..self.extension(manifest, "widgets", Vec::new())
+        }
+    }
+
     /// The watch app keeps its state in its own container.
     pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
         Self {
@@ -1076,10 +1084,11 @@ pub(crate) fn render_host_privacy_manifest(
             .or_default()
             .insert("C617.1".into());
     }
-    if grants
-        .iter()
-        .any(|g| g.starts_with("secret.") || g.starts_with("auth."))
-    {
+    if grants.iter().any(|g| {
+        g.starts_with("secret.")
+            || g.starts_with("auth.")
+            || *g == exact_module_schema::local::ALARMS
+    }) {
         merged
             .entry("NSPrivacyAccessedAPICategoryUserDefaults".into())
             .or_default()
@@ -1155,7 +1164,7 @@ pub(crate) fn options_from_manifest(
     validate_plist_xml_string("CFBundleExecutable", executable_name).map_err(invalid_manifest)?;
     let host_minimum = sdk.as_ref().map(|s| s.minimum_os_version.as_str());
 
-    let category = strings(&manifest.json["categories"]).find_map(apple_category);
+    let category = application_category(manifest);
     let game_mode = ios["gameMode"]
         .as_bool()
         .unwrap_or_else(|| category.as_deref().is_some_and(|c| c.contains("games")));
@@ -1180,6 +1189,11 @@ fn parse_ver(s: &str) -> [u32; 3] {
         out[i] = part.parse().unwrap_or(0);
     }
     out
+}
+
+/// The first category that has an Apple application type.
+pub fn application_category(manifest: &contract::Manifest) -> Option<String> {
+    strings(&manifest.json["categories"]).find_map(apple_category)
 }
 
 fn apple_category(raw: &str) -> Option<String> {

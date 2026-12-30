@@ -2099,7 +2099,7 @@ summary = "Run Contract tests in fresh sessions."
 description = "iOS needs a Mac with Xcode."
 handler = "crate::ops::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "windows"]
 without_host = "runs hostless"
 args = [
     { name = "target", type = "string", required = false, many = true, omit_if_absent = true, help = "Hostless. Repeat for ios, macos, tvos, android, web, linux or windows." },
@@ -2327,28 +2327,28 @@ output = '''
 
 [[operation]]
 verb = "dev"
-summary = "Preview the app with live reload and platform shortcuts."
+summary = "Reload the app on save."
 description = """
-Save to reload. Keys: w web (loopback), i iOS, I pick Simulator, m Mac,
-r rebuild, l logs, q quit. Linux and Windows restart on valid edits with
-separate development data.
-For show, inspect, requests, press and type, name ios or macos (required
-when both are shared). Press a to toggle input for the last Apple app
-opened. iOS also supports scroll, back, style, lookup and wait."""
+w web (loopback), i iOS, I pick Simulator, m Mac, r rebuild, l logs, q quit.
+Linux and Windows restart on valid edits with separate data.
+For show, inspect, requests, press and type, name ios or macos if both
+are shared. Press a to toggle input for the last Apple app opened.
+iOS also supports scroll, back, style, lookup and wait."""
 handler = "crate::ops::dev::run"
-hosts = ["web", "ios", "macos", "linux", "windows"]
+hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
   { name = "pick", help = "Pick an iOS Simulator." },
   { name = "no-interactive", help = "Disable keys and pickers." },
   { name = "once", help = "Build without launching (default web)." },
   { name = "agent-input", help = "Allow input on ios or macos." },
-  { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
+  { name = "lan", help = "Share web on a trusted IPv4 LAN." },
 ]
 args = [
-  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (0 for ephemeral, default scans 8765–8864)." },
-  { name = "preview", type = "string", required = false, help = "Open a named Contract preview on macOS or the iOS Simulator." },
-  { name = "sim", type = "string", required = false, help = "iOS Simulator UDID, exact name, or unambiguous iOS substring." },
+  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (default 8765–8864, 0 for any)." },
+  { name = "data-dir", type = "string", required = false, omit_if_absent = true, help = "Existing folder for Mac Swift providers." },
+  { name = "preview", type = "string", required = false, help = "Named preview on macOS or the iOS Simulator." },
+  { name = "sim", type = "string", required = false, help = "Simulator UDID, exact name or unique iOS substring." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
@@ -2361,7 +2361,7 @@ output = '''
   "required": ["url", "host", "rebuilds", "simulator", "interactive"],
   "properties": {
     "url": { "type": ["string", "null"], "description": "Web preview URL from `EXACT_DEV_PUBLIC_URL` or the loopback default. Null when no web server starts, including under `--once`." },
-    "host": { "enum": ["web", "ios", "macos", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
+    "host": { "enum": ["web", "ios", "macos", "android", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
     "product_path": { "type": ["string", "null"], "description": "Movable Linux or Windows executable under --once." },
     "rebuilds": { "type": "integer", "minimum": 0, "description": "Number of builds completed." },
     "simulator": {
@@ -2548,20 +2548,19 @@ output = '''
 verb = "build"
 summary = "Build an app."
 description = """
-For play or app-store use --release, --store-input, --expect and a fresh --out.
---plan runs offline and exits zero even if blocked.
-Linux builds a portable GTK 4 app, Windows an x64 folder. Releases add an unsigned x86-64 .deb
-(with --version) or zip. For IPA or APK sharing use --profile app-drop."""
+Mobile stores need --release, --store-input, --expect and a fresh --out.
+Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
+.deb (with --version) or zip. Share IPAs and APKs with --profile app-drop."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux"]
 without_host = "builds for the web"
 flags = [
   { name = "release", help = "Release build." },
-  { name = "plan", help = "List blockers." },
+  { name = "plan", help = "Blockers and source errors." },
   { name = "unsigned", help = "Unsigned .app." },
   { name = "link-resources", help = "Relink Android pack resources on Windows." },
   { name = "allow-unpinned-host-pack", help = "Allow other iOS commits. Check ABI and digest." },
-  { name = "export-host-pack", help = "Export the Mac Core archive and manifest." },
+  { name = "export-host-pack", help = "Export Mac Core and manifest." },
   { name = "dmg", help = "Mac release disk image." },
 ]
 args = [
@@ -2569,18 +2568,19 @@ args = [
   { name = "store-input", type = "string", required = false, help = "Play module or App Store archive." },
   { name = "expect", type = "string", required = false, help = "Approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
-  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (default for dataActor)." },
+  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (dataActor default)." },
   { name = "out", type = "string", required = false, help = "Output directory." },
   { name = "host-pack", type = "string", required = false, help = "Trusted native host pack." },
   { name = "bundle-id", type = "string", required = false, help = "CFBundleIdentifier." },
   { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
   { name = "build-number", type = "string", required = false, help = "Linux number or CFBundleVersion." },
-  { name = "notary-key", type = "string", required = false, help = "App Store Connect .p8 (EXACT_NOTARY_KEY). Without Developer ID, Exact skips environment defaults and refuses notarization flags." },
+  { name = "notary-key", type = "string", required = false, help = "Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY)." },
   { name = "notary-key-id", type = "string", required = false, help = "EXACT_NOTARY_KEY_ID." },
   { name = "notary-issuer", type = "string", required = false, help = "Team issuer UUID (EXACT_NOTARY_ISSUER)." },
   { name = "notary-profile", type = "string", required = false, help = "Mac Keychain profile." },
   { name = "sign-identity", type = "string", required = false, help = "Mac identity or iOS certificate fingerprint." },
-  { name = "provisioning-profile", type = "string", required = false, help = "iOS development or Mac release profile." },
+  { name = "installer-identity", type = "string", required = false, help = "Mac App Store package signer." },
+  { name = "provisioning-profile", type = "string", required = false, many = true, help = "One per iOS bundle or one for a Mac release." },
   { name = "device", type = "string", required = false, help = "iPhone UDID." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
@@ -2631,6 +2631,7 @@ output = '''
     "compiler_work": { "type": ["string", "null"] },
     "dmg": { "type": ["string", "null"] },
     "dmg_bytes": { "type": ["integer", "null"] },
+    "pkg": { "type": "string" },
     "notarized": { "type": "boolean" },
     "macos_host_pack": { "type": ["string", "null"] },
     "hardened_runtime": { "type": ["boolean", "null"] },
@@ -2885,32 +2886,33 @@ verb = "module"
 summary = "Manage modules."
 description = """
 `new NAME` adds modules/NAME and updates app.json.
+`test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
-Windows global-shortcuts, screen-capture
+Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, window-capture
+Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, login-item, window-capture
 Apple/Android storage
-Apple/Android/web audio, microphone, speech-synthesis
+Apple/Android/web audio, kv-storage, microphone, speech-synthesis
 iOS/Android/web midi
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants."""
 handler = "crate::ops::module::run"
 hosts = []
-target = { name = "action", required = true, help = "Use new, install or inspect." }
+target = { name = "action", required = true, help = "new, install, test or inspect." }
 args = [
   { name = "name", type = "string", required = true, help = "Name or host (ios, android, macos, web).", positional = true },
   { name = "receipt", type = "string", required = false, help = "New file for inspect's push candidate." },
   { name = "app", type = "string", required = false, help = "App directory." },
 ]
-side_effects = ["writes-files"]
+side_effects = ["writes-files", "spawns", "network"]
 progress = "none"
 cancellation = "instant"
-refusals = ["check.finding"]
+refusals = ["check.finding", "build.module-error", "session.refused"]
 output = '''
-{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
+{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"tests":{"type":"integer","minimum":1},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
 '''

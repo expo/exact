@@ -347,6 +347,8 @@ pub(crate) struct Facts {
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
+    /// Lists whose lowered keys or rows read a position.
+    pub(crate) index_reads: RefCell<BTreeSet<RegionsId>>,
     pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
     /// Fields read from each enclosing row. A whole-row read records None.
     pub(crate) outer_item_reads: RefCell<BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>>,
@@ -357,6 +359,7 @@ pub(crate) struct Facts {
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
     pub(crate) indexed_lists: OnceCell<bool>,
+    pub(crate) viewport_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -391,6 +394,8 @@ pub(crate) struct Facts {
     pub(crate) shared_derives: RefCell<HashMap<(Code, TypesId, bool), u32>>,
     /// The place among the page's functions of each `fn` body it prints once and calls.
     pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,
+    /// The constant lists that a page prints once and names, each at its place.
+    pub(crate) shared_lists: OnceCell<Vec<crate::expr::fns::ConstantList>>,
     pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
@@ -475,6 +480,7 @@ pub(crate) struct Facts {
     pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
+    pub(crate) keys_match: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
     pub(crate) pane_frames: OnceCell<bool>,
@@ -549,6 +555,11 @@ impl Deref for ConstantDerives {
 }
 
 impl Facts {
+    /// Whether the documents themselves compile WebAssembly, so that their policy must admit it.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.motion.links_wasm() || self.app_module.links_wasm() || self.worlds.links_wasm()
+    }
+
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
         crate::route_documents::worker_inputs!(
             self,

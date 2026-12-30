@@ -105,6 +105,9 @@ pub struct App {
     /// Sample rows that the installed copy can edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<exact_linux_api::Binding>,
+    #[cfg(feature = "picture-cache")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_cache: Option<Box<exact_linux_api::PictureCache>>,
     /// The streams that `event_streams` declares, as `contract::Manifest::native_streams` gives
     /// them (LLP 1016.000 D11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -143,6 +146,51 @@ struct Header {
 }
 
 impl App {
+    #[cfg(feature = "picture-cache")]
+    pub(crate) fn check_picture_cache(
+        &self,
+        plan: &Plan,
+        calls: bool,
+        frames: bool,
+    ) -> Result<(), String> {
+        let Some(cache) = &self.picture_cache else {
+            return Ok(());
+        };
+        if !valid_id(&self.id) {
+            return Err("Set a unique dotted app.id in app.json for pictureCache.".into());
+        }
+        cache.check(plan)?;
+        if calls
+            || frames
+            || !self.streams.is_empty()
+            || self.local.is_some()
+            || crate::writes(plan)
+            || self.uniform
+            || !plan.modules.is_empty()
+            || !plan.surfaces.is_empty()
+        {
+            return Err("host.windows.pictureCache needs the standard window with declared GET sources. Remove pictureCache for this app.".into());
+        }
+        Ok(())
+    }
+
+    /// A native module can grant writes outside the app, such as screenshots:/.
+    #[cfg(feature = "preview")]
+    pub fn capture_write(line: &str) -> bool {
+        use exact_grants::{Grant, GrantSet};
+        if line.contains(['\n', '\r']) || line.split_whitespace().next() != Some("fs.write") {
+            return false;
+        }
+        GrantSet::parse(line).is_ok_and(|set| {
+            set.iter().any(|grant| {
+                let Grant::FsWrite(path) = grant else {
+                    return false;
+                };
+                path.components()[0] == "app:"
+            })
+        })
+    }
+
     /// Use the same read grants for admission and when the worker opens the file.
     #[cfg(feature = "preview")]
     pub fn preview_reads(&self) -> impl Iterator<Item = &str> {
@@ -237,6 +285,8 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
     let grants = json["grants"].as_array().into_iter().flatten();
     let grants = grants.filter_map(|g| g.as_str().map(str::to_owned));
     Ok(App {
+        #[cfg(feature = "picture-cache")]
+        picture_cache: exact_linux_api::PictureCache::read(&json["host"]["windows"])?,
         local,
         grants: grants.collect(),
         id: id.into(),
@@ -299,6 +349,10 @@ fn downloads(module: &[u8]) -> bool {
 /// Whether the app needs a folder. Its processes then share one at a time. An overlay and a
 /// window that a person closed have no taskbar button, so a second start has to find them.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
+    #[cfg(feature = "picture-cache")]
+    if app.picture_cache.is_some() {
+        return true;
+    }
     #[cfg(feature = "script")]
     if !app.module.is_empty() && downloads(&app.module) {
         return true;
@@ -315,6 +369,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
         || modules
         || plan.root_settings_required()
         || exact_core_plan::show_file_required(plan)
+        || exact_core_plan::uses_canvas_capture(plan)
         || writes(plan)
 }
 

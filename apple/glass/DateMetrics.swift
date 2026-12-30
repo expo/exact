@@ -43,7 +43,7 @@ final class DateMetrics {
     let baseline: CGFloat
   }
 
-  private let buttons: CaptionSnapshot
+  private let buttons: ButtonSnapshot
   private let empty: CGSize
   private let faces: [String: Face]
   private let scale: CGFloat
@@ -51,10 +51,11 @@ final class DateMetrics {
 
   @MainActor
   init?(
-    faces requested: [ButtonFace: [String]], traits: UITraitCollection, symbols: [String: UIImage]
+    faces requested: [ButtonFace: [String]], traits: UITraitCollection, symbols: [String: UIImage],
+    languages: [String]
   ) {
     let traits = textSizeTraits(traits)
-    guard let buttons = CaptionSnapshot(faces: requested, traits: traits, symbols: symbols) else {
+    guard let buttons = ButtonSnapshot(faces: requested, traits: traits, symbols: symbols) else {
       return nil
     }
     self.buttons = buttons
@@ -66,20 +67,12 @@ final class DateMetrics {
     var icon = CGSize.zero
     traits.performAsCurrent {
       let button = UIButton(type: .system)
-      func applyTraits(_ view: UIView) {
-        if #available(iOS 17, *) {
-          view.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
-          view.traitOverrides.legibilityWeight = traits.legibilityWeight
-          view.traitOverrides.displayScale = traits.displayScale
-          view.updateTraitsIfNeeded()
-        }
-      }
-      applyTraits(button)
+      applyButtonTraits(button, traits)
       @MainActor func fit(_ title: String?) -> CGSize {
         button.configuration = dateConfiguration(title)
         button.updateConfiguration()
         // Without a window the symbol does not take the text size of its button.
-        if title == nil, let symbol = button.imageView { applyTraits(symbol) }
+        if title == nil, let symbol = button.imageView { applyButtonTraits(symbol, traits) }
         let size = button.sizeThatFits(CGSize(width: 4096, height: 4096))
         button.bounds.size = size
         button.setNeedsLayout()
@@ -87,7 +80,7 @@ final class DateMetrics {
         return size
       }
       icon = fit(nil)
-      for tag in dateLanguages {
+      for tag in languages {
         let language = tag.isEmpty ? locale : Locale(identifier: tag)
         let size = fit(dateTitle("2000-09-28", language))
         guard let label = button.titleLabel, let font = label.font else { return }
@@ -103,7 +96,7 @@ final class DateMetrics {
           baseline: label.convert(CGPoint.zero, to: button).y + font.ascender)
       }
     }
-    guard captured.count == dateLanguages.count else { return nil }
+    guard captured.count == languages.count else { return nil }
     faces = captured
     empty = icon
   }
@@ -116,6 +109,8 @@ final class DateMetrics {
     guard face.style == 0 else {
       return buttons.measure(face, titleBytes: titleBytes, symbol: symbol, width: width)
     }
+    // A longer key belongs to another form control, even when its title is long.
+    guard face.size <= 11, Int(face.size) <= titleBytes.count else { return nil }
     let tag = String(decoding: titleBytes.prefix(Int(face.size)), as: UTF8.self)
     let value = String(decoding: titleBytes.dropFirst(Int(face.size)), as: UTF8.self)
     guard let title = dateTitle(value, tag.isEmpty ? locale : Locale(identifier: tag)) else {

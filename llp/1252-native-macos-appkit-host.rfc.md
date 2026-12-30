@@ -166,6 +166,16 @@ width changes from 200 to 300 points and back.
 The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer directory
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
+The development socket draws the page by default so tests can run offscreen.
+For `snapshot` with `scope` set to `window`, the host flushes pending layout and
+asks ScreenCaptureKit for the session window by number. The filter supplies
+the bounds and pixel scale. Round each dimension to the nearest pixel, with
+a minimum of one. The control server finishes each reply before running the
+next command. A pending capture holds its place until the server replies.
+Refuse a changed window frame or a failed capture and leave the file alone.
+On an unlocked Mac, check the buttons, toolbar search field and first row
+in one PNG.
+
 A plan without navigation chrome has no dependency on the covered-header scene table.
 The engine with native properties takes the header of a page with a `navigationKey` out
 of the page. A button, a link, a select, a search field or a tab list in that header therefore
@@ -180,6 +190,22 @@ submenu. Both show the published selection and disable unavailable options.
 An empty select is disabled. The label names both the pop-up and its submenu.
 `mail::header_select_in_the_window_toolbar` checks both controls, a refused
 pick and an external write with each session owner.
+
+A named row of action buttons in a route header occupies one
+[`NSToolbarItemGroup`](https://developer.apple.com/documentation/appkit/nstoolbaritemgroup).
+AppKit switches between momentary segments and a menu as space changes.
+With `toolbarPlacement="menu"` it always shows the menu. The overflow
+submenu uses the same button targets, symbols and enabled states. The
+group takes the highest visibility priority of its members. Disable it when
+every button is disabled. Use the button title as the default tooltip.
+Anchor a popover to the group that contains its button. The group has no
+button view, so its share picker opens at the trailing edge of the toolbar.
+
+A link, a context menu or a visible spinner keeps the buttons separate.
+A compact menu cannot show a spinner or a button’s context menu, so
+`exact check macos` refuses both combinations. `mail::bar::named_header_actions`
+checks the spinner and both anchors, presses Reset in all three forms and
+checks that an old menu cannot press it.
 
 A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
 directly under its root. Give each button a distinct literal `id` and a `press`
@@ -294,7 +320,7 @@ client writes after the app stops reading.
 
 `host.macos.mcpHttp` lets the store open an
 [HTTP listener](1213.002-progressive-stdio-mcp-operation-bridge.rfc.md#local-clients-over-http)
-at the URL it names. The build requires a store and adds nothing to the app.
+at the URL it names. The build requires a store. A Mac App Store build grants the listener incoming network access without adding the MCP relay.
 Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
 ordinary Mac apps. A team-signed App Sandbox build remains unverified.
 
@@ -433,8 +459,9 @@ release window and a virtualized list on the worker.
    - After Tab or Shift-Tab changes focus, reveal the mounted control in its own window or sheet. Ask AppKit to scroll each enclosing document from the inside out. Convert the control’s bounds again after each move. AppKit accounts for the clip insets, so extend the rectangle only by the safe area the document supplies (LLP 1263.000 D5.1). Before moving any document, check every enclosing scene scroll view. During live scrolling, transfer focus and keep all scroll positions unchanged.
    - In the navigation exercise, put Pause halfway behind the toolbar. Shift-Tab from Edit must bring Pause to the safe edge within half a point with automatic insets and with document padding. A live scroll keeps its position. Tab back to the visible Edit button must leave the clip still. Moving back to the draft must expose the multiline editor at the same safe edge. In the sheet, start a live scroll in the horizontal strip and then in its enclosing vertical list. In both cases Shift-Tab from the root must focus Done without moving either list. After the gesture ends, repeat Shift-Tab and require Done to be visible in both lists.
    - The navigation exercises change ranks on the same controls and restore natural order. A click on a focused Back control with `tabindex=-1` removes it while the mounted inbox retains the same list, row and native offset. The field exercises skip a negative rank with Tab and Shift-Tab and focus the same editor explicitly.
+   - Tab, Shift-Tab and arrow navigation within a group show the box’s own `:focus-visible` background, opacity and scale. A box keeps the generation that took keyboard focus until it loses focus, becomes disabled, hidden or inert, or is reused. A window that resigns key status hides the look until it becomes key again. On revisions and appearance changes, refresh the first responder of the document and each sheet and popover. A popover can report the document’s responder, so only its own window paints it. A press of any mouse button clears the indication in the window that receives it. When a group replaces a removed control, its neighbour inherits the keyboard indication only if the old control had it. Each focus property overrides its hover value. A click clears focus paint before the pressed style appears. A focus look alone needs neither pointer tracking nor focus events. The `mail::dialog::press_look` window checks both directions on plain tiles, a click that retains focus beside a popover, an inert tile, a disabled or hidden card and a change of appearance behind a sheet.
    - Fill the native focus mask of a styled button with the shape the button shows: its border's corners, even with a transparent fill, or the corners of its glass. AppKit keeps a mask until the view moves or resizes, so request a new one when a focused button's row changes and its ring is enabled. Use the outer edge of a border. A material follows the same corners even when the button lets children extend outside them. Keep the platform focus ring unless the control declares `outline="none"` or `outline-style="none"`. Apply `suppressFocusRing` to the wrapper and its native focus target, including the document view of a text area. Restore the normal ring when a recycled view loses the flag. Tab traversal and focus events are independent of this visual choice.
-   - A `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them by the rules of LLP 1172.011 E6. `GroupKeys.swift` reads the groups when the loop is rebuilt and leaves every member but one out of it. It is linked when the plan can name one of the two roles. A `tabindex` of zero or more on a member makes the group a stop without Keyboard Navigation, and other ranks inside a group have no effect. Members are buttons, links, checkboxes and pressable boxes; a cell of plain text has no key view here and is passed. Up and Down take the cell that stands under or over the middle of the current one. The window sees the keys before the focused control, and a scene control offers them in a popover or a dialog, whose windows are plain. A key moves the focus first and then goes to the app’s listeners. When a revision removes or disables the focused member, the nearest one that is left takes the focus, unless the app moved it. Bit 6 of `KeyboardHints` marks a toolbar with `aria-orientation="vertical"`. Check it in `group_keys_on_appkit`.
+   - A `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them by the rules of LLP 1172.011 E6. `GroupKeys.swift` reads the groups when the loop is rebuilt and leaves every member but one out of it. Only a plan that can name one of the two roles links this file and its engine entry point, `exact_mac_recovery_order`. A `tabindex` of zero or more on a member makes the group a stop without Keyboard Navigation, and other ranks inside a group have no effect. Members are buttons, links, checkboxes and pressable boxes; a cell of plain text has no key view here and is passed. Up and Down take the cell that stands under or over the middle of the current one. The window sees the keys before the focused control, and a scene control offers them in a popover or a dialog, whose windows are plain. A key moves the focus first and then goes to the app’s listeners. When a revision removes or disables the focused member, the nearest one that is left takes the focus, unless the app moved it. The engine ranks the previous controls as on Linux (LLP 1231.000 D3). AppKit supplies the cell bounds and tries the ranked controls by node and generation until a view accepts focus. Bit 6 of `KeyboardHints` marks a toolbar with `aria-orientation="vertical"`. Check it in `group_keys_on_appkit`.
    - A module can name a Tab stop with `ExactNativeInstance.keyView` (LLP 1172.008.003). Recheck the native slots on traversal, including any that had no key view. If the module installed or replaced a page without a scene revision, rebuild the loop before following either direction. The presenter window checks both changes and counts rebuilds while the target stays the same.
    - A control inside a module with a negative rank can take the focus from a click. Tab then visits the module's own further controls and leaves for the next stop in reading order. An AppKit field without a next key view keeps the focus before its window has a say, so a Tab rebuilds the loop, and links such a module to its neighbour, before AppKit handles the key. That also serves a dialog, a glass panel and a popover, which have plain windows.
    - Rebuild the closed `nextKeyView` cycle only for sequential focus traversal. Prepare it when an editor receives `insertTab:` or `insertBacktab:` because AppKit checks the next valid view before calling the window. The window also prepares the cycle for `selectKeyView(following:)`, `selectKeyView(preceding:)`, `selectNextKeyView(_:)` and `selectPreviousKeyView(_:)`, covering Full Keyboard Access and VoiceOver traversal. Fieldbook checks the first Tab from title to tags. The mail composer checks both directions between To and Cc.
@@ -513,7 +540,7 @@ release window and a virtualized list on the worker.
      `seeded_probe_waits_only_for_the_named_mount` checks six refusals and two handlers through both paths. It also checks draft commits with no handler and with a field that disappears. `seeded_worker_probe_misses_text_a_person_cannot_type` checks five refusals and a following submit in a release app on a worker.
    - The control socket measures and captures a hidden window. `resize` sets the content size. All sizes and positions are in page points. At a page zoom of 2, `resize` makes the window twice as large. `layout` gives the frame of each identified element from the top left corner of its window or sheet, also of a box without a view and of a search field in the toolbar, and the position and extent of a scroll view. `scroll` takes a position as `offset` or a distance as `deltaY`, which leaves the other axis alone. Refuse a value of the wrong type. `metrics` returns the fields of a probe report. `snapshot` writes a PNG through the same capture as `--exact-snapshot-png`. A development host with the socket reads back Metal frames (LLP 1258.000 D3). If a visible world has no frame at its current size, refuse and leave the file alone, since a frame from before a resize would fill the picture stretched. A release host has no socket. `a_control_socket_captures_and_measures_a_hidden_window` checks both appearances, the refusals and the numbers. `a_control_socket_captures_each_size_of_a_metal_world` resizes a game between two captures. `a_control_socket_measures_a_toolbar_a_sheet_and_a_zoomed_page` also holds back an image while it captures.
    - `trace` records a small gray picture at the end of the outermost `take()` that applied a revision, so a tool can find late, repeated and blank frames without a visible window. Draw on the main thread, since AppKit draws nowhere else, and convert and write on a queue. The queue holds four pictures. Count a commit that finds it full instead of waiting, so a slow disk cannot change what the trace measures. All pictures have the size and scale of the first. A `scroll` that mounts no rows has no commit, so the command records it. `frames.json` appears atomically once every picture is on disk. `a_control_socket_traces_each_commit` checks the pictures, their times, the refusals and a trace that the app ends as it closes.
-   - A packaged probe can pass `--exact-settings-dir <dir>` with `--exact-probe`. Only plans with persisted root slots link the store. Validate the directory before the engine opens and install the session's store with the same app identity, encoding and per-value limit as preferences (LLP 1172.009 E12). An empty directory starts fresh. Reusing it restores the last saved values. Report a directory or save failure before publishing the report, without falling back to preferences. Omitting the flag keeps the app's preferences. `--exact-origin-dir <dir>` selects the collection store independently.
+   - A packaged probe can pass `--exact-settings-dir <dir>` with `--exact-probe`. Only plans with persisted root slots link the Contract store. An adjustable split or a sidebar with a View menu choice also uses this directory for its width or visibility, even without persisted slots. Validate the directory before the engine opens and install the session's store with the same app identity, encoding and per-value limit as preferences (LLP 1172.009 E12). An empty directory starts fresh. Reusing it restores the last saved values. Report a directory or save failure before publishing the report, without falling back to preferences. Omitting the flag keeps the app's preferences. `--exact-origin-dir <dir>` selects the collection store independently.
    - If `scroll` or `scroll-settle` cannot find a scroll view at the requested test ID, append the original command to `script.missed` and continue. Do the same when a `scroll` offset is missing or fails to parse as a finite number. Clamp a finite offset to the scroll range and count the step even when the position stays the same. `flat_rows_share_the_document_translation` checks the report and the following action.
    - A scripted `request-close` step counts when the host posts the request to an open dialog that accepts close requests, even if its `cancel` handler keeps it open. Record a text label, a closed dialog or a dialog with `closedby="none"` in `script.missed` and continue. `seeded_probe_misses_a_close_request_no_open_dialog_receives` checks these refusals, two requests that a guarded dialog’s `cancel` handler refuses, a dialog the request closes and an explicit close followed by a refused request.
    - **Standard menu commands** use the root's optional `-exact-menu-remove` and `-exact-menu-keys` settings while an Exact window is key (LLP 1253.001 D1). Both are literals in the app bundle.
@@ -846,6 +873,13 @@ space for the window buttons.
 Give the image low visibility priority so the actions keep their space. Check
 sidebar changes, a narrow window and Back with `images::toolbar_wordmark`.
 
+On macOS the toolbar follows the detail column of a split (LLP 1212.003 D1).
+Its page supplies the heading and actions, including when the outlet shows
+a default detail without a visit. The tracking separator keeps the wordmark
+centered over the visible detail. Back counts visits only. In one column the
+visible page supplies the header. Check both cases with `panes::book_toolbar`
+and `panes::default_toolbar`.
+
 #### The subtitle in a native header
 
 The window's subtitle is the first plain text after the heading of the
@@ -864,6 +898,18 @@ visit whose page is not on screen with
 with `header_buttons_show_without_navigation_chrome`. Check an app with neither
 document titles nor navigation chrome with
 `a_header_subtitle_shows_without_navigation_chrome`.
+
+#### A clear toolbar
+
+For `navigationBar="clear"`, keep the native toolbar and its height. Use the
+heading as the window title when the document supplies none. Use the
+foreground route’s solid light and dark colours as the window background so
+the colour continues behind the window buttons. Make the title bar transparent
+and hide its separator after installing the toolbar. Restore the window’s
+previous appearance when the route no longer asks for a clear bar. A sheet
+owns its own window. Link this rule only when a route can request it.
+Check scrolling, sheet presentation and dismissal, Back and a second window
+in `clear_toolbar_follows_the_reading_page`.
 
 #### Back in a native header
 
@@ -1612,8 +1658,10 @@ ends tracking without a drop. A changed position sends one drop to the
 original list generation.
 
 Offer Move up and Move down as `NSAccessibilityCustomAction` entries
-where the adjacent move is available. Command+Option+Up or Down on a
-focused grip makes the same move once per key press. Both require part
+where the adjacent move is available. On a strip offer Move left and
+Move right, reversing key order in right-to-left flow. Command+Option
+with the corresponding arrow on a focused grip makes the same move
+once per key press. Both require part
 of the grip inside its AppKit clip and the window’s content layout
 rectangle when invoked. Preserve the authored button role, name,
 selection and click action.
@@ -2205,6 +2253,8 @@ When a selected local provider has the app’s `signin.apple` grant, or the app 
 
 A selected provider with `device.cloudkit` or `device.icloud-documents` uses the same profile options. Write the selected entitlements of LLP 1172.008.003 using the named container or `iCloud.` followed by the Mac bundle ID. The build uses `app.id` unless `--bundle-id` overrides it. Request `Production` for a release and `Development` otherwise. The signer verifies and embeds the matching profile.
 
+The Mac App Store release enables App Sandbox and uses the container's Application Support directory. The plan and signature derive client and server network access independently, preserve device grants from selected providers and allow user-selected files for file inputs and document access. The Apple HTTP transport needs both network permissions because it opens a loopback listener for URLSession. Omit the MCP relay and refuse mapped helpers, child processes and direct updates. Check with `cargo test -p exact-macos --lib store_sandbox`.
+
 Replace or retire the generated entitlements plist only when its contents match the recorded digest. Never follow a symlink at either path. The build must generate the entitlements required by the selected providers.
 
 When a build must publish a plist, check both paths even if the plist is absent. If the existing plist cannot be verified or a non-regular entry blocks the digest path, preserve the previous app and both entries. Report `build.entitlements-conflict` and name each path the developer needs to move aside before rebuilding. These include the plist if present and any entry blocking the digest path. The developer can also choose a fresh output directory.
@@ -2321,7 +2371,9 @@ under its bundle identifier in Application Support. It invokes
 `Store::call(&str, &[u8]) -> Reply` with encoded plan values. With only a
 store, all ordinary app calls go to the store. With both a store and
 `app.ts`, `host.macos.storeSources` must name a nonempty, distinct, proper
-subset of the app's sources. These names are fixed in the archive. All
+subset of the app's sources. When only a widget runs `app.ts` (LLP 1126.001
+WP16), list every app source in `storeSources`. Only the extension needs
+the TypeScript carrier. These names are fixed in the archive. All
 remaining app sources must have exactly one TypeScript export. An error
 never retries through the other provider. Origin collections use a separate
 archive. A standalone app with a live `rust.module.package` can instead link
@@ -2890,11 +2942,19 @@ Restore the requested content size after attaching the toolbar. AppKit can
 otherwise add the old title bar's height to the content. A named window
 reopens at the frame it had. Keep the title bar transparent
 when the page leaves cover mode. When the last toolbar action goes away,
-leave the empty toolbar in place.
+leave the empty toolbar in place unless the window’s foreground page is
+`fullscreen` with `navigationBar="none"`. Detach the empty toolbar for that
+page and let AppKit measure the remaining title bar and window buttons.
+On Back and when AppKit exits full screen, apply the current page’s toolbar
+to that window alone.
 
 `menus::hidden_title_survives_reopening_and_toolbar_changes` checks two
 reopenings with and without cover, then removes the last toolbar item and
 checks all three window buttons in both toolbar styles.
+`mail::bar::fullscreen_review_releases_the_empty_toolbar` checks the window
+buttons and the page’s top inset in two windows. Back must restore the same
+toolbar with one change to the content layout rectangle. The check also
+simulates AppKit restoring stale toolbar state on either side of Back.
 
 `host.macos.window.trafficLights` defaults to true. When false, a named
 window uses full-size content and hides the title, separator and three

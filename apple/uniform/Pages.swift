@@ -16,6 +16,8 @@ typealias UniformFont =
     let root = CALayer()
     /// How much farther than the view the drawing goes to each side, for what overflows its box.
     let beyond: CGFloat
+    /// How its home last showed it.
+    var look: UniformLook?
     init(_ view: PlatformView, beyond: CGFloat = 0) {
       self.view = view
       self.beyond = beyond
@@ -28,16 +30,18 @@ typealias UniformFont =
   /// The most views that move with a drawing of their own, and the points that each goes beyond its box.
   private static let mostMoving = 32
   private static let overflow: CGFloat = 48
+  /// How long after a state the host may still scale the view back.
+  private static let landing: CFTimeInterval = 1
 
   private let view: UnsafeMutableRawPointer
   /// The parts by the node that each shows, or 0 for what is in no page and no sheet.
   private var parts: [UInt32: Part]
   private var carried: [UInt32: (PlatformView, NSObjectProtocol?)] = [:]
+  /// The elements that a state scales, and until when each has a drawing of its own for that state.
+  private var lifted: [UInt32: [UniformState: CFTimeInterval]] = [:]
   private(set) weak var host: SessionView?
   private var link: CADisplayLink?
   private var left = 0
-  /// The last look that a part was drawn with.
-  private var last: UniformLook?
   /// Whether the views hold a scene that is not laid out yet. They scroll while it is applied.
   private var applying = false
   /// When a scroll last refreshed the pages, and when the display link last stepped.
@@ -108,7 +112,10 @@ typealias UniformFont =
     finish()
   }
 
-  @objc private func displayChanged() { refresh() }
+  @objc private func displayChanged() {
+    for part in parts.values { part.look = nil }
+    refresh()
+  }
 
   deinit {
     for part in parts.values { part.root.removeFromSuperlayer() }
@@ -137,7 +144,8 @@ typealias UniformFont =
       exact_uniform_picture(
         view, $0.baseAddress, $0.count, Unmanaged.passUnretained(image).toOpaque())
     }
-    if !applying { refresh() }
+    // Pictures come in bursts, and each would have the page made again. The next step shows them all.
+    if !applying { link?.isPaused = false }
   }
 
   /// Shows the scene that was applied, in the pages and sheets that are up.
@@ -174,7 +182,10 @@ typealias UniformFont =
       $1 = exact_uniform_moving(self.view, $0.baseAddress, $0.count)
     }
     var moving: Set<UInt32> = []
-    for node in nodes where shown[node] == nil {
+    let now = CACurrentMediaTime()
+    lifted = lifted.compactMapValues { $0.contains { $1 > now } ? $0 : nil }
+      .filter { host.views[$0.key] != nil }
+    for node in nodes + lifted.keys.sorted() where shown[node] == nil {
       guard let view = host.views[node], uniformMoved(view) == nil else { continue }
       shown[node] = view
       moving.insert(node)
@@ -182,19 +193,21 @@ typealias UniformFont =
     for (top, part) in parts
     where shown[top] !== part.view || moving.contains(top) != (part.beyond > 0) {
       part.root.removeFromSuperlayer()
-      exact_uniform_part(view, top, nil)
+      exact_uniform_part(view, top, nil, false)
       parts[top] = nil
     }
     for (top, view) in shown {
       if parts[top] == nil {
-        let part = Part(view, beyond: moving.contains(top) ? Self.overflow : 0)
+        let moves = moving.contains(top)
+        let part = Part(view, beyond: moves ? Self.overflow : 0)
         parts[top] = part
-        exact_uniform_part(self.view, top, Unmanaged.passUnretained(part.root).toOpaque())
+        exact_uniform_part(self.view, top, Unmanaged.passUnretained(part.root).toOpaque(), moves)
       }
       guard let part = parts[top] else { continue }
       let (home, corner) =
         part.beyond > 0
         ? (view, CGPoint(x: part.beyond, y: part.beyond)) : uniformHome(host, top, view)
+      if part.home !== home { part.look = nil }
       part.home = home
       if let layer = uniformLayer(home), part.root.superlayer !== layer {
         layer.insertSublayer(part.root, at: 0)
@@ -224,9 +237,21 @@ typealias UniformFont =
     }
   }
 
-  /// Says whether a node is under the pointer or pressed. Its colours are the renderer's.
-  func state(_ state: UniformState, _ node: UInt32, _ on: Bool) {
-    if exact_uniform_state(view, state.rawValue, node, on), !applying { refresh() }
+  /// The renderer paints the colours of the state. The host scales the view.
+  func state(_ state: UniformState, _ node: UInt32, _ on: Bool, scales: Bool) {
+    let changes = exact_uniform_state(view, state.rawValue, node, on)
+    let isLifted = lifted[node]?[state] == .infinity
+    let lifts = on && scales && !isLifted
+    if lifts {
+      lifted[node, default: [:]][state] = .infinity
+    } else if isLifted, !(on && scales) {
+      lifted[node]?[state] = CACurrentMediaTime() + Self.landing
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.landing + 0.1) { [weak self] in
+        if let self, !applying { settle() }
+      }
+    }
+    guard !applying else { return }
+    if lifts { settle() } else if changes { refresh() }
   }
 
   /// Whether the display link steps, and shows the next frame.
@@ -263,8 +288,8 @@ typealias UniformFont =
         .insetBy(dx: -part.beyond, dy: -part.beyond)
       let size = area.size
       if part.root.bounds.size != size { part.root.frame = area }
-      let look = uniformLook(host, part.home ?? view, last)
-      last = look
+      let look = uniformLook(host, part.home ?? view, part.look)
+      part.look = look
       // What moves has no one colour behind it.
       let ground = part.beyond > 0 ? 0 : look.ground
       let again = exact_uniform_refresh(
@@ -274,6 +299,7 @@ typealias UniformFont =
       more = more || again == 1
       later = later || again == 2
     }
+    exact_uniform_draw(view)
     if later, !more { tidy() }
     let rests = !more && left == 0
     if link?.isPaused != rests { link?.isPaused = rests }
@@ -294,6 +320,7 @@ typealias UniformFont =
 /// A state of an element, as `exact_uniform_state` numbers it.
 enum UniformState: UInt32 {
   case over = 0
+  case keyed = 1
   case held = 2
 }
 
@@ -304,8 +331,11 @@ struct UniformLook {
   let dark: Bool
   let ground: UInt32
   var space: CGColorSpace? = nil
-  /// What `ground` was worked out from.
-  var from: [AnyObject] = []
+  /// What it was worked out from: a Mac's window, the traits or the appearance, and the colours behind
+  /// the view. It is the same with the same ones, until the window's scale or colour space changes.
+  weak var window: AnyObject? = nil
+  var traits: AnyObject? = nil
+  var behind: [PlatformColour] = []
 }
 
 /// An opaque colour as 0xRRGGBBAA.

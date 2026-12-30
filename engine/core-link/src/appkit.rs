@@ -86,6 +86,38 @@ pub(crate) fn all_stops(
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
+pub fn uikit_vertical_refusals(plan: &Plan) -> impl Iterator<Item = PresenterRefusal> + '_ {
+    vertical_refusals(plan, "iOS")
+}
+
+fn vertical_refusals<'a>(
+    plan: &'a Plan,
+    host: &'static str,
+) -> impl Iterator<Item = PresenterRefusal> + 'a {
+    [
+        (
+            StyleId::UserSelect,
+            "requires `user-select` on the vertical paragraph itself",
+            "Move `user-select` from the ancestor or run to the `text` with `writing-mode`.",
+        ),
+        (
+            StyleId::TextDecorationLine,
+            "cannot apply `text-decoration` to vertical text",
+            "Remove `text-decoration` or omit `writing-mode` for horizontal text.",
+        ),
+    ]
+    .into_iter()
+    .filter_map(move |(style, message, repair)| {
+        let sites = vertical_conflicts(plan, style);
+        (!sites.is_empty()).then(|| PresenterRefusal {
+            key: format!("style.{}", style.name()),
+            message: format!("{host} {message}"),
+            repair: repair.into(),
+            sites,
+        })
+    })
+}
+
 fn vertical_conflicts(plan: &Plan, style: StyleId) -> BTreeSet<AdmissionSite> {
     use exact_plan::NodesId;
 
@@ -165,18 +197,9 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "selectionchange needs a text field or a selectable paragraph on macOS",
         "Set user-select to text on a passive paragraph.",
     );
-    report(
-        vertical_conflicts(plan, StyleId::UserSelect),
-        &format!("style.{}", StyleId::UserSelect.name()),
-        "macOS requires `user-select` on the vertical paragraph itself",
-        "Move `user-select` from the ancestor or run to the `text` with `writing-mode`.",
-    );
-    report(
-        vertical_conflicts(plan, StyleId::TextDecorationLine),
-        &format!("style.{}", StyleId::TextDecorationLine.name()),
-        "macOS cannot apply `text-decoration` to vertical text",
-        "Remove `text-decoration` or omit `writing-mode` for horizontal text.",
-    );
+    for row in vertical_refusals(plan, "macOS") {
+        report(row.sites, &row.key, &row.message, &row.repair);
+    }
     let pasted = exact_core_plan::native_tables::listeners(plan, EventKind::Paste);
     let (message, guidance) = if is_origin {
         (

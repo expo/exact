@@ -59,14 +59,14 @@ impl StyleSite {
         #[cfg_attr(not(exact_text_limit), allow(unused_mut))]
         let mut body = outer;
         let mut style = ComputedStyle::default();
-        style.font_size = body.size.units;
-        style.text.precise_size = body.precise();
         if let Some(p) = parent {
             style.text = p.text;
             style.text.presence &= !8;
             style.direction = p.direction;
             style.font_size = p.font_size;
             style.system_line = p.system_line;
+        } else {
+            style.set_body_size(body);
         }
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
         let mut declared = 0u128;
@@ -132,8 +132,7 @@ impl StyleSite {
                 body = body.limited(category);
                 style.named = column.tracks_body();
                 if parent.is_none() {
-                    style.font_size = body.size.units;
-                    style.text.precise_size = body.precise();
+                    style.set_body_size(body);
                 }
             }
             if safe_area.is_some() {
@@ -342,9 +341,12 @@ impl StyleSite {
         }
         // A style that is not computed again when the body changes cannot rely on having its size.
         let at_body = style.named && style.text.size(style.font_size) == reader.points();
-        // A host draws a text without a size row at the reader's size, so a limit sends one.
+        // Only text and symbols need a font row for the limited body. Setting it
+        // on a container would give a pop-up its own font instead of UIKit's.
         #[cfg(exact_text_limit)]
-        if body != outer {
+        if (kind.is_text() || kind == crate::layout_seam::LayoutKind::Image)
+            && style.text_limit() != 0
+        {
             style.text.presence |= 1;
         }
         style.text.author(
@@ -415,6 +417,30 @@ impl ComputedStyle {
     /// Whether each two boxes of this column have the distance that SwiftUI gives them.
     pub fn system_gap(&self) -> bool {
         super::SYSTEM_SPACING && self.gap[0] == StyleValue::SYSTEM_GAP
+    }
+
+    /// A scroll box defaults to auto on y. Visible computes to auto beside
+    /// hidden, scroll or auto (CSS Overflow 3 §3).
+    pub fn scrollable_axes(&self, scroll_box: bool) -> [bool; 2] {
+        let [x, mut y] = self.overflow;
+        if scroll_box && y == 0 && !self.written(StylePropId::OVERFLOW_Y) {
+            y = 3;
+        }
+        let allowed = |along, other| matches!(along, 2 | 3) || along == 0 && matches!(other, 1..=3);
+        [allowed(x, y), allowed(y, x)]
+    }
+
+    /// Scalar reports follow the only axis with scrollable travel. Style breaks ties,
+    /// including when native insets supply all the travel.
+    pub fn report_across(&self, (x, y): (f64, f64)) -> bool {
+        let [horizontal, vertical] = self.scrollable_axes(true);
+        let across = x > 0. && horizontal;
+        let down = y > 0. && vertical;
+        if across == down {
+            self.horizontal_scroll()
+        } else {
+            across
+        }
     }
 
     /// A single scrolling axis takes precedence over the layout of the children.

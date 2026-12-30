@@ -2,7 +2,7 @@
 use super::live;
 #[cfg(feature = "wall-clock")]
 use super::services;
-use super::{interactions, App, Interactions, Payload, Plan, Provider};
+use super::{interactions, opens_browser, App, Interactions, Payload, Plan, Provider};
 use exact_core_plan::lists;
 use std::collections::BTreeMap;
 
@@ -24,7 +24,12 @@ pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydo
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
+
+/// Whether an app hears a pointer event, or takes its record on `hover`.
+pub(super) fn takes_pointers(plan: &Plan) -> bool {
+    exact_core_plan::pointer_events(plan) || plan.handlers.iter().any(|h| plan.hover_pointer(h))
+}
 
 /// Whether an element handles a pointer event.
 pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
@@ -49,7 +54,13 @@ pub const TRAY: &str = "+tray";
 
 pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
-pub(super) const SCROLL_BY_REFUSAL: &str = "A Linux window that shows a collection cannot run `scrollBy` yet. Remove it from this entry. Its scrollers still answer `scrollMetrics` and send `scroll`.";
+pub const OPEN_REPAIR: &str = "This Linux window cannot run `openURL`. Where it takes links, put the address in `href`, which opens in the browser.";
+
+/// Ends the protocol of a presenter that runs `openURL`.
+pub const LINKS: &str = "+links";
+
+pub const LINKS_REPAIR: &str =
+    "This presenter was built without `openURL`. Install it again with the `web-links` Cargo feature.";
 
 pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
 
@@ -94,6 +105,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     for hint in missing.keys().filter_map(|key| match key.as_str() {
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
+        "command.openURL" => Some(OPEN_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         _ => None,
@@ -180,6 +192,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if reads_formats(plan) {
         protocol.push_str("-formats");
     }
+    if opens_browser(plan) {
+        protocol.push_str("-links");
+    }
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
     }
@@ -192,7 +207,7 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if super::motion::used(plan) {
         protocol.push_str("-moves");
     }
-    if exact_core_plan::pointer_events(plan) {
+    if takes_pointers(plan) {
         protocol.push_str("-pointers");
     }
     if text_selection(plan) {
@@ -226,6 +241,7 @@ pub fn module_commands(app: &App, plan: &Plan) -> bool {
             && !super::providers::reminders(plan)
             && !commands(plan).open_window
             && (interactions(plan, false).collection_commands
+                || opens_browser(plan)
                 || sources
                     .any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry")));
     }
@@ -458,6 +474,8 @@ impl Provider {
             Self::TimedCommands => Self::TimedFacts,
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => Self::Reads,
             Self::Transfer => Self::Commands,
             Self::DataTransfer(window) => window.identity().0.presenter(false).base(),
             Self::MotionWindow(window) => window.identity().0.base(),
@@ -621,6 +639,8 @@ impl Provider {
             Self::Plain => "plain-v2",
             Self::Commands => "commands-v8",
             Self::Local => "local-v1",
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => "picture-cache-v1",
             Self::Reads => "reads-v1",
             Self::Sends => "sends-v1",
             Self::LocalCommands => "local-commands-v5",
@@ -684,6 +704,8 @@ impl Provider {
             Self::Plain => "exact-linux-desktop",
             Self::Commands => "exact-linux-commands",
             Self::Local => "exact-linux-local",
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => "exact-linux-picture-cache",
             Self::Reads => "exact-linux-reads",
             Self::Sends => "exact-linux-sends",
             Self::LocalCommands => "exact-linux-local-commands",
@@ -717,8 +739,10 @@ impl App {
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) => {
                 let needs = interactions(plan, false);
-                let window =
-                    needs.collection_commands || needs.other_commands || pointed_menus(plan);
+                let window = needs.collection_commands
+                    || needs.other_commands
+                    || pointed_menus(plan)
+                    || opens_browser(plan);
                 return if window || self.workspace.is_some() {
                     Provider::TimedCommands
                 } else if services::needs_clock(plan) {
@@ -773,13 +797,15 @@ impl App {
         let mut window = collection_commands
             || other_commands
             || self.workspace.is_some()
-            || pointed_menus(plan);
+            || pointed_menus(plan)
+            || opens_browser(plan);
         let mut self_contained =
             self.binding.is_none() && !self.images.remote() && plan.fetches.is_empty();
         let mut viewport = false;
         for source in plan.sources.iter() {
             match plan.str(source.name) {
                 "exactViewport" => viewport = true,
+                exact_plan::FRAMES => window = true,
                 "exactGeometry" if list_geometry(plan) => window = true,
                 "exactPage" => {}
                 "exactSurface" if self.surfaces.is_some() => {}
@@ -815,7 +841,12 @@ impl App {
         {
             select(Provider::Sends, DataWindow::Sends)
         } else {
-            select(Provider::Reads, DataWindow::Reads)
+            let reads = select(Provider::Reads, DataWindow::Reads);
+            #[cfg(feature = "picture-cache")]
+            if self.images.cache.is_some() && reads == Provider::Reads {
+                return Provider::CachedReads;
+            }
+            reads
         }
     }
 }

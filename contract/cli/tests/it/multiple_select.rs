@@ -26,13 +26,16 @@ fn only_the_web_takes_an_unpaired_multiple_select() {
             .unwrap_or_else(|| panic!("{host} took a multiple select"));
         assert_eq!((errors[0].span.line, errors[0].span.col), (9, 14));
         assert!(
-            errors[0].message.contains(if host == "ios" {
-                "toolbarPlacement"
-            } else {
-                "works only on the web"
-            }) && errors[0]
+            errors[0]
                 .message
-                .contains(r#"`input type="checkbox" switch`"#),
+                .contains(if matches!(host, "ios" | "macos") {
+                    "toolbarPlacement"
+                } else {
+                    "works only on the web"
+                })
+                && errors[0]
+                    .message
+                    .contains(r#"`input type="checkbox" switch`"#),
             "{errors:?}"
         );
     }
@@ -134,7 +137,8 @@ component App:
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     contract::compile_path_ported_for_target(&path, "ios").unwrap();
-    for host in ["web", "android", "linux", "windows", "macos"] {
+    contract::compile_path_ported_for_target(&path, "macos").unwrap();
+    for host in ["web", "android", "linux", "windows"] {
         let errors = contract::compile_path_ported_for_target(&path, host)
             .err()
             .unwrap();

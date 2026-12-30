@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "check_app_code_tests.rs"]
+mod app_code;
+
 #[test]
 fn seeked_names_the_unsupported_target_and_its_repair() {
     let app = tempfile::tempdir().unwrap();
@@ -502,15 +505,20 @@ component Gym:
     std::fs::remove_file(app.path().join("delivery.json")).unwrap();
     let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
     source(next, "text set");
-    let findings = run("check ios --strict");
-    assert!(findings.is_empty(), "{findings:?}");
+    write("delivery.json", "{}");
+    refused("macos", "Remove delivery.json or the Mac widgets");
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
+    for cmd in ["check ios --strict", "check macos --strict"] {
+        let findings = run(cmd);
+        assert!(findings.is_empty(), "{cmd}: {findings:?}");
+    }
     for (cmd, said) in [
         (
             "check web",
-            "no effect on web. An iPhone app and an Android app have them",
+            "no effect on web. Build widgets with `exact build ios`, `exact build macos`",
         ),
         (
-            "build ios --sdk device --sign-identity me --provisioning-profile gym",
+            "build ios --host-pack pack --sdk device --sign-identity me --provisioning-profile gym",
             "widgets needs a standalone iOS development build",
         ),
     ] {
@@ -627,7 +635,9 @@ component Gym:
         }
     }
     write("app.json", activity);
-    let findings = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+    let findings = run(
+        "build ios --host-pack pack --sdk device --sign-identity me --provisioning-profile gym",
+    );
     let said = "live_activities needs a standalone iOS development build";
     assert!(
         findings.iter().any(|f| f.message.contains(said)),
@@ -797,13 +807,13 @@ fn an_icon_that_ios_does_not_take_is_named() {
 }
 
 #[test]
-fn icons_without_a_png_for_android_or_macos_are_named() {
+fn icons_without_a_png_for_a_local_build_are_named() {
     let app = json!({"id": "org.example.units", "name": "Units"});
     let warns_for =
         |host: &str, icons: Value| warns(host, "icons", Some(json!({"app": app, "icons": icons})));
     let svg = json!({"src": "icon.svg", "sizes": "any", "purpose": "any maskable"});
     let png = |purpose: &str| json!({"src": "icon.png", "purpose": purpose});
-    for host in ["android", "macos"] {
+    for host in ["android", "macos", "windows"] {
         assert!(!warns(host, "icons", Some(json!({"app": app}))), "{host}");
         assert!(warns_for(host, json!([svg, png("monochrome")])), "{host}");
         assert!(!warns_for(host, json!([svg, png("any")])), "{host}");
@@ -820,7 +830,7 @@ fn svg_app(command: &str) -> exact_op::Envelope {
 
 #[test]
 fn local_checks_and_builds_warn_once_for_an_svg_icon_and_fail_under_strict() {
-    for host in ["android", "macos"] {
+    for host in ["android", "macos", "windows"] {
         for command in [format!("check {host}"), format!("build {host} --plan")] {
             for (flags, exit) in [("", 0), (" --strict", 1)] {
                 let command = format!("{command}{flags}");
@@ -1259,111 +1269,7 @@ component Notice(shown: bool):
 }
 
 #[test]
-fn check_and_build_web_refuse_host_pack_and_unsupported_app_rs_features() {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let manifest = r#"{"app":{"id":"dev.exact.checkapp","name":"CheckApp"}}"#;
-    let contract =
-        "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
-    let app_rs = r#"use exact_app::{Answering, App, Error, Table, Value};
-use std::rc::Rc;
-struct CheckApp;
-exact_app::export!(CheckApp: greeting);
-impl App for CheckApp {
-    fn open(_: bool) -> Self { CheckApp }
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move {
-            match (source.as_str(), &args[..]) {
-                ("greeting", []) => Ok(Value::Text("ok".into())),
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }
-        })
-    }
-}
-"#;
-    std::fs::write(root.join("app.json"), manifest).unwrap();
-    std::fs::write(root.join("app.contract"), contract).unwrap();
-    std::fs::write(root.join("app.rs"), app_rs).unwrap();
-
-    // Standalone app.rs passes `exact check web`.
-    let ok = crate::run(&["check".into(), "web".into()], root);
-    assert!(
-        ok.findings.is_empty(),
-        "check web failed: {:?}",
-        ok.findings
-    );
-
-    // `--host-pack` is refused on both `exact check web` and `exact build web`.
-    let pack = root.join("fake.pack");
-    std::fs::write(&pack, b"").unwrap();
-    for verb in ["check", "build"] {
-        let out = crate::run(
-            &[
-                verb.into(),
-                "web".into(),
-                "--host-pack".into(),
-                pack.to_string_lossy().into_owned(),
-            ],
-            root,
-        );
-        assert_ne!(out.exit_code, 0, "{verb} web --host-pack must fail");
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.message.contains("host pack") && f.message.contains("omit --host-pack")),
-            "{verb}: {:?}",
-            out.findings
-        );
-    }
-
-    // `delivery.json` is refused by `exact check web`.
-    std::fs::write(root.join("delivery.json"), r#"{"version":1}"#).unwrap();
-    let del = crate::run(&["check".into(), "web".into()], root);
-    assert!(
-        del.findings
-            .iter()
-            .any(|f| f.message.contains("delivery.json")),
-        "{:?}",
-        del.findings
-    );
-    std::fs::remove_file(root.join("delivery.json")).unwrap();
-
-    // `dataActor` is refused by `exact check web`.
-    std::fs::write(
-        root.join("app.json"),
-        r#"{"app":{"id":"dev.exact.checkapp","name":"CheckApp"},"dataActor":{"sources":["greeting"]}}"#,
-    )
-    .unwrap();
-    let actor = crate::run(&["check".into(), "web".into()], root);
-    assert!(
-        actor
-            .findings
-            .iter()
-            .any(|f| f.message.contains("dataActor")),
-        "{:?}",
-        actor.findings
-    );
-    std::fs::write(root.join("app.json"), manifest).unwrap();
-
-    // `collection` is refused by `exact check web`.
-    std::fs::write(
-        root.join("app.contract"),
-        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n",
-    )
-    .unwrap();
-    let coll = crate::run(&["check".into(), "web".into()], root);
-    assert!(
-        coll.findings
-            .iter()
-            .any(|f| f.message.contains("collection")),
-        "{:?}",
-        coll.findings
-    );
-}
-
-#[test]
-fn apple_bakes_only_still_shader_canvases_in_standalone_apps() {
+fn apple_bakes_shader_canvases_in_standalone_apps() {
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
     std::fs::create_dir(app.path().join("assets")).unwrap();
@@ -1417,14 +1323,13 @@ component Fog:
         };
         let good = check(fixture);
         assert!(good.is_empty(), "{host}: {good:?}");
-        for (name, why) in [("time", "still"), ("level", "level")] {
-            let file = fixture.replace("resolution: ", &format!("{name}: f32, resolution: "));
-            let findings = check(&file);
-            assert!(
-                findings.iter().any(|f| f.message.contains(why)),
-                "{host}: {findings:?}"
-            );
-        }
+        let moving = check(&fixture.replace("resolution: ", "time: f32, resolution: "));
+        assert!(moving.is_empty(), "{host}: {moving:?}");
+        let missing = check(&fixture.replace("resolution: ", "level: f32, resolution: "));
+        assert!(
+            missing.iter().any(|f| f.message.contains("level")),
+            "{host}: {missing:?}"
+        );
     }
     write("assets/fog.wgsl", fixture);
     write(
@@ -1450,5 +1355,56 @@ component App:
     if cfg!(target_os = "macos") {
         refuses("build macos", "`showFile`");
         refuses("build ios --sdk simulator", "`showFile`");
+    }
+}
+
+#[test]
+fn windows_checks_and_builds_refuse_the_same_resources() {
+    let run = |command: &str, version: &str, icon: &str| {
+        run_with_manifest(
+            command,
+            Some(json!({
+                "app": {"id": "org.example.meter", "name": "Meter", "version": version},
+                "icons": [{"src": icon}]
+            })),
+        )
+    };
+    for command in [
+        "check windows",
+        "build windows --plan",
+        "build windows --release --plan",
+    ] {
+        let out = run(command, "65535.2.3", "icon.png");
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        let out = run(command, "65536.2.3", "missing.png");
+        assert_eq!(out.exit_code, 1, "{command}");
+        for field in ["app.version", "missing.png"] {
+            let named = out.findings.iter().any(|f| f.message.contains(field));
+            assert!(named, "{command}: {field}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn windows_warns_when_no_icon_is_square() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.meter","name":"Meter"},"icons":[{"src":"wide.png"}]}"#,
+    );
+    let picture = std::fs::File::create(app.path().join("wide.png")).unwrap();
+    let mut picture = png::Encoder::new(picture, 2, 1).write_header().unwrap();
+    picture.write_image_data(&[0, 0]).unwrap();
+    picture.finish().unwrap();
+    for command in ["check windows", "build windows --release --plan"] {
+        let argv: Vec<_> = command.split_whitespace().map(String::from).collect();
+        let out = crate::run(&argv, app.path());
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        let [warning] = &out.findings[..] else {
+            panic!("{command}: {:?}", out.findings);
+        };
+        assert!(warning.message.contains("square PNG"), "{warning:?}");
     }
 }

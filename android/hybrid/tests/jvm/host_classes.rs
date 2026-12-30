@@ -309,7 +309,10 @@ pub(super) fn panel(
     panel_kt
         .retain(|p| !p.ends_with("RustSourcesStub.kt") && !p.ends_with("ExactPickerHostStub.kt"));
     panel_kt.push(java.join("pickers/ExactPickerHost.kt"));
+    panel_kt.retain(|p| !p.ends_with("QueryFoldersStub.kt") && !p.ends_with("KeptSecretsStub.kt"));
     panel_kt.push(java.join("sources/RustSources.kt"));
+    panel_kt.push(java.join("sources/QueryFolders.kt"));
+    panel_kt.push(java.join("ibex/KeptSecrets.kt"));
     panel_kt.push(java.join("layout/LayoutMotion.kt"));
     panel_kt.push(java.join("fields/GrowingField.kt"));
     run_checked(
@@ -326,6 +329,8 @@ pub(super) fn panel(
             .args(["-p", "-c"])
             .arg(panel_classes.join("exact/android/ExactPickerHostKt.class"))
             .arg(panel_classes.join("exact/android/ExactActivity.class"))
+            .arg(panel_classes.join("exact/android/QueryFolders.class"))
+            .arg(panel_classes.join("exact/android/RustSources.class"))
             .arg(panel_classes.join("exact/android/OwnerRepliesKt.class"))
             .arg(panel_classes.join("exact/android/ExactIbexBoot.class")),
         "javap of date pickers, linked source launch and wake",
@@ -335,6 +340,8 @@ pub(super) fn panel(
         !linked.contains("TextLanguageStubKt"),
         "date picker needs the language stub"
     );
+    assert!(linked.contains("java.lang.String folder(int)"));
+    assert!(linked.contains("KeptSecretsKt.installKeptSecrets:"));
     assert!(linked.contains("RustSources.wake:(JJ)Z"));
     assert!(linked.contains("RustSources.createStandalone:"));
     run_checked(

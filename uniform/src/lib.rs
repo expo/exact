@@ -46,7 +46,7 @@ pub use lower::{
     lower,
 };
 pub use outline::Outline;
-pub use picture::{Picture, Pictures, RasterKey};
+pub use picture::{Enlarged, Picture, Pictures, RasterKey};
 pub use quick::{QuickMap, QuickSet};
 pub use reader::{Drawn, Kept, Known, Reader, Sheet};
 pub use render::{PAGE_WGSL, Renderer, vertex_layout};

@@ -342,7 +342,7 @@ source me() -> Profile:
 - Use the name from `auth.secret` in `app.json` for the access token. It needs no separate grant.
 - A placeholder works only in a header, never in the URL.
 - On iOS and macOS the host fills the placeholder from the Keychain as the request leaves. With no token stored, as when no one is signed in, the request is refused before anything is sent. The Keychain item stays on the device and can be read only after the device is first unlocked.
-- When a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
+- On iOS and macOS, when a request gets a 401, or the token has expired, the host refreshes the token once and sends the request again. A refusal of the refresh token (`invalid_grant`) signs the person out.
 - The web refuses a `{secret:…}` header with `web.static-required`. A public client sends the token to the configured API origin. With a cookie session the server adds it (see [Sign in on the web](#sign-in-on-the-web)).
 
 ### Sign in to two APIs on Apple hosts
@@ -530,11 +530,23 @@ the subject in memory. `exactAccount()` updates after sign-in and sign-out.
 If sign-in returns `invalid_userinfo`, check the bearer and the returned
 subject. For `userinfo_unavailable`, retry when the service recovers.
 
-This supports displaying the current identity. The host discards the
-access token after UserInfo. It cannot fill secret headers, open account
-collections or restore a login after activity recreation. Use
-`exactSignOut()` to clear the local identity. The browser may still
-have a provider session.
+To [send the token with a request](#send-the-token-with-a-request), set
+`auth.resource` to an HTTPS URL on your API. Use one `Authorization` header
+with `Bearer {secret:auth.access_token}`, where the name matches `auth.secret`.
+Use the same HTTPS origin in both URLs. Write international domain names
+in Punycode and IP addresses in canonical form, such as `[2001:db8::1]`.
+Android refuses redirects and checks the host and port after any development
+URL rewrite. A source with this header skips launch preloading. Give an
+event stream a separate source without a secret header, even when it reads
+the same URL.
+
+The activity keeps the token in memory after UserInfo confirms the subject.
+Start the resource when `account.state == "signed-in"`. Sign out before
+switching accounts. `exactSignOut()` clears the local identity and token.
+A `send` already on the wire can still finish after sign-out. The browser
+may still have a provider session. After activity recreation, sign in again.
+On expiry or a 401, sign out and sign in again. Android has no automatic
+refresh or account collections.
 
 ```json app.json
 {
@@ -547,6 +559,7 @@ have a provider session.
     "tokenEndpoint": "https://id.example.com/oauth/token",
     "userInfoEndpoint": "https://id.example.com/userinfo",
     "clientId": "books-android",
+    "resource": "https://api.example.com/books",
     "scopes": ["openid", "profile"],
     "callback": "com.example.books:/oauth",
     "secret": "auth.access_token"
@@ -761,6 +774,6 @@ secrets out of URLs. Never send an ID token hint to the app page. See
 Built-in sign-in needs no [standard package](../../@main/modules/PACKAGES.md).
 
 - On the web, `@exact/auth-session` opens a sign-in page in a popup. Native hosts refuse the package.
-- On the web, [`@exact/sign-in`](../../@main/modules/PACKAGES.md#exactsign-in) passes each configured client ID to the corresponding provider. Load the provider's browser SDK before calling `signInWithApple` or `signInWithGoogle`. On iOS and macOS, standalone apps without collections can call `signInWithApple` and `getAppleCredentialState`. Set `apple.clientId` to the signed app’s bundle identifier and sign with a profile that allows Sign in with Apple. The mutation holds the credential until you clear it. On Android 14 or later, `signInWithGoogle` shows the accounts on the device without an SDK. iOS and macOS refuse it.
+- On the web, [`@exact/sign-in`](../../@main/modules/PACKAGES.md#exactsign-in) passes each configured client ID to the corresponding provider. Load the provider's browser SDK before calling `signInWithApple` or `signInWithGoogle`. On iOS and macOS, standalone apps without collections can call `signInWithApple` and `getAppleCredentialState`. Set `apple.clientId` to the signed app’s bundle identifier and sign with a profile that allows Sign in with Apple. The mutation holds the credential until you clear it. On Android 14 and later, `signInWithGoogle` uses the system’s Credential Manager. To support Android 10 through 13 too, set `"google.androidLegacy": "play-services"` under `config["@exact/sign-in"]` and rebuild the app. On iOS and macOS, add `google.iosClientId` alongside `google.serverClientId` for the system sign-in sheet. Verify the iOS client ID as the token audience.
 - Every host refuses `@exact/oauth` (`manifest-grant-scope-owed`).
 - On iOS, Android and macOS, [`@exact/local-auth`](../../@main/modules/PACKAGES.md#exactlocal-auth) asks for biometry or the device passcode. It shows that someone can unlock the device. It does not sign them in.

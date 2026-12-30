@@ -91,15 +91,24 @@ function windowRemoveSlot(state,i,slot){
 }
 /*patch-items{*/function windowPatchBand(state,rows,keys){
   const {rail,slots,first,end,observer}=state;
-  const last=Math.min(rows.length,state.rows?end:slots.size);
+  /*proven{*/// A fixed-height band can move as a unit. Keep its pixel offsets until
+  // the frame moves the scroll port. Measured rows need new edge observations.
+  const shift=/*either-extent{*/!observer&&/*}else{*//*}either-extent*/state.offset>0&&keys.get(state.rows?.[state.start]?.key)-state.start;
+  if(shift&&slots.size===end-first&&Array.from(slots).every(([i,slot])=>i>=first&&i<end&&keys.get(slot.dataset.k.slice(2))===i+shift)){
+    /*held-rows{*/patchSlots/*}else{*/patch/*}held-rows*/(rail,Array.from({length:end-first},(_,i)=>windowSlot(state,first+i+shift,first+i)));
+    return;
+  }
+  /*}else{*//*}proven*/const last=Math.min(rows.length,state.rows?end:slots.size);
   const wanted=Array.from({length:Math.max(0,last-first)},(_,i)=>first+i);
   const pinned=/*keeps-baked{*/!state.rows||/*}else{*//*}keeps-baked*/state.pins?.length;
+  /*pins{*/// The next band pins the focused row by its key, so it stays when its key leaves the band.
+  const focused=/*either-pins{*/state.node._windowPins&&/*}else{*//*}either-pins*/document.activeElement;/*}else{*//*}pins*/
   for(const [i,slot]of slots){
     const index=keys.get(slot.dataset.k.slice(2));
     if(index===undefined)windowRemoveSlot(state,i,slot);
-    else if(pinned&&(i<first||i>=end)&&(index<first||index>=last))wanted.push(index);
+    else if((index<first||index>=last)&&(pinned&&(i<first||i>=end)/*pins{*/||focused&&slot.contains(focused)/*}else{*//*}pins*/))wanted.push(index);
   }
-  if(pinned)wanted.sort((a,b)=>a-b);
+  if(/*pins{*/wanted.length>last-first/*}else{*/pinned/*}pins*/)wanted.sort((a,b)=>a-b);
   const before=observer&&new Set(slots.values());
   /*held-rows{*/patchSlots/*}else{*/patch/*}held-rows*/(rail,wanted.map(i=>windowSlot(state,i)));
   slots.clear();/*held-rows{*/const placed=[...rail.children].filter(n=>!gone?.has(n));/*}else{*//*}held-rows*/
@@ -135,12 +144,12 @@ function windowSlotStyle(top,slot){
   const placed={...item,attrs};
   return /*lazy-items{*/row._w?{...row,_r:placed}:/*}else{*//*}lazy-items*/placed;
 }
-/*}else{*//*}widgets*/function windowSlot(state,i){
+/*}else{*//*}widgets*/function windowSlot(state,i/*patch-items{*//*proven{*/,position=i/*}else{*//*}proven*//*}else{*//*}patch-items*/){
   const row=/*widgets{*/windowPlaced(state.next,i,state.widget)/*}else{*/state.next[i]/*}widgets*/;
   return {tag:'div',key:'w:'+row.key,attrs:{/*widgets{*/
     ...(state.widget?{role:'none','data-window-pos':i+1}:{/*}else{*//*}widgets*//*sections{*/
     ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1/*section-gaps{*/,...(i+1===state.next.length&&{'data-section-end':''})/*}else{*//*}section-gaps*/}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*//*widgets{*/})/*}else{*//*}widgets*/,
-    style:windowSlotStyle(state.offsetAt(i))},/*either-items{*/...(state.patchItems?{/*}else{*//*}either-items*//*patch-items{*/windowItem:row/*}else{*//*}patch-items*//*either-items{*/}:{/*}else{*//*}either-items*//*literal-items{*/children:[/*lazy{*/windowResolve(null,row)/*}else{*/row/*}lazy*/]/*}else{*//*}literal-items*//*either-items{*/})/*}else{*//*}either-items*/};
+    style:windowSlotStyle(state.offsetAt(/*patch-items{*//*proven{*/position/*}else{*/i/*}proven*//*}else{*/i/*}patch-items*/))},/*either-items{*/...(state.patchItems?{/*}else{*//*}either-items*//*patch-items{*/windowItem:row/*}else{*//*}patch-items*//*either-items{*/}:{/*}else{*//*}either-items*//*literal-items{*/children:[/*lazy{*/windowResolve(null,row)/*}else{*/row/*}lazy*/]/*}else{*//*}literal-items*//*either-items{*/})/*}else{*//*}either-items*/};
 }
 function windowBand(node,state/*fragments{*/,landing/*}else{*//*}fragments*//*measured{*/,placing/*}else{*//*}measured*/){
   /*held-rows{*/if(state.refused)windowRows(node,state.refused);/*}else{*//*}held-rows*/

@@ -107,6 +107,21 @@ if(JSON.stringify(writes)!=='[["data-k","now"],["changed","to"],["fresh","new"]]
     );
 }
 #[test]
+fn adopt_dynamic_symbol_and_its_next_sibling() {
+    let adoption = adopt_own_site(COLD.to_owned(), false, true).unwrap();
+    let check = r#"
+const field={localName:'input',dataset:{k:'n4'}};
+const art={localName:'svg',dataset:{k:'n3'},nextElementSibling:field};
+const photo={localName:'img',dataset:{k:'n3'},nextElementSibling:art};
+const other={localName:'svg',dataset:{k:'n30'},nextElementSibling:photo};
+adopt({firstElementChild:other},[{tag:'svg',key:'svg:n3:a'},{tag:'input',key:'n4:a'}]);
+if(other.dataset.k!=='n30'||photo.dataset.k!=='n3')throw Error('wrong element');
+if(art.dataset.k!=='svg:n3:a'||field.dataset.k!=='n4:a')throw Error('lost row');
+"#;
+    check_script(&format!("{adoption}{check}"), "");
+}
+
+#[test]
 fn viewport_retains_keys_without_staging_row_arrays() {
     let compiled = contained_plan();
     let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";
@@ -370,16 +385,16 @@ fn seeded_publication_hooks_require_every_anchor() {
 }
 
 #[test]
-fn viewport_collects_stale_unkeyed_rows_for_removal() {
+fn viewport_collects_only_stale_and_duplicate_view_rows_for_removal() {
     let check = r#"
-const kept={dataset:{k:'row'}},stale={localName:'div',dataset:{}},other={localName:'span',dataset:{}};
-const assets=['script','style','link','template'].map(localName=>({localName,dataset:{}}));
+const kept={dataset:{k:'row'}},duplicate={dataset:{k:'row'}},stale={dataset:{k:'gone'}};
+const host=['input','div','span','script','style','link','template'].map(localName=>({localName,dataset:{}}));
 const rail={dataset:{routeSplitRail:''}},handle={dataset:{},_blockHandle:true};
-const old=viewportOld({children:[rail,stale,kept,...assets,handle,other]});
+const old=viewportOld({children:[rail,stale,kept,...host,handle,duplicate]});
 if(old.get('row')!==kept)throw Error('lost row');
 old.delete('row');
 const removed=Array.from(old.values());
-if(removed.length!==2||removed[0]!==stale||removed[1]!==other)throw Error('wrong removals');
+if(removed.length!==2||removed[0]!==stale||removed[1]!==duplicate)throw Error('wrong removals');
 "#;
     check_script(&format!("{RUNTIME}{check}"), "");
 }
@@ -425,4 +440,24 @@ component App:
         assert!(scripts.contains("viewportList(0,"));
         assert_eq!(scripts.contains("viewportList(1,"), extra);
     }
+}
+
+#[test]
+fn a_single_text_list_can_get_its_own_patch_after_view_selection() {
+    let compiled = contract::compile(
+        r#"type Window = { width: number }
+component App:
+  resource vp = exactViewport() as shape Window
+  view:
+    column:
+      for i in range(8) key=i:
+        text `${i} of ${vp.width}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    assert!(enabled(&plan));
+    plan.facts.binding_graph.set(true);
+    plan.facts.flat_view.set(true);
+    assert!(!enabled(&plan));
 }

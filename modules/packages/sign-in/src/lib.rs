@@ -20,6 +20,9 @@ use std::collections::BTreeSet;
 pub use exact_module_schema::local::SIGN_IN as PACKAGE_ID;
 
 pub const ANDROID_SOURCE: &str = include_str!("../android/GoogleSignIn.kt");
+pub const ANDROID_PLATFORM_ONLY: &str = include_str!("../android/PlatformOnly.kt");
+pub const ANDROID_LEGACY: &str = include_str!("../android/LegacyGoogle.kt");
+pub const ANDROID_MANIFEST: &str = include_str!("../android/AndroidManifest.xml");
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_sign_in";
 
 /// Required by the `google` slice: the server (web) OAuth client the slice's grant names.
@@ -29,10 +32,13 @@ pub const GOOGLE_SERVER_CLIENT_ID_KEY: &str = "google.serverClientId";
 /// `ASWebAuthenticationSession` under, through its reversed-client-id redirect. The schema
 /// lists required keys only, so this key stays out of `required_config_keys`; without it the
 /// default iOS presenter refuses the call and an injected bridge is unaffected.
-pub const GOOGLE_IOS_CLIENT_ID_KEY: &str = "google.iosClientId";
+pub use exact_module_schema::local::GOOGLE_IOS_CLIENT as GOOGLE_IOS_CLIENT_ID_KEY;
 
 /// The optional config keys each slice reads, beside its `required_config_keys`.
-pub const OPTIONAL_CONFIG_KEYS: &[(&str, &str)] = &[("google", GOOGLE_IOS_CLIENT_ID_KEY)];
+pub const OPTIONAL_CONFIG_KEYS: &[(&str, &str)] = &[
+    ("google", GOOGLE_IOS_CLIENT_ID_KEY),
+    ("google", local::GOOGLE_ANDROID_LEGACY),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -97,7 +103,7 @@ pub fn authorize_request(
 ) -> Result<String, SignInError> {
     match (provider, target) {
         (SignInProvider::Apple, Target::Ios | Target::Macos | Target::Tvos | Target::Web) => {}
-        (SignInProvider::Google, Target::Android | Target::Ios | Target::Web) => {}
+        (SignInProvider::Google, Target::Android | Target::Ios | Target::Macos | Target::Web) => {}
         _ => return Err(SignInError::UnsupportedOnTarget(target)),
     }
     if client_id.is_empty() || !granted_client_ids.contains(client_id) {
@@ -122,6 +128,13 @@ pub fn verify_assertion_nonce(
 }
 
 pub fn schema() -> ModuleSchema {
+    let google_sources = |target| BundleContribution::AdapterSources {
+        target,
+        paths: vec![
+            "swift/ExactSignInGoogle.swift".into(),
+            "swift/GoogleProvider.swift".into(),
+        ],
+    };
     let apple_sources = |target| BundleContribution::AdapterSources {
         target,
         paths: vec![
@@ -230,14 +243,18 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "signin.google".into(),
                 }],
-                contributions: vec![BundleContribution::AdapterSources {
-                    target: Target::Android,
-                    paths: vec!["android/GoogleSignIn.kt".into()],
-                }],
+                contributions: vec![
+                    BundleContribution::AdapterSources {
+                        target: Target::Android,
+                        paths: vec!["android/GoogleSignIn.kt".into()],
+                    },
+                    google_sources(Target::Ios),
+                    google_sources(Target::Macos),
+                ],
                 required_config_keys: vec![GOOGLE_SERVER_CLIENT_ID_KEY.into()],
-                doc: "Native Sign in with Google capability slice. Optional config key \
+                doc: "Native Sign in with Google capability slice. On iOS and macOS, \
                       google.iosClientId names the iOS OAuth client the default iOS \
-                      presenter needs."
+                      presenter needs. Set google.androidLegacy to play-services for Android 10 through 13."
                     .into(),
             },
         ],
@@ -265,7 +282,7 @@ pub fn schema() -> ModuleSchema {
                     supported: true,
                     min_os: None,
                     refusal_reason: None,
-                    binding: Some("AppleSignIn".into()),
+                    binding: Some("AppleAndGoogleSignIn".into()),
                     predicates: vec![],
                     receipt_class: ReceiptClass::Attended,
                 },

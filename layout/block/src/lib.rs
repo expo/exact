@@ -8,7 +8,7 @@ use exact_layout::no_std_prelude::{self, *};
 mod bands;
 mod button;
 mod button_scope;
-pub use button_scope::check_button_contents;
+pub use button_scope::{check_button_contents, CheckedButton};
 
 // CSS Box Alignment 3 §9.1: flex and grid containers contribute their first
 // baseline to the surrounding flow when one is available.
@@ -43,7 +43,8 @@ mod simple_inline;
 #[cfg(all(test, debug_assertions))]
 mod work_seed;
 
-pub use button::{button_fits, configure_button_content, ButtonFrame};
+use button::button_fits;
+pub use button::configure_button_content;
 pub use clamp::{ClampFrame, ClampSizes};
 use exact_layout::*;
 pub use flow::requests_alignment;
@@ -659,21 +660,28 @@ impl MeasuredBlockFrame {
                 kind: QuestionKind::Measure(space),
             });
         }
-        Self::intrinsic_question(ctx, node, &space, self.height_known(ctx))
+        Self::intrinsic_question(ctx, node, &space, self.height_known(ctx), false)
     }
+    /// `fits`: the answer is for the box's own width and not for that of a box around it.
     fn intrinsic_question(
         ctx: &StepContext<'_>,
         node: NodeKey,
         space: &ConstraintSpace,
         height_known: HeightKnown,
+        fits: bool,
     ) -> FrameStep {
+        let mut hints = ctx.tree.hints(node);
+        if space.ignore_own_bounds[0] {
+            hints.let_go();
+        }
         FrameStep::Ask(Question {
             node,
             solver: solver(ctx.tree.style(node)),
             kind: QuestionKind::Intrinsic(IntrinsicInput {
                 percent_basis: space
-                    .normalize_for(ctx.tree.deps(node), ctx.tree.hints(node))
+                    .normalize_for(ctx.tree.deps(node), hints)
                     .percent_basis,
+                fits_nested_table: fits && ctx.tree.style(node).part == Some(BoxPart::NestedTable),
                 ..space.intrinsic_input(ctx.tree.epoch(node), height_known)
             }),
         })

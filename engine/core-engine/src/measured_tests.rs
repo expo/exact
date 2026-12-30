@@ -10,6 +10,12 @@ pub(crate) fn open(source: &str) -> Host {
 }
 
 fn open_column(source: &str, mac: bool) -> Host {
+    let mut host = boot_column(source, mac);
+    host.apply(&Op::Present);
+    host
+}
+
+fn boot_column(source: &str, mac: bool) -> Host {
     let viewport = Viewport {
         width: 320.,
         height: 640.,
@@ -29,7 +35,6 @@ fn open_column(source: &str, mac: bool) -> Host {
         last: None,
     };
     host.engine.open("/").unwrap();
-    host.apply(&Op::Present);
     host
 }
 
@@ -227,8 +232,7 @@ fn scroll_metrics_count_like_a_browser() {
 }
 
 /// A `scroll` or `scrollend` action does not change what a scroller answers, and it hears the
-/// same numbers. AppKit sends the axis that `ScrollExtent::report_axis` names instead.
-#[cfg(not(exact_host_appkit))]
+/// same numbers.
 #[test]
 fn an_observed_scroller_reports_the_way_its_content_overflows() {
     let open = |style: &str| {
@@ -480,4 +484,111 @@ fn a_reveal_holds_prefetch_only_for_its_own_list() {
     host.apply(&Op::Present);
     host.node("inbox-33");
     host.node("archive-90");
+}
+
+#[test]
+fn a_reorder_strip_windows_from_its_reading_edge() {
+    for rtl in [false, true] {
+        let source = r#"type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("s", threshold=0.5) as shape Seen
+  state last = 0
+  state first = ""
+  action moved(x: number, y: number, e: ScrollEvent):
+    last = x
+    first = `${e.scrollLeft}:${e.firstVisibleKey ?? "-"}:${e.firstVisibleOffset}`
+  action drop(item: string, before: string?):
+    last = 1
+  view:
+    column:
+      list id="s" testId="s" virtualized=true display="flex" direction="ltr" width=220 height=72 gap=8 estimated-item-width=90 scroll=moved reorderdrop=drop:
+        for i in range(2000) key=`${i}`:
+          column width=(i == 0 ? 60 : i == 2 ? 140 : 90) height=72:
+            box reorderFor="s" touch-action="none" width=36 height=30 testId=`grip-${i}`
+      text (seen.scroll?.visibleKeys ?? []).join(",") testId="keys"
+"#;
+        let source = source.replace("ltr", if rtl { "rtl" } else { "ltr" });
+        let mut host = open_column(&source, false);
+        let node = host.node("s");
+        let extent = 2000. * 98. - 8. + 20.;
+        let maximum = extent - 220.;
+        assert!(host.engine.holds_window(node));
+        scroll_within(&mut host, if rtl { maximum } else { 0. }, maximum);
+        host.apply(&Op::Present);
+        assert_eq!(
+            host.engine.probe_window_position(node).unwrap().maximum,
+            maximum
+        );
+        for (distance, index, first, expected_keys) in [
+            (98000., 1000, "999:78", "1000,1001"),
+            (maximum, 1999, "1997:66", "1998,1999"),
+            (0., 0, "0:0", "0,1"),
+        ] {
+            let x = if rtl { maximum - distance } else { distance };
+            scroll_within(&mut host, x, maximum);
+            host.apply(&Op::Present);
+            let expected = if rtl { 0. - distance } else { distance };
+            assert_eq!(
+                host.engine.slot_by_name("last"),
+                Some(&Value::Number(expected))
+            );
+            assert_eq!(
+                host.engine.slot_by_name("first").and_then(Value::as_str),
+                Some(format!("{expected}:{first}").as_str()),
+                "rtl={rtl}, distance={distance}"
+            );
+            let label = host.node("keys");
+            let keys = &host.scene.row::<exact_scene::Text>(label).unwrap().1;
+            assert_eq!(keys, expected_keys, "rtl={rtl}, distance={distance}");
+            let grip = host.node(&format!("grip-{index}"));
+            let clip = host.scene.parent(host.scene.parent(grip).unwrap()).unwrap();
+            let row = &host.scene.item(clip).unwrap().node;
+            let start = if rtl {
+                extent - f64::from(row.x + row.width)
+            } else {
+                f64::from(row.x)
+            };
+            let expected = if index == 0 {
+                0.
+            } else {
+                index as f64 * 98. + 20.
+            };
+            assert_eq!(start, expected);
+            assert!(host.scene.item(node).unwrap().children.len() < 40);
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn strip_snap_runs_follow_the_mounted_clips_from_left_to_right() {
+    let source = r#"component App:
+  state last = ""
+  action drop(item: string, before: string?):
+    last = item
+  view:
+    column:
+      list id="s" testId="list" virtualized=true display="flex" direction="rtl" width=220 height=72 gap=8 estimated-item-width=90 reorderdrop=drop scroll-snap-type="x mandatory":
+        for i in range(4) key=`${i}`:
+          column width=(i == 0 ? 60 : i == 2 ? 140 : 90) height=72 scroll-snap-align="start":
+            box reorderFor="s" touch-action="none" width=36 height=30
+"#;
+    for (direction, align, expected) in [
+        ("rtl", "start", "2 0 0 -8 1 98 1 148 1 98 1 68"),
+        ("rtl", "end", "1 0 0 -8 1 98 1 148 1 98 1 68"),
+        ("rtl", "center", "3 0 0 -8 1 98 1 148 1 98 1 68"),
+        ("ltr", "start", "1 0 0 -8 1 68 1 98 1 148 1 98"),
+    ] {
+        let source = source.replace("rtl", direction).replace("start", align);
+        let mut host = boot_column(&source, false);
+        host.engine.set_list_placement(true, 0.);
+        host.apply(&Op::Present);
+        let port = host.node("list");
+        assert_eq!(
+            host.scene.row::<exact_scene::SnapPort>(port).unwrap().1,
+            expected,
+            "{direction} {align}"
+        );
+    }
 }

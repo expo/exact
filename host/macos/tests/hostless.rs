@@ -708,10 +708,10 @@ fn macos_video_origin_image_schema_back_and_dialog_regressions_hold() {
         sel_img.archive_plan.images,
         sel_img.archive_plan.tier2,
     );
-    let build_rs = include_str!("../src/build.rs");
+    let job = include_str!("../src/swift_job.rs");
     assert!(
-        build_rs.contains("selected.typography || selected.archive_plan.images"),
-        "build.rs must pass effective typography flag matching core_product.rs"
+        job.contains("selected.typography || selected.archive_plan.images"),
+        "the scene header must use the same typography flag as core_product.rs"
     );
     assert!(
         rust_match_h.contains("ExactSceneTextStyle"),
@@ -777,7 +777,7 @@ fn macos_wave4_dogfood_regressions_hold() {
     assert!(applier.contains("cn.width > 0.5 && cn.height > 0.5"));
 
     // The AppKit window checks the order after a sibling loses its paint rank.
-    assert!(placement.contains("current.filter { isAppBackdropSubview($0)"));
+    assert!(placement.contains("isAppBackdropSubview($0) || MacParagraph.isReader($0)"));
     assert!(placement.contains("($0.1.layer?.zPosition ?? 0) < ($1.1.layer?.zPosition ?? 0)"));
     assert!(materials.contains("override func hitTest(_ point: NSPoint) -> NSView?"));
 
@@ -912,8 +912,22 @@ fn menus_project_only_authored_commands() {
     // A menu that takes no keys from a list links none of the code for it.
     assert!(!sel_menu.list_menus && !menu_links.contains("captureKeys"));
     let list_plan = contract::compile(include_str!("mail/list-menus.contract")).unwrap();
-    let sel_list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
-    assert!(sel_list.list_menus && emit_links(&sel_list).1.contains("captureKeys"));
+    let mut list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
+    assert!(list.archive_plan.list_selection && list.list_menus && list.shortcuts);
+    for (menus, shortcuts) in [(true, true), (true, false), (false, true), (false, false)] {
+        list.list_menus = menus;
+        list.shortcuts = shortcuts;
+        let (_, links) = emit_links(&list);
+        assert_eq!(links.contains("captureKeys"), menus);
+        assert_eq!(
+            links.contains(include_str!("../swift/ListClipboard.swift")),
+            menus && shortcuts
+        );
+        assert_eq!(
+            links.contains("@inline(__always) func offersListEdit("),
+            !(menus && shortcuts)
+        );
+    }
 
     let hello_plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let sel_hello = select_for_plan(&hello_plan, &MacosAppConfig::defaults_for("hello"), true);
@@ -923,6 +937,7 @@ fn menus_project_only_authored_commands() {
     assert!(!hello_links.contains("ExactSceneMenuCommand"));
     assert!(hello_links.contains("@inline(__always) func syncMacKeyListeners("));
     assert!(!hello_links.contains("MacProjectionIndex"));
+    assert!(!hello_links.contains("offersListEdit"));
 }
 
 #[test]
@@ -1179,7 +1194,8 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert!(select_rs
         .contains("dialog_commands: true from exact_core_link::dialog_commands_required(plan)"));
     assert!(select_rs.contains("appkit_host: true from true,"));
-    assert!(build_rs.contains("dev_host_cache_key("));
+    let (_, key) = build_rs.split_once("pub fn dev_host_cache_key(").unwrap();
+    assert!(key.contains("url-result/URLPolicy.swift"));
     assert!(build_rs.contains("fs::copy(&template_exec"));
     assert!(build_rs.contains("codesign failed on dev host"));
     assert!(package_rs.contains("pub fn package_dmg("));

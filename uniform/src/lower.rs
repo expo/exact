@@ -1,7 +1,7 @@
 use crate::{
     Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shadow, To,
     Vectors,
-    picture::{Fit, RasterKey},
+    picture::{Enlarged, Fit, RasterKey},
 };
 use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure};
 use exact_scene::{
@@ -83,7 +83,9 @@ pub struct Outlined {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Image {
     pub key: RasterKey,
-    /// The raster's first pixel is the one that holds the top left corner.
+    /// How the shader enlarges the raster to the shape's pixels. None if it has those.
+    pub enlarged: Option<Enlarged>,
+    /// The first pixel is the one that holds the top left corner.
     pub shape: Shape,
     /// The index of its group in the page.
     pub group: u32,
@@ -113,6 +115,20 @@ pub struct Group {
     pub corners: Corners,
     /// Whether the content moves in the clip.
     pub scrolls: bool,
+}
+
+impl Group {
+    /// The page's own content, which is the first group of every page.
+    pub(crate) const PAGE: Self = Self {
+        node: 0,
+        within: 0,
+        clip: UNCLIPPED,
+        corners: Corners {
+            x: [0.; 4],
+            y: [0.; 4],
+        },
+        scrolls: false,
+    };
 }
 
 /// Everything a page draws, in paint order, in device pixels.
@@ -510,13 +526,7 @@ pub(crate) fn lower_some(
     let Manner {
         scale, by, looks, ..
     } = manner;
-    let mut groups = vec![Group {
-        node: 0,
-        within: 0,
-        clip: UNCLIPPED,
-        corners: Corners::default(),
-        scrolls: false,
-    }];
+    let mut groups = vec![Group::PAGE];
     // The scene gives a clip's edges. Its corners are those inside the box's border.
     let corners = |drawing: &Drawing| {
         if skip_host && host_drawn(drawing) {
@@ -847,7 +857,16 @@ fn image(
     if key.size.iter().any(|&side| side > WIDEST) {
         return Err("a picture larger than 8192 device pixels");
     }
-    Ok(Some(Item::Image(Image { key, shape, group })))
+    let (key, enlarged) = match key.enlarged(natural) {
+        Some((own, enlarged)) => (own, Some(enlarged)),
+        None => (key, None),
+    };
+    Ok(Some(Item::Image(Image {
+        key,
+        enlarged,
+        shape,
+        group,
+    })))
 }
 
 /// The background of a box and its border, and what `looks` change of them.

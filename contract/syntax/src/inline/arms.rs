@@ -28,14 +28,31 @@ impl Expansion {
 
 /// Whether `cond` always holds or never does, including through a negation or a parameter type.
 pub fn settled(cond: &Expr) -> Option<bool> {
-    use crate::ast::BinOp::{Eq, Ne};
+    use crate::ast::BinOp::{And, Eq, Ne, Or};
     match untyped(cond) {
         Expr::Bool(b, _) => Some(*b),
         Expr::Unary(crate::ast::UnOp::Not, e, _) => settled(e).map(|b| !b),
+        // Keep a live operand even when the other side would short-circuit.
+        Expr::Binary(And, l, r, _) => Some(settled(l)? & settled(r)?),
+        Expr::Binary(Or, l, r, _) => Some(settled(l)? | settled(r)?),
         Expr::Binary(op @ (Eq | Ne), l, r, _) => {
             let same = match (untyped(l), untyped(r)) {
                 (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
                 (Expr::Bool(a, _), Expr::Bool(b, _)) => a == b,
+                (
+                    Expr::EnumVariant {
+                        enum_name: left,
+                        variant: a,
+                        args: x,
+                        ..
+                    },
+                    Expr::EnumVariant {
+                        enum_name: right,
+                        variant: b,
+                        args: y,
+                        ..
+                    },
+                ) if left == right && x.is_empty() && y.is_empty() => a == b,
                 _ => return None,
             };
             Some(same == (*op == Eq))
@@ -196,7 +213,11 @@ fn open_when<'a>(
         let excluded = if taken { otherwise } else { then };
         !excluded.is_empty() && settled(written).is_none()
     });
-    ctx.decided_arms |= !prunes && decided.is_some();
+    if let Some(taken) = decided.filter(|_| !prunes) {
+        ctx.decided_arms = true;
+        let excluded = if taken { otherwise } else { then };
+        ctx.excluded_calls |= vnext::mounts(excluded);
+    }
     let (then, otherwise): (&[Node], &[Node]) = match decided.filter(|_| prunes) {
         Some(true) => (then, &[]),
         Some(false) => (&[], otherwise),

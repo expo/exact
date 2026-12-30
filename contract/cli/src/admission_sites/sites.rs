@@ -62,12 +62,14 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
+        errors.extend(crate::permission::refusals(full, target, Some(map)));
         errors.extend(crate::frames::refusals(full, target, Some(map)));
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
         if selected {
             check_window_placement(plan, target, Some(self), &mut errors);
             check_sidebar(plan, target, Some(self), &mut errors);
+            check_templates(plan, target, Some(self), &mut errors);
         }
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
@@ -200,9 +202,13 @@ impl SourceMap {
         let reads = (apple || target == "windows")
             .then(|| map.share_reads(full, target))
             .unwrap_or_default();
-        if matches!(target, "ios" | "windows") {
+        // An Apple collection app has no file reader: its host's own refusal says so.
+        let collection = apple && map.collection_source().is_some();
+        if matches!(target, "ios" | "windows") && !sites.shown_files.is_empty() && !collection {
+            // Quick Look uses the same grants but does not enable file sharing.
+            let files = apple && !reads.is_empty() && map.shares_files_on(full, target);
             for (&call, (span, path)) in &sites.shown_files {
-                if !skips_share(full, call, target, false)
+                if !skips_share(full, call, target, files)
                     && (reads.is_empty()
                         || path.as_ref().is_some_and(|p| {
                             !crate::grants::share_permitted(&reads, p)
@@ -241,10 +247,12 @@ impl SourceMap {
             let mut unavailable = BTreeSet::new();
             let mut denied = BTreeSet::new();
             for (&call, paths) in &sites.share_files {
-                // A read grant alone cannot deliver a file to the native picker.
-                if !skips_share(full, call, target, false) {
+                if skips_share(full, call, target, !reads.is_empty()) {
+                    continue;
+                }
+                if !apple || map.collection_source().is_some() {
                     unavailable.extend(paths.iter().map(|(span, _)| *span));
-                } else if !reads.is_empty() && !skips_share(full, call, target, true) {
+                } else {
                     for (span, path) in paths {
                         if !crate::grants::share_permitted(&reads, path) {
                             denied.insert(*span);
@@ -253,6 +261,7 @@ impl SourceMap {
                 }
             }
             for span in unavailable {
+                let target = if apple { "a collection app" } else { target };
                 errors.push(refusal(
                     "share-file-target",
                     span,
@@ -383,8 +392,17 @@ impl SourceMap {
                 .scale_pair
                 .and_then(|span| scale_pair_error(target, span)),
         );
-        if let Some((span, name)) = &sites.transform {
-            errors.extend(transform_list_error(target, name.as_deref(), *span));
+        if let Some((span, name)) = sites
+            .animated_transform
+            .as_ref()
+            .or(sites.transform.as_ref())
+        {
+            errors.extend(transform_list_error(
+                sites.animated_transform.is_some(),
+                target,
+                name.as_deref(),
+                *span,
+            ));
         }
         errors.extend(
             sites

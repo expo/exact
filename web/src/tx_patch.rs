@@ -102,8 +102,9 @@ impl First {
     }
 
     /// Print what precedes the first turn. Its first patch adopts the elements by position. Where
-    /// the page does not trust them, a second patch then compares every value of the same rows.
-    pub fn begin(&self, js: &mut String, moved: &str) -> bool {
+    /// the page does not trust them, a second patch then compares every value of the same rows. Each
+    /// patch lists the fields that wait for their early text, and only the last list counts.
+    pub fn begin(&self, js: &mut String, moved: &str, controls: &crate::control::Hooks) -> bool {
         let Some(reopen) = &self.reopen else {
             return false;
         };
@@ -117,19 +118,27 @@ impl First {
             pick(self.guards, ")"),
             ";",
         ]);
-        js.push_str("if(reopened){const both=patch;patch=(...at)=>{patch=both;patch(...at);coldPatch=false;patch(...at);reopened=false;};}");
+        js.push_str("if(reopened){const both=patch;patch=(...at)=>{patch=both;patch(...at);coldPatch=false;");
+        let listed = controls.ordinary && controls.activates_early();
+        js.push_if(listed, "controlEarly&&=[];");
+        js.push_str("patch(...at);reopened=false;};}");
         js.extend(["coldPatch=", cold, ";try{"]);
         true
     }
 
     /// Positions agree only between an element and a row of one site. A button can lack its site.
-    pub fn compare(first: &Option<Self>, mut dom: String) -> Result<String, String> {
+    pub fn compare(first: &Option<Self>, mut dom: String, symbols: bool) -> Result<String, String> {
         if !first.as_ref().is_some_and(Self::reopens) {
             return Ok(dom);
         }
+        let compare = choose(
+            symbols,
+            "k=>parseInt(k.slice(k.startsWith('svg:')?5:1)),stays=(n,row)=>n.localName===row.tag&&(!n.dataset.k||site(n.dataset.k)===site(row.key))",
+            "k=>parseInt(k.slice(1)),stays=(n,row)=>n.dataset.k?site(n.dataset.k)===site(row.key):n.localName===row.tag",
+        );
         dom.patch(
             "let coldPatch=false;",
-            "let coldPatch=false,reopened=false;const site=k=>parseInt(k.slice(1)),stays=(n,row)=>n.dataset.k?site(n.dataset.k)===site(row.key):n.localName===row.tag;",
+            &format!("let coldPatch=false,reopened=false;const site={compare};"),
         )?;
         dom.patch(
             "if(k.length===live.length){",

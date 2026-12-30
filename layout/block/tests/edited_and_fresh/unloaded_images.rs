@@ -382,6 +382,26 @@ fn rows_at_a_maximum_follow_a_box_around_a_picture_in_them() {
     }
 }
 
+/// They also follow a picture that leaves, where the box beside it holds the size of the item.
+#[test]
+fn rows_at_a_maximum_follow_a_picture_that_leaves_them() {
+    let whole = LengthValue::Percent(1.);
+    let limited = |mut s: BoxStyle| {
+        s.max_size[1] = whole;
+        s
+    };
+    let mut item = style(Display::Block);
+    item.min_size[1] = px(20.);
+    let mut limit = style(Display::Grid);
+    limit.max_size[1] = px(40.);
+    let picture = limited(image(sized(px(160.), AUTO), None));
+    let beside = node(limited(sized(px(200.), px(80.))), vec![]);
+    let item = node(item, vec![Node(picture, UNLOADED, vec![]), beside]);
+    let page = node(column(), vec![node(limit, vec![item])]);
+    assert_fresh(page.clone(), &[Edit::Move(3, 0, 0), Edit::Move(3, 2, 1)]);
+    assert_fresh(page, &[Edit::Remove(3)]);
+}
+
 /// An image whose box is removed stays in the tree, outside the page. A turn may then change its
 /// source and remove it.
 #[test]

@@ -31,6 +31,10 @@ pub(in crate::build) use editor::publish as publish_commands;
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
 
+#[path = "local_mac.rs"]
+mod mac;
+pub use mac::{macos, macos_mapped, MacWidgets};
+
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
@@ -45,7 +49,8 @@ pub struct Packages {
     pub picked_files: bool,
     pub playback_level: bool,
     documents: bool,
-    launch_file: bool,
+    pub launch_file: bool,
+    pub(super) mac_viewers: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
@@ -70,7 +75,7 @@ pub struct Packages {
     live_activities: bool,
     /// A server starts a Live Activity of the app by push.
     push_start: bool,
-    pub mac_widgets: Option<Box<WidgetFiles>>,
+    pub mac_widgets: Option<Box<MacWidgets>>,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
@@ -220,14 +225,6 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
     resolve(plan, app, Target::Ios)
 }
 
-pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    let mut packages = resolve(plan, app, Target::Macos)?;
-    packages.documents = contract::Manifest::read(app)?
-        .host("macos")
-        .contains_key("document");
-    Ok(packages)
-}
-
 pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
     match resolve(plan, app, target)?.receipt {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
@@ -236,13 +233,15 @@ pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release
 }
 
 fn resolve(plan: &Plan, app: &Path, target: Target) -> Result<Packages, String> {
-    check(plan, app, target).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|error| error.message)
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
+    check(plan, app, target).map_err(messages)
+}
+
+fn messages(errors: Vec<ViewRefusal>) -> String {
+    errors
+        .into_iter()
+        .map(|error| error.message)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub struct ViewRefusal {
@@ -280,12 +279,22 @@ impl From<local::AppleAccessError> for ViewRefusal {
     }
 }
 
-pub fn check_macos(plan: &Plan, app: &Path) -> Result<Packages, Vec<ViewRefusal>> {
-    check(plan, app, Target::Macos)
+pub fn check_macos(
+    plan: &Plan,
+    app: &Path,
+    map: Option<&contract::SourceMap>,
+) -> Result<Packages, Vec<ViewRefusal>> {
+    check_with_requests(
+        plan,
+        app,
+        Target::Macos,
+        legacy_requests(plan, Target::Macos),
+        map,
+    )
 }
 
 pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages, Vec<ViewRefusal>> {
-    check_with_requests(plan, app, target, legacy_requests(plan, target))
+    check_with_requests(plan, app, target, legacy_requests(plan, target), None)
 }
 
 pub(crate) fn check_with_requests(
@@ -296,6 +305,7 @@ pub(crate) fn check_with_requests(
         uses,
         hatches: reachable_hatches,
     }: LegacyRequests<'_>,
+    map: Option<&contract::SourceMap>,
 ) -> Result<Packages, Vec<ViewRefusal>> {
     let general = |message: String| vec![ViewRefusal::from(message)];
     if target == Target::Ios {
@@ -313,23 +323,9 @@ pub(crate) fn check_with_requests(
         ..Packages::default()
     };
     if target == Target::Macos {
-        // The macOS host accepts an app.json without an `app` and reports one it cannot parse.
-        let json = fs::read(app.join("app.json")).ok();
-        let json = json.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-        if let Some(value) = json
-            .as_ref()
-            .and_then(|j| j.pointer("/host/macos/widgetBundle"))
-        {
-            let name = value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-                general("Set /host/macos/widgetBundle to the Swift source folder.".into())
-            })?;
-            if result.routes.contains_key("exact3") {
-                return Err(general("host.macos.widgetBundle uses exact3. Choose another scheme in protocol_handlers.".into()));
-            }
-            let files = crate::build::widgets::own::sources(app, name, "macos")
-                .map_err(|e| general(e.to_string()))?;
-            result.mac_widgets = Some(Box::new(files));
-        }
+        result
+            .select_mac_handlers(app, plan, map)
+            .map_err(general)?;
     }
     if !uses.is_empty() || !reachable_hatches.is_empty() {
         let legacy = super::discover_swift_sources(app).map_err(general)?;
@@ -359,14 +355,9 @@ pub(crate) fn check_with_requests(
         }
     }
     let result = resolve_packages(plan, app, target, result).map_err(|error| vec![error])?;
-    if result.mac_widgets.is_some()
-        && result
-            .callbacks
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case("exact3"))
-    {
-        return Err(general("host.macos.widgetBundle uses exact3. Choose another callback scheme in host.macos.urlSchemes.".into()));
-    }
+    result
+        .check_widget_scheme("host.macos.urlSchemes", result.callbacks.iter())
+        .map_err(general)?;
     Ok(result)
 }
 
@@ -387,6 +378,8 @@ mod notifications;
 
 #[path = "local_packages.rs"]
 mod packages;
+#[path = "local_sharing.rs"]
+mod sharing;
 use packages::resolve_packages;
 
 /// The app links one defining image for shared SDK types. A package is its own
@@ -497,8 +490,15 @@ impl Build<'_> {
 #[derive(Clone, Copy)]
 enum Composition<'a> {
     Embedded,
-    Development,
+    Tests,
+    Development(&'a str),
     Installed(&'a Path),
+}
+
+impl Composition<'_> {
+    fn separate(self) -> bool {
+        matches!(self, Self::Development(_) | Self::Installed(_))
+    }
 }
 
 impl Packages {
@@ -938,67 +938,6 @@ impl Packages {
         Ok(None)
     }
 
-    pub fn macos_icloud(&self, id: &str, development: bool) -> BTreeMap<String, serde_json::Value> {
-        let mut signed = BTreeMap::new();
-        for (name, container) in &self.signing_grants {
-            Entitlements::add_grant(&mut signed, name, id, container.as_deref(), development);
-        }
-        signed
-    }
-
-    pub fn refuses_dev_host(&self) -> bool {
-        self.apple_sign_in
-            || local::ICLOUD_GRANTS
-                .iter()
-                .any(|name| self.signing_grants.contains_key(*name))
-    }
-
-    /// A Mac app needs a provisioning profile for these entitlements.
-    pub fn needs_profile(&self) -> bool {
-        self.refuses_dev_host() || self.passkey_domain.is_some()
-    }
-
-    pub fn can_reuse_host(&self) -> bool {
-        !self.providers.is_empty() && self.can_register() && !self.launches()
-    }
-
-    fn can_register(&self) -> bool {
-        !self.slots && self.mac_widgets.is_none() && !self.temporary_files
-            && !self.launch_file
-            && !self.playback_level
-            // The host imports the provider for the path of a tap.
-            && !self.reminder_paths && !self.notification_shows
-            // The app links the coordinator that this module reaches.
-            && !self.has_module("ExactBackground")
-            && !self.has_module("ExactLoginItem")
-            && self.push_handlers.is_empty()
-            && self.spotlight.is_none()
-            && self.legacy.is_empty()
-            && self.legacy_root.is_none()
-    }
-
-    pub(in crate::build) fn has_swift_packages(&self) -> bool {
-        self.graph.has_packages()
-    }
-
-    /// Whether the link takes the packages' files from these folders alone. A Swift package, a
-    /// Rust module or the `#include` of a shader can name files that neither folder has.
-    pub(in crate::build) fn reads_only(&self, folders: &[&Path]) -> bool {
-        let inside = |path: &PathBuf| folders.iter().any(|folder| path.starts_with(folder));
-        self.shares_compiler_work()
-            && self.graph.shaders.is_empty()
-            && self.providers.iter().all(|provider| {
-                provider.library.is_none()
-                    && inside(&provider.directory)
-                    && provider.sources.iter().all(inside)
-            })
-    }
-
-    /// SwiftPM keeps its own checkout and build directory with the app.
-    pub fn shares_compiler_work(&self) -> bool {
-        self.legacy.is_empty() && self.legacy_root.is_none() && !self.graph.has_packages()
-    }
-
     pub fn attach_development(
         &self,
         ctx: &Build<'_>,
@@ -1080,7 +1019,7 @@ impl Packages {
             return Ok((args, search));
         }
         let mut search = Vec::new();
-        let separate = !matches!(mode, Composition::Embedded);
+        let separate = mode.separate();
         let product = if let Composition::Installed(sdk) = mode {
             search.extend(["-I".into(), sdk.display().to_string()]);
             Product::InstalledProvider
@@ -1126,7 +1065,10 @@ impl Packages {
                 .flatten()
                 .cloned(),
         );
-        // The provider and its editor need the Mac executables only during compilation.
+        // The test target can expand the provider's macros. App links never need the tools.
+        if matches!(mode, Composition::Tests) {
+            args.extend_from_slice(&plugins);
+        }
         let plugin_inputs = if flags.iter().any(|arg| arg == "-cache-compile-job") {
             super::reuse::plugin_inputs(&plugins)?
         } else {
@@ -1140,7 +1082,7 @@ impl Packages {
             ctx.compile(&provider.module, files, &search, product, &options)
                 .map_err(|error| readable(at_class(error, provider)))
         };
-        let parallel = matches!(mode, Composition::Development)
+        let parallel = matches!(mode, Composition::Development(_))
             && ctx.sdk_name == "macosx"
             && self.independent_providers();
         let batch = if parallel { 6 } else { 1 };
@@ -1177,7 +1119,7 @@ impl Packages {
 
     fn emit_registration(&self, registry: &mut String, mode: Composition<'_>) {
         let installed = matches!(mode, Composition::Installed(_));
-        let separate = !matches!(mode, Composition::Embedded);
+        let separate = mode.separate();
         if self.calls || installed {
             super::calls::registry(
                 &self.operations,
@@ -1282,8 +1224,24 @@ impl Packages {
         development_help: Option<&str>,
         mac_release: bool,
     ) -> Result<Vec<String>, String> {
-        let development = development_help.filter(|_| self.can_reuse_host());
-        let separate = development.is_some();
+        let mode = development_help
+            .filter(|_| self.can_reuse_host())
+            .map_or(Composition::Embedded, Composition::Development);
+        self.build_swift(ctx, sources, mode, mac_release)
+    }
+
+    pub fn attach_tests(&self, ctx: &Build<'_>) -> Result<Vec<String>, String> {
+        self.build_swift(ctx, &mut Vec::new(), Composition::Tests, false)
+    }
+
+    fn build_swift(
+        &self,
+        ctx: &Build<'_>,
+        sources: &mut Vec<PathBuf>,
+        mode: Composition<'_>,
+        mac_release: bool,
+    ) -> Result<Vec<String>, String> {
+        let separate = mode.separate();
         let mut registry = String::new();
         if let Some(swift) =
             self.route_source(ctx.sdk_name == "macosx", separate.then_some(&mut registry))
@@ -1304,18 +1262,16 @@ impl Packages {
         let mut args = Vec::new();
         // Embedded release SDK modules link statically into one executable; app-owned
         // provider archives keep reflection metadata so Mirror sees their stored fields.
-        let (mode, mut flags, sdk_product, sdk_flags) = match development {
-            Some(help) => {
+        let (mut flags, sdk_product, mut sdk_flags) = match mode {
+            Composition::Development(help) => {
                 let flags = development_flags(ctx.sdk_name, ctx.cache, help);
-                (
-                    Composition::Development,
-                    flags.clone(),
-                    Product::PublicAPI,
-                    flags,
-                )
+                (flags.clone(), Product::PublicAPI, flags)
             }
-            None => (
-                Composition::Embedded,
+            Composition::Tests => {
+                let flags = development_flags(ctx.sdk_name, ctx.cache, "");
+                (flags.clone(), Product::Archive, flags)
+            }
+            _ => (
                 strings(&["-Osize", "-Xfrontend", "-mergeable-traps"]),
                 Product::Archive,
                 strings(&[
@@ -1397,6 +1353,9 @@ impl Packages {
             if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));
             }
+            if mac && !mac_release {
+                sdk_flags.extend(strings(&["-D", "EXACT_MAC_DEVELOPMENT"]));
+            }
             ctx.compile("ExactAppModules", &runtime, &[], sdk_product, &sdk_flags)?;
             args.extend(strings(&["-L", &ctx.out.display().to_string()]));
             if separate {
@@ -1415,6 +1374,9 @@ impl Packages {
             if !ctx.has_exact_modules {
                 args.push("-lExactModules".into());
             }
+        }
+        if matches!(mode, Composition::Tests) {
+            return Ok(args);
         }
         self.add_host_sources(ctx.sdk_name, sources);
         sources.extend(self.legacy.iter().cloned());

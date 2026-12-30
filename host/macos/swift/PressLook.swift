@@ -85,7 +85,7 @@ import AppKit
         NSValue(caTransform3D: scaled(layer, by: $0, around: point))
       }
     }
-    turnMacUniform(host, held: id, row != nil)
+    turnMacUniform(host, held: id, row != nil, factor != nil)
     let ground = value(macosIsUniform ? 0 : MotionPressFlag.hasBg) {
       packedCGColor(macViewIsDark(control) ? $0.bg_dark : $0.bg_light)
     }

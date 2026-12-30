@@ -122,6 +122,31 @@ fn the_uniform_renderer_draws_what_an_engine_on_its_own_thread_says() {
 }
 
 #[test]
+#[ignore = "asks a list rotor for a heading before reading the window"]
+fn list_rotor_reads_drawn_headings() {
+    let page = r#"component Page:
+  view:
+    list testId="list" height=120 -exact-rotor=Rotor(name="Topics", keys=["Alpha", "Beta"]):
+      for topic in ["Alpha", "Beta"] key=topic:
+        column:
+          text topic role="heading" aria-level=2 testId=topic
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.topics", "name": "Topics"});
+    let manifest = json!({"name": "Topics", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = workspace_root().join("target/macos-rotor-headings");
+    crate::exercise_window(
+        app.path(),
+        &out,
+        "Topics",
+        include_str!("RotorHeadings.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "builds a release app and asks its window for what a reader and a press need"]
 fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
     let page = r#"component Page:
@@ -159,8 +184,13 @@ fn the_uniform_renderer_shows_an_elements_states() {
   color="#000000"
   :hover:
     background-color="#0000ff"
+  :focus-visible:
+    background-color="#000000"
+    opacity=0.5
+    scale=0.9
   :active:
     background-color="#ff0000"
+    scale=0.5
 style shy:
   opacity=0
   :hover:
@@ -171,10 +201,19 @@ component Page:
     on = !on
   view:
     column width="100%" height="100%" background-color="#ffffff":
-      button testId="key" press=flip appearance="none" padding=0 width=100 height=80 style=key:
+      button tabindex=0 testId="key" press=flip appearance="none" padding=0 width=100 height=80 style=key:
         text "█" font-size=40 line-height=1 font-family="monospace"
       row testId="shy" width=100 height=100 margin-top=20 style=shy:
         box width=100 height=100 background-color="#00ff00"
+      view testId="tile" tabindex=0 inert=on width=100 height=40 background-color="#ffffff":
+        :focus-visible:
+          background-color="#000000"
+          opacity=0.5
+      box width=100 height=40 background-color="#000000" opacity=0.5
+      box position="absolute" left=150 top=0 width=40 height=40 background-color="light-dark(#0000ff, #00ff00)"
+      button "Panel" testId="open" popovertarget="panel"
+      column id="panel" popover="manual" width=180 height=80:
+        button "Mute" testId="mute" press=flip
 "##;
     let app = tempfile::tempdir().unwrap();
     let id = json!({"id": "com.example.states", "name": "States"});

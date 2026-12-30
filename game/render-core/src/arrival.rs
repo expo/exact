@@ -27,14 +27,14 @@ impl Registrar<'_> {
 
     /// Reserves geometry from catalogue counts. Indices stay 32 bits wide so
     /// arrivals keep their offsets. Only written ranges upload or replay.
-    /// Refuses empty geometry and lengths outside u32 bytes.
+    /// Refuses empty geometry, vertices over 2 MiB and lengths outside u32 bytes.
     pub fn geometry_capacity(
         &mut self,
         layout: &[VertexFormat],
         vertices: u32,
         indices: u32,
     ) -> GeometryId {
-        let stride: u64 = layout.iter().map(|f| crate::records::bytes_of(*f)).sum();
+        let stride = Geometry::stride(self.registered.name, layout);
         let size = stride * u64::from(vertices);
         if size > u64::from(u32::MAX) || indices > u32::MAX / 4 || indices == 0 {
             crate::refusal::geometry_empty_indices(self.registered.name);
@@ -322,6 +322,7 @@ impl Renderer {
         }
         let marked = m.set_slice(first, bytes);
         g.remember(0, first, (bytes.len() / stride) as u32);
+        self.gpu.geometry_changed(&mut self.slots, id.1 as usize);
         self.counters.bytes_uploaded += marked;
         self.gpu.external = true;
         self.epoch += 1;
@@ -333,6 +334,7 @@ impl Renderer {
         let g = self.asset_geometry(id);
         let marked = g.write_indices(first, values);
         g.remember(1, first, values.len() as u32);
+        self.gpu.geometry_changed(&mut self.slots, id.1 as usize);
         self.counters.bytes_uploaded += marked;
         self.gpu.external = true;
         self.epoch += 1;

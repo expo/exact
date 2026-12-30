@@ -11,39 +11,6 @@ pub(crate) fn lower(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
     lower_checked(plan, code, scope, None, &mut false, None).map(|v| v.js)
 }
 
-/// Whether a condition in the numeric style `code` can select anything but a number.
-pub(crate) fn has_text_arm(
-    plan: &Plan,
-    code: Code,
-    scope: &Scope,
-    style: exact_kernel_style::StyleId,
-) -> Checked<bool> {
-    fn text(value: &Entry) -> bool {
-        if let Some((_, yes, no)) = value.choice.as_deref() {
-            return text(yes) || text(no);
-        }
-        match &value.value {
-            Some(Value::Number(_)) => false,
-            // Bare numeric text takes the property's unit, as a number does.
-            Some(known) => known.as_str().is_none_or(|text| {
-                let mut input = cssparser::ParserInput::new(text);
-                let mut parser = cssparser::Parser::new(&mut input);
-                parser.expect_number().is_err() || !parser.is_exhausted()
-            }),
-            None => value.style_type == Some(StyleType::Text),
-        }
-    }
-
-    let mut scope = scope.clone().probe();
-    // The lowering records the type of each arm only for a numeric style.
-    scope.numeric_style = Some(style);
-    // The printed value selects its own helpers.
-    let helpers = plan.facts.expr_helpers.get();
-    let value = lower_checked(plan, code, &scope, None, &mut false, None)?;
-    plan.facts.expr_helpers.set(helpers);
-    Ok(value.choice.is_some() && text(&value))
-}
-
 /// Continue past refused values while retaining the compiled result shape.
 #[derive(Debug)]
 pub(crate) struct CollectedError {

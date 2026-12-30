@@ -1,4 +1,4 @@
-use crate::{Bytes, Letter, LetterKey, Shape};
+use crate::{Bytes, Corners, Group, Image, Item, Letter, LetterKey, Page, Shape};
 use std::{borrow::Cow, collections::HashMap, ops::Range};
 
 /// A decoded picture: rows of red, green, blue and alpha, not premultiplied.
@@ -32,6 +32,37 @@ impl Picture {
             }
         }
         Self { size, pixels }
+    }
+
+    /// Whether every pixel is opaque.
+    pub fn is_opaque(&self) -> bool {
+        is_opaque(self.pixels.as_chunks::<4>().0)
+    }
+}
+
+impl Page {
+    /// A page of pictures alone, each as it is, with its left top corner at a pixel.
+    pub fn of_pictures(pictures: impl Iterator<Item = (RasterKey, [i32; 2])>) -> Self {
+        let items = pictures.map(|(key, [left, top])| {
+            let [right, bottom] = [left + key.size[0] as i32, top + key.size[1] as i32];
+            Item::Image(Image {
+                key,
+                enlarged: None,
+                shape: Shape {
+                    edges: [left, top, right, bottom].map(|edge| edge as f32),
+                    corners: Corners::default(),
+                },
+                group: 0,
+            })
+        });
+        Self {
+            items: items.collect(),
+            groups: vec![Group::PAGE],
+            fades: vec![],
+            apart: vec![],
+            lacks: vec![],
+            changes: vec![],
+        }
     }
 }
 
@@ -98,6 +129,50 @@ pub(crate) enum Fit {
     ScaleDown,
 }
 
+/// The shader enlarges a picture when what a box shows of it has at least so many pixels and so many
+/// times those of the picture, which then takes less memory than the box's own.
+const LARGE: i64 = 1 << 14;
+const TIMES: i64 = 2;
+/// The bits after the point of a place in a picture, and those of them that a pixel's part has. The
+/// places of a picture with sides under [`WIDEST`] have 32 bits, and so has a mean of four pixels.
+const PLACE: u32 = 20;
+const PART: u32 = 11;
+const WIDEST: u32 = 1 << (32 - PLACE);
+
+/// Where a box shows the pixels of a picture that the shader enlarges, right and down. Each pixel of
+/// the box is a mean of the two nearest on each axis, as [`RasterKey::resample`] weighs them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Enlarged {
+    /// How far the middle of the first pixel that the box touches is from that of the pixel before
+    /// the picture's first.
+    from: [u32; 2],
+    /// How far it is from there to the middle of the next.
+    step: [u32; 2],
+    size: [u32; 2],
+}
+
+impl Enlarged {
+    /// For a pixel of the box on one axis: the two of the picture, and the part of the second in 2048.
+    pub fn at(&self, axis: usize, pixel: u32) -> ([u32; 2], u32) {
+        let place = self.from[axis] + pixel * self.step[axis];
+        let second = place >> PLACE;
+        let pixels = [second.max(1) - 1, second.min(self.size[axis] - 1)];
+        (pixels, place >> (PLACE - PART) & ((1 << PART) - 1))
+    }
+
+    /// The same in the numbers of a quad, which have 24 bits.
+    pub(crate) fn corners(&self) -> Corners {
+        let part = (1 << PLACE) - 1;
+        let [x, y] = self.from;
+        let [right, down] = self.step;
+        let [width, height] = self.size;
+        Corners {
+            x: [x >> PLACE, y >> PLACE, x & part, y & part].map(|part| part as f32),
+            y: [right, down, width, height].map(|part| part as f32),
+        }
+    }
+}
+
 /// A picture as one box shows it, resampled once to the device pixels that the box touches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RasterKey {
@@ -111,6 +186,17 @@ pub struct RasterKey {
 }
 
 impl RasterKey {
+    /// All of a picture in its own size. The number names it in one renderer.
+    pub fn whole(picture: u32, size: [u32; 2]) -> Self {
+        let edges = [0., 0., size[0] as f32, size[1] as f32].map(f32::to_bits);
+        Self {
+            picture,
+            size,
+            shape: edges,
+            whole: edges,
+        }
+    }
+
     pub(crate) fn pixels(&self) -> i64 {
         self.size.map(i64::from).iter().product()
     }
@@ -159,6 +245,37 @@ impl RasterKey {
         }
     }
 
+    /// The key of the picture of `natural` size as it is, and how the shader enlarges it to this
+    /// raster. None where the raster is as good: it is small, or not much larger than the picture, or
+    /// the picture does not fill the box.
+    pub(crate) fn enlarged(&self, natural: [u32; 2]) -> Option<(Self, Enlarged)> {
+        let [shape, whole] = [self.shape, self.whole].map(|edges| edges.map(f32::from_bits));
+        let [width, height] = natural.map(|side| (side as f32).to_bits());
+        let edges = [0, 0, width, height];
+        let own = Self {
+            picture: self.picture,
+            size: natural,
+            shape: edges,
+            whole: edges,
+        };
+        let one = f64::from(1 << PLACE);
+        let step = [0, 1].map(|axis| {
+            let long = f64::from(whole[axis + 2]) - f64::from(whole[axis]);
+            f64::from(natural[axis]) / long * one
+        });
+        let from = [0, 1].map(|axis| (0.5 - f64::from(whole[axis])) * step[axis] + one / 2.);
+        let fills = (0..2).all(|i| whole[i] <= shape[i] && whole[i + 2] >= shape[i + 2]);
+        (fills
+            && self.pixels() >= LARGE.max(own.pixels() * TIMES)
+            && step.iter().all(|step| *step <= one)
+            && natural.iter().all(|side| *side < WIDEST))
+        .then(|| {
+            let [from, step] = [from, step].map(|places| places.map(|it| it.round() as u32));
+            let size = natural;
+            (own, Enlarged { from, step, size })
+        })
+    }
+
     /// Rows of red, green, blue and alpha, premultiplied, clear where the picture does not
     /// reach. Each pixel is a mean of the picture, weighted by a triangle that reaches one
     /// pixel of the picture or of the raster to each side, whichever is wider. The weights are
@@ -179,9 +296,7 @@ impl RasterKey {
     fn is_as_it_is(&self, picture: &Picture) -> bool {
         let [width, height] = self.size.map(|side| (side as f32).to_bits());
         let edges = [0, 0, width, height];
-        self.size == picture.size
-            && [self.whole, self.shape] == [edges; 2]
-            && is_opaque(picture.pixels.as_chunks::<4>().0)
+        self.size == picture.size && [self.whole, self.shape] == [edges; 2] && picture.is_opaque()
     }
 
     /// The same into `out`, whose rows have `pitch` bytes. Gives whether every pixel is opaque.
@@ -204,7 +319,7 @@ impl RasterKey {
             let sides = (side(&self.shape), side(&self.whole));
             weights(self.size[axis], sides, picture.size[axis])
         });
-        if is_opaque(pixels) {
+        if picture.is_opaque() {
             let lines = |lines: Range<usize>| {
                 let bytes = lines.start * area[0] * 4..lines.end * area[0] * 4;
                 Cow::Borrowed(&picture.pixels[bytes])

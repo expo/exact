@@ -1,6 +1,14 @@
 //! What a plan needs that a shared host does not link, with the way to get it.
 use super::*;
 
+pub fn unlinked_template(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.nodes.iter().any(|node| exact_core_plan::presentation::template_scale(plan, &node).is_some())
+        .then_some((
+            "node.template",
+            "For a share `template`, build a standalone iOS app from source without a collection, Canvas or world. Otherwise use a visible `column` and share text where pictures are unavailable.",
+        ))
+}
+
 pub fn unlinked_delivery(plan: &Plan) -> Option<(&'static str, &'static str)> {
     let key = exact_core_plan::delivery_check_key(plan)?;
     Some((key, "To use deliveryCheck() or checkStatus on iOS, add a signed delivery.json beside app.contract and build a standalone app."))
@@ -124,6 +132,13 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     plan.nodes.iter().any(|n| hears(&n)).then_some((
         "handlers.player-unlinked",
         "Build a standalone UIKit app to receive playback events from a video.",
+    ))
+}
+
+pub fn unlinked_video_start(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::video_start(plan).then_some((
+        "video.-exact-video-start",
+        "Remove `-exact-video-start` or build a standalone iOS app.",
     ))
 }
 

@@ -74,29 +74,50 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
 }
 
 #[test]
-fn only_a_button_with_the_undo_chord_links_an_undo_manager() {
+fn find_and_undo_buttons_link_only_their_own_menu_actions() {
     let links = |keys: &str, reloadable| {
         let plan = contract::compile(&format!(
-            "component App:\n  state keys = \"\"\n  action undo:\n    keys = \"\"\n  view:\n    button \"Undo\" {keys} press=undo\n"
+            "component App:\n  state keys = \"\"\n  action press:\n    keys = \"\"\n  view:\n    button \"Action\" {keys} press=press\n"
         ))
         .unwrap();
         let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
+        hooks.configure_window_hosts(&plan, true, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
-        source.contains("class UndoButtons: UndoManager")
+        let find = source.contains("override func find(");
+        let undo = source.contains("class UndoButtons: UndoManager");
+        assert_eq!(
+            source.matches("override func canPerformAction(").count(),
+            usize::from(find || undo),
+            "{keys}"
+        );
+        assert_eq!(
+            source.contains("soleSession?.modals.presentedWindow"),
+            find || undo
+        );
+        (find, undo)
     };
-    for (keys, linked) in [
-        ("", false),
-        (r#"aria-keyshortcuts="Meta+s""#, false),
-        (r#"aria-keyshortcuts="z Control+z Meta+Alt+z""#, false),
-        (r#"aria-keyshortcuts="Control+z Meta+z""#, true),
-        (r#"aria-keyshortcuts="Meta+Shift+Z""#, true),
-        ("aria-keyshortcuts=keys", true),
+    for (keys, find, undo) in [
+        ("", false, false),
+        (r#"aria-keyshortcuts="Meta+s""#, false, false),
+        (
+            r#"aria-keyshortcuts="Control+f Meta+Shift+f""#,
+            false,
+            false,
+        ),
+        (r#"aria-keyshortcuts="Control+f Meta+F""#, true, false),
+        (
+            r#"aria-keyshortcuts="z Control+z Meta+Alt+z""#,
+            false,
+            false,
+        ),
+        (r#"aria-keyshortcuts="Control+z Meta+z""#, false, true),
+        (r#"aria-keyshortcuts="Meta+Shift+Z""#, false, true),
+        ("aria-keyshortcuts=keys", true, true),
     ] {
-        assert_eq!(links(keys, false), linked, "{keys}");
+        assert_eq!(links(keys, false), (find, undo), "{keys}");
     }
-    assert!(links("", true));
+    assert_eq!(links("", true), (true, true));
 }
 
 #[test]
@@ -1256,9 +1277,12 @@ fn only_an_accent_that_follows_a_dial_links_the_windows_accent() {
 #[test]
 fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
     let source = include_str!("../../../development/Listener.swift");
+    let location = &source[source.find("  var interactiveLocation:").unwrap()
+        ..source.find("  func openInteractive(").unwrap()];
     let method = &source
         [source.find("  func receive()").unwrap()..source.find("  func disconnect()").unwrap()];
-    let probe = include_str!("../../tests/EditReply.swift").replace("// receiveEdit", method);
+    let probe = include_str!("../../tests/EditReply.swift")
+        .replace("// receiveEdit", &format!("{location}{method}"));
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.swift");
     std::fs::write(&file, probe).unwrap();
@@ -1411,5 +1435,53 @@ fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
         "standalone",
     ] {
         assert!(error.contains(part), "{error}");
+    }
+}
+
+#[test]
+fn scene_state_without_routes_links_only_the_record() {
+    for (marker, account_view, selected) in [
+        (" restore", false, true),
+        ("", false, false),
+        (" restore", true, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state selection = \"\"{marker}\n  view:\n    text selection\n"
+        ))
+        .unwrap();
+        let mut hooks = super::super::SwiftHooks {
+            account_view,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, false, false, false, false, false);
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        let mut code = String::new();
+        emit_session_hooks(&mut code, &hooks);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|path| path.ends_with("SceneRecord.swift")),
+            selected
+        );
+        assert_eq!(code.contains("SceneRecord.export"), selected);
+        assert_eq!(code.contains("SceneRecord.restore"), selected);
+        let mut header = String::new();
+        let mut aliases = String::new();
+        crate::build::CapturedInputs::CLOCK_SHOWN.emit_for_host(
+            &mut header,
+            &mut aliases,
+            Default::default(),
+            false,
+            hooks.state_only_scene,
+        );
+        for name in ["export_nav", "restore_nav"] {
+            assert_eq!(header.contains(name), selected);
+            assert_eq!(aliases.contains(name), selected);
+        }
+        assert!(!aliases.contains("take_window_intent"));
+        assert!(!sources
+            .iter()
+            .any(|path| path.ends_with("Navigation.swift")));
     }
 }

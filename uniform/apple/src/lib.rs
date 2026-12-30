@@ -58,6 +58,11 @@ unsafe fn given(layer: *mut c_void) -> Option<Retained<CALayer>> {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn exact_uniform_prepare() {
+    View::prepare();
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_open(layer: *mut c_void) -> *mut c_void {
     match View::open(unsafe { given(layer) }.expect("a layer to draw in")) {
         Ok(view) => Box::into_raw(Box::new(view)).cast(),
@@ -148,8 +153,13 @@ pub unsafe extern "C" fn exact_uniform_carry(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn exact_uniform_part(view: *mut c_void, top: u32, layer: *mut c_void) {
-    unsafe { held(view).part(top, given(layer)) };
+pub unsafe extern "C" fn exact_uniform_part(
+    view: *mut c_void,
+    top: u32,
+    layer: *mut c_void,
+    moves: bool,
+) {
+    unsafe { held(view).part(top, given(layer), moves) };
 }
 
 #[unsafe(no_mangle)]
@@ -193,6 +203,11 @@ pub unsafe extern "C" fn exact_uniform_tidy(view: *mut c_void) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_hide(view: *mut c_void) {
     unsafe { held(view) }.hide()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_draw(view: *mut c_void) {
+    unsafe { held(view) }.draw()
 }
 
 #[unsafe(no_mangle)]

@@ -196,14 +196,26 @@ pub trait Resolved {
 pub trait Carries: Engine {
     /// Change one host fact for an authored test.
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict;
+    /// Set the virtual MIDI ports, deliver a batch or look for a queued message.
+    /// Only a look can answer `false`.
+    fn test_midi(&mut self, _: &api::TestMidi) -> Result<bool, String> {
+        Err("No authored MIDI host".into())
+    }
     /// Read the app's data source again, after it woke. Whether any resource asked.
     fn reread(&mut self) -> bool;
     /// Read `persist` state from `store` at the first open, as a relaunched app does.
     fn keep_settings(&mut self, _store: std::sync::Arc<dyn exact_core_plan::RootSettings>) {}
-    /// The engine, if its window can keep `restore` states for an authored test.
-    fn windowed(&mut self) -> Option<&mut CoreEngine> {
-        None
+    /// Ask again who is signed in. Whether any resource asked.
+    fn reread_account(&mut self) -> bool {
+        false
     }
+    /// Give an authored test's window the `restore` states of `record`. One that the engine
+    /// refuses leaves the declared values.
+    fn restore_window(&mut self, _record: &str) {}
+    /// Give root states these values in one turn.
+    fn settle_window(&mut self, _writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>) {}
+    /// Name who is signed in to an authored test's window, or nobody with `""`.
+    fn name_window_account(&mut self, _account: &str) {}
     /// Drain the calls released since the last drain.
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>>;
     /// Dispatch a development carrier's typing and report the accepting field's policy.
@@ -242,6 +254,10 @@ pub trait Carries: Engine {
     /// Deliver what the partition's writer answered since the last wake; nothing for an
     /// engine with no origin collection.
     fn collected(&mut self) {}
+    /// Whether the partition's writer still has to answer posted work.
+    fn collection_waits(&self) -> bool {
+        false
+    }
     /// A verification fork has no session loop to pump its private writer.
     fn settle_collection(&mut self) -> Result<(), String> {
         Ok(())
@@ -295,6 +311,18 @@ impl Carries for CoreEngine {
 
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         CoreEngine::test_preference(self, name, value)
+    }
+    fn test_midi(&mut self, action: &api::TestMidi) -> Result<bool, String> {
+        match action {
+            api::TestMidi::Prefer {
+                state,
+                inputs,
+                outputs,
+            } => self.prefer_midi(state.as_deref(), inputs.as_deref(), outputs.as_deref())?,
+            api::TestMidi::Receive { input, packets } => self.deliver_midi(input, packets)?,
+            api::TestMidi::Sent { output, data, at } => return self.sent_midi(output, data, *at),
+        }
+        Ok(true)
     }
 
     fn reread(&mut self) -> bool {
@@ -360,8 +388,20 @@ impl Carries for CoreEngine {
         self.set_root_settings(store)
     }
 
-    fn windowed(&mut self) -> Option<&mut CoreEngine> {
-        Some(self)
+    fn reread_account(&mut self) -> bool {
+        self.refresh_account()
+    }
+
+    fn restore_window(&mut self, record: &str) {
+        let _ = self.restore_window_record(record);
+    }
+
+    fn settle_window(&mut self, writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>) {
+        self.settle_root_state(writes);
+    }
+
+    fn name_window_account(&mut self, account: &str) {
+        self.set_window_account(account);
     }
 
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {

@@ -75,41 +75,6 @@ impl Drop for Live {
 }
 
 impl Live {
-    fn mount(
-        node: u32,
-        generation: u32,
-        name: String,
-        args: Vec<u8>,
-        pans: u32,
-        wake: Wake,
-    ) -> (Self, Out) {
-        let inbox = Arc::new(Inbox::default());
-        inbox.push(Pass::Args(args.clone()));
-        let (send, replies) = mpsc::channel();
-        let out = Out {
-            name: name.clone(),
-            send,
-            wake,
-        };
-        let live = Self {
-            node,
-            generation,
-            name,
-            args,
-            inbox,
-            replies,
-            pans,
-            focused: false,
-            shown: false,
-            captured: false,
-            last: None,
-            keys: Vec::new(),
-            pending: false,
-            ended: false,
-        };
-        (live, out)
-    }
-
     fn focus(&mut self, focused: bool) {
         if self.focused == focused {
             return;
@@ -132,21 +97,95 @@ impl Live {
     }
 }
 
+#[cfg(feature = "outside")]
+fn reader((folder, grants): (std::path::PathBuf, String)) -> thread::OpenFile {
+    Arc::new(move |name| {
+        exact_fs::open_granted_file(&folder, &grants, name).map_err(|error| match error {
+            exact_fs::FsError::Denied { .. } => thread::FileError::Denied,
+            _ => thread::FileError::Unavailable,
+        })
+    })
+}
+
 pub(super) struct Canvases {
-    library: Option<Arc<std::fs::File>>,
+    open_file: Option<thread::OpenFile>,
+    library: Option<super::SurfaceLibrary>,
     minimized: bool,
     live: Vec<Live>,
+    #[cfg(feature = "canvas-capture")]
+    pub(super) writer: super::canvas_capture::Writer,
     wake: Wake,
 }
 
 impl Canvases {
-    pub fn new(wake: Wake, library: Option<Arc<std::fs::File>>) -> Self {
+    pub fn new(wake: Wake, calls: &impl Sources) -> Self {
         Self {
-            library,
+            library: calls.surface_library(),
+            #[cfg(feature = "outside")]
+            open_file: calls
+                .preview_files()
+                .filter(|(_, grants)| !grants.is_empty())
+                .map(reader),
+            #[cfg(not(feature = "outside"))]
+            open_file: None,
             minimized: false,
             live: Vec::new(),
+            #[cfg(feature = "canvas-capture")]
+            writer: super::canvas_capture::Writer::new(calls.capture_files(), wake.clone()),
             wake,
         }
+    }
+
+    fn mount(
+        &self,
+        node: u32,
+        generation: u32,
+        name: String,
+        args: Vec<u8>,
+        pans: u32,
+    ) -> (Live, Out) {
+        let mut inbox = Inbox::default();
+        inbox.open_file = self.open_file.clone();
+        let inbox = Arc::new(inbox);
+        inbox.push(Pass::Args(args.clone()));
+        let (send, replies) = mpsc::channel();
+        let out = Out {
+            name: name.clone(),
+            send,
+            wake: self.wake.clone(),
+        };
+        let live = Live {
+            node,
+            generation,
+            name,
+            args,
+            inbox,
+            replies,
+            pans,
+            focused: false,
+            shown: false,
+            captured: false,
+            last: None,
+            keys: Vec::new(),
+            pending: false,
+            ended: false,
+        };
+        (live, out)
+    }
+
+    #[cfg(feature = "canvas-capture")]
+    pub(super) fn read(
+        &self,
+        node: u32,
+        generation: u32,
+    ) -> Option<mpsc::Receiver<thread::Snapshot>> {
+        self.live
+            .iter()
+            .find(|live| {
+                live.shown && !live.ended && (live.node, live.generation) == (node, generation)
+            })?
+            .inbox
+            .snapshot()
     }
 
     pub fn drain<C: Sources>(
@@ -154,6 +193,8 @@ impl Canvases {
         host: &mut Host<C>,
         mut log: impl std::io::Write,
     ) -> Result<(), String> {
+        #[cfg(feature = "canvas-capture")]
+        self.writer.drain(host)?;
         for live in &mut self.live {
             let (node, generation) = (live.node, live.generation);
             if host
@@ -235,30 +276,24 @@ impl Canvases {
                     .surface_engine()
                     .surface_pans(node, generation)
                     .unwrap_or(0);
-                let (live, out) =
-                    Live::mount(node, generation, name, args, pans, self.wake.clone());
-                let file = std::env::current_exe()
-                    .map_err(|e| e.to_string())?
-                    .with_file_name("surface.dll");
+                let (live, out) = self.mount(node, generation, name, args, pans);
                 let worker = live.inbox.clone();
                 if self.live.iter().filter(|l| !l.ended).count() >= 4 {
                     out.say(Said::Failed(format!(
                         "At most 4 app surfaces can be mounted at a time. Remove one before showing {:?}.",
                         live.name
                     )));
-                } else {
-                    let library = self.library.clone();
+                } else if let Some(library) = self.library.clone() {
                     std::thread::Builder::new()
                         .spawn(move || {
-                            let checked = || {
-                                library.as_ref().map(|_| ()).ok_or_else(|| {
-                                    "The program has no verified surface.dll.".to_string()
-                                })
-                            };
-                            // SAFETY: The program keeps its verified library open against replacement.
-                            unsafe { thread::run(&file, checked, worker, out) }
+                            // SAFETY: The worker holds the verified file open against replacement.
+                            unsafe { thread::run(&library.0, || Ok(()), worker, out) }
                         })
                         .map_err(|e| e.to_string())?;
+                } else {
+                    out.say(Said::Failed(
+                        "The program has no verified surface.dll.".into(),
+                    ));
                 }
                 self.live.push(live);
                 self.live.last_mut().unwrap()
@@ -475,6 +510,10 @@ pub(super) fn physical(lparam: isize) -> Option<&'static str> {
     display::keymap::key(code, false).map(|(code, _)| code)
 }
 
+#[cfg(all(test, feature = "outside"))]
+#[path = "surface_files.rs"]
+mod surface_files;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -496,7 +535,7 @@ mod tests {
                 .surface_engine()
                 .surface_pans(node, generation)
                 .unwrap_or(0);
-            let (live, out) = Live::mount(node, generation, name, args, pans, Arc::new(|| {}));
+            let (live, out) = page.view.surfaces.mount(node, generation, name, args, pans);
             page.view.surfaces.live.push(live);
             outputs.push(out);
         }
@@ -506,6 +545,136 @@ mod tests {
 
     fn send(page: &mut Display, input: Input) {
         page.dispatch(input, |frame, _| Ok(frame)).unwrap();
+    }
+
+    #[cfg(feature = "canvas-capture")]
+    #[test]
+    fn reads_belong_to_one_visible_mount() {
+        let (mut page, _) = mount(
+            "component App:\n  view:\n    canvas surface=meter() width=60 height=20 aria-label=\"Level\"\n",
+        );
+        let live = &page.view.surfaces.live[0];
+        let (node, generation) = (live.node, live.generation);
+        assert!(page.read_canvas(node, generation.wrapping_add(1)).is_none());
+        assert!(page.read_canvas(node, generation).is_some());
+        send(&mut page, Input::Size(0, 0));
+        assert!(page.read_canvas(node, generation).is_none());
+    }
+
+    #[cfg(feature = "canvas-capture")]
+    #[test]
+    fn closing_window_disconnects_pending_read() {
+        let (page,_)=mount("component App:\n  view:\n    canvas surface=meter() width=60 height=20 aria-label=\"Level\"\n");
+        let live = &page.view.surfaces.live[0];
+        let read = page.view.surfaces.read(live.node, live.generation).unwrap();
+        drop(page);
+        assert!(matches!(
+            read.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[cfg(feature = "canvas-capture")]
+    #[test]
+    fn clip_cannot_extend_to_a_rounded_control_edge() {
+        let (mut page, outputs) = mount(
+            r#"component App:
+  state result = "waiting"
+  action save(text: string):
+    captureScreenshot("meter", text, clip=DOMRect(x=40, y=0, width=20, height=10))
+  action saved(e: FrameCapture):
+    result = e.error == "" ? "saved" : e.error
+  view:
+    column:
+      canvas id="meter" surface=meter() message=save capture=saved width=59.75 height=20 aria-label="Level"
+      text result id="result"
+"#,
+        );
+        let live = &page.view.surfaces.live[0];
+        outputs[0].say(Said::Message(
+            live.inbox.message("app:/tmp/edge.png".into()),
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let finish = page
+            .view
+            .surfaces
+            .writer
+            .intercept(dir.path().canonicalize().unwrap());
+        send(&mut page, Input::Tick);
+        finish(false);
+        send(&mut page, Input::Tick);
+        assert_eq!(page.host.text("result").unwrap(), "IndexSizeError");
+    }
+
+    #[cfg(feature = "canvas-capture")]
+    #[test]
+    fn capture_after_an_edit_returns_only_to_its_mount() {
+        let (mut page, outputs) = mount(
+            r#"component App:
+  state level = 0.4
+  state result = "waiting"
+  action save(text: string):
+    level = 0.75
+    captureScreenshot("meter", text, clip=DOMRect(x=16, y=3, width=20, height=10))
+  action saved(e: FrameCapture):
+    result = e.error == "" && e.width == 40 && e.height == 20 ? e.path : e.error
+  view:
+    column:
+      canvas id="meter" surface=meter(level=level) message=save capture=saved width=60 height=20 aria-label="Level"
+      text result id="result"
+"#,
+        );
+        let live = &page.view.surfaces.live[0];
+        let (node, generation) = (live.node, live.generation);
+        let message = live.inbox.message("app:/tmp/meter.png".into());
+        outputs[0].say(Said::Message(message));
+        let dir = tempfile::tempdir().unwrap();
+        let finish = page
+            .view
+            .surfaces
+            .writer
+            .intercept(dir.path().canonicalize().unwrap());
+        send(&mut page, Input::Tick);
+        let inputs = page.view.surfaces.live[0].inbox.inputs();
+        assert!(
+            matches!(inputs.as_slice(), [Pass::Args(before), Pass::Show(true), Pass::Args(after)] if before != after)
+        );
+        page.host
+            .surface_engine()
+            .surface_capture(node, generation.wrapping_add(1), "stale", [1, 1], "", "")
+            .unwrap();
+        page.host.settle().unwrap();
+        send(&mut page, Input::Tick);
+        assert_eq!(page.host.text("result").unwrap(), "waiting");
+        finish(true);
+        let file = std::fs::File::open(dir.path().join("tmp/meter.png")).unwrap();
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; 40 * 20 * 4];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((info.width, info.height), (40, 20));
+        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+            assert_eq!(
+                pixel,
+                [
+                    if i % 40 < 28 { 10 } else { 20 },
+                    if i / 40 < 14 { 30 } else { 40 },
+                    0,
+                    255
+                ]
+            );
+        }
+        send(&mut page, Input::Tick);
+        assert_eq!(page.host.text("result").unwrap(), "app:/tmp/meter.png");
+        let denied = page.view.surfaces.live[0]
+            .inbox
+            .message("app:/data/meter.png".into());
+        outputs[0].say(Said::Message(denied));
+        send(&mut page, Input::Tick);
+        finish(false);
+        send(&mut page, Input::Tick);
+        assert_eq!(page.host.text("result").unwrap(), "NotAllowedError");
     }
 
     #[test]

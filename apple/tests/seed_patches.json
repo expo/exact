@@ -482,8 +482,8 @@
         "status-ignores-exposure"
       ],
       "infrastructure": false,
-      "find": "        guard role == .status || role == .alert, statusExposed(id, role, in: scene),\n          accessState(id) & SceneState.liveOff == 0\n        else { return nil }\n        var at = Int64(id)\n        while at >= 0 {\n          let ancestor = UInt32(at)\n          if ancestor != id {\n            guard covered?.contains(ancestor) != true else { return nil }\n            guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }\n          }\n          #if ALERTS\n            if nativeDialogOwnsAccessibility(ancestor) {\n              guard dialogues.exposesLiveText(ancestor) else { return nil }\n            }\n          #endif\n          at = scene.parent(ancestor)\n        }\n",
-      "replace": "        guard role == .status || role == .alert,\n          accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n        else { return nil }\n        if !seeded(\"status-ignores-exposure\") {\n          guard statusExposed(id, role, in: scene) else { return nil }\n          var at = Int64(id)\n          while at >= 0 {\n            let ancestor = UInt32(at)\n            if ancestor != id {\n              guard covered?.contains(ancestor) != true else { return nil }\n              guard !accessHidden(ancestor) || seeded(\"hidden-reachable\"),\n                !scene.role(ancestor).hidesChildren\n              else { return nil }\n            }\n            #if ALERTS\n              if nativeDialogOwnsAccessibility(ancestor)\n                && !seeded(\"announces-closed-dialog-status\")\n              {\n                guard dialogues.exposesLiveText(ancestor) else { return nil }\n              }\n            #endif\n            at = scene.parent(ancestor)\n          }\n        }\n"
+      "find": "        guard role == .status || role == .alert, statusExposed(id, role, in: scene),\n          accessState(id) & SceneState.liveOff == 0\n        else { return nil }\n        var at = Int64(id)\n        var ancestors = covered\n        while at >= 0 {\n          let ancestor = UInt32(at)\n          if ancestor != id {\n            guard ancestors?.contains(ancestor) != true else { return nil }\n            guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }\n          }\n          #if ALERTS\n            if nativeDialogOwnsAccessibility(ancestor) {\n              guard dialogues.exposesLiveText(ancestor) else { return nil }\n              if ancestors != nil { ancestors = coveredSearchRoots(self) }\n            }\n          #endif\n          at = scene.parent(ancestor)\n        }\n",
+      "replace": "        guard role == .status || role == .alert,\n          accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n        else { return nil }\n        if !seeded(\"status-ignores-exposure\") {\n          guard statusExposed(id, role, in: scene) else { return nil }\n          var at = Int64(id)\n          var ancestors = covered\n          while at >= 0 {\n            let ancestor = UInt32(at)\n            if ancestor != id {\n              guard ancestors?.contains(ancestor) != true else { return nil }\n              guard !accessHidden(ancestor) || seeded(\"hidden-reachable\"),\n                !scene.role(ancestor).hidesChildren\n              else { return nil }\n            }\n            #if ALERTS\n              if nativeDialogOwnsAccessibility(ancestor)\n                && !seeded(\"announces-closed-dialog-status\")\n              {\n                guard dialogues.exposesLiveText(ancestor) else { return nil }\n                if ancestors != nil { ancestors = coveredSearchRoots(self) }\n              }\n            #endif\n            at = scene.parent(ancestor)\n          }\n        }\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -523,8 +523,8 @@
         "hidden-reachable"
       ],
       "infrastructure": false,
-      "find": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || concealed(Int64(id))\n          if view.accessibilityElementsHidden != hidden {\n",
-      "replace": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
+      "find": "          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || concealed(Int64(id))\n          if view.accessibilityElementsHidden != hidden {\n",
+      "replace": "          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -533,8 +533,8 @@
         "hidden-visits-retained"
       ],
       "infrastructure": false,
-      "find": "          {\n            var pending = changed\n            while let id = pending.popLast() {\n              self.worked(\"hidden-visit\", id)\n              if project(id) { pending.append(contentsOf: scene.children(id)) }\n            }\n",
-      "replace": "          {\n            let revisit = self.seeded(\"hidden-rewalks-mounted\")\n            var pending = self.seeded(\"hidden-visits-retained\") ? scene.all : changed\n            while let id = pending.popLast() {\n              self.worked(\"hidden-visit\", id)\n              if project(id) || revisit { pending.append(contentsOf: scene.children(id)) }\n            }\n"
+      "find": "            if !pending.isEmpty, pending.remove(id) != nil {\n              pending.formUnion(scene.children(id))\n            }\n          },\n          {\n            guard !pending.isEmpty else { return }\n",
+      "replace": "            if !self.seeded(\"hidden-rewalks-mounted\"), !pending.isEmpty, pending.remove(id) != nil {\n              pending.formUnion(scene.children(id))\n            }\n          },\n          {\n            if self.seeded(\"hidden-visits-retained\") { pending = Set(scene.all) }\n            guard !pending.isEmpty else { return }\n"
     },
     {
       "file": "../accessibility/NavigationAccessibility.swift",
@@ -599,8 +599,8 @@
         "skip-refused-cold-frame"
       ],
       "infrastructure": false,
-      "find": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
-      "replace": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
+      "find": "      if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n    #endif\n",
+      "replace": "      if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
     },
     {
       "file": "../tabs/TabBarHost.swift",
@@ -1364,7 +1364,7 @@
       ],
       "infrastructure": false,
       "find": "    guard let host else { return }\n    if timing == .afterPostedTurn {\n",
-      "replace": "    guard let host else { return }\n    let targets = targets.map { seq, target in\n      (\n        seq,\n        host.seeded(\"dialog-reuses-current-generation\")\n          ? host.snapshot?.nativeTarget(target.target.node) ?? target : target\n      )\n    }\n    if timing == .afterPostedTurn && !host.seeded(\"alert-drops-full-close\") {\n"
+      "replace": "    guard let host else { return }\n    let targets = targets.map { seq, target, popover -> Presentation in\n      (\n        seq,\n        host.seeded(\"dialog-reuses-current-generation\")\n          ? host.snapshot?.nativeTarget(target.target.node) ?? target : target,\n        popover\n      )\n    }\n    if timing == .afterPostedTurn && !host.seeded(\"alert-drops-full-close\") {\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1765,8 +1765,8 @@
       "file": "ImageHost.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style)\n    ) { [weak self, weak view] size in\n",
-      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style)\n    ) { [weak self, weak view] size in\n"
+      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style),\n      symbolScale: symbolScale(style)\n    ) { [weak self, weak view] size in\n",
+      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style),\n      symbolScale: symbolScale(style)\n    ) { [weak self, weak view] size in\n"
     },
     {
       "file": "ImageHost.swift",
@@ -1911,8 +1911,8 @@
       "file": "ImageView.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, onNatural: ((CGSize?) -> Void)? = nil\n",
-      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, onNatural: ((CGSize?) -> Void)? = nil\n"
+      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,\n    onNatural: ((CGSize?) -> Void)? = nil\n",
+      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,\n    onNatural: ((CGSize?) -> Void)? = nil\n"
     },
     {
       "file": "ImageView.swift",
@@ -2735,8 +2735,8 @@
         "viewport-stale-open"
       ],
       "infrastructure": false,
-      "find": "  func prepareOpeningViewport() -> String? {\n    fitViewport(cover: viewportCover)\n",
-      "replace": "  func prepareOpeningViewport() -> String? {\n    if seeded(\"viewport-stale-open\"), snapshot?.header.revision != 0 { return nil }\n    fitViewport(cover: viewportCover)\n"
+      "find": "  func prepareOpeningViewport(size: CGSize? = nil) -> String? {\n    fitViewport(cover: viewportCover)\n",
+      "replace": "  func prepareOpeningViewport(size: CGSize? = nil) -> String? {\n    if seeded(\"viewport-stale-open\"), snapshot?.header.revision != 0 { return nil }\n    fitViewport(cover: viewportCover)\n"
     },
     {
       "file": "Viewport.swift",

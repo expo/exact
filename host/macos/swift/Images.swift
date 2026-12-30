@@ -647,18 +647,28 @@ final class MacImageLoader {
     }
     decodeQueue.async { [weak self, weak flight] in
       guard let self, let flight else { return }
-      let result = Result {
-        try Self.decodeRemote(data, pixels: first.pixels, fit: targetKey.fit)
-      }
-      if case .success = result {
+      /// Stores the picture when it is new, and gives its file.
+      func store() -> URL? {
         let (meta, file) = flight.lock.withLock { () -> (DiskMeta?, URL?) in
           defer { (flight.pendingMeta, flight.diskFile) = (nil, nil) }
           return (flight.pendingMeta, flight.diskFile)
         }
-        if let meta, let file {
-          let encoded = Self.encodeExic(meta: meta, body: data)
-          self.persist(encoded, to: file)
-        }
+        guard let meta, let file else { return nil }
+        self.persist(Self.encodeExic(meta: meta, body: data), to: file)
+        return file
+      }
+      // The uniform renderer's picture keeps its encoded bytes, so it is made of the stored ones.
+      let file = first.pixels == ImagePixels.whole ? store() : nil
+      let stored = file.flatMap { file in self.diskQueue.sync { Self.diskHit(file, request.url) } }
+      let bytes = stored.flatMap { $0 == data ? $0 : nil } ?? data
+      let result = Result {
+        try Self.decodeRemote(bytes, pixels: first.pixels, fit: targetKey.fit)
+      }
+      switch (result, file) {
+      case (.success, nil): _ = store()
+      case (.failure, let file?):
+        self.diskQueue.async { try? FileManager.default.removeItem(at: file) }
+      default: break
       }
       DispatchQueue.main.async {
         let callbacks = flight.finishGroup(matching: targetKey)
@@ -688,7 +698,7 @@ final class MacImageLoader {
 
   private var assetWaiters: [CacheKey: [(Result<MacLoadedImage, Error>) -> Void]] = [:]
   private lazy var appFiles = ExactAppFiles(
-    home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory()))
+    home: NSHomeDirectory(), mac: (ExactAppFiles.macImageID(), NSTemporaryDirectory()))
 
   var hasPendingLoads: Bool { !flights.isEmpty || !assetWaiters.isEmpty }
 
@@ -757,6 +767,8 @@ final class MacImageLoader {
   }
 }
 
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
+
 @inline(__always) private func updateBorrowedPicture<T>(_: T) {}
 
 /// Native macOS layer-backed image view supporting remote HTTP(S), bundled `Resources/assets/`,
@@ -793,7 +805,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var requestedWeight = NSFont.Weight.regular
   private struct SymbolDrawing: Equatable {
     let size: CGSize
-    let fit, value: UInt32
+    // The variable value uses 30 bits. The remaining two hold the optical scale.
+    let fit, symbolKey: UInt32
+    var value: UInt32 { symbolKey & 0x3fff_ffff }
+    var symbolScale: UInt32 { symbolKey >> 30 }
     let pointSize, scale: CGFloat
     let weight: NSFont.Weight
     let appearance: NSAppearance
@@ -919,7 +934,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: NSColor?, drawing: NSAppearance? = nil,
     generation: UInt32 = 0, label: String, symbolPointSize: CGFloat? = nil,
-    symbolWeight: NSFont.Weight = .regular, symbolValue: UInt32 = 0, replace: Bool = false,
+    symbolWeight: NSFont.Weight = .regular, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,
+    replace: Bool = false,
     hintSize: CGSize = .zero, scale: CGFloat, loader: MacImageLoader,
     onNatural: ((CGSize?) -> Void)?
   ) {
@@ -957,7 +973,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
         symbolPointSize ?? NSFont.systemFontSize, symbolWeight
       )
       return renderSymbol(
-        source, tint: tint, hintSize: hintSize, value: symbolValue, replace: replace)
+        source, tint: tint, hintSize: hintSize, symbolKey: symbolValue | symbolScale << 30,
+        replace: replace)
     }
     if !changed { displayImage(natural) }
     // The scene configures a recycled view before placing its new frame.
@@ -1050,7 +1067,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
 
   private func renderSymbol(
-    _ name: String, tint: NSColor?, hintSize: CGSize, value: UInt32, replace: Bool
+    _ name: String, tint: NSColor?, hintSize: CGSize, symbolKey: UInt32, replace: Bool
   ) {
     let pointSize = requestedPointSize
     let drawing = symbolAppearance ?? effectiveAppearance
@@ -1058,8 +1075,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let placed = superview != nil && bounds.width > 1 && bounds.height > 1
     let size = placed || hintSize.width <= 1 || hintSize.height <= 1 ? bounds.size : hintSize
     let next = SymbolDrawing(
-      size: size, fit: fit, value: value, pointSize: pointSize, scale: displayScale,
-      weight: requestedWeight,
+      size: size, fit: fit, symbolKey: symbolKey, pointSize: pointSize,
+      scale: displayScale, weight: requestedWeight,
       appearance: drawing, tint: tint, paint: symbolPaintConfiguration,
       direction: userInterfaceLayoutDirection)
     if symbolDrawing == next && hasPicture && replace == imageLayer.isHidden
@@ -1073,7 +1090,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       if !replace, let previous = symbolDrawing, previous.paint == nil, next.paint == nil,
         previous.size == size, previous.fit == fit, previous.pointSize == pointSize,
         previous.weight == requestedWeight, previous.scale == displayScale,
-        previous.direction == next.direction, previous.value == next.value,
+        previous.direction == next.direction, previous.symbolKey == next.symbolKey,
         previous.tint?.cgColor.alpha == 1, let tint, let image = currentImage, natural != .zero
       {
         let result = tintedRasterImage(image, tint: tint.cgColor)
@@ -1091,6 +1108,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     // Feeding the placed frame into AppKit's measurement can make the next frame grow.
     var cfg = NSImage.SymbolConfiguration(pointSize: drawing.pointSize, weight: drawing.weight)
     if let paint = drawing.paint { cfg = cfg.applying(paint) }
+    cfg = scaledSymbol(cfg, drawing.symbolScale)
     let icon = macTemplateIcon(name, drawing.pointSize)
     var resolved = symbolName
     let img =
@@ -1132,7 +1150,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let previous = symbolDrawing
     symbolDrawing = drawing
     if previous?.pointSize == drawing.pointSize, previous?.weight == drawing.weight,
-      previous?.value != drawing.value, natural != .zero
+      previous?.symbolScale == drawing.symbolScale, previous?.value != drawing.value,
+      natural != .zero
     {
       return displayImage(natural)
     }
@@ -1177,7 +1196,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       && (bounds.size != lastSymbolBounds || displayScale != symbolDrawing?.scale)
     {
       return renderSymbol(
-        source, tint: tintColor, hintSize: bounds.size, value: symbolDrawing?.value ?? 0,
+        source, tint: tintColor, hintSize: bounds.size, symbolKey: symbolDrawing?.symbolKey ?? 0,
         replace: imageLayer.isHidden)
     }
     if rasterTarget != nil && bounds.width > 0 && bounds.height > 0 { sizeRaster(bounds.size) }

@@ -2120,7 +2120,7 @@
     {"id": 393, "name": "screencapture", "kind": "str", "_comment": "LLP 1172.008.001 D4. `none` keeps the window out of screenshots and recordings while the element is displayed."},
     {"id": 394, "name": "screenbrightness", "kind": "float", "_comment": "LLP 1172.008.001 D5. The window's own brightness, 0 to 1, while the element is displayed."},
     {"id": 395, "name": "navigationFullSizeContent", "kind": "str", "_comment": "LLP 1212 D3. `true` on the page of a sheet lets the sheet's tallest stop start at the top of an Android screen."},
-    {"id": 396, "name": "accessibilityAction", "kind": "str", "_comment": "LLP 1172.015 E3. AccessibilityAction selects the button for accessibilityPerformMagicTap, accessibilityPerformEscape or accessibilityPerformCancel."},
+    {"id": 396, "name": "accessibilityAction", "kind": "str", "_comment": "LLP 1172.015 E3. AccessibilityAction selects the button for accessibilityPerformMagicTap, accessibilityPerformEscape, accessibilityPerformCancel or accessibilityScroll(.next)."},
     {"id": 397, "name": "imagePlaceholder", "kind": "str", "_comment": "`placeholder` on an `image`: the picture shown until its own is ready."},
     {"id": 398, "name": "fadeDuration", "kind": "float", "_comment": "Milliseconds."},
     {"id": 399, "name": "keyboardContext", "kind": "str", "_comment": "UIResponder.textInputContextIdentifier, LLP 1172.013 E4."},
@@ -2129,12 +2129,13 @@
     {"id": 402, "name": "listRotor", "kind": "str", "_comment": "UIAccessibilityCustomRotor name for a matching row, empty for another row in the list."},
     {"id": 403, "name": "scrollerStyle", "kind": "str", "_comment": "LLP 1172.002 E7. AppKit scrollbar preference for a scroll view."},
     {"id": 404, "name": "confirmLeave", "kind": "bool", "_comment": "LLP 1212.001. The routed content root requests native Keep Editing and Discard actions before user navigation removes its visit."},
-    {"id": 405, "name": "visibilityPriority", "kind": "str"}
+    {"id": 405, "name": "visibilityPriority", "kind": "str"},
+    {"id": 407, "name": "videoStart", "kind": "str"}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {
     "AccessibilityAction": {
-      "values": ["magic-tap", "escape"],
+      "values": ["magic-tap", "escape", "page-next"],
       "default": "escape"
     },
     "Resize": {
@@ -2671,6 +2672,16 @@
         "all-small-caps"
       ],
       "default": "normal"
+    },
+    "SymbolScale": {
+      "_comment": "The optical size of a symbol beside its text, as SwiftUI's `imageScale` sets it. `auto` keeps the platform's own.",
+      "values": [
+        "auto",
+        "small",
+        "medium",
+        "large"
+      ],
+      "default": "auto"
     },
     "SymbolVariant": {
       "_comment": "The variant of a symbol whose name states none: `fill` adds `.fill` to its name where the system has that symbol.",
@@ -5515,6 +5526,13 @@
       "default": "auto",
       "cold": true,
       "_comment": "CSS Text Decoration 4 §2.8. How far below the baseline the box draws its underline. A percentage is of the box's own font size."
+    },
+    {
+      "bit": 268,
+      "field": "symbol_scale",
+      "codec": "enum:SymbolScale",
+      "cold": true,
+      "_comment": "@ref LLP 1077: not CSS. Selects a symbol's small, medium or large drawing at the same font size."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter` and 31 is CSS `transform`, which only the web plays; 32 is CSS `visibility`), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",

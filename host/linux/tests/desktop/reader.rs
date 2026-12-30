@@ -1,5 +1,5 @@
 use exact_core_plan::vocab::NodeType;
-use exact_linux_api::{decode, describe, encode};
+use exact_linux_api::{decode, describe, encode, Provider};
 use std::fs;
 
 fn frame(src: &str, sandbox: &str) -> exact_plan::Plan {
@@ -64,6 +64,16 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
             1,
         ),
         (format!(r#""{data}" sandbox="""#), 0),
+        (format!(r#""{data}" sandbox="" navigate=moved"#), 0),
+        (r#""/note.html" sandbox="" navigate=stopped"#.into(), 1),
+        (
+            r#""/note.html" sandbox="allow-scripts" navigate=stopped"#.into(),
+            1,
+        ),
+        (
+            format!(r#""{data}" sandbox="allow-scripts" message=received navigate=moved"#),
+            0,
+        ),
         (
             r#""/note.html" sandbox="" frame-sizing="content-height" max-height=90 data-kind="mail""#.into(),
             1,
@@ -91,6 +101,26 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
         let (app, _) = decode(&encode(&app, &plan).unwrap()).unwrap();
         let shipped: Vec<_> = app.images.documents.into_values().collect();
         assert_eq!(shipped, vec!["<p>Draft</p>"; files], "{handlers}");
+    }
+}
+
+#[test]
+fn an_action_that_opens_an_address_selects_the_window_with_commands() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = |view: &str, action: &str| {
+        let app = format!("component App:\n  state asked = false\n  action help:\n    {action}\n  view:\n    column:\n      button \"Help\" press=help");
+        let plan = contract::compile(&format!("{app}\n      {view}\n")).unwrap();
+        describe(root.path(), &plan, false).unwrap().provider(&plan)
+    };
+    let (open, text) = (r#"openURL("https://help.example/")"#, r#"text "Hi""#);
+    let frame = r#"iframe "data:text/html,Hi" sandbox="""#;
+    for (view, action, expected) in [
+        (text, open, Provider::Commands),
+        // The presenter of a frame opens addresses as it is.
+        (frame, open, Provider::Plain),
+        (text, "asked = true", Provider::Plain),
+    ] {
+        assert_eq!(provider(view, action), expected, "{view} {action}");
     }
 }
 
@@ -133,9 +163,13 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
         let plan = check(&format!(r#""{web}" sandbox="allow-scripts" {handler}"#));
         refused(&plan, handler.split('=').next().unwrap());
     }
-    // Only a web page goes somewhere, and it follows a link at once.
+    refused(
+        &check(r#""note.html" sandbox="" message=received navigate=moved"#),
+        "with a message handler or `navigate=`",
+    );
+    // Only a web page goes somewhere, and it follows a link at once. A document stays.
     let note = r#""note.html" sandbox="""#;
-    for event in ["navigate", "currententrychange", "navigateerror"] {
+    for event in ["currententrychange", "navigatesuccess", "navigateerror"] {
         let plan = check(&format!("{note} {event}=moved"));
         refused(&plan, &format!("`{event}=` only of a web page"));
     }

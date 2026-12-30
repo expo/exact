@@ -175,6 +175,61 @@ fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
 }
 
 #[test]
+#[ignore = "reads the last line under a floating bar in an owned iOS simulator"]
+fn a_reader_keeps_the_last_line_clear_of_a_bar() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader-bar",
+        "reader/bar.contract",
+        "testBar",
+        include_str!("../reader/Bar.swift"),
+    )
+}
+
+#[test]
+#[ignore = "checks WebKit viewport units and scroll indicators on an owned iOS simulator"]
+fn a_reader_keeps_its_viewport_range_under_a_bar() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift, strings};
+    let out = tempfile::tempdir()?;
+    let probe = out.path().join("insets");
+    let view = out.path().join("ExactWebView.swift");
+    let source =
+        fs::read_to_string(repo_root().join("modules/packages/webview/swift/ExactWebView.swift"))?;
+    let mut device = Simulator::named("reader-insets")?;
+    // Exercise the scroll view alone on a simulator that also has obscuredContentInsets.
+    let legacy = source.replace("iOS 26.0", "iOS 99.0");
+    assert_ne!(legacy, source);
+    for code in [source, legacy] {
+        fs::write(&view, code)?;
+        run_swift(
+            &strings(&[
+                "--sdk",
+                "iphonesimulator",
+                "swiftc",
+                "-swift-version",
+                "6",
+                "-target",
+                "arm64-apple-ios17.0-simulator",
+                "-D",
+                "DOCUMENT_READER",
+                "-D",
+                "READER_EDGES",
+                view.to_str().unwrap(),
+                "apple/tool/tests/reader/Insets.swift",
+                "-o",
+                probe.to_str().unwrap(),
+            ]),
+            out.path(),
+        )?;
+        let output = device.run_probe(&probe)?;
+        assert!(
+            output.status.success() && output.stdout.starts_with(b"passed"),
+            "{output:?}"
+        );
+    }
+    device.delete()
+}
+
+#[test]
 #[ignore = "reads the documents of an app in an owned iOS simulator"]
 fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -904,14 +959,16 @@ fn reading_editor_preserves_annotations() -> exact_apple_tool::Result<()> {
     ]);
     run_swift_in(out, &args, out)?;
     let mut device = Simulator::named("reading-editor")?;
-    let result = device.run_probe(&probe);
-    device.delete()?;
-    let output = result?;
+    let output = device.run_probe(&probe)?;
     assert!(
         output.status.success() && output.stdout.starts_with(b"passed"),
         "{output:?}"
     );
-    Ok(())
+    device.install(&product)?;
+    let source =
+        include_str!("ReadingForm.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    xctest::run_xctest(&device, "testReadingForm", &source)?;
+    device.delete()
 }
 
 #[test]

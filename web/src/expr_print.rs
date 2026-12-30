@@ -130,22 +130,20 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
 pub(crate) use exact_plan_analysis::arguments::primitive_arity;
 
 pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> String {
-    if matches!(op, Opcode::Eq | Opcode::Ne) {
-        let (a, b) = (args[0].as_ref(), args[1].as_ref());
-        match (op, scalar) {
-            (Opcode::Eq, true) => format!("({a}==={b})"),
-            (Opcode::Ne, true) => format!("({a}!=={b})"),
-            (Opcode::Eq, false) => format!("(equal({a},{b}))"),
-            _ => format!("(!equal({a},{b}))"),
+    let (open, separator, close) = match (op, scalar) {
+        (Opcode::Eq, true) => ("(", "===", ")"),
+        (Opcode::Ne, true) => ("(", "!==", ")"),
+        (Opcode::Eq, false) => ("(equal(", ",", "))"),
+        (Opcode::Ne, false) => ("(!equal(", ",", "))"),
+        _ if let Some(bin) = js_binary_operator(op) => ("(", bin, ")"),
+        _ => {
+            let Disposition::Lowered(form) = opcode(op) else {
+                unreachable!("primitive opcode {op:?}");
+            };
+            return print(form, args);
         }
-    } else if let Some(bin) = js_binary_operator(op) {
-        format!("({}{bin}{})", args[0].as_ref(), args[1].as_ref())
-    } else {
-        let Disposition::Lowered(form) = opcode(op) else {
-            unreachable!("primitive opcode {op:?}");
-        };
-        print(form, args)
-    }
+    };
+    [open, args[0].as_ref(), separator, args[1].as_ref(), close].concat()
 }
 
 pub(super) fn merge_entries(
@@ -514,6 +512,7 @@ pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
 fn request_scope(plan: &Plan) -> Scope {
     let page = !plan.resource_pages.is_empty();
     Scope {
+        shares_fns: true,
         page,
         turns: page,
         visit: (!plan.visit_inputs.is_empty()).then_some("p0"),

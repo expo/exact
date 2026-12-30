@@ -539,6 +539,8 @@ pub(crate) struct Transport<'a> {
     pub bare: bool,
     pub direct: bool,
     pub app_mutations: bool,
+    /// A send can write the clipboard, and other copies wait for it.
+    pub copies: bool,
     pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
@@ -546,6 +548,8 @@ pub(crate) struct Transport<'a> {
     pub shares: bool,
     /// Whether a mutation checks or replaces a range of a field.
     pub ranges: bool,
+    /// Whether a mutation takes the answer to a `requestPermission`.
+    pub permissions: bool,
     pub timeouts: bool,
     /// Whether a source answers an `Image`.
     pub pictures: bool,
@@ -845,7 +849,7 @@ pub(crate) fn startup_activation(
     restore_controls: bool,
     cold_press: bool,
     forget: &str,
-    shared_media: bool,
+    data_module: bool,
     guards: &str,
     first: Option<&First>,
     replay_locals: bool,
@@ -889,8 +893,8 @@ pub(crate) fn startup_activation(
     js.push_str("function activate(){");
     // Run adoption and replay together, even when startup waits for a navigation.
     js.push_if(
-        shared_media,
-        "/*media.log{*/if(r._boot?.start)return r._boot.start(activate);/*}media.log*/",
+        data_module,
+        "/*split-start{*/if(r._boot?.start)return r._boot.start(activate);/*}split-start*/",
     );
     js.push_str("try{if(routeOpen())return;");
     js.push_str(guards);
@@ -917,7 +921,7 @@ pub(crate) fn startup_activation(
     js.push_str("cold=startupBoundary();");
     js.push_str(before);
     if let Some(first) = first {
-        if !first.begin(js, "routeAddress()!==shown||") {
+        if !first.begin(js, "routeAddress()!==shown||", controls) {
             let (_, cold) = crate::tx_opt::cold_values(first.guards);
             if let Some(adopt) = first.apart(js) {
                 let _ = write!(js, "{adopt}}}else coldPatch={cold};try{{");
@@ -1045,6 +1049,19 @@ pub(crate) fn wire_transport(
     } else {
         factory
     };
+    let permission_factory;
+    let factory = if transport.permissions {
+        let source = exact_plan::PERMISSION_SEND;
+        let request = if transport.account {
+            "accountSend({permission:args,gen:accountGen})"
+        } else {
+            "{permission:args}"
+        };
+        permission_factory = format!("source==='{source}'?{request}:{factory}");
+        &permission_factory
+    } else {
+        factory
+    };
     let prepare = if launch {
         format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
     } else if transport.direct {
@@ -1154,6 +1171,12 @@ pub(crate) fn wire_transport(
     } else {
         (send, decode)
     };
+    let (send, decode) = if transport.permissions {
+        (format!("if(entry.request.permission){{permissionStart(entry);continue;}}{send}"),
+         format!("if(entry.request.permission)return reply.kind?{{failure:['refused','requestPermission: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
     let mut carrier = carrier + "\n";
     if transport.app_mutations {
         let mut app = include_str!("app-mutation.js").to_owned();
@@ -1167,6 +1190,7 @@ pub(crate) fn wire_transport(
             "/*login.complete*/",
             pick(transport.account, "if (entry.request.gen === accountGen) "),
         )?;
+        crate::commands::place_sent_copies(&mut app, transport.copies)?;
         carrier.push_str(&app);
     }
     let (direct, deferred, retirement) = if transport.startup {

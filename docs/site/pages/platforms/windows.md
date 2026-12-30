@@ -71,6 +71,15 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
+For an app with a Rust surface, native module or uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+
+```powershell
+exact build windows --release --out Meter.exe
+.\Meter.exe --verify
+```
+
+This builds one unsigned executable instead of a folder and zip. It reads the app from memory. Windows loads native libraries from files, so the program caches its embedded DLLs under `%LOCALAPPDATA%\Exact\libraries` by SHA-256 and checks each copy before use. It restores damaged copies from the executable and refuses links and junctions in the cache. It needs no files beside it. You can delete the cache when the apps are closed.
+
 ## Build Hello from source
 
 `apps/hello` in the checkout that built your CLI is an exception. There, on Windows x64 with MSVC and the Windows SDK, `exact build windows` compiles one executable that holds the app. Start in the root of the checkout.
@@ -234,6 +243,21 @@ The icon is the button's first `image` or `svg`. A `symbol:` image takes the col
 
 While the app has an icon, closing the window hides it, without `keepRunning`. Opening the app again brings its window forward. Windows may keep a new icon behind the arrow of the notification area, and only the person can move it out.
 
+To add **Start at login**, run `exact module install login-item`. Import
+`loginItem`, `LoginItem` and `setLoginItem` from `"@exact/login-item"`. Read
+`resource login = loginItem() as shape LoginItem` and bind the menu row's
+`aria-checked` to `login.enabled` once `current(login)` is true. From the
+row's press action, send `setLoginItem(enabled=!login.enabled)`.
+
+Windows starts the registered executable with its tray window hidden.
+Wait for `current(login)` and check `!login.launchedAtLogin` before starting
+work such as a screen capture. Changing the setting leaves the launch reason
+alone. Opening an already running app brings its window forward.
+
+The setting tracks registration for this user and executable. Turn it off
+before moving the executable. Windows can also block a registered app in
+**Settings → Apps → Startup**. Call `openLoginItemSettings()` to open that page.
+
 ## Hear a shortcut in any program
 
 A shortcut in `aria-keyshortcuts` works while the app's window has the focus. The `global-shortcuts` module hears one while the person works in another program. Install it from the app's folder:
@@ -294,7 +318,7 @@ This page takes the stills when the person presses Ctrl+Shift+F9, lays each one 
 
 ```contract
 use GlobalShortcut, globalShortcut from "local/global-shortcuts"
-use Snapshot, captureScreens from "local/screen-capture"
+use Snapshot, captureScreens, releaseScreens from "local/screen-capture"
 
 type Size = { width: number }
 type Page = { visibilityState: string }
@@ -304,6 +328,8 @@ component App:
   resource keys = globalShortcut(keys="Control+Shift+F9") as shape GlobalShortcut
   resource window = exactViewport() as shape Size
   resource page = exactPage() as shape Page
+  mutation released as shape bool then dismiss on failed(e):
+    hideWindow()
   mutation taken as shape Snapshot then show
     on failed(e):
       focus()
@@ -319,6 +345,8 @@ component App:
   action pick(left: number, top: number, size: number, e: MouseEvent):
     picked = `Pixel ${left + floor(e.offsetX * size + 0.5)}, ${top + floor(e.offsetY * size + 0.5)}`
   action leave:
+    send released = releaseScreens()
+  action dismiss:
     hideWindow()
   view:
     column position="absolute" inset=0:
@@ -341,7 +369,38 @@ component App:
 
 `captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
 
-The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. With DirectWrite, only `press` reports fractional offsets. Hit testing and `pointerdown`, `pointermove` and `pointerup` use whole layout cells. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
+To read the pixels in a Windows Rust canvas, add `"fs.read app:/data/modules/screen-capture"` to the grants in `app.json`. Pass the address with `canvas surface=editor(source=d.image)` and declare `Arg::string("source")` in the drawer’s `ARGS`. In `Surface::args`, open the PNG while the snapshot is live.
+
+```rust
+let file = cx.open_granted_file(args.string("source")?)?;
+let input = std::io::BufReader::new(file);
+```
+
+Pass `input` to your PNG decoder. The file is read-only. Drop the decoder when you have the pixels so that its handle won’t keep the file alive after `releaseScreens()`.
+
+The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. DirectWrite uses whole layout cells for hit testing. The `pointerdown`, `pointermove`, `pointerup` and `press` events report fractional offsets. Finish a drag with the offsets from `pointerup` because the pointer can travel beyond the last move. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
+
+### Save an existing screenshot
+
+To save an existing PNG without opening a picker, run `exact module install screenshots`. In `app.json`, give the app permission to read the source and create files in Screenshots. For this example, set `"grants": ["fs.read app:/data/shot.png", "fs.write screenshots:/"]`. Write `fs.write screenshots:/` exactly as shown, with one space. The file must already exist in the app’s data folder.
+
+```contract
+use saveScreenshot from "local/screenshots"
+
+component App:
+  mutation result as shape string
+  action save:
+    send result = saveScreenshot(path="app:/data/shot.png", destination="screenshots:/Shot.png")
+  view:
+    column:
+      button "Save" press=save disabled=pending(result)
+      if failed(result):
+        text "Save failed"
+      else:
+        text (result ?? "")
+```
+
+Windows supplies the current Screenshots folder on each save, including when it points to OneDrive. Give `destination` a single file name after `screenshots:/`. The result is `"saved"` for a new file or `"exists"` if the name was taken. The first file stays intact. Other errors fail the mutation.
 
 ### Mark a region
 
@@ -386,7 +445,9 @@ In the page above, add `Region` below `App`, and put `Region(size=size)` after t
 
 The picture shows what the displays show, without the pointer. Hide your own window first, as the page does. A window that [protects its content](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity), as some video players and password managers do, is black or missing. On an HDR display the colors are those Windows gives to programs without HDR. An `image` shows a still of 3840 by 2160. It can show a larger one of up to 16 megapixels if the PNG is at most 32 MiB, and none of 7680 by 4320.
 
-The module takes a picture only when your page calls it. The files are in the app's folder under `%LOCALAPPDATA%`. Windows deletes them at the next call and when the app ends, also after a crash. If the computer loses power, the next call deletes what is left.
+Call `releaseScreens()` on cancel or after a successful copy or save. It closes the module's handles to the last capture without taking a picture. It returns true if it held any stills and false otherwise. Done and Escape wait for the call to finish and hide the window even if the call fails. If saving fails, skip the call so the person can retry.
+
+Windows deletes each PNG in the app's folder under `%LOCALAPPDATA%` when its last handle closes. The next `captureScreens()` call or process exit also closes the handles, even if capture fails or the app crashes. After a power loss, the next capture cleans up any remaining files.
 
 ### How long it takes
 
@@ -415,21 +476,26 @@ $to.Dispose(); $copy.Dispose()
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
-| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app |
+| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `transition="none"`, and [`scale`](../motion.md#animate-a-change-with-transition) with one factor or one for each axis, which changes at once | Animations, other transitions, `translate`, `rotate`, `transform`, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
-| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
+| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture` |
+| Canvas | [Save a Rust surface as a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot`. The `capture` event reports the path and pixel dimensions or an error. |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. | Native views and other `@exact/` package operations |
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
-If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The picture stays in memory while its resource holds it.
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install its program from the clone. `exact setup` does not ask for it.
 
-To keep the picture on the disk instead, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
+```sh
+cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
+```
+
+For a file you manage yourself, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 
 ```ts
 import { fetch } from "exact:http";
@@ -499,7 +565,7 @@ component App:
       iframe src="pages/terms.html" sandbox="" load=loaded width=480 aria-label="Terms of use"
 ```
 
-With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
+With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
 The check refuses `opacity`, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
 
@@ -509,7 +575,7 @@ The document appears through the Microsoft Edge WebView2 Runtime. Windows 11 has
 
 ### Exchange messages with a document
 
-With `sandbox="allow-scripts"` and a `message` handler, a document runs its own scripts. It sends the app a text, and the app answers with `postMessage`.
+With `sandbox="allow-scripts"` and a `message` or `navigate` handler, a document runs its own scripts. With `message`, it can send the app a text. The app sends it one with `postMessage`.
 
 ```contract
 component App:
@@ -546,6 +612,8 @@ The document has no page above it, so `parent` is its own window, and it hears w
 - A new `src` ends the messages of the old document. The posts of the same action go to the new one.
 
 `reload("board")` opens the document again, as it was at first. `load` runs again too.
+
+To open the links of such a document in the browser, [take them with `navigate=`](../contract-grammar.md#frames-and-canvases).
 
 The scripts can use nothing outside the document: no network, no other file, no saved data, no `alert`, no new window and no permission such as the camera. Put scripts and pictures into the HTML file itself.
 
@@ -724,7 +792,7 @@ The module numbers its files, because the page does not notice a change under th
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
-`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
+`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder or the zip file that `--release` writes. With `--release --out App.exe`, share just `App.exe`. With `--release`, File Explorer shows `app.version` and the largest square PNG in `icons` of `app.json` on the program.
 
 An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it.
 

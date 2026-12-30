@@ -48,16 +48,16 @@ impl SwiftHooks {
             *header += &format!("_Bool {changed}(const void *);\n");
             *registry += &format!("func routeMotionChanged(_ revision: Revision) -> Bool {{ {changed}(revision.raw) }}\n");
         }
+        if self.list_rotors {
+            CoreArchivePlan::emit_list_rotor(companion, header, registry);
+        }
         for (selected, symbol, function) in [
-            (self.list_rotors, "list_rotor", "listRotorName"),
             (self.route_motion, "route_motion", "routeMotionWire"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
             (self.suggestions, "suggestion", "suggestion"),
         ] {
             if selected {
-                let read = format!("{prefix}snapshot_{symbol}");
-                *header += &format!("const uint8_t *{read}(const void *, uint32_t, size_t *);\n");
-                *registry += &format!("func {function}(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {read}(scene.raw, id, $0) }} }}\n");
+                emit_string(prefix, symbol, function, header, registry);
             }
         }
     }
@@ -89,6 +89,10 @@ impl SwiftHooks {
             "accent/CaretColour",
         );
         let textarea = self.field && enabled(selection::textarea);
+        config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
+        if config.editor_find {
+            sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
+        }
         self.field_decorations = config.field_decorations;
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
         if simulator {
@@ -167,6 +171,41 @@ fn field_sources(
         &mut sources,
     );
     (config, sources, hooks)
+}
+
+#[test]
+fn editor_find_links_only_for_the_opt_in_or_reload() {
+    for (attribute, reloadable, expected) in [
+        ("", false, false),
+        ("-exact-find=false", false, false),
+        ("-exact-find=true", false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    textarea aria-label=\"Note\" {attribute}\n"
+        ))
+        .unwrap();
+        let (config, sources, _) = field_sources(&plan, false, reloadable);
+        let linked = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("TextAreaFind.swift"));
+        assert_eq!(config.editor_find, expected);
+        assert_eq!(linked(&sources), expected);
+        let escape = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("FindEscape.swift"));
+        assert_eq!(escape(&sources), expected);
+        if !reloadable {
+            let host = crate::build::native_session::Host::default()
+                .field()
+                .textarea()
+                .text_styles()
+                .typography()
+                .native_hints()
+                .command_drain()
+                .emit(&plan)
+                .unwrap();
+            assert_eq!(linked(&host.required_sources), expected);
+            assert!(!escape(&host.required_sources));
+            assert_eq!(host.required_cfgs.contains(&"exact_editor_find"), expected);
+        }
+    }
 }
 
 #[test]
@@ -338,4 +377,24 @@ fn paragraphs_select_reports_without_editors() {
             .any(|p| p.ends_with("SelectionActions.swift")));
         assert!(!hooks.field_selection);
     }
+}
+
+impl CoreArchivePlan {
+    /// Sparse table numbers vary with the linked features. Both hosts use the named reader.
+    pub fn emit_list_rotor(images: bool, header: &mut String, swift: &mut String) {
+        let prefix = if images { "exact_images_" } else { "exact_" };
+        emit_string(prefix, "list_rotor", "listRotorName", header, swift);
+    }
+}
+
+fn emit_string(
+    prefix: &str,
+    symbol: &str,
+    function: &str,
+    header: &mut String,
+    registry: &mut String,
+) {
+    let read = format!("{prefix}snapshot_{symbol}");
+    *header += &format!("const uint8_t *{read}(const void *, uint32_t, size_t *);\n");
+    *registry += &format!("func {function}(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {read}(scene.raw, id, $0) }} }}\n");
 }

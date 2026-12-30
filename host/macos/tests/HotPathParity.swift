@@ -35,6 +35,9 @@ let macosHasMaterial = false
 let macosHasNavChrome = false
 let macosHasSceneAdmission = false
 let macosHasVisualEffects = false
+func sampleMacScrollTimeline(_: NSView?) {}
+func macTimelineCreditChange(_: NSView, _: NSEdgeInsets) -> (() -> Void)? { nil }
+let macosHasListStrip = true
 let macosHasSnap = false
 let macCoreOffMain = false
 func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }
@@ -79,6 +82,7 @@ struct MacTransitions {
 }
 
 struct ExactSceneEntry {
+  var visit: UInt64 = 0
   var node: UInt32
   var back_withheld: UInt32 = 0
   var outlet: UInt32 = 1
@@ -294,6 +298,13 @@ func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot
 func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}
 final class TestBackdrop: NSView {}
 func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
+func isMacSidebarBacking(_: NSView) -> Bool { false }
+struct MacSidebarLists {
+  func sync(_: SessionView, _: Snapshot, _: Revision, _: Set<UInt32>) {}
+}
+extension SessionView {
+  var sidebarLists: MacSidebarLists { MacSidebarLists() }
+}
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macInStatusBar(_ s: Snapshot, _ id: UInt32) -> Bool { false }
@@ -409,7 +420,11 @@ func makeMacGlyphTextView() -> NSView { NSView() }
 func resetRecycledMacGlyphText(_ v: NSView, _ s: Snapshot?, _ id: UInt32) {}
 func snapshotFieldHints(_ s: Snapshot, _ id: UInt32) -> Int? { nil }
 func macFieldInsets(_ s: Snapshot, _ id: UInt32) -> NSEdgeInsets { NSEdgeInsets() }
-func matchesMacFieldView(_ v: NSView, multiline: Bool, hints: Int?) -> Bool { false }
+func projectsSearchTokens(_: Snapshot, _: UInt32) -> Bool { false }
+func macTokenFields(_: Snapshot, _: some Sequence<UInt32>) -> [UInt32] { [] }
+func matchesMacFieldView(
+  _ v: NSView, _ node: ExactSceneNode, _ scene: Snapshot, multiline: Bool, hints: Int?
+) -> Bool { false }
 private final class ReluctantField: NSTextField {
   var attempts = 0
   override func becomeFirstResponder() -> Bool {

@@ -6,7 +6,7 @@ use crate::{
 use exact_gpu_device::*;
 use exact_gpu_metal::{LayerMemory, MetalDevice};
 use exact_uniform::{Layer, LayerKey, Memory, Plan, Renderer, Shape, Shows, Tile, Tiles};
-use objc2::rc::Retained;
+use objc2::{class, msg_send, rc::Retained, runtime::NSObject};
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::{
@@ -38,8 +38,11 @@ pub struct Gpu {
     textures: Textures,
     /// The memory of pictures, by the texture that is in it, and that of textures that ended, with
     /// the number of the last work that can read each.
-    lent: HashMap<u32, Lease>,
+    pub lent: HashMap<u32, Lease>,
     returning: Vec<(u64, Lease)>,
+    /// What the parts have for the GPU, and the textures in lent memory that end with it.
+    frame: Frame,
+    ended: Vec<u32>,
     /// Whether it has submitted anything since the last call of [`Self::tidy`].
     drew: bool,
     /// The shaders of a page and of [`DISPLAY_WGSL`](display::DISPLAY_WGSL).
@@ -57,7 +60,7 @@ impl Gpu {
             commands: vec![],
             bytes: vec![],
         };
-        Renderer::make(&mut frame, shaders[0], Format::Bgra8Unorm, KIT);
+        Renderer::make(&mut frame, shaders[0], Format::Bgra8Unorm, KIT, true);
         submissions.submit(&mut device, &frame);
         Self {
             device,
@@ -68,9 +71,15 @@ impl Gpu {
                 idle: vec![],
                 next: TILES,
                 leaving: vec![],
+                keeps: keeps(),
             },
             lent: HashMap::new(),
             returning: vec![],
+            frame: Frame {
+                commands: vec![],
+                bytes: vec![],
+            },
+            ended: vec![],
             drew: false,
             shaders,
             asked,
@@ -78,12 +87,18 @@ impl Gpu {
         }
     }
 
+    /// Makes what the first tile that is drawn in the colours of a display takes (D11).
+    pub fn prepare_display(&mut self) {
+        self.display.create(&mut self.frame, self.shaders[1]);
+        self.flush();
+    }
+
     /// The tiles of one more page.
     pub fn tiles(&mut self) -> Tiles {
         let first = FIRST + self.renderers * RANGE;
         self.renderers += 1;
         let renderer = Renderer::new(self.shaders[0], Format::Bgra8Unorm, first);
-        Tiles::new(renderer.with(KIT).on(self.asked))
+        Tiles::new(renderer.with(KIT).on(self.asked).packed())
     }
 
     /// Hears what the GPU has done. Gives the number of the last work that is.
@@ -100,11 +115,20 @@ impl Gpu {
         done
     }
 
-    /// Gives the number of this work.
-    fn draw(&mut self, frame: &Frame) -> u64 {
-        self.submissions.submit(&mut self.device, frame);
-        self.drew = true;
-        self.device.completion_serial().0
+    /// Gives the GPU what the parts have for it since the last call, as one piece of work. The driver
+    /// takes memory for each, and the device waits for the first of a few.
+    pub fn flush(&mut self) {
+        if !self.frame.commands.is_empty() {
+            self.submissions.submit(&mut self.device, &self.frame);
+            self.drew = true;
+            self.frame.commands.clear();
+            self.frame.bytes.clear();
+        }
+        let last = self.device.completion_serial().0;
+        for texture in self.ended.drain(..) {
+            let lease = self.lent.remove(&texture);
+            self.returning.extend(lease.map(|lease| (last, lease)));
+        }
     }
 
     /// Gives the memory of a picture to the texture that the next frame makes with this handle.
@@ -114,21 +138,14 @@ impl Gpu {
         self.lent.insert(texture, lease);
     }
 
-    /// Takes back the memory of textures that ended, once the GPU has done what it was given.
+    /// Takes back the memory of textures that ended, once the GPU has done the next piece of work.
     pub fn take_back(&mut self, textures: Vec<u32>) {
-        let last = self.device.completion_serial().0;
-        for texture in textures {
-            let lease = self.lent.remove(&texture);
-            self.returning.extend(lease.map(|lease| (last, lease)));
-        }
+        self.ended.extend(textures);
     }
 
-    /// Has the GPU do commands that draw nothing.
+    /// Adds commands that draw nothing to the next piece of work.
     pub fn submit(&mut self, commands: Vec<Command>) {
-        if !commands.is_empty() {
-            let bytes = vec![];
-            self.draw(&Frame { commands, bytes });
-        }
+        self.frame.commands.extend(commands);
     }
 
     /// Draws tiles in the colours of the window from now on, which its display shows as they are. Whether
@@ -170,7 +187,8 @@ impl Gpu {
 
     /// Whether there is memory left that [`Self::tidy`] can let the system have.
     pub fn waits(&self) -> bool {
-        !self.textures.leaving.is_empty() || self.display.waits() || self.drew
+        let pictures = !self.lent.is_empty() || !self.returning.is_empty();
+        pictures || !self.textures.leaving.is_empty() || self.display.waits() || self.drew
     }
 
     /// Lets the system have the memory that nothing on the screen needs. Whether to call it again a
@@ -181,11 +199,18 @@ impl Gpu {
             let ended = self.display.rest();
             self.submit(ended);
         }
-        self.textures.let_go() || self.display.waits() || drew
+        self.flush();
+        self.frame.bytes = vec![];
+        // The GPU has nothing to do for a frame that only ends textures.
+        self.poll();
+        let returns = !self.returning.is_empty();
+        self.textures.let_go() || returns || self.display.waits() || drew
     }
 
     /// Lets the system have the memory of what every part has shown, once each is hidden.
     pub fn hide(&mut self) {
+        self.flush();
+        self.frame.bytes = vec![];
         self.device.trim();
         // The window system reads none of them either.
         for (at, _) in self.textures.leaving.drain(..) {
@@ -204,6 +229,18 @@ struct Textures {
     /// Those whose memory the system may take once the window system no longer reads them, and when
     /// no layer showed them any more.
     leaving: Vec<(u32, Instant)>,
+    /// How many pixels of them are kept.
+    keeps: i64,
+}
+
+/// A thirty-second of the machine's memory. The system takes it before it takes any that is in use.
+fn keeps() -> i64 {
+    // SAFETY: Both are public in Foundation, which every app links, and have these types.
+    let memory: u64 = unsafe {
+        let info: Retained<NSObject> = msg_send![class!(NSProcessInfo), processInfo];
+        msg_send![&info, physicalMemory]
+    };
+    (memory / 32 / 4) as i64
 }
 
 struct Held {
@@ -252,6 +289,10 @@ struct Planning<'a> {
 }
 
 impl Memory for Planning<'_> {
+    fn keeps(&self) -> i64 {
+        self.textures.keeps
+    }
+
     fn target(&mut self, size: [u32; 2]) -> Handle<TextureView> {
         let textures = &mut *self.textures;
         let ready = |at: &u32| {
@@ -447,7 +488,7 @@ impl Layers {
         ));
     }
 
-    /// Plans a refresh over `ground`, draws what it asks for and shows what is drawn.
+    /// Plans a refresh over `ground` and shows what is drawn. [`Gpu::flush`] draws what it asks for.
     /// Gives the plan, whose layers are those shown. `carrier` gives the layer that a scroller's view
     /// moves and clips its content with, if any, and where that content begins in the root, in points.
     /// `parts` has the root of each of [`Page::apart`](exact_uniform::Page) that is shown.
@@ -462,7 +503,9 @@ impl Layers {
     ) -> Plan {
         self.hear(tiles, gpu.poll());
         while let Some(frame) = tiles.feed() {
-            gpu.draw(&frame);
+            gpu.flush();
+            gpu.submissions.submit(&mut gpu.device, &frame);
+            gpu.drew = true;
             tiles.reuse(frame);
         }
         let mut memory = Planning {
@@ -474,22 +517,23 @@ impl Layers {
             },
             made: vec![],
         };
-        let mut plan = tiles.plan(self.size, ground, scrolled, &mut memory);
+        let frame = &mut gpu.frame;
+        let before = frame.commands.len();
+        let (plan, number) = tiles.plan_in(frame, self.size, ground, scrolled, &mut memory);
         let made = memory.made;
-        if let Some((number, mut frame)) = plan.frame.take() {
-            let draws = frame.commands.contains(&Command::EndRenderPass);
+        if let Some(number) = number {
+            let draws = frame.commands[before..].contains(&Command::EndRenderPass);
             let Textures { held, next, .. } = &mut gpu.textures;
             let size = |at| held.get(&at).map(|held: &Held| held.size);
-            gpu.display.convert(&mut frame, size, || {
+            gpu.display.convert(frame, before, size, || {
                 *next += 1;
                 *next - 1
             });
-            frame.commands.splice(0..0, made);
-            let work = gpu.draw(&frame);
+            frame.commands.splice(before..before, made);
             if draws {
-                self.flying.push_back((number, work));
+                let next = gpu.device.completion_serial().0 + 1;
+                self.flying.push_back((number, next));
             }
-            tiles.reuse(frame);
         }
         gpu.take_back(tiles.returned());
         self.show(gpu, &plan.layers, ground, carrier, parts);

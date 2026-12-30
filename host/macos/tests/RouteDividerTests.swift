@@ -1,11 +1,14 @@
 import AppKit
 
+func macProbeFailure(_ reason: CFString) { fatalError(reason as String) }
+
 let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [
   1: (440, 390, 610), 3: (300, 220, 420),
 ]
 
 struct Snapshot {
   struct Entry {
+    var paneWidthRequested = false
     var outlet: UInt32 = 0, modal_group = 0, column = 0, node: UInt32 = 1, route: UInt32 = 1
   }
   var entries = [Entry(), Entry(column: 1, node: 2, route: 2)]
@@ -16,6 +19,8 @@ struct Snapshot {
 @MainActor func macSetSplitWidth(_ host: SessionView, _ route: UInt32, _ width: UInt32) -> Int32 {
   if host.queueFull { return -2 }
   precondition(route == 1)
+  host.posts.append(width)
+  if host.delayed { return 1 }
   host.views[1]?.setFrameSize(NSSize(width: Int(width), height: 16))
   return 1
 }
@@ -23,6 +28,10 @@ struct Snapshot {
 @MainActor func appOpenDialogsCount(_ host: SessionView) -> Int { host.dialogs }
 
 final class SessionView: NSView {
+  var key: String?
+  var posts = [UInt32]()
+  var delayed = false
+  func splitKey(_ route: UInt32) -> String? { route == 1 ? key : nil }
   var dialogs = 0
   override var acceptsFirstResponder: Bool { true }
   func restoreRootResponder() {
@@ -55,6 +64,31 @@ struct RouteDividerTests {
   @MainActor static func main() {
     _ = NSApplication.shared
     let frame = NSRect(x: 0, y: 0, width: 1200, height: 600)
+    for (stored, expected) in [(100, UInt32(390)), (800, 610)] {
+      let host = SessionView(frame: frame)
+      let key = UUID().uuidString
+      host.key = key
+      UserDefaults.standard.set(stored, forKey: key + ".width")
+      defer { UserDefaults.standard.removeObject(forKey: key + ".width") }
+      host.addSubview(host.views[1]!)
+      host.views[1]!.frame = CGRect(x: 0, y: 0, width: 440, height: 16)
+      host.routeRoots.entries[0].paneWidthRequested = true
+      host.take()
+      precondition(!host.routeDividers.restore(), "the visit owns the width")
+      precondition(host.hitTest(NSPoint(x: 440, y: 200)) as? MacDividers == nil)
+      host.routeRoots.entries[0].paneWidthRequested = false
+      host.delayed = true
+      host.outlet.size.width = 720
+      host.take()
+      precondition(host.routeDividers.restore())
+      host.routeDividers.retry()
+      precondition(host.posts == [min(expected, 480)], "duplicate posts \(host.posts)")
+      host.outlet.size.width = 1200
+      host.take()
+      host.routeDividers.retry()
+      precondition(host.posts == (expected > 480 ? [480, expected] : [expected]))
+      precondition(UserDefaults.standard.integer(forKey: key + ".width") == stored)
+    }
     let window = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }

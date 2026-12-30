@@ -420,8 +420,29 @@ cargo run --locked --manifest-path game/Cargo.toml -p exact-game-greybox --examp
 [The example](examples/platform_loop.rs) supplies a clock, a recording device
 and two successive surface IDs. It prints the record a HUD would read,
 `{"beacons":{"beacons":1}}` after the player lights the beacon. The recorder
-validates the commands without opening a window. Windows still needs a
-presentation adapter and a Contract HUD.
+validates the commands without opening a window.
+
+To present the picture in a desktop window, run
+
+```sh
+cargo run --locked --manifest-path game/Cargo.toml -p exact-game-greybox --example platform_window
+```
+
+[The window example](examples/platform_window.rs) selects D3D12 on Windows
+and runs on Metal on macOS. It uses wgpu 31 and a BGRA8 unorm swap chain.
+The caller creates the window, device and queue, then gives
+`WgpuDevice::from_device` clones of the instance, adapter, device and queue.
+This uses baseline capabilities and installs Exact's device loss and error
+callbacks. After a picture commits, sample `presented_view()` on the same
+queue before the next submission. The caller draws it into the swap chain
+and calls `present`. This path takes wgpu handles. It cannot import a raw
+D3D12 device or run a Contract HUD. The Windows app preview still refuses
+a world canvas.
+
+Walk with WASD, press E near a beacon and watch the record in the terminal.
+P pauses and resumes. Append `-- --smoke` to exercise pause, minimise and
+restore automatically. The check holds D across the change, waits for
+a picture with movement stopped and exits.
 
 Run platform callbacks and handle Pause and Resume in the outer loop.
 A command queued for the next game tick cannot resume a stopped clock.

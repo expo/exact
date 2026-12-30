@@ -447,3 +447,75 @@ fn a_text_control_takes_only_its_own_letter_spacing() {
         nodes.map(|node| f32::from_bits(s.computed_style(node).unwrap().typography().spacing));
     assert_eq!(spacings, [2., 0., 0., 3.]);
 }
+
+#[cfg(exact_text_limit)]
+#[test]
+fn a_text_limit_leaves_a_menu_its_platform_font() {
+    use crate::layout_seam::LayoutKind::{Container, Image, Select, Text};
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(alloc::boxed::Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let (group, menu, text, image) = s
+        .turn(|t| {
+            let mut node = |parent, kind| {
+                t.layout_node(
+                    "",
+                    parent,
+                    kind,
+                    Constraints::default(),
+                    StyleSite::default(),
+                )
+            };
+            let group = node(None, Container)?;
+            let menu = node(Some(group), Select)?;
+            let text = node(Some(group), Text)?;
+            let image = node(Some(group), Image)?;
+            t.set_body_font(&[group], BodyFont::from_points(31.).unwrap())?;
+            Ok((group, menu, text, image))
+        })
+        .unwrap();
+    let limit = Some(StyleOperand::Value(StyleValue::Keyword(4)));
+    s.turn(|t| t.set_style_value(group, StylePropId::MAX_TEXT_SIZE, limit))
+        .unwrap();
+    for id in [menu, text, image] {
+        let style = s.computed_style(id).unwrap();
+        assert_eq!(style.font_size, 17 * 64);
+        assert_eq!(style.text.font(), id != menu);
+    }
+    // A fixed size still wins when it happens to match the limited body.
+    let fixed = Some(StyleOperand::Value(StyleValue::Length(17 * 64)));
+    s.turn(|t| t.set_style_value(group, StylePropId::FONT_SIZE, fixed))
+        .unwrap();
+    assert!(s.computed_style(menu).unwrap().text.font());
+}
+
+#[test]
+fn scaled_font_wire_checks_the_role_and_size() {
+    let size = StylePropId::FONT_SIZE;
+    let font = |points: f32| StyleValue::ScaledFont(0, points.to_bits());
+    let ir = StyleIr::compile(&[rule(size, font(20.5))]).unwrap();
+    assert_eq!(
+        StyleIr::decode(&ir.encode().unwrap()).unwrap().rules,
+        ir.rules
+    );
+    for points in [0., -1., f32::INFINITY, f32::NAN] {
+        assert!(StyleIr::compile(&[rule(size, font(points))]).is_err());
+    }
+    assert!(StyleIr::compile(&[rule(size, StyleValue::ScaledFont(u16::MAX, 1))]).is_err());
+    assert!(StyleIr::compile(&[rule(StylePropId::WIDTH, font(20.))]).is_err());
+}
+
+#[test]
+fn report_axis_ignores_visible_travel_beside_clip() {
+    let mut style = ComputedStyle::default();
+    style.display = Display::Flex;
+    style.flex_direction = FlexDirection::Column;
+    assert!(style.report_across((120., 0.)));
+    style
+        .apply(StylePropId::OVERFLOW_Y, StyleValue::Keyword(4), 16.)
+        .unwrap();
+    for travel in [(120., 0.), (0., 50.), (0., 0.)] {
+        assert!(!style.report_across(travel));
+    }
+}

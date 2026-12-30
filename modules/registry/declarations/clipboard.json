@@ -20,6 +20,23 @@
     },
     {
       "activation": true,
+      "answers": "ClipboardImage",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "clipboard.read"
+        }
+      ],
+      "name": "readImage",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "ClipboardImage"
+      },
+      "slice": "paste"
+    },
+    {
+      "activation": true,
       "answers": "ClipboardText",
       "grants": [
         {
@@ -251,6 +268,54 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "ClipboardImage": {
+      "height": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      },
+      "path": {
+        "optional": false,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": null
+          },
+          "kind": "option"
+        }
+      },
+      "type": {
+        "optional": false,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": null
+          },
+          "kind": "option"
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      }
+    },
     "ClipboardItem": {
       "data": {
         "optional": false,
@@ -371,12 +436,14 @@
           "swift/Module.swift",
           "swift/Sanitizer.swift",
           "swift/Write.swift",
+          "swift/PicturePNG.swift",
           "swift/WriteImage.swift"
         ],
         "macos": [
           "swift/Module.swift",
           "swift/Sanitizer.swift",
           "swift/Write.swift",
+          "swift/PicturePNG.swift",
           "swift/WriteImage.swift"
         ]
       },
@@ -442,6 +509,28 @@
       "targetRefusals": {
         "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
         "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+      }
+    },
+    "paste": {
+      "adapterSources": {
+        "ios": [
+          "swift/Module.swift",
+          "swift/Sanitizer.swift",
+          "swift/PicturePNG.swift",
+          "swift/ReadImage.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Sanitizer.swift",
+          "swift/PicturePNG.swift",
+          "swift/ReadImage.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_clipboard_paste",
+      "targetRefusals": {
+        "android": "Use `readImage` on iOS, macOS, Linux and the web. On `android`, omit the Paste picture button.",
+        "windows": "Use `readImage` on iOS, macOS, Linux and the web. On `windows`, omit the Paste picture button."
       }
     }
   },

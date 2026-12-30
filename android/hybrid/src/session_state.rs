@@ -2,6 +2,9 @@
 pub struct Session {
     #[cfg(any(test, exact_android_diagnostics))]
     next_report: u64,
+    /// How many journal lines the log has read.
+    #[cfg(any(test, exact_android_diagnostics))]
+    next_line: usize,
     pub(crate) engine: ActiveEngine,
     #[cfg(exact_native)]
     shown_identity: exact_engine_api::ShownIdentity,
@@ -83,8 +86,10 @@ pub struct Session {
     activity_sends: activities::Waiting,
     #[cfg(exact_local_calls)]
     local_calls: local_calls::LocalCalls,
-    #[cfg(exact_app_http)]
+    #[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
     app_http: app_http::AppHttp,
+    #[cfg(exact_app_library)]
+    app_libraries: app_library::AppLibraryState,
     #[cfg(all(exact_native, exact_transforms))]
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_gradients))]

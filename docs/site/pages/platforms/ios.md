@@ -30,7 +30,22 @@ The sample uses the Simulator’s size, appearance and text settings. Run `contr
 
 Previews that need a separate native link, such as a local Swift provider or `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout. Swift provider setup is unsupported.
 
-In a single-window Contract app on the prebuilt host without a canvas or `app.ts`, try changing `text "Hello world"` to `text "Hello again"`. On save the new text appears in the running session. If the change needs a rebuild, the terminal tells you and the app stays on the current screen. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes.
+In a single-window Contract app on the prebuilt Simulator host without a canvas or `app.ts`, save a change to `text "Hello world"` or to the words a condition displays. In this example, change `review` to `rating` in both branches, save, then tap One.
+
+```contract
+component Reviews:
+  state count = 2
+  action one:
+    count = 1
+  view:
+    column:
+      text (count == 1 ? "1 review" : `${count} reviews`)
+      button "One" press=one
+```
+
+The label changes from “2 reviews” to “2 ratings” when you save. Tapping One shows “1 rating.” Your selected tab, scroll position and field contents stay in the running session.
+
+Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. Press `r` to relaunch or run `exact dev ios` again. Without a terminal, as in a script or an agent’s background job, `exact dev ios` opens the app again by itself, on the page that was open. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes. Live saves work only in the Simulator. On a physical iPhone, build and install the app again. `--lan` shares the web preview.
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator. An app that Exact [links whole](#link-the-whole-app-from-a-checkout) keeps the ID in `app.json`, and replaces an app that `exact build ios` installed with it.
 
@@ -50,6 +65,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 
 - An HTTP data source or `app.ts` in an app that draws a canvas. An app linked whole runs the `app.ts`, but no iOS build sends requests from such an app yet.
 - Swift files outside a declared module.
+- A module of the app that requires `fs.read` or `fs.write`.
 - A [`gesture`](../motion.md#gestures), a drag handle or a reorder list in an app that uses no Swift or Rust provider.
 - [Declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in an app that uses a Swift or Rust provider, including one from a standard package.
 - `scheduleLocal` with [`tapUrl`](../../../@main/modules/PACKAGES.md#exactnotifications), which opens a page of the app from a reminder.
@@ -267,11 +283,11 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - The [`app.launch`](../../../@main/modules/AUTHORING.md#run-a-module-at-launch-on-ios) grant together with `background_tasks`.
 - The [`app.spotlight`](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) grant.
 
-On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` and sign the app separately. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
+On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` for external signing. With a WidgetKit or share extension and no watch app, you can also [sign the build locally](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone). Pass `--provisioning-profile` once for the app and once for each extension. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
 
 For other apps, the default is a device. If the prebuilt host and the module SDK both lack a feature the app uses, such as `audio` or [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), the checkout can still link the app from source. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. Leave out `--host-pack` and `--profile app-drop`. When sounds are the only reason to link from source, `exact build ios` stops with `build.signing-unavailable` and `exact build ios --unsigned` stops with `build.stamp-refused`.
 
-With a host pack or `--profile app-drop`, `audio`, an `app.ts` without the module SDK, Swift files outside a module, collections, canvas worlds, `surfaces`, `wakelock` or `delivery.json` can still require a native build. `exact check ios` accepts what an app linked whole can do. To learn early what a host pack cannot hold, name the pack: `exact check ios --host-pack ../ios-host-device`. When stamping is refused, `exact build ios` stops with `build.stamp-refused`, names the blockers and gives the command that links the app whole from the clone. For a device that command is [`mobile_worker.py ios-payload`](../../../@main/toolchain/guides/store.md#prepare-on-a-mac), which writes an unsigned `.ipa` for a signer such as AppDrop. For an app with its own module, `exact check ios` warns when `exact dev ios` cannot run it, names the reasons and gives the command that [links the whole app](#link-the-whole-app-from-a-checkout).
+With a host pack or `--profile app-drop`, `audio`, an `app.ts` without the module SDK, Swift files outside a module, collections, canvas worlds, `surfaces`, `wakelock` or `delivery.json` can still require a native build. `exact check ios` accepts what an app linked whole can do. To learn early what a host pack cannot hold, name the pack: `exact check ios --host-pack ../ios-host-device`. When stamping is refused, `exact build ios` stops with `build.stamp-refused`, names the blockers and gives the command that links the app whole. For the Simulator that is `exact build ios --sdk simulator` without a host pack, with a CLI built from the clone. For a device it is [`mobile_worker.py ios-payload`](../../../@main/toolchain/guides/store.md#prepare-on-a-mac), which writes an unsigned `.ipa` for a signer such as AppDrop. For an app with its own module, `exact check ios` warns when `exact dev ios` cannot run it, names the reasons and gives the command that [links the whole app](#link-the-whole-app-from-a-checkout).
 
 In `exact dev ios` and stamped apps, a [split](../navigation.md#show-a-list-beside-its-detail) shows both panes on a wide iPad. When the window narrows below `minWidth`, the open message stays on screen and `splitCollapsed` becomes true. With an installed toolchain, `exact dev ios` reinstalls and relaunches a split app when a save changes the app. If an older pack lacks the split presenter, run `exact update` in the app directory or rebuild the pack from a checkout with the command above for your target.
 

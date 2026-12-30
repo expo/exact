@@ -63,6 +63,7 @@ utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?
 
 ## tags
 view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd | id testId role title tabindex | press hover keydown keyup focus blur contextmenu dblclick
+template | id width scale
 text | markup | selectionchange
 image | alt | load
 button | disabled buttonStyle destructive | press
@@ -204,10 +205,11 @@ test "it stays":
   expect text "n" == "1"
 ```
 ### composing a screen
-One main action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`, an empty list's `button` in `EmptyState:`.
+Main action: `buttonStyle="filled"`. `input(type="search")` in `header`, forms in `grouped-form`, an empty list's `button` in `EmptyState:`.
 ```contract
 use DoneMark from "exact:content"
-column(gap=8, padding=8):
-  DoneMark(caption="Mon", done=true)
-  button("Log", popovertarget="log", buttonStyle="filled")
+column:
+  button("Log", popovertarget="d", buttonStyle="filled")
+  box(id="d", popover="auto"):
+    DoneMark(caption="Mon", done=true)
 ```

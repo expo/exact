@@ -295,9 +295,9 @@ pub(super) struct PaneStyleState {
     width: WidthClass,
     /// The pages that then stand in the flow. When one unmounts, the page below it is on top.
     tops: Vec<SlotId>,
-    /// Where the outlet of a split was last laid out, and its width.
+    /// Whether the last split layout hid the first column.
     #[cfg(exact_visit_visible)]
-    outlet: Option<(u32, u32)>,
+    pub(super) first_hidden: bool,
 }
 
 /// Whether a binding of `navigationSplit` can ask for the width of a column.
@@ -364,11 +364,6 @@ impl State {
         self.split_saved_styles.requests.as_ref()?.panes.as_ref()
     }
 
-    #[cfg(exact_visit_visible)]
-    pub(super) fn outlet(&self) -> Option<(u32, u32)> {
-        self.split_saved_styles.outlet
-    }
-
     /// The declared splits, with the widths that mounted visits ask for.
     pub(super) fn split_panes<'a>(
         &'a self,
@@ -413,7 +408,10 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         if self.slot(slot) == Some(&hidden) {
             return None;
         }
-        Some(self.write_slot(slot, hidden, now, false).map(|()| slot))
+        Some(
+            self.write_slot(slot, hidden, now, Default::default())
+                .map(|()| slot),
+        )
     }
 
     /// Dirty visits a proposed user move would remove.
@@ -935,6 +933,10 @@ pub(super) fn route_columns(
     turn: &mut Turn<'_>,
     geom: ViewportGeometry,
 ) -> Result<(), CoreFault> {
+    #[cfg(exact_visit_visible)]
+    {
+        state.split_saved_styles.first_hidden = false;
+    }
     let has_splits = !plan.route_splits.is_empty();
     let plain = state.split_saved_styles.plain(plan);
     let changed = state.split_saved_styles.stack_changed(turn, Some(geom));
@@ -1128,10 +1130,6 @@ pub(super) fn route_columns(
                 }
             }
         }
-        #[cfg(exact_visit_visible)]
-        {
-            state.split_saved_styles.outlet = Some((outlet_x, outlet_w));
-        }
         let rtl = turn.is_rtl(primary_outlet);
         let active = active_split_layout(
             &router,
@@ -1143,6 +1141,10 @@ pub(super) fn route_columns(
             rtl,
             !outlet_placeholders.is_empty(),
         );
+        #[cfg(exact_visit_visible)]
+        {
+            state.split_saved_styles.first_hidden = !active.columns[0].visible;
+        }
         if active.columns.len() == 1 {
             // A compact pane keeps its authored layout. Only its container
             // units need the width of a constrained navigation outlet.

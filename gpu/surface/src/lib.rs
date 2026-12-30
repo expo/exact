@@ -69,6 +69,10 @@ impl std::error::Error for Refusal {}
 /// A drawing that lives as long as its `canvas`. Every call is made on the surface's own
 /// frame thread, so the type needs no locks and need not be `Send`.
 pub trait Surface: Sized {
+    /// A generated canvas with bindings timestamped on the display clock uses that same
+    /// origin for View::time and Next::At.
+    #[doc(hidden)]
+    const DISPLAY_CLOCK: bool = false;
     /// The arguments that the `canvas` passes, all of them. The build refuses a `canvas` that
     /// passes others.
     const ARGS: &'static [Arg] = &[];
@@ -127,6 +131,13 @@ pub struct Cx {
     glyphs: Box<dyn Fn() -> Box<dyn Glyphs> + Send>,
 }
 impl Cx {
+    /// Open an `app:/data/` file read-only on Windows. The app must declare an
+    /// `fs.read` grant covering the path. Drop the handle after decoding a capture.
+    #[cfg(any(windows, test, feature = "test-files"))]
+    pub fn open_granted_file(&self, name: &str) -> Result<std::fs::File, Refusal> {
+        self.link.open_granted_file(name)
+    }
+
     /// Calls the action that `message=` names on the `canvas`, once for each text and in the
     /// order sent. It never waits: with no room for the text it answers [`Full`].
     pub fn send(&mut self, text: impl Into<String>) -> Result<(), Full> {
@@ -200,5 +211,45 @@ impl Waker {
     }
     pub(crate) fn woken(&self) -> bool {
         self.0.woken.load(SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawer_opens_the_source_through_its_own_mount() {
+        struct Editor;
+        impl Surface for Editor {
+            const ARGS: &'static [Arg] = &[Arg::string("source")];
+            const PIPELINES: &'static [Pipeline] = &[];
+            fn new(_: &mut Cx) -> Result<Self, Refusal> {
+                Ok(Self)
+            }
+            fn args(&mut self, args: &Args, cx: &mut Cx) -> Result<(), Refusal> {
+                let file = cx.open_granted_file(args.string("source")?)?;
+                assert_eq!(
+                    std::io::read_to_string(file).unwrap(),
+                    include_str!("../Cargo.toml")
+                );
+                Ok(())
+            }
+            fn device(&mut self, _: &mut Gpu<'_>) -> Result<(), Refusal> {
+                Ok(())
+            }
+            fn draw(&mut self, _: &View, _: &mut Gpu<'_>) -> Result<Next, Refusal> {
+                Ok(Next::Rest)
+            }
+        }
+        let args = Args::default().with_string("source", "app:/data/source");
+        let mut other = Stage::<Editor>::new().unwrap();
+        let mut editor = Stage::<Editor>::new().unwrap();
+        editor.set_file_opener(|name| {
+            assert_eq!(name, "app:/data/source");
+            std::fs::File::open("Cargo.toml").map_err(|e| e.to_string().into())
+        });
+        editor.args(&args).unwrap();
+        assert!(other.args(&args).is_err());
     }
 }

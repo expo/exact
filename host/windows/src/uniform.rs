@@ -11,12 +11,12 @@ use display::{
     Calls, Frame, Rect,
 };
 use exact_scene::{exgl, flag, GlyphLines, Kind};
-use exact_uniform_windows as uniform;
+use exact_uniform_windows::{self as uniform, Look, State};
 pub(crate) use present::Presenter;
 use sheets::Sheets;
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     ops::Range,
     rc::Rc,
     sync::{Arc, Mutex},
@@ -125,6 +125,11 @@ pub(crate) struct Uniform {
     pub scale: f32,
     /// The images that show one of the system's symbols, which the host draws.
     symbols: HashSet<u32>,
+    /// What the page shows otherwise while an element is in a state, those states, and the ones that it was
+    /// last shown in.
+    looks: Vec<Look>,
+    states: BTreeSet<(State, u32)>,
+    shown: Vec<(State, u32)>,
 }
 
 impl Uniform {
@@ -141,6 +146,9 @@ impl Uniform {
             presenter: None,
             scale: dpi as f32 / 96.,
             symbols: HashSet::new(),
+            looks: Vec::new(),
+            states: BTreeSet::new(),
+            shown: Vec::new(),
         }
     }
 
@@ -160,6 +168,28 @@ impl Uniform {
         self.symbols = symbols.map(|row| row.node).collect();
         self.links.clear();
         self.sheets.begin();
+        self.looks = looks(host, host.palette());
+        let states = self.looks.iter();
+        self.states = states.map(|look| (look.state, look.element)).collect();
+    }
+
+    /// Whether the page shows a node otherwise under the pointer.
+    pub fn hovers(&self, id: u32) -> bool {
+        self.states.contains(&(State::Over, id))
+    }
+
+    /// Whether elements that the page then shows otherwise came into a state, or left one.
+    pub fn turns<C: Calls>(&self, host: &Host<C>) -> bool {
+        self.presenter.is_some() && self.now(host) != self.shown
+    }
+
+    /// The states that change the page now.
+    fn now<C: Calls>(&self, host: &Host<C>) -> Vec<(State, u32)> {
+        let over = host.hovered().iter().map(|node| (State::Over, *node));
+        let keyed = host.view().focus.map(|node| (State::Keyed, node));
+        let held = host.active().map(|node| (State::Held, node));
+        let all = over.chain(keyed).chain(held);
+        all.filter(|state| self.states.contains(state)).collect()
     }
 
     /// Whether the renderer draws what this node shows.
@@ -270,8 +300,7 @@ impl Uniform {
             layers: &layers,
             links: &made.links,
             faded: &faded,
-            // The host has no states of `:hover` or `:active` to draw.
-            looks: &[],
+            looks: &self.looks,
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
@@ -305,6 +334,7 @@ impl Uniform {
         });
         let storeys = storeys.collect();
         self.made = Some(made);
+        self.shown = self.now(host);
         let items = (0..scene.node_count()).filter_map(|place| scene.item_at(place));
         let scrollers = items.filter(|item| item.node.flags & flag::SCROLLS != 0);
         let scrolled = scrollers.map(|item| {
@@ -317,6 +347,7 @@ impl Uniform {
                 size: [width, height],
                 storeys,
                 scrolled: scrolled.filter(|(_, by)| *by != [0; 2]).collect(),
+                states: self.shown.clone(),
             },
         }
     }
@@ -339,6 +370,29 @@ impl Uniform {
         });
         !std::mem::take(new).is_empty()
     }
+}
+
+/// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
+fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
+    let scene = host.snapshot();
+    let role = |role| {
+        let role = exact_scene::ColourRole::of(role)?;
+        palette.role(role).map(|colour| [colour; 2])
+    };
+    let mut looks = uniform::hovered(scene, role);
+    for (node, meta) in &host.companion().nodes {
+        if let Some(held) = meta.held.as_deref() {
+            for (state, row) in [(State::Keyed, held.focus), (State::Held, held.press)] {
+                looks.extend(Look::of(scene, state, *node, &row, role));
+            }
+        }
+    }
+    if palette.contrast().is_some() {
+        // The system's colours replace the app's in each state too.
+        looks.retain(|look| look.fades().is_some());
+    }
+    looks.sort_by_key(|look| look.node);
+    looks
 }
 
 /// Measures the page's text in the fonts that the renderer draws.

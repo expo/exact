@@ -67,6 +67,8 @@ macro_rules! launch_jni {
 mod activities;
 #[cfg(exact_app_http)]
 mod app_http;
+#[cfg(exact_app_library)]
+mod app_library;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -615,7 +617,12 @@ unsafe fn create_with_kept_and_ibc_inner(
         return 0;
     };
     #[cfg(exact_rust_sources)]
-    let inputs = inputs.with_linked_sources(sources, wake);
+    let inputs = inputs.with_linked_sources(
+        sources,
+        wake,
+        #[cfg(exact_query_files)]
+        window::query_folders(env, waker),
+    );
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     let booted = {
         let (vm, measurer) = (measure.vm, measure.measurer);

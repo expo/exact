@@ -454,7 +454,13 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
             &body, "nil";
     }
-    emit_activity_hooks(out, activity, scenes, hooks.restoration_lookup);
+    emit_activity_hooks(
+        out,
+        activity,
+        scenes,
+        hooks.restoration_lookup,
+        hooks.state_only_scene,
+    );
     let split = hooks.presents_splits();
     let widths = || {
         let entries = hooks
@@ -503,7 +509,13 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     }
 }
 
-pub fn emit_activity_hooks(out: &mut String, activity: bool, scenes: bool, lookup: bool) {
+pub fn emit_activity_hooks(
+    out: &mut String,
+    activity: bool,
+    scenes: bool,
+    lookup: bool,
+    state_only: bool,
+) {
     if activity {
         let host = swift(lookup, "RestoringWindowHost", "WindowHost");
         let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
@@ -514,10 +526,10 @@ pub fn emit_activity_hooks(out: &mut String, activity: bool, scenes: bool, looku
         activity || scenes, "drainWindowIntents()" =>
             if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
         activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
-        activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
-            "ensureWindowHost().exportRestorationActivity(self)", "nil";
-        activity, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
-            "ensureWindowHost().restoreActivity(self, activity)", "false";
+        activity || state_only, "exportWindowRestorationActivity() -> NSUserActivity?" =>
+            if state_only { "SceneRecord.export(self)" } else { "SceneRecord.export(self, target: ensureWindowHost().committedTargetId)" }, "nil";
+        activity || state_only, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
+            if state_only { "SceneRecord.restore(self, activity)" } else { "ensureWindowHost().restoreActivity(self, activity)" }, "false";
         activity, "isWindowAtURL(_ url: String) -> Bool" => "ensureWindowHost().committedWebpageURL == url", "false";
     }
 }
@@ -753,7 +765,7 @@ func lendPixels(_ view: UIView, from source: UIView) {
   if routed, loadedRoutes(view)?.insets.below_bar == true { return false }
   if readsNativeHierarchy(view, routed: routed) { return true }
   guard let routes = loadedRoutes(view) else { return false }
-  return routes.hasFit || (routes.insets.controller && (!routed || routes.insets.routed))
+  return routes.hasFit || ("#, super::swift(live_only, "routes.insets.controller && ", ""), r#"(!routed || routes.insets.routed))
 }
 "#];
         live || (owner && hooks.window_host && insets.routed && !insets.below_bar) =>
@@ -790,6 +802,7 @@ func groupedMargin(_ view: SessionView) -> UInt32 {
 }
 "#];
         policy.keep_height => [&reader("keepsViewportHeight", true)];
+        live || insets.glass => [&inset_reader("readsGlassAvailability", "glass", true)];
         live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
         hooks.snap && policy.snap_changes => [
@@ -1226,6 +1239,45 @@ pub const SCROLL_EDGE_HOOKS: &str = "\
 @MainActor @inline(__always) func resetRecycledScrollEdge(_ view: SessionView, _ id: UInt32, _ child: UIView) { ScrollEdgeHost.attached(to: view)?.resetRecycled(id, child) }\n\
 @MainActor @inline(__always) func closeScrollEdgeHost(_ view: SessionView) { ScrollEdgeHost.detach(from: view) }\n";
 
+pub(crate) fn attach_text_selection(
+    hooks: &mut super::SwiftHooks,
+    plan: &exact_plan::Plan,
+    reloadable: bool,
+    sources: &mut Vec<PathBuf>,
+) {
+    let articles = reloadable || selection::selectable_articles(plan);
+    if articles {
+        sources.group("selection", &["Article", "ArticleNavigation"]);
+        sources.swift(hooks.tier2_text, "selection/GlyphArticle");
+    }
+    let vertical = reloadable || exact_apple_stamp::classify::vertical_selection(plan);
+    sources.swift(vertical, "vertical/ColumnSelection");
+    if articles || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
+        sources.swift(vertical, "vertical/ColumnReader");
+        sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
+        let links = reloadable
+            || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
+        let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
+        sources.group(
+            "selection",
+            &["ParagraphStorage", "SelectableParagraph", file],
+        );
+        hooks.select_paragraph_reports(plan, reloadable, sources);
+        let undo = reloadable || crate::selection::undo_button(plan);
+        sources.swift(undo, "selection/ParagraphUndo");
+        sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
+        sources.swift(
+            exact_core_plan::atom_press(plan),
+            "selection/PressParagraph",
+        );
+    }
+    if reloadable || selection::selection_labels(plan) {
+        hooks.selected_labels = true;
+        sources.swift(true, "swift/TextSelection");
+        crate::build::swift_link::link_label_layout(sources);
+    }
+}
+
 pub(crate) fn attach_effect_hosts(
     hooks: &mut super::SwiftHooks,
     plan: &exact_plan::Plan,
@@ -1235,33 +1287,7 @@ pub(crate) fn attach_effect_hosts(
 ) {
     let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
     if enabled(exact_core_plan::uses_text_selection) {
-        let articles = reloadable || selection::selectable_articles(plan);
-        if articles {
-            sources.group("selection", &["Article", "ArticleNavigation"]);
-            sources.swift(hooks.tier2_text, "selection/GlyphArticle");
-        }
-        if articles || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
-            sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
-            let links = reloadable
-                || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
-            let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
-            sources.group(
-                "selection",
-                &["ParagraphStorage", "SelectableParagraph", file],
-            );
-            hooks.select_paragraph_reports(plan, reloadable, sources);
-            let undo = reloadable || crate::selection::undo_button(plan);
-            sources.swift(undo, "selection/ParagraphUndo");
-            sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
-            sources.swift(
-                exact_core_plan::atom_press(plan),
-                "selection/PressParagraph",
-            );
-        }
-        if reloadable || selection::selection_labels(plan) {
-            hooks.selected_labels = true;
-            sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
-        }
+        attach_text_selection(hooks, plan, reloadable, sources);
     }
     if enabled(exact_core_link::plan_uses_gradient) {
         sources.group("gradient", &["NativeGradient", "UIKitGradient"]);

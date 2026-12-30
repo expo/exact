@@ -76,7 +76,7 @@ open class ExactActivity : SourcePictureActivity() {
     internal lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
-    private val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
+    internal val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
     private var nativeViewHost: NativeViewHostSlot? = null
     internal lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
@@ -113,6 +113,8 @@ open class ExactActivity : SourcePictureActivity() {
     private val widgets: WidgetSlot? = if (WIDGET_VALUES) widgetHost(this, ::readPlaced) else null
     private val liveUpdates: LiveUpdateSlot? =
         if (LIVE_UPDATES) liveUpdateHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
+
+    private val keptPage: PageSlot? = if (APP_CODE_DEV) keptPage(this) else null
 
     private var streams: StreamSlot? = null
 
@@ -202,6 +204,7 @@ open class ExactActivity : SourcePictureActivity() {
         isRootedWindow = launchSpec.isRooted
         val initialUrl = launchSpec.initialUrl
         val savedNav = savedInstanceState?.getByteArray("exact_nav")
+            ?: if (APP_CODE_DEV && intent.hasExtra(EXTRA_KEEP_PAGE)) keptPage?.read() else null
         if (appHost != null) {
             windowSessionId = appHost.nextSessionId()
             appHost.registerActivity(windowSessionId, this)
@@ -289,6 +292,7 @@ open class ExactActivity : SourcePictureActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
+                if (APP_CODE && !owner.isClosed()) installAppCode(h, this@ExactActivity, waker, nowMs())
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
                 drainOwner()
@@ -330,6 +334,10 @@ open class ExactActivity : SourcePictureActivity() {
             },
             onLocalScroll = { syncOverlays() },
         )
+        if (TRACK_OVERFLOW) scene.trackScrollMotion { node ->
+            val canvas = canvasOf(node)
+            canvas.personScrolls(node.id) != null || canvas.movingScroll == node.id
+        }
         if (LIST_PLACEMENT) scene.placements.attach({ report ->
             owner.post {
                 val h = sessionHandle
@@ -524,6 +532,7 @@ open class ExactActivity : SourcePictureActivity() {
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
+            hideLateSplash(window) { splashExit.hasPage }
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
                 splashExit.handoff(separateWindow) {
@@ -1058,6 +1067,7 @@ open class ExactActivity : SourcePictureActivity() {
             }
         }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
+        if (APP_CODE_DEV && delta != null && isPrimaryWindow) keptPage?.write(h)
         deadlineWake.syncOnOwner(h)
         if (WIDGET_VALUES && !activityResumed) saveWidgetValues(this, h)
         val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
@@ -1397,6 +1407,8 @@ open class ExactActivity : SourcePictureActivity() {
         /** An activity whose application is no [ExactAppHost] makes an app of its own for these features. */
         private const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS || COLLECTION
         const val EXTRA_EXACT_URL = "exact_url"
+        /** `exact dev` starts the app again at the page that it showed. */
+        const val EXTRA_KEEP_PAGE = "exact_keep_page"
         const val EXTRA_EXACT_ROOTED = "exact_rooted"
         const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"
         const val NATIVE_EVENT_FOCUS = 4

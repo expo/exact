@@ -1,4 +1,5 @@
 AccessSetsStubKt.class
+AppCodeStubKt.class
 AppDownloadStubKt.class
 AppHttpStubKt.class
 AppSchemeStubKt.class
@@ -7,6 +8,7 @@ AtomsStubKt.class
 BorderPatternStubKt.class
 BoundDashesStubKt.class
 BoundShapesStubKt.class
+BoxListsStubKt.class
 BoxShadowStubKt.class
 ButtonValueStubKt.class
 CanvasCaptureStubKt.class
@@ -102,6 +104,7 @@ PressDetailStubKt.class
 PressFeedbackStubKt.class
 ProgressStubKt.class
 PullRefreshStubKt.class
+QueryFoldersStubKt.class
 RefusalsStubKt.class
 RevealResultsStubKt.class
 RoundedClipsStubKt.class

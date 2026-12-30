@@ -7,7 +7,7 @@ fn uikit_links(column: StyleColumn) -> exact_core_plan::Links {
 }
 
 #[test]
-fn file_listeners_and_switch_press_need_no_carried_properties() {
+fn file_listeners_and_toggle_presses_need_no_carried_properties() {
     let plan = contract::compile(
         r#"component App:
   state cancelled = false
@@ -21,6 +21,8 @@ fn file_listeners_and_switch_press_need_no_carried_properties() {
       input type="file" error=failed aria-label="Retry"
       input type="checkbox" switch press=stop aria-label="Stop"
       input type="checkbox" switch aria-label="Unbound"
+      input type="checkbox" press=stop aria-label="Stop"
+      input type="checkbox" aria-label="Unbound"
 "#,
     )
     .unwrap();
@@ -53,6 +55,8 @@ fn file_listeners_and_switch_press_need_no_carried_properties() {
             (Kind::File, Some(256)),
             (Kind::Switch, Some(128)),
             (Kind::Switch, None),
+            (Kind::Checkbox, Some(128)),
+            (Kind::Checkbox, None),
         ]
     );
 }

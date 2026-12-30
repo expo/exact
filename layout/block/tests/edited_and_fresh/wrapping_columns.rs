@@ -388,7 +388,7 @@ fn a_grid_of_as_many_rows_as_fit_follows_the_height_of_a_stretched_row() {
 
 /// Checks the widths of a box after the first layout and each edit, and that each is a fresh one.
 #[track_caller]
-fn assert_widths(root: &Node, edits: &[Edit], at: usize, expected: &[f32]) {
+pub fn assert_widths(root: &Node, edits: &[Edit], at: usize, expected: &[f32]) {
     assert_fresh(root.clone(), edits);
     let space = ConstraintSpace::root(
         [Available::Definite(units(320)), Available::MaxContent],
@@ -743,12 +743,18 @@ fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() 
         s.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
         Node(s, images::loaded(4, 2), vec![])
     };
+    // At its own height narrower than the box beside it, which then gives the column its width.
+    let narrow = |image: Node| Node(image.0, images::loaded(2, 4), vec![]);
     let start = |mut node: Node| {
         node.0.align_self = AlignSelf::FlexStart;
         node
     };
     let half = LengthValue::Percent(0.5);
     let flex = || style(Display::Flex);
+    let grown = BoxStyle {
+        flex_grow: 1.,
+        ..sized(auto(), px(40.))
+    };
     for (item, width) in [
         (start(ratio(2., item(0., 20., auto()))), 40.),
         (ratio(2., item(1., 0., auto())), 140.),
@@ -756,6 +762,8 @@ fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() 
         (start(ratio(0.5, item(0., 0., px(40.)))), 0.),
         (image(item(0., 30., auto())), 60.),
         (start(image(item(1., 0., auto()))), 140.),
+        (start(narrow(image(item(1., 30., px(40.))))), 35.),
+        (start(narrow(image(grown))), 35.),
     ] {
         let wide = BoxStyle {
             size: [px(40.), item.0.size[1].clone()],
@@ -766,14 +774,22 @@ fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() 
             size: [auto(), px(80.)],
             ..as_wide_as_its_content(FlexWrap::Wrap)
         };
-        let column = node(wraps, vec![rigid(44., 10.), item]);
         for rows in [1, 2] {
             let around = |inside, _| node(flex(), vec![inside]);
-            let row = (0..rows).fold(column.clone(), around);
-            let page = node(sized(px(300.), auto()), vec![row]);
+            let page = |item: Node| {
+                let column = node(wraps.clone(), vec![rigid(44., 10.), item]);
+                node(
+                    sized(px(300.), auto()),
+                    vec![(0..rows).fold(column, around)],
+                )
+            };
             let at = 3 + rows;
             let edits = [&wide, &own, &wide, &own].map(|s| Edit::Style(at, s.clone()));
-            assert_widths(&page, &edits, at, &[width, 40., width, 40., width]);
+            let widths = [width, 40., width, 40., width];
+            assert_widths(&page(item.clone()), &edits, at, &widths);
+            // The fast path can lay out the column of the first page, before it has a width.
+            let given = Node(wide.clone(), item.1, vec![]);
+            assert_widths(&page(given), &edits[1..], at, &widths[1..]);
         }
     }
 }

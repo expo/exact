@@ -38,7 +38,50 @@ To open one component with sample data, pass the exact name of a Contract `previ
 
 The Mac window uses its own size and system settings. To check the example at its declared size, appearance and text scale, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
 
-The development copy keeps its data where the built app does, in `$HOME/Library/Application Support/<app.id>`.
+By default the development copy shares `$HOME/Library/Application Support/<app.id>` with the built app.
+
+To try a migration, put a copy of the database in a separate folder. From the app directory, run `exact dev macos --data-dir "data copy"`. Before opening the database, have the Swift provider choose its folder in `init(context:)`.
+
+```swift
+let folder = context.developmentDataDirectory ?? installedFolder
+let file = folder.appendingPathComponent("words.sqlite")
+```
+
+Writes to the copy don’t trigger a rebuild. Keep the folder separate from the app’s sources. Quit and run the same command to reopen the migrated copy. Exact checks that the folder exists and can be read and written before launching. A failed check stops the launch. If opening the copy fails, report the error and leave the installed database closed.
+
+Only providers that use this URL change where they store files. The flag leaves settings, Origin and other providers alone. It requires a Mac launch, so omit `--once`. The property is `nil` in release builds and when you use neither `--data-dir` nor preview setup.
+
+To start each preview with its own files, give it a Swift setup function. A provider that uses `context.developmentDataDirectory` can read and write those files as usual. For example, if `Words` reads a comma-separated file called `words`, declare two previews.
+
+```text
+preview "Three words"(setup="words/threeWords"):
+  Words()
+
+preview "Empty"(setup="words/empty"):
+  Words()
+```
+
+Put each function in its own file under the module’s `previews` folder. Exact compiles the selected file as a separate Swift program. It can import system libraries. It receives an empty folder and runs before the app opens any provider.
+
+```swift modules/words/previews/threeWords.swift
+import Foundation
+
+func threeWords(_ folder: URL) throws {
+  try "one,two,three".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+```
+
+```swift modules/words/previews/empty.swift
+import Foundation
+
+func empty(_ folder: URL) throws {
+  try "".write(to: folder.appendingPathComponent("words"), atomically: true, encoding: .utf8)
+}
+```
+
+Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. Layout saves keep the two remaining words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
+
+The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. Only the Mac launcher runs setup. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
 
 ## Window and system version
 
@@ -79,11 +122,13 @@ component App:
 
 ### What a relaunch opens
 
-A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+Relaunching the app without a file or link opens only the main window. It does so whether or not **Close windows when quitting an application** is on in System Settings.
 
 - A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
 - A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
 - The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+
+Opening files from Finder starts a standalone Mac app with one window per file. To use the same reader as your library, set the [`file_handlers` action](../../../@main/contract/reference/APP-JSON.md#macos-document-type) to the reader route, set `launch_handler.client_mode` to `navigate-new` and grant `fs.read doc:/`. A Swift provider with `requires fs.read` can call `try await self.context.readLaunchFile(context, offset: 0, count: 4096)` for the first 4 KiB of a read-only snapshot. A window opened from the library gets `nil`.
 
 ### Tell a quit from a closed window
 
@@ -182,7 +227,9 @@ component App:
       text moved
 ```
 
-The `separator` on Move to draws the line in Message. Inside the submenu, use `hr` for a line and `role="group"` with `aria-label` for a section heading on macOS 14 and later. Press ⌘R to reply or ⌘K to move the message to Trash.
+The `separator` on Move to draws the line in Message. Inside the submenu, use `hr` for a line and `column role="group"` with `aria-label` for a section heading on macOS 14 and later. Press ⌘R to reply or ⌘K to move the message to Trash.
+
+To put independent actions in a [submenu](../interactions.md#open-a-submenu), group their buttons in a named row, such as `row role="group" aria-label="Text size"`. In a route’s native header, the same row shows the buttons side by side until the window gets too narrow. Add `toolbarPlacement="menu"` to the header row to keep the menu at every width.
 
 With `only`, the item takes the button's place. The window has no button, no gap for it and no Tab stop. To dim the item, set `disabled`. To remove it, put the button inside `if`. iOS, Android and the web draw the button, and Linux and Windows refuse the word. To write the button for the Mac alone, put it inside `if page.platform == "macos":`, with `page` from `exactPage()`.
 
@@ -205,7 +252,7 @@ For an app that lives in the menu bar, put `-exact-menu="status"` on a button an
 - `automatic` starts the app as an accessory. It becomes a regular app while an ordinary window is open, and an accessory again when no such window is left.
 - An app whose collection has [`partition account`](../sign-in.md#keep-records-per-account) takes only `regular`. `exact check macos` refuses the other two.
 
-With `accessory` or `automatic`, the main window starts hidden if the first page has an enabled status button. Call `focus()` in an action to show it. Without such a button, the window opens at launch.
+With `accessory` or `automatic`, the main window starts hidden if the first page has an enabled status button. Call `focus()` in an action to show it. Without such a button, the window opens at launch. With `automatic`, a file opened from Finder always gets a visible reader window. Closing it ends that reader’s session.
 
 With `automatic`, minimized windows, tabs and document windows count as open. Panels, popovers, sheets and a main window that is hidden behind its status item do not.
 
@@ -358,6 +405,23 @@ exact build macos --release --profile direct --dmg \
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 
+For the Mac App Store, set `categories` in `app.json`, for example `"categories": ["productivity"]`. Exact writes the first category it recognizes for Apple platforms to `LSApplicationCategoryType`. Use a Mac App Store profile and the two signing identities for the same team.
+
+```sh
+exact build macos --release --profile app-store \
+  --sign-identity "Apple Distribution: Example (TEAMID)" \
+  --installer-identity "3rd Party Mac Developer Installer: Example (TEAMID)" \
+  --provisioning-profile Notes.provisionprofile
+```
+
+Find the installer identity with `security find-identity -v -p basic`. The build embeds the checked profile, verifies that the installer and app signatures belong to the same team and writes a signed `.pkg` beside the app (`result.pkg` with `--json`). Check it with `pkgutil --check-signature Notes.pkg`. Omit notarization flags and `--dmg`. Submit the package yourself with [Transporter](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution). We have not verified Apple’s validation or App Review with a team’s store profile.
+
+With `--release --profile app-store`, Exact turns on [App Sandbox](https://developer.apple.com/documentation/security/app-sandbox). macOS keeps the app's database and other private files in its container. A direct build's existing data stays outside that container. Plan how to transfer it before switching distribution.
+
+Exact derives outgoing and incoming network access from requests and listeners, camera and microphone access from the grants of selected providers, and access to user-selected files from file inputs, document grants and workspaces. The Apple transport for `exact:http` listens on loopback to connect to the approved address. Apps that link it need both network entitlements. The store build omits the MCP relay. A store that declares `host.macos.mcpHttp` gets incoming access for its own loopback listener.
+
+Remove helper mappings, `process.run` and `delivery.json` or use `--profile direct`. A widget extension needs its own store profile. Remove `host.macos.widgetBundle` for a store build or sign the app and widget separately outside Exact.
+
 Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Declare the capabilities your module requires and approve them in `app.json` under `grants`.
 
 For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`.
@@ -370,7 +434,15 @@ exact build macos --release --profile direct \
   --provisioning-profile Notes.provisionprofile
 ```
 
+Exact checks a Mac App Store profile in the same way.
+
 To sign externally, inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+
+### Add a desktop widget
+
+Declare [a widget in app.json](../../../@main/contract/reference/APP-JSON.md#mac-widgets) and write its component in Contract. The Mac build generates a WidgetKit extension for the desktop and Notification Center. Include at least one system family, such as `systemSmall`.
+
+Set `refresh` to a root value to publish changes from the running app. The app and extension need a shared App Group. To calculate a timeline independently of the app, export a function of the same name from a grant-free `app.ts`. A signed-in refresh needs `requiresSecrets` and profiles for both the app and the extension. Run `exact check macos` to check the component and the timeline.
 
 ### Keep a secret on the Mac
 
@@ -526,7 +598,8 @@ Send one JSON object per connection, on one line. The reply is one line of JSON.
 
 | Command | Result |
 | --- | --- |
-| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet, dialog or popover in front if it has a window of its own. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the page (the default, `"scope":"page"`), or of the sheet, dialog or popover in front if it has a window of its own. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"snapshot","scope":"window","path":"/abs/window.png"}` | Start the app without `--exact-background` on an unlocked Mac. This asks macOS for just the app window, including its title bar and native toolbar. The server replies before running the next command. On macOS 14.0 through 14.3 you may need Screen Recording permission. If the window is hidden or macOS cannot capture it, the command returns `ok: false` and leaves the file alone. |
 | `{"op":"resize","width":800,"height":600}` | Sets the size of the content, no smaller than `minWidth` by `minHeight`, and returns it. |
 | `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window, sheet or dialog. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
 | `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
@@ -1724,5 +1797,5 @@ Opening a package from Finder is not supported.
 - Only Macs with Apple silicon. There is no Intel build.
 - Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
 - A `:hover` look draws `opacity`, `scale` and a `background-color` that is a literal colour, a `light-dark()` pair or a colour role that your design sets. Other roles pass `exact check macos` but leave the resting background in place. If the app sets `accent-color`, even a design override of `AccentColor` leaves the resting background in place. So do the look's other rows, such as `color`, `border-color`, `box-shadow`, `outline` and the rows of a `#name:` child: they pass the check and change nothing. [Styles](../styles.md#states) has an example and a table of hosts.
-- A `:focus-visible` look passes `exact check macos`, but the Mac shows the resting style.
+- Tab and Shift-Tab show the focused box’s own `:focus-visible` look. It draws the same properties as `:hover`, with the same colour limits. Each focus property overrides its hover value. The look disappears while another window has the keyboard. Moving focus, disabling the box or pressing any mouse button in its window clears the look. A press then shows the control’s `:active` style. AppKit still draws its focus ring unless you turn it off.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

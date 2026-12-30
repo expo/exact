@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 const CONTRACT: &str = include_str!("declared-split.contract");
+const STATIC_SPLIT: &str = include_str!("split-static.contract");
 const READER: &str = include_str!("split-reader.contract");
 fn app_at(dir: &Path, source: &str) {
     super::generate::write_app(dir, include_str!("history-app.json"), source);
@@ -155,6 +156,11 @@ fn declared_split_regression_publication() {
     let with_viewport = |source: String| {
         source.replacen("component App:\n", "type Window = { width: number }\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n", 1)
     };
+    let split_viewport = || {
+        with_viewport(STATIC_SPLIT.replace(" navigationSplit=280", ""))
+            .replace("home \"/\"", "home \"/\" split width=320 minWidth=600")
+            .replace("text \"Open\"", "text `Open ${viewport.width}`")
+    };
     let source = match name.as_str() {
         "panel-scroll" => CONTRACT.replacen(
             "            scroll height=170 overflow=\"auto\" testId=\"detail-scroll\":\n              text \"Detail extent\" height=900 min-height=900",
@@ -189,12 +195,30 @@ fn declared_split_regression_publication() {
             .replace("split Two width=240 minWidth=600 minPane=200 maxPane=400", "split Two width=220 minWidth=480")
             .replace("width=640", "width=(nav.tab == \"one\" ? 640 : 492)"),
         "empty-tabs" => EMPTY_TABS.to_owned(),
+        "split-default" => SPLIT_DEFAULT.to_owned(),
+        "split-link" => split_viewport(),
+        "split-button" => split_viewport()
+            .replace("  view:", "  action open:\n    nav = push(nav, \"/detail\")\n  view:")
+            .replace("link href=\"/detail\"", "button press=open"),
         "split-reader" => READER.to_owned(),
         "split-empty-reader" => READER
             .replace("empty=Books", "empty=Nothing")
             .replace("component Books:", "component Nothing:\n  view:\n    text `Nothing ${splitCollapsed(nav, \"home\")}` testId=\"nothing\"\ncomponent Books:"),
         "split-composition" => composition(),
+        "split-composition-switch" => composition().replace("push(nav,", "push(go(nav, \"/\"),"),
         "split-composition-range" => with_viewport(composition()).replace("text \"List extent\"", "text `${viewport.width}`"),
+        "split-composition-window" => windowed_composition(),
+        // An ID and a key that reads state build every row with the list.
+        "split-composition-window-built" => windowed_composition()
+            .replace("column height=48", "column id=row height=48")
+            .replace("key=row", "key=`${row}${label}`"),
+        // The row gains a text with the detail, and the blur removes the row.
+        "filter-windowed-readonly" => windowed_composition()
+            .replace("input autofocus", "input readonly=(top(nav).name != \"home\") autofocus")
+            .replace("  state saves = 0\n", "  state saves = 0\n  state rows = [\"filter\", \"one\", \"two\"]\n")
+            .replace("saves = saves + 1\n", "saves = saves + 1\n    rows = [\"one\", \"two\"]\n")
+            .replace(r#"["filter", "one", "two", "three", "four", "five", "six", "seven"]"#, "rows")
+            .replace("                  text row\n", "                  text row\n                  if top(nav).name != \"home\":\n                    text `${row} ${filter}`\n"),
         "filter-removed" => composition().replace("input autofocus", "if top(nav).name == \"home\":\n              input autofocus"),
         "filter-unfocused" => composition().replace("autofocus=true", "autofocus=(top(nav).name == \"home\")"),
         "filter-disabled" => composition().replace("input autofocus", "input disabled=(top(nav).name != \"home\") autofocus"),
@@ -209,9 +233,17 @@ fn declared_split_regression_publication() {
             .replace("  notfound", "  tab other \"/other\" render=build\n  notfound")
             .replace("nav = back(nav)", "nav = select(nav, \"other\")")
             .replace("        if visit.name == \"home\":", "        if visit.name == \"other\":\n          text \"Other\" testId=\"other\"\n        if visit.name == \"home\":"),
-        "split-fragment" => {
+        fragment @ ("split-fragment" | "split-fragment-scroll") => {
             let app = Path::new(&directory).join(&name);
-            app_at(&app, &composition().replace("scroll height=170 overflow=\"auto\"", "column"));
+            let source = if fragment == "split-fragment" {
+                composition().replace("scroll height=170 overflow=\"auto\"", "column")
+            } else {
+                // Pages in the flow keep their size while they are covered.
+                composition()
+                    .replace(" navigationPresentation=\"modal\"", "")
+                    .replace("position=\"absolute\" inset=0 ", "")
+            };
+            app_at(&app, &source);
             for (profile, dev) in [("dev", true), ("release", false)] {
                 let mut build = super::publication(&app, app.join(profile), dev);
                 build.fragment = Some("library".into());
@@ -250,6 +282,22 @@ fn declared_split_regression_publication() {
             .replace("          button \"Back\"", "          button \"Other\" press=other\n          button \"Back\"")
             .replace("button `${count}`", "button `${splitCollapsed(nav, \"one\")}`"),
         "split-widths" => include_str!("split-widths.contract").to_owned(),
+        sheets @ ("split-sheets" | "split-sheets-empty") => {
+            let source = include_str!("split-widths.contract")
+                // Keep each split's columns at the publisher's compact width.
+                .replace("${splitCollapsed(nav, \"home\")} ${splitCollapsed(nav, \"shelf\")} ", "")
+                .replace("      book", "      deep \"/deep\" modal Book render=build\n      book")
+                .replace("  notfound", "    sheet \"/sheet\" modal Book render=build\n  notfound")
+                .replace("notfound Missing", "notfound Missing render=build");
+            if sheets == "split-sheets" {
+                source
+            } else {
+                source
+                    .replace("width=200 minWidth=350", "width=200 minWidth=350 empty=Nothing")
+                    .replace("width=200 minWidth=700", "width=200 minWidth=700 empty=Nothing")
+                    .replace("component Missing:", "component Nothing:\n  view:\n    text \"Nothing\"\ncomponent Missing:")
+            }
+        }
         "split-live" => include_str!("split-live.contract").to_owned(),
         "split-editor" => include_str!("split-live.contract")
             .replace("  action open:", "  state saved = 0\n  action save:\n    saved = saved + 1\n  action open:")
@@ -360,6 +408,8 @@ fn declared_split_regression_publication() {
         assert!(!html.contains("routeBlur.retry"), "no deferred module");
         assert_eq!(html.contains("routeSplitKeepsField"), tracked);
         assert_eq!(html.contains("findRow"), name == "split-composition-range");
+        let windowed = name.starts_with("split-composition-window");
+        assert_eq!(html.contains("window-rail"), windowed);
     }
 }
 
@@ -371,6 +421,19 @@ fn composition() -> String {
         .replace("            if label ==", "            input autofocus=true value=filter input=edit aria-label=\"Filter\" blur=save\n            text `${saves}` testId=\"saves\"\n            if label ==")
 }
 
+/// The filter in a row of a virtualized list.
+fn windowed_composition() -> String {
+    composition().replace(
+        "            input autofocus",
+        r#"            list virtualized=true estimated-item-height=48 listStyle="none" height=96 overflow-y="auto":
+              for row in ["filter", "one", "two", "three", "four", "five", "six", "seven"] key=row:
+                column height=48:
+                  text row
+                  if row == "filter":
+                    input autofocus"#,
+    )
+}
+
 fn fixture(directory: &Path, name: &str, source: &str) {
     let app = directory.join(name);
     app_at(&app, source);
@@ -378,6 +441,37 @@ fn fixture(directory: &Path, name: &str, source: &str) {
         publish(&app, development);
     }
 }
+
+const SPLIT_DEFAULT: &str = r#"routes nav:
+  library "/" split Library width=240 minWidth=600 default=all render=build:
+    all "/all" Decks render=build
+    deck "/deck" Deck render=build
+  notfound Missing
+component App:
+  view:
+    main height=480 position="relative":
+      outlet
+component Library:
+  derive selected = top(nav).name == "all" || (top(nav).name == "library" && !splitCollapsed(nav, "library"))
+  view:
+    column position="absolute" inset=0:
+      link "All Decks" href="/all" aria-current=(selected ? "page" : "false")
+component Decks:
+  view:
+    column:
+      header:
+        text "All Decks" role="heading" aria-level=1
+        link "Open deck" href="/deck"
+component Deck:
+  view:
+    column position="absolute" inset=0:
+      text "One deck"
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+"#;
 
 const REVISIT: &str = r#"routes nav:
   home "/" split Home width=320 minWidth=600 minPane=200 maxPane=600 empty=Nothing render=build:
@@ -657,25 +751,7 @@ fn assert_width_refused(source: &str) {
 fn a_static_split_publishes_its_cold_list() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    let source = r#"routes nav
-  home "/" render=build
-    detail "/detail" render=build
-  notfound render=build
-component App
-  view
-    main navigationKey=`${top(nav).id}` position="relative" min-height=300
-      for visit in stack(nav) key=visit.id
-        if visit.name == "home"
-          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list"
-            link href="/detail"
-              text "Detail"
-        if visit.name == "detail"
-          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail"
-            text "Detail"
-        if visit.name == "notfound"
-          text "Missing"
-"#;
-    app_at(app, source);
+    app_at(app, STATIC_SPLIT);
     for development in [false, true] {
         let html = fs::read_to_string(publish(app, development).join("detail/index.html")).unwrap();
         assert!(pane(&html, "list").contains("data-route-list=\"280\""));

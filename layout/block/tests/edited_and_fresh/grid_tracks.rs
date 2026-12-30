@@ -42,6 +42,26 @@ fn content_as_tall_as_its_stretched_row_takes_from_the_other_rows() {
     assert_fresh(root, &[Edit::Style(4, sized(LengthValue::Auto, px(21.)))]);
 }
 
+/// Two sections that open and close: the row of the open one is `1fr`, the other's `0fr`. With the
+/// first closed the grid is 80 high, and with the second closed 40.
+#[test]
+fn rows_that_change_between_a_factor_of_0_and_1_size_the_grid_again() {
+    let rows = |factors: [f32; 2]| {
+        let mut s = style(Display::Grid);
+        s.grid.rows = factors.map(GridTrackSize::Fr).into();
+        s
+    };
+    let (first, second) = (rows([1., 0.]), rows([0., 1.]));
+    for (from, to) in [(&first, &second), (&second, &first)] {
+        let grid = root(from.clone(), &[40., 0.]);
+        let page = node(style(Display::Block), vec![grid]);
+        assert_fresh(
+            page,
+            &[Edit::Style(1, to.clone()), Edit::Style(1, from.clone())],
+        );
+    }
+}
+
 /// The new content is as wide as its column was, which had grown to that by its share. The columns
 /// are 120 and 200, then 160 each, as in Chromium and Firefox.
 #[test]
@@ -512,6 +532,35 @@ fn text_that_turns_horizontal_stays_in_the_middle_of_its_row() {
     items[2] = text(vertical, 3);
     let root = block(vec![node(grid, items)]);
     assert_fresh(root, &[Edit::Style(4, horizontal)]);
+}
+
+/// On a vertical page, a grid at its maximum height follows horizontal text that gets a height.
+#[test]
+fn rows_at_a_maximum_follow_horizontal_text_on_a_vertical_page() {
+    let vertical = |display| {
+        let mut s = style(display);
+        s.writing.mode = WritingMode::VerticalRl;
+        s
+    };
+    let words = BoxStyle {
+        leaf_sizing: LeafSizing::BlockText,
+        ..style(Display::Block)
+    };
+    let mut high = words.clone();
+    high.size[1] = px(50.);
+    let mut item = vertical(Display::Block);
+    item.min_size[1] = px(20.);
+    let mut limit = vertical(Display::Grid);
+    limit.max_size[1] = px(40.);
+    let mut page = vertical(Display::Flex);
+    page.flex_direction = FlexDirection::Column;
+    let beside = node(sized(LengthValue::Auto, px(80.)), vec![]);
+    let item = node(item, vec![text(words.clone(), 3), beside]);
+    let root = block(vec![node(page, vec![node(limit, vec![item])])]);
+    assert_fresh(
+        root,
+        &[high.clone(), words, high].map(|s| Edit::Style(4, s)),
+    );
 }
 
 /// A column with a grid of twelve texts.
@@ -1205,7 +1254,7 @@ fn rows_share_the_free_space_anew_when_an_item_loses_its_minimum_height() {
     }
 }
 
-fn at(mut item: BoxStyle, line: i32, span: u32) -> BoxStyle {
+pub(super) fn at(mut item: BoxStyle, line: i32, span: u32) -> BoxStyle {
     item.grid_item.placement[0] = [GridLine::Line(line), GridLine::Span(span)];
     item
 }
@@ -1302,4 +1351,50 @@ fn a_row_is_as_tall_as_it_was_when_the_column_of_a_percentage_margin_moves() {
         ])
     };
     assert_fresh(page, &[edit(50., 12.), edit(150., 10.)]);
+}
+
+/// Whether a grid at its maximum height in a column sizes its rows for that height depends on its
+/// own height, though its `flex-basis` takes the place of it.
+#[test]
+fn an_edit_gives_a_grid_at_its_maximum_in_a_column_a_height() {
+    let half = LengthValue::Percent(0.5);
+    let limited = |height, most| {
+        let mut s = style(Display::Grid);
+        (s.size[1], s.max_size[1], s.flex_basis) = (height, px(most), half);
+        s
+    };
+    let mut clips = style(Display::Block);
+    clips.overflow = [Overflow::Hidden; 2];
+    let part = |height| sized(LengthValue::Auto, px(height));
+    let heights = [LengthValue::Auto, half, px(15.), px(120.)];
+    for first in heights {
+        for then in heights {
+            let items = vec![
+                node(clips.clone(), vec![node(part(40.), vec![])]),
+                node(part(10.), vec![]),
+            ];
+            let page = node(column(), vec![node(limited(first, 20.), items)]);
+            let edit = Edit::Style(1, limited(then, 20.));
+            let back = Edit::Style(1, limited(first, 20.));
+            let space = in_width(320);
+            let edited = turns(&space, &page, &[edit.clone()], Lay::Edited).0;
+            for (boxes, height) in edited.iter().zip([first, then]) {
+                let clipped = if matches!(height, LengthValue::Px(_)) {
+                    10
+                } else {
+                    40
+                };
+                assert_eq!(boxes[2].2.height, units(clipped));
+            }
+            for between in [
+                Edit::Style(1, limited(then, 200.)),
+                Edit::Style(3, part(5.)),
+                Edit::Style(3, part(30.)),
+                Edit::Style(4, part(15.)),
+            ] {
+                assert_fresh(page.clone(), &[edit.clone(), between.clone(), back.clone()]);
+                assert_fresh(page.clone(), &[between, edit.clone()]);
+            }
+        }
+    }
 }

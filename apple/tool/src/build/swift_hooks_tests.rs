@@ -155,6 +155,16 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     .emit(&mut wired);
     assert!(wired.contains("IbexCarrierHost.loadBundled(plan: $0)"));
     assert!(!wired.contains("DeliveryHost"));
+    assert!(!wired.contains("LiveDevReloader"));
+
+    let mut resident_wired = String::new();
+    SwiftHooks {
+        ibex_carrier: true,
+        resident: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut resident_wired);
+    assert!(resident_wired.contains("LiveDevReloader.attached(to: self)?.currentRevision"));
     assert!(wired.contains("(carrier as? IbexCarrierHost)?.close()"));
     assert!(wired.contains("func installIbexCarrier("));
     assert!(wired.contains("func pumpIbexCarrier("));
@@ -1025,6 +1035,7 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         "",
         " decoding=\"sync\"",
         " -exact-symbol-rendering=\"multicolor\"",
+        " -exact-symbol-scale=\"large\"",
         " -exact-safe-area-extend=\"top start end\"",
     ] {
         let plan = contract::compile(&format!(
@@ -1060,6 +1071,10 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         assert_eq!(
             links.contains("nativeSymbolInk"),
             attr.contains("symbol-rendering")
+        );
+        assert_eq!(
+            links.contains("func symbolScale("),
+            attr.contains("symbol-scale")
         );
     }
 }

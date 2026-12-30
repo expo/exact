@@ -21,7 +21,7 @@ import UIKit
     return look
   }
   #if UNIFORM
-    UniformPages.of(host)?.state(.over, id, row != nil)
+    UniformPages.of(host)?.state(.over, id, row != nil, scales: (row?.flags ?? 0) & 2 != 0)
     let ground: ExactSceneHoverFeedback? = nil
   #else
     let ground = row

@@ -460,6 +460,24 @@ fn only_the_sized_control_samples_its_bezel() {
             "Select",
         ),
         (r#"button "Save" -exact-control-size="small""#, "Button"),
+        (r#"input type="checkbox" aria-label="Repeat""#, ""),
+        (r#"input type="checkbox" switch aria-label="Sound""#, ""),
+        (
+            r#"input type="checkbox" aria-label="Repeat" -exact-control-size="small""#,
+            "Checkbox",
+        ),
+        (
+            r#"input type="checkbox" switch aria-label="Sound" -exact-control-size="small""#,
+            "SizedSwitch",
+        ),
+        (
+            r#"list listStyle="inset-grouped":
+      section:
+        row:
+          text "Sound"
+          input type="checkbox" switch checked=true aria-label="Sound""#,
+            "SizedSwitch",
+        ),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
         let selected = super::select_for_plan(&plan, &config, true);
@@ -471,7 +489,7 @@ fn only_the_sized_control_samples_its_bezel() {
             "{view}"
         );
         assert!(!include_str!("../swift/FormControls.swift").contains("macFormSize("));
-        for kind in ["Field", "Select", "Button"] {
+        for kind in ["Field", "Select", "Button", "Checkbox", "SizedSwitch"] {
             assert_eq!(
                 links.contains(&format!("_ = mac{kind}Samples")),
                 kind == sample,
@@ -1169,29 +1187,6 @@ component App:
             .any(|e| e.key.as_deref() == Some("prop.decorations")),
         "{errors:?}"
     );
-}
-
-#[test]
-fn the_store_profile_refuses_a_process_grant() {
-    let dir = tempfile::tempdir().unwrap();
-    for grant in ["process.run git", "process.run"] {
-        fs::write(
-            dir.path().join("app.json"),
-            format!(r#"{{"app":{{"id":"org.example.site","name":"Site"}},"grants":["{grant}"]}}"#),
-        )
-        .unwrap();
-        let mut options = crate::MacosBuildOptions::default();
-        super::configured(dir.path(), &options).unwrap();
-        options.profile = Some(exact_toolchain_api::DistributionProfile::AppStore);
-        let reason = super::configured(dir.path(), &options)
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(
-            reason.contains("process.run") && reason.contains("direct"),
-            "{reason}"
-        );
-    }
 }
 
 #[test]

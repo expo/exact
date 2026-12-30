@@ -89,8 +89,14 @@ import UIKit
     }
     func accessPathHidden(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
       var at = Int64(id)
+      var covered = covered
       while let node = UInt32(exactly: at) {
         if accessHidden(node) || covered?.contains(node) == true { return true }
+        // UIKit presents a dialog or banner outside its sidebar or arranged pane.
+        // Authored hiding and a covered search result still apply above it.
+        if covered != nil && nativeDialogOwnsAccessibility(node) {
+          covered = coveredSearchRoots(self)
+        }
         at = scene.parent(node)
       }
       return false
@@ -243,6 +249,7 @@ import UIKit
         }
         if let view = views[child],
           isNativeViewHook(self, view) || isSystemPicker(self, view) || isSpokenSurface(self, view)
+            || isSpokenGrip(self, view)
         {
           return false
         }
@@ -268,6 +275,7 @@ import UIKit
     {
       guard let snapshot = snapshot else { return [] }
       defer {
+        refreshPageTurn(self)
         refreshAccessActions(self)
         refreshAccessDetails(self)
         refreshSpokenText(self, nil)
@@ -277,18 +285,7 @@ import UIKit
         }
       }
       let covered = coveredControllerRoots(self)
-      // UIKit presents a sheet or banner outside the sidebar that declared it.
-      func hiddenParent(_ id: UInt32) -> Bool {
-        guard let parent = UInt32(exactly: snapshot.parent(id)) else { return false }
-        var ancestors = covered
-        if let sidebar = hiddenSidebarRoots(self), nativeDialogOwnsAccessibility(id) {
-          ancestors?.subtract(sidebar)
-        }
-        return accessPathHidden(parent, in: snapshot, covered: ancestors)
-      }
-      if let root, hiddenParent(root) {
-        return []
-      }
+      if let root, accessPathHidden(root, in: snapshot, covered: covered) { return [] }
       var banner: UInt32?
       var modal: Any?
       func modalScoped(_ elements: [Any]) -> [Any] {
@@ -296,6 +293,23 @@ import UIKit
           let top = elements.last(where: { ($0 as? NSObject)?.accessibilityViewIsModal == true })
         else { return elements }
         return [top]
+      }
+      // UIKit mounts a banner over the page or sheet. An inline modal in that
+      // page must list its own banners and leave those of its siblings behind.
+      func banners(in modal: UInt32?) -> [Any] {
+        guard banner == nil else { return [] }
+        return openBanners(over: root).flatMap { id -> [Any] in
+          if let modal,
+            !sequence(first: id, next: { UInt32(exactly: snapshot.parent($0)) })
+              .contains(modal)
+          {
+            return []
+          }
+          if accessPathHidden(id, in: snapshot, covered: covered) { return [] }
+          banner = id
+          defer { banner = nil }
+          return accessContent([id])
+        }
       }
       func accessContent(_ ids: [UInt32]) -> [Any] {
         ids.flatMap { id -> [Any] in
@@ -348,7 +362,9 @@ import UIKit
             if role == .none { return [view] }
           }
           if role == .none {
-            if let view = views[id], isSystemPicker(self, view) || isSpokenSurface(self, view) {
+            if let view = views[id],
+              isSystemPicker(self, view) || isSpokenSurface(self, view) || isSpokenGrip(self, view)
+            {
               return [view]
             }
             return identifiedContainer(id, forAutomation: forAutomation, children: children)
@@ -368,9 +384,13 @@ import UIKit
               return identifiedContainer(id, forAutomation: forAutomation, children: children)
                 ?? children()
             }
+            func listedChildren(_ container: NSObject) -> [Any] {
+              let elements = modalScoped(children())
+              return container.accessibilityViewIsModal ? elements + banners(in: id) : elements
+            }
             if let view = views[id] {
               if view.accessibilityViewIsModal { modal = view }
-              let kids = modalScoped(children())
+              let kids = listedChildren(view)
               containerAccess.insert(ObjectIdentifier(view))
               setContainerElements(view, kids, forAutomation: forAutomation)
               return [view]
@@ -383,7 +403,7 @@ import UIKit
             container.accessibilityContainerType = access.container
             container.accessibilityViewIsModal = access.modal
             if container.accessibilityViewIsModal { modal = container }
-            let kids = modalScoped(children())
+            let kids = listedChildren(container)
             containerAccess.insert(ObjectIdentifier(container))
             setContainerElements(
               container, kids, forAutomation: forAutomation, modal: modal as? NSObject)
@@ -439,12 +459,8 @@ import UIKit
         root.map { [$0] } ?? snapshot.all.filter { snapshot.parent($0) < 0 })
       if let modal = modal { return [modal] }
       return content
-        // A banner is a view of the page, sheet or dialog that it covers, so no other asks for it.
-        + openBanners(over: root).flatMap { id -> [Any] in
-          if hiddenParent(id) { return [] }
-          banner = id
-          return accessContent([id])
-        }
+        // A nonmodal banner follows the contents of its presenter.
+        + banners(in: nil)
     }
     private func openBanners(over root: UInt32?) -> [UInt32] {
       #if ALERTS
@@ -488,13 +504,19 @@ import UIKit
       element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
       return element
     }
+    func inlineModal(in scene: Snapshot, covered: Set<UInt32>?, within root: UInt32? = nil)
+      -> UInt32?
+    {
+      guard scene.hasModal else { return nil }
+      let nodes = root.map { scene.subtree([$0]) } ?? scene.order
+      return nodes.last {
+        $0 != root && scene.role($0).access?.modal == true
+          && accessReachable($0, in: scene, covered: covered, within: root)
+      }
+    }
     func announceModal() {
       guard let snapshot = snapshot, openModal != nil || snapshot.hasModal else { return }
-      let covered = coveredControllerRoots(self)
-      let open = snapshot.order.last {
-        snapshot.role($0).access?.modal == true
-          && accessReachable($0, in: snapshot, covered: covered)
-      }
+      let open = inlineModal(in: snapshot, covered: coveredControllerRoots(self))
       guard open != openModal else { return }
       openModal = open
       let argument = open.flatMap { id in
@@ -512,15 +534,18 @@ import UIKit
       #endif
     }
     #if STATUS_ANNOUNCEMENTS
-      private func groupsLiveText(_ id: UInt32, _ role: SceneRole) -> Bool {
-        role == .alert || (role == .status && nativeDialogOwnsAccessibility(id))
+      private func groupsLiveText(_ id: UInt32, _ role: SceneRole, in scene: Snapshot) -> Bool {
+        role == .alert
+          || (role == .status
+            && (scene.node(id)?.kind != SceneKind.text.rawValue || !scene.children(id).isEmpty))
       }
       // A live panel can group a title and a description. Announce them together
       // without reading controls, hidden content or a nested live region twice.
       private func groupedText(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> String {
-        var pending = [id]
-        var parts: [String] = []
-        while let child = pending.popLast() {
+        var pending: [(UInt32, UInt32?)] = [(id, nil)]
+        var lastParagraph: UInt32?
+        var result = ""
+        while let (child, paragraph) = pending.popLast() {
           let role = scene.role(child)
           if child != id {
             guard !role.hidesChildren, role != .alert, role != .status,
@@ -530,12 +555,20 @@ import UIKit
           }
           let text = scene.text(child)
           if !text.isEmpty {
-            parts.append(text)
+            if !result.isEmpty && (paragraph == nil || paragraph != lastParagraph) {
+              result.append(" ")
+            }
+            result.append(text)
+            lastParagraph = paragraph
           } else {
-            pending.append(contentsOf: scene.children(child).reversed())
+            let inline = scene.node(child)?.kind == SceneKind.text.rawValue
+            let owner = inline ? (paragraph ?? child) : nil
+            for run in scene.children(child).reversed() {
+              pending.append((run, owner))
+            }
           }
         }
-        return parts.isEmpty ? scene.name(id) : parts.joined(separator: " ")
+        return result.isEmpty ? scene.name(id) : result
       }
 
       /// What a live region says now, or nil while people cannot reach it.
@@ -548,22 +581,25 @@ import UIKit
           accessState(id) & SceneState.liveOff == 0
         else { return nil }
         var at = Int64(id)
+        var ancestors = covered
         while at >= 0 {
           let ancestor = UInt32(at)
           if ancestor != id {
-            guard covered?.contains(ancestor) != true else { return nil }
+            guard ancestors?.contains(ancestor) != true else { return nil }
             guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }
           }
           #if ALERTS
             if nativeDialogOwnsAccessibility(ancestor) {
               guard dialogues.exposesLiveText(ancestor) else { return nil }
+              if ancestors != nil { ancestors = coveredSearchRoots(self) }
             }
           #endif
           at = scene.parent(ancestor)
         }
         return (
           node.generation,
-          groupsLiveText(id, role) ? groupedText(id, in: scene, covered: covered) : scene.text(id)
+          groupsLiveText(id, role, in: scene)
+            ? groupedText(id, in: scene, covered: covered) : scene.text(id)
         )
       }
       /// Debounces rapid streaming live-region announcements so 60 tokens/s updates
@@ -649,16 +685,32 @@ import UIKit
       func statusProjection(
         _ scene: Snapshot, _ revision: Revision, moved: [UInt32], entries: [UInt32], inert: [UInt32]
       ) -> ([UInt32]) -> Void {
+        func isLive(_ role: SceneRole?) -> Bool {
+          role == .alert || role == .status
+        }
+        // A child leaving a live role rejoins its parent's message. Compare that
+        // message on both sides of the change, even if the child was empty.
+        var leaving = Set<UInt32>()
         let inputs =
           revision.nodes.map(\.node) + revision.roles.map(\.node) + revision.texts.map(\.node)
+          + revision.labels.compactMap { isLive(scene.role($0.node)) ? $0.node : nil }
           + revision.removals.compactMap { row -> UInt32? in
-            guard row.table == SceneTable.node.rawValue || row.table == SceneTable.text.rawValue
-            else { return nil }
-            return UInt32(exactly: row.key)
+            guard let id = UInt32(exactly: row.key) else { return nil }
+            switch row.table {
+            case SceneTable.node.rawValue, SceneTable.text.rawValue: return id
+            case SceneTable.label.rawValue: return isLive(scene.role(id)) ? id : nil
+            case SceneTable.authored.rawValue where isLive(scene.role(id)):
+              leaving.insert(id)
+              return id
+            default: return nil
+            }
           }
         let gates = revision.roles.filter { row in
-          hidesAccess(row.state) != accessHidden(row.node)
-            || SceneRole(rawValue: row.role)?.hidesChildren != scene.role(row.node).hidesChildren
+          let old = scene.role(row.node)
+          let next = SceneRole(rawValue: row.role)
+          if isLive(old) && !isLive(next) { leaving.insert(row.node) }
+          return hidesAccess(row.state) != accessHidden(row.node)
+            || next?.hidesChildren != old.hidesChildren
         }.map(\.node)
         let removedGates = revision.removals.compactMap { row -> UInt32? in
           guard let id = UInt32(exactly: row.key) else { return nil }
@@ -692,13 +744,15 @@ import UIKit
           var parents = Set<UInt32>()
           var groups: [UInt32] = []
           for id in changed where scene.node(id) != nil {
+            if isLive(scene.role(id)) && !leaving.contains(id) { continue }
             var parent = scene.parent(id)
             while let ancestor = UInt32(exactly: parent), parents.insert(ancestor).inserted {
               let role = scene.role(ancestor)
-              if groupsLiveText(ancestor, role) && seen.insert(ancestor).inserted {
-                groups.append(ancestor)
+              if role == .alert || role == .status {
+                if seen.insert(ancestor).inserted { groups.append(ancestor) }
+                break
               }
-              if role.hidesChildren || role == .alert || role == .status { break }
+              if role.hidesChildren { break }
               parent = scene.parent(ancestor)
             }
           }
@@ -717,7 +771,7 @@ import UIKit
             liveText(id, in: scene, covered: previousCover).map { (id, $0) }
           })
         let priorGroups = previous.filter {
-          scene.node($0) != nil && groupsLiveText($0, scene.role($0))
+          scene.node($0) != nil && groupsLiveText($0, scene.role($0), in: scene)
         }
         return { inertNodes in
           let after = scene.subtree(roots)
@@ -779,13 +833,15 @@ import UIKit
       func hiddenProjection(_ scene: Snapshot, _ revision: Revision) -> (
         (UInt32, ((UInt32) -> Bool)?) -> Void, () -> Void
       ) {
-        let changed =
-          revision.roles.filter { hidesAccess($0.state) != accessHidden($0.node) }
-          .map(\.node)
-          + revision.removals.compactMap {
-            guard $0.table == SceneTable.authored.rawValue else { return nil }
-            return UInt32(exactly: $0.key).flatMap { accessHidden($0) ? $0 : nil }
+        var pending = Set<UInt32>()
+        if revision.header.whole == 0 {
+          for row in revision.roles where hidesAccess(row.state) != accessHidden(row.node) {
+            pending.insert(row.node)
           }
+          for row in revision.removals where row.table == SceneTable.authored.rawValue {
+            if let id = UInt32(exactly: row.key), accessHidden(id) { pending.insert(id) }
+          }
+        }
         var resolved: [Int64: Bool] = [-1: false]
         var projected = Set<UInt32>()
         func concealed(_ id: Int64) -> Bool {
@@ -795,31 +851,38 @@ import UIKit
           resolved[id] = hidden
           return hidden
         }
-        func project(_ id: UInt32, _ inert: ((UInt32) -> Bool)? = nil) -> Bool {
-          guard projected.insert(id).inserted else { return false }
-          guard let view = views[id] else { return true }
+        func project(_ id: UInt32, _ inert: ((UInt32) -> Bool)? = nil) {
+          guard projected.insert(id).inserted, let view = views[id] else { return }
           let hidden =
             (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))
             || concealed(Int64(id))
           if view.accessibilityElementsHidden != hidden {
             view.accessibilityElementsHidden = hidden
           }
-          return true
         }
         return (
-          { _ = project($0, $1) },
-          {
-            var pending = changed
-            while let id = pending.popLast() {
-              self.worked("hidden-visit", id)
-              if project(id) { pending.append(contentsOf: scene.children(id)) }
+          { id, inert in
+            project(id, inert)
+            // A mounted box can carry children that keep their frames. Leave those
+            // children pending until their own mount or the walk after mounting.
+            if !pending.isEmpty, pending.remove(id) != nil {
+              pending.formUnion(scene.children(id))
             }
+          },
+          {
+            guard !pending.isEmpty else { return }
+            for id in scene.subtree(Array(pending)) {
+              self.worked("hidden-visit", id)
+              project(id)
+            }
+            pending.removeAll()
           }
         )
       }
     #endif
     func clearAccessibilityState() {
       stopAccessFocus(self)
+      stopPageTurn(self)
       accessObjects.removeAll()
       presentedStates.removeAll()
       liveRegionCadence.removeAll()
@@ -831,6 +894,7 @@ import UIKit
     }
   }
   private func stopAccessFocus(_: some UIView) {}
+  private func stopPageTurn(_: some UIView) {}
   func disposeAccess(_ view: SessionView) { view.clearAccessibilityState() }
   #if STATUS_ANNOUNCEMENTS
     @MainActor func announceBanner(_ view: SessionView, _ id: UInt32) { view.announceOpened(id) }
@@ -857,9 +921,11 @@ private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { fal
 @inline(__always) private func atomElements(_: some UIView, _: UInt32) -> [Any]? { nil }
 
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
+private func isSpokenGrip(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 @inline(__always) private func scanDisabled(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func refreshAccessActions(_: some UIView) {}
+private func refreshPageTurn(_: some UIView) {}
 @MainActor private func authoredValue(_: some UIView, _: UInt32) -> String? { nil }
 private func refreshAccessDetails(_: some UIView) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}

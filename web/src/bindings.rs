@@ -91,7 +91,7 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
     plan.facts.changing_slots.get_or_init(|| {
         // Resource values have their own table. Mutation replies also write a slot.
         let delivered = plan.mutations.iter().map(|mutation| mutation.slot);
-        let host = [plan.router, plan.locale, plan.format];
+        let host = [plan.router, plan.locale, plan.format, plan.covered_slot()];
         let others = delivered.chain(host.into_iter().flatten());
         crate::active::writable(plan)
             .iter()
@@ -551,7 +551,7 @@ fn row_choice(
     derive: &exact_plan::DerivesRow,
     kind: Version,
 ) -> Option<(String, String, Code)> {
-    use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadItem, LoadSlot};
+    use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadIndex, LoadItem, LoadSlot, Ne};
     if !kind.is_view()
         || plan.facts.development
         || !scope.flat
@@ -564,13 +564,12 @@ fn row_choice(
     let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body)).map(Result::unwrap);
     let (a, b, c) = (ops.next()?, ops.next()?, ops.next()?);
     let (item, field, read) = match (a.op, b.op, c.op) {
-        (LoadItem, Field, _) => (a, b, c),
-        (_, LoadItem, Field) => (b, c, a),
+        (LoadIndex, _, Eq | Ne) => (a, None, b),
+        (_, LoadIndex, Eq | Ne) => (b, None, a),
+        (LoadItem, Field, _) if matches!(ops.next()?.op, Eq | Ne) => (a, Some(b), c),
+        (_, LoadItem, Field) if matches!(ops.next()?.op, Eq | Ne) => (b, Some(c), a),
         _ => return None,
     };
-    if !matches!(ops.next()?.op, Eq | Opcode::Ne) {
-        return None;
-    }
     let owner = scope.owner(plan, Some(arm)).ok()?;
     if plan.region(owner.frame_region(item.args[0])?).kind != exact_plan::RegionKind::Each {
         return None;
@@ -605,10 +604,13 @@ fn row_choice(
     ) {
         return None;
     }
-    let row = owner.row_item(plan, item.args[0])?;
+    let row = match field {
+        Some(field) => format!("{}[{}]", owner.row_item(plan, item.args[0])?, field.args[0]),
+        None => owner.index(plan, item.args[0])?,
+    };
     let consumed = ops.next()?.pc as u32;
     Some((
-        format!("{row}[{}]", field.args[0]),
+        row,
         value,
         Code {
             offset: derive.body.offset + consumed,
@@ -633,6 +635,7 @@ fn version_inputs(
     // One exact count anywhere in the view needs the full length.
     let mut record_count = |value, presence| *counts.entry(value).or_insert(true) &= presence;
     let mut slots = BTreeMap::new();
+    let mut comparisons = BTreeMap::new();
     let mut choices = Vec::new();
     let mut pending = codes;
     let mut derives = BTreeSet::new();
@@ -720,9 +723,25 @@ fn version_inputs(
                         // Avoid watching unrelated fields. For wide or complete
                         // projections a single record keeps the key compact.
                         let slot = &plan.slots[id as usize];
-                        let field = ops
-                            .peek()
-                            .filter(|i| i.op == Opcode::Field && slot.owner.is_none());
+                        let root = slot.owner.is_none();
+                        let field = ops.next_if(|i| root && i.op == Opcode::Field);
+                        // Equality and inequality against the same text change
+                        // together. A second literal needs the original value.
+                        if let Some(text) = ops
+                            .next_if(|i| {
+                                root && !callback && count.is_none() && i.op == Opcode::Str
+                            })
+                            .filter(|_| {
+                                ops.peek()
+                                    .is_some_and(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
+                            })
+                        {
+                            let test = exact_plan::StrId(text.args[0] as u32);
+                            let key = (index, field.map(|i| i.args[0]));
+                            if *comparisons.entry(key).or_insert(test) == test {
+                                continue;
+                            }
+                        }
                         let entry = slots.entry(index).or_insert_with(|| Some(BTreeSet::new()));
                         if let (Some(fields), Some(read)) = (&mut *entry, field) {
                             fields.insert(read.args[0]);
@@ -765,6 +784,23 @@ fn version_inputs(
             }
         }
         values.insert(slot);
+    }
+    for ((index, field), test) in comparisons {
+        let slot = format!("s{index}");
+        let input = field.map_or_else(|| slot.clone(), |k| format!("{slot}?.[{k}]"));
+        if values.contains(&slot) || values.contains(&input) {
+            continue;
+        }
+        if matches!(kind, Version::Membership(view) if view.contains(&slot)) {
+            values.insert(slot);
+        } else if matches!(kind, Version::Membership(view) if view.contains(&input)) {
+            values.insert(input);
+        } else {
+            values.insert(format!(
+                "{input}==={}",
+                crate::resource::quote(plan.str(test))
+            ));
+        }
     }
     // A whole-list read covers the count. Membership also reuses a whole
     // list from the visible view so its inputs stay a suffix of that view.
@@ -886,6 +922,16 @@ pub(crate) fn codes(
     Reads::View(&|_| true).collect(plan, parent, arm)
 }
 
+/// Whether a component beneath `site` runs tasks of its own.
+fn runs_tasks(plan: &Plan, site: NodesId) -> bool {
+    let timed = &plan.component_def_timers;
+    let mut inputs = Subtree::default();
+    if !timed.is_empty() {
+        Reads::View(&|_| true).visit(plan, Some(site), plan.node(site).arm, &mut inputs);
+    }
+    timed.iter().any(|row| inputs.entered.contains(&row.def.0))
+}
+
 enum Reads<'a> {
     View(&'a dyn Fn(ArmsId) -> bool),
     Arguments,
@@ -987,9 +1033,7 @@ pub(crate) fn keep_with_inputs(
     census: &mut crate::census::Census,
 ) -> String {
     if scope.flat {
-        let compute = census
-            .view_functions
-            .callback(plan, scope, &census.css_sheet, body);
+        let compute = census.view_functions.callback(plan, scope, body);
         format!("kept({id},k,{deps},{compute})")
     } else {
         format!("kept({id},k,{deps},()=>{body})")
@@ -999,10 +1043,18 @@ pub(crate) fn keep_with_inputs(
 /// The input that changes when a column opens. The route stays the same then, and the column can
 /// have kept stale bindings while it was hidden.
 pub(crate) fn split_revision(plan: &Plan) -> Option<String> {
-    (plan.facts.split_navigation
-        && !plan.route_splits.is_empty()
-        && (!plan.reads_split() || crate::routes::split::any_asks(plan)))
-    .then(|| "routeSplitRevision".into())
+    use crate::routes::split;
+    (split::watched(plan) && (!plan.reads_split() || split::any_asks(plan)))
+        .then(|| "routeSplitRevision".into())
+}
+
+/// The inputs that change when the width of the window makes a page a sheet or a pushed page, and
+/// when an open page asks to open over the page below.
+pub(crate) fn presented(plan: &Plan) -> impl Iterator<Item = String> {
+    use crate::routes::split;
+    let compact = split::compact_sheets(plan).then(|| "routeCompact()".into());
+    let asked = split::watches_asks(plan).then(|| "routeOver".into());
+    compact.into_iter().chain(asked)
 }
 
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that
@@ -1060,6 +1112,7 @@ pub(crate) fn row_plan(plan: &Plan, id: usize, scope: &Scope) -> Result<RowInput
         };
         deps.push(visibility);
         deps.extend(split_revision(plan));
+        deps.extend(presented(plan));
     }
     Ok(RowInputs { deps, fast })
 }
@@ -1181,6 +1234,10 @@ pub(crate) fn cache_runtime(
         &[
             ("prior", facts.range_prior.get()),
             ("shaped", shaped),
+            (
+                "frame",
+                !single && facts.flat_view.get() && crate::routes::joined(plan),
+            ),
             ("flat", facts.flat_view.get()),
             ("scoped", scoped),
             ("root", root_only && facts.flat_view.get() && !viewport),

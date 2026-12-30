@@ -128,7 +128,10 @@ pub(crate) fn script(
         .leaving
         .set(crate::leaving::held(cap_plan, media));
     let instances = selection::instances(cap_plan, authored);
-    let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
+    let mut instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
+    // A task's mount retires as state of its own does.
+    instance_slots.ordinary |=
+        instances && crate::component_factories::mounts_tasks(plan, &instance_slots);
     let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
     let reached = slots(plan);
@@ -520,11 +523,13 @@ pub(crate) fn script(
         bare,
         direct,
         app_mutations,
+        copies: crate::commands::orders_sent_copies(plan),
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
         shares: crate::commands::sends_share(plan),
         ranges: crate::text_ranges::commits(plan),
+        permissions: commands.permission_send,
         timeouts: plan.has_timeouts(),
         pictures: plan.has_pictures(),
         split_reads: &split_reads,
@@ -615,6 +620,9 @@ pub(crate) fn script(
         }
         if transport.ranges {
             runtime.push_str(&crate::text_ranges::script(plan));
+        }
+        if transport.permissions {
+            runtime.push_str(&crate::world::permission::script(plan));
         }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), data_module, runtime)?
     };
@@ -710,8 +718,9 @@ pub(crate) fn script(
             }
         }
     }
+    let symbols = f.live_rows.borrow().symbols;
     if routed && !adoption.is_empty() && !variable_address {
-        adoption = crate::viewport_list::adopt_own_site(adoption, development)?;
+        adoption = crate::viewport_list::adopt_own_site(adoption, development, symbols)?;
     }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && platform && data_module;
@@ -785,7 +794,7 @@ pub(crate) fn script(
     }
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
-    let tools = crate::webmcp::runtime(plan)?;
+    let tools = crate::routes::covered::opened(plan).to_owned() + &crate::webmcp::runtime(plan)?;
     let module_events = crate::modules::events(plan)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
@@ -948,7 +957,7 @@ pub(crate) fn script(
             row_hooks.after_patch,
         )?;
     }
-    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?)?;
+    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?, symbols)?;
     if let Some(rebind) = row_hooks.rebind.take() {
         page.region_edits
             .push(Edit::at(head.len(), &row_hooks.binding, rebind));
@@ -992,6 +1001,9 @@ pub(crate) fn script(
             "if(node._text.data!==value)node._text.data=value;",
             "previewText(node._text,value);",
         )?;
+    }
+    if routed && crate::routes::split::compact_sheets(plan) {
+        crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.
     crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut dom)?;
@@ -1092,6 +1104,8 @@ pub(crate) fn script(
             (routed, root_only, reply_cause),
         )?;
     }
+    crate::routes::covered::wire(plan, &mut js)?;
+    crate::routes::split::watch_asks(plan, &mut js);
     // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");

@@ -223,7 +223,7 @@ async function resizedAway(page) {
 }
 
 async function headerRemoved(page, prepend) {
-  expect(await page.getByTestId('literal').textContent()).toBe('/*control.element-reached*/');
+  expect(await page.getByTestId('literal').textContent()).toBe('/*control.restore-row*/');
   const headerTop = () => page.getByTestId('list').evaluate(node =>
     node.firstElementChild.getBoundingClientRect().top + scrollY);
   const top = await headerTop();

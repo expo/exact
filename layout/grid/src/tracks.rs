@@ -41,6 +41,65 @@ impl FrRemainder {
     }
 }
 
+/// The shares of the flexible columns of a grid without a known width, with the part of a unit left
+/// by the ones before, times the sum of the weights. They add up without a loss, so the grid is as
+/// wide as the item that sets the share, whether its columns are sized one by one or together.
+#[derive(Default)]
+pub(crate) struct ColumnShares(i128);
+
+impl ColumnShares {
+    /// As [`FrRemainder::expand`]. A share that lacks less than 1/16 of a unit gets it from the
+    /// next: a factor such as 0.7 is a little less in binary.
+    pub fn expand(&mut self, space: i64, sum: i128, weight: i128, base: LayoutUnit) -> LayoutUnit {
+        let pending = i128::from(space) * weight + self.0;
+        let raw = (pending + sum / 16) / sum;
+        if raw < i128::from(base.raw()) {
+            return base;
+        }
+        self.0 = pending - raw * sum;
+        unit(raw as i64)
+    }
+}
+
+/// Whether the track at `index` is joined to the one before it.
+pub(crate) fn is_joined(tracks: &[Track], index: usize) -> bool {
+    tracks.get(index).is_some_and(|track| track.joined)
+}
+
+/// The end of the tracks joined to the one at `start`. They are sized by their sum: each by itself
+/// would keep the 1/64 px that it was rounded up by, and a long repeat would add those up.
+pub(crate) fn joined_end(tracks: &[Track], start: usize) -> usize {
+    let copies = tracks[start + 1..].iter().take_while(|t| t.joined);
+    start + 1 + copies.count()
+}
+
+/// The start of the tracks joined up to the one at `last`.
+pub(crate) fn joined_start(tracks: &[Track], last: usize) -> usize {
+    last - tracks[..=last]
+        .iter()
+        .rev()
+        .take_while(|t| t.joined)
+        .count()
+}
+
+/// The end of the tracks joined to the one at `start`, and their summed weight and base.
+pub(crate) fn joined_sum(tracks: &[Track], start: usize) -> (usize, i128, i64) {
+    let end = joined_end(tracks, start);
+    let set = &tracks[start..end];
+    let base = set.iter().map(|t| i64::from(t.base.raw())).sum();
+    (end, set[0].weight() * set.len() as i128, base)
+}
+
+/// Splits `total` between joined tracks. A larger total never gives a track less: the larger of its
+/// base and its growth limit would otherwise come from both, and the tracks be wider than either.
+pub(crate) fn share_out(set: &mut [Track], total: i64, mut give: impl FnMut(&mut Track, i64)) {
+    let count = set.len() as i64;
+    let (part, left) = (total.div_euclid(count), total.rem_euclid(count));
+    for (i, track) in (0..).zip(set) {
+        give(track, part + i64::from(i < left));
+    }
+}
+
 pub(crate) fn share(total: i64, weight: i128, denominator: i128) -> i64 {
     if total <= i64::from(i32::MAX)
         && denominator <= i128::from(i64::MAX)
@@ -154,6 +213,10 @@ pub(crate) struct Track {
     pub limit: Option<LayoutUnit>,
     pub start: i64,
     pub collapsed: bool,
+    /// Whether this column has the sizing of the one before it, and no item starts or ends between
+    /// them. Only those of a grid without a known width are joined, and none of a table, which
+    /// shares out by rules of its own.
+    pub joined: bool,
     pub fr_frozen: bool,
     growing_limit_group: u32,
 }
@@ -168,6 +231,7 @@ impl Track {
             limit: None,
             start: 0,
             collapsed: false,
+            joined: false,
             fr_frozen: false,
             growing_limit_group: 0,
         }
@@ -225,6 +289,7 @@ impl Track {
                 limit,
                 start: 0,
                 collapsed: false,
+                joined: false,
                 fr_frozen: false,
                 growing_limit_group: 0,
             },
@@ -241,6 +306,7 @@ impl Track {
             limit: Some(LayoutUnit::ZERO),
             start: 0,
             collapsed: true,
+            joined: false,
             fr_frozen: false,
             growing_limit_group: 0,
         }
@@ -356,6 +422,17 @@ impl IntrinsicStage {
         }
     }
 
+    /// Gives the track at `index`, or the joined ones from there on, the size proposed for them.
+    pub fn apply_at(self, tracks: &mut [Track], index: usize, proposed: i64, group: usize) {
+        if !is_joined(tracks, index + 1) {
+            return self.apply(&mut tracks[index], proposed, group);
+        }
+        let end = joined_end(tracks, index);
+        share_out(&mut tracks[index..end], proposed, |track, part| {
+            self.apply(track, part, group);
+        });
+    }
+
     pub fn apply(self, track: &mut Track, proposed: i64, group: usize) {
         if self.grows_base() {
             track.base = unit(proposed);
@@ -402,10 +479,13 @@ impl Targets {
     }
 }
 
+/// A track, or the joined tracks from `first` on, with their sums.
 struct SpreadEntry {
-    size: LayoutUnit,
-    cap: LayoutUnit,
-    beyond: LayoutUnit,
+    first: usize,
+    count: i128,
+    size: i64,
+    cap: i64,
+    beyond: i64,
     weight: i128,
     room: i64,
     increase: i64,
@@ -589,14 +669,18 @@ impl PlannedTracks {
 }
 
 pub(crate) struct Spread {
+    /// The next track to scan.
     first: usize,
     end: usize,
+    spanning: bool,
+    /// Whether any of the tracks are joined.
+    joined: bool,
     cursor: usize,
     stage: IntrinsicStage,
     flexible: bool,
     group: usize,
     space: i64,
-    affected: usize,
+    affected: bool,
     factor_sum: i128,
     weight: i128,
     next_weight: i128,
@@ -627,12 +711,14 @@ impl Spread {
         Self {
             first: range.start,
             end: range.end,
+            spanning: range.len() > 1,
+            joined: false,
             cursor: 0,
             stage,
             flexible,
             group,
             space,
-            affected: 0,
+            affected: false,
             factor_sum: 0,
             weight: 0,
             next_weight: 0,
@@ -645,7 +731,9 @@ impl Spread {
     }
 
     // Each scan or allocation touches one track. Planned increases are committed
-    // only after every item in this span group has proposed its increase.
+    // only after every item in this span group has proposed its increase. Inlined for
+    // the general solver, which makes each of these steps.
+    #[inline(always)]
     pub fn step(
         &mut self,
         tracks: &[Track],
@@ -656,14 +744,18 @@ impl Spread {
         {
             return true;
         }
-        if self.first + self.cursor == self.end {
+        let done = match self.phase {
+            SpreadPhase::Scan => self.first == self.end,
+            _ => self.cursor == planned.entries.len(),
+        };
+        if done {
             return self.finish_round();
         }
         match self.phase {
             SpreadPhase::Scan => {
-                let index = self.first + self.cursor;
+                let index = self.first;
                 let track = &tracks[index];
-                self.scan(track, &mut planned.entries);
+                self.scan(tracks, &mut planned.entries);
                 if !self.stage.grows_base() {
                     // Every track the growth-limit scan visits is counted,
                     // affected or not.
@@ -672,7 +764,8 @@ impl Spread {
                         budget.layout_work.grid_limit_tracks += 1;
                     }
                     if planned.entries[self.cursor].affected && track.limit.is_none() {
-                        planned.or_insert(index, i64::from(track.base.raw()));
+                        let base = planned.entries[self.cursor].size;
+                        planned.or_insert(index, base);
                     }
                 }
             }
@@ -683,10 +776,10 @@ impl Spread {
         false
     }
 
-    fn scan(&mut self, track: &Track, entries: &mut Vec<SpreadEntry>) {
-        let size = self.stage.size(track);
-        self.space -= i64::from(size.raw());
-        let spanning = self.end - self.first > 1;
+    fn scan(&mut self, tracks: &[Track], entries: &mut Vec<SpreadEntry>) {
+        let first = self.first;
+        let track = &tracks[first];
+        let spanning = self.spanning;
         let affected = self
             .stage
             .affected(track, self.flexible, spanning || self.flexible);
@@ -695,13 +788,16 @@ impl Spread {
         } else {
             LayoutUnit::MAX
         };
-        let limit = track.limit.unwrap_or(LayoutUnit::MAX);
-        let cap = if self.stage.grows_base() {
-            limit
-        } else if spanning && track.growing_limit_group as usize != self.group {
-            limit.min(fit)
-        } else {
-            fit
+        let (stage, group) = (self.stage, self.group);
+        let cap = |track: &Track| {
+            let limit = track.limit.unwrap_or(LayoutUnit::MAX);
+            if stage.grows_base() {
+                limit
+            } else if spanning && track.growing_limit_group as usize != group {
+                limit.min(fit)
+            } else {
+                fit
+            }
         };
         let beyond = if self.stage.grows_base() {
             LayoutUnit::MAX
@@ -709,13 +805,30 @@ impl Spread {
             fit
         };
         let weight = if self.flexible { track.weight() } else { 1 };
+        let [mut size, mut most, mut beyond] =
+            [self.stage.size(track), cap(track), beyond].map(|n| i64::from(n.raw()));
+        let mut count = 1;
+        self.first += 1;
+        if is_joined(tracks, self.first) {
+            self.joined = true;
+            self.first = joined_end(tracks, first);
+            count = self.first - first;
+            let set = &tracks[first..self.first];
+            size = set.iter().map(|t| i64::from(stage.size(t).raw())).sum();
+            most = set.iter().map(|t| i64::from(cap(t).raw())).sum();
+            beyond *= count as i64;
+        }
+        self.space -= size;
+        let weight = weight * count as i128;
         if affected {
-            self.affected += 1;
+            self.affected = true;
             self.factor_sum += weight;
         }
         entries.push(SpreadEntry {
+            first,
+            count: count as i128,
             size,
-            cap,
+            cap: most,
             beyond,
             weight,
             room: 0,
@@ -731,32 +844,39 @@ impl Spread {
             Targets::Affected if entry.affected => entry.cap,
             Targets::Preferred if entry.affected && entry.preferred => entry.beyond,
             Targets::Beyond if entry.affected => entry.beyond,
-            _ => LayoutUnit::ZERO,
+            _ => 0,
         };
-        entry.room = (i64::from(cap.raw()) - i64::from(entry.size.raw()) - entry.increase).max(0);
+        entry.room = (cap - entry.size - entry.increase).max(0);
         if entry.room > 0 {
-            self.next_weight += self.weight_for(entry.weight);
+            self.next_weight += self.weight_for(entry);
         }
     }
 
-    fn weight_for(&self, weight: i128) -> i128 {
-        if self.flexible && self.factor_sum < ONE_FR {
-            weight * self.affected as i128 + ONE_FR - self.factor_sum
-        } else {
-            weight
+    fn weight_for(&self, entry: &SpreadEntry) -> i128 {
+        // Factors that sum to less than 1 share all of the space, as in the pinned browser. CSS
+        // Grid 2 §12.5 has the tracks share a part of it alike.
+        match self.factor_sum {
+            0 => entry.count,
+            _ => entry.weight,
         }
     }
 
     fn distribute(&mut self, planned: &mut PlannedTracks) {
         let entry = &mut planned.entries[self.cursor];
-        let weight = self.weight_for(entry.weight);
+        let weight = self.weight_for(entry);
         if entry.room == 0 || weight == 0 {
             return;
         }
+        let part = if self.joined {
+            // Rounding a small part up would widen each track of a long repeat with it.
+            let rest = self.weight - self.prefix;
+            share(self.space - self.distributed, weight, rest)
+        } else {
+            share(self.space, self.prefix + weight, self.weight) - self.distributed
+        };
         self.prefix += weight;
-        let end = share(self.space, self.prefix, self.weight);
-        let increase = (end - self.distributed).min(entry.room);
-        self.distributed = end;
+        self.distributed += part;
+        let increase = part.min(entry.room);
         entry.room -= increase;
         entry.increase += increase;
         self.applied += increase;
@@ -764,14 +884,14 @@ impl Spread {
             self.next_weight += weight;
         }
         if increase > 0 {
-            let proposed = i64::from(entry.size.raw()) + entry.increase;
-            planned.max_insert(self.first + self.cursor, proposed);
+            let (first, proposed) = (entry.first, entry.size + entry.increase);
+            planned.max_insert(first, proposed);
         }
     }
 
     fn finish_round(&mut self) -> bool {
         self.space -= core::mem::take(&mut self.applied);
-        if self.space <= 0 || self.affected == 0 {
+        if self.space <= 0 || !self.affected {
             return true;
         }
         self.cursor = 0;
@@ -789,5 +909,26 @@ impl Spread {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_larger_total_never_gives_a_joined_track_less() {
+        for count in [1, 2, 3, 7, 12, 75, 600, 1200] {
+            let mut set = vec![Track::collapsed(); count];
+            let mut last = vec![0; count];
+            for total in 0..4 * count as i64 + 1000 {
+                share_out(&mut set, total, |track, part| track.start = part);
+                let parts: Vec<i64> = set.iter().map(|track| track.start).collect();
+                assert_eq!(parts.iter().sum::<i64>(), total);
+                let less = parts.iter().zip(&last).position(|(part, last)| part < last);
+                assert_eq!(less, None, "{total} between {count} tracks");
+                last = parts;
+            }
+        }
     }
 }

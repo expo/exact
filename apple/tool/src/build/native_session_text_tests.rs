@@ -1,6 +1,6 @@
 //! Optional text sources in standalone and embedded hosts.
 
-use super::{host_without, plan};
+use super::{host_without, plan, refusals};
 use crate::build::swift_link::text_sources;
 
 #[test]
@@ -79,6 +79,58 @@ fn only_a_plan_with_type_options_links_them() {
             swift.contains("name.hasSuffix(\"+fill\")"),
             variants,
             "{style}"
+        );
+    }
+}
+
+#[test]
+fn embedded_writing_mode_links_the_column_presenter() {
+    let paragraph = plan(r#"text "今日" writing-mode="vertical-rl" height=130"#);
+    assert!(refusals(host_without("typography"), &paragraph)
+        .iter()
+        .any(|(method, _)| method == "typography"));
+    for host in [host_without(""), host_without("").title_sizing()] {
+        let files = host.emit(&paragraph).unwrap().required_sources;
+        for name in ["VerticalText", "UIKitColumns", "FittingWidth"] {
+            let file = format!("{name}.swift");
+            let count = files.iter().filter(|p| p.ends_with(&file)).count();
+            assert_eq!(count, 1, "{file}");
+        }
+    }
+}
+
+#[test]
+fn embedded_vertical_selection_links_the_reader_but_decoration_is_refused() {
+    let reader = plan(r#"text "今日" writing-mode="vertical-rl" user-select="text""#);
+    let files = host_without("").emit(&reader).unwrap().required_sources;
+    for name in [
+        "ColumnReader.swift",
+        "ColumnSelection.swift",
+        "SelectableParagraph.swift",
+    ] {
+        assert!(files.iter().any(|p| p.ends_with(name)), "{name}");
+    }
+    let decorated = plan(r#"text "今日" writing-mode="vertical-rl" text-decoration="underline""#);
+    let message = host_without("").emit(&decorated).err().unwrap().to_string();
+    assert!(
+        message.contains("text-decoration") && message.contains("Remove"),
+        "{message}"
+    );
+}
+
+#[test]
+fn embedded_vertical_menu() {
+    let source = include_str!("../../tests/fields/paragraph.contract")
+        .replace("text passage", r#"text passage writing-mode="vertical-rl""#);
+    let files = host_without("")
+        .emit(&contract::compile(&source).unwrap())
+        .unwrap()
+        .required_sources;
+    for name in ["ParagraphMenu.swift", "ActionButtons.swift"] {
+        assert_eq!(
+            files.iter().filter(|p| p.ends_with(name)).count(),
+            1,
+            "{name}"
         );
     }
 }

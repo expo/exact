@@ -22,10 +22,10 @@ mod kind;
 pub use crate::style_ir::modes::Modes;
 pub use kind::{
     form_control_size, measured_button_ordinal, measured_button_size, native_button_size,
-    LayoutKind,
+    LayoutKind, CHECKBOX_FACE, SELECT_FACE, SELECT_RTL_FACE,
 };
 mod output;
-pub use output::{Extended, LayoutOutput, ScrollPort};
+pub use output::{Extended, LayoutOutput, ScrollPort, FIELD_MARGINS};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
@@ -55,6 +55,10 @@ pub use driver::{
     LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds, BASELINE_NOT_KNOWN,
 };
 pub use session::SessionInputs;
+
+/// Supplied by the embedded host so the layout driver's vtable need not retain sizing code.
+pub type RootMargins = fn(&dyn LayoutDriver, SlotId, i32) -> Result<[i32; 4], CoreFault>;
+pub type RefreshFonts = fn(&mut dyn LayoutDriver) -> Result<(), CoreFault>;
 #[cfg(exact_tier2_text)]
 pub use session::ShaperAttachHook;
 pub use session::TextSource;

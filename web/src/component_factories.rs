@@ -19,7 +19,6 @@ use crate::{
     census::Census,
     expr::{self, Scope},
     plan::Plan,
-    projection::styles::{css_name, disposition, Disposition, Printer},
     resource::quote,
     routes::InstanceSlots,
     visit_writes::finite_writes,
@@ -28,8 +27,8 @@ use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsRow, ComponentUsesId, DerivesId, Opcode, TypeKind};
 
-/// Format a numeric or tint binding that reads a component prop.
-pub(crate) fn dynamic_style(
+/// Format a text color that reads a component's string prop.
+pub(crate) fn prop_tint(
     plan: &Plan,
     b: &BindingsRow,
     scope: &Scope,
@@ -38,62 +37,18 @@ pub(crate) fn dynamic_style(
     let Some((def, start, len, _)) = scope.component_def else {
         return Ok(None);
     };
-    let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
+    if b.id != StyleId::TextColor as u16 {
+        return Ok(None);
+    }
+    let Some((Opcode::LoadDerive, prop)) = crate::bindings::stops::direct_read(plan, b.expr) else {
         return Ok(None);
     };
-    let Disposition::Print(printer) = disposition(style_id) else {
-        return Ok(None);
-    };
-    match printer {
-        // A numeric prop can feed a string like `25%`. Let the checked length
-        // printer keep the expression's unit, just as it does for an inline use.
-        Printer::Length if crate::bindings::styles::numeric(b).is_some() => return Ok(None),
-        Printer::Px | Printer::Length | Printer::Number | Printer::Percent => {}
-        _ if style_id == StyleId::TextColor => {}
-        _ => return Ok(None),
-    }
-    let ops = crate::plan::decode(plan, b.expr).map_err(|e| format!("{e:?}"))?;
-    if style_id == StyleId::TextColor {
-        let [load, ret] = ops.as_slice() else {
-            return Ok(None);
-        };
-        if load.op != Opcode::LoadDerive || ret.op != Opcode::Return {
-            return Ok(None);
-        }
-        let prop = load.args[0] as u32;
-        if !(start..start + len).contains(&prop)
-            || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
-        {
-            return Ok(None);
-        }
-        return svg_tint_style(plan, def, prop - start, leaf);
-    }
-    let reads_numeric_prop = ops.iter().any(|i| {
-        i.op == Opcode::LoadDerive
-            && plan
-                .derives
-                .get(i.args[0] as usize)
-                .is_some_and(|d| plan.type_(d.ty).kind == TypeKind::Number)
-    });
-    if !reads_numeric_prop {
+    if !(start..start + len).contains(&prop)
+        || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
+    {
         return Ok(None);
     }
-    // Text can carry its own unit. The checked printer keeps it, as for a single use.
-    // A plain number style adds no unit, so its text prints as it is.
-    if !matches!(printer, Printer::Number) && expr::has_text_arm(plan, b.expr, scope, style_id)? {
-        return Ok(None);
-    }
-    let value = expr::lower(plan, b.expr, scope)?;
-    let prop = css_name(style_id);
-    let expr = match printer {
-        Printer::Px | Printer::Length => {
-            format!("'{prop}:'+(({value})===0?'0':({value})+'px')+';'")
-        }
-        Printer::Percent => format!("'{prop}:'+({value})+'%;'"),
-        Printer::Number => format!("'{prop}:'+({value})+';'"),
-        _ => unreachable!(),
-    };
-    Ok(Some(expr))
+    svg_tint_style(plan, def, prop - start, leaf)
 }
 
 /// Format each possible tint once. The caller still passes the original string
@@ -141,6 +96,14 @@ fn kept_apart(plan: &Plan, index: usize) -> Result<bool, String> {
     Ok(slots.kept_depth(index).is_some())
 }
 
+/// Whether a task needs a mount that ends with its component, since the visit keeps the state.
+pub(crate) fn mounts_tasks(plan: &Plan, slots: &InstanceSlots) -> bool {
+    plan.component_def_timers.iter().any(|row| {
+        let mut own = plan.local_slots(plan.component_def(row.def).arm).iter();
+        plan.visit_timers(row.def) || own.any(|slot| slots.kept_depth(slot.0).is_some())
+    })
+}
+
 /// Each render of an instance registers its def's timers with the page clock
 /// (`component_def_timers`, `clock-instances.js`): the clock reads each gate, key and
 /// delay before the turn commits and arms the instance's row as it arms the root's.
@@ -151,7 +114,7 @@ fn def_timers(
     scope: &Scope,
     census: &mut Census,
 ) -> Result<String, String> {
-    let Some(row) = plan.component_def_timers.iter().find(|r| r.def == def) else {
+    let Some((places, tasks)) = clock_tasks(plan, def, scope, census) else {
         return Ok(format!("return {body}"));
     };
     let &(owner, _) = plan
@@ -159,9 +122,48 @@ fn def_timers(
         .first()
         .ok_or("a def's timers need its local state")?;
     // The clock looks for an instance's row in its frame, and kept state is outside of it.
-    if kept_apart(plan, owner)? {
-        return Err("a component on a page cannot run its own task in a browser".into());
+    let mount = if kept_apart(plan, owner)? {
+        clock_mount(def)
+    } else {
+        format!("routeLocal({owner},k).identity")
+    };
+    // The body initializes local state, including initializers that read props.
+    Ok(format!(
+        "{places}const $view={body};const $o={mount};{tasks}return $view"
+    ))
+}
+
+fn clock_mount(def: exact_plan::ComponentDefsId) -> String {
+    format!("clockMount('t{}|'+k)", def.0)
+}
+
+/// Registers the tasks of a screen where its view is made, since they read what the screen reads.
+fn screen_timers(
+    plan: &Plan,
+    def: exact_plan::ComponentDefsId,
+    scope: &Scope,
+    census: &mut Census,
+) -> String {
+    let (places, tasks) = clock_tasks(plan, def, scope, census).unwrap_or_default();
+    let body = format!("{places}const $o={};{tasks}return []", clock_mount(def));
+    if !scope.flat {
+        return format!("...(()=>{{{body}}})()");
     }
+    let env = crate::shapes::environment(plan, scope);
+    let names = std::iter::once("k").chain(env.iter().map(String::as_str));
+    let params = crate::resource::comma(names);
+    let helper = census.view_functions.declare(&params, &body);
+    format!("...{helper}({params})")
+}
+
+/// The code that holds the places of a def's tasks, and the code that registers them for `$o`.
+fn clock_tasks(
+    plan: &Plan,
+    def: exact_plan::ComponentDefsId,
+    scope: &Scope,
+    census: &mut Census,
+) -> Option<(String, String)> {
+    let row = plan.component_def_timers.iter().find(|r| r.def == def)?;
     let mut out = String::new();
     let mut places = String::new();
     for index in row.timers.start..row.timers.start + row.timers.len {
@@ -212,10 +214,7 @@ fn def_timers(
             t.frame
         ));
     }
-    // The body initializes local state, including initializers that read props.
-    Ok(format!(
-        "{places}const $view={body};const $o=routeLocal({owner},k).identity;{out}return $view"
-    ))
+    Some((places, out))
 }
 
 /// Emit one curried action-prop callback for a `component_use_actions` row.
@@ -387,6 +386,9 @@ pub(crate) fn emit_use_call(
     ) -> Result<String, String>,
 ) -> Result<String, String> {
     let u = plan.component_use(use_id);
+    if plan.visit_timers(u.def) {
+        return Ok(screen_timers(plan, u.def, scope, census));
+    }
     let def = plan.component_def(u.def);
     let df = plan.def_frame(u.def);
     let uf = plan.use_frame(use_id);

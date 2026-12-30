@@ -4,6 +4,9 @@
 #include <stdint.h>
 // The uniform renderer in a view (LLP 1172.023.007). Call these on one thread.
 
+// Has the GPU ready sooner for the first view. Call it as the app starts, before what takes long.
+void exact_uniform_prepare(void);
+
 // Opens a view that draws the page in the sublayers of a CALayer, which nothing else changes. Returns
 // null, and says why in the log, where no GPU can draw it. Close it once.
 void *exact_uniform_open(void *layer);
@@ -29,8 +32,9 @@ void exact_uniform_fonts(void *view, void *context,
 void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void *image);
 
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For
-// what the platform moves apart from the page: a page of a navigation, a sheet. Null ends it.
-void exact_uniform_part(void *view, uint32_t top, void *layer);
+// what the platform moves apart from the page: a page of a navigation, a sheet. `moves` says that it
+// also turns or scales the layer. Null ends it.
+void exact_uniform_part(void *view, uint32_t top, void *layer, bool moves);
 
 // Gives the nodes that the platform moves or animates, the first `most` of them, and returns how many it
 // gave. Each is to be a part in the layer of its own view, or it is left out.
@@ -57,6 +61,10 @@ void exact_uniform_carry(void *view, uint32_t node, void *layer, float left, flo
 // refresh, and 2 for never, but exact_uniform_tidy a little later.
 uint32_t exact_uniform_refresh(void *view, uint32_t part, uint32_t width, uint32_t height, float scale,
                              bool dark, uint32_t ground, const void *display);
+
+// Draws what the refreshes since the last call asked for. To be called once after those of all parts,
+// as each call takes memory of the GPU's driver for a moment.
+void exact_uniform_draw(void *view);
 
 // Lets the system have the memory that nothing on the screen needs. Returns whether to call it again
 // a little later.

@@ -886,6 +886,38 @@ fn seeded_template_refuses_unlisted_code_before_publication() {
     assert_eq!(admission::check(|name| ROWS.contains(&name)), ROWS.len());
 }
 
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn a_signed_link_replaces_the_recorded_name_and_keeps_unrelated_files() {
+    use exact_apple_stamp::stamp::Staged;
+    let root = TempDir::new().unwrap();
+    let out = root.path().join("signed");
+    let stage = |name: &str| {
+        let stage = Staged::new(&out, SdkTarget::Device, true).unwrap();
+        let app = stage.path().join(name);
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join("embedded.mobileprovision"), b"profile").unwrap();
+        let receipt = serde_json::json!({
+            "bundle": out.join(name), "signed": true, "distributable": false
+        });
+        fs::write(stage.path().join("product.json"), receipt.to_string()).unwrap();
+        stage
+    };
+    stage("Old.app").publish().unwrap();
+    let replacement = stage("New.app");
+    // Only stamped builds own this name. A file added during the link must survive.
+    let extra = out.join("build-record.json");
+    fs::write(&extra, b"keep").unwrap();
+    assert!(replacement.publish().is_err());
+    assert!(Staged::new(&out, SdkTarget::Device, true).is_err());
+    assert!(out.join("Old.app").is_dir());
+    assert_eq!(fs::read(&extra).unwrap(), b"keep");
+    fs::rename(extra, root.path().join("saved")).unwrap();
+    stage("New.app").publish().unwrap();
+    assert!(out.join("New.app/embedded.mobileprovision").is_file());
+    assert!(!out.join("Old.app").exists());
+}
+
 #[test]
 fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
     use exact_apple_stamp::stamp::{assemble, Tools};
@@ -1189,4 +1221,193 @@ component App:
     );
     json["config"][SIGN_IN]["apple.clientId"] = dev.into();
     assert!(run(&json, Some(dev)).unwrap());
+}
+
+#[test]
+fn alarm_widget_requires_a_selected_provider_and_a_narrow_grant() {
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    let doc = serde_json::json!({
+        "app":{"id":"org.example.practice","name":"Practice"},
+        "packages":["local/alarms"], "grants":["device.alarms"],
+        "host":{"ios":{"keychainGroups":["org.example.practice.shared"],"appGroups":["group.org.example.practice"]}},
+        "apple":{"permissions":{"NSAlarmKitUsageDescription":"Ring when practice ends."}}
+    });
+    for (path, source) in exact_module_schema::local::install::files("alarms").unwrap() {
+        let dest = root.join("modules/alarms").join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, source).unwrap();
+    }
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        fs::write(root.join("app.json"), doc.to_string()).unwrap();
+        fs::write(
+            root.join("app.contract"),
+            "component Practice:\n  view:\n    text \"Practice\"\n",
+        )
+        .unwrap();
+        let unused = classify_template(root, sdk, &host);
+        assert!(!unused.privacy_manifest.contains("CA92.1"));
+        assert!(!unused.grants.iter().any(|g| g == "device.alarms"));
+        fs::write(
+            root.join("app.contract"),
+            r#"use scheduleAlarm from "local/alarms"
+component Practice:
+  action start:
+    scheduleAlarm(tag="practice", title="Practice", duration=60000, snooze=60000)
+  view:
+    button "Start" press=start
+"#,
+        )
+        .unwrap();
+        let selected = classify_template(root, sdk, &host);
+        assert!(
+            selected.module_link && !selected.stampable,
+            "{:?}",
+            selected.native_reasons
+        );
+        assert!(selected.grants.iter().any(|g| g == "device.alarms"));
+        assert!(selected.privacy_manifest.contains("CA92.1"));
+        with_template(sdk, |template, _| {
+            use exact_apple_stamp::stamp::{assemble, Tools};
+            let req = StampRequest {
+                app_dir: root,
+                ..*template
+            };
+            let run = |missing: &str| {
+                assemble(
+                    &req,
+                    |_| {},
+                    Tools {
+                        link: Some(&|input| {
+                            fs::write(input.bundle.join(&input.plist.executable_name), b"linked")
+                                .unwrap();
+                            fs::write(input.bundle.join("ExactModules.json"), b"receipt").unwrap();
+                            let widget = input.bundle.join("PlugIns/ExactWidgets.appex");
+                            fs::create_dir_all(&widget).unwrap();
+                            if missing != "ExactWidgets" {
+                                let signed = sdk == SdkTarget::Simulator || missing == "unsigned";
+                                let mut code = executable(sdk, &["__text"], signed);
+                                if missing == "code" {
+                                    code.clear();
+                                }
+                                fs::write(widget.join("ExactWidgets"), code).unwrap();
+                            }
+                            if missing != "Info.plist" {
+                                let info = if missing == "metadata" {
+                                    ""
+                                } else {
+                                    "metadata"
+                                };
+                                fs::write(widget.join("Info.plist"), info).unwrap();
+                            }
+                            if missing != "marker" {
+                                input.plist.flags.insert("ExactAlarmCountdown");
+                            }
+                            input.plist.live_activities = missing != "activities";
+                            if missing != "purpose" {
+                                input.plist.usage_descriptions.insert(
+                                    "NSAlarmKitUsageDescription".into(),
+                                    "Ring when practice ends.".into(),
+                                );
+                            }
+                            Ok(())
+                        }),
+                        ..Default::default()
+                    },
+                )
+            };
+            if sdk == SdkTarget::Device {
+                let err = assemble(
+                    &req,
+                    |_| {},
+                    Tools {
+                        prepare_signer: Some(&|_| panic!("must not prepare app-only signing")),
+                        ..Default::default()
+                    },
+                )
+                .unwrap_err();
+                assert_eq!(err.code, "stamp.extension-signing");
+            }
+            let built = run("").unwrap();
+            let file = req.out_dir.join("widgets-entitlements.plist");
+            assert_eq!(file.exists(), sdk == SdkTarget::Device);
+            let inputs = built.product.signing_inputs;
+            assert_eq!(inputs.is_some(), sdk == SdkTarget::Device);
+            if let Some(inputs) = inputs {
+                let widget = &inputs.extensions[Path::new("PlugIns/ExactWidgets.appex")];
+                assert_eq!(
+                    widget.application_identifier,
+                    "$(AppIdentifierPrefix)org.example.practice.widgets"
+                );
+                assert_eq!(fs::read_to_string(&file).unwrap(), widget.plist(false));
+                assert!(!inputs.entitlements.application_groups.is_empty());
+                assert!(inputs.entitlements.keychain_access_groups.len() > 1);
+                assert!(widget.application_groups.is_empty());
+                assert!(widget.keychain_access_groups.is_empty());
+                assert!(run("unsigned").is_err());
+            }
+            for missing in [
+                "ExactWidgets",
+                "Info.plist",
+                "marker",
+                "activities",
+                "purpose",
+                "code",
+                "metadata",
+            ] {
+                assert!(run(missing).is_err(), "{missing}");
+            }
+            run("").unwrap();
+        });
+        let check = |doc: &serde_json::Value, development: bool, key: &str| {
+            fs::write(root.join("app.json"), doc.to_string()).unwrap();
+            let err = classify(&ClassifyRequest {
+                app_dir: root,
+                overrides: Default::default(),
+                sdk,
+                host_target: Target::LinuxX64,
+                host_env: HostEnvironment::default(),
+                development_host: development.then_some(DevelopmentHost {
+                    manifest: &host,
+                    part_pin: None,
+                }),
+                keeps_secrets: false,
+            })
+            .unwrap_err();
+            assert!(err.to_string().contains(key), "{err}");
+        };
+        check(&doc, false, "host pack");
+        let mut invalid = doc.clone();
+        invalid["grants"] = serde_json::json!(["device.midi"]);
+        check(&invalid, true, "device.alarms");
+        let key = "NSAlarmKitUsageDescription";
+        let mut invalid = doc.clone();
+        invalid["apple"]["permissions"][key] = "  ".into();
+        check(&invalid, true, key);
+        invalid.as_object_mut().unwrap().remove("apple");
+        check(&invalid, true, key);
+    }
+}
+
+#[test]
+fn only_the_mac_widget_reload_library_joins_the_frameworks() {
+    use exact_apple_stamp::stamp::nested_code;
+    let dir = TempDir::new().unwrap();
+    for bundle in [
+        dir.path().join("App.app"),
+        dir.path().join("App.app/Contents"),
+    ] {
+        let library = Path::new("Frameworks/ExactWidgetReload.dylib");
+        fs::create_dir_all(bundle.join("Frameworks")).unwrap();
+        fs::write(bundle.join(library), b"").unwrap();
+        if bundle.ends_with("Contents") {
+            assert_eq!(nested_code(&bundle).unwrap(), [library]);
+            fs::write(bundle.join("Frameworks/Other.dylib"), b"").unwrap();
+        }
+        assert_eq!(
+            nested_code(&bundle).unwrap_err().code,
+            "stamp.unexpected-code"
+        );
+    }
 }

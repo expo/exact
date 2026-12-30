@@ -1,7 +1,9 @@
 //! Plan-level capability predicates shared across build tools and `exact-core-link` (`P9`).
 
 use crate::paint::{field, PaintField};
-use crate::style::paint_values::{active_text, has_style_value, literal_none, TRANSLATIONS};
+use crate::style::paint_values::{
+    active_text, has_scroll_container, has_style_value, literal_none, TRANSLATIONS,
+};
 use exact_core_plan::{binding_literal_value, enclosing_row, node_bindings, BindingKey};
 use exact_kernel_style::{
     generated::{NodeType, PropId},
@@ -357,12 +359,7 @@ pub fn plan_uses_element_scroll(p: &Plan) -> bool {
 
 /// A swipe can expose children outside an unclipped row even without a reveal command.
 pub fn plan_uses_android_overflow(p: &Plan) -> bool {
-    p.nodes.iter().any(|node| {
-        matches!(
-            NodeType::from_wire(node.node_type),
-            Some(NodeType::ScrollView | NodeType::List)
-        )
-    }) || plan_uses_element_scroll(p)
+    has_scroll_container(p) || plan_uses_element_scroll(p)
 }
 
 fn field_command(name: &str, n: u64) -> bool {
@@ -1104,7 +1101,8 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
 /// A box with a gesture needs it only if its translation can have a percentage.
 pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
     let mut bindings = plan.bindings.iter().enumerate();
-    plan_uses_standalone_translate(plan)
+    plan_uses_box_lists(plan)
+        || plan_uses_standalone_translate(plan)
         || bindings.any(|(i, b)| crate::open_lengths::moves_by_percent(plan, i, &b, true))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
         || plan

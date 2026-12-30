@@ -134,6 +134,9 @@ grow = [
   [22, "The two browser rows of app.rs on the web, its carrier and its pages, extend the macOS cold replay."],
   [44, "The Kotlin row of app libraries, through JNI and in a browser, extends the macOS cold replay."],
   [1, "The build test of app.rs holds the shared build directory, which brings the cold replay to 4324.285 seconds."],
+  [6, "android-app-library and android-app-library-jvm run compiled app code in the Android host."],
+  [24, "The app code tests for the web compile each app.rs in the shared build directory, which brings the cold replay to 4354.986 seconds."],
+  [8, "The tests that compile app.rs, app.c and app.swift for macOS and iOS, measured at 7.95 s, extend the measured cold replay on macOS."],
 ]
 
 [shared_writers]
@@ -293,6 +296,8 @@ grow = [
   [2, "The two browser rows of app.rs on the web build WebAssembly in the shared build directory."],
   [1, "The Kotlin row of app libraries compiles its fixture in the shared build directory."],
   [1, "The build test of app.rs compiles one for WebAssembly."],
+  [2, "android-app-library and android-app-library-jvm build the Android host with compiled app code."],
+  [1, "The tests of app.rs, app.c and app.swift build in the shared directory."],
 ]
 
 [measured_seconds]

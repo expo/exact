@@ -58,6 +58,19 @@ impl SwiftHooks {
         }
     }
 
+    pub(in super::super) fn select_system_actions(
+        &mut self,
+        plan: &exact_plan::Plan,
+        reloadable: bool,
+    ) {
+        self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
+        self.page_turn = reloadable
+            || exact_core_plan::has_accessibility_action(
+                plan,
+                exact_schema::AccessibilityAction::PageNext,
+            );
+    }
+
     pub(in super::super) fn configure_window_hosts(
         &mut self,
         plan: &exact_plan::Plan,
@@ -70,6 +83,10 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.state_only_scene = !navigation
+            && !self.account_view
+            && !self.local_collection
+            && plan.has_restoration_state();
         self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
@@ -101,12 +118,13 @@ impl SwiftHooks {
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.icon_rows = reloadable || selection::icon_rows(plan);
+        self.find_button = reloadable || selection::find_button(plan);
         self.undo_button = reloadable || selection::undo_button(plan);
         self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
-        self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
+        self.select_system_actions(plan, reloadable);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
@@ -160,6 +178,14 @@ impl SwiftHooks {
 
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
+        sources.swift(
+            self.state_only_scene || (self.window_host && !self.account_view),
+            "restoration/SceneRecord",
+        );
+        sources.swift(
+            self.canvas && self.state_only_scene,
+            "restoration/CanvasLaunch",
+        );
         if self.window_host {
             sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");
@@ -184,7 +210,10 @@ impl SwiftHooks {
             sources.push(root.join("apple/development/Visibility.swift"));
         }
         if self.resident {
-            sources.group("development", &["Input", "Listener", "FrameSpan"]);
+            sources.group(
+                "development",
+                &["Input", "Listener", "LiveReload", "FrameSpan"],
+            );
         }
         sources.swift(self.tabs_acceptance, "development/Input");
         if self.notes_acceptance {
@@ -322,7 +351,10 @@ impl SwiftHooks {
         sources.swift(focus, "accessibility/AccessFocus");
         sources.group("", &selection::element_access(plan, reloadable));
         if self.accessibility_acceptance {
-            sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
+            sources.group(
+                "tool/tests/accessibility",
+                &["Checks", "Reading", "Reference", "Tree"],
+            );
         }
         Ok(())
     }
@@ -338,21 +370,28 @@ impl SwiftHooks {
         self.field_atom_checks = app == "field-atoms" && self.field_atoms;
         self.atom_press_checks = app == "press-atoms" && config.atom_press;
         self.run_checks = app == "inline-runs" && pads_runs;
+        self.tip_checks = app == "pointer-tips" && self.pointer_titles;
         self.fit_checks = app == "fitting-text";
         self.leaving_checks = matches!(app, "leaving-field" | "inline-keyboard");
         self.language_checks = app == "languages" && config.text_language;
         self.selected_run_checks = app == "selected-runs";
         self.measured_checks = app == "measured" && config.range_frames;
+        self.find_checks = app == "textarea-find" && config.editor_find;
+        self.format_checks = app == "formats" && self.field;
         for (linked, file) in [
             (self.atom_checks, "AtomChecks"),
             (self.field_atom_checks, "FieldAtomChecks"),
             (self.atom_press_checks, "AtomPressChecks"),
             (self.run_checks, "RunChecks"),
+            (self.tip_checks, "TipChecks"),
             (self.fit_checks, "FitChecks"),
             (self.leaving_checks, "LeavingChecks"),
             (self.language_checks, "LanguageChecks"),
             (self.selected_run_checks, "SelectedRunChecks"),
             (self.measured_checks, "MeasuredChecks"),
+            (self.find_checks, "FindChecks"),
+            (self.format_checks, "FormatProbe"),
+            (self.format_checks, "FormatChecks"),
         ] {
             sources.swift(linked, &format!("tool/tests/fields/{file}"));
         }
@@ -369,6 +408,7 @@ impl SwiftHooks {
         simulator_checks: bool,
     ) {
         let shared = own.links_every_reader(self.resident);
+        self.pointer_titles = shared || selection::pointer_titles(plan);
         self.alerts = shared || selection::alerts(plan);
         self.accessibility = own.config.list_selection
             || shared
@@ -416,6 +456,7 @@ impl SwiftHooks {
         app: &str,
         options: Options,
         is_resident: bool,
+        sources: &mut Vec<PathBuf>,
     ) -> bool {
         let Options {
             simulator,
@@ -423,6 +464,9 @@ impl SwiftHooks {
             ..
         } = options;
         self.appearance_acceptance = (development || simulator) && app == "apple-appearance";
+        if self.appearance_acceptance {
+            sources.group("tool/tests/appearance", &["Checks", "WindowPaint"]);
+        }
         let accessibility_fixture = matches!(
             app,
             "product-tabs"
@@ -434,6 +478,10 @@ impl SwiftHooks {
                 | "sidebar-disclosure"
                 | "collection-items"
                 | "system-actions"
+                | "page-turn"
+                | "page-turn-manual"
+                | "page-turn-delay"
+                | "page-turn-routes"
                 | "a-rotor"
                 | "a-rotor-pages"
                 | "input-labels"
@@ -448,9 +496,14 @@ impl SwiftHooks {
                 "apple-list-captured-inputs" | "apple-image-captured-inputs"
             )
             && !is_resident;
+        sources.swift(
+            self.captured_input_acceptance,
+            "tool/tests/list/CapturedChecks",
+        );
         self.list_acceptance = (app == "apple-list-captured-inputs"
             || (development || simulator) && matches!(app, "apple-list" | "apple-list-loopback"))
             && !is_resident;
+        sources.swift(self.list_acceptance, "tool/tests/list/ListChecks");
         self.navigation_acceptance = simulator
             && (matches!(app, "apple-navigation" | "navigation-inset-work")
                 || app.starts_with("navigation-late-scroll-"));
@@ -465,7 +518,31 @@ impl SwiftHooks {
         self.native_callback_acceptance =
             simulator && (app == "native-callbacks" || app.starts_with("native-callbacks-"));
         self.tabs_acceptance = development && app == "apple-tabs";
+        sources.swift(self.tabs_acceptance, "tool/tests/navigation/Tabs");
+        if self.navigation_acceptance {
+            sources.group(
+                "tool/tests/navigation",
+                &[
+                    "Checks",
+                    "HeaderChecks",
+                    "LateScroll",
+                    "ModalRaceSupport",
+                    "NativeCard",
+                ],
+            );
+            sources.swift(development, "tool/tests/navigation/SheetPicker");
+        }
         self.alerts_acceptance = (development || simulator) && app == "apple-alerts";
+        sources.swift(self.alerts_acceptance, "tool/tests/alerts/Checks");
+        self.fields_acceptance =
+            development && matches!(app, "apple-fields" | "phase-field-composition");
+        self.image_acceptance =
+            self.images && development && matches!(app, "apple-images" | "apple-image-mount");
+        sources.swift(self.image_acceptance, "tool/tests/images/ProductChecks");
+        sources.swift(
+            self.image_accessibility_acceptance,
+            "tool/tests/images/MixedChecks",
+        );
         accessibility_fixture
     }
 }

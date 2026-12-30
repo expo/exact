@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod copied;
 #[cfg(feature = "photos")]
 pub use copied::{copied_png, copied_raster};
+#[cfg(feature = "pasted")]
+pub mod pasted;
 
 const MIB: usize = 1024 * 1024;
 
@@ -18,9 +20,16 @@ pub const SOURCE_PICTURE: &str = "picture:";
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Images {
+    #[cfg(feature = "picture-cache")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<Box<PictureCache>>,
     #[cfg(feature = "photos")]
     #[serde(skip)]
     pub photos: photos::Photos,
+    /// Present if the app calls `readImage`.
+    #[cfg(feature = "pasted")]
+    #[serde(skip)]
+    pub pasted: Option<pasted::Pasted>,
     /// The app's folder, once a presenter with the app's own modules opens the package.
     #[cfg(feature = "providers")]
     #[serde(skip)]
@@ -195,6 +204,20 @@ fn saves_files(_plan: &Plan) -> bool {
     false
 }
 
+/// Whether the app calls `readImage`, whose answer names a picture of the window.
+pub(super) fn pastes(_plan: &Plan) -> bool {
+    #[cfg(feature = "pasted")]
+    {
+        use exact_core_plan::clipboard_identity::{PACKAGE_ID, READ_IMAGE};
+        _plan.modules.iter().any(|m| {
+            _plan.str(m.package).strip_prefix("local/") == Some(PACKAGE_ID)
+                && _plan.str(m.declared) == READ_IMAGE
+        })
+    }
+    #[cfg(not(feature = "pasted"))]
+    false
+}
+
 fn charge(remaining: &mut usize, name: &str, len: usize) -> Result<(), String> {
     if len > 8 * MIB {
         return Err(format!("{name} exceeds 8 MiB"));
@@ -302,12 +325,25 @@ impl Images {
     }
 
     pub fn empty(&self) -> bool {
+        #[cfg(feature = "picture-cache")]
+        if self.cache.is_some() {
+            return false;
+        }
+        #[cfg(feature = "pasted")]
+        if self.pasted.is_some() {
+            return false;
+        }
         self.files.is_empty() && self.documents.is_empty() && !self.remote()
     }
 
     fn required(plan: &Plan, mut first: Option<&mut FirstFrame>) -> Result<Self, String> {
         let mut images = Self::default();
         let saves = saves_files(plan);
+        let pastes = pastes(plan);
+        #[cfg(feature = "pasted")]
+        {
+            images.pasted = pastes.then(Default::default);
+        }
         let inline = exact_core_plan::run_images(plan);
         for (index, node) in plan.nodes.iter().enumerate() {
             for item in node.bindings.iter().map(|id| plan.binding(id)) {
@@ -341,8 +377,8 @@ impl Images {
                     for url in urls.filter(|url| read_url(url)) {
                         images.origins.insert(origin(url).unwrap().to_owned());
                     }
-                    // A module can answer the address of a picture that it saved.
-                    if images.origins.is_empty() && !(saves && domain.is_none()) {
+                    // A module can answer the address of a picture that it saved or read.
+                    if images.origins.is_empty() && !((saves || pastes) && domain.is_none()) {
                         let reason = "Linux needs a declared data origin for dynamic image URLs";
                         return Err(reason.into());
                     }
@@ -483,6 +519,10 @@ impl Images {
         let same_keys = self.files.keys().eq(required.files.keys());
         if !same_keys || self.urls != required.urls || self.origins != required.origins {
             return Err("image catalogue does not match the Linux plan".into());
+        }
+        #[cfg(feature = "pasted")]
+        {
+            self.pasted = required.pasted;
         }
         let size = |(name, &(w, h)): (&String, &(u32, u32))| {
             w > 0 && h > 0 && w.max(h) <= 65535 && self.files.contains_key(name)

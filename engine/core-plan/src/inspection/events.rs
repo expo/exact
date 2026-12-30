@@ -5,11 +5,24 @@ use super::*;
 #[cfg(any(not(exact_core_product), feature = "app-modules"))]
 pub(super) fn check_emissions(p: &Plan, host: AdmissionHost) -> Result<(), String> {
     for row in &p.module_events {
-        if p.str(row.raised) != "emit" {
-            continue;
-        }
+        let raised = p.str(row.raised);
         let package = p.str(row.package);
         let name = p.str(row.declared);
+        let push = package == catalog::NOTIFICATIONS_PACKAGE && name == "pushmessage";
+        if push || raised == "wake" {
+            if !push
+                || raised != "wake"
+                || row.hold != 1
+                || row.budget != 25_000
+                || !matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable)
+            {
+                return Err(format!("Unsupported `{package}` event `{name}`. Remove the binding or rebuild with pushmessage as a 25-second wake for standalone iOS."));
+            }
+            continue;
+        }
+        if raised != "emit" {
+            continue;
+        }
         let supported = catalog::EMITTED
             .iter()
             .any(|&(provider, event, hold, ios, mac)| {
@@ -51,7 +64,8 @@ pub(super) fn inspect<const SELECT: u32>(
     for event in &p.module_events {
         let raised = p.str(event.raised);
         let supported = raised == "activation"
-            || cfg!(any(not(exact_core_product), feature = "app-modules")) && raised == "emit";
+            || cfg!(any(not(exact_core_product), feature = "app-modules"))
+                && matches!(raised, "emit" | "wake");
         if !matches!(
             host,
             AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
@@ -87,14 +101,18 @@ pub(super) fn inspect<const SELECT: u32>(
     }
 }
 
-/// The haptics that swipe rows ask for.
+/// The haptics that swipe rows ask for on Linux.
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub(super) fn swipe_haptics(
     p: &Plan,
+    host: AdmissionHost,
     a: &mut Admission,
     site: &mut impl FnMut(AdmissionSite, &str),
 ) {
     use presentation::{swipe_cue, SWIPE_HAPTIC};
+    if host != AdmissionHost::Gtk {
+        return;
+    }
     presentation::gesture_option_sites(p, swipe_cue, |at| {
         if let Some(at) = at {
             site(at, SWIPE_HAPTIC);
