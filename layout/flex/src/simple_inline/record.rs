@@ -180,7 +180,14 @@ pub(super) fn record_flex_child_obs(
         || (!fitted_container()
             && (it.cross_known.is_some() || fitted_cross || (single_line && c_inner[b].is_some())));
     // A stretched container of a row takes the height of the line, which weighed its own.
-    if !cross_ok && a == 0 && it.is_container() && !c_inner[1].is_some() && !it.size[1].is_some() {
+    // So does an image, whose height the line shows where it is as high.
+    let weighed = || {
+        it.is_container()
+            || it.is_leaf()
+                && !it.has_ratio()
+                && (ctx.arena).with(child_id, |f| f.size.height == it.cross_used)
+    };
+    if !cross_ok && a == 0 && !c_inner[1].is_some() && !it.size[1].is_some() && weighed() {
         (content_height, cross_ok) = (true, true);
     }
     // The content height an item was laid out at becomes definite in a column of a definite

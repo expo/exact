@@ -100,6 +100,8 @@ mod sidebars;
 mod sticky;
 #[path = "edited_and_fresh/stretched_columns.rs"]
 mod stretched_columns;
+#[path = "edited_and_fresh/stretched_images.rs"]
+mod stretched_images;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/unloaded_images.rs"]
