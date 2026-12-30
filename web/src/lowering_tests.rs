@@ -519,3 +519,50 @@ fn witness_reuses_a_refused_input_only_at_the_same_depth() {
         Some(first)
     );
 }
+
+#[test]
+fn labels_share_the_same_derive_only_in_the_same_script() {
+    use super::{live, lower, Expr};
+    let compiled = contract::compile(
+        r#"component App:
+  state word = "rose"
+  derive name = word.toUpperCase()
+  derive first = name
+  derive second = name
+  view:
+    column:
+      text first
+      text second
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let [first, second] = [1, 2].map(|i| plan.derives[i].body);
+    let label = |code| {
+        let Expr::Function(_, inputs) = live(&plan, code, None).unwrap().value else {
+            panic!("expected the uppercase call")
+        };
+        inputs[0].clone()
+    };
+    assert!(std::rc::Rc::ptr_eq(&label(first), &label(second)));
+    assert!(lower(&plan, second).is_err());
+}
+
+#[test]
+fn a_derive_that_prints_a_function_stays_with_its_caller() {
+    let compiled = contract::compile(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state n = 1
+  derive total = score(n, 5)
+  derive label = total + 1
+  view:
+    text `${label} ${score(n, 6)} ${score(n, 7)}`
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert_eq!(plan.functions.len(), 1);
+    super::lower(&plan, plan.derives[1].body).unwrap();
+    assert!(plan.facts.scalar_derives[0].take().is_empty());
+}

@@ -59,10 +59,17 @@ fn walk_images(source: &str) -> (Vec<String>, Visits) {
         .collect();
     let mut walker = AssetWalker::new(&plan, &seeds);
     let images = walker.run();
+    let writers = &plan.facts.publication_work.asset_writers;
+    let reached = writers.get();
     let single = |(code, arm)| literals(&plan, code, arm);
     let mut paths = seeds.into_iter().flat_map(single);
     assert!(paths.all(|path| images.contains(&path)));
     assert_eq!(plan.facts.publication_work.asset_indexes.get(), 1);
+    assert_eq!(
+        writers.get(),
+        reached,
+        "each action body is read once across images"
+    );
     (images, walker.visits)
 }
 

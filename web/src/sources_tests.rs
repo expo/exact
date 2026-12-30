@@ -238,6 +238,34 @@ component App:
 }
 
 #[test]
+fn each_mutation_keeps_its_own_reply_sources() {
+    let raw = contract::compile(
+        r#"component App:
+  mutation first as shape string
+  mutation second as shape string
+  mutation third as shape string
+  action save:
+    send first = local()
+    send second = remote()
+    send third = remote()
+  action retry:
+    send third = local()
+  view:
+    column:
+      button "Save" press=save
+      button "Retry" press=retry
+"#,
+    )
+    .unwrap();
+    let mut plan = crate::plan::Plan::new(&raw);
+    plan.facts.app_module.exports.insert("local".into());
+    assert_eq!(
+        [2, 1, 0].map(|i| super::sends_app(&plan, i)),
+        [true, false, true]
+    );
+}
+
+#[test]
 fn app_records_give_inherited_fields_and_json_gives_only_its_own() {
     let source = r#"type Row = { id: string, constructor: string, toString: string?, pin: bool = true, last: string }
 component App:

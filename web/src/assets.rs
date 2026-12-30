@@ -13,6 +13,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::OnceLock,
 };
 
 #[path = "app_head.rs"]
@@ -721,6 +722,9 @@ fn analyze_flow_range(
 #[derive(Default)]
 pub(crate) struct SourceIndex {
     writers: BTreeMap<Output, Vec<u32>>,
+    // Different image and colour bindings can read the same action. Only
+    // the field selection and the caller depend on the binding.
+    stores: Vec<OnceLock<BTreeMap<Output, AssetFlow>>>,
     handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
     slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
     uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
@@ -731,6 +735,7 @@ impl SourceIndex {
         #[cfg(test)]
         crate::census::record_visit(&plan.facts.publication_work.asset_indexes);
         let mut index = Self::default();
+        index.stores.resize_with(plan.actions.len(), OnceLock::new);
         for (aid, action) in plan.actions.iter().enumerate() {
             let mut record = |output| index.writers.entry(output).or_default().push(aid as u32);
             for w in action.writes.iter() {
@@ -781,7 +786,6 @@ type Visit<T> = (T, Option<ArmsId>, Option<ComponentUsesId>, Projection);
 struct AssetWalker<'a, 'b> {
     plan: &'a Plan<'b>,
     sources: &'a SourceIndex,
-    action_flows: BTreeMap<u32, Option<BodyFlow>>,
     out: Vec<String>,
     seen_code: BTreeSet<Visit<(u32, u32)>>,
     seen_slots: BTreeSet<(u32, Projection)>,
@@ -800,7 +804,6 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         Self {
             plan,
             sources: sources.get_or_init(|| SourceIndex::new(plan)),
-            action_flows: BTreeMap::new(),
             out: Vec::new(),
             seen_code: BTreeSet::new(),
             seen_slots: BTreeSet::new(),
@@ -941,7 +944,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         }
     }
 
-    fn outputs(&mut self, output: Output, projection: &Projection) -> Vec<(ActionsId, AssetFlow)> {
+    fn outputs(&self, output: Output, projection: &Projection) -> Vec<(ActionsId, AssetFlow)> {
         let plan = self.plan;
         self.sources
             .writers
@@ -949,11 +952,14 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
             .into_iter()
             .flatten()
             .filter_map(|&aid| {
-                let body = self
-                    .action_flows
-                    .entry(aid)
-                    .or_insert_with(|| analyze_flow(plan, plan.actions[aid as usize].body));
-                let flow = body.as_ref()?.stored.get(&output)?;
+                let stores = self.sources.stores[aid as usize].get_or_init(|| {
+                    #[cfg(test)]
+                    crate::census::record_visit(&plan.facts.publication_work.asset_writers);
+                    analyze_flow(plan, plan.actions[aid as usize].body)
+                        .map(|body| body.stored)
+                        .unwrap_or_default()
+                });
+                let flow = stores.get(&output)?;
                 Some((ActionsId(aid), flow.clone().project(projection)))
             })
             .collect()
