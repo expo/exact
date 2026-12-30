@@ -295,12 +295,12 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 
 A page listening for `keydown` hears only finished characters. The canvas has no selection or paste menu. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
-- On Android, a [GPU surface](../../@main/contract/reference/docs/recipes/gpu-module.md#on-android) with `inputmode="text"` takes text on a tap without a page key handler. Its Rust drawer hears `Input::Edit` for composition, committed text and deletion. The keyboard uses the same inset as a field.
+- Except on Windows, a [GPU surface](../../@main/contract/reference/docs/recipes/gpu-module.md#write-japanese-chinese-and-accents) with `inputmode="text"` takes text from an input method without a page key handler, so people can write Japanese and Chinese in it. Its Rust drawer hears `Input::Edit` for composition, committed text and deletion. On iOS and Android the keyboard uses the same inset as a field.
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
 - On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. The canvas can have `inputmode="text"`, `"none"` or a choice between them, as in the example above, and the drawer gets the same keys with each. `exact check windows` refuses an `inputmode` that reads its text from a state variable. Use an `input` for typing.
-- Linux accepts only a literal `tabindex=0`, on a box such as a `view` or `column`, and refuses `tabindex` on a canvas. Use an `input` for typing there too. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
-- On iOS, a tap or `focus("id")` gives the canvas the focus when the app's Rust data crate (`data/Cargo.toml`) draws it. A tap on a canvas under `surfaces` in `app.json` gives it the hardware keyboard, and the Rust that draws it [hears the keys](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys). `focus("id")` does not reach that canvas, and the software keyboard never opens for it, whatever its `inputmode`. The canvas of a game passes `exact check ios`, but neither a tap nor `focus("id")` gives it the focus.
-- On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
+- Linux accepts only a literal `tabindex=0`, on a box such as a `view` or `column`, and refuses `tabindex` on a canvas. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
+- On iOS, a tap or `focus("id")` gives the canvas the focus when the app's Rust data crate (`data/Cargo.toml`) draws it. A tap on a canvas under `surfaces` in `app.json` gives it the hardware keyboard, and the Rust that draws it [hears the keys](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys). `focus("id")` does not reach that canvas, and the software keyboard opens for it only with `inputmode="text"`. The canvas of a game passes `exact check ios`, but neither a tap nor `focus("id")` gives it the focus.
+- On the web, a phone opens its keyboard only for a field. A canvas under `surfaces` with `inputmode="text"` has a hidden one, and a tap opens the keyboard. `exact check web` warns about any other canvas that asks for it, which takes a hardware keyboard alone.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
 - On Windows and Linux, a `view` with `tabindex=0` hears `keydown` while it has the focus. `exact check linux` refuses that `keydown` in an app with a `canvas` drawer or `worlds`.
 - On iOS and Android, a `canvas` or `view` with `tabindex=0` takes the focus with a `keyup` action alone too.
@@ -1537,7 +1537,7 @@ component App:
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
-On the web, in Linux apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Use the same number for the card width and `estimated-item-width` so the list can place cards it hasn't measured yet.
+On the web, in Linux and Windows apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Use the same number for the card width and `estimated-item-width` so the list can place cards it hasn't measured yet.
 
 ```contract
 component App:
@@ -1555,7 +1555,7 @@ component App:
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
+`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge, except on Windows, which refuses the keyed form. There, `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. For a list that snaps, give every item the same width: a number, `100%`, or a computed number that `estimated-item-width` repeats. Put `scroll-snap-align` on the item itself, and use `gap` instead of a margin. An item with horizontal padding or a border also needs `box-sizing="border-box"`, which counts them in its width.
 
@@ -1574,9 +1574,9 @@ On iOS, build a [standalone app](platforms/ios.md#build-a-standalone-simulator-a
 
 To snap to cards outside the window on iOS, Android and Linux, use `scroll-snap-type="x mandatory"` on the strip and `scroll-snap-align="start"` on each card. With `both mandatory`, only mounted cards supply snap targets.
 
-On macOS, build a standalone app without an origin. Linux refuses a virtualized strip with `reorderdrop`, and Windows refuses every virtualized strip.
+On macOS, build a standalone app without an origin. Linux and Windows refuse a virtualized strip with `reorderdrop`.
 
-[Reorderable strips](#drag-and-drop) on iOS and macOS can run in either direction. For other strips, iOS, macOS, Android and Linux report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
+[Reorderable strips](#drag-and-drop) on iOS and macOS can run in either direction. For other strips, iOS, macOS, Android, Linux and Windows report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
 
 - A [strings table](contract.md#translated-text) for a language that reads right to left, such as Arabic.
 - A `direction` on any element that can be something other than `"ltr"`.
@@ -1584,7 +1584,7 @@ On macOS, build a standalone app without an origin. Linux refuses a virtualized 
 
 On the list itself, use `direction="rtl"` only with `reorderdrop` on iOS or macOS. Every virtualized strip requires `flex-wrap="nowrap"`, the default.
 
-To build such an app with an ordinary strip for iOS, macOS, Android or Linux, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
+To build such an app with an ordinary strip for iOS, macOS, Android, Linux or Windows, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
 
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 
@@ -2281,7 +2281,7 @@ While the editor is open, no line stands between it and its deck. The other line
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Both Apple hosts require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Both Apple hosts and Linux require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 To drag files out of the app, give the link `files` and a name for each of them. This link gives another app a copy of a file that `app.ts` [saved](typescript.md#save-a-reply-to-an-app-file):
 
@@ -2303,7 +2303,7 @@ component App:
 
 On Linux, an app with drags needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools). It can have an `app.ts`, but no collection, native modules, gestures, transitions, animations or transforms.
 
-On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
+On Linux a target for a type of your app needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
 
 The `text` is public: any app can take it. On iOS, iPadOS, macOS and Linux, leave it out to keep the item in the session where the drag started. Such an item can also move. This app moves a card between two decks:
 
@@ -2367,7 +2367,15 @@ Text files such as `.txt`, `.csv`, `.json` and `.md` count too. Exact accepts a 
 
 Dropping two books calls `receive` once with both entries in `e.files`, in order. Pass each `path` to the [same Swift importer as the file picker](../../@main/modules/AUTHORING.md#read-a-picked-file-in-place). The shelf stays highlighted while files copy. A new drag ends the previous hover without cancelling the copy. If any file fails to copy or the target disappears, the app gets no drop and the copies are discarded. If the app calls no module that requires `fs.read` or `fs.write`, the action can read the metadata and Exact deletes the copies after dispatch. Otherwise Exact removes any remaining copies when the session ends.
 
-Linux does not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on Android, iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
+On Linux, the Mac example takes files from the file manager as it stands. The target needs no `link` in the app, and the list of types works as in a [file input](contract-grammar.md#records-and-lists).
+
+- Each of the files must match the list. A folder, a symbolic link, a file that is not on this computer or more than 64 files leave the target alone.
+- `event.types` is `["Files"]` during the drag. After the drop, `e.files` has one record for each file, in the order of the file manager, with its name, type and size.
+- `path` names a copy, such as `app:/tmp/picked/…/0`. An `image` can show it, and an `app.ts` that uses `exact:http` and an `fs.read app:/tmp` grant can [send it](typescript.md#send-an-app-file). The copies stay until the window closes and share the limits of a file input.
+- If a file cannot be copied, or another import still runs, the target hears `dragleave`, then `error` with `"copy-failed"` once, and no `drop`.
+- The window needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools). An app with a collection, native modules, gestures, transitions, animations or transforms takes no files. Give it a file input.
+
+Android does not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on Android, iOS, macOS, Linux or Windows. `exact check macos` refuses a file input in an app with an `origin` collection.
 
 On the web, an element with a `drop` action takes files of any type. To take only some, list them in `dropAccept` as in the `accept` of a [file input](controls.md#which-control-each-host-draws). To show where the files can be dropped, bind `dragenter` and `dragleave`:
 
@@ -2389,7 +2397,7 @@ component App:
         text `${file.name}: ${file.size} B`
 ```
 
-An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. On macOS, Android and Linux, name one type of your app for an in-app drag.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. On the other hosts, name one type of your app for an in-app drag.
 
 An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
 

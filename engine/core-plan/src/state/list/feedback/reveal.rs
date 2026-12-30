@@ -103,6 +103,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((slot, Some(from)))
     }
 
+    /// The key of the row at an offset of the clip, mounted or not, and the offset from its top.
+    #[cfg(not(exact_core_no_std))]
+    pub fn reading_row(&self, id: SlotId, at: f64) -> Option<(Rc<str>, f64)> {
+        let index = self.list(id)?.index.borrow();
+        let at = at - index.leading();
+        let row = index.row_at(at.max(0.)).ok()??;
+        Some((index.held_key(row)?, at - index.prefix(row)?))
+    }
+
+    /// The offset of the clip at a place that [`Self::reading_row`] gave.
+    #[cfg(not(exact_core_no_std))]
+    pub fn reading_offset(&self, id: SlotId, (key, from): &(Rc<str>, f64)) -> Option<f64> {
+        let index = self.list(id)?.index.borrow();
+        let top = index.prefix(index.position(key)?)?;
+        Some(index.leading() + top + from)
+    }
+
     /// Mount the rows that the windowed list around an element will show when a host reveals it.
     pub fn prepare_reveal(
         &mut self,

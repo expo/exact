@@ -272,6 +272,104 @@ iOS and Android ask nothing before a game takes a shake, and `exact check`
 refuses the call there. In an app for those hosts as well, put the `send` and
 its button under `if page.platform == "web":`, where `page` is `exactPage()`.
 
+## Load a model into a running world
+
+A page can show a model that nobody baked, such as an upload in a previewer. The
+game reserves a named place, and the app loads a converted file into it, replaces
+it or empties it while the world runs. The
+[model preview](../fixtures/model-preview/src/lib.rs) is a whole game that does
+only this.
+
+**In the game,** reserve the [room for each place](SPATIAL.md#load-an-upload-into-a-running-renderer)
+and export the places beside `export!`:
+
+```rust,ignore
+pub const STAGE: Model = Model::named("stage");
+
+pub fn places(session: &mut GameSession) -> Result<Uploads, Refusal> {
+    session.reserve(|renderer| {
+        let own = catalogue::write(0, [0; 2], &[], &[]);
+        let assets = ModelAssets::new(Shelf::default(), &own)?.reserve(LateModels {
+            places: vec![STAGE],
+            vertices: 60_000,
+            triangles: 100_000,
+            parts: 16,
+            colour_layers: [2, 2, 2, 0],
+            data_layers: [3, 3, 3, 0],
+            ..LateModels::default()
+        })?;
+        let mut solids = Solids::new();
+        solids.models(assets.clone());
+        renderer.add(solids);
+        Ok(assets)
+    })
+}
+
+exact_game_web::export!(Preview);
+exact_game_web::export_models!(places);
+```
+
+The world draws the place with `ModelLook::of(STAGE)`. For models that move, use
+`Solids::animated_models` and return its `AnimationState`. A game with a baked
+catalogue reserves the places where it adds its models. If its `Arrives` type
+`Models` keeps a clone of the `ModelAssets`, `places` returns
+`session.arrives(|models: &mut Models| Uploads::new(models.assets.clone()))`.
+
+**On the server,** convert the upload to one file with `exact-game-glb`:
+
+```rust,ignore
+let model = exact_game_glb::convert(&upload, "uploads/fox.glb", 60, &Budget::default())?;
+std::fs::write("fox.model", model.bundle()?)?;
+```
+
+The file holds the shapes, pictures and joint motion. `Converted::clips`, which
+has each animation's length and events, is for the game's rules and is not in it.
+The pictures are RGBA8, so reserve their layers with `reserve`: `bundle` refuses
+a model that `convert_encoded` compressed.
+
+**In an app written in Contract,** name the game's canvas as a literal, then the
+place and the URL of the converted file:
+
+```contract
+component App:
+  mutation shown as shape bool
+  action open(url: string):
+    send shown = loadModel("world", "stage", url)
+  action clear:
+    send shown = unloadModel("world", "stage")
+  view:
+    column:
+      canvas surface=world() width=320 height=320 aria-label="Preview"
+      button "Fox" press=open("/uploads/fox.model") disabled=pending(shown)
+      button "Clear" press=clear
+      text match failure(shown) { case some(why) => why.message, case none => "" }
+```
+
+`shown` becomes `true` once a frame with the model has been drawn, and `false`
+once the place is empty. If the file does not arrive, the model is too large for
+its place, or a later request took the place, the mutation fails and
+`failure(shown)` says why, for example `the model needs 70000 vertices, and its
+place has 60000`. A model that is refused leaves the old one in place. A hidden
+page draws no frame, so a request there waits until the page is visible.
+
+The page fetches the URL, so it can also be the `blob:` URL of a file that the
+page made. A file on another origin needs that server's
+[CORS headers](https://fetch.spec.whatwg.org/#http-cors-protocol).
+
+An app's own source or module named `loadModel` or `unloadModel` keeps its
+meaning. A function that only `app.ts` exports cannot have that name and a
+literal first argument. Other hosts do not load models into a running world yet,
+and `exact check` refuses the call there. In an app for those hosts as well, put
+the `send` under `if page.platform == "web":`, where `page` is `exactPage()`.
+
+**From a page's own script,** the handle that `mount` or `open` returns has
+`loadModel(place, bytes)` and `unloadModel(place)`. Each promise settles as the
+mutation does.
+
+A lost device needs nothing from the app: the world keeps every loaded model in
+ordinary memory and writes it to the new device before the next frame. A page
+whose game does not call `export_models!` has none of this code.
+
 ## Include extra files
 
 The build writes the game's HTML as `index.html` and does not follow links or
