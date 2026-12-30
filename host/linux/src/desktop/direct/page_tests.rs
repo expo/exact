@@ -854,10 +854,10 @@ fn an_action_scrolls_the_page_and_a_named_scroller() {
 }
 
 #[test]
-fn scroll_by_ends_only_the_fling_of_its_own_scroller() {
-    let source = r##"component App
+fn a_scroll_command_ends_only_the_fling_of_a_scroller_it_moves() {
+    let page = r##"component App
   action named
-    scrollBy("lower", 0, 10)
+    COMMAND
   view
     column width="100%" height="100%"
       button appearance="none" press=named width="100%" height=40 background-color="#0000aa"
@@ -865,10 +865,21 @@ fn scroll_by_ends_only_the_fling_of_its_own_scroller() {
       scroll id="upper" width="100%" height=60
         view width="100%" height=5000 background-color="#00aa00"
       scroll id="lower" width="100%" height=60
+        view width="100%" height=300 background-color="#aa0000"
+        view id="target" width="100%" height=20 background-color="#aa0000"
+        list id="rows" virtualized=true listStyle="none" width="100%" height=100 flex-shrink=0 estimated-item-height=20
+          for n in range(60) key=n
+            text `Row ${n}` height=20
         view width="100%" height=5000 background-color="#aa0000"
 "##;
-    for (y, coasts) in [(60., true), (120., false)] {
-        let mut window = Window::open(source, 1);
+    let commands = [
+        r#"scrollBy("lower", 0, 10)"#,
+        r#"scrollIntoView("target")"#,
+        r#"scrollIntoView("rows", 30)"#,
+    ];
+    let cases = commands.map(|command| [(command, 60., true), (command, 120., false)]);
+    for (command, y, coasts) in cases.into_iter().flatten() {
+        let mut window = Window::open(&page.replace("COMMAND", command), 1);
         for time in [0, 16, 32] {
             window.host.drag(10., y, 20., time);
         }
@@ -881,7 +892,7 @@ fn scroll_by_ends_only_the_fling_of_its_own_scroller() {
         window.host.activate(Hit::Control(button));
         window.paint();
         window.next();
-        assert_eq!(window.host.fling.is_some(), coasts);
+        assert_eq!(window.host.fling.is_some(), coasts, "{command} at {y}");
     }
 }
 
@@ -931,6 +942,44 @@ fn a_keyed_reveal_moves_the_list_to_its_row() {
     // A later command of the same action moves on from the row.
     window.click(10., 140.);
     assert_eq!(top(&window), 40 * 30 + 5);
+}
+
+#[test]
+fn a_reveal_follows_its_block_through_nested_scrollers() {
+    let source = r##"component App
+  action start
+    scrollIntoView("target")
+  action center
+    scrollIntoView("target", block="center")
+  action keyed
+    scrollIntoView("rows", 30, block="end")
+  view
+    column width="100%" height="100%"
+      button appearance="none" press=start width="100%" height=40 background-color="#0000aa"
+        text "Start"
+      button appearance="none" press=center width="100%" height=40 background-color="#0000aa"
+        text "Center"
+      button appearance="none" press=keyed width="100%" height=40 background-color="#0000aa"
+        text "Keyed"
+      scroll width="100%" height=60
+        view width="100%" height=300 background-color="#00aa00"
+        view id="target" width="100%" height=20 background-color="#aa0000"
+        view width="100%" height=300 background-color="#00aa00"
+        list id="rows" virtualized=true listStyle="none" width="100%" height=100 flex-shrink=0 estimated-item-height=20
+          for n in range(60) key=n
+            text `Row ${n}` height=20
+"##;
+    let mut window = Window::open(source, 1);
+    let mut tops = |y: f32| {
+        window.click(10., y);
+        let controls = window.host.frame.controls.iter();
+        let ports = controls.filter(|c| c.port.is_some());
+        ports.map(|c| window.host.top(c.target)).collect::<Vec<_>>()
+    };
+    assert_eq!(tops(20.), [300, 0]);
+    assert_eq!(tops(60.), [280, 0]);
+    // The row ends the list, which ends at 720 in the scroller around it.
+    assert_eq!(tops(100.), [720 - 60, 31 * 20 - 100]);
 }
 
 #[test]

@@ -406,10 +406,10 @@ component App:
         let [finding] = out.findings.as_slice() else {
             panic!("{host}: {:?}", out.findings);
         };
-        let remedy = if host == "web" {
-            "auth.web"
-        } else {
-            "partition account"
+        let (host, remedy) = match host {
+            "web" => (host, "auth.web"),
+            "android" => ("Android", "exactAccount()"),
+            _ => (host, "partition account"),
         };
         assert!(
             finding.message.contains(host)
