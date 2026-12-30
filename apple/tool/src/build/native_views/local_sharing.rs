@@ -38,6 +38,7 @@ impl Packages {
             && !self.reminder_paths && !self.notification_shows
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
+            && !self.has_module("ExactCalls")
             && !self.has_module("ExactLoginItem")
             && self.push_handlers.is_empty()
             && self.spotlight.is_none()

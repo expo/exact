@@ -93,21 +93,19 @@ fn visit_answer(plan: &Plan, code: Code, depth: usize, name: &str) -> Option<boo
 
 // A guard without members can disappear only if it cannot refuse or read an owned slot.
 fn simple_guard(plan: &Plan, code: Code) -> bool {
-    exact_plan::bytecode::instructions(plan.code(code)).all(|i| {
-        let i = i.unwrap();
-        match i.op {
-            Opcode::LoadSlot => plan.slots[i.args[0] as usize].owner.is_none(),
-            Opcode::Bool
-            | Opcode::Number
-            | Opcode::Str
-            | Opcode::LoadItem
-            | Opcode::LoadIndex
-            | Opcode::Eq
-            | Opcode::Ne
-            | Opcode::Not
-            | Opcode::Return => true,
-            _ => false,
+    use Opcode::*;
+    !plan.any_instruction(vec![code], |op| match op.op {
+        LoadSlot => plan.slots[op.args[0] as usize].owner.is_some(),
+        LoadDerive => {
+            crate::visit_writes::finite_writes::needs_derive_check(plan, op.args[0] as u32)
         }
+        Call => !matches!(
+            Stdlib::from_wire(op.args[0] as u8),
+            Option::Some(Stdlib::Length | Stdlib::IsEmpty)
+        ),
+        Bool | Number | Str | LoadItem | LoadIndex | Field | BindLocal | LoadLocal | DropLocal
+        | Jump | JumpIfFalse | Pop | Eq | Ne | Lt | Le | Gt | Ge | Not | Return => false,
+        _ => true,
     })
 }
 
@@ -158,10 +156,6 @@ pub(super) fn tree(
         .regions_at(parent, arm)
         .filter(|(_, r)| crate::regions::included(plan, r.parent, r.arm))
     {
-        let subject = match plan.baked_arms().get(&RegionsId(id as u32)) {
-            Some(&branch) => (branch == 0).to_string(),
-            None => lower(plan, region.subject, scope)?,
-        };
         let v = scope.next(joined);
         let x = indexed.then(|| format!("x{}", v.trim_start_matches('v')));
         let mut arms = Vec::new();
@@ -208,6 +202,10 @@ pub(super) fn tree(
         if empty && (guard.is_some() || simple_guard(plan, region.subject)) {
             continue;
         }
+        let subject = match plan.baked_arms().get(&RegionsId(id as u32)) {
+            Some(&branch) => (branch == 0).to_string(),
+            None => lower(plan, region.subject, scope)?,
+        };
         membership.codes.push(region.subject);
         let value = match region.kind {
             // Keep the subject for refusals and local ownership.

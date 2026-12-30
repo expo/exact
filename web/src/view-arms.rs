@@ -291,16 +291,8 @@ pub(super) fn emit(
             // outer frame can never be dropped with the unused parameters.
             let simple = super::range_rows::simple_key(&key_expr, item);
             // A single list outside a component has no other key function to share.
-            let share = compact
-                && !joined
-                && (scope.component_def.is_some()
-                    || *plan.facts.multiple_lists.get_or_init(|| {
-                        plan.regions
-                            .iter()
-                            .filter(|r| r.kind == RegionKind::Each)
-                            .nth(1)
-                            .is_some()
-                    }));
+            let share =
+                compact && !joined && (scope.component_def.is_some() || multiple_lists(plan));
             let key = if share && index == Some(key_expr.as_str()) {
                 census.view_functions.declare("v", "return v[1]")
             } else if let Some(path) = simple.filter(|_| share) {
@@ -429,6 +421,16 @@ pub(super) fn emit(
         _ => return Err("resource region beyond keyed each and option match".into()),
     };
     Ok(format!("...{got}"))
+}
+
+fn multiple_lists(plan: &Plan) -> bool {
+    *plan.facts.multiple_lists.get_or_init(|| {
+        plan.regions
+            .iter()
+            .filter(|r| r.kind == RegionKind::Each)
+            .nth(1)
+            .is_some()
+    })
 }
 
 pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Census) -> bool {
@@ -579,6 +581,15 @@ pub(super) fn regions(
             if !skipped {
                 if scope.flat && !plan.facts.development && scope.uses_route_frames(plan) {
                     inner.enclosing_list = inputs.clone();
+                    // The list has already compared these inputs. Rows add their
+                    // own item, except when they omit part of the outer frame.
+                    let row = RegionsId(id as u32);
+                    if inputs.is_some()
+                        && !(scope.instances && unused_tab(plan, scope, row))
+                        && group_inputs(plan, scope, row).is_none()
+                    {
+                        inner.enclosing_kept = inputs.clone();
+                    }
                 }
                 *body = Some(super::nested(plan, None, Some(a), census, inner, split)?);
             }
@@ -637,8 +648,17 @@ pub(super) fn regions(
                         let key = format!("{param}=>{open}{}{close}", key()?);
                         if scope.qualified_keys {
                             let comma = choose(joined, ",", "");
+                            let instance = if multiple_lists(plan) {
+                                let extend = census.view_functions.declare(
+                                    "p,r,k",
+                                    "return JSON.stringify([...JSON.parse(p||'[]'),[r,k]])",
+                                );
+                                format!("{extend}(parentKey,{id},key)")
+                            } else {
+                                format!("JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]])")
+                            };
                             format!(
-                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {a}}})({values}{comma}k))"
+                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k={instance};return {a}}})({values}{comma}k))"
                             )
                         } else if plan.facts.each_prefix.get() {
                             let prefix = if crate::viewport_list::nested_each(plan, id) {

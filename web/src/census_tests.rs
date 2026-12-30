@@ -215,7 +215,7 @@ fn seeded_emitter_omissions_fail_the_same_census() {
         ("apps/web-fixture/counter", "handler 0"),
         ("apps/web-fixture/products", "property 2:href"),
         ("apps/web-fixture/feed", "resource 0"),
-        ("apps/web-fixture/feed", "binding 16"),
+        ("apps/web-fixture/feed", "binding 5:16"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let temp = tempfile::tempdir().unwrap();
@@ -456,11 +456,14 @@ component App:
         request.development = development;
         let (raw, map) = contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
         let plan = crate::plan::Plan::new(&raw);
-        let count = (plan.nodes.iter())
-            .flat_map(|node| node.bindings.iter())
-            .find(|id| crate::active::depends(&plan, plan.binding(*id).expr))
+        let (node_id, count) = (plan.nodes.iter().enumerate())
+            .flat_map(|(idx, node)| {
+                let node_id = exact_plan::NodesId(idx as u32);
+                node.bindings.iter().map(move |id| (node_id, id))
+            })
+            .find(|(_, id)| crate::active::depends(&plan, plan.binding(*id).expr))
             .unwrap();
-        let key = format!("binding {}", count.0);
+        let key = crate::census::binding_key(node_id, count);
         let documents = [("/", "index.html"), ("/other", "other/index.html")]
             .map(|(url, file)| (url.to_owned(), file.to_owned()));
         let mut census = Census::default();
@@ -572,10 +575,11 @@ fn publication_reports_the_selected_site_closure() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
     let complete = |closure: &serde_json::Value| {
-        plan.nodes.iter().all(|n| {
+        plan.nodes.iter().enumerate().all(|(idx, n)| {
+            let node = exact_plan::NodesId(idx as u32);
             n.bindings
                 .iter()
-                .all(|b| closure.get(format!("binding {}", b.0)).is_some())
+                .all(|b| closure.get(crate::census::binding_key(node, b)).is_some())
                 && n.handlers
                     .iter()
                     .all(|h| closure.get(format!("handler {}", h.0)).is_some())
@@ -583,7 +587,14 @@ fn publication_reports_the_selected_site_closure() {
     };
     assert!(complete(&result.result["closure"]), "{}", result.result);
     let mut seeded = result.result["closure"].clone();
-    seeded.as_object_mut().unwrap().remove("binding 0");
+    let first_binding = seeded
+        .as_object()
+        .unwrap()
+        .keys()
+        .find(|k| k.starts_with("binding "))
+        .unwrap()
+        .clone();
+    seeded.as_object_mut().unwrap().remove(&first_binding);
     assert!(
         !complete(&seeded),
         "an omitted closure entry must fail the same coverage check"
@@ -635,4 +646,68 @@ component App:
         "expected resource-to-derive fix hint, got: {:?}",
         d.fixes
     );
+}
+
+#[test]
+fn nodes_sharing_a_binding_range_settle_apart() {
+    let (_temp, request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state n = 0
+  action bump:
+    n = n + 1
+  view:
+    column:
+      button "Bump" press=bump
+      if n >= 0:
+        text `Same ${n}`
+      if n < 0:
+        text `Same ${n}`
+"#,
+    );
+    let (mut compiled, map) =
+        contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
+    let texts: Vec<_> = (compiled.nodes.iter().enumerate())
+        .filter(|(_, node)| node.arm.is_some() && node.bindings.len > 0)
+        .map(|(site, _)| site)
+        .collect();
+    let [shown, hidden] = texts[..] else {
+        panic!("two bound texts: {texts:?}");
+    };
+    // The builder writes a range for each node, and a decoded plan may share one.
+    let nodes = compiled.nodes.to_mut();
+    nodes[hidden].bindings = nodes[shown].bindings;
+    let plan = crate::plan::Plan::new(&compiled);
+    // The hidden text settles at build time, and the script accounts for every other node.
+    for omit in [None, Some(shown), Some(hidden)] {
+        let mut census = Census::default();
+        census.plan(&plan);
+        for (site, node) in plan.nodes.iter().enumerate() {
+            let id = exact_plan::NodesId(site as u32);
+            if omit == Some(site) {
+                continue;
+            }
+            if site == hidden {
+                census.unshown(id, &node);
+                continue;
+            }
+            for key in crate::census::sites(id, &node) {
+                census.record(key, "script");
+            }
+        }
+        let result = census.finish(&plan, true, &[], &map, &request.app);
+        match omit {
+            None => result.unwrap(),
+            Some(site) => {
+                let key = format!(
+                    "binding {site}:{}",
+                    plan.node(exact_plan::NodesId(site as u32)).bindings.start
+                );
+                let message = result.unwrap_err().message;
+                assert!(
+                    message.starts_with(&format!("Unaccounted plan items: {key}")),
+                    "{message}"
+                );
+            }
+        }
+    }
 }

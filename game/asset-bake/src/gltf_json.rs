@@ -1,5 +1,8 @@
 //! Bounded JSON for the binary model's declaration.
 
+use std::borrow::Cow;
+use std::fmt::Display;
+
 #[derive(Debug)]
 pub(crate) enum Json {
     Null,
@@ -11,6 +14,59 @@ pub(crate) enum Json {
 }
 
 pub(crate) type Result<T> = std::result::Result<T, &'static str>;
+
+/// Why a model is refused, and the path to the field at fault.
+#[derive(Debug)]
+pub(crate) struct Why {
+    place: String,
+    why: Cow<'static, str>,
+}
+
+impl From<&'static str> for Why {
+    fn from(why: &'static str) -> Self {
+        let (place, why) = (String::new(), why.into());
+        Self { place, why }
+    }
+}
+
+impl From<String> for Why {
+    fn from(why: String) -> Self {
+        let (place, why) = (String::new(), why.into());
+        Self { place, why }
+    }
+}
+
+impl Why {
+    /// Puts `place` before the path already named.
+    pub fn under(self, place: impl Display) -> Self {
+        let Self { place: inner, why } = self;
+        let joined = inner.is_empty() || inner.starts_with('[');
+        let dot = if joined { "" } else { "." };
+        let place = format!("{place}{dot}{inner}");
+        Self { place, why }
+    }
+}
+
+impl Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.place.is_empty() {
+            write!(f, "{}: ", self.place)?;
+        }
+        f.write_str(&self.why)
+    }
+}
+
+pub(crate) type Located<T> = std::result::Result<T, Why>;
+
+pub(crate) trait Within<T> {
+    fn within(self, place: impl Display) -> Located<T>;
+}
+
+impl<T, E: Into<Why>> Within<T> for std::result::Result<T, E> {
+    fn within(self, place: impl Display) -> Located<T> {
+        self.map_err(|e| e.into().under(place))
+    }
+}
 
 impl Json {
     pub fn get(&self, key: &str) -> &Self {
@@ -46,6 +102,7 @@ impl Json {
             Self::Number(v) if *v >= 0.0 && *v <= u32::MAX as f64 && v.fract() == 0.0 => {
                 Ok(*v as usize)
             }
+            Self::Null => Err("missing; expected an index"),
             _ => Err("expected a bounded unsigned integer"),
         }
     }

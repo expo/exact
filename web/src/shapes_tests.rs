@@ -497,3 +497,86 @@ component App:
         assert_eq!(page.matches("(p0);})(2);").count(), 1);
     }
 }
+
+#[test]
+fn version_runs_keep_their_positions_and_read_the_current_snapshot() {
+    let compiled = exact_plan::Plan::default();
+    let plan = Plan::new(&compiled);
+    let scope = crate::expr::Scope::default();
+    let deps = [
+        "s0", "$bv[0]", "$bv[1]", "$bv[2]", "$bv[3]", "$bv[7]", "$bv[10]", "$bv[11]", "$bv[12]",
+        "$bv[13]", "k",
+    ];
+    let encoded = inputs(&plan, &scope, deps.map(String::from).into());
+    let runtime = crate::bindings::scope_runtime(&plan, "", Some(14));
+    assert!(!runtime.contains("$br"));
+    assert!(encoded.len() < deps.join(",").len());
+    let range = inputs(
+        &plan,
+        &scope,
+        deps[6..10].iter().map(|s| s.to_string()).collect(),
+    );
+    assert_eq!(range, "$bv.slice(10,14)");
+    let short = ["$bv[9]", "$bv[10]", "$bv[11]"];
+    assert_eq!(
+        inputs(&plan, &scope, short.map(String::from).into()),
+        format!("[{}]", short.join(","))
+    );
+    crate::tests::run_js(&format!(
+        r#"{runtime}
+        const s0=99,k="row",read=()=>{encoded};
+        for (let shift of [1,2]) {{
+            $bv=$bv.map((_,i)=>10*i+shift);
+            const values=read(), expected=[{}];
+            if (JSON.stringify(values)!==JSON.stringify(expected)) throw Error(values);
+        }}"#,
+        deps.join(",")
+    ));
+}
+
+#[test]
+fn only_development_pages_with_multiple_derives_share_the_counter() {
+    let source = r#"component App:
+  state n = 0
+  derive doubled = n * 2
+  action bump:
+    n = n + 1
+  view:
+    column:
+      button "Bump" press=bump
+      text `${doubled}`
+"#;
+    let single = document(&app(source), true);
+    assert!(single.contains("$work.derives[0]") && !single.contains("$wd"));
+    let pair = app(&source
+        .replace(
+            "  action bump:",
+            "  derive label = doubled + 1\n  action bump:",
+        )
+        .replace("${doubled}", "${label}"));
+    let dev = document(&pair, true);
+    assert_eq!(dev.matches("const $wd=").count(), 1);
+    assert!(dev.contains("$wd(0)") && dev.contains("$wd(1)"));
+    assert!(!document(&pair, false).contains("$wd"));
+}
+
+#[test]
+fn inline_lists_share_the_builder_and_keep_their_own_keys() {
+    let compiled = contract::compile(include_str!(
+        "../../apps/web-fixture/routed-items/app.contract"
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut census = Census::default();
+    let view = crate::resource::view(&plan, None, None, &mut census, true).unwrap();
+    let helpers = census.view_functions.take();
+    let (before, _) = helpers.split_once("(p,r,k)").expect("shared key builder");
+    let name = before.rsplit_once("function ").unwrap().1;
+    assert_eq!(view.matches(&format!("{name}(parentKey,")).count(), 2);
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+        const key={name}, p=key("",1,'a"b');
+        if (key(p,3,'c')!==JSON.stringify([[1,'a"b'],[3,'c']])) throw Error("nested key");
+        "#
+    ));
+}
