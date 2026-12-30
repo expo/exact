@@ -96,6 +96,7 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
     ]);
     swift_sources!(swift; selected.nav_chrome && selected.native_hints => [
         include_str!("../swift/NavigationCover.swift"),
+        optional(selected.clear_bars, include_str!("../swift/ClearToolbar.swift")),
         optional(selected.fullscreen_toolbar, include_str!("../swift/FullscreenToolbar.swift")),
         optional(selected.archive_plan.bar_placement, include_str!("../swift/WindowToolbar.swift")),
         optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
@@ -148,6 +149,8 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   guard let win = host.window else { return }
 "#,
         // Restore the display mode before the sidebar measures the title bar.
+        optional(selected.archive_plan.pane_choice && selected.archive_plan.bar_placement,
+            "  defer { host.syncRouteHeader() }\n"),
         optional(selected.tab_sidebar && selected.archive_plan.bar_placement,
             "  defer { updateMacSidebar(host, snapshot, revision) }\n"),
         r#"  let th = MacToolbarHost.of(host)
@@ -239,7 +242,11 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         optional(selected.wordmark, " || th.wordmarkChanged(snapshot, revision, named || reordered)"),
         optional(selected.wordmark && route_toolbars(selected), " || host.routeSheets.windows.contains { ($0.toolbarStorage as? MacToolbarHost)?.wordmarkChanged(snapshot, revision, named || reordered) == true }"),
         "\n",
-        r#"  guard updated || whole || routesChanged || modalChanged || backChanged || fieldChanged || titleChanged else { return }
+        optional(selected.clear_bars, "  let paintChanged = !changed.isDisjoint(with: host.routeRoots.toolbarRoutes)\n"),
+        optional(selected.clear_bars && route_toolbars(selected), "    || host.routeSheets.windows.contains { $0.route.map(changed.contains) == true }\n"),
+        "  guard ",
+        optional(selected.clear_bars, "paintChanged || "),
+        r#"updated || whole || routesChanged || modalChanged || backChanged || fieldChanged || titleChanged else { return }
   host.routeSheets.changedChrome()
   installMacToolbar(host, snapshot, win, th, th, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
@@ -302,6 +309,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     showMacToolbar(win, th.toolbar, toolbar != nil)
 "#,
         optional(selected.archive_plan.bar_placement, "    th.projectPage(win)\n"),
+        optional(selected.clear_bars, "    applyClearToolbar(host, win, snapshot, activeRoutes)\n"),
         r#"    installHeaderDefault(win, toolbar == nil ? nil : th.toolbar, snapshot)
 }
 "#,
