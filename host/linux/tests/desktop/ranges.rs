@@ -38,23 +38,37 @@ fn near(left: f64, right: f64, what: &str) {
     assert!((left - right).abs() <= 1.5, "{what}: {left} is not {right}");
 }
 
-/// The left and right edges of the character at `at` in a line of its own.
+/// The left and right edges of the character at `at` in a line of its own, from the caret at its
+/// start.
 fn edges(shown: &Shown, text: &str, at: usize) -> [f64; 2] {
     let layout = shown.editor.create_pango_layout(Some(text));
     let index = text.char_indices().nth(at).unwrap().0;
     let r = layout.index_to_pos(index as i32);
-    let ends = [r.x(), r.x() + r.width()].map(|x| f64::from(x) / f64::from(pango::SCALE));
+    let from = layout.cursor_pos(0).0.x();
+    let ends = [r.x(), r.x() + r.width()].map(|x| f64::from(x - from) / f64::from(pango::SCALE));
     [ends[0].min(ends[1]), ends[0].max(ends[1])]
+}
+
+/// The top and the height of the carets before each character. Another font can draw some of the
+/// characters, with a height of its own.
+fn heights(shown: &Shown, offsets: std::ops::Range<u32>) -> [f64; 2] {
+    let carets = offsets.map(|at| ask(shown, at, at).unwrap());
+    let ends = carets.map(|[_, y, _, height]| [y, y + height]);
+    let [top, bottom] = ends
+        .reduce(|p, q| [p[0].min(q[0]), p[1].max(q[1])])
+        .unwrap();
+    [top, bottom - top]
 }
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_range_after_an_emoji_encloses_its_characters() {
-    // The two letters in the middle of the second text run from right to left.
+    // The Hebrew letters run from right to left. A text that starts with one starts at the right.
     for (text, offsets, chars) in [
         ("a\u{1f600} two", 4..7, 3..6),
         ("ab\u{5d0}\u{5d1}cd", 2..3, 2..3),
         ("ab\u{5d0}\u{5d1}cd", 1..3, 1..3),
+        ("\u{5d0}\u{5d1}cd", 2..3, 2..3),
     ] {
         for kind in ["input", "textarea"] {
             let shown = field(kind, text);
@@ -67,8 +81,9 @@ fn seeded_range_after_an_emoji_encloses_its_characters() {
                 .unwrap();
             near(found[0] - start[0], left, &what);
             near(found[2], right - left, &what);
-            near(found[1], start[1], &what);
-            near(found[3], start[3], &what);
+            let [top, height] = heights(&shown, offsets.clone());
+            near(found[1], top, &what);
+            near(found[3], height, &what);
             assert!(start[2] == 0. && found[3] > 8., "{what}");
             if text.contains('t') {
                 let end = ask(&shown, offsets.end, offsets.end).unwrap();
@@ -77,6 +92,29 @@ fn seeded_range_after_an_emoji_encloses_its_characters() {
             shown.window.close();
         }
     }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_range_in_an_input_is_as_high_as_its_characters() {
+    let shown = field("input", "abcd");
+    // Two sizes stand for two fonts, whose heights depend on the machine.
+    let editor = shown.editor.downcast_ref::<gtk4::Text>().unwrap();
+    let mut large = pango::AttrSize::new_size_absolute(30 * pango::SCALE);
+    large.set_start_index(2);
+    large.set_end_index(3);
+    let attributes = pango::AttrList::new();
+    attributes.insert(large);
+    editor.set_attributes(Some(&attributes));
+    let [small, large] = [0..1, 2..3].map(|at| heights(&shown, at)[1]);
+    assert!(large > small + 8., "{large} {small}");
+    for (start, end) in [(0, 2), (2, 3), (3, 4), (1, 4)] {
+        let found = ask(&shown, start, end).unwrap();
+        let [top, height] = heights(&shown, start..end);
+        near(found[1], top, &format!("the top of {start}..{end}"));
+        near(found[3], height, &format!("the height of {start}..{end}"));
+    }
+    shown.window.close();
 }
 
 #[gtk4::test]

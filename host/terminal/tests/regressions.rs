@@ -1224,3 +1224,23 @@ fn a_markdown_text_breaks_into_the_rows_of_the_same_plain_text() {
         assert_eq!(markdown, plain, "{space}");
     }
 }
+
+#[test]
+fn a_late_background_answer_changes_the_colors_on_the_screen() {
+    let source = r##"component App
+  view
+    column width="100%"
+      text "Colors" color="light-dark(#112233, #aabbcc)"
+"##;
+    let (light, dark) = ("38;2;17;34;51m", "38;2;170;187;204m");
+    for mode in [Mode::Fullscreen, Mode::Inline] {
+        let mut host = Host::boot(compile_terminal(source), "/", (), (), mode, 40, 4).unwrap();
+        let mut vt = Vt::new(&host);
+        assert!(vt.render(&mut host).contains(dark));
+        host.set_dark(false);
+        let answered = vt.render(&mut host);
+        assert!(answered.contains(light) && !answered.contains(dark));
+        host.set_dark(false);
+        assert_eq!(vt.render(&mut host), "");
+    }
+}
