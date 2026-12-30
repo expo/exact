@@ -1102,6 +1102,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
         #[cfg(not(exact_core_product))]
+        ("resources.signature", "Give every resource of one source the same type and the same number of arguments. For `exactAccount()`, declare one type with all the fields that the app reads"),
+        #[cfg(not(exact_core_product))]
         ("command.showFile", "Use `showFile` on iOS, macOS, Android, Windows or the web. On Linux, show a `link` to the web address of the file"),
         #[cfg(not(exact_core_product))]
         ("command.flashScrollIndicators", "Only iOS and macOS flash scroll indicators. Omit `flashScrollIndicators` on this host"),

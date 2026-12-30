@@ -765,7 +765,7 @@ func lendPixels(_ view: UIView, from source: UIView) {
   if routed, loadedRoutes(view)?.insets.below_bar == true { return false }
   if readsNativeHierarchy(view, routed: routed) { return true }
   guard let routes = loadedRoutes(view) else { return false }
-  return routes.hasFit || (routes.insets.controller && (!routed || routes.insets.routed))
+  return routes.hasFit || ("#, super::swift(live_only, "routes.insets.controller && ", ""), r#"(!routed || routes.insets.routed))
 }
 "#];
         live || (owner && hooks.window_host && insets.routed && !insets.below_bar) =>

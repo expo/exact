@@ -72,6 +72,8 @@ mod line_gap;
 mod middle_ellipsis;
 #[path = "pills.rs"]
 mod pills;
+#[path = "scene_surface.rs"]
+mod scene_surface;
 
 const HARNESS: &str = concat!(
     include_str!("../../../fonts/FaceOptionsStub.swift"),
