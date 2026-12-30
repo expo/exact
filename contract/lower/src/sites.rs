@@ -310,8 +310,6 @@ pub struct Sites {
     pub page_next: Option<Span>,
     /// First list offering a VoiceOver rotor.
     pub list_rotors: Option<Span>,
-    /// First rotor that can request an unmounted row.
-    pub window_rotors: Option<Span>,
     /// First button with other spoken names.
     pub input_labels: Option<Span>,
     /// First button with a spoken value.
@@ -351,7 +349,7 @@ pub struct Sites {
     /// First `transform` list on a box that no row expresses,
     /// and its first function that has no row, for host admission.
     pub transform: Option<(Span, Option<String>)>,
-    /// A keyframe that sets a list, for hosts that draw it only at rest.
+    /// The first list in keyframes, for a diagnostic at the animated function.
     pub animated_transform: Option<(Span, Option<String>)>,
     /// First request for the distances of SwiftUI, for host admission.
     pub system_spacing: Option<Span>,

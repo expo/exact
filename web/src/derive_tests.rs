@@ -1599,6 +1599,8 @@ component App:
     let reader = crate::expr::Helper::ResourceField;
     assert_eq!(read(0).len(), 3);
     assert!(!reader.needed(&plan));
+    binding_inputs(&plan, plan.derives[1].body, &Scope::default()).unwrap();
+    assert!(!reader.needed(&plan), "comparing the inputs prints none");
     let deps = read(1).join(",");
     assert!(
         reader.source().len() + deps.len() < "resources[0].value?.[0]".len() * 4,

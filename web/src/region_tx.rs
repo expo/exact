@@ -51,10 +51,14 @@ impl Writer {
         }
     }
 
+    pub fn map_offsets(&mut self, distance: impl Fn(usize) -> usize) {
+        self.make = self.make.map(&distance);
+        self.paint = self.paint.map(&distance);
+        self.reuse = self.reuse.map(distance);
+    }
+
     pub fn relative_to(&mut self, end: usize) {
-        self.make = self.make.map(|at| end - at);
-        self.paint = self.paint.map(|at| end - at);
-        self.reuse = self.reuse.map(|at| end - at);
+        self.map_offsets(|at| end - at);
     }
 
     fn install(self, html: &mut String, end: usize) -> Result<(), String> {
@@ -518,10 +522,10 @@ fn split_tx(
             let derives = crate::derive::emit_definitions(&selected_plan);
             let view_code =
                 shapes.runtime(&selected_plan, reached_len, true) + &local.view_functions.take();
-            let fns = crate::expr::fns::definitions(
-                &selected_plan,
-                &[&helpers, &derives, &mut_install, &view_code, &view_expr],
+            let mut body = format!(
+                "{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});"
             );
+            let fns = crate::expr::fns::definitions(&selected_plan, &mut body, |_| {});
             let row_tables = crate::markup::row::tables(&mut local);
             let tables = local.member_tables.as_deref().unwrap_or_default();
             let css_pairs = local
@@ -543,7 +547,7 @@ fn split_tx(
             // A route can encode a segment where no cold document does.
             let encoder =
                 crate::routes::encoder(&selected_plan, common_bound.contains("urlEncode"));
-            Ok(format!("(()=>{{{encoder}{css_install}{rules}{tab_install}{login}{tables}{row_tables}{helpers}{fns}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
+            Ok(format!("(()=>{{{encoder}{css_install}{rules}{tab_install}{login}{tables}{row_tables}{fns}{body}}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
         unshown.retain(|(_, node)| !regions::emitted_node(&selected_plan, node));

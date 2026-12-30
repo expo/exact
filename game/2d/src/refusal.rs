@@ -40,6 +40,11 @@ refusals! {
     mesh_part(part: usize, points: usize, uvs: usize, indices: usize) = "E0854": "part {part} of a mesh has {points} points, {uvs} texture coordinates and {indices} indices: give one coordinate for each point, 65,536 points at most, and three indices for each triangle";
     mesh_index(part: usize, index: u32, points: usize) = "E0855": "part {part} of a mesh has index {index}, past its {points} points: index the points given";
     mesh_point(part: usize, point: usize) = "E0856": "point {point} of part {part} of a mesh is not finite: give finite positions and texture coordinates";
+    mesh_masks(part: usize) = "E0857": "part {part} of a mesh has masks, and its producer draws none: add `.mesh_masks()` to `Sprites`";
+    mesh_mask_count(part: usize, count: usize, most: usize) = "E0858": "part {part} of a mesh has {count} masks, past its limit of {most}: join the masks that share a picture into one part";
+    mesh_mask_self(part: usize) = "E0859": "part {part} of a mesh is its own mask: name another part, and draw a copy of this one if it is to clip itself";
+    mesh_mask_index(part: usize, mask: usize, parts: usize) = "E0860": "part {part} of a mesh has part {mask} as a mask, past its {parts} parts: name a part of the same mesh by its index";
+    mesh_mask_chain(part: usize, mask: usize) = "E0861": "part {part} of a mesh has part {mask} as a mask, which has masks of its own: clip by parts without masks";
     atlas_size(w: u32, h: u32, expected: usize, actual: usize) = "E0200": "an atlas of {w} by {h} pixels is {expected} bytes, and {actual} were given: pass four bytes a pixel";
     atlas_grid(gw: u32, gh: u32, w: u32, h: u32) = "E0201": "a grid of {gw} by {gh} cells does not divide an atlas of {w} by {h} pixels: make each cell a whole number of pixels";
     cell(c: u16, cells: u32) = "E0202": "a sprite shows cell {c} of an atlas of {cells} cells: name a cell the atlas has";

@@ -309,7 +309,7 @@ pub(crate) fn compares_surface_lists(plan: &Plan) -> bool {
         {
             return false;
         }
-        let mut reads = vec![row.subject, row.key];
+        let mut reads = vec![row.key];
         for arm in row.arms.iter() {
             reads.extend(codes(plan, None, Some(arm)).0);
         }
@@ -323,7 +323,7 @@ pub(crate) fn compares_surface_lists(plan: &Plan) -> bool {
                 plan.str(resource.source) == exact_plan_analysis::surface_record::SOURCE
                     && plan
                         .field_type(resource.ty, pair[1].args[0] as usize)
-                        .is_some_and(|ty| plan.type_(ty).kind == TypeKind::List)
+                        .is_some_and(|ty| plan.type_(ty).kind == exact_plan::TypeKind::List)
             });
         });
         found
@@ -535,7 +535,7 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::binding_inputs(plan, code, scope)?;
+    let inputs = crate::derive::printed_inputs(plan, code, scope)?;
     // A cache hit would evaluate the entire value to check its only input.
     if matches!(inputs.values.as_slice(), [input] if input == &value) {
         return Ok(ValueBinding::plain(value));

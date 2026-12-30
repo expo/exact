@@ -442,6 +442,12 @@ open class ExactNativeInstance {
     /// The mounted view or its descendant to visit on Tab. Return nil to skip this instance.
     /// The host reads this again on traversal, so a module can replace its document in place.
     open var keyView: NSView? { nil }
+
+    /// Reply once with an image of the view's bounds for a page capture.
+    /// Reply with nil to use AppKit drawing. The host ignores late replies.
+    open func snapshot(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+      reply(nil)
+    }
   #else
     /// The scroll view that drives the navigation bar when this widget fills a page.
     /// Return the root or a descendant, such as a web view’s scroll view.
