@@ -321,6 +321,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.module_delivery(package, name, true, decode)
     }
 
+    /// A queued send gets its sequence number at acceptance and its ticket only when it starts.
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn send_count(&self) -> u64 {
+        self.session.as_ref().map_or(0, |s| s.send_count())
+    }
+
+    /// Whether any send accepted between two readings of send_count is still outstanding.
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn sends_pending(&self, after: u64, through: u64) -> bool {
+        after < through
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.sends_pending(after, through))
+    }
+
     /// A host wake may run while hidden. It never grants user activation.
     pub fn module_wake(
         &mut self,

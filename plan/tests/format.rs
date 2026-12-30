@@ -612,6 +612,20 @@ fn a_huge_announced_count_reserves_little_before_it_is_refused() {
 }
 
 #[test]
+fn a_read_that_wraps_keeps_the_next_byte() {
+    let mut r = Reader::new(&[1, 2]);
+    assert_eq!(r.u8(), Ok(1));
+    assert_eq!(
+        r.bytes(usize::MAX),
+        Err(PlanError::Truncated {
+            needed: usize::MAX,
+            available: 1,
+        })
+    );
+    assert_eq!(r.u8(), Ok(2));
+}
+
+#[test]
 fn a_count_is_bounded_by_max_count_and_the_bytes_left() {
     use exact_plan::bytes::MAX_COUNT;
     // Leave enough bytes for every count so only the format limit can reject it.

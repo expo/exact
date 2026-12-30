@@ -21,11 +21,11 @@ pub fn unlinked_list_strip(plan: &Plan) -> Option<(&'static str, &'static str)> 
 }
 
 /// An initial end position requires a host that answers placement requests
-/// (LLP 1172.002.001). Following later appends is independent.
+/// (LLP 1172.002.001). A Canvas host and one with a collection do not.
 pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::lists::starts_at_end(plan).then_some((
         "list.window-policy",
-        r#"Opening a list with scroll-start="end" requires a per-app UIKit link with list placement. Use scroll-start="start" on this host."#,
+        r#"Opening a list with scroll-start="end" requires an iOS app without a Canvas drawer or a collection. Use scroll-start="start" in this app."#,
     ))
 }
 

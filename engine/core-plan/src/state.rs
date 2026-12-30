@@ -357,17 +357,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     pub fn handler_row(&self, target: SlotId, kind: EventKind) -> Option<exact_plan::HandlersRow> {
-        let site = self
-            .occurrence(target)
-            .map(|(id, _)| exact_plan::NodesId(*id))
-            .or_else(|| self.core.declaration(target).map(exact_plan::NodesId));
+        // The row carries its declaration. Only invocation needs the enclosing context.
+        let site = self.core.declaration(target).map(exact_plan::NodesId);
         self.mounted.handler(&self.plan, target, site, kind).ok()
     }
     /// Return the authored plan node ID mounted at `slot`, whether static or inside a region.
     pub fn node_site(&self, slot: SlotId) -> Option<exact_plan::NodesId> {
-        self.occurrence(slot)
-            .map(|(id, _)| exact_plan::NodesId(*id))
-            .or_else(|| self.mounted.node(slot))
+        self.mounted
+            .node(slot)
             .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))
     }
 

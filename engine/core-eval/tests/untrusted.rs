@@ -356,6 +356,10 @@ fn lowered_steps_keep_only_execution_storage_and_resolve_forward_targets() {
     assert!(source.starts_with("steps: &[") && source.contains("pc: 2, operand: 1027"));
     assert_eq!(run(&steps, &plan(), &mut Snapshot), Ok(Value::Bool(true)));
     assert_eq!(steps.capacity(), steps.len());
+    wire[3..7].copy_from_slice(&8u32.to_le_bytes());
+    assert_eq!(lower(&wire).unwrap()[1].operand, 3);
+    wire[3..7].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(lower(&wire).is_err());
     wire[3..7].copy_from_slice(&(target + 1).to_le_bytes());
     assert!(lower(&wire).is_err());
     let len = source.len();

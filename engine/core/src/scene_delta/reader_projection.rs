@@ -31,9 +31,21 @@ impl ReaderProjection {
         self.for_each_in(Members::Named, f);
     }
     fn for_each_in(&self, set: Members, mut f: impl FnMut(&TextNode)) {
+        self.visit_in(set, |node| {
+            f(node);
+            true
+        });
+    }
+    /// Visit nodes with an `id` in slot order until the callback returns false.
+    pub fn visit_named(&self, f: impl FnMut(&TextNode) -> bool) {
+        self.visit_in(Members::Named, f);
+    }
+    fn visit_in(&self, set: Members, mut f: impl FnMut(&TextNode) -> bool) {
         if let Some(sets) = &self.sets {
-            sets.for_each(set, |slot| {
-                self.nodes.at(slot, |h| f(&self.nodes.read_row(h)));
+            sets.visit(set, |slot| {
+                self.nodes
+                    .at(slot, |h| f(&self.nodes.read_row(h)))
+                    .unwrap_or(true)
             });
         }
     }

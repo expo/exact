@@ -395,7 +395,9 @@ An `image` can show a JPEG straight from a phone or a camera, from the web, from
 
 A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. The build reduces a photo in the app's package to at most 4 megapixels, and all packaged pictures share 16 MiB and 8 megapixels.
 
-When a picture cannot be shown, its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev linux` prints the same reason.
+With the default renderer, Linux also reduces a PNG, a WebP or a smaller JPEG from the web or from a file that the person chose, when it has at least twice the pixels of its box along each side. A long page can then show many photos. Linux reads the picture again when the box outgrows the reduced one. [A picture that a module saved](#show-a-picture-that-a-module-saved) follows the same rule, and that section says when Linux keeps every pixel.
+
+When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share.
 
 ## Show a picture that a module saved
 
@@ -419,7 +421,15 @@ component App:
         image shot alt="Camera still"
 ```
 
-The file can be a PNG, a JPEG or a still WebP of up to 32 MiB, 16 megapixels and 8192 pixels on a side, or a [HEIC or AVIF photo](#show-heic-and-avif-photos) within the limits of a packaged one. All pictures in a window share 16 megapixels, and one that gives way to another counts until the other is there. Save small copies for a grid, and pictures of up to 8 megapixels for a viewer. Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
+The file can be a PNG, a JPEG or a still WebP of up to 32 MiB, 16 megapixels and 8192 pixels on a side, or a [HEIC or AVIF photo](#show-heic-and-avif-photos) within the limits of a packaged one. A baseline JPEG can have [64 megapixels](#show-large-photos).
+
+With the default renderer, Linux reduces a PNG, JPEG or WebP that has at least twice the pixels of its box along each side, and reads it again when the box outgrows the reduced one. It keeps every pixel while the box has no size, with `object-fit="none"`, and where a gesture, an animation or a `scale` above 1 can show the picture larger.
+
+A baseline JPEG above 4 megapixels, 8192 pixels on a side or 8 MiB is [reduced as it is read](#show-large-photos), to 1/8 of its size while the box has no size. In the other cases above it keeps every pixel up to 16 megapixels and 8192 pixels on a side, and a larger one keeps at most 8 megapixels. A HEIC or AVIF photo that the computer decodes is reduced only to [its own limit](#show-heic-and-avif-photos), whatever its box.
+
+With that renderer, the pictures in a window share 256 MiB of decoded pixels, which is 64 megapixels, and one that gives way to another counts until the other is there. A new picture that does not fit runs its `error` action.
+
+Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
 
 **Use your own decoder on Linux.** If the computer cannot read a format, the Rust provider can decode the original file directly. For example, a photo library can save a decrypted HEIC under `data_dir()` and return its address. Linux tries the installed codec first. The module can then use a crate to read the photo without writing a second file as PNG.
 
