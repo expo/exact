@@ -1041,17 +1041,11 @@ pub(crate) fn route_restore(
         };
         ("", "const [left,top]=saved?.window||[0,0];", reached)
     };
-    let (binding, element_reached) = if keep_rows {
-        ("let", "Math.abs(node.scrollTop-y)>=1")
-    } else {
-        ("const", "node.scrollTop!==y")
-    };
     crate::control_emission::parts(
         runtime,
         &[
-            ("scroll-binding", binding),
+            ("scroll-binding", choose(keep_rows, "let", "const")),
             ("restore-row", &restore_row),
-            ("element-reached", element_reached),
             ("window-before", before),
             ("window-after", after),
             ("window-reached", reached),
