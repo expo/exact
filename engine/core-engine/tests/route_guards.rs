@@ -1082,6 +1082,13 @@ fn restoring_equal_values_waits_for_the_background_tab() {
         };
         assert_eq!(engine.deliver(&call, answer), Verdict::Accepted);
     };
+    let mut invalid = saved.clone();
+    invalid[b"EXWS1 0 ".len()] = b'!';
+    let mut untouched = opened(&source, "/");
+    assert!(untouched.restore_nav_snapshot(&invalid).is_err());
+    refuse(&mut untouched);
+    assert_eq!(untouched.url(), "/");
+
     refuse(&mut engine);
     assert_eq!(engine.url(), "/login");
     let mut denied = opened(&source, "/");

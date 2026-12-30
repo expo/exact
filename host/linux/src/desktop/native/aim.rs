@@ -774,6 +774,15 @@ fn points(widget: &Widget, window: &Window, (x, y): (f64, f64)) -> Option<[[f32;
     Some([client, local].map(|p| [p.x(), p.y()]))
 }
 
+/// The innermost widget under the mouse, in the window of `widget`.
+pub(super) fn under(widget: &Widget) -> Option<Widget> {
+    let native = widget.native()?;
+    let mouse = WidgetExt::display(widget).default_seat()?.pointer()?;
+    let (x, y, _) = native.surface()?.device_position(&mouse)?;
+    let (dx, dy) = native.surface_transform();
+    native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)
+}
+
 /// The mouse as it comes over a box or leaves it. GTK tells a widget of a crossing without its
 /// event, so the device answers for the rest. `at` is where the mouse came over the widget, or was
 /// last in it: a mouse that has left the window has no other place. `corner` is that of the box,

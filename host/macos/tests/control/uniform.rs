@@ -210,6 +210,7 @@ component Page:
           background-color="#000000"
           opacity=0.5
       box width=100 height=40 background-color="#000000" opacity=0.5
+      box position="absolute" left=150 top=0 width=40 height=40 background-color="light-dark(#0000ff, #00ff00)"
       button "Panel" testId="open" popovertarget="panel"
       column id="panel" popover="manual" width=180 height=80:
         button "Mute" testId="mute" press=flip

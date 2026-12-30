@@ -298,7 +298,8 @@ final class FoldHost {
       regions: regions,
       keyboard_height: kb,
       fold: fold,
-      preferences: screenOrientation(view) | viewportPreferences(view) | arrangementCapability(view)
+      preferences: withGlassAvailability(screenOrientation(view)) | viewportPreferences(view)
+        | arrangementCapability(view)
         | splitPreference(view) | groupedMargin(view)
     )
     // Compare and publish the same native observations, including changes at fixed size.
@@ -850,3 +851,5 @@ func withReserved(_ rows: [LocalRegion], _ send: (UnsafePointer<ExactReservedReg
     return send(&list)
   }
 }
+
+@inline(__always) private func withGlassAvailability<T>(_ bits: T) -> T { bits }
