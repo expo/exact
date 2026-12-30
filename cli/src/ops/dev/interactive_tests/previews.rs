@@ -553,3 +553,64 @@ preview "Live":
         check(ios.listener.as_ref().unwrap().path(), 19, false);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens an AppKit preview"]
+fn mac_preview_reuses_the_window_only_while_the_date_matches() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.example.clock","name":"Clock"}}"#,
+    )
+    .unwrap();
+    let save = |width: u32, now: &str| {
+        fs::write(
+            root.join("app.contract"),
+            format!(
+                r#"type Clock = {{ epochAtZero: number }}
+component App:
+  resource clock = exactTime() as shape Clock
+  view:
+    text (clock.epochAtZero + performanceNow() >= 1800000000000 ? "Due" : "Later")
+
+preview "Review"(width={width}{now}):
+  App()
+"#
+            ),
+        )
+        .unwrap();
+    };
+    let before = ", now=1799999999999";
+    save(320, before);
+    let mut inputs = InputWatch::new(root);
+    let mut mac = MacosRunner::new(root.to_owned());
+    mac.preview = Some("Review".into());
+    mac.launch(&mut inputs).unwrap();
+    let read = |mac: &MacosRunner, expected| {
+        let dir = mac.listener.as_ref().unwrap().path();
+        let reply = ios::exchange(dir, b"{\"texts\":\"\"}\n", false).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&reply).unwrap();
+        assert!(
+            value["platformTexts"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(expected)),
+            "{value}"
+        );
+    };
+    read(&mac, "Later");
+    let decision = mac.cache_dir.join("host-decision.json");
+    fs::remove_file(&decision).unwrap();
+    save(400, before);
+    inputs.rebuild(false, |inputs| mac.reload(inputs).unwrap());
+    read(&mac, "Later");
+    assert!(
+        !decision.exists(),
+        "a width change rebuilt the fixed preview"
+    );
+    save(400, ", now=1800000000000");
+    inputs.rebuild(false, |inputs| mac.reload(inputs).unwrap());
+    read(&mac, "Due");
+}
