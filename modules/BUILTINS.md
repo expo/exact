@@ -155,8 +155,8 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web, Android, Linux | `["coarse"]` on iOS, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
-| `orientationType` | `string` | Web, Android, iOS, macOS | None. `exact check` refuses it |
-| `orientationAngle` | `number` | Web, Android, iOS, macOS | None. `exact check` refuses it |
+| `orientationType` | `string` | Web, Android, iOS, macOS, Linux, Windows | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android, iOS, macOS, Linux, Windows | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
@@ -233,15 +233,19 @@ component App:
 does. They tell the two landscapes apart, which `width` and `height` cannot.
 In browsers without `screen.orientation`, the display's dimensions give
 `"landscape-primary"` or `"portrait-primary"` and the angle is 0.
-Android uses the rotation and natural shape of the display. macOS uses the
-display that contains the window. A tall window on a wide, unrotated display
+Android uses the rotation and natural shape of the display. macOS, Linux and
+Windows use the display that contains the window, and follow the window to
+another display. A tall window on a wide, unrotated display
 still reports `"landscape-primary"` and 0. On a naturally wide display, a
 rotation of 90° gives `"portrait-primary"` and 270° gives `"portrait-secondary"`.
 
-On iOS and macOS, these fields require a standalone app without collections.
+On Linux, these fields need presenters with the
+[`orientation` feature](../docs/site/pages/platforms/linux.md#install-the-tools).
+On iOS and macOS, they require a standalone app without collections.
 `exact check` refuses them in apps with local or account collections. The
-embedded UIKit view also refuses them. In those apps, compare `width` and
-`height` to tell whether the window is wide.
+embedded UIKit view also refuses them, as do embedded frames, live activities
+and apps with `host.linux.drawing` on Linux. There, compare `width` and `height` to tell whether the
+window is wide.
 
 An iOS update can use either field if the installed app already reads one
 of them. To add the first orientation read, ship a new binary.
