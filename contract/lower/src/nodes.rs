@@ -132,8 +132,16 @@ impl Lowerer<'_> {
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
-            if tag == "strong" && attrs.iter().any(|a| a.name == grouped::HEADING) {
-                t.fixed_styles = &[];
+            if attrs.iter().any(|a| a.name == grouped::HEADING) {
+                // The section supplies the font even when the title is a heading.
+                match tag.as_str() {
+                    "strong" => t.fixed_styles = &[],
+                    "text" => {
+                        t.fixed_props =
+                            &[(exact_kernel_style::PropId::AccessibilityRole, "heading")]
+                    }
+                    _ => {}
+                }
             }
             button_context = grouped::button_context(attrs);
             separated = grouped::row_separator(attrs);

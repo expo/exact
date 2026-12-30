@@ -293,3 +293,72 @@ fn computed_heading_takes_and_releases_its_text_style() {
             .unwrap();
     }
 }
+
+#[test]
+fn grouped_header_row_keeps_the_title_style_and_heading_role() {
+    use exact_kernel_style::PropId::AccessibilityRole;
+    let source = r#"component App:
+  state filter = "all"
+  action pick(value: string):
+    filter = value
+  action clear:
+    filter = "all"
+  view:
+    list listStyle="inset-grouped" width=390 height=600:
+      section:
+        header:
+          text "Books" testId="plain"
+        row:
+          text "One"
+      section:
+        header:
+          row align-items="baseline" gap=8:
+            text "Books" testId="title"
+            box flex=1
+            TRAILING
+        row:
+          text "Two"
+"#;
+    for (trailing, expected) in [
+        (r#"text "3 of 8" font-size=11 testId="end""#, None),
+        (
+            r#"select value=filter change=pick aria-label="Filter" testId="end":
+              option "All" value="all""#,
+            Some("combobox"),
+        ),
+        (r#"button "Clear" press=clear testId="end""#, Some("button")),
+    ] {
+        let plan = contract::compile(&source.replace("TRAILING", trailing)).unwrap();
+        let r = Runner::boot(
+            plan,
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        for style in [StyleId::FontSize, StyleId::FontWeight] {
+            assert_eq!(number(&r, "title", style), number(&r, "plain", style));
+        }
+        let role = |id| {
+            r.kernel()
+                .node_by_key(r.kernel().find_by_test_id(id)[0])
+                .unwrap()
+                .props
+                .str(AccessibilityRole)
+        };
+        assert_eq!(role("title"), Some("heading"));
+        assert_eq!(role("end"), expected);
+    }
+    let count = source.replace("TRAILING", "text \"3 of 8\"");
+    for bad in [
+        count.replace("flex=1", "flex=2"),
+        count.replace("box flex=1", "box flex=1:\n              text \"Extra\""),
+        count.replace("text \"3 of 8\"", "image \"symbol:info\""),
+        count.replace("text \"3 of 8\"", "text \"3\"\n            text \"8\""),
+    ] {
+        let error = contract::compile(&bad).unwrap_err();
+        assert_eq!(error.id, "lower-grouped-list");
+        assert!(error.message.contains("box flex=1"));
+    }
+}

@@ -299,7 +299,10 @@ pub(super) fn section(
         }
         let mut children = children.clone();
         let disclosure = style_disclosure(tag, &mut children);
-        if !disclosure && !messages::text_label(tag, &children) {
+        if !disclosure
+            && !style_header_row(tag, &mut children)
+            && !messages::text_label(tag, &children)
+        {
             let (message, at) = messages::label(tag, &children, *span);
             return err("lower-grouped-list", message, at);
         }
@@ -497,5 +500,49 @@ fn style_disclosure(tag: &str, children: &mut [Node]) -> bool {
             n("padding-inline-end", 32.0, span),
         ],
     );
+    true
+}
+
+/// LLP 1263.004 D1. Only the title is a heading. Its sibling keeps its own role.
+fn style_header_row(tag: &str, children: &mut [Node]) -> bool {
+    let [Node::Element {
+        tag: row, children, ..
+    }] = children
+    else {
+        return false;
+    };
+    if tag != "header" || row != "row" {
+        return false;
+    }
+    let [Node::Element {
+        tag: title,
+        attrs,
+        span,
+        ..
+    }, spacer, end] = children.as_mut_slice()
+    else {
+        return false;
+    };
+    if title != "text" || !(is(end, "text") || is(end, "select") || is(end, "button")) {
+        return false;
+    }
+    let Node::Element {
+        tag,
+        attrs: flex,
+        children,
+        positional,
+        ..
+    } = spacer
+    else {
+        return false;
+    };
+    if tag != "box"
+        || !children.is_empty()
+        || !positional.is_empty()
+        || !matches!(flex.as_slice(), [Attr { name, value: Expr::Number(1.0, _), .. }] if name == "flex")
+    {
+        return false;
+    }
+    attrs.push(s("grouped-heading", "true", *span));
     true
 }
