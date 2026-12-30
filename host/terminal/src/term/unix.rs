@@ -446,6 +446,10 @@ pub fn run_interactive_with_driver<
                 host.dark,
             );
             let _ = host.resize(next.cols, next.rows);
+            // A terminal can cut rows while its window is narrow, even if the size is now as before.
+            if let Some(writer) = inline.as_mut() {
+                writer.redraw();
+            }
             shown = None;
             last_fullscreen = None;
         }
