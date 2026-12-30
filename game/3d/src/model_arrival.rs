@@ -99,7 +99,9 @@ impl $($generic)* ModelArrival<$mode> {
         // steps its bytes need, not one for each row. Whole rows that fit go in
         // one rectangle, so a level that fits is one write and not one a row.
         let whole = !self.fault(ArrivalFault::RowAStep);
-        while let Some((side, bytes)) = p.level(self.stage) {
+        // An array made at half a large picture's side takes its levels from the second.
+        let first = u32::from(p.size == LARGE && self.assets.0.borrow().large == USUAL);
+        while let Some((side, bytes)) = p.level(first + self.stage) {
             let blocks_per_row = side.div_ceil(bs);
             let bx = self.at as u32 % blocks_per_row;
             let by = self.at as u32 / blocks_per_row;
@@ -114,7 +116,7 @@ impl $($generic)* ModelArrival<$mode> {
             let px_w = (side - px_x).min(count * bs);
             let px_h = (side - px_y).min(rows.max(1) * bs);
             renderer.write_layer_mip(
-                POOLS[pool(&e)],
+                NAMES[pool(&e)],
                 e.layer,
                 self.stage,
                 [px_x, px_y, px_w, px_h],
@@ -258,7 +260,7 @@ impl<M: Mode> ModelArrival<M> {
                 return;
             }
             let bs = enc.block_size();
-            renderer.write_layer_mip(POOLS[i], 0, 0, [0, 0, bs, bs], block);
+            renderer.write_layer_mip(NAMES[i], 0, 0, [0, 0, bs, bs], block);
             s.unwritten_placeholders &= !(1 << i);
             self.written += block.len() as u32;
         }

@@ -561,15 +561,40 @@ fn row_choice(
         return None;
     }
     let arm = derive.owner?;
-    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body)).map(Result::unwrap);
-    let (a, b, c) = (ops.next()?, ops.next()?, ops.next()?);
-    let (item, field, read) = match (a.op, b.op, c.op) {
-        (LoadIndex, _, Eq | Ne) => (a, None, b),
-        (_, LoadIndex, Eq | Ne) => (b, None, a),
-        (LoadItem, Field, _) if matches!(ops.next()?.op, Eq | Ne) => (a, Some(b), c),
-        (_, LoadItem, Field) if matches!(ops.next()?.op, Eq | Ne) => (b, Some(c), a),
+    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body))
+        .map(Result::unwrap)
+        .peekable();
+    let selection = ops.next_if(|i| {
+        i.op == LoadSlot || i.op == LoadDerive && plan.derives[i.args[0] as usize].owner.is_none()
+    });
+    let mut item = ops.next()?;
+    let mut fields = Vec::new();
+    // A name for a field of this same row leaves the item's depth unchanged.
+    if item.op == LoadDerive {
+        let source = &plan.derives[item.args[0] as usize];
+        let [row, field] = crate::plan::pair(plan, source.body)?;
+        if source.owner != derive.owner || row.op != LoadItem || field.op != Field {
+            return None;
+        }
+        item = row;
+        fields.push(field.args[0]);
+    }
+    match item.op {
+        LoadItem => {
+            while let Some(field) = ops.next_if(|i| i.op == Field) {
+                fields.push(field.args[0]);
+            }
+            if fields.is_empty() {
+                return None;
+            }
+        }
+        LoadIndex => {}
         _ => return None,
-    };
+    }
+    let read = selection.or_else(|| ops.next())?;
+    if !matches!(ops.next()?.op, Eq | Ne) {
+        return None;
+    }
     let owner = scope.owner(plan, Some(arm)).ok()?;
     if plan.region(owner.frame_region(item.args[0])?).kind != exact_plan::RegionKind::Each {
         return None;
@@ -604,9 +629,15 @@ fn row_choice(
     ) {
         return None;
     }
-    let row = match field {
-        Some(field) => format!("{}[{}]", owner.row_item(plan, item.args[0])?, field.args[0]),
-        None => owner.index(plan, item.args[0])?,
+    let row = if item.op == LoadIndex {
+        owner.index(plan, item.args[0])?
+    } else {
+        owner.record_outer_item_read(plan, item.args[0], fields.first().copied());
+        let mut value = owner.item(plan, item.args[0])?;
+        for field in fields {
+            value.push_str(&format!("[{field}]"));
+        }
+        value
     };
     let consumed = ops.next()?.pc as u32;
     Some((
