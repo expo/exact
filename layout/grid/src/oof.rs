@@ -203,10 +203,13 @@ impl GridFrame {
             }
         }
         let flow = physical_offset(writing, self.logical_size(), size, offset);
-        let mut relative = LayoutPoint::default();
-        if style.position == Position::Relative {
-            relative = relative_offset(style.inset, area, writing, ctx.tree.calc_table())?;
-        }
+        let relative = if self.placement.as_ref().unwrap().has_table_parts {
+            self.part_shift(ctx, item)?
+        } else if style.position == Position::Relative {
+            relative_offset(style.inset, area, writing, ctx.tree.calc_table())?
+        } else {
+            LayoutPoint::default()
+        };
         let offset = LayoutPoint {
             x: flow.x + relative.x,
             y: flow.y + relative.y,

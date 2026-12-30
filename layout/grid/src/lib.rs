@@ -976,12 +976,26 @@ impl GridFrame {
                 }
                 Phase::Forward(index, in_flow) => {
                     let child = self.children.get(self.children.len() - 1).unwrap();
-                    let (entry, oof_len) = ctx.arena.with(child.fragment, |fragment| {
+                    let (mut entry, oof_len) = ctx.arena.with(child.fragment, |fragment| {
                         (
                             fragment.out_of_flow[index].forwarded(child.offset, fragment, ctx.tree),
                             fragment.out_of_flow.len(),
                         )
                     });
+                    if entry.containing_block.is_none() {
+                        let mut part = ctx.arena.with(child.fragment, |fragment| fragment.node);
+                        if !in_flow && ctx.tree.style(ctx.node).display == Display::Table {
+                            // The absolute box around this one is in a cell.
+                            while let Some(up) = ctx.tree.parent(part).filter(|&up| up != ctx.node)
+                            {
+                                part = up;
+                            }
+                        }
+                        let position = ctx.tree.style(entry.node).position;
+                        if ctx.tree.style(part).is_in_row_containing(position) {
+                            entry.containing_block = self.row_container(ctx, part, position);
+                        }
+                    }
                     self.positioned.push_back(entry);
                     self.phase = if index + 1 < oof_len {
                         Phase::Forward(index + 1, in_flow)
