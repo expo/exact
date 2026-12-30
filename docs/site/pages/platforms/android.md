@@ -1,6 +1,6 @@
 # Develop and build for Android
 
-By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. `exact dev android` runs the app on a phone or emulator and reloads it when you save. `exact build android` writes an APK. For a 32-bit Arm device, use either command from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]`. First [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. `exact build android` writes an APK, and from a source checkout on macOS or Linux, `exact dev android` runs the app on a phone or emulator with live reload. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]` and [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
 
 ## Install the tools
 
@@ -26,7 +26,7 @@ An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript
 
 `exact dev android` needs macOS or Linux and a CLI built from an Exact checkout. On Windows, or with an installed toolchain, [build and install the APK](#build-and-install-the-app) instead.
 
-Start an emulator or connect a phone with USB debugging enabled. An emulator needs a 64-bit Arm system image. Then run the command in the app directory.
+Start an emulator or connect a phone with USB debugging enabled. With the default ABI, an emulator needs a 64-bit Arm system image. Then run the command in the app directory.
 
 ```sh
 exact dev android
@@ -34,7 +34,7 @@ exact dev android
 
 It checks the app as `exact check android` does, builds a development APK, installs it and opens the app. With several devices connected, name one in `ANDROID_SERIAL`. The APK is for the first ABI in `host.android.abis` that the device supports, or `arm64-v8a` if the app sets none.
 
-The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. Later builds reuse the host and take seconds. The development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again.
+The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. Later builds reuse the host and take seconds. For 64-bit Arm, the development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again.
 
 When you save an edit, Exact builds and installs the APK again and restarts the app.
 
@@ -42,7 +42,7 @@ When you save an edit, Exact builds and installs the APK again and restarts the 
 - An edit to compiled app code alone is faster: Exact compiles only that code and sends it to the installed app. If the edit changes which functions the file exports, or the signature of one that `app.ts` calls, Exact builds the whole APK.
 - If the check or build fails after an edit, the terminal shows the error and the installed app stays as it was. Save a fix to try again. A failure when the command starts ends it.
 
-Press `r` to build and install the whole APK again, `w` to also serve the web build and open it in your browser, or `q` to quit. To build the APK without a device, pass `--once`. It uses the first ABI in `host.android.abis` and prints the path of the APK.
+Press `r` to build and install the whole APK again, `w` to also serve the web build and open it in your browser, or `q` to quit. To build the APK without a device, pass `--once`. It uses the first ABI in `host.android.abis`, or `arm64-v8a` if the app sets none, and prints the path of the APK.
 
 ## Build and install the app
 
