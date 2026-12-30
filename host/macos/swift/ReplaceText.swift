@@ -20,6 +20,10 @@ struct MacTextReplacement {
     let generations = owners
     return TextReplacement.consume(&pending, kind, arg) { edit in
       let id = edit.node
+      if edit.formats {
+        _ = host.formatMarkdown(edit, owner: generations[id])
+        return
+      }
       guard !host.retired, let field = appSearchField(host, id) ?? host.views[id],
         macFieldNodeId(field) == id, let owner = macInputWindow(host),
         let node = host.snapshot?.node(id), node.flags & SceneFlag.fieldReadonly == 0,
@@ -27,15 +31,13 @@ struct MacTextReplacement {
         generations[id] == node.generation
       else { return }
       let edit = edit.normalized(singleLine: node.flags & SceneFlag.fieldMultiline == 0)
-      let format = edit.formats ? macMarkdownFormat(field, edit.text) : nil
-      guard edit.formats ? format != nil : !edit.replaceSaved(host, field),
+      guard !edit.replaceSaved(host, field),
         host.focusMacNodeById(id, notifyEngine: true), !host.retired,
         (appSearchField(host, id) ?? host.views[id]) === field,
         host.snapshot?.node(id)?.generation == node.generation,
         let editor = owner.firstResponder as? NSTextView, host.activeFocusedMacNodeId() == id,
         editor.isEditable, !editor.hasMarkedText()
       else { return }
-      if let format { return format() }
       edit.replaceFocused(host, field, editor)
     }
   }

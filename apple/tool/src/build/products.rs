@@ -113,7 +113,9 @@ pub(super) fn output_directory(
         (
             _,
             _,
-            BuildAction::LinkPath { out: Some(out), .. } | BuildAction::SignPath { out, .. },
+            BuildAction::LinkPath { out: Some(out), .. }
+            | BuildAction::SignPath { out, .. }
+            | BuildAction::Embed { out, .. },
         ) => out.to_path_buf(),
         _ => product_directory(name),
     }

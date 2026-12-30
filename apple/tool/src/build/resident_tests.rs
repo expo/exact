@@ -436,11 +436,11 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
         fs::write(dir.join("app.json"), json.to_string()).unwrap();
         let manifest = contract::Manifest::read(dir).unwrap();
 
-        let action = BuildAction::LinkOwn(core_product::Own::Core);
+        let mut action = BuildAction::LinkOwn(core_product::Own::Core);
         let recipe = prebuilt::Recipe::new(prebuilt::ResidentKind::Core);
         let admitted = admission::admit(
             &mut core_product::Selected::of(&action),
-            &action,
+            &mut action,
             admission::Request {
                 source: &dir.join("app.contract"),
                 app_dir: dir,

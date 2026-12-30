@@ -42,6 +42,7 @@ impl Own {
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
+    pub(super) embedded: bool,
     /// The module host stays on this machine ([`push_quick`]).
     pub(super) quick: bool,
     pub(super) account_files: bool,
@@ -207,6 +208,7 @@ impl Selected {
         Self {
             own,
             module_host: matches!(action, BuildAction::ModuleHost(..)),
+            embedded: matches!(action, BuildAction::Embed { .. }),
             observed,
             stress_lab: own == Some(Own::Tier2),
             quick: matches!(action, BuildAction::ModuleHost(_, true)),
@@ -225,7 +227,7 @@ impl Selected {
 
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
-        self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
+        self.embedded || self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
     }
 
     /// Whether the product links only its plan's record.
@@ -708,10 +710,16 @@ impl Selected {
         self.config.uikit.tile_reorder = exact_core_plan::lists::uses_tile_reorder(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);
-        if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
+        if !self.text_root && !self.is_core() && !self.is_dynamic_core() {
             return Ok(());
         }
         self.config.images = images;
+        let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
+        if self.embedded {
+            // The host supplies its own session. Its images live in the primary scene.
+            *registry += image_shims;
+            return Ok(());
+        }
         // The shared text session holds the links of a fixed text.
         if matches!(self.own, Some(Own::Core | Own::Tier2)) && !self.text_root {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
@@ -767,7 +775,6 @@ impl Selected {
         } else {
             "extension SessionView { func presentEntries() throws {} }\n"
         };
-        let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
         *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
         // A fixed label has no commands, callbacks or changing links.
         if self.text_root {
