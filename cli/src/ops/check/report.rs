@@ -1016,8 +1016,11 @@ pub(super) fn check_report(
         result["regions"] = profile.report();
     }
     let mut out = Outcome::new(result, text);
-    if overall_ok {
-        super::show_app_groups(&mut out, groups);
+    if overall_ok && groups.is_object() {
+        out.result["app_groups"] = groups;
+        if request.verb == "check" {
+            super::show_app_groups(&mut out);
+        }
     }
     out.findings = findings;
     (out, tools)

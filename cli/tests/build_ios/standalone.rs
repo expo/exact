@@ -1330,6 +1330,24 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
             "{args}: {result}"
         );
     }
+    fs::write(
+        dir.join("watch.contract"),
+        "component Wrist\n  view\n    text \"Notes\"\n",
+    )
+    .unwrap();
+    manifest["watch"] = serde_json::json!({
+        "source":"watch.contract", "component":"Wrist", "bundleIdSuffix":"keyboard"
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let result = mobile(dir, "build ios --sdk device --unsigned --plan", false);
+    assert!(
+        result["findings"][0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Another bundle uses org.example.editor.keyboard"),
+        "{result}"
+    );
+    manifest.as_object_mut().unwrap().remove("watch");
     let first = "ios/Café.appex";
     let second = "other/Cafe\u{301}.appex";
     fs::rename(product, dir.join(first)).unwrap();

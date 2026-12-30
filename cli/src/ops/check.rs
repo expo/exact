@@ -35,8 +35,8 @@ fn profile(request: &Request) -> Option<&str> {
         .and_then(|_| request.string("profile"))
 }
 
-pub(super) fn show_app_groups(out: &mut Outcome, groups: Value) {
-    if let Some(bundles) = groups.as_object() {
+pub(super) fn show_app_groups(out: &mut Outcome) {
+    if let Some(bundles) = out.result["app_groups"].as_object() {
         for (id, names) in bundles {
             let names = names
                 .as_array()
@@ -49,9 +49,11 @@ pub(super) fn show_app_groups(out: &mut Outcome, groups: Value) {
             } else {
                 names.join(", ")
             };
-            out.text.push_str(&format!("\nApp Groups for {id}  {list}"));
+            if !out.text.is_empty() && !out.text.ends_with('\n') {
+                out.text.push('\n');
+            }
+            out.text.push_str(&format!("App Groups for {id}  {list}"));
         }
-        out.result["app_groups"] = groups;
     }
 }
 

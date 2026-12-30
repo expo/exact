@@ -1201,7 +1201,7 @@ Before you request profiles, run `exact check ios --sdk device --json` or `exact
 }
 ```
 
-The empty list means Exact requests no groups for the keyboard. Check the entitlements you use to sign that product separately. A widget declared under `widgets` also gets the group that carries saved widget values.
+The empty list means Exact requests no groups for the keyboard. Check the entitlements you use to sign that product separately. A widget declared under `widgets` also gets the group that carries saved widget values. The report omits the countdown extension that `local/alarms` adds to device builds. That extension requests no App Groups.
 
 To share files from Contract or TypeScript, add `"grants": ["group:group.org.example.shared/"]` and run `exact module install group-storage` in each app. The [installed provider](../../modules/AUTHORING.md#share-files-between-ios-apps) replaces each file atomically. Both apps read the last complete value.
 

@@ -395,7 +395,7 @@ fn build_ios(
                 Vec::new(),
             );
             if !groups.is_empty() {
-                super::check::show_app_groups(&mut outcome, json!(groups));
+                outcome.result["app_groups"] = json!(groups);
             }
         }
         if cfg!(windows) && !release {
@@ -580,6 +580,9 @@ pub fn build(request: &Request) -> Outcome {
     let mut input = std::borrow::Cow::Borrowed(request);
     let mut outcome = build_admitted(&mut input);
     let request = input.as_ref();
+    if request.host == Some("ios") && request.flag("plan") {
+        super::check::show_app_groups(&mut outcome);
+    }
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
     if !refused {
@@ -781,8 +784,11 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
             } else {
                 link_whole(request)
             };
-            if request.flag("plan") && result.result.is_object() {
-                super::check::show_app_groups(&mut result, checked.result["app_groups"].take());
+            if request.flag("plan")
+                && result.result.is_object()
+                && checked.result["app_groups"].is_object()
+            {
+                result.result["app_groups"] = checked.result["app_groups"].take();
             }
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {

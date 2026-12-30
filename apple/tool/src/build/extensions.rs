@@ -99,6 +99,9 @@ pub fn check(
             ids.insert(format!("{app}.{suffix}").to_ascii_lowercase());
         }
     }
+    if json.get("watch").is_some() {
+        ids.insert(manifest.watch_bundle_id(app).to_ascii_lowercase());
+    }
     for name in paths(manifest, simulator) {
         let problem = |why: String| Failure::check(format!("host.ios.extensions: {name}: {why}"));
         let path = join_confined(root, name).map_err(|e| problem(e.to_string()))?;
@@ -123,7 +126,7 @@ pub fn check(
         }
         if !ids.insert(id.to_ascii_lowercase()) {
             return Err(problem(format!(
-                "Another extension uses {id}. Choose a unique CFBundleIdentifier."
+                "Another bundle uses {id}. Choose a unique CFBundleIdentifier."
             )));
         }
         compiled.push(id);
