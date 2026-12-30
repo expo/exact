@@ -359,8 +359,8 @@ impl Registrar<'_> {
     /// [`Records::vertices`] rewrites a range without changing the id.
     ///
     /// # Panics
-    /// When the bytes are not whole vertices of the layout, there is no vertex
-    /// or no index, or an index is past the vertices.
+    /// When a vertex exceeds 2 MiB, the bytes do not form whole vertices,
+    /// there is no vertex or no index, or an index is past the vertices.
     pub fn geometry(
         &mut self,
         layout: &[VertexFormat],

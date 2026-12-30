@@ -760,3 +760,27 @@ fn a_text_at_the_start_of_a_flexible_column_gets_the_width_of_its_words() {
     let edits = [2, 1, 2].map(|words| Edit::Text(2, words));
     assert_fresh(page, &edits);
 }
+
+/// Three columns of at least 100 fit into 320. An edit lays out the edited row alone, however many
+/// others there are.
+#[test]
+fn an_edit_lays_out_one_row_of_columns_that_fill_a_grid() {
+    let content = |height| sized(LengthValue::Auto, px(height));
+    let edits = [30., 5., 10., 40.].map(|height| Edit::Style(4, content(height)));
+    let [few, many] = [9, 60].map(|count| {
+        let mut page = rows_of(|_, _| (), &vec![10.; count]);
+        let least = GridTrackSize::Length(px(100.));
+        page.0.grid.columns = vec![];
+        page.0.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::MinMax(Box::new((
+                least,
+                GridTrackSize::Fr(1.),
+            )))],
+            fit: false,
+        });
+        let [work, _] = assert_fresh(page, &edits);
+        work[1..].to_vec()
+    });
+    assert_eq!(few, many);
+}

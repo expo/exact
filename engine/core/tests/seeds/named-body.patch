@@ -2,10 +2,12 @@
 # expect: left: Some(("large-title", 0.015625))
 --- a/engine/core/src/style_ir/named.rs
 +++ b/engine/core/src/style_ir/named.rs
-@@ -459,5 +459,5 @@
+@@ -601,7 +601,7 @@
+     });
      #[cfg(not(any(test, exact_material_type)))]
      let measured: Option<(f32, f32)> = None;
 -    let size = measured.map_or_else(|| ramp(&row.sizes, body.points()), |(size, _)| size);
 +    let size = measured.map_or_else(|| ramp(&row.sizes, BodyFont::default().points()), |(size, _)| size);
      style.set_font_points(size.min(cap))?;
-     style.inherits &= !2;
+     #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+     {

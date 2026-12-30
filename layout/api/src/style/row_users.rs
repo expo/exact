@@ -98,15 +98,26 @@ impl SimpleTree {
     /// edit of `k` can change while every size stays. Called before the edit and after it. Only a
     /// grid with a maximum height looks for pictures of a given width. It is told of each box that
     /// may hold one: to look here too would cost more than its check.
-    pub(super) fn tell_row_users(&self, k: NodeKey, on_crossed: &mut impl FnMut(NodeKey)) {
+    #[inline]
+    pub(super) fn tell_row_users(&self, k: NodeKey, on_crossed: &mut dyn FnMut(NodeKey)) {
         let is_vertical = self
             .parent(k)
             .is_some_and(|p| is_vertical_in(self.style(p), self.style(k)));
         // The hint of horizontal text on a vertical page does not say that it uses its row.
         let hinted = is_vertical || self.hints(k).intrinsic_depends_on_block != 0;
-        if !hinted && !self.holds_row_pictures {
-            return;
+        if hinted || self.holds_row_pictures {
+            self.find_row_users(k, is_vertical, hinted, on_crossed);
         }
+    }
+
+    #[inline(never)]
+    fn find_row_users(
+        &self,
+        k: NodeKey,
+        is_vertical: bool,
+        hinted: bool,
+        on_crossed: &mut dyn FnMut(NodeKey),
+    ) {
         let is_picture = self.style(k).leaf_sizing.is_replaced();
         let has_ratio = self.style(k).aspect_ratio.is_some();
         let mut uses = None;

@@ -275,7 +275,39 @@ fn native_json(schema: &serde_json::Value, value: &str) -> Checked<String> {
     Ok(format!("{{{}}}", members.join(",")))
 }
 
-fn lower_native(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
+// If every value is required, a single object literal replaces a spread per
+// live field. Keep the original omission rules for the entire object otherwise.
+fn required_props(plan: &Plan, inputs: &[Instruction]) -> bool {
+    use exact_plan::TypeKind;
+    let mut ops = inputs.iter().peekable();
+    while let Some(key) = ops.next() {
+        let Some(value) = ops.next().filter(|_| key.op == Opcode::Str) else {
+            return false;
+        };
+        let id = value.args[0] as usize;
+        let mut ty = match value.op {
+            Opcode::Str | Opcode::Bool | Opcode::Number => continue,
+            Opcode::LoadDerive => plan.derives[id].ty,
+            Opcode::LoadSlot => plan.slots[id].ty,
+            _ => return false,
+        };
+        while let Some(field) = ops.next_if(|i| i.op == Opcode::Field) {
+            let Some(next) = plan.field_type(ty, field.args[0] as usize) else {
+                return false;
+            };
+            ty = next;
+        }
+        if !matches!(
+            plan.type_(ty).kind,
+            TypeKind::String | TypeKind::Number | TypeKind::Bool
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+fn lower_native(plan: &Plan, pairs: Vec<Entry>, required: bool) -> Checked<Entry> {
     let mut fields = Vec::with_capacity(pairs.len() / 2);
     let mut pairs = pairs.into_iter();
     while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
@@ -317,10 +349,12 @@ fn lower_native(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
             },
             None => {
                 Helper::Data.require(plan);
-                fields.push(format!(
-                    "...((v)=>v===null?{{}}:{{{quoted_key}:v}})($dataValue({quoted_key},{}))",
-                    value.js
-                ));
+                let text = format!("$dataValue({quoted_key},{})", value.js);
+                fields.push(if required && raw_key != "__proto__" {
+                    format!("{quoted_key}:{text}")
+                } else {
+                    format!("...((v)=>v===null?{{}}:{{{quoted_key}:v}})({text})")
+                });
             }
         }
     }
@@ -366,6 +400,7 @@ impl Scope {
         plan: &Plan,
         stack: &mut Vec<Entry>,
         count: u32,
+        inputs: &[Instruction],
     ) -> Checked<Entry> {
         let start = stack
             .len()
@@ -373,7 +408,7 @@ impl Scope {
             .ok_or("dataset word and value arguments")?;
         let pairs = stack.split_off(start);
         if matches!(self, Self::NativeView) {
-            lower_native(plan, pairs)
+            lower_native(plan, pairs, required_props(plan, inputs))
         } else {
             lower(plan, pairs)
         }

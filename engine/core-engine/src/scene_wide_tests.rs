@@ -337,6 +337,37 @@ fn a_caption_edited_in_a_keyed_button_keeps_its_bar() {
     assert_eq!(after.chrome, before.chrome);
 }
 
+/// A row's parent decides its paint order only when the row has a level and no position.
+#[test]
+fn an_inserted_row_reads_its_parent_only_when_its_paint_order_needs_it() {
+    const ROWS: u64 = 64;
+    let [positioned, level] = ["position=\"relative\"", ""].map(|position| {
+        let source = format!(
+            r#"component App
+  state show = false
+  action change
+    show = !show
+  view
+    column
+      button testId="change" press=change
+        text "Change"
+      if show
+        for i in range({ROWS}) key=i
+          column width=360 height=40 z-index=(i % 3) {position}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+        whole.engine.tests.seed = Seed::FullProjection;
+        let [.., reads] = compare(&mut delta, &mut whole, "change");
+        reads
+    });
+    assert!(
+        level >= positioned + ROWS,
+        "{level} reads with a level alone, {positioned} with a position"
+    );
+}
+
 #[test]
 fn settling_a_pager_publishes_only_the_changed_pages() {
     for rows in [16, 128] {

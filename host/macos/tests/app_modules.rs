@@ -384,3 +384,36 @@ fn finder_books_belong_to_the_receiving_session() -> exact_apple_tool::Result<()
         &["modules/book/macos/Book.swift", "Probe.swift"],
     )
 }
+
+#[test]
+fn swift_preview_setup_is_mac_only() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Words","id":"org.example.words"}}"#,
+    )
+    .unwrap();
+    let sample = r#"component App:
+  view:
+    Words()
+
+component Words:
+  view:
+    text "Words"
+
+preview "Three words"(setup="words/threeWords"):
+  Words()
+"#;
+    let compile =
+        |target| contract::CompileSession::new().compile_dev_preview(&entry, target, "Three words");
+    fs::write(&entry, sample).unwrap();
+    compile("macos").unwrap();
+    assert!(compile("ios").err().unwrap()[0]
+        .to_string()
+        .contains("exact dev macos"));
+    fs::write(&entry, sample.replace("words/threeWords", "../threeWords")).unwrap();
+    assert!(compile("macos").err().unwrap()[0]
+        .to_string()
+        .contains("setup"));
+}

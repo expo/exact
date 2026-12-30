@@ -399,7 +399,7 @@ pub(super) fn stage_reply(
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// What the target of a reply holds.
     #[inline(always)]
-    pub fn held(&self, target: Target) -> Option<&Value> {
+    fn held(&self, target: Target) -> Option<&Value> {
         match target {
             Target::Resource(index)
                 if SELECT & crate::PAGINATED != 0
