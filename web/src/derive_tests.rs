@@ -932,6 +932,15 @@ component App:
     plan.facts.derive_cache.set(true);
     plan.facts.joined.set(true).unwrap();
     let scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    let body = plan.derives[1].body;
+    let mut reader = scope.clone();
+    reader.pending_derives = Some(Pending::default());
+    let frame = inputs(&plan, body, &scope).unwrap();
+    let fields = inputs(&plan, body, &reader).unwrap();
+    assert!(frame.contains(&"items[4]".into()));
+    assert!(fields.contains(&"items[4]?.[1]?.[0]".into()));
+    // Both callers decode amount. They share the projections of price.
+    assert_eq!(plan.facts.publication_work.input_body_decodes.get(), 3);
     let read = call(&plan, 1, &scope).unwrap();
     crate::tests::run_js(&format!(
         r#"{}{}
