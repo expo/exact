@@ -26,16 +26,18 @@ function mountedDialog([command,id/*copies{*/,copy/*}else{*//*}copies*/],key){
 
 // Public IDs address unique mounts. Keep the row ID for when a second copy appears.
 const scopedIds=new WeakMap();
-function mountedIds(){
+function mountedIds(ids){
   const root=r.getRootNode();
-  for(const [/*form{*/name/*}else{*/id/*}form*/,{nodes}] of focusTargets){
+  for(const [name,{nodes}] of focusTargets){
     const live=/*covered{*/liveTargets(nodes)/*}else{*/nodes/*}covered*/;
     const target=live.size===1?live.values().next().value:null;
     for(const node of nodes){
+      // A duplicate DOM ID can hide a row addressed by its public name.
+      if(ids?.has(node.id))ids.add(name);
       const scoped=scopedIds.get(node);
       if(scoped&&node!==target){node.id=scoped;scopedIds.delete(node);}
-    }/*form{*/
-    const id=target?.form?name.replace(/^(?:FIELD_NAMES)$/,'$&@field'):name;/*}else{*//*}form*/
+    }
+    const id=/*form{*/target?.form?name.replace(/^(?:FIELD_NAMES)$/,'$&@field'):/*}else{*//*}form*/name;
     if(target&&focusRows.get(target)?.[0]&&target.id!==id&&!root.getElementById(id)){
       scopedIds.set(target,target.id);
       target.id=id;
@@ -43,11 +45,60 @@ function mountedIds(){
   }
 }
 
+// A missing target can appear later. Keep its readers until their references change.
+const refReaders=new Map(),referenceTree='[id],'+refSelector;
+const referenceIds=raw=>raw?.match(/[^\t\n\f\r ]+/g)??[];
+function unlinkReference(node,raw){
+  for(const id of referenceIds(raw)){
+    const set=refReaders.get(id);
+    if(set?.delete(node)&&!set.size)refReaders.delete(id);
+  }
+}
+function referenceSources(records){
+  let all=!records.length;
+  const ids=new Set(),sources=new Set();
+  function markId(id){
+    if(!id)return;
+    ids.add(id);
+    /*form{*/if(id.endsWith('@field'))ids.add(id.replace(/@field$/,''));/*}else{*//*}form*/
+  }
+  function mark(node){
+    markId(node.id);
+    const alias=focusRows.get(node)?.[0];
+    if(alias)ids.add(alias);
+    if(node.matches(refSelector))sources.add(node);
+  }
+  for(const {target,attributeName,addedNodes,removedNodes,oldValue} of records){
+    if(attributeName==='id'||attributeName==='data-k'){
+      if(attributeName==='id')markId(oldValue);
+      mark(target);
+    }else if(attributeName){
+      const i=refAttrs.indexOf(attributeName);
+      if(i<0){all=true;continue;}
+      unlinkReference(target,oldValue);
+      if(!target.hasAttribute(attributeName))target.removeAttribute(refNames[i]);
+      sources.add(target);
+    }else{
+      for(const node of [...addedNodes,...removedNodes]){
+        if(node.nodeType!==1)continue;
+        mark(node);
+        if(node.firstElementChild)for(const child of node.querySelectorAll(referenceTree))mark(child);
+      }
+    }
+  }
+  // Route coverage changes which copy of each ID is public.
+  if(all){
+    refReaders.clear();
+    mountedIds();
+    return r.querySelectorAll(refSelector);
+  }else if(ids.size){
+    mountedIds(ids);
+    for(const id of ids)for(const node of refReaders.get(id)??[])sources.add(node);
+  }
+  return sources;
+}
 function mountedReferences(records){
-  if(records.length&&!records.some(record=>record.type==='attributes'||
-    [...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1)))return;
   refreshFocusRecords(focusObserver.takeRecords());
-  mountedIds();
   /*covered{*/// A keyed match still takes precedence. Only the fallback is shared for this pass.
   let visible,changes;
   function fallback(nodes){
@@ -60,11 +111,19 @@ function mountedReferences(records){
     if(!visible.has(nodes))visible.set(nodes,liveTargets(nodes));
     return visible.get(nodes);
   }
-  /*}else{*//*}covered*/for(const node of r.querySelectorAll(refSelector)){
+  /*}else{*//*}covered*/for(const node of referenceSources(records)){
+    if(!r.contains(node)){
+      for(const attr of refAttrs)unlinkReference(node,node.getAttribute(attr));
+      continue;
+    }
     for(const [i,attr] of refAttrs.entries()){
       const raw=node.getAttribute(attr);
       if(raw===null)continue;
-      const ids=raw.match(/[^\t\n\f\r ]+/g)??[];
+      const ids=referenceIds(raw);
+      for(const id of ids){
+        if(!refReaders.has(id))refReaders.set(id,new Set());
+        refReaders.get(id).add(node);
+      }
       const names=[]/*copies{*/,copies=refNames[i]==='commandfor'?JSON.parse(node.dataset.exactCopy??'[]'):[]/*}else{*//*}copies*/;
       const name=refNames[i],kind=refKinds[name];
       for(const id of ids){
@@ -77,10 +136,7 @@ function mountedReferences(records){
     }
   }
   /*covered{*/changes?.disconnect();
-  /*}else{*//*}covered*/for(const {target,attributeName} of records){
-    const index=refAttrs.indexOf(attributeName);
-    if(index>=0&&!target.hasAttribute(attributeName))target.removeAttribute(refNames[index]);
-  }
+  /*}else{*//*}covered*/
 }
-new MutationObserver(mountedReferences).observe(r,{subtree:true,childList:true,attributes:true,attributeFilter:['id','inert','data-route-top',/*covered{*/'data-route-pane',/*}else{*//*}covered*/...refAttrs]});
+new MutationObserver(mountedReferences).observe(r,{subtree:true,childList:true,attributeOldValue:true,attributeFilter:['id','data-k','inert','data-route-top',/*covered{*/'data-route-pane',/*}else{*//*}covered*/...refAttrs]});
 mountedReferences([]);
