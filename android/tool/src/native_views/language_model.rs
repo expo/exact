@@ -154,6 +154,7 @@ fn artifact_key<'a>(artifact: roxmltree::Node<'a, '_>) -> Result<[&'a str; 4]> {
 // Gradle resolves a single copy of Guava, AndroidX and the transport runtime for the app.
 pub(super) fn project<'a>(
     plan: &exact_plan::Plan,
+    credentials: Option<Credentials>,
     shared: Option<&'a SharedLock>,
 ) -> Option<[(&'static str, &'a str); 5]> {
     macro_rules! variant {
@@ -161,10 +162,10 @@ pub(super) fn project<'a>(
             let [immediate, signal, plain @ ..] = files!["prompt/":
                 concat!($partner, "-immediate.lockfile"), concat!($partner, "-signal.lockfile")
                 $(, $lock)?];
-            match push::credential_manager(plan) {
+            match credentials {
                 None => (concat!("partner=", $partner), plain.first()?.1),
                 Some(Credentials::Immediate) => (concat!("partner=", $partner, "\npasskeys=immediate"), immediate.1),
-                Some(Credentials::Signal) => (concat!("partner=", $partner, "\npasskeys=signal"), signal.1),
+                Some(Credentials::Signal | Credentials::Google) => (concat!("partner=", $partner, "\npasskeys=signal"), signal.1),
             }
         }};
     }
@@ -244,12 +245,13 @@ pub(super) fn link_shared(
     libraries: &mut Libraries,
     app: &Path,
     plan: &exact_plan::Plan,
+    credentials: Option<Credentials>,
     dir: &Path,
     min_sdk: u32,
 ) -> Result<bool> {
     let model = provider(plan).is_some();
     let shared = if model { shared_lock(app, plan)? } else { None };
-    let Some(files) = project(plan, shared.as_ref()) else {
+    let Some(files) = project(plan, credentials, shared.as_ref()) else {
         return Ok(false);
     };
     let mut packages = Vec::new();
@@ -265,7 +267,7 @@ pub(super) fn link_shared(
     if maps::used(plan) {
         packages.push((maps::REVIEWED[0].1, Some(maps::NATIVE)));
     }
-    if let Some(credentials) = push::credential_manager(plan) {
+    if let Some(credentials) = credentials {
         packages.push((credentials.manifest(), None));
     }
     let id = if model {

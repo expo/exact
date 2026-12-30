@@ -258,9 +258,9 @@ component App
     main width="100%" height="100%"
       for e in stack(nav) key=e.id
         column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          column position="relative" top="var(--exact-safe-area-inset-top)" height=20 testId="moving"
           scroll width="100%" height=200 testId="port" padding-left="var(--exact-safe-area-inset-left, 0px)"
             column height=900
-          column position="absolute" top="var(--exact-safe-area-inset-top)" height=20 testId="moving"
 "#,
     );
     let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();

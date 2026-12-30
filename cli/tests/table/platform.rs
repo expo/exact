@@ -1340,7 +1340,7 @@ fn graphical_hosts_say_how_the_screen_is_turned() {
 }
 
 #[test]
-fn apple_collections_refuse_screen_turns_by_name() {
+fn apple_collections_refuse_unlinked_screen_readers_by_name() {
     let plain = br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
     let account = include_bytes!("../../../contract/tests/fixtures/account/app.json");
     for (manifest, partition, resource) in [
@@ -1354,6 +1354,7 @@ fn apple_collections_refuse_screen_turns_by_name() {
         for (field, ty) in [
             ("width", "number"),
             ("orientationType", "string"),
+            ("liquidGlassAvailable", "bool"),
             ("orientationAngle", "number"),
         ] {
             let source = format!(
@@ -1382,7 +1383,11 @@ collection notes: Note key id origin:
                     assert!(
                         out.exit_code != 0
                             && out.findings.iter().any(|f| f.message.contains(field)
-                                && f.message.contains("width > height")),
+                                && f.message.contains(if field == "liquidGlassAvailable" {
+                                    "Remove"
+                                } else {
+                                    "width > height"
+                                })),
                         "{host} {partition} {field}: {:?}",
                         out.findings
                     );

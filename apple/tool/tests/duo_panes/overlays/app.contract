@@ -1,0 +1,27 @@
+routes nav:
+  home "/"
+
+component App:
+  state status = ""
+  action update:
+    status = "Updated."
+  action notice:
+    showPopover("guide")
+    showPopover("notice")
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column navigationKey=`${top(nav).id}` position="absolute" inset=0 padding-left=84:
+        column id="guide" popover="manual" position="absolute" left=20 top=80 padding=12 background-color="Canvas":
+          button "Guide" popovertarget="guide" popovertargetaction="hide"
+        column hatch="arranged-panes" flex=1 min-height=0:
+          scroll flex=1 min-height=0 min-width=0 padding=40:
+            text "Grades"
+          scroll flex=1 min-height=0 min-width=0 padding=40:
+            button "Notice" press=notice
+            column id="notice" popover="manual" position="absolute" left=20 bottom=60 padding=12 background-color="Canvas":
+              text status role="status"
+              button "Update" press=update
+              button "Dismiss" popovertarget="notice" popovertargetaction="hide"
+            button "Help" command="show-modal" commandfor="help"
+            dialog id="help" aria-label="Help" height=200:
+              button "Done" command="close" commandfor="help"

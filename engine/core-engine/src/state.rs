@@ -616,9 +616,9 @@ pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) sites: publication::Sites<SELECT>,
     pub(super) numbers: NodeNumbers,
     pub(super) last: Option<publication::Projection>,
-    /// Live reader epoch used with the last publication and current scroll offsets.
+    /// Reader epoch, input slot, and whether all keyed rows resolve the same names.
     #[cfg(not(exact_core_no_std))]
-    pub(super) frame_epoch: Option<u64>,
+    pub(super) frame_epoch: Option<(u64, Option<SlotId>, bool)>,
     #[cfg(any(
         exact_scroll_metrics,
         exact_point_reads,
@@ -831,6 +831,12 @@ impl<const SELECT: u32> PublicationState<SELECT> {
                     .add_offsets(core, numbers, last, &mut change.updated);
             }
         }
+        #[cfg(all(exact_native, exact_window_rotors))]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
+                publication::rotors::refresh(core, numbers, last, &mut change.updated);
+            }
+        }
         let keyed = |row: &exact_core::scene_delta::TextNode| {
             let held = numbers.held(row.id);
             let last = self.last.as_ref();
@@ -888,10 +894,19 @@ pub(super) struct PendingProjection {
     pub(super) moves: exact_scene::Sides,
 }
 
+/// Allocated on the first retained list or refused reply.
+#[cfg(not(exact_core_no_std))]
+#[derive(Default)]
+pub(super) struct CallReplies {
+    pub(super) decoder: exact_plan::value::ReplyDecoder,
+    pub(super) refusals: BTreeMap<Ticket, String>,
+}
+
 /// Session call provenance, refusal log and settlement counters.
 #[cfg(not(exact_core_no_std))]
 #[derive(Default)]
 pub(super) struct CallMetrics {
+    pub(super) replies: Option<Box<CallReplies>>,
     #[cfg(feature = "app-modules")]
     pub(super) activated: BTreeMap<Ticket, exact_engine_api::ContentOwnerId>,
     /// The action whose input released each call.
@@ -901,7 +916,6 @@ pub(super) struct CallMetrics {
     pub(super) streams: data::subscriptions::Streams,
     #[cfg(exact_live_streams)]
     pub(super) live: data::events::Live,
-    pub(super) refusals: BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,
     pub(super) ticket_visits: core::cell::Cell<usize>,
@@ -909,6 +923,12 @@ pub(super) struct CallMetrics {
 
 #[cfg(not(exact_core_no_std))]
 impl CallMetrics {
+    pub(super) fn clear_decoder(&mut self) {
+        if let Some(replies) = &mut self.replies {
+            replies.decoder.clear();
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         #[cfg(feature = "app-modules")]
         {
@@ -919,7 +939,7 @@ impl CallMetrics {
         self.live.reset();
         #[cfg(exact_names_issuers)]
         self.issuers.clear();
-        self.refusals.clear();
+        self.replies = None;
         self.settled.set(0);
     }
 }

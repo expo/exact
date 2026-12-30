@@ -347,6 +347,8 @@ pub(crate) struct Facts {
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
+    /// Lists whose lowered keys or rows read a position.
+    pub(crate) index_reads: RefCell<BTreeSet<RegionsId>>,
     pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
     /// Fields read from each enclosing row. A whole-row read records None.
     pub(crate) outer_item_reads: RefCell<BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>>,
@@ -357,6 +359,7 @@ pub(crate) struct Facts {
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
     pub(crate) indexed_lists: OnceCell<bool>,
+    pub(crate) viewport_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -387,7 +390,7 @@ pub(crate) struct Facts {
     pub(crate) keeps_records: Cell<bool>,
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
-    pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
+    pub(crate) derive_functions: RefCell<BTreeMap<u32, crate::derive::DeriveEntry>>,
     pub(crate) shared_derives: RefCell<HashMap<(Code, TypesId, bool), u32>>,
     /// The place among the page's functions of each `fn` body it prints once and calls.
     pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,

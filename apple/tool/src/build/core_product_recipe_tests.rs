@@ -1259,6 +1259,11 @@ fn popovers_link_text_layout_and_modal_state_independently() {
         (r#"text "More""#, false, false),
         (r#"text "More" id="tip" popover="auto""#, true, false),
         (r#"column id="tip" popover="auto""#, false, false),
+        (
+            r#"column id="tip" popover=("x" == "y" ? "auto" : "manual")"#,
+            true,
+            false,
+        ),
         (r#"dialog id="tip""#, false, false),
         (r#"dialog id="tip" popover="manual""#, false, true),
     ] {
@@ -1306,62 +1311,5 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
     assert!(resident.rust_flags(true, None).contains(flag));
 }
 
-#[test]
-fn resource_usage_links_for_its_field_or_reload() {
-    for (field, ty) in [
-        ("prefersReducedResourceUsage", "bool"),
-        ("prefersReducedMotion", "bool"),
-        ("orientationAngle", "number"),
-        ("orientationType", "string"),
-        ("width", "number"),
-    ] {
-        let plan = contract::compile(&format!(
-            "type Media = {{ {field}: {ty} }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
-        )).unwrap();
-        let turn = field.starts_with("orientation");
-        if turn || field == "width" {
-            let embedded = crate::build::native_session::Host::default()
-                .viewport()
-                .fold_env()
-                .native_hints();
-            match embedded.emit(&plan) {
-                Ok(_) => assert!(!turn, "{field}"),
-                Err(error) => assert!(turn && error.to_string().contains(field), "{error}"),
-            }
-        }
-        for resident in [false, true] {
-            let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-            own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, resident, false))
-                .unwrap();
-            let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
-            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_screen_turn")),
-                resident || turn
-            );
-            assert_eq!(crate::selection::fold_env(&plan), field != "width");
-            let mut sources = Vec::new();
-            let mut registry = String::new();
-            own.link_screen_requests(
-                "exact_session_",
-                &mut String::new(),
-                &mut registry,
-                &mut sources,
-            )
-            .unwrap();
-            assert_eq!(
-                registry.contains(
-                    "func resampleScreen(_ view: SessionView) {\n  view.scheduleViewportUpdate()"
-                ),
-                resident || turn
-            );
-            for file in ["SceneGeometry.swift", "ScreenOrientation.swift"] {
-                assert_eq!(sources.iter().any(|p| p.ends_with(file)), resident || turn);
-            }
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_resource_usage")),
-                resident || field == "prefersReducedResourceUsage"
-            );
-        }
-    }
-}
+#[path = "viewport_recipe_tests.rs"]
+mod viewport;

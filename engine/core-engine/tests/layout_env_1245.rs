@@ -1186,10 +1186,15 @@ mod grouped;
 mod inline_sides;
 #[path = "layout_env_1245/local_regions.rs"]
 mod local_regions;
+#[cfg(exact_mac_margins)]
+#[path = "layout_env_1245/mac_margins.rs"]
+mod mac_margins;
 mod reserved;
 #[path = "layout_env_1245/window.rs"]
 mod window;
 
+#[path = "layout_env_1245/floating.rs"]
+mod floating;
 #[path = "layout_env_1245/owners.rs"]
 mod owners;
 #[path = "layout_env_1245/scroll_padding.rs"]

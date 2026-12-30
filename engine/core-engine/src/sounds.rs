@@ -3,6 +3,10 @@ use super::*;
 use exact_core::SmallSort;
 use exact_plan::{Plan, Value};
 
+#[cfg(exact_engine_development)]
+mod clock;
+#[cfg(exact_engine_development)]
+pub(crate) mod midi;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 mod segment;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -41,6 +45,9 @@ pub enum Op {
 pub struct Voices {
     #[cfg(exact_engine_development)]
     pub(crate) notes: Option<Notes>,
+    /// The ports of an authored test whose app declares the device.
+    #[cfg(exact_engine_development)]
+    pub(crate) midi: Option<Box<midi::Midi>>,
     next: u64,
     voices: Vec<Voice>,
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -57,6 +64,8 @@ pub(crate) struct Notes {
     pub(crate) impacts: Vec<(u64, &'static str)>,
     /// Voices that an edit of the sequence retracted.
     pub(crate) edited: Vec<u64>,
+    /// Voices that a followed clock retracted.
+    pub(crate) clocked: Vec<u64>,
     /// Voices that a later one of their group cut, and when.
     pub(crate) cut: Vec<(u64, f64)>,
 }
@@ -95,6 +104,18 @@ impl Voice {
 
     fn active(&self, t: f64) -> bool {
         self.start <= t && t < self.cut && self.position(t).0 > 0.
+    }
+
+    /// When the rest of the clip has played at the rates set.
+    #[cfg(exact_engine_development)]
+    fn runs_out(&self) -> f64 {
+        let glide = self.ramp * (self.from + self.rate) / 2.;
+        if self.left >= glide {
+            return self.anchor + self.ramp + (self.left - glide) / self.rate;
+        }
+        let slope = (self.rate - self.from) / self.ramp;
+        let root = (self.from * self.from + 2. * slope * self.left).sqrt();
+        self.anchor + 2. * self.left / (self.from + root)
     }
 
     /// Whether this is a sequence's step still to start, which no sound command changes.
@@ -143,6 +164,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 }
 
 impl Voices {
+    /// When the clip of voice `id` runs out, and when a later one of its group cuts it.
+    #[cfg(exact_engine_development)]
+    pub(crate) fn ends(&self, id: u64) -> Option<(f64, f64)> {
+        let voice = self.voices.iter().find(|v| v.id == id)?;
+        Some((voice.runs_out(), voice.cut))
+    }
+
+    #[cfg(exact_engine_development)]
+    pub(crate) fn with_midi(midi: Option<Box<midi::Midi>>) -> Self {
+        Self {
+            midi,
+            ..Self::default()
+        }
+    }
+
     pub fn end(&mut self, now: f64) -> Vec<Op> {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         {

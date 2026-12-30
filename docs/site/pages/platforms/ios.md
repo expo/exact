@@ -45,7 +45,7 @@ component Reviews:
 
 The label changes from “2 reviews” to “2 ratings” when you save. Tapping One shows “1 rating.” Your selected tab, scroll position and field contents stay in the running session.
 
-Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes. Live saves work only in the Simulator. On a physical iPhone, build and install the app again. `--lan` shares the web preview.
+Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. Press `r` to relaunch or run `exact dev ios` again. Without a terminal, as in a script or an agent’s background job, `exact dev ios` opens the app again by itself, on the page that was open. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes. For saves on a development iPhone, use [the device build](#build-the-app). `--lan` shares the web preview.
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator. An app that Exact [links whole](#link-the-whole-app-from-a-checkout) keeps the ID in `app.json`, and replaces an app that `exact build ios` installed with it.
 
@@ -266,7 +266,18 @@ This writes the stamped device bundle and `<AppName>.ipa` to `.exact/build/ios/d
 
 An app that links local Swift or Rust modules or registers a custom URL scheme needs Apple's SDK for each build. Build it on a Mac with Xcode, which can be a hosted one. When the plan reports `module_link` as `true`, Linux refuses the build with `build.host-unavailable`.
 
-To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone), replace `--profile app-drop --unsigned` with `--sign-identity <fingerprint> --provisioning-profile <path>`. The signed copy goes to `.exact/build/ios/device-signed/`. Physical iPhone verification is pending. Keep `--unsigned` for an external signer.
+To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone), replace `--profile app-drop --unsigned` with `--sign-identity <fingerprint> --provisioning-profile <path>`. The signed copy goes to `.exact/build/ios/device-signed/`. Keep `--unsigned` for an external signer.
+
+To send saves to a development iPhone, pair it with Xcode, enable Developer Mode and put the Mac and the unlocked phone on the same network. From `apps/hello`, set the variables below to your phone's UDID, certificate fingerprint, profile path and the bundle ID covered by that profile. Run this on the Mac.
+
+```sh
+exact dev ios --phone --device "$UDID" --sign-identity "$FINGERPRINT" \
+  --provisioning-profile "$PROFILE" --bundle-id "$BUNDLE_ID"
+```
+
+Allow Local Network access on the phone. When the terminal reports that the app has paired, change `Hello world` in `app.contract` and save. In `apps/product-tabs`, open Reviews and change `210` to `211` in the review label. The phone connects back to the Mac and retries if disconnected. If the Mac has several networks, set `EXACT_IOS_DEV_ADDRESS` to its IPv4 address on the phone's network before starting.
+
+Use a single-window Contract app that runs on the prebuilt device host. The same text edits work as in the Simulator. For a change that needs a rebuild, press `r` to install a fresh build or restart the command. The other keys of `exact dev` do nothing here, except `?` and `q`. Only `--phone` includes the save connection. We have tested it on loopback in the Simulator. Verification on a signed iPhone is pending.
 
 The device and Simulator templates support HTTP data sources, links, menus, dialogs, native tab bars, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK can run `app.ts` alone or alongside a module. It also supports a local Swift module’s `launch()` callback, custom URL schemes and Simulator associated domains. Older packs may lack these features.
 
@@ -283,7 +294,7 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - The [`app.launch`](../../../@main/modules/AUTHORING.md#run-a-module-at-launch-on-ios) grant together with `background_tasks`.
 - The [`app.spotlight`](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) grant.
 
-On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` and sign the app separately. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
+On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` for external signing. With a WidgetKit or share extension and no watch app, you can also [sign the build locally](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone). Pass `--provisioning-profile` once for the app and once for each extension. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
 
 For other apps, the default is a device. If the prebuilt host and the module SDK both lack a feature the app uses, such as `audio` or [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), the checkout can still link the app from source. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. Leave out `--host-pack` and `--profile app-drop`. When sounds are the only reason to link from source, `exact build ios` stops with `build.signing-unavailable` and `exact build ios --unsigned` stops with `build.stamp-refused`.
 

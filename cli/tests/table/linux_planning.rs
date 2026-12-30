@@ -1,4 +1,87 @@
-use super::{run, Files};
+use super::{live_files, run, Files};
+
+#[test]
+fn linux_runs_live_rust_queries_beside_local_modules_and_the_clipboard() {
+    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"],"grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    let module = r#"use read from "local/meter"
+component App:
+  resource count = articles(1) as shape number
+  mutation reading as shape string
+  action measure:
+    send reading = read()
+  view:
+    button count.toString() press=measure
+"#;
+    let copy = r#"component App:
+  resource count = articles(1) as shape number
+  action copy:
+    copyText(count.toString())
+  view:
+    button "Copy" press=copy
+"#;
+    let check = |source: &str, more: &[(&'static str, &'static [u8])]| {
+        let mut files = live_files(source.as_bytes(), manifest);
+        files.push((
+            "modules/meter/module.contract",
+            b"module:\n  async read() -> string\n",
+        ));
+        files.push(("modules/meter/linux/lib.rs", b""));
+        files.extend(more);
+        let (out, _) = run("exact check linux", &files);
+        let messages: Vec<_> = out.findings.iter().map(|d| d.message.clone()).collect();
+        (out.exit_code, messages.join("\n"))
+    };
+    let both = copy.replace(
+        "    copyText(",
+        "    openURL(\"https://help.example/\")\n    copyText(",
+    );
+    for source in [module, copy, &*both] {
+        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
+    }
+    let sends = module
+        .replace("  action", "  mutation more as shape number\n  action")
+        .replace("  view:", "    send more = articles(2)\n  view:");
+    let opens = copy.replace(
+        "copyText(count.toString())",
+        "openURL(\"https://help.example/\")",
+    );
+    let windows = module
+        .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
+        .replace(
+            "    send reading",
+            "    openURL(\"https://help.example/\")\n    openWindow(path(\"home\"))\n    send reading",
+        );
+    let uniform = br#"{"app":{"id":"org.example.live","name":"Live"},"renderer":"uniform","grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    for (source, more, reason) in [
+        (&*sends, &[][..], "can only answer resource queries"),
+        // Without `openWindow` the app can open its address.
+        (&windows, &[], "Linux commands require"),
+        (
+            copy,
+            &[("rust/answers.json", &b"{}"[..])],
+            "in place of rust/answers.json",
+        ),
+        (copy, &[("app.json", uniform)], "uniform renderer draws no"),
+        (&*opens, &[], "openURL"),
+        (
+            module,
+            &[("app.ts", &b"export const twice = (n: number) => n * 2;"[..])],
+            "alongside a script",
+        ),
+        (
+            module,
+            &[(
+                "data/src/lib.rs",
+                &b"fn grants(&self) -> &str { \"secret.keep token\" }"[..],
+            )],
+            "secret.keep token",
+        ),
+    ] {
+        let (code, message) = check(source, more);
+        assert_ne!(code, 0, "{reason}");
+        assert!(message.contains(reason), "{reason}: {message}");
+    }
+}
 
 #[test]
 fn seeded_linux_service_planning_reads_declarations_without_running_rust() {
@@ -628,26 +711,49 @@ component Notes:
 }
 
 #[test]
-fn linux_names_a_link_for_an_open_url_without_an_iframe() {
-    let source = r#"component App:
+fn linux_opens_an_address_except_in_an_app_with_a_collection_or_reminders() {
+    let source = r#"COLLECTION
+component App:
   action help:
     openURL("https://help.example/")
   view:
-    button "Help" press=help
+    column:
+      button "Help" press=help
+      LIST
 "#;
-    let app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#;
-    let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
-    let (out, _) = run("exact check linux", files);
-    let [found] = &out.findings[..] else {
-        panic!("{:?}", out.findings)
+    let check = |head: &str, last: &str| {
+        let mut source = source.replace("COLLECTION", head).replace("LIST", last);
+        let mut app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#.as_slice();
+        if last.contains("press=clear") {
+            let clear = "  action clear:\n    cancelLocal(id=\"one\")\n  view:";
+            source = source.replace("  view:", clear);
+            app = br#"{"app":{"id":"org.example.help","name":"Help"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
+        }
+        let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        let (out, _) = run("exact check linux", files);
+        (source, out)
     };
-    let range = found.range.as_ref().expect("a place in the source");
-    assert!(
-        source[range.start..range.end].contains("openURL"),
-        "{range:?}"
-    );
-    let repair = found.expected.as_deref().unwrap_or_default();
-    assert!(repair.contains("in `href`"), "{repair}");
+    let (_, plain) = check("", r#"text "Ask""#);
+    assert_eq!(plain.exit_code, 0, "{:?}", plain.findings);
+    let notes = "type Note = { id: string, title: string }\ncollection notes: Note key id origin";
+    let list = r#"list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          text n.title"#;
+    let reminder = "use cancelLocal from \"@exact/notifications\"";
+    let cancel = "button \"Clear\" press=clear";
+    for (head, last) in [(notes, list), (reminder, cancel)] {
+        let (source, out) = check(head, last);
+        let [found] = &out.findings[..] else {
+            panic!("{:?}", out.findings)
+        };
+        let range = found.range.as_ref().expect("a place in the source");
+        assert!(
+            source[range.start..range.end].contains("openURL"),
+            "{range:?}"
+        );
+        let repair = found.expected.as_deref().unwrap_or_default();
+        assert!(repair.contains("in `href`"), "{repair}");
+    }
 }
 
 #[test]
