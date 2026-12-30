@@ -77,7 +77,8 @@ pub(super) fn inspect<const SELECT: u32>(
                 cfg!(any(not(exact_core_product), feature = "app-modules")) && reminder_click
             }
             AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable => supported,
-            _ => false,
+            #[cfg(any(not(exact_core_product), exact_android_placement))]
+            AdmissionHost::AndroidHybrid => false,
         };
         if !delivers || p.action(event.action).params.len > 1 {
             record("completion.module_events", 1);
