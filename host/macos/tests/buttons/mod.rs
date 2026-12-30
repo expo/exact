@@ -1281,3 +1281,36 @@ fn row_name_follows_its_text() {
         false,
     );
 }
+
+#[test]
+#[ignore = "compares a glass panel with AppKit in a resizable window"]
+fn glass_panel_follows_the_window_corners() {
+    let panel =
+        include_str!("../../../../apple/tool/tests/scene_admission/window-corners.contract")
+            .replace("24px", "4px")
+            .replace("left=8", "left=6");
+    let rows = r#"      list virtualized=true height=100:
+        for i in range(80) key=i:
+          row height=40:
+            text i
+"#;
+    for (worker, list, out) in [
+        (false, "", "macos-window-corners"),
+        (true, rows, "macos-worker-window-corners"),
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        let manifest = serde_json::json!({
+            "app": {"name": "WindowCorners", "id": "org.example.window-corners"},
+            "host": {"macos": {"workerEngine": worker}},
+        });
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        fs::write(app.path().join("app.contract"), format!("{panel}{list}")).unwrap();
+        exercise_window(
+            app.path(),
+            &workspace_root().join("target").join(out),
+            "WindowCorners",
+            include_str!("WindowCorners.swift"),
+            false,
+        );
+    }
+}
