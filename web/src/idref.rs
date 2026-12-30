@@ -1111,3 +1111,35 @@ pub(super) fn expression(
     };
     Ok(super::script_attribute(name, &lowered))
 }
+
+#[test]
+fn computed_ids_keep_all_choices_or_none_for_each_derive_mode() {
+    let compiled = contract::compile(
+        r#"component App:
+  state left = false
+  state custom = "other"
+  derive label = left ? "west" : "east"
+  view:
+    column:
+      text "Choice" id=label
+      text "Open" id=(left ? "partial" : custom)
+      for i in range(2) key=i:
+        text "Row" id=`row-${i}-label`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let ids = declarations(&plan);
+    let &[choice, open, row] = ids.dynamic.as_slice() else {
+        panic!("expected three computed IDs")
+    };
+    for cached in [false, true] {
+        plan.facts.derive_cache.set(cached);
+        assert!(possible_id(&plan, choice, "west"));
+        assert!(possible_id(&plan, choice, "east"));
+        assert!(!possible_id(&plan, open, "partial"));
+        assert!(possible_id(&plan, row, "row-0-label"));
+        assert!(!possible_id(&plan, row, "row-0"));
+        assert_eq!(ids.rows.borrow().len(), if cached { 6 } else { 3 });
+    }
+}
