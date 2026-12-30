@@ -1,4 +1,6 @@
 //! Load the package beside this program, check it and run it (LLP 1271.000).
+#[cfg(all(windows, feature = "login-item"))]
+pub mod login;
 #[cfg(feature = "modules")]
 pub mod modules;
 #[cfg(feature = "standard")]
@@ -34,6 +36,8 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
     let (first, package) = (args.next(), args.next().map(PathBuf::from));
     let request = match first.as_deref() {
         None => Request::Open,
+        #[cfg(feature = "login-item")]
+        Some(arg) if arg == exact_windows::LOGIN_ARGUMENT => Request::Open,
         Some(arg) if arg == "--protocol" => Request::Protocol,
         Some(arg) if arg == "--verify" => Request::Verify,
         Some(arg) if arg == "--dev" => Request::Dev,
@@ -180,6 +184,23 @@ impl Calls for Standard {
 }
 
 impl Sources for Standard {
+    #[cfg(feature = "canvas-capture")]
+    fn capture_files(&self) -> Option<([PathBuf; 3], String)> {
+        let app = self.app.as_ref()?;
+        let data = folder(app).ok()?;
+        // App ids contain a dot, so these siblings cannot be another app's data.
+        let cache = data.with_file_name("cache").join(&app.id);
+        let tmp = data.with_file_name("tmp").join(&app.id);
+        Some((
+            [data, cache, tmp],
+            app.grants
+                .iter()
+                .map(String::as_str)
+                .filter(|line| App::capture_write(line))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ))
+    }
     #[cfg(feature = "surfaces")]
     fn surface_library(&self) -> Option<std::sync::Arc<std::fs::File>> {
         self.surface.clone()
@@ -374,4 +395,41 @@ fn start(
         eprintln!("run {} on Windows", runner.program());
         std::process::exit(1);
     }
+}
+
+#[cfg(all(test, feature = "canvas-capture"))]
+#[test]
+fn capture_files_keeps_only_app_writes() {
+    if std::env::var_os("LOCALAPPDATA").is_none() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .env("LOCALAPPDATA", folder.path())
+            .args(["--exact", "capture_files_keeps_only_app_writes"])
+            .status()
+            .unwrap()
+            .success());
+        return;
+    }
+    let page = Standard {
+        app: Some(App {
+            id: "org.example.ink".into(),
+            grants: [
+                "fs.write screenshots:/",
+                "fs.write app:/data/meter.png",
+                "fs.read app:/data",
+                "fs.write doc:/chosen",
+                "fs.write app:/tmp\nfs.write app:/data",
+            ]
+            .map(String::from)
+            .into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let ([data, cache, tmp], lines) = page.capture_files().unwrap();
+    assert!(data.ends_with("Exact/apps/org.example.ink"));
+    assert!(cache.ends_with("Exact/apps/cache/org.example.ink"));
+    assert!(tmp.ends_with("Exact/apps/tmp/org.example.ink"));
+    exact_grants::GrantSet::parse(&lines).unwrap();
+    assert_eq!(lines, "fs.write app:/data/meter.png");
 }

@@ -475,6 +475,10 @@ pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
     {
         let presentation = crate::presentation::hears_pan(plan)
+            || plan
+                .nodes
+                .iter()
+                .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
         (u8::from(presentation) * PRESENTATION) | (u8::from(editor_find(plan)) * FIELD)
     }
@@ -704,8 +708,8 @@ impl NativeTables {
     }
 
     /// Standalone Apple windows can replace their session in place.
-    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart();
-    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW.with_vertical_text();
+    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart().with_vertical_text();
+    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW;
 
     /// Select only when the window owner can install a fresh engine and provider graph.
     pub const fn with_session_restart(mut self) -> Self {
@@ -756,6 +760,9 @@ impl NativeTables {
         record_commands: true,
         ..Self::DYNAMIC
     };
+
+    /// A resident UIKit session observes commands but cannot replace its listener.
+    pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
 
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         if self.record_commands

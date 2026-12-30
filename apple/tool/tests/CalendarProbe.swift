@@ -755,7 +755,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       file.sendActions(for: .primaryActionTriggered)
       await wait { sheet.presentedViewController?.isBeingPresented == false }
       let photos = sheet.presentedViewController as! PHPickerViewController
-      precondition(photos.delegate === file)
+      precondition(photos.__delegate === file)
       if swipe {
         let presentation = photos.presentationController!
         photos.dismiss(animated: false)
@@ -763,7 +763,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
         presentation.delegate?.presentationControllerDidDismiss?(presentation)
         if host.events != ["filecancel"] { report("Lost photo sheet cancellation") }
       }
-      photos.delegate!.picker(photos, didFinishPicking: [])
+      photos.__delegate!.picker(photos, didFinishPicking: [])
       await wait { sheet.presentedViewController == nil }
       precondition(host.events == ["filecancel"])
       host.events.removeAll()
@@ -773,12 +773,15 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     file.sendActions(for: .primaryActionTriggered)
     await wait { sheet.presentedViewController?.isBeingPresented == false }
     let multiple = sheet.presentedViewController as! PHPickerViewController
-    struct Photo: FilePhotoResult { let itemProvider: NSItemProvider }
+    final class Photo: NSObject {
+      @objc let itemProvider: NSItemProvider
+      init(_ url: URL) { itemProvider = NSItemProvider(contentsOf: url)! }
+    }
     let images = [bytes, Data([1, 2])]
     let results = try images.enumerated().map { index, data in
       let url = root.appendingPathComponent("\(index).png")
       try data.write(to: url)
-      return Photo(itemProvider: NSItemProvider(contentsOf: url)!)
+      return Photo(url)
     }
     let partial = PickedFiles.directory(under: root)
     let missing = NSItemProvider()
@@ -796,7 +799,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     } catch {
       if manager.fileExists(atPath: partial.path) { report("Kept a partial photo import") }
     }
-    file.picker(multiple, didFinishPicking: results)
+    file.picker(multiple, didFinishPicking: results as NSArray)
     scene.authority = NSObject()
     await wait { self.host.fileAuthority == nil && sheet.presentedViewController == nil }
     precondition(host.events.count == 2)

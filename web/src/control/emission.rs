@@ -185,6 +185,7 @@ row_hooks! {
     cancel_drag_entry: bool = false,
     drop_tokens: crate::events::drops::DropTokens = Default::default(),
     hover_record: bool = false,
+    hover_pointer: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,

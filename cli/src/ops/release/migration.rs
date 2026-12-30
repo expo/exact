@@ -133,22 +133,12 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
 
 /// The music built-ins in `plan` that every host refuses.
 fn music_without_host(plan: &exact_plan::Plan) -> Vec<String> {
-    let host = |name: &str| plan.module_named(name).is_none() && plan.fetch_named(name).is_none();
-    let reads =
-        |name: &str| host(name) && plan.resources.iter().any(|r| plan.str(r.source) == name);
-    let runs = |name: &str| host(name) && exact_core_plan::any_command(plan, |c, _| c == name);
-    let mut names = Vec::new();
-    if !plan.sequences.is_empty() {
-        names.push("`sequence`".into());
-    }
-    let sources = ["exactTransport", "exactMIDI"]
-        .into_iter()
-        .filter(|name| reads(name));
-    let commands = ["requestMIDIAccess", "sendMIDI"]
-        .into_iter()
-        .filter(|name| runs(name));
-    names.extend(sources.chain(commands).map(|name| format!("`{name}()`")));
-    names
+    exact_core_plan::music_without_host(plan)
+        .map(|name| match name {
+            "sequence" => "`sequence`".into(),
+            _ => format!("`{name}()`"),
+        })
+        .collect()
 }
 
 /// What `file` must change for its sounds to play, and the hosts that refuse them.
