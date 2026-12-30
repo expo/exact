@@ -694,7 +694,12 @@ impl LayoutJob {
                     }
                     self.queue_above((depth, node), parent, &mut heap, slices)
                         .await;
-                    self.state.txn.walked.get_or_insert((parent, false));
+                    if core::mem::take(&mut self.state.txn.by_answers) {
+                        // Nothing is known yet of the widths above.
+                        self.state.txn.walked = None;
+                    } else {
+                        self.state.txn.walked.get_or_insert((parent, false));
+                    }
                 }
             }
             while let Some((node, run)) = answered.pop() {

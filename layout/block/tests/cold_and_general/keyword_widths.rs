@@ -262,6 +262,35 @@ fn limits_that_are_keywords_follow_from_the_content() {
     }
 }
 
+/// The column is at least as wide as the item's text on one line, as in Chromium and Firefox.
+#[test]
+fn a_fit_content_maximum_wraps_no_grid_item_as_wide_as_its_content() {
+    let mut item = style(Display::Block);
+    item.size[0] = keyword(SizeKeyword::MaxContent);
+    item.max_size[0] = keyword(SizeKeyword::FitContent);
+    let boxed = |s| Node(s, Source::None, vec![text(style(Display::Block))]);
+    for min in [
+        None,
+        Some(SizeKeyword::MinContent),
+        Some(SizeKeyword::FitContent),
+    ] {
+        item.min_size[0] = min.map_or(LengthValue::Auto, keyword);
+        for (width, used) in [(px(90.), 90.), (keyword(SizeKeyword::MinContent), 200.)] {
+            let mut grid = style(Display::Grid);
+            grid.size[0] = width;
+            for inner in [text(item.clone()), boxed(item.clone())] {
+                let mut expected = vec![[0., 0., 320., 16.], [0., 0., used, 16.]];
+                expected.resize(if inner.2.is_empty() { 3 } else { 4 }, [0., 0., 200., 16.]);
+                let grid = Node(grid.clone(), Source::None, vec![inner]);
+                assert_boxes(
+                    Node(style(Display::Block), Source::None, vec![grid]),
+                    &expected,
+                );
+            }
+        }
+    }
+}
+
 /// The properties of the two that the tests vary.
 fn brief(container: &BoxStyle, item: &BoxStyle) -> String {
     let c = (container.size, container.flex_wrap);

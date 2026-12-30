@@ -78,7 +78,8 @@ internal class CanvasHitResult(
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode, x: Float, y: Float, height: Float) {
-        if (HOVER_LOOK || POINTER_EVENTS) over?.add(node.id)
+        if (FILE_DROPS && over != null && over.isDropPath()) over.includeDrop(node, x, y)
+        else if (HOVER_LOOK || POINTER_EVENTS) over?.add(node.id)
         if ((SWIPE_ROWS || INTEREST || APP_SURFACES) && topId == 0) topId = node.id
         if (TOGGLES) meet(node)
         if (KEY_SURFACES) meetKeys(node)
@@ -287,7 +288,8 @@ private fun hitTestNode(
     hiddenReorderRowId: Int = 0,
     fieldPath: Set<Int>? = null,
 ): Boolean {
-    val hovers = (HOVER_LOOK || POINTER_EVENTS) && out.over != null
+    val drops = FILE_DROPS && out.over.isDropPath()
+    val hovers = (HOVER_LOOK || POINTER_EVENTS) && out.over != null && !drops
     if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) ||
         node.unseen && !hovers ||
         (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
@@ -417,7 +419,7 @@ private fun hitTestNode(
         return true
     }
     val pressable = (node.isPressable || SLIDERS && node.kind == KIND_RANGE) && !node.isDisabled
-    if (!hovers && !(INTEREST && node.hasHint) && !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
+    if (!hovers && !(drops && node.id in scene.dropFilters) && !(INTEREST && node.hasHint) && !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
         !pressable && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel) && !(CONTEXT_MENUS && node.asksContext) &&
         !(KEY_SURFACES && node.takesKeys) && !(POINTER_EVENTS && node.takesPointer)) return false

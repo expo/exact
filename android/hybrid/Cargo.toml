@@ -101,7 +101,7 @@ exact-origin-state = { path = "../../engine/origin-state" }
 [target.'cfg(exact_app_download)'.dependencies]
 exact-service-http = { path = "../../services/http", features = ["reply-files"] }
 
-[target.'cfg(exact_activities)'.dependencies]
+[target.'cfg(any(exact_activities, exact_reminder_clicks))'.dependencies]
 exact-js-value = { path = "../../js/value" }
 serde_json = "1"
 
@@ -165,6 +165,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_image_sizes)',
   'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
+  'cfg(exact_reminder_clicks)',
   'cfg(exact_activities)',
   'cfg(exact_app_secrets)',
   'cfg(exact_tier2_text)',
@@ -193,6 +194,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_show_file)',
   'cfg(exact_file_cancel)',
   'cfg(exact_file_error)',
+  'cfg(exact_android_file_drops)',
   'cfg(exact_file_input)',
   'cfg(exact_show_picker)',
   'cfg(exact_motion_transaction)',
