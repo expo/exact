@@ -77,7 +77,7 @@ else if(changed)routeBlur.restore=null;
     }
   }
 /*}else{*//*}private-rows*/  if(navigationType!=='traverse'){
-    /*stack-hash{*/if(navigationType&&!publishing&&routeTop()[2]===routeAddress()&&routeTop()[5]!==location.hash.slice(1))turn(routeReadHash);/*}else{*//*}stack-hash*/
+    /*stack-hash{*/if(navigationType&&!publishing&&routeTop()[2]===routeAddress()&&routeTop()[5]!==location.hash.slice(1))turn(routeReadHash);/*page-parts{*/else if(navigationType&&!publishing&&routeTop()[2]===routeAddress())routeJump(true,location.hash.slice(1));/*}else{*//*}page-parts*//*}else{*//*}stack-hash*/
     /*native-pop{*/if(!publishing&&navigationType)pending=null;/*}else{*//*}native-pop*/
     return;
   }
