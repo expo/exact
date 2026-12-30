@@ -398,6 +398,9 @@ impl Prepared {
             values: Vec::with_capacity(run_count),
             releases: work.releases.clone(),
         };
+        // A nonzero f32 advance of at least half a pixel is a multiple of
+        // 2^-24. Below 2^28 px the sum and any layout-unit indent fit in f64.
+        let mut exact_advances = true;
         let mut run_payload_bytes: usize = 0;
         let mut prefix = crate::work::filled(work, 0., cells + 1).await;
         let primary = shaper.primary(&styles[0].font);
@@ -490,6 +493,7 @@ impl Prepared {
             for chunk in shaped.glyphs.chunks(256) {
                 charge_chunk!(work, chunk.len());
                 for glyph in chunk {
+                    exact_advances &= glyph.advance == 0. || glyph.advance >= 0.5;
                     prefix[flow.index(glyph.cluster as usize) + 1] += f64::from(glyph.advance);
                 }
             }
@@ -854,6 +858,7 @@ impl Prepared {
             direction: settings.direction,
             joining: settings.joining,
             shaper_caps,
+            exact_advances: exact_advances && prefix[cells] < f64::from(1u32 << 28),
             all_breaks_prefix_exact,
             soft_breaks_prefix_exact,
             plain_prefix_header: simple_header,

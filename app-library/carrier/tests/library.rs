@@ -1,5 +1,7 @@
 //! The same tests over the same small app in Rust and in C (LLP 1279, step 1).
-use exact_app::__private::{self as app_priv, Answering, App, RawTable, Value as AppValue};
+use exact_app::__private::{
+    self as app_priv, Answer as AppAnswer, Answering, App, RawTable, Value as AppValue,
+};
 use exact_app::http;
 use exact_js_value::slab::{encode_rows, ColumnKind, SlabLayout, StringOffsetUnit};
 use exact_library_abi as abi;
@@ -58,10 +60,9 @@ fn the_header_and_the_rust_types_agree() {
         offset_of!(abi::Library, turn),
         offset_of!(abi::Library, release),
         offset_of!(abi::Library, close),
+        offset_of!(abi::Library, drop_view),
         size_of::<abi::Platform>(),
         offset_of!(abi::Platform, class_loader),
-        abi::limit::RECORDS,
-        abi::limit::BYTES,
     ];
     assert_eq!(header[..length], rust);
 }
@@ -77,7 +78,11 @@ fn a_reply_runs_one_of_the_calls_that_wait() {
             Box::pin(poll_fn(move |context| {
                 POLLS.fetch_add(1, Ordering::Relaxed);
                 let reply = reply.as_mut().poll(context);
-                reply.map(|reply| reply.map(|_| AppValue::Unit).map_err(Into::into))
+                reply.map(|reply| {
+                    reply
+                        .map(|_| AppAnswer::Value(AppValue::Unit))
+                        .map_err(Into::into)
+                })
             }))
         }
     }
@@ -115,10 +120,15 @@ impl Drop for Bomb {
 }
 
 impl App for Careless {
-    fn call(self: Rc<Self>, source: &str, args: Vec<AppValue>, tables: Vec<RawTable>) -> Answering {
+    fn call(
+        self: Rc<Self>,
+        source: &str,
+        _args: Vec<AppValue>,
+        tables: Vec<RawTable>,
+    ) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
-            let number = |n: usize| Ok(AppValue::Number(n as f64));
+            let number = |n: usize| Ok(AppAnswer::Value(AppValue::Number(n as f64)));
             match source.as_str() {
                 "keep twice" => {
                     let (one, two) = (tables[0].keep(), tables[0].keep());
@@ -159,23 +169,28 @@ impl App for Careless {
                     .await;
                     number(0)
                 }
-                "large" => Ok(AppValue::Text("x".repeat(abi::limit::BYTES))),
-                "as large as a batch" => {
-                    let Some(AppValue::Number(less)) = args.first() else {
-                        unreachable!("the test passes a number")
-                    };
-                    let text = "x".repeat(abi::limit::BYTES - *less as usize);
-                    Ok(AppValue::Text(text))
+                "large" => {
+                    let bytes = 18usize << 20;
+                    Ok(AppAnswer::Value(AppValue::Text("x".repeat(bytes))))
                 }
                 "large post" => {
-                    let body = vec![0; abi::limit::BYTES];
-                    let sent = http::post("https://notes.test/").body(body).send().await;
-                    number(usize::from(sent.is_err()))
+                    let body = vec![42u8; 18usize << 20];
+                    let reply = http::post("https://notes.test/").body(body).send().await?;
+                    number(reply.status as usize)
+                }
+                "keep large" => {
+                    let kept = tables[0].keep().await?;
+                    let _ = http::get("https://notes.test/").send().await;
+                    let len = kept.len();
+                    drop(kept);
+                    number(len)
                 }
                 "lend" => {
                     let mut reply: Answering = Box::pin(async {
                         let reply = http::get("https://notes.test/").send().await;
-                        reply.map(|_| AppValue::Unit).map_err(Into::into)
+                        reply
+                            .map(|_| AppAnswer::Value(AppValue::Unit))
+                            .map_err(Into::into)
                     });
                     poll_fn(|context| Poll::Ready(reply.as_mut().poll(context).is_ready())).await;
                     *self.lent.borrow_mut() = Some(reply);
@@ -250,16 +265,144 @@ impl Drop for Careless {
     }
 }
 
-/// A batch has some bytes of its own around its one answer.
 #[test]
-fn an_answer_that_no_batch_can_hold_fails_at_every_size() {
+fn native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap() {
     let session = careless();
-    let answers =
-        (80..112).map(|less| session.ask("as large as a batch", vec![Value::Number(less.into())]));
-    let sent = answers
-        .map(|answer| value(&answer).is_ok())
-        .collect::<Vec<_>>();
-    assert!(!sent[0] && sent[31] && sent.is_sorted(), "{sent:?}");
+    // > 16 MiB answer value succeeds on native.
+    let large = session.ask("large", vec![]);
+    assert_eq!(value(&large).unwrap().text().len(), 18usize << 20);
+
+    // > 16 MiB HTTP request body succeeds on native.
+    let post = session.ask("large post", vec![]);
+    let (token, req) = session.sent();
+    assert_eq!(req.body.unwrap().bytes().len(), 18usize << 20);
+    session.replies.give(token, ok(201, ""));
+    assert_eq!(value(&post), Ok(Value::Number(201.0)));
+
+    // > 256 MiB kept simultaneously (3 x 96 MiB = 288 MiB) succeeds on native.
+    let chunk = Table::new(&vec![7u8; 96usize << 20]);
+    let mut kept_calls = Vec::new();
+    for _ in 0..3 {
+        let (_, ans) = session.ask_with("keep large", vec![], vec![chunk.clone()]);
+        kept_calls.push(ans);
+    }
+    let tokens: Vec<_> = (0..3).map(|_| session.sent().0).collect();
+    for token in tokens {
+        session.replies.give(token, ok(200, ""));
+    }
+    for ans in kept_calls {
+        assert_eq!(value(&ans), Ok(Value::Number((96usize << 20) as f64)));
+    }
+    session.carrier.close();
+}
+
+#[test]
+fn drop_view_runs_once_even_on_refused_batch_and_after_close() {
+    static DROPS: AtomicU32 = AtomicU32::new(0);
+    struct State {
+        views: Vec<abi::View>,
+        records: Vec<u8>,
+    }
+    unsafe extern "C" fn open(_: *const abi::Host) -> *mut c_void {
+        Box::into_raw(Box::new(State {
+            views: Vec::new(),
+            records: Value::list(vec![Value::list(vec![Value::Number(99.0)])]).to_bytes(),
+        }))
+        .cast()
+    }
+    unsafe extern "C" fn close(app: *mut c_void) {
+        if !app.is_null() {
+            drop(unsafe { Box::from_raw(app.cast::<State>()) });
+        }
+    }
+    unsafe extern "C" fn drop_view(handle: u64) {
+        DROPS.fetch_add(1, Ordering::Relaxed);
+        let ptr = handle as usize as *mut Vec<u8>;
+        drop(unsafe { Box::from_raw(ptr) });
+    }
+    unsafe extern "C" fn turn(app: *mut c_void, _: *const abi::Batch, out: *mut abi::Batch) -> i32 {
+        // Emit two borrowed views alongside an invalid work record (unknown kind 99):
+        // the carrier must refuse the batch AND still call drop_view once for each view.
+        let state = unsafe { &mut *app.cast::<State>() };
+        let b1 = Box::into_raw(Box::new(vec![1u8; 32]));
+        let b2 = Box::into_raw(Box::new(vec![2u8; 64]));
+        state.views.clear();
+        state.views.push(abi::View {
+            handle: b1 as usize as u64,
+            bytes: abi::Bytes {
+                data: unsafe { (*b1).as_ptr() },
+                length: 32,
+            },
+        });
+        state.views.push(abi::View {
+            handle: b2 as usize as u64,
+            bytes: abi::Bytes {
+                data: unsafe { (*b2).as_ptr() },
+                length: 64,
+            },
+        });
+        unsafe {
+            (*out).records = abi::Bytes {
+                data: state.records.as_ptr(),
+                length: state.records.len(),
+            };
+            (*out).views = state.views.as_ptr();
+            (*out).view_count = state.views.len();
+        }
+        0
+    }
+    DROPS.store(0, Ordering::Relaxed);
+    let mut lib = unsafe { std::ptr::read(bare(open, turn)) };
+    lib.close = close;
+    lib.drop_view = Some(drop_view);
+    let session = Session::new(unsafe { Library::new(Box::leak(Box::new(lib))) }.unwrap());
+    assert!(matches!(
+        session.get("any", vec![]),
+        Err(Failure::Unavailable(_))
+    ));
+    session.carrier.close();
+    assert_eq!(DROPS.load(Ordering::Relaxed), 2);
+
+    // A nonzero work view when drop_view is None must be refused cleanly.
+    unsafe extern "C" fn open_no_drop(_: *const abi::Host) -> *mut c_void {
+        Box::into_raw(Box::new(State {
+            views: Vec::new(),
+            records: Value::list(vec![]).to_bytes(),
+        }))
+        .cast()
+    }
+    unsafe extern "C" fn turn_no_drop(
+        app: *mut c_void,
+        _: *const abi::Batch,
+        out: *mut abi::Batch,
+    ) -> i32 {
+        static DATA: [u8; 4] = [1, 2, 3, 4];
+        let state = unsafe { &mut *app.cast::<State>() };
+        state.views.clear();
+        state.views.push(abi::View {
+            handle: 7,
+            bytes: abi::Bytes {
+                data: DATA.as_ptr(),
+                length: 4,
+            },
+        });
+        unsafe {
+            (*out).records = abi::Bytes {
+                data: state.records.as_ptr(),
+                length: state.records.len(),
+            };
+            (*out).views = state.views.as_ptr();
+            (*out).view_count = state.views.len();
+        }
+        0
+    }
+    let mut lib_no_drop = unsafe { std::ptr::read(bare(open_no_drop, turn_no_drop)) };
+    lib_no_drop.close = close;
+    let session = Session::new(unsafe { Library::new(Box::leak(Box::new(lib_no_drop))) }.unwrap());
+    assert!(matches!(
+        session.get("any", vec![]),
+        Err(Failure::Unavailable(_))
+    ));
     session.carrier.close();
 }
 
@@ -316,16 +459,6 @@ fn a_call_that_always_has_more_to_do_holds_no_other() {
     let (_, held) = session.ask_with("hold", vec![], table);
     assert_eq!(value(&held), Ok(Value::Number(0.0)));
     session.carrier.drop_call(spin);
-    session.carrier.close();
-}
-
-#[test]
-fn work_that_no_batch_can_hold_fails_alone() {
-    let session = careless();
-    let large = session.ask("large", vec![]);
-    let post = session.ask("large post", vec![]);
-    assert!(matches!(value(&large), Err(Failure::App { code, .. }) if code == "E_TOO_LARGE"));
-    assert_eq!(value(&post), Ok(Value::Number(1.0)));
     session.carrier.close();
 }
 
@@ -411,7 +544,7 @@ fn a_library_that_fills_every_batch_still_closes() {
             Value::Number(f64::from(abi::work::KEEP)),
             Value::Number(1.0),
         ];
-        let keeps = vec![Value::list(keep.to_vec()); abi::limit::RECORDS];
+        let keeps = vec![Value::list(keep.to_vec()); 4_096];
         let work = WORK.get_or_init(|| Value::list(keeps).to_bytes());
         TURNS.fetch_add(1, Ordering::Relaxed);
         unsafe {
@@ -510,6 +643,7 @@ fn bare(
         turn,
         release: nothing,
         close: nothing,
+        drop_view: None,
     }))
 }
 

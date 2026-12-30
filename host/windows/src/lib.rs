@@ -608,7 +608,18 @@ impl Program {
         let links = if audio {
             Links {
                 native: Some(if video {
-                    &const { media_tables::<C>(NativeTables::DESKTOP_VIDEO) }
+                    &const {
+                        let tables = NativeTables::DESKTOP_VIDEO;
+                        #[cfg(feature = "artwork")]
+                        let tables = if C::DATA {
+                            *exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+                                .native
+                                .unwrap()
+                        } else {
+                            tables
+                        };
+                        media_tables::<C>(tables.with_video_parts())
+                    }
                 } else {
                     &const { media_tables::<C>(NativeTables::DESKTOP_AUDIO) }
                 }),
