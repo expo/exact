@@ -12,8 +12,9 @@ internal object FocusNative {
 }
 
 // On non-fields the policy bit marks an authored key listener. A group uses
-// the bare-field bit for aria-orientation="vertical".
+// the bare-field bit for vertical orientation, a member for a release-only listener.
 private const val LISTENER = FLAG_FIELD_POLICY
+private const val RELEASE_ONLY = FLAG_FIELD_BARE
 private const val VERTICAL = FLAG_FIELD_BARE
 private const val GRID = 35
 private const val TOOLBAR = 85
@@ -58,6 +59,18 @@ internal open class FocusGroups {
             if (group.custom) continue
             val members = group.controls.filter { it.id in offered }
             val current = previous?.takeIf { it.owner == group.owner }
+            val selected = group.selected
+            // A Material button outside the viewport has no face. Offer its location and
+            // scroll only if Android actually chooses this stop.
+            if (NATIVE_CONTROLS && current == null && selected != null && selected.id !in offered) {
+                val node = nodes.getValue(selected.id)
+                val stop = if (!node.takesKeys) canvas.stops.stop(node) else null
+                if (stop != null) {
+                    views.add(stop)
+                    for (member in members) skip.add(member.id)
+                    continue
+                }
+            }
             val entry = current?.let { it.controls[it.index] }?.takeIf { it in members }
                 ?: group.selected?.takeIf { it in members }
                 ?: last[group.owner]?.takeIf { it in members }
@@ -73,37 +86,44 @@ internal open class FocusGroups {
 
     fun navigate(canvas: ExactCanvasView, event: KeyEvent): Boolean {
         val group = previous ?: return false
-        if (event.action != KeyEvent.ACTION_DOWN || event.isSystem) return false
+        if (event.action != KeyEvent.ACTION_DOWN || event.isSystem || event.keyCode == KeyEvent.KEYCODE_BACK) return false
         val nodes = canvas.scene.nodes
-        val source = nodes[group.controls[group.index].id] ?: return false
+        val member = group.controls[group.index]
+        val source = nodes[member.id] ?: return false
         val code = event.keyCode
         val control = event.isCtrlPressed
         val options = if (group.custom || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) null
             else nodes[group.owner.id]?.options(code, control)
-        if (options == null && source.takesKeys) return false
-        if (options != null && source.listens) {
-            val member = source.member()
-            keyDefault = {
-                val active = previous
-                if (active != null && active.owner == group.owner && active.controls[active.index] == member &&
-                    !active.custom && nodes[group.owner.id]?.options(code, control) == options
-                ) move(canvas, active, code, options)
-            }
-            try {
-                return canvas.scene.pressKey(canvas, source, event)
-            } finally {
-                keyDefault = null
+        val customKey = group.custom && (code in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT ||
+            code == KeyEvent.KEYCODE_MOVE_HOME || code == KeyEvent.KEYCODE_MOVE_END)
+        if (options == null && source.takesKeys && !customKey) return false
+        val ancestor = KEY_SURFACES && generateSequence(nodes[source.parentId]) { nodes[it.parentId] }.any { it.listens }
+        if (!KEY_SURFACES || !source.listens && !ancestor) {
+            if (options != null) move(canvas, group, code, options)
+            return options != null
+        }
+        val releaseOnly = !ancestor && source.flags and RELEASE_ONLY != 0
+        val first = event.repeatCount == 0
+        val activate = event.isPlainEnterOrSpace && !(code == KeyEvent.KEYCODE_SPACE && source.role == ROLE_LINK)
+        if (!releaseOnly && (options != null || activate)) {
+            keyDefault = apply@{
+                val active = previous ?: return@apply
+                if (active.owner != group.owner || active.controls[active.index] != member) return@apply
+                if (activate) {
+                    val target = nodes[member.id] ?: return@apply
+                    if (first && canvas.stops.available(target)) canvas.ax.press(target)
+                } else if (options != null && !active.custom && nodes[group.owner.id]?.options(code, control) == options) {
+                    move(canvas, active, code, options)
+                }
             }
         }
-        if (options != null) move(canvas, group, code, options)
-        if (KEY_SURFACES) {
-            val active = previous ?: return options != null
-            val target = nodes[active.controls[active.index].id] ?: return options != null
-            if (generateSequence(target) { nodes[it.parentId] }.any { it.listens }) {
-                canvas.scene.pressKey(canvas, target, event)
-            }
+        try {
+            val sent = canvas.scene.pressKey(canvas, source, event, releaseOnly = releaseOnly)
+            if (releaseOnly && options != null) move(canvas, group, code, options)
+            return customKey || options != null || sent && activate && !releaseOnly
+        } finally {
+            keyDefault = null
         }
-        return options != null
     }
 
     private fun SceneNode.options(code: Int, control: Boolean): Int? {
@@ -129,19 +149,27 @@ internal open class FocusGroups {
         }
     }
 
+    fun revealEntry(canvas: ExactCanvasView, node: SceneNode) {
+        if (NATIVE_CONTROLS && !node.takesKeys || groupOf(canvas, node.id, tabEntry = true)?.selected == node.member()) {
+            canvas.revealButton(node)
+        }
+    }
+
     private fun ExactCanvasView.revealButton(target: SceneNode) {
         var left = 0f
         var node = target
         var moved = false
         while (node.id != renderRootOverride) {
-            left += node.x + scene.transforms.dx(node)
+            left += node.shownX + scene.transforms.dx(node) + (scene.columnOf(node.id)?.colX ?: 0f)
             node = scene.nodes[node.parentId] ?: break
-            if (!node.canScrollX || node.inert) continue
-            val spare = (node.width - target.width).coerceAtLeast(0f)
-            val x = node.scrollX.coerceIn(left - spare, left).coerceIn(0f, node.maxScrollX)
-            if (x != node.scrollX) {
-                applyScrollStep(node, ScrollStepResult(x, node.scrollY), syncOverlays = false)
-                moved = true
+            if (!node.isScrollable) continue
+            if (node.canScrollX && !node.inert) {
+                val spare = (node.width - target.width).coerceAtLeast(0f)
+                val x = node.scrollX.coerceIn(left - spare, left).coerceIn(0f, node.maxScrollX)
+                if (x != node.scrollX) {
+                    applyScrollStep(node, ScrollStepResult(x, node.scrollY), syncOverlays = false)
+                    moved = true
+                }
             }
             left -= scene.shownScrollX(node)
         }
@@ -225,7 +253,6 @@ internal open class FocusGroups {
         val place = if (group.role == GRID) FieldPlacement(turns = true) else null
         fun visit(node: SceneNode, row: Int, cell: Cell?) {
             if (node.isAxHidden || node !== group && node.boundary) return
-            if (node.listens && !node.isPressable) custom = true
             val line = if (node.role == ROW) node.id else row
             val box = when {
                 place == null || node.role == ROW -> null
@@ -238,6 +265,7 @@ internal open class FocusGroups {
                 else -> null
             }
             val member = group.role == TOOLBAR || box != null || group.role == ROLE_TABLIST && node.role == ROLE_TAB
+            if (node.listens && (node === group || !member || !node.isPressable)) custom = true
             if (member && canvas.stops.available(node)) {
                 if (selected == null && group.role != TOOLBAR &&
                     (node.isAxSelected || nodes[box?.id]?.isAxSelected == true)) selected = node.member()
@@ -262,6 +290,7 @@ internal open class FocusGroups {
 
 internal fun ExactCanvasView.recoverGroup() = stops.recover(this)
 internal fun ExactCanvasView.focusGroupButton(id: Int) = stops.focusButton(this, id)
+internal fun ExactCanvasView.revealGroupEntry(node: SceneNode) = stops.revealEntry(this, node)
 internal fun ExactCanvasView.rememberGroup(id: Int) = stops.remember(this, id)
 internal fun ExactCanvasView.requestedButton() = stops.requestedButton(this)
 internal fun ExactCanvasView.groupScrolled(node: SceneNode) = stops.scrolled(this, node)

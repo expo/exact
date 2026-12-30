@@ -55,8 +55,8 @@ abstract class FocusStopCases {
     private val images = ImageStore(activity, activity.assets, HttpTransport({ error("No HTTP") }, false), { it }) {}
     private val page = FieldScrollLayout(activity)
     private val heard = mutableListOf<String>()
-    private var onKey: () -> Unit = {}
-    private val canvas = ExactCanvasView(
+    private var onKey: () -> Unit = { canvas.groupDefault()?.invoke() }
+    private val canvas: ExactCanvasView = ExactCanvasView(
         activity, scene, TextMeasurer(1f), images, ExactVectorRenderer(activity.assets), ExactThemeState(),
         { _, id, _ -> heard += "press $id" }, { _, _ -> },
         { _, id, _, _, value ->
@@ -258,15 +258,16 @@ abstract class FocusStopCases {
         scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_AX_SELECTED
         update()
         assertEquals(4, move(View.FOCUS_FORWARD))
+        if (!NATIVE_CONTROLS) assertEquals(listOf(4), rings())
         heard.clear()
         press(KEYCODE_DPAD_RIGHT)
         assertEquals(5, focused())
-        assertEquals(listOf("5 ArrowRight", "5 ArrowRight"), heard)
+        assertEquals(listOf("4 ArrowRight", "4 ArrowRight"), heard)
         assertEquals(LAST, move(View.FOCUS_FORWARD))
         assertEquals(4, move(View.FOCUS_BACKWARD))
     }
 
-    @Test fun repeatedRightReleasesEachDestinationOnce() {
+    @Test fun repeatedRightReleasesEachSourceOnce() {
         toolbar()
         scene.nodes.getValue(1).flags = FLAG_FIELD_POLICY
         update()
@@ -277,7 +278,7 @@ abstract class FocusStopCases {
         scene.releaseKey(up)
         page.dispatchKeyEvent(up)
         assertEquals(5, focused())
-        assertEquals(listOf("4 ArrowRight", "4 ArrowRight", "5 ArrowRight", "5 ArrowRight"), heard)
+        assertEquals(listOf("3 ArrowRight", "3 ArrowRight", "4 ArrowRight", "4 ArrowRight"), heard)
     }
 
     @Test fun aToolbarWithItsOwnListenerKeepsItsStopsAndKeys() {
@@ -286,8 +287,9 @@ abstract class FocusStopCases {
         update()
         assertEquals(3, move(View.FOCUS_FORWARD))
         heard.clear()
-        press(KEYCODE_DPAD_RIGHT)
-        assertEquals(listOf("3 ArrowRight", "3 ArrowRight"), heard)
+        assertTrue(page.dispatchKeyEvent(KeyEvent(ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)))
+        scene.releaseKey(KeyEvent(ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN))
+        assertEquals(listOf("3 ArrowDown", "3 ArrowDown"), heard)
         assertEquals(3, focused())
         assertEquals(4, move(View.FOCUS_FORWARD))
     }
@@ -343,11 +345,64 @@ abstract class FocusStopCases {
         assertEquals(4, focused())
         checkNotNull(allowed).invoke()
         assertEquals(5, focused())
+        heard.clear()
         press(KeyEvent.KEYCODE_DPAD_LEFT)
-        assertEquals(null, allowed)
+        assertEquals(4, focused())
+        assertTrue(heard.isEmpty())
     }
 
-    @Test fun endRevealsTheLastToolbarButton() {
+    @Test fun aReleaseListenerDoesNotDelayAnArrow() {
+        toolbar()
+        scene.nodes.getValue(3).flags = FLAG_PRESSABLE or FLAG_FIELD_POLICY or FLAG_FIELD_BARE
+        update()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        heard.clear()
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(4, focused())
+        assertEquals(listOf("3 ArrowRight"), heard)
+    }
+
+    @Test fun aButtonCanCancelActivationWithoutTabIndex() {
+        toolbar()
+        scene.nodes.getValue(3).flags = FLAG_PRESSABLE or FLAG_FIELD_POLICY
+        update()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        var taken = true
+        onKey = { keyDefault(3, "Enter\nEnter\nfalse\nfalse", taken, canvas.groupDefault())?.invoke(canvas.keys) }
+        heard.clear()
+        press(KeyEvent.KEYCODE_BACK)
+        assertTrue(heard.isEmpty())
+        press(KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf("3 Enter", "3 Enter"), heard)
+        taken = false
+        press(KeyEvent.KEYCODE_ENTER)
+        assertEquals(1, heard.count { it == "press 3" })
+    }
+
+    @Test fun aPressableGroupOwnsItsArrows() {
+        toolbar()
+        scene.nodes.getValue(11).flags = FLAG_PRESSABLE or FLAG_FIELD_POLICY
+        update()
+        assertTrue(canvas.focusGroupButton(3))
+        press(KEYCODE_DPAD_RIGHT)
+        assertEquals(3, focused())
+    }
+
+    @Test fun tabRevealsTheSelectedTabOnlyOnEntry() {
+        scrollingToolbar()
+        scene.nodes.getValue(11).role = ROLE_TABLIST
+        for (id in 3..6) scene.nodes.getValue(id).role = ROLE_TAB
+        scene.nodes.getValue(6).flags = FLAG_PRESSABLE or FLAG_AX_SELECTED
+        update()
+        val entry = page.findFocus().focusSearch(View.FOCUS_FORWARD)
+        assertFalse(6 in canvas.exposedAccessibilityIds())
+        assertTrue(entry.requestFocus(View.FOCUS_FORWARD))
+        assertEquals(6, focused())
+        assertTrue(6 in canvas.exposedAccessibilityIds())
+        assertEquals(LAST, move(View.FOCUS_FORWARD))
+    }
+
+    private fun scrollingToolbar() {
         toolbar()
         scene.nodes.getValue(11).apply {
             kind = KIND_SCROLL
@@ -360,10 +415,37 @@ abstract class FocusStopCases {
             x = (id - 3) * width
             y = 0f
         }
+    }
+
+    @Test fun revealAccountsForTheInnerScrollOffset() {
+        scrollingToolbar()
+        val outer = scene.nodes.getValue(11)
+        outer.children = intArrayOf(12)
+        node(12, KIND_SCROLL, FLAG_SCROLLS).apply {
+            parentId = 11
+            children = intArrayOf(3, 4, 5, 6)
+            y = 0f
+            width = 400f
+            contentWidth = 400f
+            scrollX = 60f
+        }
+        for (id in 3..6) scene.nodes.getValue(id).parentId = 12
+        update()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        press(KEYCODE_MOVE_END)
+        assertEquals(6, focused())
+        assertEquals(140f, outer.scrollX)
+    }
+
+    @Test fun endRevealsTheLastToolbarButton() {
+        scrollingToolbar()
+        scene.nodes.getValue(1).flags = FLAG_FIELD_POLICY
         update()
         assertEquals(3, move(View.FOCUS_FORWARD))
         assertFalse(6 in canvas.exposedAccessibilityIds())
+        heard.clear()
         press(KEYCODE_MOVE_END)
+        assertEquals(listOf("3 End", "3 End"), heard)
         assertEquals(6, focused())
         assertTrue(6 in canvas.exposedAccessibilityIds())
     }

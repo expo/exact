@@ -74,7 +74,9 @@ open class KeyOwner : ExitOwner() {
     }
 
     /** Sends a press to [node]. Returns false for a key that Android can turn into another one. */
-    internal fun pressKey(canvas: ExactCanvasView, node: SceneNode, event: KeyEvent, composing: Boolean = false): Boolean {
+    internal fun pressKey(
+        canvas: ExactCanvasView, node: SceneNode, event: KeyEvent, composing: Boolean = false, releaseOnly: Boolean = false,
+    ): Boolean {
         val name = reader.keyOf(event) ?: return false
         val old = heldKeys[event.keyCode]
         if (old != null && (event.repeatCount == 0 || old.node != node.id || old.generation != node.generation)) {
@@ -82,7 +84,7 @@ open class KeyOwner : ExitOwner() {
         }
         val key = HeldKey(canvas, node.id, node.generation, name, codeOf(event.keyCode))
         heldKeys[event.keyCode] = key
-        canvas.sendKey(node.id, event.modifiers() + name, key.code, event.repeatCount > 0, composing)
+        if (!releaseOnly) canvas.sendKey(node.id, event.modifiers() + name, key.code, event.repeatCount > 0, composing)
         return true
     }
 
@@ -201,18 +203,23 @@ internal fun ExactActivity.dispatchKeyOnOwner(canvas: ExactCanvasView, rev: Long
         val h = sessionHandle
         if (h == 0L) return@execute
         val taken = KeyNative.send(h, rev, node, gen, key, nowMs())
-        val chord = key.withoutLocks()
-        val after: (KeyFocus.() -> Unit)? = if (taken || key.endsWith(RELEASED)) null else when {
-            chord.startsWith("Tab\n") -> { { moveOn(node, View.FOCUS_FORWARD) } }
-            chord.startsWith("Shift+Tab\n") -> { { moveOn(node, View.FOCUS_BACKWARD) } }
-            "\ntrue\n" in key -> null
-            chord.startsWith("Enter\n") -> { { press(node) } }
-            chord.startsWith(" \n") -> { { press(node, space = true) } }
-            else -> null
-        }
+        val after = keyDefault(node, key, taken, navigation)
         if (after != null) postOwnerResult { canvas.keys.after() }
-        else if (navigation != null && !taken && !key.endsWith(RELEASED)) postOwnerResult { navigation() }
         drainOwner()
+    }
+}
+
+internal fun keyDefault(node: Int, key: String, taken: Boolean, group: (() -> Unit)?): (KeyFocus.() -> Unit)? {
+    if (taken || key.endsWith(RELEASED)) return null
+    if (group != null) return { group() }
+    val chord = key.withoutLocks()
+    return when {
+        chord.startsWith("Tab\n") -> { { moveOn(node, View.FOCUS_FORWARD) } }
+        chord.startsWith("Shift+Tab\n") -> { { moveOn(node, View.FOCUS_BACKWARD) } }
+        "\ntrue\n" in key -> null
+        chord.startsWith("Enter\n") -> { { press(node) } }
+        chord.startsWith(" \n") -> { { press(node, space = true) } }
+        else -> null
     }
 }
 

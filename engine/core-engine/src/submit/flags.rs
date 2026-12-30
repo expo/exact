@@ -114,7 +114,13 @@ pub(crate) fn key_flags<const SELECT: u32>(
     #[cfg(exact_focus_groups)]
     let rest = rest
         | if hears && !field {
+            // A release-only member needs a held key, but no round trip before moving.
             flag::FIELDPOLICY
+                | if flags & HEARS == flag::KEYCAPTURE {
+                    flag::KEYCAPTURE
+                } else {
+                    0
+                }
         } else {
             0
         };

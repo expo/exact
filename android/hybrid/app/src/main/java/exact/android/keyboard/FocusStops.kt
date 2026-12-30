@@ -85,7 +85,16 @@ internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
-        override fun requestFocus(direction: Int, from: Rect?) = take(id)
+        override fun requestFocus(direction: Int, from: Rect?): Boolean {
+            if (FOCUS_GROUPS) {
+                val node = scene.nodes[id] ?: return false
+                if (node.isPressable) {
+                    canvas.revealGroupEntry(node)
+                    if (NATIVE_CONTROLS && !node.takesKeys) return canvas.focusGroupButton(id)
+                }
+            }
+            return take(id)
+        }
         override fun dispatchTouchEvent(event: MotionEvent) = false
         override fun dispatchHoverEvent(event: MotionEvent) = false
     }
@@ -145,7 +154,7 @@ internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
     }
 
     /** The view for [node], at its place. An arrow key goes to the nearest one. */
-    private fun stop(node: SceneNode): Stop? {
+    fun stop(node: SceneNode): View? {
         val density = canvas.density
         if (!place.resolve(scene, node, canvas.renderRootOverride, density, canvas::restingTransform)) return null
         val stop = views.getOrPut(node.id) { Stop(node.id).also(view::holdStop) }
@@ -219,6 +228,6 @@ internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
     }
 }
 
-private val KeyEvent.isPlainEnterOrSpace
+internal val KeyEvent.isPlainEnterOrSpace
     get() = hasNoModifiers() && (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
         keyCode == KeyEvent.KEYCODE_SPACE || keyCode == KeyEvent.KEYCODE_DPAD_CENTER)
