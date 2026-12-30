@@ -304,22 +304,44 @@ fn run_incoming(name: &str, entry: &std::path::Path) -> crate::Result<()> {
     let server = std::net::TcpListener::bind("127.0.0.1:0")?;
     server.set_nonblocking(true)?;
     let mut device = crate::simulator::Simulator::fresh_named("f3-calls-collection-ios")?;
+    let mut child = None;
     let result = (|| -> crate::Result<()> {
         device.install(&product)?;
-        device.start(
-            &product,
-            &[
-                &format!("--{name}"),
-                &server.local_addr()?.port().to_string(),
-            ],
-        )?;
+        let port = server.local_addr()?.port().to_string();
+        if name == "call-history" {
+            // Launch without SpringBoard's foreground scene request. The fixture
+            // mounts the window only after the server receives Decline.
+            let bundle = crate::sdk_tool(
+                "xcrun",
+                &[
+                    "simctl".into(),
+                    "get_app_container".into(),
+                    device.id.clone(),
+                    product.identifier.clone(),
+                    "app".into(),
+                ],
+            )?;
+            let executable =
+                std::path::Path::new(bundle.trim()).join(product.executable.file_name().unwrap());
+            let home = device.documents(&product)?;
+            child = Some(
+                crate::tool_command("xcrun")
+                    .args(["simctl", "spawn", &device.id])
+                    .arg(executable)
+                    .args(["--call-history", &port])
+                    .env("SIMCTL_CHILD_HOME", home.parent().unwrap())
+                    .spawn()?,
+            );
+        } else {
+            device.start(&product, &[&port])?;
+        }
         let deadline = Instant::now() + Duration::from_secs(20);
         for (kind, suffix, scenes) in [
             ("incoming", 29, 0),
             ("answer", 29, 0),
             ("incoming", 30, 0),
             ("decline", 30, 0),
-            ("end", 29, 1),
+            ("end", 29, usize::from(child.is_none())),
         ] {
             let mut socket = loop {
                 match server.accept() {
@@ -356,5 +378,8 @@ fn run_incoming(name: &str, entry: &std::path::Path) -> crate::Result<()> {
         Ok(())
     })();
     device.delete()?;
+    if let Some(mut child) = child {
+        let _ = child.wait();
+    }
     result
 }

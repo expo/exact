@@ -368,7 +368,17 @@ pub(super) fn resolve_packages(
         if app.starts_with(root().join("modules/packages/calls/tests/ios")) {
             result
                 .call_launch
-                .push_str("  simulateCall(resolve(ExactCallsProvider())!)\n");
+                .push_str("  simulateCall(resolve(ExactCallsProvider())!)");
+            if app != root().join("modules/packages/calls/tests/ios") {
+                result.call_launch.push_str(
+                    r#" { window in
+    let startup = connectingOrigin(OriginStartup())
+    startup.window = window
+    window.rootViewController = startup
+  }"#,
+                );
+            }
+            result.call_launch.push('\n');
         }
     }
     result.calls |= !result.operations.is_empty() || !result.commands.is_empty();

@@ -2,7 +2,9 @@ import AVFAudio
 import ExactAppModules
 import UIKit
 
-@MainActor public func simulateCall(_ module: ExactModule) {
+@MainActor public func simulateCall(
+  _ module: ExactModule, connect: (@MainActor (UIWindow) -> Void)? = nil
+) {
   precondition(UIApplication.shared.connectedScenes.isEmpty, "scene before push")
   let receiver = (module as! ExactCallsModule).receiver!
   let id = UUID(uuidString: "04d6934d-e146-488f-b671-5bb609bfdf29")!
@@ -45,9 +47,17 @@ import UIKit
   }
   receiver.provider(kit, didDeactivate: AVAudioSession.sharedInstance())
   Task { @MainActor in
+    // A process started by simctl spawn has no scene request from SpringBoard.
+    let adopted = connect.map { mount in
+      let window = UIWindow(frame: UIScreen.main.bounds)
+      mount(window)
+      window.isHidden = false
+      window.layoutIfNeeded()
+      return window
+    }
     while true {
       let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      if let window = scenes.first?.keyWindow, let root = window.rootViewController {
+      if let window = adopted ?? scenes.first?.keyWindow, let root = window.rootViewController {
         root.view.layoutIfNeeded()
         if history {
           @MainActor func labels(_ view: UIView) -> [String] {
