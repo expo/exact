@@ -29,6 +29,7 @@ pub(super) fn share_instance_props(
     charged: &BTreeSet<&str>,
     derives: &[(&Binding, Expr)],
     shared: &BTreeSet<String>,
+    placed: bool,
     ctx: &Ctx<'_>,
 ) -> Result<(), SyntaxError> {
     // Without derives, placement sees each expression as written. Keep the
@@ -54,6 +55,15 @@ pub(super) fn share_instance_props(
     // for the view, leaving each binder before the next expression.
     let mut subst = Subst::values(&derive_map, ctx.records);
     let mut place = |e: &Expr| {
+        // A single name keeps its derive by name. Its placement limits were
+        // checked with the derive unless that attempt failed.
+        if matches!(
+            e,
+            Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(_)
+        ) || placed && matches!(e, Expr::Ident(..))
+        {
+            return Ok(e.clone());
+        }
         let expanded = if derives.is_empty() {
             Cow::Borrowed(e)
         } else {

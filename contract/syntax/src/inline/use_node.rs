@@ -181,10 +181,18 @@ fn outer_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<Stri
         .collect()
 }
 
+// Placement precedes substitution. Uses with the same computed props and
+// list charges can borrow the last placement unless they rename local binders.
+pub(super) struct PlacedView<'a> {
+    shared: BTreeSet<String>,
+    charged: BTreeSet<String>,
+    view: Rc<Cow<'a, [Node]>>,
+}
+
 /// A component use, ready to inline: what [`prepare_use`] made of it.
 struct Prepared<'a> {
     /// The callee's view, renamed apart for this use.
-    view: Cow<'a, [Node]>,
+    view: Rc<Cow<'a, [Node]>>,
     /// What the callee's names read at this use.
     subst: BTreeMap<String, Expr>,
     resources: subst::Resources,
@@ -876,6 +884,7 @@ fn prepare_use<'a>(
         .filter(|name| derives::may_spend_list_steps(&child_subst[*name]))
         .map(String::as_str)
         .collect();
+    let mut placed = true;
     let mut resolve = |map: &BTreeMap<String, Expr>, view: bool| {
         let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
@@ -887,7 +896,9 @@ fn prepare_use<'a>(
                 // body. The view checks placement limits on the full binding below.
                 // An action can still use a derive the view never reads.
                 let bound = if view && expr_mentions_free(expr, &shared_refs) {
-                    derives::share_props(expr, &shared, &c.name).ok()
+                    let result = derives::share_props(expr, &shared, &c.name);
+                    placed &= result.is_ok();
+                    result.ok()
                 } else {
                     None
                 };
@@ -1139,22 +1150,49 @@ fn prepare_use<'a>(
             path: ctx.path.clone(),
         })
     });
-    // Inlining can read the original view until the instance needs its own
-    // binders, a pruned slot fill or a rewritten prop expression.
-    let mut view = if rename {
-        Cow::Owned(rename_nodes(
-            &c.view,
-            &BTreeMap::new(),
-            n,
-            ctx.discarded_slots,
-        ))
+    let reusable = !rename && !shared.is_empty();
+    let cached = ctx.placed_views.get(&index).filter(|v| {
+        reusable
+            && v.shared == shared
+            && v.charged
+                .iter()
+                .map(String::as_str)
+                .eq(charged.iter().copied())
+    });
+    let view = if let Some(v) = cached {
+        Rc::clone(&v.view)
     } else {
-        Cow::Borrowed(c.view.as_slice())
+        // Inlining can read the original view until the instance needs its own
+        // binders, a pruned slot fill or a rewritten prop expression.
+        let mut view = if rename {
+            Cow::Owned(rename_nodes(
+                &c.view,
+                &BTreeMap::new(),
+                n,
+                ctx.discarded_slots,
+            ))
+        } else {
+            Cow::Borrowed(c.view.as_slice())
+        };
+        if let Err(e) = share_instance_props(c, &mut view, &charged, &derives, &shared, placed, ctx)
+        {
+            ctx.refuse(e.id, e.message, e.span);
+            return None;
+        }
+        let view = Rc::new(view);
+        if reusable {
+            let charged = charged.into_iter().map(str::to_owned).collect();
+            ctx.placed_views.insert(
+                index,
+                PlacedView {
+                    shared,
+                    charged,
+                    view: Rc::clone(&view),
+                },
+            );
+        }
+        view
     };
-    if let Err(e) = share_instance_props(c, &mut view, &charged, &derives, &shared, ctx) {
-        ctx.refuse(e.id, e.message, e.span);
-        return None;
-    }
     let provides = c
         .provides
         .iter()
