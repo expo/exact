@@ -4941,7 +4941,7 @@ Usage: exact test [host] [file]... [--target <string>]...
 
 iOS needs a Mac with Xcode.
 
-Hosts: web, ios; optional (with none, runs hostless).
+Hosts: web, ios, windows; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
 Arguments:
   --target <string>  optional. Hostless. Repeat for ios, macos, tvos, android, web, linux or windows.

@@ -745,6 +745,11 @@ fn lower_body<'a>(
         l.slots.push(id);
     }
     l.declare_routes(file);
+    if l.cx.shortcut_platform == Some("macos") {
+        if let Some(split) = file.routes.iter().flat_map(|r| &r.rows).find(|r| r.split) {
+            l.declare_pane_slots(split.span)?;
+        }
+    }
     for (i, d) in root.derives.iter().enumerate() {
         let ty = l.ty_id(&root_types.derives[i])?;
         let id = l.b.derive(&d.name, ty, placeholder);

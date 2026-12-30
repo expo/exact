@@ -86,6 +86,12 @@ impl Gpu {
         }
     }
 
+    /// Makes what the first tile that is drawn in the colours of a display takes (D11).
+    pub fn prepare_display(&mut self) {
+        self.display.create(&mut self.frame, self.shaders[1]);
+        self.flush();
+    }
+
     /// The tiles of one more page.
     pub fn tiles(&mut self) -> Tiles {
         let first = FIRST + self.renderers * RANGE;

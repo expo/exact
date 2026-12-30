@@ -105,7 +105,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 `destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. For example, a plain iOS button outside a list can keep its accent color when the role changes. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
 
-On iOS and macOS, set `-exact-control-size` once on a row or column of native controls. The nearest size reaches buttons, single-line text inputs and menu pickers (`select`) through child components. A control can choose its own size. If a conditional class or optional size leaves one arm unset, that arm inherits the surrounding size. With no size, the control keeps the host default.
+On iOS and macOS, set `-exact-control-size` once on a row or column of native controls. The nearest size reaches buttons, single-line text inputs and menu pickers (`select`) through child components. On macOS, it also reaches switches and checkboxes. A control can choose its own size. If a conditional class or optional size leaves one arm unset, that arm inherits the surrounding size. With no size, the control keeps the host default.
 
 If a size depends on a resource or local state that a child with `key=` cannot read, the compiler reports `lower-component-style`. Pass the choice as a prop, such as `Edit(compact=(host.platform == "ios")) key=1`, and set the size inside the child.
 
@@ -120,7 +120,7 @@ component App:
 
 Choose `mini`, `small`, `regular` (also called `medium`), `large` or `extra-large`. A pair gives the smallest and largest sizes that fit. Here Save uses small. If the row changes to large, Save uses regular. A pair on a container limits the size it passes down. An explicit size inside still wins.
 
-Each Apple host measures its own controls. UIKit keeps Dynamic Type for text fields and uses large for extra-large buttons. The size leaves switches, wheel pickers and date pickers alone. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges. Other hosts do not provide Apple control sizing.
+Each Apple host measures its own controls. UIKit keeps Dynamic Type for text fields and uses large for extra-large buttons. On iOS, switches and checkboxes keep their natural size. Wheel pickers and date pickers ignore this setting. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges. Other hosts do not provide Apple control sizing.
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
@@ -391,9 +391,18 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
-On macOS, write `textarea bind=note -exact-find=true aria-label="Note"` to search a long note. With the editor focused, press ⌘F to open Find, ⌘G for the next match and ⇧⌘G for the previous one. Press Escape to return to the editor with the match selected. Typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+On iOS and macOS, add `-exact-find=true` to search a long note with the system Find bar.
 
-Omit `-exact-find` on iOS, the web, Android, Linux and Windows. On macOS it takes a literal `true` or `false` and defaults to `false`.
+```contract
+component App:
+  state note = "first match\nsecond match"
+  view:
+    textarea bind=note -exact-find=true aria-label="Note" height=120
+```
+
+Focus the note, press ⌘F and type `match`. Use ⌘G for the next match and ⇧⌘G for the previous one. Moving between matches leaves the note and its undo history unchanged. Close Find with Escape or the close button. The last match stays selected, so typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+
+`-exact-find` takes a literal `true` or `false` and defaults to `false`. Omit it on the web, Android, Linux and Windows.
 
 With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. On iOS and macOS, a plain text area in a custom font with a line gap keeps the font’s line height throughout a paragraph that wraps. A paragraph that fits on one line can grow. Set `line-height` to reserve the same height for every line.
 
@@ -908,7 +917,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 - On the web, the arrow keys move focus between the tabs of a `tablist`: left and right, or up and down with `aria-orientation="vertical"`.
 - On Linux, the arrow keys move to the next or previous `tab` or `radio` button in its group and press it.
 - On iOS, a `row role="radiogroup"` of two or more plain native `radio` buttons is a segmented control. A tap on the selected segment runs its `press` again, for example to scroll the shown list back to its start.
-- On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, one of them is selected, and they stand in one row with no gap between them. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own, the buttons have no key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
+- On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, one of them is selected, and they stand in one row with no gap between them. With `direction="rtl"` the first segment is at the right, and the arrow keys still move to the side they point to. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own, the buttons have no key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
 
 On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
 

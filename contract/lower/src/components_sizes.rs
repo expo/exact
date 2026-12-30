@@ -70,6 +70,7 @@ fn control_size_lint_accepts_ordered_ranges() {
 }
 
 #[test]
+<<<<<<< HEAD
 fn ios_radio_control_size_minimum() {
     let mut reserved = Vec::new();
     for (group, button, caption) in [
@@ -105,4 +106,30 @@ fn ios_radio_control_size_minimum() {
         }
     }
     assert_eq!(reserved, [("row", "", "text item")]);
+}
+
+#[test]
+fn row_sizes_both_toggles_and_menu() {
+    let source = r#"component App:
+  state sound = true
+  state repeatAudio = false
+  state rate = "normal"
+  view:
+    row -exact-control-size="small":
+      input type="checkbox" switch bind=sound aria-label="Sound"
+      input type="checkbox" bind=repeatAudio aria-label="Repeat"
+      select bind=rate aria-label="Speed":
+        option "Normal" value="normal"
+        option "Slow" value="slow"
+"#;
+    let plan = lower_with_census(source, None, crate::ComponentTier::Inline, false).0;
+    assert_eq!(
+        plan.bindings
+            .iter()
+            .filter(|b| b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::ControlSize as u16)
+            .count(),
+        3
+    );
+>>>>>>> origin/main
 }

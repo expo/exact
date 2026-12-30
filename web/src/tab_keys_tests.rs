@@ -419,6 +419,84 @@ fn a_menu_button_hears_arrows_inside_keydown_and_leaves_them_to_keyup() {
 }
 
 #[test]
+fn a_grid_or_a_vertical_toolbar_with_authored_keys_keeps_both_arrows() {
+    let vertical = r#" aria-orientation="vertical""#;
+    for (role, attrs, inner, kept) in [
+        ("grid", " keyup=hear", "", true),
+        ("grid", " keycapture=hear", "", true),
+        ("grid", "", " keyup=hear", true),
+        ("grid", "", " keycapture=hear", true),
+        ("toolbar", &format!("{vertical} keycapture=hear"), "", true),
+        ("toolbar", vertical, " keyup=hear", true),
+        ("toolbar", " keycapture=hear", "", false),
+        ("group", " keyup=hear", "", false),
+        ("group", " keycapture=hear", "", false),
+    ] {
+        let compiled = group_beside_a_radio(&format!(
+            r#"column role="{role}"{attrs}:
+        row{inner}:
+          button "Sort" popovertarget="sort"
+      column id="sort" role="menu" popover="auto":
+        button "Name""#
+        ));
+        let selection = select(&Plan::new(&compiled));
+        assert_eq!(selection.script.unwrap().keys, Some(Keys::Menus));
+        assert_eq!(
+            !selection.guarded_openers.is_empty(),
+            kept,
+            "{role}{attrs}{inner}"
+        );
+    }
+}
+
+#[test]
+fn a_keyed_row_reserves_the_arrows_of_its_own_buttons() {
+    // A button marks itself unless it also stands outside the group. Its row does then, and the
+    // script tests the button's place.
+    for (outside, marked) in [
+        ("", ("button", "data-exact-keyup")),
+        ("Tool()", ("row", "data-exact-group-keys")),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state key = ""
+  action hear(value: string):
+    key = value
+  view:
+    column:
+      column role="grid":
+        row role="row" keycapture=hear:
+          Tool()
+        row role="row":
+          button "Free" popovertarget="sort"
+        row role="row":
+          button "Own" popovertarget="sort" keycapture=hear
+      {outside}
+      column id="sort" role="menu" popover="auto":
+        button "Name"
+      text key
+component Tool:
+  view:
+    button "Sort" popovertarget="sort"
+"#
+        ))
+        .unwrap();
+        let plan = Plan::new(&compiled);
+        let selection = select(&plan);
+        let found: Vec<_> = (0..plan.nodes.len())
+            .filter_map(|id| {
+                let direct = |prop| props::direct(&plan, id, prop);
+                let site = direct(PropId::AccessibilityRole)
+                    .or(direct(PropId::Popovertarget).and(Some("button")));
+                site.zip(selection.marker(id as u32))
+            })
+            .collect();
+        assert_eq!(found, [marked], "{outside}");
+        assert_eq!(selection.script.unwrap().group_keys, !outside.is_empty());
+    }
+}
+
+#[test]
 fn a_group_that_keeps_both_arrows_needs_no_menu_button_listener() {
     let local = [
         ("grid", "", "gridcell"),
@@ -588,6 +666,7 @@ component Item:
         grid: false,
         own_grid: false,
         own_groups: false,
+        group_keys: false,
         press: false,
     };
     assert_eq!(script, Some(expected));

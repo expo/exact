@@ -159,6 +159,7 @@ pub(super) fn hooks(
             controls.change,
             census.embed.is_some(),
             census.app_id.as_deref(),
+            census.list_windows,
         );
         if census.split_regions {
             page.region_edits.push(Edit::template(

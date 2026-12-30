@@ -23,7 +23,7 @@ fn lock(input: &Selection) -> Result<Option<String>, String> {
 /// serves nothing.
 pub(super) fn refuse_grants(root: &Path) -> Result<(), String> {
     match contract::data_grants(root)?.lines().next() {
-        Some(line) => Err(format!("A Linux app with live activities or a Rust drawing cannot serve `{line}` to its Rust data source. Remove the grant, or the activities and the drawing.")),
+        Some(line) => Err(format!("A Linux app with live activities, a Rust drawing, a native module or the clipboard cannot serve `{line}` to its Rust data source. Remove the grant or those parts of the app.")),
         None => Ok(()),
     }
 }

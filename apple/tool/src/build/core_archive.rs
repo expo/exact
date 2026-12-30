@@ -368,6 +368,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
+        (true, "exact_editor_find"),
         (true, "exact_apple_backdrop"),
         (true, "exact_resource_usage"),
         (true, "exact_glass_availability"),
@@ -677,6 +678,7 @@ pub struct CoreArchivePlan {
     pub focus_look: bool,
     pub scroll_zoom: bool,
     pub image_fade: bool,
+    pub mac_margins: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -1031,6 +1033,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.uikit.update_refusals, "exact_update_refusals"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
+        (mac && plan.mac_margins, "exact_mac_margins"),
         (mac && plan.frame_counts, "exact_zero_frames"),
         (mac && plan.interest, "exact_interest"),
         (plan.apple_backdrop, "exact_apple_backdrop"),

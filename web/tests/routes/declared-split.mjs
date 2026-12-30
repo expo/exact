@@ -754,6 +754,8 @@ export function declaredSplitTests({ test, afterAll }) {
     ['across the first and next detail', 'split-composition'],
     ['when the list opens a sibling detail', 'split-composition-switch'],
     ['in a list with viewport groups', 'split-composition-range'],
+    ['in a row of a virtualized list', 'split-composition-window'],
+    ['in a virtualized list that builds every row', 'split-composition-window-built'],
     ['a sheet', 'split-composition', '/', 'sheet-link', 'sheet'],
     ['a sheet replacing a detail', 'split-composition-switch', '/first', 'sheet-link', 'sheet'],
     ['a sheet over viewport groups', 'split-composition-range', '/', 'sheet-link', 'sheet'],
@@ -761,6 +763,7 @@ export function declaredSplitTests({ test, afterAll }) {
     ['a removed filter', 'filter-removed', '/', 'first-link', 'pane-first'],
     ['a filter losing autofocus', 'filter-unfocused', '/', 'first-link', 'pane-first'],
     ['a disabled filter', 'filter-disabled', '/', 'first-link', 'pane-first'],
+    ['a read-only filter in a virtualized list', 'filter-windowed-readonly', '/', 'first-link', 'pane-first'],
     ['a read-only filter', 'filter-readonly', '/', 'first-link', 'pane-first'],
     ['a hidden filter', 'filter-hidden', '/', 'first-link', 'pane-first'],
     ['an inert ancestor', 'filter-inert', '/', 'first-link', 'pane-first'],
@@ -810,6 +813,26 @@ export function declaredSplitTests({ test, afterAll }) {
       if (variant.startsWith('filter-')) assert.equal(await saved.textContent(), '1');
     });
   }
+
+  for (const profile of profiles) test(`declared split keeps no value of a row that ending marked text removes/${profile}`, async () => {
+    const variant = 'filter-windowed-readonly';
+    await fixtures(variant);
+    const { url } = serve('built-row-' + profile, join(root, variant, profile), source =>
+      once(source, 'function routeSplitKeepsField(', `
+        window.unowned = () => [...bindingCache.keys()].filter(key => !cacheRefs.has('b|' + key));
+        function routeSplitKeepsField(`));
+    await withPage('chromium', 900, async page => {
+      await page.goto(url.href);
+      await page.getByRole('textbox', { name: 'Filter' }).focus();
+      const input = await page.context().newCDPSession(page);
+      await input.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+      await page.getByTestId('first-link').evaluate(node => node.click());
+      await page.getByTestId('pane-first').waitFor();
+      await frames(page);
+      assert.equal(await page.getByRole('textbox', { name: 'Filter' }).count(), 0, 'the blur removed the row');
+      assert.deepEqual(await page.evaluate(() => window.unowned()), []);
+    });
+  }, 45_000);
 
   regressionTest('split-fragment-scroll', 900, 'places the scrolling list of a fragment', async (page, url) => {
     await page.goto(url.href);

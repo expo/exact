@@ -436,7 +436,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if package != CLIPBOARD {
         return None;
     }
-    if operation == local::clipboard::READ_IMAGE && !matches!(target, "ios" | "macos") {
+    if operation == local::clipboard::READ_IMAGE && matches!(target, "android" | "windows") {
         return Some(local::clipboard_image_refusal(target));
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {

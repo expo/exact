@@ -2,7 +2,7 @@
 use super::live;
 #[cfg(feature = "wall-clock")]
 use super::services;
-use super::{interactions, App, Interactions, Payload, Plan, Provider};
+use super::{interactions, opens_browser, App, Interactions, Payload, Plan, Provider};
 use exact_core_plan::lists;
 use std::collections::BTreeMap;
 
@@ -54,7 +54,13 @@ pub const TRAY: &str = "+tray";
 
 pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
-pub const OPEN_REPAIR: &str = "On Linux only an app with an `iframe` runs `openURL`. In an app without one, use a link with the address in `href`, which opens in the browser.";
+pub const OPEN_REPAIR: &str = "This Linux window cannot run `openURL`. Where it takes links, put the address in `href`, which opens in the browser.";
+
+/// Ends the protocol of a presenter that runs `openURL`.
+pub const LINKS: &str = "+links";
+
+pub const LINKS_REPAIR: &str =
+    "This presenter was built without `openURL`. Install it again with the `web-links` Cargo feature.";
 
 pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
 
@@ -186,6 +192,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if reads_formats(plan) {
         protocol.push_str("-formats");
     }
+    if opens_browser(plan) {
+        protocol.push_str("-links");
+    }
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
     }
@@ -232,6 +241,7 @@ pub fn module_commands(app: &App, plan: &Plan) -> bool {
             && !super::providers::reminders(plan)
             && !commands(plan).open_window
             && (interactions(plan, false).collection_commands
+                || opens_browser(plan)
                 || sources
                     .any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry")));
     }
@@ -729,8 +739,10 @@ impl App {
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) => {
                 let needs = interactions(plan, false);
-                let window =
-                    needs.collection_commands || needs.other_commands || pointed_menus(plan);
+                let window = needs.collection_commands
+                    || needs.other_commands
+                    || pointed_menus(plan)
+                    || opens_browser(plan);
                 return if window || self.workspace.is_some() {
                     Provider::TimedCommands
                 } else if services::needs_clock(plan) {
@@ -785,7 +797,8 @@ impl App {
         let mut window = collection_commands
             || other_commands
             || self.workspace.is_some()
-            || pointed_menus(plan);
+            || pointed_menus(plan)
+            || opens_browser(plan);
         let mut self_contained =
             self.binding.is_none() && !self.images.remote() && plan.fetches.is_empty();
         let mut viewport = false;
