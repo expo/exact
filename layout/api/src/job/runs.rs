@@ -107,10 +107,9 @@ impl<T: LayoutTree> Asking<'_, T> {
             let known = noted.entry(layout).or_insert((0, false));
             *known = (run.max(known.0), at_once || known.1);
         }
-        // Where the column around an item was being measured itself, the item's record from then
-        // names the run. It has no mark of its own, but the item's last record has.
-        let unnamed = noted.values().any(|known| known.0 == 0);
-        if unnamed && records.iter().any(|rec| rec.content_before_height) {
+        // Where the box around it was laid out twice as well, the box's record from the first time
+        // names the run.
+        if noted.values().any(|known| known.0 == 0) {
             for rec in records {
                 if let (Some(run), Some(known)) = (rec.child_run, noted.get_mut(&rec.fragment)) {
                     known.0 = run.get().max(known.0);

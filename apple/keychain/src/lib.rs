@@ -1,4 +1,4 @@
-//! The Apple Keychain layer (LLP 1172.009.000 D3 to D5): the four Security calls behind one
+//! The Apple Keychain layer (LLP 1172.009.000 D3 to D5): the Security operations on a
 //! generic-password item, the owner-only lease files kept beside a store's items, and the store of
 //! the secrets an `app.ts` keeps. The sign-in unit builds its credential store on the same layer.
 //! Nothing here names sign-in code, so an app that keeps a secret links this crate alone (P9).
@@ -49,8 +49,7 @@ pub struct Item<'a> {
     pub account: &'a str,
 }
 
-/// The four Security calls the store makes, each failing with its raw `OSStatus`. The real one
-/// is `Security`; a test gives a double, so no test reaches a Keychain that could ask anyone.
+/// The store uses `Security` in an app and a double in tests. Failures carry the raw `OSStatus`.
 pub trait SecOps: Send + Sync {
     /// `SecItemCopyMatching` for the item's data.
     fn copy(&self, item: Item) -> Result<Vec<u8>, i32>;
@@ -58,6 +57,22 @@ pub trait SecOps: Send + Sync {
     fn add(&self, item: Item, data: &[u8]) -> Result<(), i32>;
     /// `SecItemUpdate` of the item's data.
     fn update(&self, item: Item, data: &[u8]) -> Result<(), i32>;
+    /// Refresh a plain kept item without relaxing its accessibility.
+    fn update_kept(&self, item: Item, data: &[u8]) -> Result<(), i32> {
+        self.update(item, data)
+    }
+    /// Read an Exact 2 item in the unlock marker's access group without prompting.
+    fn copy_exact2(&self, item: Item, _mark: Item) -> Result<Vec<u8>, i32> {
+        self.copy(item)
+    }
+    /// Change only the service in that group, preserving the item's access controls.
+    fn move_service(&self, _item: Item, _mark: Item, _service: &str) -> Result<(), i32> {
+        Err(UNIMPLEMENTED)
+    }
+    /// Remove an Exact 2 item in the unlock marker's access group.
+    fn delete_exact2(&self, item: Item, _mark: Item) -> Result<(), i32> {
+        self.delete(item)
+    }
     /// `SecItemDelete`.
     fn delete(&self, item: Item) -> Result<(), i32>;
 
@@ -116,6 +131,19 @@ pub fn write_item<E>(
     check: impl Fn() -> Result<(), E>,
     refuse: impl Fn(i32, &str) -> E,
 ) -> Result<(), E> {
+    write_using(ops, item, value, check, refuse, |bytes| {
+        ops.update(item, bytes)
+    })
+}
+
+fn write_using<E>(
+    ops: &impl SecOps,
+    item: Item,
+    value: Option<&str>,
+    check: impl Fn() -> Result<(), E>,
+    refuse: impl Fn(i32, &str) -> E,
+    update: impl Fn(&[u8]) -> Result<(), i32>,
+) -> Result<(), E> {
     check()?;
     let Some(value) = value else {
         return match ops.delete(item) {
@@ -124,7 +152,7 @@ pub fn write_item<E>(
         };
     };
     let data = value.as_bytes();
-    let added = match ops.update(item, data) {
+    let added = match update(data) {
         Err(ITEM_NOT_FOUND) => {
             check()?;
             ops.add(item, data)
@@ -136,7 +164,7 @@ pub fn write_item<E>(
         // check still passes.
         Err(DUPLICATE_ITEM) => {
             check()?;
-            ops.update(item, data)
+            update(data)
         }
         added => added,
     }

@@ -85,7 +85,7 @@ impl Parser<'_> {
                     });
                 }
                 attrs.push(Attr {
-                    name: aname,
+                    name: aname.into_owned(),
                     value,
                     span: aspan,
                     written: true,

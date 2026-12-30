@@ -695,6 +695,7 @@ fn navigation_scroll_insets_link_only_for_native_viewport_sessions() {
     origin.origin = true;
     let links = emit_links(&origin).1;
     assert!(links.contains("let queryAppScrollQuiet = exact_origin_view_scroll_quiet"));
+    assert!(links.contains("let setAppScrollInteractive = exact_origin_view_scroll_interactive"));
     assert!(!links.contains("exact_session_navigation_clearance("));
 }
 

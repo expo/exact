@@ -7,9 +7,10 @@
 
 use crate::{
     cst::{CstChild, CstNode, SyntaxKind},
+    lexer::SourceToken as Token,
     parser::parse_tokens,
     spans::VisitSpans,
-    Attr, File, Lexer, Node, Span, SyntaxError, Token, TokenKind, TypeExpr,
+    Attr, File, Lexer, Node, Span, SyntaxError, TokenKind, TypeExpr,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -81,7 +82,7 @@ pub(crate) fn format_checked_in<E: From<SyntaxError>>(
     }
     // Spacing must never turn subtraction into a hyphenated name, join
     // punctuation, or alter a literal. Reparse the newly introduced breaks.
-    let after = Lexer::tokenize(&out, 1).map_err(SyntaxError::from)?;
+    let after = Lexer::source_tokens(&out, 1).map_err(SyntaxError::from)?;
     let after_lines: Vec<&str> = out.lines().collect();
     let original = tokens
         .iter()
@@ -262,7 +263,7 @@ fn prefix_operators(tokens: &[Token]) -> BTreeSet<Span> {
                     | TokenKind::Template(_) => true,
                     TokenKind::Punct(p) => matches!(*p, ")" | "]" | "}"),
                     TokenKind::Ident(w) => !matches!(
-                        w.as_str(),
+                        w.as_ref(),
                         "and"
                             | "or"
                             | "not"
@@ -309,7 +310,7 @@ fn line_content(line: usize, raw: &str) -> &str {
 }
 
 struct Layout<'a> {
-    tokens: &'a [Token],
+    tokens: &'a [Token<'a>],
     lines: &'a [&'a str],
     by_line: Vec<Vec<usize>>,
     indents: Vec<usize>,
@@ -332,7 +333,7 @@ struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
-    fn new(tokens: &'a [Token], lines: &'a [&'a str], cst: &CstNode) -> Self {
+    fn new(tokens: &'a [Token<'a>], lines: &'a [&'a str], cst: &CstNode) -> Self {
         let mut by_line = vec![Vec::new(); lines.len()];
         let mut indents = vec![0; lines.len()];
         let mut levels = vec![0; lines.len()];

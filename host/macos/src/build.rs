@@ -609,8 +609,8 @@ fn build_compiled(
         selected.archive_plan.mac_store_package =
             crate::calls::store_package(app_dir, &config, use_pack)?;
     }
-    let linked = crate::links_optional::list_placement_prefix(&selected).is_some();
-    crate::admit::check_list_placement(plan, linked).map_err(|r| r.message)?;
+    let standalone = !selected.origin && selected.captured.is_some();
+    crate::admit::check_list_strip(plan, standalone).map_err(|r| r.message)?;
     let mut out_dir = options
         .out_dir
         .clone()

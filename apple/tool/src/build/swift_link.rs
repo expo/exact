@@ -1099,8 +1099,7 @@ pub(super) fn compile_and_link(
         }
     }
     if ctx.own.packages.calls {
-        bridge.push_str(native_views::calls::HEADER);
-        bridge.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
+        bridge.push_str(&native_views::calls::ios_header(ctx.origin.is_some()));
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));

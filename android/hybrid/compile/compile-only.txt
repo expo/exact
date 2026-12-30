@@ -109,6 +109,7 @@ ProgressStubKt.class
 PullRefreshStubKt.class
 QueryFoldersStubKt.class
 RefusalsStubKt.class
+ReminderClicksStubKt.class
 RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class
