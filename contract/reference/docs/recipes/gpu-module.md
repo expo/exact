@@ -516,7 +516,7 @@ An input method shows a draft while a person types, and then commits a word. A p
 writes in the same way. To let them write into a drawer, add `inputmode="text"` to its `canvas`. This
 works on every host except Windows:
 
-```contract
+```text
 component Editor:
   view:
     canvas surface=line() inputmode="text" aria-label="Line" height=48

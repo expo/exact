@@ -305,11 +305,12 @@ pub fn check_macos(
         Target::Macos,
         legacy_requests(plan, Target::Macos),
         map,
+        None,
     )
 }
 
 pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages, Vec<ViewRefusal>> {
-    check_with_requests(plan, app, target, legacy_requests(plan, target), None)
+    check_with_requests(plan, app, target, legacy_requests(plan, target), None, None)
 }
 
 pub(crate) fn check_with_requests(
@@ -321,6 +322,7 @@ pub(crate) fn check_with_requests(
         hatches: reachable_hatches,
     }: LegacyRequests<'_>,
     map: Option<&contract::SourceMap>,
+    bundles: Option<&mut local::IosBundles>,
 ) -> Result<Packages, Vec<ViewRefusal>> {
     let general = |message: String| vec![ViewRefusal::from(message)];
     if target == Target::Ios {
@@ -370,7 +372,8 @@ pub(crate) fn check_with_requests(
                 .collect());
         }
     }
-    let result = resolve_packages(plan, app, target, result).map_err(|error| vec![error])?;
+    let result =
+        resolve_packages(plan, app, target, result, bundles).map_err(|error| vec![error])?;
     result
         .check_widget_scheme("host.macos.urlSchemes", result.callbacks.iter())
         .map_err(general)?;

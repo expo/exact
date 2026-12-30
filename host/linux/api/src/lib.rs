@@ -16,6 +16,7 @@ mod images;
 mod local;
 mod metadata;
 mod motion;
+pub use motion::unplayed;
 #[cfg(feature = "bundled-page")]
 pub mod page;
 #[cfg(feature = "photos")]
