@@ -63,6 +63,7 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
     }
     .emit(&mut opted_in);
     assert!(!opted_in.contains("func rowRasterNeedsImageView("));
+    assert!(!opted_in.contains("style?.extend"));
     assert!(opted_in.contains("RowRasterHost.prepareApply("));
     assert!(opted_in.contains("RowRasterHost.detach(from: view)"));
     assert!(opted_in.contains("coordinateImageDecodedBudget"));
@@ -100,6 +101,7 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
         middle_ellipsis: true,
         line_room: true,
         images: true,
+        image_edges: true,
         ..SwiftHooks::default()
     }
     .emit(&mut full);
@@ -108,6 +110,7 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
     );
     assert!(full.contains("func rowRasterHeadingTableMask(_: Snapshot.Type) -> UInt64"));
     assert!(full.contains("return (h.size, h.weight)"));
+    assert!(full.contains("guard (style?.extend ?? 0) == 0 else { return nil }"));
     assert!(full.contains("guard fit <= 3 else { return nil }"));
     assert!(full.contains("cachedRemoteLoaded(url: url, pixels: pixels, fit: fit, scale: scale)"));
     assert!(full.contains(

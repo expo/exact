@@ -247,6 +247,131 @@ impl Lowerer<'_> {
         crate::overflow::check_clip_margin(tag, expanded)?;
         Ok(())
     }
+
+    /// Refuses children in an element that holds none.
+    pub(super) fn check_holds_children(
+        &self,
+        tag: &str,
+        t: &tags::Tag,
+        children: &[Node],
+    ) -> Result<(), LowerError> {
+        let listed = t.node_type == NodeType::Video && children.iter().all(media::is_source);
+        if !children.is_empty()
+            && t.node_type == NodeType::NativeView
+            && !self.cx.declared_views.get(tag).is_some_and(|v| v.slot)
+        {
+            return err(
+                "lower-leaf-children",
+                format!("`{tag}` cannot hold children. Add a bare `slot` line under its `view` in module.contract or put the children in a column beside it"),
+                children[0].span(),
+            );
+        }
+        if !children.is_empty() && !t.node_type.can_hold_children() && !listed {
+            return err(
+                "lower-leaf-children",
+                format!("`{tag}` cannot hold children"),
+                children[0].span(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Refuses a hit slop where the web cannot draw one.
+pub(super) fn check_hit_slop(
+    tag: &str,
+    t: &tags::Tag,
+    native_button: bool,
+    expanded: &[Attr],
+) -> Result<(), LowerError> {
+    // The web draws a hit slop as a pseudo-element, which an element the browser replaces
+    // cannot have. HTML's `button` can.
+    let replaced = matches!(
+        t.node_type,
+        NodeType::Image
+            | NodeType::TextInput
+            | NodeType::Control
+            | NodeType::Video
+            | NodeType::WebView
+    );
+    if replaced && !native_button {
+        if let Some(a) = expanded
+            .iter()
+            .find(|a| a.name.starts_with("-exact-hit-slop"))
+        {
+            let name = &a.name;
+            let message = if matches!(tag, "input" | "textarea" | "select") {
+                format!("`{name}` on `{tag}`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `{tag}` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only")
+            } else {
+                format!("`{name}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`")
+            };
+            return err("lower-hit-slop", message, a.span);
+        }
+    }
+    Ok(())
+}
+
+/// Refuses what only the navigation root can say on any other element.
+pub(super) fn check_navigation_root(
+    tag: &str,
+    root: bool,
+    expanded: &[Attr],
+    span: Span,
+) -> Result<(), LowerError> {
+    let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
+    // @ref LLP 1038 D8 — only the first root selects navigation; an
+    // iframe's `navigate` is its guest's (LLP 1020.002 D2). The history
+    // swipe and the ways through history offered are the root's too
+    // (LLP 1115.000 D5.5).
+    let elsewhere = !root || !has(&["navigationKey"]) || !has(&["navigationBack"]);
+    for name in ["navigate", "historyswipe", "navigationHistory"] {
+        if (tag != "iframe" || name != "navigate") && has(&[name]) && elsewhere {
+            return err(
+                "lower-navigate-root",
+                format!(
+                    "`{name}` belongs to the navigation root (the first root, with navigationKey)"
+                ),
+                span,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Refuses the host's states on a `run` of a paragraph, and an authored name that only
+/// lowering writes. `named` are its rows for the children it names.
+pub(super) fn check_state_parts(
+    run: bool,
+    has_state_part: bool,
+    expanded: &[Attr],
+    named: &[Attr],
+) -> Result<(), LowerError> {
+    if run && (has_state_part || !named.is_empty()) {
+        let host = |a: &&Attr| {
+            contract_syntax::state::state_of(&a.name).is_some_and(|(s, _)| {
+                matches!(s, "active" | "hover" | "focus-visible" | "has(:active)")
+            })
+        };
+        if let Some(a) = expanded.iter().chain(named).find(host) {
+            return err(
+                "lower-state-target",
+                "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box",
+                a.span,
+            );
+        }
+    }
+    // The press's absolute opacity is lowering's, from `:active`.
+    if let Some(a) = expanded
+        .iter()
+        .find(|a| a.name == crate::states::PRESS_OPACITY_TO)
+    {
+        return err(
+            "lower-unknown-attr",
+            format!("unknown attribute `{}`: the press's opacity is `opacity` in an `:active` part, or `-exact-press-opacity`, a share of the node's own", a.name),
+            a.span,
+        );
+    }
+    Ok(())
 }
 
 /// Scale sets the resolution of the picture. Applying it as a CSS transform would
