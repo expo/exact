@@ -84,6 +84,9 @@ public struct ExactLocalReminder: Sendable, Equatable {
   public let time: ExactReminderTime?
   public let tapUrl: String?
 
+  // A path can start another session. Only the app can withdraw that reminder.
+  var lasting: Bool { time != nil || tapUrl?.hasPrefix("/") == true }
+
   public init(
     id: String,
     title: String,
@@ -580,7 +583,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       ).absoluteString
     }
 
-    let ids = identifiers(for: reminder.id, lasting: reminder.time != nil)
+    let ids = identifiers(for: reminder.id, lasting: reminder.lasting)
     let (targetCenter, call): (any ExactNotificationCenter, UInt64) = try lock.withLock {
       guard let center else { throw ModuleCallError.cancelled(requestId: context.requestId) }
       return (center, claimed ?? claim(ids))
@@ -607,12 +610,12 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     if trigger != nil { targetCenter.removeDeliveredNotifications(withIdentifiers: [ids.added]) }
     try await targetCenter.add(request)
     try lock.withLock {
-      let owned = !destroyed || reminder.time != nil
+      let owned = !destroyed || reminder.lasting
       guard owned, router.commit(call, for: ids.added) else {
         targetCenter.withdraw([ids.added])
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
-      if reminder.time == nil { scheduledIdentifiers.insert(ids.added) }
+      if !reminder.lasting { scheduledIdentifiers.insert(ids.added) }
       if router.commit(call, for: ids.replaced) { targetCenter.withdraw([ids.replaced]) }
     }
   }
@@ -672,7 +675,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     }
   }
 
-  /// Removes this session's reminder and the one with a time that any session of the app left.
+  /// Removes this session's reminder and any app reminder with the same id.
   public func cancelLocal(id: String, context: CallContext) throws {
     guard context.sessionId == sessionId, context.generation == generation else {
       throw ModuleCallError.staleLease(leaseId: context.requestId)
@@ -707,7 +710,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     guard context.userActivation, context.foreground else {
       throw ModuleCallError.grantDenied(capability: "userActivation")
     }
-    let ids = identifiers(for: args.id, lasting: time != nil)
+    let ids = identifiers(for: args.id, lasting: reminder.lasting)
     let (target, call): (any ExactNotificationCenter, UInt64) = try lock.withLock {
       guard let center else { throw ModuleCallError.cancelled(requestId: context.requestId) }
       return (center, claim(ids))
@@ -737,7 +740,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   }
 
   /// Detaches delegate handlers and cancels only notifications belonging to this session. A
-  /// reminder with a time belongs to the app.
+  /// reminder with a time or path belongs to the app.
   /// Taps and shows stop at once. The task completes when the session has left the router
   /// and the center has removed every session post that passed its check before teardown.
   @discardableResult

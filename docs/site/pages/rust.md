@@ -129,6 +129,20 @@ target/debug/exact dev macos ../trips
 
 The window shows **Trips: 2, 22 km, fastest: Forest**. Select **Only long trips** to see **Trips: 1, 18 km**. Select **Add 12 km** with an empty field to see **Not saved: E_EMPTY**. When you save an edit of `app.rs`, the app restarts with the new code and stays on the same screen.
 
+To test the app, add this file and run `target/debug/exact test ../trips`. `exact test web ../trips` runs the same test in Chrome:
+
+```contract-test app.test.contract
+test "Adds a trip and refuses an empty name":
+  expect text "summary" == "Trips: 2, 22 km, fastest: Forest"
+  tap "save"
+  expect text "save-code" == "Not saved: E_EMPTY"
+  type "draft" "Coast"
+  tap "save"
+  expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
+```
+
+A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answer a request from compiled app code](testing.md#answer-a-request-from-compiled-app-code).
+
 - The `export!` line names the functions as Contract does. It starts in the first column, once in the file.
 - Each function is an `async fn` of the struct that the line names. `addTrip` in Contract is `add_trip` in Rust.
 - `exact_types` has a Rust type for each type in your Contract. Exact writes this crate when it builds, so there is nothing to generate or import by hand.
@@ -366,7 +380,7 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 | Mac, iPhone, Android, web | Yes |
 | Linux, Windows | Not yet. Use [Rust data requests](rust-data.md) or `app.ts` |
 | Apple Watch | No |
-| `exact test` | Not yet. Test your Rust code with `cargo test` in a crate of its own |
+| `exact test`, `exact test web` | Yes |
 
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 

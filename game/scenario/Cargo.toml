@@ -1,5 +1,7 @@
 [package]
 name = "exact-game-scenario"
+# Add new suites to tests/all.rs.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,3 +20,7 @@ exact-game-derive.workspace = true
 [[example]]
 name = "scenario_drive_wasm"
 crate-type = ["cdylib"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
