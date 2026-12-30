@@ -59,7 +59,7 @@ internal fun SceneState.reconcileFileInputs() {
     fileInputs.entries.removeIf { (id, input) -> nodes[id]?.generation != input.generation }
 }
 
-/** `showPicker` also opens an input with `display: none`, which the scene marks as covered. */
+/** `showPicker` also opens an input with `display: none`, which the scene marks as covered but not as inert. */
 private fun SceneState.canChoose(id: Int, generation: Int): Boolean {
     val node = nodes[id] ?: return false
     return node.generation == generation && !node.isDisabled && !node.inert
