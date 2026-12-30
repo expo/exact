@@ -83,9 +83,9 @@ pub fn rotates(b: &BindingsRow) -> bool {
 }
 
 /// A time of the session clock in milliseconds that wrap at 2^32, so a session of any age keeps
-/// them whole. Two times less than 24 days apart still compare. `u32::MAX` marks a cleared style.
+/// them whole. Two times less than 24 days apart still compare.
 pub fn session_ms(at: f64) -> Option<u32> {
-    at.is_finite().then(|| (at as i64 as u32).min(u32::MAX - 1))
+    at.is_finite().then_some(at as i64 as u32)
 }
 
 pub fn symbol_level(value: f32) -> u32 {
@@ -485,6 +485,8 @@ pub(super) fn translate_kind(ordinal: u16) -> Option<PaintField> {
 pub(super) fn inline_kind(ordinal: u16) -> Option<PaintField> {
     if ordinal == crate::vocab::StyleId::Scale as u16 {
         Some(PaintField::Scale)
+    } else if ordinal == crate::vocab::StyleId::AnimationStartTime as u16 {
+        Some(PaintField::AnimationStart)
     } else {
         translate_kind(ordinal)
     }
@@ -924,10 +926,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
                 out.symbol_value = props.style_choice(o).unwrap_or_default();
                 continue;
             }
-            Source::Dynamic(o)
-                if DYNAMIC && o == crate::vocab::StyleId::AnimationStartTime as u16 =>
-            {
-                out.animation_start = props.style_choice(o).filter(|&ms| ms != u32::MAX);
+            Source::Inline(o, PaintField::AnimationStart) if DYNAMIC => {
+                out.animation_start = props.style_choice(o);
                 continue;
             }
             Source::Dynamic(o) if DYNAMIC && o == crate::vocab::StyleId::Rotate as u16 => {

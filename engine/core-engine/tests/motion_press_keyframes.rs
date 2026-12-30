@@ -736,7 +736,7 @@ component App:
   action play:
     start = some(4294968296.25)
   action before:
-    start = some(-500)
+    start = some(-1)
   action stop:
     start = none
   view:
@@ -744,7 +744,7 @@ component App:
       button "Play" press=play testId="play"
       button "Before" press=before testId="before"
       button "Stop" press=stop testId="stop"
-      box testId="fixed" animation="pass 2s linear both" -exact-animation-start-time=250
+      box testId="fixed" animation="pass 2s linear both" -exact-animation-start-time=16777217
       box testId="still" -exact-animation-start-time=start
       for note in notes key=note.at:
         box testId=`note-${note.at}` animation="pass 2s linear both" -exact-animation-start-time=(start == none ? none : some((start ?? 0) + note.at - 1000))
@@ -769,7 +769,7 @@ component App:
         for (press, notes) in [
             (None, [unset; 2]),
             (Some("play"), [at(1000), at(60_000)]),
-            (Some("before"), [at(500_u32.wrapping_neg()), at(58_500)]),
+            (Some("before"), [at(u32::MAX), at(58_999)]),
             (Some("stop"), [unset; 2]),
         ] {
             if let Some(press) = press {
@@ -782,7 +782,7 @@ component App:
                 let (row, _) = snapshot.row::<KeyframeAnim>(node).unwrap();
                 (row.flags, row.start)
             });
-            assert_eq!(rows, [at(250), notes[0], notes[1]], "{press:?}");
+            assert_eq!(rows, [at(16_777_217), notes[0], notes[1]], "{press:?}");
             // A start without an animation asks the host for nothing.
             assert!(snapshot.row::<KeyframeAnim>(still).is_none());
             // The host moves the notes, so the session arms no turn for them.

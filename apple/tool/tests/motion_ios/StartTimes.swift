@@ -21,6 +21,11 @@ import UIKit
     let left = animation.beginTime - view.layer.convertTime(CACurrentMediaTime(), from: nil)
     check(abs(left - seconds) < 0.05, "\(what): begins in \(left) s, not \(seconds)")
   }
+  show(paused, startingIn: 60_000)
+  check(animation == nil && view.alpha == 1, "mounted paused before the start shows \(view.alpha)")
+  show(paused, startingIn: -200)
+  check(
+    animation == nil && abs(view.alpha - 0.5) < 0.125, "mounted paused midway shows \(view.alpha)")
   show(running, startingIn: -200)
   begins(in: -0.2, "a view that mounts late")
   let first = animation

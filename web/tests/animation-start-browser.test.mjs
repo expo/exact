@@ -3,7 +3,7 @@ import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {publishedPage} from './support/browser.mjs';
+import {publishedPage, withBrowserApp} from './support/browser.mjs';
 
 setDefaultTimeout(60_000);
 // A note crosses the playhead, where its offset is zero, half way through its animation.
@@ -48,12 +48,24 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       copyFileSync(new URL('../../apps/hello/app.json', import.meta.url), join(source, 'app.json'));
       writeFileSync(join(source, 'app.contract'), app);
       browser = await suiteBrowser(engine);
-      const page = await publishedPage(source, join(folder, 'site'), browser, {flags: mode === 'development' ? ['--dev'] : []});
+      // A prerendered page can wait a long time between navigation and its first session.
+      const delayed = mode === 'development';
+      const page = await publishedPage(source, join(folder, 'site'), browser, delayed ? {
+        flags: ['--dev'],
+        init: () => Object.defineProperty(document, 'prerendering', {value: true, configurable: true}),
+      } : {});
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
+      if (delayed) {
+        await page.waitForFunction(() => performance.now() > 200);
+        await page.evaluate(() => {
+          delete document.prerendering;
+          document.dispatchEvent(new Event('prerenderingchange'));
+        });
+      }
       // How far the note is from its place at the time of the frame, in milliseconds.
       const drift = atMs => page.evaluate(atMs => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
-        const start = Number(document.querySelector('[data-testid=start]').textContent);
+        const start = document.body._exactClockOrigin + Number(document.querySelector('[data-testid=start]').textContent);
         const x = parseFloat(getComputedStyle(document.querySelector(`[data-testid=note-${atMs}]`)).translate);
         done({x, late: start + atMs - x * 5 - document.timeline.currentTime, clock: performance.now() - document.timeline.currentTime});
       }))), atMs);
@@ -117,3 +129,59 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
     }
   });
 }
+
+test('a start can be absent, set and cleared without another optional attribute', () =>
+  withBrowserApp('clock', async (folder, browser) => {
+    copyFileSync(new URL('../../apps/hello/app.json', import.meta.url), join(folder, 'app.json'));
+    writeFileSync(join(folder, 'app.contract'), `keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  state start: number? = none
+  action play:
+    start = some(performanceNow())
+  action stop:
+    start = none
+  view:
+    column:
+      button "Play" testId="play" press=play
+      button "Stop" testId="stop" press=stop
+      box testId="note" animation="fade 10s linear both" -exact-animation-start-time=start
+`);
+    const page = await publishedPage(folder, join(folder, 'site'), browser, {
+      init: () => {
+        window.errors = [];
+        addEventListener('error', event => window.errors.push(event.message));
+      },
+    });
+    const note = page.getByTestId('note');
+    expect(await note.getAttribute('data-exact-start')).toBeNull();
+    await page.getByTestId('play').click();
+    await page.waitForFunction(() => document.querySelector('[data-exact-start]'));
+    const before = await note.evaluate(el => el.getAnimations()[0].startTime);
+    await page.getByTestId('stop').click();
+    expect(await note.getAttribute('data-exact-start')).toBeNull();
+    expect(await note.evaluate(el => el.getAnimations()[0].startTime)).toBe(before);
+    await note.evaluate(el => el.setAttribute('data-exact-start', 'Infinity'));
+    expect(await page.evaluate(() => window.errors)).toEqual([]);
+  }));
+
+test('a static page keeps literal milliseconds and starts paused animations in place', () =>
+  withBrowserApp('literal', async (folder, browser) => {
+    copyFileSync(new URL('../../apps/hello/app.json', import.meta.url), join(folder, 'app.json'));
+    writeFileSync(join(folder, 'app.contract'), `keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    column:
+      box testId="note" animation="fade 1s" -exact-animation-start-time=16777217
+      box testId="later" animation="fade 1s forwards paused" -exact-animation-start-time=60000
+      box testId="mid" animation="fade 100s linear forwards paused" -exact-animation-start-time=-50000
+`);
+    const page = await publishedPage(folder, join(folder, 'site'), browser);
+    const opacity = id => page.getByTestId(id).evaluate(el => Number(getComputedStyle(el).opacity));
+    expect(await opacity('later')).toBe(1);
+    expect(await opacity('mid')).toBeCloseTo(0.5, 2);
+    expect(await page.getByTestId('note').getAttribute('data-exact-start')).toBe('16777217');
+  }));

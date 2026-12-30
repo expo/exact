@@ -802,15 +802,18 @@ fn gestures_select_measurement_and_feedback_independently() {
 #[test]
 fn only_a_start_time_links_the_clock_of_animations() {
     use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
-    for (style, reloadable, expected) in [
-        ("", false, false),
-        (" -exact-animation-start-time=500", false, true),
-        ("", true, true),
+    let start = " -exact-animation-start-time=500";
+    for (animation, style, reloadable, expected) in [
+        ("animation", "", false, false),
+        ("animation", start, false, true),
+        ("-exact-exit-animation", start, false, false),
+        ("animation", "", true, true),
     ] {
         let plan = contract::compile(&format!(
-            "keyframes fade:\n  from opacity=0\ncomponent App:\n  view:\n    box animation=\"fade 1s\"{style}\n"
+            "keyframes fade:\n  from opacity=0\ncomponent App:\n  view:\n    box {animation}=\"fade 1s\"{style}\n"
         ))
         .unwrap();
+        assert_eq!(crate::selection::clock(&plan), animation == "animation");
         let mut sources = Vec::new();
         let hooks = select_opt_in_hosts(
             &plan,

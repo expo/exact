@@ -1151,7 +1151,10 @@ final class MotionHost: NSObject {
       case .completedImmediately:
         state.completedSpecs.insert(idx)
         holdsPose = spec.fillsAfter
-      case .paused, .none:
+      case .paused:
+        if startsAt != nil { state.pausedTimes[idx] = time }
+        return false
+      case .none:
         return false
       }
       if holdsPose && !state.superseded.isEmpty {

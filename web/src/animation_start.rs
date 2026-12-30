@@ -1,5 +1,4 @@
-//! `-exact-animation-start-time`: the start of an element's animations on the clock of
-//! `performanceNow()`, which is the clock of the document's timeline.
+//! A session starts at its own point on the document timeline (LLP 1055.003).
 
 use crate::{plan::Plan, scroll_start::BoxScript};
 use exact_kernel_style::StyleId;
@@ -18,5 +17,5 @@ pub(crate) const SCRIPT: BoxScript = BoxScript {
         })
     },
     added: "const starts=new MutationObserver(find);starts.observe(root,{childList:true,subtree:true,attributeFilter:['data-exact-start','style','class']});",
-    ended: "starts.disconnect();",
+    ended: "starts.disconnect();document.removeEventListener('prerenderingchange',begin);",
 };

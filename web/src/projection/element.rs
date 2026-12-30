@@ -384,10 +384,11 @@ pub(super) fn open(
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
     }
     if node.style.mask.has(StyleId::AnimationStartTime) {
-        let (name, start) = (
-            crate::animation_start::ATTRIBUTE,
-            node.style.animation_start_time,
-        );
+        let name = crate::animation_start::ATTRIBUTE;
+        // Read literal milliseconds before the style's single-precision conversion.
+        let start = crate::mode::style(plan, &authored, StyleId::AnimationStartTime)
+            .and_then(|b| crate::plan::scalar_literal(plan, b.expr)?.as_number())
+            .unwrap_or(f64::from(node.style.animation_start_time));
         attrs.push_str(&format!(" {name}=\"{start}\""));
     }
     if plan.facts.motion.scopes_drags(plan, site) {
