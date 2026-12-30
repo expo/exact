@@ -202,6 +202,10 @@ fn main() {
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
+    println!("cargo:rustc-check-cfg=cfg(exact_world_motion)");
+    if general || enabled("APPLE_WORLD") || enabled("ANDROID_WORLD") {
+        println!("cargo:rustc-cfg=exact_world_motion");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_live_streams)");
     let streams = development || env::var_os("CARGO_FEATURE_EVENT_STREAMS").is_some();
     if (general && streams) || enabled("EVENT_STREAMS") {

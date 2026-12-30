@@ -24,7 +24,7 @@ pub(crate) fn name_sends(file: &mut File) {
     }
 }
 
-/// One refusal for each such `send` that can run on a host other than the web.
+/// Refuse calls without a host or a game to answer them.
 pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
     let asks = plan
         .sources
@@ -33,6 +33,8 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
     if target == "web" || !asks {
         return Vec::new();
     }
+    let mobile = matches!(target, "ios" | "android");
+    let manifest = map.and_then(SourceMap::admitted_manifest);
     let mut calls = Vec::new();
     for (id, action) in plan.actions.iter().enumerate() {
         let body = plan.code_at(action.body);
@@ -42,16 +44,37 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
         calls.extend(ops.iter().enumerate().filter_map(|(at, op)| {
             let sends =
                 op.op == Opcode::Send && plan.str(StrId(op.args[1] as u32)) == PERMISSION_SEND;
-            (sends && !skips_command(plan, &ops, at, target))
-                .then_some((ActionsId(id as u32), op.pc))
+            if !sends || skips_command(plan, &ops, at, target) {
+                return None;
+            }
+            if mobile {
+                let (manifest, _) = manifest?;
+                // A mutation key may come between the two literal arguments and Send.
+                let canvas = ops[..at].windows(2).rev().find_map(|pair| {
+                    let literal = |i: usize| {
+                        let arg = &pair[i];
+                        (arg.op == Opcode::Str).then(|| plan.str(StrId(arg.args[0] as u32)))
+                    };
+                    (literal(0)? == "accelerometer")
+                        .then(|| literal(1))
+                        .flatten()
+                });
+                if canvas.is_some_and(|name| manifest.json["worlds"].get(name).is_some()) {
+                    return None;
+                }
+            }
+            Some((ActionsId(id as u32), op.pc))
         }));
     }
     if calls.is_empty() {
         return Vec::new();
     }
     let sites = calls.iter().filter_map(|&(id, pc)| map?.command(id, pc));
+    if mobile {
+        return refused_at(sites, "permission-target", "For `requestPermission(\"accelerometer\", …)`, declare the canvas name under `worlds` in app.json with the game's package.");
+    }
     let message = format!(
-        "`{target}` does not answer `requestPermission(\"accelerometer\", …)`, which a browser needs before a game can take a shake. Call it only where the `platform` field of `exactPage()` is `\"web\"`."
+        "`{target}` does not answer `requestPermission(\"accelerometer\", …)`. Use the `platform` field of `exactPage()` to call it only on `\"web\"`, `\"ios\"` or `\"android\"`."
     );
     refused_at(sites, "permission-target", &message)
 }

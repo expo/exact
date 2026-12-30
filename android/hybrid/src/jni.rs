@@ -1193,6 +1193,20 @@ session_jni!(Java_exact_android_Native_setSurfaceRecord(
     u8::from(session.set_surface_record(&target, &payload))
 });
 
+#[cfg(exact_android_world)]
+session_jni!(Java_exact_android_WorldMotionNative_pending(
+    _env, session: &Session
+) -> JBoolean, fallback(0) {
+    u8::from(session.engine.motion_target().is_some())
+});
+
+#[cfg(exact_android_world)]
+session_jni!(Java_exact_android_WorldMotionNative_answer(
+    _env, session: &mut Session, ready: JBoolean, available: JBoolean,
+) -> (), fallback(()) {
+    session.engine.answer_motion((ready != 0).then_some(available != 0));
+});
+
 session_jni!(Java_exact_android_Native_takeSurfaceMessage(
     env, session: &mut Session
 ) -> JObjectArray, fallback(ptr::null_mut()) {

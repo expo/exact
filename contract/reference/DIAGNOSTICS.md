@@ -11448,7 +11448,8 @@ This plan is for another platform. Rebuild it for ….
 ### `permission-target`
 
 ```text
-`…` does not answer `requestPermission("accelerometer", …)`, which a browser needs before a game can take a shake. Call it only where the `platform` field of `exactPage()` is `"web"`.
+For `requestPermission("accelerometer", …)`, declare the canvas name under `worlds` in app.json with the game's package.
+`…` does not answer `requestPermission("accelerometer", …)`. Use the `platform` field of `exactPage()` to call it only on `"web"`, `"ios"` or `"android"`.
 ```
 
 ### `screenshot-target`

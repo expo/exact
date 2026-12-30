@@ -234,24 +234,36 @@ send first thing in the action of a press:
 ```contract
 component App:
   mutation answer as shape string
+  action roll:
+    postMessage("roll", "world")
   action allow:
     send answer = requestPermission("accelerometer", "world")
   view:
     column:
-      canvas surface=world() width=320 height=180 aria-label="Dice"
+      canvas surface=world() width="100%" height=400
+      button "Roll" press=roll
       button "Shake to roll" press=allow disabled=pending(answer)
-      if failed(answer) || (answer ?? "granted") != "granted":
-        text "Use the Roll button instead."
+      if (answer ?? "") == "denied":
+        text "Shake is off because motion was not allowed."
+      if (answer ?? "") == "unavailable":
+        text "This device has no motion sensor."
 ```
 
-`answer` takes one of the words in the table above. The mutation fails if the
-game is not ready, and if its canvas leaves the page before the player answers.
-A canvas that leaves also stops the sensor. If `app.ts` exports a function
-named `requestPermission`, rename it: a `send` whose first argument is
-`"accelerometer"` is always this question.
+On iOS and Android, name the game under `worlds` in `app.json`. The same
+call checks for an accelerometer without asking the player or starting a
+listener. It answers `"granted"` if the device has one
+and `"unavailable"` otherwise. Only a browser can answer `"denied"`. Keep the
+Roll button available in all three cases.
 
-Grant the sensor in `app.json`, and say in `strings/en.json` why the app reads
-it (`{"purpose.motion": "Shake the phone to roll the dice."}`):
+The mutation fails if the game is not ready or its canvas leaves before the
+answer. For desktop builds, use the `platform` field of `exactPage()` to
+limit the call to `"web"`, `"ios"` and `"android"`.
+
+If `app.ts` exports a function named `requestPermission`, rename it. A `send`
+with `"accelerometer"` first uses the built-in operation.
+
+For the web, grant the sensor in `app.json`. Give the reason in
+`strings/en.json` as `{"purpose.motion": "Shake the phone to roll the dice."}`.
 
 ```json
 {
@@ -267,10 +279,6 @@ and frames of its own origin read motion. Without it, the policy turns motion
 off, and `exact check web` names the line to add. `web/serve/serve.mjs` sends
 the policy. On another server, send the `permissions_policy` that the build
 reports with each HTML page.
-
-iOS and Android ask nothing before a game takes a shake, and `exact check`
-refuses the call there. In an app for those hosts as well, put the `send` and
-its button under `if page.platform == "web":`, where `page` is `exactPage()`.
 
 ## Include extra files
 

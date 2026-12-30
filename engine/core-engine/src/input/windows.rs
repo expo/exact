@@ -111,6 +111,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Keep the texts for canvases, before a display drains the commands of the turn.
     fn collect_surface_messages(&mut self) {
+        #[cfg(exact_world_motion)]
+        self.collect_motion();
         let Some(session) = self
             .session
             .as_mut()
@@ -122,10 +124,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             session.drain_command_overloads(|name, arity| name == "postMessage" && arity == 2)
         {
             if let (Some(text), Some(target)) = (args[0].as_str(), args[1].as_str()) {
-                self.window.surface_messages.push(crate::SurfaceMessage {
-                    target: target.to_owned(),
-                    text: text.to_owned(),
-                });
+                self.window
+                    .surface_messages
+                    .push(crate::data::SurfaceCommand::Post(crate::SurfaceMessage {
+                        target: target.to_owned(),
+                        text: text.to_owned(),
+                    }));
             }
         }
     }

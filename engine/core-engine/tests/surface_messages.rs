@@ -589,3 +589,48 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
         }
     }
 }
+
+#[test]
+fn motion_answers_only_the_canvas_that_asked() {
+    use exact_engine_api::Calls;
+    let source = r#"component App:
+  state shown = true
+  mutation answer as shape string
+  action ask:
+    send answer = requestPermission("accelerometer", "world")
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      if shown:
+        canvas surface=world() width=80 height=48 testId="game"
+      button "Shake" press=ask testId="ask"
+      button "Toggle" press=toggle testId="toggle"
+      text (failed(answer) ? "failed" : answer ?? "waiting") testId="answer"
+"#;
+    for (sensor, replace, expected) in [
+        (Some(true), false, "granted"),
+        (Some(false), false, "unavailable"),
+        (None, false, "failed"),
+        (Some(true), true, "failed"),
+    ] {
+        let mut engine = boot_plan(contract::compile(source).unwrap());
+        let game = node(&mut engine, "game");
+        tap(&mut engine, "ask");
+        assert!(engine.take_calls().is_empty());
+        assert_eq!(engine.motion_target(), Some(Some(game)));
+        if replace {
+            tap(&mut engine, "toggle");
+            tap(&mut engine, "toggle");
+            assert_eq!(engine.motion_target(), Some(None));
+        }
+        assert!(engine.answer_motion(sensor));
+        assert!(!engine.answer_motion(sensor));
+        present(&mut engine);
+        let node = node(&mut engine, "answer");
+        let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
+            panic!("missing answer");
+        };
+        assert_eq!(texts.join(""), expected);
+    }
+}

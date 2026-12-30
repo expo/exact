@@ -229,6 +229,8 @@ internal class CanvasSurface(
  * holds a game.
  */
 internal class ExactWorldHost {
+    fun answerMotion(session: Long): Boolean = false
+
     private class Mounted(val row: ShownSurface) {
         lateinit var surface: ExactAppSurface
         lateinit var view: CanvasSurface
