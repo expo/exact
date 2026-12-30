@@ -807,9 +807,10 @@ impl App {{
           print("WATCH_OK:" + texts.joined(separator: "|"))
           return
         }}
-        if !pressed, let button = frame.items.first(where: {{ $0.title == "Keep" }}) {{
+        if !pressed, let target = frame.items.first(where: {{ $0.title == "Keep" }})?.target {{
           pressed = true
-          if let next = try await driver.send(.press(button.target)) {{ frame = next }}
+          if let next = try await driver.send(.press(target)) {{ frame = next }}
+          if let next = try await driver.send(.shown(frame.ack)) {{ frame = next }}
           continue
         }}
       }}
