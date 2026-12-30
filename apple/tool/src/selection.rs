@@ -1206,6 +1206,10 @@ pub fn markdown_labels(plan: &Plan) -> bool {
         })
 }
 
+pub fn text_decorations(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::node_has(plan, NodeType::Text, PropId::Decorations)
+}
+
 pub fn numerals(plan: &Plan) -> bool {
     selects_style(plan, |style| style == StyleId::ContentTransition)
 }
@@ -1219,6 +1223,7 @@ pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
     // Each paragraph passes its language with the attributes of its text.
     if markdown_labels(plan)
+        || text_decorations(plan)
         || grouped_labels(plan)
         || exact_core_plan::needs_system_spacing(plan)
         || exact_core_plan::text_language(plan)

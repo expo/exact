@@ -402,7 +402,10 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
         sources.swift(self.field_decorations, "controls/FieldSpans");
-        sources.swift(self.field_decorations, "controls/DecoratedField");
+        sources.swift(
+            self.field_decorations && self.field,
+            "controls/DecoratedField",
+        );
         sources.swift(
             self.field_decorations && self.textarea,
             "controls/DecoratedTextArea",

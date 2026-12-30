@@ -1030,7 +1030,7 @@ struct HistoryPop {
         let field = [
             (self.field, "fieldFace(id);"),
             (
-                self.field_decorations,
+                self.field_decorations && self.field,
                 " (views[id] as? UITextField)?.applyDecorations();",
             ),
             (

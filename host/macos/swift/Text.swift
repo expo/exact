@@ -1038,6 +1038,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
             attr, from: start, to: end, label: label, ink: ink, baseline: baseline, in: ctx)
         } else {
           ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
+          drawHighlights(label.runs, line, in: ctx)
           drawAtoms(line, rect, ctx)
           CTLineDraw(line, ctx)
         }
@@ -1291,3 +1292,5 @@ class SceneBitmapView: SceneDrawingView {
 @MainActor @inline(__always) private func hoverHit<T>(_: T, _: NSPoint) -> Bool { false }
 
 @inline(__always) private func hasSpacedRun<T>(_: T) -> Bool { false }
+
+@inline(__always) private func drawHighlights<T>(_: T, _: CTLine, in _: CGContext) {}

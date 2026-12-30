@@ -922,6 +922,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sources.swift(
             hooks.button
                 || hooks.field
+                || hooks.field_decorations
                 || hooks.select_control
                 || hooks.colour_scopes
                 || hooks.hrefs

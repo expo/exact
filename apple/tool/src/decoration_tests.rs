@@ -120,3 +120,34 @@ fn both_apple_links_paint_single_line_fields_and_require_an_input_handler() {
         );
     }
 }
+
+#[test]
+fn text_decorations_link_on_apple_without_a_field() {
+    let source = include_str!("../tests/fields/highlights.contract");
+    let (app, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, app.path(), false).unwrap();
+    for emit in [link::emit_uikit, link::emit_appkit] {
+        let output = emit(&plan, false, false, true, false).unwrap();
+        assert!(output.contains("\"found\") => Some([2,"));
+    }
+    use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, UIKit};
+    let error = link::check_decorations(&plan, AndroidCanvas).unwrap_err();
+    assert!(
+        error.contains("`decorations`") && error.contains("`text`"),
+        "{error}"
+    );
+    for (style, reason) in [
+        (r#"text-align="justify""#, "Tier-2"),
+        (r#"writing-mode="vertical-rl""#, "writing-mode"),
+    ] {
+        let (_, styled) =
+            compile_ios_plan(&source.replace("text line", &format!("text line {style}")));
+        for host in [AppKit, UIKit] {
+            let error = link::check_decorations(&styled, host).unwrap_err();
+            assert!(
+                error.contains("decorations") && error.contains(reason),
+                "{error}"
+            );
+        }
+    }
+}

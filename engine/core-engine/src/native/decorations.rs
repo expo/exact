@@ -1,4 +1,4 @@
-use super::{insert, PropId, Properties, Sides, StringProperty};
+use super::{insert, PropId, Properties, Sides};
 use crate::carried::owned_text;
 use exact_core_plan::ColumnLink;
 use exact_scene::{FieldDecorations, FieldSpan};
@@ -11,6 +11,7 @@ pub(crate) fn publish(
     node: u32,
     props: &Properties,
     columns: Option<&ColumnLink>,
+    displayed: &str,
 ) -> Result<(), String> {
     let Some(columns) = columns else {
         return Ok(());
@@ -28,11 +29,7 @@ pub(crate) fn publish(
             range: Range { start, end },
         })
         .collect();
-    let record = Decorations { value, spans };
-    let resolved = match props.string(StringProperty::Value) {
-        Some(source) => source.with_str(|text| record.resolve(text)),
-        None => record.resolve(""),
-    };
+    let resolved = Decorations { value, spans }.resolve(displayed);
     let mut wire = Vec::new();
     let mut paints = BTreeMap::new();
     for span in resolved.spans {

@@ -76,6 +76,7 @@ import UIKit
       return
     }
     checkPaint(area, expected.paint)
+    if (stage == 0 && lineStep == 5) || stage == 9 { checkLabels(host, showing: stage == 0) }
     if let caret = expected.caret, area.selectedRange != NSRange(location: caret, length: 0) {
       failures.append("stage \(stage) caret \(area.selectedRange)")
     }
@@ -167,6 +168,33 @@ import UIKit
     stage += 1
     attempts = 0
     later()
+  }
+
+  private func checkLabels(_ host: SessionView, showing: Bool) {
+    let line = "The quick brown fox"
+    let label = host.views.values.compactMap { $0 as? UILabel }.first { $0.text == line }
+    let reader = host.views.values.compactMap { $0 as? UITextView }.first { $0.text == line }
+    guard let plain = label?.attributedText, let rich = reader?.attributedText,
+      reader?.isEditable == false
+    else {
+      failures.append("missing label or selectable paragraph")
+      return
+    }
+    let traits = host.traitCollection
+    let yellow = controlColour(0xffdd_88ff, 0xffdd_88ff).resolvedColor(with: traits)
+    for text in [plain, rich] {
+      var range = NSRange()
+      let color =
+        text.attribute(
+          .backgroundColor, at: 4, longestEffectiveRange: &range,
+          in: NSRange(location: 0, length: text.length)) as? UIColor
+      if showing
+        ? color?.resolvedColor(with: traits) != yellow
+          || range != NSRange(location: 4, length: 5) : color != nil
+      {
+        failures.append("stage \(stage) wrong label highlight at \(range)")
+      }
+    }
   }
 
   private func checkLine(_ host: SessionView) {

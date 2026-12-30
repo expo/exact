@@ -605,3 +605,14 @@ fn hover_reports_the_pointer() {
         );
     }
 }
+
+#[test]
+#[ignore = "draws a label and a selectable paragraph in an AppKit window"]
+fn text_decorations_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "Highlights",
+        include_str!("../../../../apple/tool/tests/fields/highlights.contract"),
+        include_str!("HighlightsWindow.swift"),
+    );
+}

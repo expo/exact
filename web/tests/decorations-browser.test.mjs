@@ -196,6 +196,13 @@ test('a check names what a host cannot paint',()=>{
     for(const host of ['web','ios','macos','android'])expect(check(host,italic)).toBe('');
     for(const host of ['linux','windows'])expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`/);
     expect(check('web',italic.replace('textarea value','input value'))).toMatch(/An `input` has one font/);
+    const label=area.replace('textarea value=note input=typed aria-label="Note"','text note');
+    for(const host of ['web','ios','macos'])expect(check(host,label)).toBe('');
+    for(const host of ['android','linux','windows'])expect(check(host,label)).toMatch(/`decorations`/);
+    expect(check('web',label.replace('decoration mention','decoration mention font-weight=700')))
+      .toMatch(/Remove `font-weight`/);
+    expect(check('ios',label.replace('text note decorations=', 'text:\n          text note decorations=')))
+      .toMatch(/outside an inline run/);
     const unset=code(SOURCE,{style:'font-style="unset"'});
     for(const [host,contract] of [['web',unset.replace('textarea id','input id')],['ios',unset]])
       expect(check(host,contract)).toBe('');
@@ -571,3 +578,30 @@ test('a browser without ranges in fields shows an ordinary field',()=>open(sourc
   expect(await page.getByTestId('out').textContent()).toBe('hi @sam 🌊ok');
   expect(await page.evaluate(()=>CSS.highlights.size)).toBe(0);
 },{init:()=>{for(const kind of [HTMLInputElement,HTMLTextAreaElement])delete kind.prototype.createValueRange;}}),30000);
+
+test('text highlights cross Markdown runs and clear without replacing the selection',()=>open(`decoration found background-color="#ffe08a"
+component App:
+  state showing = true
+  derive line = "🌊 The quick brown fox"
+  derive mark = TextDecorationSpan(name="found", start=7, end=12)
+  derive paint = TextDecorations(value=line, spans=showing ? [mark] : [])
+  action clear:
+    showing = false
+  view:
+    column:
+      text line decorations=paint
+      text "🌊 The **qui**ck brown fox" user-select="text" markup="markdown" decorations=paint
+      button "Clear" press=clear
+`,async page=>{
+  const marks=()=>page.evaluate(()=>[...CSS.highlights.values()].flatMap(set=>[...set].map(String)));
+  expect(await marks()).toEqual(['quick','quick']);
+  await page.evaluate(()=>{
+    const ranges=[...CSS.highlights.values()].flatMap(set=>[...set]);
+    const selection=getSelection();
+    selection.removeAllRanges();
+    selection.addRange(ranges.find(r=>r.startContainer!==r.endContainer).cloneRange());
+    document.querySelector('button').click();
+  });
+  await until(async()=>!(await marks()).length,'clear both highlights');
+  expect(await page.evaluate(()=>getSelection().toString())).toBe('quick');
+}));
