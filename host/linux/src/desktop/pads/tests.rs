@@ -89,9 +89,12 @@ async fn use_a_controller() {
     }
     assert!(hidden());
 
-    // X follows A through one queue. When it has counted, A has counted as often as it will.
+    // Neither the hidden button of B hears it nor the one in the closed dialog. A follows B
+    // through one queue.
     press(&mut pad, 0x131);
     press(&mut pad, BTN_SOUTH);
+    hand.shows("1 good, 0 again").await;
+    // When X has counted, A has counted as often as it will.
     press(&mut pad, BTN_NORTH);
     hand.shows("1 good, 1 again").await;
 

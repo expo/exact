@@ -132,12 +132,19 @@ pub(in crate::desktop) fn wait_for_focus(window: &Window) {
         let mut xdotool = std::process::Command::new("xdotool");
         focus = Some(xdotool.args(search).arg("windowfocus").spawn().unwrap());
     }
-    let mut asking = || (focus.as_mut()).is_some_and(|x| x.try_wait().unwrap().is_none());
-    while asking() || !window.is_active() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "window did not activate"
-        );
+    loop {
+        let ended = focus.as_mut().map(|x| x.try_wait().unwrap());
+        if let Some(Some(status)) = ended {
+            assert!(status.success(), "xdotool: {status}");
+        }
+        if ended != Some(None) && window.is_active() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            // It waits forever for a window that does not show.
+            focus.map(|mut x| x.kill());
+            panic!("window did not activate");
+        }
         composition::wait_for_editor_frame(window);
     }
 }

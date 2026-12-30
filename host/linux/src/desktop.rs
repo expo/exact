@@ -407,12 +407,6 @@ impl WindowState {
             .unwrap_or_default();
         self.groups.groups.hold(&controls, frame.dialog.is_some());
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
-        let stays = |t| controls.iter().any(|c| c.target == t && c.enabled);
-        if !recover && focused.is_some_and(|t| !stays(t)) {
-            // The action's own `focus` comes once the frame is drawn. Until then GTK would give
-            // the focus to the next control, and scroll to it.
-            gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
-        }
         let replacements = focused
             .filter(|_| recover && !modal_changed)
             .and_then(|t| recovery::replacements(&old, t, &controls));
@@ -706,6 +700,13 @@ impl WindowState {
             motion.lose(&frame.lost);
         }
         self.leave(&mut old, frame.visits, &folded);
+        if focused.is_some_and(|t| !self.widgets.contains_key(&t))
+            && native::aim::focuses(&aim, &self.widgets)
+        {
+            // The action's own `focus` comes once the frame is drawn. Until then GTK would give
+            // the focus to the next control, and scroll to it.
+            gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+        }
         let selected = (!self.parked.is_empty())
             .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
         let kept = self.parked.values().map(|n| &n.widget);

@@ -35,6 +35,16 @@ pub(in crate::desktop) fn bind(
         .collect()
 }
 
+/// Whether a `focus` names an element that can take the focus. A text without a tab stop cannot.
+pub(in crate::desktop) fn focuses(
+    aims: &[(Target, Aimed)],
+    widgets: &HashMap<Target, Native>,
+) -> bool {
+    let takes = |w: &Widget| editor(w).is_some() || stop(w).is_some();
+    let mut aims = aims.iter().filter(|(_, how)| matches!(how, Aimed::Focus));
+    aims.any(|(target, _)| widgets.get(target).is_some_and(|n| takes(&n.widget)))
+}
+
 pub(in crate::desktop) enum Request {
     Focus(Widget),
     ScrollBy(ScrolledWindow, [f32; 2]),
