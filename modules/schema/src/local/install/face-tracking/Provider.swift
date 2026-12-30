@@ -9,25 +9,30 @@ final class FaceTrackingModule: ExactModule {
   private(set) var capture: ARSession?
   private(set) var latest: (time: Double, values: SIMD64<Float>)?
   private var generation = 0
+  private var starting = false
   private var closed = false
 
   func startFaceTracking(
     context call: CallContext, args: LocalFaceTracking_StartFaceTrackingArgs
   ) async throws -> Bool {
+    if starting || capture != nil { return true }
     guard !closed, ARFaceTrackingConfiguration.isSupported,
       let format = ARFaceTrackingConfiguration.supportedVideoFormats
         .filter({ $0.framesPerSecond <= 60 }).max(by: { $0.framesPerSecond < $1.framesPerSecond })
     else { return false }
-    generation += 1
+    starting = true
     let ticket = generation
+    defer {
+      if ticket == generation { starting = false }
+    }
     guard try await context.request(.camera, for: call), ticket == generation else { return false }
     try Task.checkCancellation()
-    if capture != nil { return true }
     let config = ARFaceTrackingConfiguration()
     config.videoFormat = format
     let session = ARSession()
     capture = session
     reader.owner = self
+    session.delegateQueue = .main
     session.delegate = reader
     session.run(config)
     return true
@@ -46,10 +51,12 @@ final class FaceTrackingModule: ExactModule {
 
   fileprivate func stop() {
     generation += 1
-    capture?.delegate = nil
-    capture?.pause()
+    starting = false
+    guard let session = capture else { return }
     capture = nil
-    latest = nil
+    session.delegate = nil
+    session.pause()
+    receive(nil, at: latest?.time ?? 0)
   }
 
   fileprivate func receive(_ values: SIMD64<Float>?, at time: Double) {
@@ -57,7 +64,6 @@ final class FaceTrackingModule: ExactModule {
   }
 }
 
-// ARSession delivers on the main queue when delegateQueue is nil.
 @MainActor final class FaceReader: NSObject, @preconcurrency ARSessionDelegate {
   weak var owner: FaceTrackingModule?
   private static let locations: [ARFaceAnchor.BlendShapeLocation] = [
@@ -87,6 +93,11 @@ final class FaceTrackingModule: ExactModule {
       }
       func write(_ matrix: simd_float4x4, at offset: Int) {
         let rotation = simd_quatf(matrix).normalized.vector
+        guard rotation.x.isFinite, rotation.y.isFinite, rotation.z.isFinite, rotation.w.isFinite
+        else {
+          values[offset + 3] = 1
+          return
+        }
         for i in 0..<4 { values[offset + i] = rotation[i] }
       }
       write(face.transform, at: 52)

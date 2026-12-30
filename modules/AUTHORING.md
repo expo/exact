@@ -225,15 +225,25 @@ call fails or the user declines.
 - Import `use { startFaceTracking, stopFaceTracking } from "local/face-tracking"`.
   Release any camera preview first. From a button action, use
   `send started = startFaceTracking()` with `mutation started as shape bool`.
-  False means no session started. Offer manual controls on unsupported devices
-  or after denial. Call `stopFaceTracking()` when leaving the avatar.
+  A second start returns true while permission is pending or capture is active.
+  Use the first call’s result to check whether capture started. Offer manual
+  controls on unsupported devices or after denial.
+  Call `stopFaceTracking()` when leaving the avatar.
   After an interruption or failure, start again from a press.
-- Connect your Swift renderer in `FaceTrackingModule.receive` in
-  `modules/face-tracking/ios/Provider.swift`. ARKit calls the delegate on the
-  main queue at the available rate up to 60 frames per second. Keep this
-  callback short. For example, pass `values?[24] ?? 0` to your avatar’s jaw
-  control. A missing sample means the face is out of view. For a binary input
-  queue, copy the bytes of the unwrapped `values` with `withUnsafeBytes(of:)`
+- Edit the installed file `modules/face-tracking/ios/Provider.swift`. Give
+  `FaceTrackingModule` a reference to your renderer and replace the body of
+  `receive(_:at:)` with these lines, adapting the method names to your renderer.
+
+  ```swift
+  latest = values.map { (time, $0) }
+  guard let values else { return renderer.reset() }
+  renderer.update(values, at: time)
+  ```
+
+  Keep this callback short. It runs on the main queue at up to 60 frames per
+  second. Reset the avatar when the face leaves view or capture ends. Ignore
+  the timestamp on reset. For a binary input queue, copy the bytes of the
+  unwrapped `values` with `withUnsafeBytes(of:)`
   before returning. Use `time` for the frame timestamp in seconds.
   The 256 bytes are 64 little-endian floats. Slots 0–51 are weights in
   `FaceReader.locations` order, each from zero to one. Slots 52–55 give the

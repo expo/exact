@@ -1337,10 +1337,27 @@ import ExactAppIcon
 #[cfg(target_os = "macos")]
 #[test]
 fn face_tracking_delivers_native_frames() {
-    run_provider(
-        include_str!("../../../tests/FaceTracking.swift"),
-        &provider_source("face-tracking").replace("import ARKit", ""),
-    );
+    let fixture = include_str!("../../../tests/FaceTracking.swift");
+    let provider = provider_source("face-tracking")
+        .replace("import ARKit", "")
+        .replace(
+            "latest = values.map { (time, $0) }",
+            r#"latest = values.map { (time, $0) }
+    guard let values else { return renderer.reset() }
+    renderer.update(values, at: time)"#,
+        );
+    run_provider(fixture, &provider);
+    for (from, to) in [
+        (
+            "write(face.leftEyeTransform, at: 56)\n      write(face.rightEyeTransform, at: 60)",
+            "write(face.rightEyeTransform, at: 56)\n      write(face.leftEyeTransform, at: 60)",
+        ),
+        ("try Task.checkCancellation()", ""),
+    ] {
+        assert_eq!(provider.matches(from).count(), 1);
+        let (_dir, mut program) = build_provider(fixture, &provider.replace(from, to));
+        assert!(!program.output().unwrap().status.success(), "{from}");
+    }
 }
 
 #[cfg(target_os = "macos")]

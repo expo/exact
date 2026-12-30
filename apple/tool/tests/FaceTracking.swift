@@ -6,7 +6,19 @@ struct LocalFaceTracking_StartFaceTrackingArgs {}
 struct LocalFaceTracking_StopFaceTrackingArgs {}
 @MainActor class ExactModule {
   var context = Permission()
+  let renderer = Renderer()
   func destroy() {}
+}
+@MainActor final class Renderer {
+  var resets = 0
+  var sample: SIMD64<Float>?
+  func reset() {
+    resets += 1
+    sample = nil
+  }
+  func update(_ values: SIMD64<Float>, at time: Double) {
+    sample = values
+  }
 }
 @MainActor struct Permission {
   enum Grant { case camera }
@@ -29,9 +41,11 @@ protocol ARSessionDelegate: AnyObject {
 }
 @MainActor final class ARSession {
   weak var delegate: ARSessionDelegate?
+  var delegateQueue: DispatchQueue?
   var running = false
   func run(_ configuration: ARFaceTrackingConfiguration) {
     precondition(configuration.videoFormat.framesPerSecond == 60)
+    precondition(delegateQueue === DispatchQueue.main)
     running = true
   }
   func pause() { running = false }
@@ -60,7 +74,7 @@ struct ARFaceAnchor {
   var isTracked = true
   var blendShapes: [BlendShapeLocation: NSNumber] = [:]
   let transform = rotation(0)
-  let leftEyeTransform = rotation(1)
+  var leftEyeTransform = rotation(1)
   let rightEyeTransform = rotation(2)
   static func rotation(_ axis: Int) -> simd_float4x4 {
     var direction = SIMD3<Float>.zero
@@ -84,8 +98,29 @@ struct ARFaceAnchor {
     }
     let retired = try await start()
     precondition(!retired && module.capture == nil)
-    module.context.beforeReply = nil
+    module.context.beforeReply = {
+      withUnsafeCurrentTask { $0?.cancel() }
+    }
+    do {
+      _ = try await Task { @MainActor in try await start() }.value
+      fatalError("Cancelled permission started capture")
+    } catch is CancellationError {
+      precondition(module.capture == nil)
+    }
+    var requests = 0
+    module.context.beforeReply = {
+      requests += 1
+      if requests == 1 {
+        let overlapping = try await start()
+        precondition(overlapping)
+      } else {
+        throw CancellationError()
+      }
+    }
     let started = try await start()
+    let repeated = try await start()
+    precondition(repeated && requests == 1)
+    module.context.beforeReply = nil
     let first = module.capture!
     precondition(started && first.running)
     let delegate = first.delegate as! FaceReader
@@ -114,28 +149,38 @@ struct ARFaceAnchor {
     precondition(
       module.latest!.values[24] == 1 && module.latest!.values[51] == 0
         && module.latest!.values[0] == 0)
+    anchor.leftEyeTransform.columns.0.x = .nan
+    update(2.5)
+    precondition((56..<60).map { module.latest!.values[$0] } == [0, 0, 0, 1])
+    anchor.leftEyeTransform = ARFaceAnchor.rotation(1)
     anchor.isTracked = false
     update(3)
-    precondition(module.latest == nil)
+    precondition(module.latest == nil && module.renderer.resets == 1)
+    anchor.isTracked = true
+    update(3.5)
+    precondition(module.renderer.sample == module.latest!.values)
     try await module.stopFaceTracking(context: CallContext(), args: .init())
     precondition(!first.running && first.delegate == nil)
+    precondition(module.renderer.resets == 2 && module.renderer.sample == nil)
     _ = try await start()
     let second = module.capture!
-    anchor.isTracked = true
     update(4)
     precondition(module.latest == nil && second.running)
     delegate.sessionWasInterrupted(first)
     precondition(second.running)
     delegate.sessionWasInterrupted(second)
     precondition(!second.running && second.delegate == nil)
+    precondition(module.renderer.resets == 3 && module.renderer.sample == nil)
     _ = try await start()
     let third = module.capture!
     delegate.session(third, didFailWithError: CancellationError())
     precondition(!third.running && module.capture == nil)
+    precondition(module.renderer.resets == 4 && module.renderer.sample == nil)
     _ = try await start()
     let last = module.capture!
     module.destroy()
     precondition(!last.running && last.delegate == nil)
+    precondition(module.renderer.resets == 5 && module.renderer.sample == nil)
     let reopened = try await start()
     precondition(!reopened)
   }
