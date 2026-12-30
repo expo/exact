@@ -217,6 +217,7 @@ impl<'a> Instances<'a> {
             });
         }
         let needs = Needs::of(&quad, mask);
+        let opaque = mask == NO_MASK && quad.colour[3] == 255;
         let joins = |last: &Chunk| {
             (last.group, last.fade, last.over) == (group, fade, self.over)
                 && last.needs == needs
@@ -230,6 +231,7 @@ impl<'a> Instances<'a> {
         match self.chunks.last_mut() {
             Some(last) if joins(last) => {
                 last.instances.end = at + 1;
+                last.opaque &= opaque;
                 last.around = None;
                 last.bounds = around(last.bounds, edges);
             }
@@ -242,6 +244,7 @@ impl<'a> Instances<'a> {
                     Needs::Box | Needs::All => Some(quad.hole).filter(|hole| !hole.is_empty()),
                 },
                 instances: at..at + 1,
+                opaque,
                 group,
                 mover: match self.open.first() {
                     Some((fade, ..)) => self.page.fades[*fade].group as usize,

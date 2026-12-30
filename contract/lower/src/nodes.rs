@@ -421,6 +421,7 @@ impl Lowerer<'_> {
         let expanded = composed.as_deref().unwrap_or(expanded);
         self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
+        decorations::check_target(tag, expanded, !in_text && !in_svg && children.is_empty())?;
         svg::check_authored_names(tag, in_svg, expanded)?;
         let lengths = svg::coerce_lengths(tag, in_svg, expanded);
         let expanded = lengths.as_deref().unwrap_or(expanded);

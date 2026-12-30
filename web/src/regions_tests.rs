@@ -310,3 +310,35 @@ fn typed_navigate_handlers_publish_the_selected_route() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn split_scripts_expand_single_use_literals_in_continuation_edits() {
+    let source = r#"routes nav:
+  home "/"
+  second "/second/:id" render=request
+component App:
+  state label = "initial label with more than twenty eight bytes"
+  action change:
+    label = "new label with more than twenty eight bytes"
+  view:
+    column:
+      if top(nav).name == "home":
+        link "Second" href="/second/item"
+      if top(nav).name == "second":
+        link "Home" href="/"
+      button label press=change
+"#;
+    let (dir, built) = crate::tests::build_app(
+        r#"{"app":{"id":"test.store","name":"Store"}}"#,
+        source,
+        false,
+    );
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let path = built.result["regions"]["continuation"].as_str().unwrap();
+    let js = fs::read_to_string(dir.path().join("out").join(path.trim_start_matches('/'))).unwrap();
+    assert!(js.contains("initial label with"));
+    let html = fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+    assert!(html.contains("new label with"));
+    assert!(!html.contains("$ct_"));
+    assert!(!js.contains("$ct_"));
+}

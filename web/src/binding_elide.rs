@@ -30,7 +30,7 @@ pub(crate) fn elide_value_binding(
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
         // A row can compare the entire viewport while this binding reads only its width.
         let norm = if crate::resource::sources::platforms(plan) {
-            crate::derive::inputs(plan, code, scope)?
+            crate::derive::binding_inputs(plan, code, scope, false)?.values
         } else {
             crate::bindings::inputs(plan, vec![code], scope)?
         };
