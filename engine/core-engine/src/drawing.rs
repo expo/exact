@@ -1206,12 +1206,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
 {
     fn take_draws(&mut self) -> Result<Vec<DrawRequest<Self::Capability>>, String> {
+        #[cfg(exact_app_calls)]
+        if let Some(session) = &self.core.session {
+            self.resources.observe(session);
+        }
         self.refresh();
         let Some(session) = &self.core.session else {
             return Ok(vec![]);
         };
-        #[cfg(exact_app_calls)]
-        self.resources.observe(session);
         self.draws.take(
             self.core.view.scene.session(),
             self.incarnation.stamp(),

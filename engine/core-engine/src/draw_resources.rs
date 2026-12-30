@@ -28,6 +28,15 @@ struct Resource {
     stamp: u64,
 }
 
+impl Resource {
+    fn settle(&mut self, name: String, ready: &mut BTreeSet<String>) {
+        self.pending -= 1;
+        if self.pending == 0 {
+            ready.insert(name);
+        }
+    }
+}
+
 impl Resources {
     pub(super) fn new(plan: &Plan, drawers: &[&str]) -> Self {
         let mut out = Self::default();
@@ -67,15 +76,24 @@ impl Resources {
         session: &exact_core_plan::Session<DATA, SELECT>,
     ) {
         let next = session.next_ticket();
-        if next == self.next_ticket {
-            return;
-        }
-        self.next_ticket = next;
-        for (name, resource) in &mut self.resources {
-            if let Some(ticket) = session.resource_ticket(resource.index) {
-                Self::track(&mut self.tickets, &mut self.issued, resource, ticket, name);
+        if next != self.next_ticket {
+            self.next_ticket = next;
+            for (name, resource) in &mut self.resources {
+                if let Some(ticket) = session.resource_ticket(resource.index) {
+                    Self::track(&mut self.tickets, &mut self.issued, resource, ticket, name);
+                }
             }
         }
+        // Hosts can consume cancellations from the turn without calling take_cancelled.
+        let resources = &mut self.resources;
+        self.tickets.retain(|&ticket, name| {
+            let resource = resources.get_mut(name).unwrap();
+            if session.resource_ticket(resource.index) == Some(ticket) {
+                return true;
+            }
+            resource.settle(std::mem::take(name), &mut self.ready);
+            false
+        });
     }
 
     #[allow(dead_code)]
@@ -111,12 +129,10 @@ impl Resources {
     #[allow(dead_code)]
     pub(super) fn settled(&mut self, ticket: Ticket) {
         if let Some(name) = self.tickets.remove(&ticket) {
-            if let Some(resource) = self.resources.get_mut(&name) {
-                resource.pending = resource.pending.saturating_sub(1);
-                if resource.pending == 0 {
-                    self.ready.insert(name);
-                }
-            }
+            self.resources
+                .get_mut(&name)
+                .unwrap()
+                .settle(name, &mut self.ready);
         }
     }
 
