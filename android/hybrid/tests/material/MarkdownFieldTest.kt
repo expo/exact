@@ -238,7 +238,10 @@ class MarkdownFieldTest {
         assertEquals(5, marks.size)
         val images = marks.map { span ->
             val start = text.getSpanStart(span)
-            val width = span.getSize(paint, text, start, start + 1, null)
+            val metrics = android.graphics.Paint.FontMetricsInt()
+            val width = span.getSize(paint, text, start, start + 1, metrics)
+            assertEquals(paint.fontMetricsInt.ascent, metrics.ascent)
+            assertEquals(paint.fontMetricsInt.descent, metrics.descent)
             assertTrue(width > 0)
             val image = Bitmap.createBitmap(width, 32, Bitmap.Config.ARGB_8888)
             span.draw(Canvas(image), text, start, start + 1, 0f, 0, 24, 32, paint)
@@ -303,6 +306,37 @@ class MarkdownFieldTest {
         assertTrue(edit.onTextContextMenuItem(android.R.id.undo))
         assertEquals("b word here", edit.text.toString())
         assertEquals(6 to 6, edit.selectionStart to edit.selectionEnd)
+    }
+
+    @Test fun ordinaryEditsDiscardToolbarSelections() {
+        answer("a word here")
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(6, 2)
+        fields.formatField(field.id, "bold\n")
+        edit.setSelection(edit.length())
+        edit.text!!.append("x")
+        edit.text!!.delete(edit.length() - 1, edit.length())
+        repeat(3) { assertTrue(edit.onTextContextMenuItem(android.R.id.undo)) }
+        assertEquals("a word here", edit.text.toString())
+        assertEquals(6 to 6, edit.selectionStart to edit.selectionEnd)
+    }
+
+    @Test fun undoSamplesComposition() = compositionDuringHistory(false)
+    @Test fun redoSamplesComposition() = compositionDuringHistory(true)
+
+    private fun compositionDuringHistory(redo: Boolean) {
+        field.fieldHints = FieldHints(MARKDOWN or (1 shl 22), 0)
+        answer("a word here")
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(6, 2)
+        fields.formatField(field.id, "bold\n")
+        if (redo) assertTrue(edit.onTextContextMenuItem(android.R.id.undo))
+        val binding = fields.bindings.getValue(field.id)
+        keyboard.setComposingRegion(2, 6)
+        assertTrue(binding.hasMark)
+        assertTrue(edit.onTextContextMenuItem(if (redo) android.R.id.redo else android.R.id.undo))
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+        assertFalse(binding.hasMark)
     }
 
     @Test fun formatIsOneEditAndOneUndo() {

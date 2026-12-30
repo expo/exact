@@ -34,24 +34,31 @@ pub fn rows(source: &[u16], reveal: Option<Range>) -> Vec<i32> {
         }
     }
     // A quote is dim as a whole, so its markers need no look of their own.
-    let mut quotes = styled.paragraphs.iter().filter(|p| p.quote > 0).peekable();
+    let quote_lookup = || {
+        let mut quotes = styled.paragraphs.iter().filter(|p| p.quote > 0).peekable();
+        move |start| {
+            while quotes.next_if(|p| p.range.end <= start).is_some() {}
+            quotes.peek().is_some_and(|p| p.range.start <= start)
+        }
+    };
+    let mut quoted = quote_lookup();
     for span in &styled.spans {
         let Range { start, end } = span.range;
-        while quotes.next_if(|p| p.range.end <= start).is_some() {}
-        let quoted = quotes.peek().is_some_and(|p| p.range.start <= start);
-        let marker = if quoted { 0 } else { MARKER };
+        let marker = if quoted(start) { 0 } else { MARKER };
         let drawn = BOLD | ITALIC | CODE | STRIKE | LINK | marker;
         row(start, end, (span.style & drawn).into());
     }
+    let mut quoted = quote_lookup();
     for replacement in styled.replaced {
+        let Range { start, end } = replacement.range;
         let look = match replacement.with {
             Replacement::Bullet => -2,
             Replacement::TaskBox(false) => -3,
             Replacement::TaskBox(true) => -4,
             Replacement::Rule => -6,
+            Replacement::Footnote(_) if quoted(start) => continue,
             Replacement::Footnote(_) => i32::from(MARKER),
         };
-        let Range { start, end } = replacement.range;
         rows.extend([start as i32, end as i32, look]);
     }
     for range in styled.hidden {
@@ -63,8 +70,22 @@ pub fn rows(source: &[u16], reveal: Option<Range>) -> Vec<i32> {
                 .rev()
                 .take_while(|&&c| c != u16::from(b'\n'))
                 .all(|&c| c == u16::from(b' ') || c == u16::from(b'>'));
-        let look = if quote { -5 } else { -1 };
-        rows.extend([range.start as i32, range.end as i32, look]);
+        let end = range.end as usize;
+        let mut at = start;
+        // The styler joins adjacent hidden ranges, including inline marks after a quote.
+        if quote {
+            while at < end && source[at] == u16::from(b'>') {
+                let bar = at;
+                at += 1;
+                if at < end && source[at] == u16::from(b' ') {
+                    at += 1;
+                }
+                rows.extend([bar as i32, at as i32, -5]);
+            }
+        }
+        if at < end {
+            rows.extend([at as i32, end as i32, -1]);
+        }
     }
     rows
 }

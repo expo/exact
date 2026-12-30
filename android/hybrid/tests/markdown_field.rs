@@ -187,6 +187,18 @@ mod edits {
     }
 
     #[test]
+    fn nested_quotes_keep_each_bar() {
+        let marks = rows(&units("> > text"), None);
+        let bars: Vec<_> = marks.chunks_exact(3).filter(|r| r[2] == -5).collect();
+        assert_eq!(bars, [[0, 2, -5], [2, 4, -5]]);
+    }
+
+    #[test]
+    fn quoted_footnotes_are_dimmed_once() {
+        assert_eq!(rows(&units("> note[^1]"), None), [0, 10, 128, 0, 2, -5]);
+    }
+
+    #[test]
     fn hidden_markers_leave_source_offsets_intact() {
         let source = units("# Plan\n\n**bold**\n\n[x](url)");
         for (selection, shown) in [

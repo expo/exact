@@ -69,20 +69,30 @@ internal open class MarkdownEditText(context: Context) : ExactFieldHost.ExactEdi
         applied = 0
     }
 
-    fun remember(step: FormatStep) {
-        val steps = history ?: ArrayDeque<FormatStep>().also { history = it }
+    // Only a toolbar replacement or a matching Undo or Redo can carry history across an edit.
+    override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
+        resetMarkdownHistory()
+        super.onTextChanged(text, start, before, count)
+    }
+
+    fun replaceMarkdown(step: FormatStep) {
+        val steps = history ?: ArrayDeque<FormatStep>()
         while (steps.size > applied) steps.removeLast()
+        text!!.replace(step.start, step.start + step.removed.length, step.inserted)
         steps.addLast(step)
         // Match the platform editor's history limit.
         if (steps.size > 100) steps.removeFirst()
+        history = steps
         applied = steps.size
     }
 
     override fun onTextContextMenuItem(id: Int): Boolean {
+        val steps = history ?: return super.onTextContextMenuItem(id)
+        val index = applied
         val undo = id == android.R.id.undo
         val step = when (id) {
-            android.R.id.undo -> history?.getOrNull(applied - 1)
-            android.R.id.redo -> history?.getOrNull(applied)
+            android.R.id.undo -> steps.getOrNull(index - 1)
+            android.R.id.redo -> steps.getOrNull(index)
             else -> null
         } ?: return super.onTextContextMenuItem(id)
         val old = if (undo) step.inserted else step.removed
@@ -98,13 +108,15 @@ internal open class MarkdownEditText(context: Context) : ExactFieldHost.ExactEdi
         try {
             val handled = super.onTextContextMenuItem(id)
             if (handled && matches(new)) {
-                applied += if (undo) -1 else 1
+                history = steps
+                applied = if (undo) index - 1 else index + 1
                 val (anchor, edge) = if (undo) step.before else step.after
                 restoreSelection(anchor, edge)
             }
             return handled
         } finally {
             field.suppressWatch = suppressed
+            if (FIELD_COMPOSITION) field.sampleComposition()
             if (field.changeOnlyMode) field.changeDraftDirty = text.toString() != field.changeDraftOriginal
             onCompositionChanged?.invoke()
         }
@@ -157,6 +169,7 @@ private const val RULE = -6
 
 private class SyntaxSpan(override val look: Int) : ReplacementSpan(), MarkdownLook {
     override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        if (fm != null) paint.getFontMetricsInt(fm)
         return when (look) {
             HIDDEN -> 0
             RULE -> (3 * paint.textSize).toInt()
@@ -344,8 +357,7 @@ private fun ExactFieldHost.format(id: Int, words: String): String? {
     if (text.length - (end - start) + value.length > limit) return "The result is longer than the field's `maxlength`."
     // One replacement outside a batch is one step for the platform's Undo.
     val after = if (from > to) last to first else first to last
-    edit.remember(FormatStep(start, text.length, text.substring(start, end), value, Pair(from, to), after))
-    text.replace(start, end, value)
+    edit.replaceMarkdown(FormatStep(start, text.length, text.substring(start, end), value, Pair(from, to), after))
     edit.restoreSelection(after.first, after.second)
     if (said.isNotEmpty()) edit.announceForAccessibility(said)
     return null

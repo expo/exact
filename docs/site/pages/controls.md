@@ -417,7 +417,7 @@ On Android, outside the selected blocks or when the field loses focus:
 
 - Headings, bold text and links hide their syntax. Code fences hide their marks and keep their lines.
 - A bullet becomes a dot. A task shows an empty or checked box. Move the caret into the task to edit `[ ]` or `[x]`.
-- A quote shows a vertical bar and a horizontal rule shows a line.
+- Each level of a quote shows a vertical bar. A horizontal rule shows a line.
 - Footnote labels and ordered list numbers stay visible in a secondary color. Table separators stay visible.
 
 For a Bold button in a standalone Android app, keep the selection in the field with `retainFocus=true`.
@@ -434,7 +434,7 @@ component App:
       text note markup="markdown"
 ```
 
-Put the caret in **Plan** to see `# Plan`. Move it into **bold** to see `**bold**` and hide the heading marker. Select `Some` and press **Bold**. The field writes `**Some**` into `note`. Undo restores the source and selects `Some` again. Selection offsets count UTF-16 units in the source, including hidden marks.
+Put the caret in **Plan** to see `# Plan`. Move it into **bold** to see `**bold**` and hide the heading marker. Select `Some` and press **Bold**. The field writes `**Some**` into `note`. Press Undo immediately to restore the source and select `Some` again. Once you type or delete text, Android places the caret on Undo and Redo. Selection offsets count UTF-16 units in the source, including hidden marks.
 
 ### Format a Markdown draft with a toolbar
 
