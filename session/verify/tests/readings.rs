@@ -1,5 +1,5 @@
 //! What the walk costs on each app, printed, not checked: `cargo test -p
-//! exact-session-verify --release --test readings -- --ignored --nocapture`. A fork is a
+//! exact-session-verify --release --test all readings:: -- --ignored --nocapture`. A fork is a
 //! replay: an engine built from the app compiled once, and its inputs replayed from launch.
 use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Engine, Event};
@@ -131,8 +131,8 @@ fn depth_readings() {
 }
 
 /// What a release `exact --session` binary costs, for choosing how its walk survives a panic:
-/// `EXACT_SESSION_BINARY=<path> cargo test -p exact-session-verify --release --test readings
-/// -- --ignored --nocapture session_binary`. Its start to `ready` (what a walk in a child
+/// `EXACT_SESSION_BINARY=<path> cargo test -p exact-session-verify --release --test all
+/// -- --ignored --nocapture readings::session_binary`. Its start to `ready` (what a walk in a child
 /// process pays once, and again after each panic), the median of 2,000 turns through its
 /// client, and what journaling a fork before and after it runs costs (two appends).
 #[test]
@@ -197,7 +197,7 @@ fn session_binary() {
 
 /// Each app's walk and what it read of each state's scene: the states, how deep the walk
 /// went, and the controls and reachability claims as the receipt states them. `cargo test -p
-/// exact-session-verify --release --test readings -- --ignored --nocapture scenes`.
+/// exact-session-verify --release --test all -- --ignored --nocapture readings::scenes`.
 #[test]
 #[ignore = "a reading"]
 fn scenes() {

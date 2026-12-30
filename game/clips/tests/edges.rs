@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{id, playing, Rng, Seeded};
+use common::{ensure, id, playing, Rng, Seeded};
 use exact_game_clips::{
     Blending, Clip, ClipId, Key, Kind, Library, Mode, Playing, Space, SpaceId, Spring, ONE,
 };
@@ -1205,7 +1205,7 @@ fn check_absent(seeded: Seeded) -> Result<(), String> {
     ensure!(
         ClipId::of(a) == ClipId::of(b) && SpaceId::of(a) == SpaceId::of(b),
         "`{a}` and `{b}` no longer have one id: find two that do with \
-         `cargo test --release -p exact-game-clips --test edges -- --ignored`"
+         `cargo test --release -p exact-game-clips --test all edges:: -- --ignored`"
     );
     let clip = |name: &str| Clip::build(name, 10).finish().unwrap();
     let space = |name: &str| Space::line(name, &[(0.0, ClipId::of(a))]);

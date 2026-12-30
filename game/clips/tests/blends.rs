@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{id, library, playing, sim, Args, Scene, Seeded};
+use common::{ensure, id, library, playing, sim, Args, Scene, Seeded};
 use exact_game_clips::{
     fade, sample, Blending, ClipId, Fading, Library, Mode, Playing, SpaceId, Spring, ONE,
 };

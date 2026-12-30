@@ -331,7 +331,7 @@ impl Rng {
 }
 
 /// Fails a check with a message.
-#[macro_export]
+#[allow(unused_macros)]
 macro_rules! ensure {
     ($cond:expr, $($why:tt)+) => {
         let held: bool = $cond;
@@ -340,3 +340,5 @@ macro_rules! ensure {
         }
     };
 }
+#[allow(unused_imports)]
+pub(crate) use ensure;

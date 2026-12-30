@@ -1,4 +1,4 @@
-# test: --test rounds simultaneous_respawns_take_distinct_spawns
+# test: --test all rounds::simultaneous_respawns_take_distinct_spawns
 --- a/game/fixtures/arena-shooter/src/round.rs
 +++ b/game/fixtures/arena-shooter/src/round.rs
 @@ -103,4 +103,5 @@

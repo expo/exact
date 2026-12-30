@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{heard, id, playing, sim, Args, Scene, Seeded, Shown};
+use common::{ensure, heard, id, playing, sim, Args, Scene, Seeded, Shown};
 use exact_game_clips::{Clip, Cursor, Library, Mode, Playing, ONE};
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::{Component, Settings, Sim, Tick, Transform};

@@ -20,7 +20,7 @@ pub type Seed = Option<exact_game_camera::CameraFault>;
 #[cfg(not(debug_assertions))]
 pub type Seed = Option<()>;
 
-#[macro_export]
+#[allow(unused_macros)]
 macro_rules! ensure {
     ($cond:expr, $($why:tt)+) => {
         let holds: bool = $cond;

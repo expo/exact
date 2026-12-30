@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{id, playing, sample_at, table, Rng, Seeded};
+use common::{ensure, id, playing, sample_at, table, Rng, Seeded};
 use exact_game_clips::{Blending, Clip, Key, Kind, Library, Mode, Playing, Space, ONE};
 use exact_game_core::math::{atan2, Quat, Vec2, Vec3};
 

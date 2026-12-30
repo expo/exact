@@ -1,7 +1,7 @@
 //! Transport measurements for baked pictures and sounds (LLP 1183.006 B3, B5).
 //! These run `brotli` and, for PNG compression at zlib level 9, `python3`.
 //!
-//! `cargo test --release -p exact-game-asset-bake --test transport -- --ignored --nocapture`
+//! `cargo test --release -p exact-game-asset-bake --test all transport:: -- --ignored --nocapture`
 
 mod common;
 
