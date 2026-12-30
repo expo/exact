@@ -1,9 +1,15 @@
 use super::segment::{Segment, LOOKAHEAD, REFILL};
 use super::*;
 
+#[cfg(exact_engine_development)]
+mod follow;
+
 #[derive(Clone)]
 pub(super) enum Transport {
     Playing(Box<Playing>),
+    /// It follows a clock that has not started, or has stopped.
+    #[cfg(exact_engine_development)]
+    Waiting,
     /// Its inputs were refused, or the app went to the background. It stays silent until its
     /// gate closes.
     Stopped,
@@ -30,6 +36,11 @@ struct Pattern {
 
 #[derive(Clone, PartialEq)]
 struct Step {
+    /// Its track and its place there.
+    #[cfg(exact_engine_development)]
+    id: u32,
+    #[cfg(exact_engine_development)]
+    note: Option<midi::Note>,
     impact: Option<&'static str>,
     beat: f64,
     src: String,
@@ -41,6 +52,18 @@ struct Edit {
     anchor: Segment,
     /// The last beat that has started.
     started: f64,
+}
+
+/// The hits that are taken back.
+#[derive(Clone, Copy)]
+enum Cut {
+    /// All of them.
+    Stop,
+    /// Those that have not started.
+    Edit,
+    /// Those that start after this time, for what a followed clock said.
+    #[cfg(exact_engine_development)]
+    Clock(f64),
 }
 
 /// One hit: its time, its beat and its step.
@@ -71,26 +94,57 @@ fn fields(v: &Value) -> Result<&[Value], Failure> {
     Ok(items.as_slice())
 }
 
+/// The note of a step whose fields are `values`, on a track that sends to `output`.
+#[cfg(exact_engine_development)]
+fn note(output: &str, values: [&Value; 4]) -> Result<Option<midi::Note>, Failure> {
+    let [key, velocity, channel, beats] = values;
+    if output.is_empty() || number(key)? == -1. {
+        return Ok(None);
+    }
+    let byte = |value: &Value, low: f64, high: f64| {
+        let value = number(value)?;
+        if value.fract() != 0. || !(low..=high).contains(&value) {
+            return Err("A step's note is 0 to 127, its velocity 1 to 127 and its channel 0 to 15");
+        }
+        Ok(value as u8)
+    };
+    let beats = number(beats)?;
+    if beats <= 0. {
+        return Err("A step's note lasts more than 0 beats");
+    }
+    Ok(Some(midi::Note {
+        output: output.into(),
+        key: byte(key, 0., 127.)?,
+        velocity: byte(velocity, 1., 127.)?,
+        channel: byte(channel, 0., 15.)?,
+        beats,
+    }))
+}
+
 impl Pattern {
     /// Reads every step, so that one that cannot be played is refused before the count-in.
     fn read(
         plan: &Plan,
-        [tracks, bpm, start, intro]: &[Value; 4],
+        [tracks, bpm, start, intro]: [&Value; 4],
         record_impacts: bool,
+        #[cfg(exact_engine_development)] midi: Option<&midi::Midi>,
     ) -> Result<Self, Failure> {
         let bpm = number(bpm)?;
         let start = number(start)?;
         if !(30. ..=300.).contains(&bpm) || !(-4. ..=0.).contains(&start) {
             return Err("Unsupported sequence tempo or count-in");
         }
-        let read = |span: f64, steps: &Value| -> Result<Vec<Step>, Failure> {
+        // `_track` counts from 1; the count-in is 0 and sends no notes.
+        let read = |span: f64, steps: &Value, _track: usize, _output: &str| {
             let steps = list(steps)?;
             if steps.len() > 128 {
                 return Err("Too many sequence steps");
             }
             let mut result = Vec::with_capacity(steps.len());
-            for step in steps {
-                let [beat, src, gain, group, _, _, _, _, haptic] = fields(step)? else {
+            for (_index, step) in steps.iter().enumerate() {
+                let [beat, src, gain, group, _key, _velocity, _channel, _beats, haptic] =
+                    fields(step)?
+                else {
                     return Err("Unsupported sequence step");
                 };
                 let beat = number(beat)?;
@@ -106,13 +160,23 @@ impl Pattern {
                     return Err("Unsupported sequence step");
                 }
                 let gain = number(gain)?;
-                if src.is_empty() {
+                #[cfg(exact_engine_development)]
+                let note = note(_output, [_key, _velocity, _channel, _beats])?;
+                #[cfg(exact_engine_development)]
+                let sends = note.is_some();
+                #[cfg(not(exact_engine_development))]
+                let sends = false;
+                if src.is_empty() && !sends {
                     continue;
                 }
-                if !plan.sounds.iter().any(|row| plan.str(row.src) == src) {
+                if !src.is_empty() && !plan.sounds.iter().any(|row| plan.str(row.src) == src) {
                     return Err("Undeclared sound");
                 }
                 result.push(Step {
+                    #[cfg(exact_engine_development)]
+                    id: (_track * 128 + _index) as u32,
+                    #[cfg(exact_engine_development)]
+                    note,
                     impact,
                     beat,
                     src: src.to_owned(),
@@ -122,7 +186,7 @@ impl Pattern {
             Ok(result)
         };
         let intro = if start < 0. {
-            read(-start, intro)?
+            read(-start, intro, 0, "")?
         } else {
             Vec::new()
         };
@@ -131,19 +195,29 @@ impl Pattern {
             return Err("Too many sequence tracks");
         }
         let mut tracks = Vec::with_capacity(rows.len());
-        for track in rows {
+        for (index, track) in rows.iter().enumerate() {
             let [beats, loops, offset, output, steps] = fields(track)? else {
                 return Err("Invalid sequence track");
             };
             let length = number(beats)?;
+            let output = output.as_str().ok_or("Unsupported sequence track")?;
+            #[cfg(exact_engine_development)]
+            let sends = match midi {
+                Some(midi) if !output.is_empty() && !midi.output(output) => {
+                    return Err("A track's `output` names no connected MIDI output; connect it with `prefer midi.state granted midi.outputs`");
+                }
+                midi => midi.is_some(),
+            };
+            #[cfg(not(exact_engine_development))]
+            let sends = false;
             if length < 0.25
                 || number(loops)? != 0.
                 || number(offset)? != 0.
-                || output.as_str() != Some("")
+                || (!output.is_empty() && !sends)
             {
                 return Err("Unsupported sequence track");
             }
-            tracks.push((length, read(length, steps)?));
+            tracks.push((length, read(length, steps, index + 1, output)?));
         }
         Ok(Self {
             bpm,
@@ -196,18 +270,29 @@ impl Playing {
 
 impl Voices {
     #[cfg(exact_engine_development)]
-    pub(crate) fn position(&self, now: f64) -> Option<exact_core_plan::host_facts::Transport> {
-        let Transport::Playing(t) = self.transport.as_ref()? else {
-            return None;
+    pub(crate) fn position(
+        &self,
+        now: f64,
+        before: Option<&exact_core_plan::host_facts::Transport>,
+    ) -> Option<exact_core_plan::host_facts::Transport> {
+        let anchor = match self.transport.as_ref()? {
+            Transport::Playing(t) => Some(t.anchor),
+            Transport::Waiting => None,
+            Transport::Stopped => return None,
         };
-        let anchor = t.anchor;
-        Some(exact_core_plan::host_facts::Transport {
-            playing: true,
-            counting: self.count_in_end().is_some_and(|end| now < end),
-            background: false,
-            bpm: anchor.bpm,
-            anchor_at: anchor.at,
-            anchor_beat: anchor.beat,
+        let counting = self.count_in_end().is_some_and(|end| now < end);
+        let midi = self.midi.as_deref();
+        let followed = midi.and_then(|m| m.position(anchor.is_some(), counting, before));
+        followed.or_else(|| {
+            let anchor = anchor?;
+            Some(exact_core_plan::host_facts::Transport {
+                playing: true,
+                counting,
+                bpm: anchor.bpm,
+                anchor_at: anchor.at,
+                anchor_beat: anchor.beat,
+                ..Default::default()
+            })
         })
     }
 
@@ -229,17 +314,42 @@ impl Voices {
         }
     }
 
-    /// When the next [`CoreEngine::take_sounds`] is due, ms on the session clock.
+    /// When the next [`CoreEngine::take_sounds`] is due, ms on the session clock. The deliveries
+    /// of a clock that the sequence follows are its wakes.
     pub fn next_sequence_wake(&self) -> Option<f64> {
+        #[cfg(exact_engine_development)]
+        if self.midi.as_ref().is_some_and(|m| m.follow.is_some()) {
+            return None;
+        }
         match &self.transport {
             Some(Transport::Playing(t)) => Some(t.until - REFILL),
             _ => None,
         }
     }
 
-    fn retract(&mut self, now: f64, stop: bool, ops: &mut Vec<Op>) {
+    /// Stops the sequence, and what it follows and sends.
+    fn halt(&mut self, now: f64, ops: &mut Vec<Op>) {
+        self.retract(now, Cut::Stop, ops);
+        #[cfg(exact_engine_development)]
+        if let Some(midi) = &mut self.midi {
+            midi.end_run();
+            midi.unfollow();
+        }
+    }
+
+    fn retract(&mut self, now: f64, cut: Cut, ops: &mut Vec<Op>) {
+        #[cfg(exact_engine_development)]
+        if let Some(midi) = &mut self.midi {
+            midi.retract(now, matches!(cut, Cut::Stop));
+        }
+        let after = match cut {
+            Cut::Stop => f64::NEG_INFINITY,
+            Cut::Edit => now,
+            #[cfg(exact_engine_development)]
+            Cut::Clock(after) => after,
+        };
         self.voices.retain(|voice| {
-            if voice.beat.is_none() || (!stop && voice.start <= now) {
+            if voice.beat.is_none() || voice.start <= after {
                 return true;
             }
             if voice.start > now || voice.active(now) {
@@ -248,8 +358,12 @@ impl Voices {
                     at: now,
                 });
                 #[cfg(exact_engine_development)]
-                if let Some(notes) = self.notes.as_mut().filter(|_| !stop) {
-                    notes.edited.push(voice.id);
+                if let Some(notes) = &mut self.notes {
+                    match cut {
+                        Cut::Stop => {}
+                        Cut::Edit => notes.edited.push(voice.id),
+                        Cut::Clock(_) => notes.clocked.push(voice.id),
+                    }
                 }
             }
             false
@@ -260,13 +374,13 @@ impl Voices {
         &mut self,
         plan: &Plan,
         now: f64,
-        inputs: Result<Option<[Value; 4]>, Failure>,
+        inputs: Result<Option<[Value; 6]>, Failure>,
         ops: &mut Vec<Op>,
     ) {
         let result = match (inputs, &self.transport) {
             (Ok(None), _) => {
                 self.transport = None;
-                self.retract(now, true, ops);
+                self.halt(now, ops);
                 return;
             }
             (Ok(Some(_)), None) if self.hidden => {
@@ -274,7 +388,7 @@ impl Voices {
                 return;
             }
             (_, Some(Transport::Stopped)) => {
-                self.retract(now, true, ops);
+                self.halt(now, ops);
                 return;
             }
             (Ok(Some(args)), _) => self.fill(plan, now, args, ops),
@@ -282,7 +396,7 @@ impl Voices {
         };
         if let Err(reason) = result {
             self.transport = Some(Transport::Stopped);
-            self.retract(now, true, ops);
+            self.halt(now, ops);
             ops.push(Op::Dropped(reason));
         }
     }
@@ -291,14 +405,34 @@ impl Voices {
         &mut self,
         plan: &Plan,
         now: f64,
-        inputs: [Value; 4],
+        [tracks, bpm, start, intro, clock, clock_out]: [Value; 6],
         ops: &mut Vec<Op>,
     ) -> Result<(), Failure> {
+        let (Some(clock), Some(clock_out)) = (clock.as_str(), clock_out.as_str()) else {
+            return Err("Invalid sequence clock");
+        };
+        #[cfg(exact_engine_development)]
+        let external = self.midi.is_some();
+        #[cfg(not(exact_engine_development))]
+        let external = false;
+        if !external && !(clock.is_empty() && clock_out.is_empty()) {
+            return Err("External sequence clocks require MIDI");
+        }
         #[cfg(exact_engine_development)]
         let impacts = self.notes.is_some();
         #[cfg(not(exact_engine_development))]
         let impacts = false;
-        let pattern = Pattern::read(plan, &inputs, impacts)?;
+        let pattern = Pattern::read(
+            plan,
+            [&tracks, &bpm, &start, &intro],
+            impacts,
+            #[cfg(exact_engine_development)]
+            self.midi.as_deref(),
+        )?;
+        #[cfg(exact_engine_development)]
+        if external && self.route(now, clock, clock_out, &pattern, ops)? {
+            return self.follow(plan, now, pattern, ops);
+        }
         let bpm = pattern.bpm;
         let mut edit = None;
         let mut playing = match self.transport.take() {
@@ -333,34 +467,60 @@ impl Voices {
         if now >= playing.until - REFILL {
             let end = now + LOOKAHEAD;
             let from = playing.until.max(now - REFILL);
-            let edited = edit.is_some();
+            let edited = edit.is_some().then_some(now);
             let hits = playing.hits(from, end, edit)?;
             if from > playing.until {
                 ops.push(Op::Dropped(STALLED));
             }
-            if edited {
-                self.retract(now, false, ops);
+            if edited.is_some() {
+                self.retract(now, Cut::Edit, ops);
             }
-            for (at, beat, step) in hits {
-                let args = [
-                    Value::str(&step.src),
-                    Value::Number(at),
-                    Value::Number(step.gain),
-                ];
-                let prior = self.next;
-                self.apply(plan, now, None, "playSound", &args, ops);
-                if self.next != prior {
-                    let voice = self.voices.last_mut().unwrap();
-                    voice.beat = Some(beat);
-                    #[cfg(exact_engine_development)]
-                    if let (Some(notes), Some(impact)) = (&mut self.notes, step.impact) {
-                        notes.impacts.push((voice.id, impact));
-                    }
-                }
-            }
+            self.issue(plan, now, playing.anchor, hits, edited, ops)?;
             playing.until = end;
         }
+        #[cfg(exact_engine_development)]
+        if let Some(midi) = &mut self.midi {
+            midi.ticks(playing.anchor, playing.until)?;
+        }
         self.transport = Some(Transport::Playing(playing));
+        Ok(())
+    }
+
+    /// Issues `hits`, which an edit at `_edit` may have taken back.
+    fn issue(
+        &mut self,
+        plan: &Plan,
+        now: f64,
+        _anchor: Segment,
+        hits: Vec<Hit<'_>>,
+        _edit: Option<f64>,
+        ops: &mut Vec<Op>,
+    ) -> Result<(), Failure> {
+        for (at, beat, step) in hits {
+            #[cfg(exact_engine_development)]
+            if let (Some(midi), Some(note)) = (&mut self.midi, &step.note) {
+                let span = (at.max(now), _anchor.time(beat + note.beats));
+                midi.note(note, (beat, step.id), span, _edit)?;
+            }
+            if step.src.is_empty() {
+                continue;
+            }
+            let args = [
+                Value::str(&step.src),
+                Value::Number(at),
+                Value::Number(step.gain),
+            ];
+            let prior = self.next;
+            self.apply(plan, now, None, "playSound", &args, ops);
+            if self.next != prior {
+                let voice = self.voices.last_mut().unwrap();
+                voice.beat = Some(beat);
+                #[cfg(exact_engine_development)]
+                if let (Some(notes), Some(impact)) = (&mut self.notes, step.impact) {
+                    notes.impacts.push((voice.id, impact));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -409,6 +569,8 @@ mod tests {
             N(120.),
             N(0.),
             Value::list(vec![]),
+            Value::str(""),
+            Value::str(""),
         ];
         let mut voices = Voices::default();
         let mut ops = Vec::new();
@@ -453,12 +615,14 @@ mod tests {
     }
 
     /// A sequence of one kick a beat, from beat 0.
-    fn beats(bpm: f64, gain: f64) -> Result<Option<[Value; 4]>, Failure> {
+    fn beats(bpm: f64, gain: f64) -> Result<Option<[Value; 6]>, Failure> {
         Ok(Some([
             Value::list(vec![track(1., vec![step(0., "kick", gain)])]),
             N(bpm),
             N(0.),
             Value::list(vec![]),
+            Value::str(""),
+            Value::str(""),
         ]))
     }
 
@@ -671,6 +835,8 @@ mod tests {
                 N(30.),
                 N(-4.),
                 Value::list(vec![]),
+                Value::str(""),
+                Value::str(""),
             ];
             voices.sequence(builder.plan(), 0., Ok(Some(inputs)), &mut ops);
             assert_eq!(ops, [Op::Dropped("Unsupported sequence step")]);
@@ -709,6 +875,8 @@ mod tests {
             N(120.),
             N(0.),
             Value::list(vec![]),
+            Value::str(""),
+            Value::str(""),
         ];
         voices.sequence(builder.plan(), 0., Ok(Some(inputs)), &mut ops);
         assert!(matches!(ops[..], [Op::Play { at: 250., .. }]), "{ops:?}");
@@ -725,6 +893,8 @@ mod tests {
             N(120.),
             N(-4.),
             Value::list(vec![]),
+            Value::str(""),
+            Value::str(""),
         ];
         for now in [0., 500., 4000., 6000.] {
             voices.sequence(builder.plan(), now, Ok(Some(inputs.clone())), &mut ops);
@@ -754,6 +924,8 @@ mod tests {
                 N(120.),
                 N(from),
                 Value::list(intro.collect()),
+                Value::str(""),
+                Value::str(""),
             ]))
         };
         // The edit is at beat -2.5 or, once the count-in has passed, at beat 0.5.

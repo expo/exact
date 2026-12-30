@@ -1211,6 +1211,40 @@ fn style_refusal_names_the_action_and_repair_without_echoing_values() {
 }
 
 #[test]
+fn a_style_left_unset_at_launch_warns_with_its_repair_and_without_its_value() {
+    let plan = contract::compile(
+        r#"component App:
+  state size = "40px" persist
+  state level = 1 persist
+  action change:
+    size = "50px"
+    level = 2
+  view:
+    column:
+      button "Change" press=change
+      view width=size height=40 z-index=level
+"#,
+    )
+    .unwrap();
+    let store = Store::default();
+    for (slot, value) in [("size", "\"private\""), ("level", "0.7")] {
+        store.lock().unwrap().insert(slot.into(), value.into());
+    }
+    let mut session = open_with_kept(&store, &plan, None);
+    assert_eq!(session.unset_warnings().count(), 0, "launch logged them");
+    session.next_line = 0;
+    let mut warnings: Vec<_> = session.unset_warnings().collect();
+    warnings.sort();
+    assert_eq!(
+        warnings,
+        [
+            "`width` left unset. Check the computed value and its units.",
+            "`z-index` left unset. Use an integer or auto for z-index.",
+        ]
+    );
+}
+
+#[test]
 fn a_self_moving_inset_warns_on_the_refused_turn() {
     use exact_engine_api::{Answered, Engine, Question, SafeAreaInsets};
     let plan = contract::compile(
