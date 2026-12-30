@@ -952,11 +952,12 @@ extension SurfaceView {
     );
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
+        swift_sources! { swift;
+            true => ["@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n"];
+            selected.surfaces => ["  if drawsSurface(worldSurface(snapshot.row(id, .site))) { return SurfaceView(frame: .zero) }\n"];
+            true => ["  return MacWorldView(frame: .zero)\n}\n"];
+        }
         hooks! { swift, selected.surfaces;
-            @MainActor "makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView" => [r#"{
-  drawsSurface(worldSurface(snapshot.row(id, .site)))
-    ? SurfaceView(frame: .zero) : MacWorldView(frame: .zero)
-}"#], "MacWorldView(frame: .zero)";
             @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
   guard let view = view as? SurfaceView else { return }
   view.attach(to: host, id)

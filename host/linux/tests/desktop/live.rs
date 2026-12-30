@@ -105,9 +105,19 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
         compile(&SOURCE.replace("press=increment", "-exact-menu=\"status\" press=increment"));
     let refusal = live::describe(root.path(), &item, false, "sample").unwrap_err();
     assert!(refusal.contains("no status item"), "{refusal}");
-    let held = compile(&SOURCE.replace("press=increment", "pointerdown=increment"));
-    let refusal = live::describe(root.path(), &held, false, "sample").unwrap_err();
-    assert!(refusal.contains("no pointer events"), "{refusal}");
+    let crossed = SOURCE.replace("press=increment", "press=increment hover=over");
+    let crossed = crossed.replacen(
+        "  action increment",
+        "  action over(inside: bool, e: PointerEvent):\n    n = e.clientX\n  action increment",
+        1,
+    );
+    for source in [
+        SOURCE.replace("press=increment", "pointerdown=increment"),
+        crossed,
+    ] {
+        let refusal = live::describe(root.path(), &compile(&source), false, "sample").unwrap_err();
+        assert!(refusal.contains("no pointer events"), "{refusal}");
+    }
     for (from, to) in [
         (
             "text result.toString()",

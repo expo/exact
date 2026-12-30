@@ -137,7 +137,7 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     } else {
         None
     };
-    let project_files = model.map(|_| language_model::project(plan, lock.as_ref()));
+    let project_files = language_model::project(plan, lock.as_ref());
     let shared = project_files.as_ref().map(|files| files.as_slice());
     if used(plan) || waits(plan) {
         let id = format!("local/{}", notifications::PACKAGE_ID);

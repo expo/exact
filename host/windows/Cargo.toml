@@ -404,6 +404,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+exact-gpu-surface = { path = "../../gpu/surface", features = ["test-files"] }
 windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
 display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
 exact-schema = { path = "../../kernel/schema" }

@@ -18,6 +18,8 @@ mod motion;
 #[cfg(target_os = "macos")]
 #[path = "select/switch_width.rs"]
 mod switch_width;
+#[path = "select/worlds.rs"]
+mod worlds;
 
 #[test]
 fn single_archive_links_paint_order_and_its_matching_session_constructor() {

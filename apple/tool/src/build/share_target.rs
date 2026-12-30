@@ -199,28 +199,37 @@ pub fn check_handler(
     compile: bool,
     development: bool,
 ) -> std::result::Result<(), String> {
-    handler(manifest, map, compile, development).map(drop)
+    if let Some(handler) = handler(manifest, map)?.filter(|_| compile) {
+        self::compile(handler, map, development)?;
+    }
+    Ok(())
 }
 
-/// Keep the extension's entry independent of the window's imports and grants (LLP 1172.016 E2).
-pub(crate) fn handler(
+/// The signer checks Keychain access before compiling the extension.
+pub(super) struct Handler {
+    export: String,
+    field: Value,
+    origins: Vec<String>,
+    pub(super) secrets: Vec<String>,
+}
+
+fn handler_error(name: &Value, why: &str) -> String {
+    format!(
+        "Export {name} from share.ts for share_target.handle. {why} \
+         Remove `share_target.handle` from app.json to save every share."
+    )
+}
+
+pub(super) fn handler(
     manifest: &Value,
     map: &contract::SourceMap,
-    compile: bool,
-    development: bool,
-) -> std::result::Result<Option<ShareCode>, String> {
-    use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest, PublicEnv};
+) -> std::result::Result<Option<Handler>, String> {
     let target = &manifest["share_target"];
     let Some(name) = target.get("handle") else {
         return Ok(None);
     };
     let field = &target["params"]["text"];
-    let refuse = |why: &str| {
-        format!(
-            "Export {name} from share.ts for share_target.handle. {why} \
-             Remove `share_target.handle` from app.json to save every share."
-        )
-    };
+    let refuse = |why: &str| handler_error(name, why);
     let Some(export) = name.as_str().filter(|s| !s.is_empty() && !s.contains('\0')) else {
         return Err(refuse("Use a nonempty function name."));
     };
@@ -238,9 +247,30 @@ pub(crate) fn handler(
         return Err(refuse("Place share.ts beside app.contract."));
     };
     let (origins, secrets) = request_grants(&source).map_err(|e| refuse(&e))?;
-    if !compile {
-        return Ok(None);
-    }
+    Ok(Some(Handler {
+        export: export.to_owned(),
+        field: field.clone(),
+        origins,
+        secrets,
+    }))
+}
+
+/// Keep the extension's entry independent of the window's imports and grants (LLP 1172.016 E2).
+pub(super) fn compile(
+    handler: Handler,
+    map: &contract::SourceMap,
+    development: bool,
+) -> std::result::Result<ShareCode, String> {
+    use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest, PublicEnv};
+    let Handler {
+        export,
+        field,
+        origins,
+        secrets,
+    } = handler;
+    let dir = map.compiled_app_root();
+    let name = json!(export);
+    let refuse = |why: &str| handler_error(&name, why);
     let (send, answer) = if origins.is_empty() {
         ("", "")
     } else {
@@ -279,7 +309,7 @@ export type TypeScriptSources = {{
             app_dir: dir,
             entry_file: "share.ts",
             contract_dts: &types,
-            expected_sources: &[export.into()],
+            expected_sources: &[export],
             dep_root: None,
             grants: Default::default(),
             mode,
@@ -294,11 +324,11 @@ export type TypeScriptSources = {{
         ));
     }
     let bytecode = compile_to_ibc(&bundle).map_err(|e| refuse(&e.to_string()))?;
-    Ok(Some(ShareCode {
+    Ok(ShareCode {
         bytecode,
         origins,
         secrets,
-    }))
+    })
 }
 
 fn link_handler(

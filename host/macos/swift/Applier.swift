@@ -281,6 +281,7 @@ extension SessionView {
     let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
     let unpaired = macTokenFields(snapshot, removed)
     accessibilityRoots += try snapshot.apply(revision)
+    pruneMacURLQueries(self, snapshot, removed, whole)
     applyMacUniform(self, revision, snapshot)
     defer { showMacUniform(self) }
     // A view that changed under another page took its inert state.
@@ -695,6 +696,7 @@ extension SessionView {
       if !whole { syncAppSmoothing(self, snapshot, revision, mounted: newlyMountedIds) }
     }
     syncMacTabs(self, snapshot, placementIds)
+    sidebarLists.sync(self, snapshot, revision, touched)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
     rests.restore(self, snapshot)

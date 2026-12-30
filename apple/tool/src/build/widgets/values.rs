@@ -12,11 +12,7 @@ impl Selected {
         manifest: &contract::Manifest,
     ) -> Result<()> {
         self.select_watch(action, manifest)?;
-        let bundled = matches!(
-            action,
-            BuildAction::LinkPath { .. } | BuildAction::LinkSimulatorApp
-        );
-        return_if!(!bundled || manifest.json.pointer("/widgets/0").is_none() => Ok(()));
+        return_if!(!action.uses_app_id() || manifest.json.pointer("/widgets/0").is_none() => Ok(()));
         self.own.get_or_insert(Own::Core);
         self.config.uikit.widget_values = true;
         Ok(())

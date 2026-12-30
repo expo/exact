@@ -25,8 +25,8 @@ const faults = [
   {
     name:'scope pruning parses an empty derive key',
     mutate: html => once(html,
-      'within(path(path(k)),cache)',
-      "within((k.startsWith('d|')&&JSON.parse(path(path(k))),path(path(k))),cache)"),
+      'within(p,cache)',
+      "within((k.startsWith('d|')&&JSON.parse(p),p),cache)"),
     cause:'refused accepted turn',
     matches:(row,before,after) => /Unexpected end of JSON input/.test(row.actual)
       && after.exceptions === before.exceptions + 1 && identical(after.state,before.state),
