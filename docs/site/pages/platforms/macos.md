@@ -81,7 +81,7 @@ func empty(_ folder: URL) throws {
 
 Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. Layout saves keep the two remaining words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
 
-The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. Only the Mac launcher runs setup. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
+The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. The [iOS Simulator](ios.md#seed-a-swift-preview) can run the same setup functions. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
 
 ## Window and system version
 
@@ -557,6 +557,10 @@ Run the executable in a built app with these flags to press, type and resize wit
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
 
 If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
+
+AppKit can leave a module's native view blank in a page picture, such as a web view that has just loaded. To supply the picture yourself, [override `ExactNativeInstance.snapshot` in the view's Swift class](../../../@main/modules/AUTHORING.md#fit-a-short-html-note-to-the-pane-on-ios-and-macos). Both `--exact-snapshot-png` and the `snapshot` command of the [control socket](#capture-and-measure-a-hidden-window) use it, except with `"scope":"window"`.
+
+The socket asks only the views already mounted. All views together have two seconds to answer. A view that replies with `nil` or misses the deadline keeps AppKit's drawing.
 
 ### Wait for a control
 
