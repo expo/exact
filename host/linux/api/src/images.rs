@@ -641,6 +641,55 @@ impl Raster {
         u32::from_be_bytes([255, r, g, b]).to_ne_bytes()
     }
 
+    /// The picture in `width` by `height` pixels, at most as many as it has, each the average
+    /// of the part that it covers. A color counts by its alpha.
+    pub fn reduced(&self, width: u32, height: u32) -> Self {
+        let line = self.width as usize * 4;
+        let (columns, rows) = (shares(self.width, width), shares(self.height, height));
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        // The sums down each column of a row of the result.
+        let mut sums = vec![0f32; line];
+        for (top, parts) in rows {
+            let covered = self.rgba[top * line..].chunks_exact(line).zip(&parts);
+            let opaque = |(row, _): (&[u8], _)| row.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+            let opaque = covered.clone().all(opaque);
+            sums.fill(0.);
+            for (row, &part) in covered {
+                if opaque {
+                    for (sum, &byte) in sums.iter_mut().zip(row) {
+                        *sum += f32::from(byte) * part;
+                    }
+                    continue;
+                }
+                let pixels = sums.as_chunks_mut::<4>().0.iter_mut();
+                for (sum, pixel) in pixels.zip(row.as_chunks::<4>().0) {
+                    let [r, g, b, a] = pixel.map(f32::from);
+                    for (sum, byte) in sum.iter_mut().zip([r * a, g * a, b * a, a]) {
+                        *sum += byte * part;
+                    }
+                }
+            }
+            let tall = parts.iter().sum::<f32>();
+            for (left, parts) in &columns {
+                let mut all = [0f32; 4];
+                for (pixel, &part) in sums.as_chunks::<4>().0[*left..].iter().zip(parts) {
+                    for (sum, down) in all.iter_mut().zip(pixel) {
+                        *sum += down * part;
+                    }
+                }
+                let area = tall * parts.iter().sum::<f32>();
+                let whole = if opaque { area } else { all[3].max(1.) };
+                let [r, g, b, a] = all;
+                rgba.extend([r / whole, g / whole, b / whole, a / area].map(|n| (n + 0.5) as u8));
+            }
+        }
+        Self {
+            width,
+            height,
+            rgba,
+        }
+    }
+
     /// Each square of `side` pixels, at most 128, as its average. A color counts by its alpha,
     /// so what a clear pixel hides stays hidden. The last column and row average what they have.
     fn averaged(&self, side: usize) -> Self {
@@ -691,6 +740,21 @@ impl Raster {
             rgba,
         }
     }
+}
+
+/// What each of `into` equal parts of a side of `pixels` covers: its first pixel, and how much of
+/// that and of each further one.
+fn shares(pixels: u32, into: u32) -> Vec<(usize, Vec<f32>)> {
+    // Whole numbers of a part, so that no edge is off by a rounding.
+    let (pixels, into) = (u64::from(pixels), u64::from(into));
+    let share = |part: u64| {
+        let (from, to) = (part * pixels, (part + 1) * pixels);
+        let first = from / into;
+        let covers = |pixel: u64| to.min((pixel + 1) * into) - from.max(pixel * into);
+        let covered = (first..to.div_ceil(into)).map(|pixel| covers(pixel) as f32 / into as f32);
+        (first as usize, covered.collect())
+    };
+    (0..into).map(share).collect()
 }
 
 /// The sum of each channel.
@@ -864,6 +928,35 @@ pub fn still_size(bytes: &[u8]) -> Result<(u32, u32), String> {
     let (w, h) = decoder.dimensions();
     let turned = decoder.orientation().is_ok_and(|turn| turn.to_exif() >= 5);
     Ok(if turned { (h, w) } else { (w, h) })
+}
+
+/// The upright size of a complete file that `still` decodes whole, without decoding it. `None`
+/// for any other, whose limits and errors only decoding tells.
+pub fn plain_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let complete = match image::guess_format(bytes).ok()? {
+        ImageFormat::Jpeg => jpeg_picture(bytes).is_some(),
+        ImageFormat::Png => {
+            let plain = Orientation::NoTransforms;
+            png_ends(bytes) && orientation(png_reader(bytes).ok()?.info()) == plain
+        }
+        _ => false,
+    };
+    let size = still_size(bytes).ok()?;
+    (complete && bytes.len() <= 8 * MIB && valid_dimensions(size.0, size.1)).then_some(size)
+}
+
+/// Whether the file has every chunk of its picture (PNG, section 5.3).
+fn png_ends(bytes: &[u8]) -> bool {
+    let mut at = 8;
+    while let Some(head) = bytes.get(at..at + 8) {
+        let length = u32::from_be_bytes(head[..4].try_into().unwrap()) as usize;
+        // The length, the name and the checksum.
+        at = at.saturating_add(length).saturating_add(12);
+        if &head[4..] == b"IEND" {
+            return at <= bytes.len();
+        }
+    }
+    false
 }
 
 /// The most bytes of a file that `still` or `own_still` takes.
