@@ -1,8 +1,9 @@
 use super::SwiftFiles;
 use crate::root;
+use exact_core::style_ir::apply_text_transform;
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_plan::{NodesId, Plan};
-use exact_schema::{NodeType, PropId};
+use exact_schema::{NodeType, PropId, StyleId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -92,6 +93,32 @@ fn translated_titles(plan: &Plan, binding: &exact_plan::BindingsRow, mut add: im
     }
 }
 
+/// The values that `text-transform` can pass to a caption from these ancestors.
+fn transforms(plan: &Plan, ancestors: &[NodesId]) -> BTreeSet<u8> {
+    use exact_core::style_ir::{literal, StylePropId, StyleValue};
+    let mut transforms = BTreeSet::new();
+    for &id in ancestors {
+        for binding in node_bindings(plan, &plan.node(id)) {
+            if !binding.is_style(StyleId::TextTransform) {
+                continue;
+            }
+            let known = exact_core_plan::binding_closed_values(plan, &binding, |value| {
+                let word = literal::Literal::Str(value.as_str()?);
+                let value = literal::value(StylePropId::TEXT_TRANSFORM, word)?;
+                let StyleValue::Keyword(transform) = value else {
+                    return None;
+                };
+                transforms.insert(transform as u8);
+                Some(())
+            });
+            if known.is_none() {
+                return (1..=3).collect();
+            }
+        }
+    }
+    transforms
+}
+
 /// Collect pre-capture faces, titles, and symbols for buttons that qualify for `ButtonMetrics`
 /// (`LLP 1258.004`). Buttons with custom face overrides or runtime text fall back to `CoreLeaf`.
 pub(super) fn content(plan: &Plan) -> Content {
@@ -141,14 +168,15 @@ pub(super) fn content(plan: &Plan) -> Content {
             Some(NodeType::Image) => PropId::ImageSource,
             _ => continue,
         };
-        let faces: Vec<_> = mounts
-            .ancestors(&node)
-            .into_iter()
+        let ancestors = mounts.ancestors(&node);
+        let faces: Vec<_> = ancestors
+            .iter()
             .flat_map(|id| &by_node[id.0 as usize])
             .collect();
         if faces.is_empty() {
             continue;
         }
+        let transforms = transforms(plan, &ancestors);
         for binding in node_bindings(plan, &node) {
             // The other titles of the button, one to a line.
             let listed = prop == PropId::Text && binding.is_prop(PropId::TextReservation);
@@ -158,7 +186,9 @@ pub(super) fn content(plan: &Plan) -> Content {
             let mut add = |word: &str| {
                 if prop == PropId::Text {
                     // Core Text metrics alone do not identify UIKit's caption insets.
-                    let titles = word.split(|c| listed && c == '\n');
+                    let cased = transforms.iter().map(|&t| apply_text_transform(word, t));
+                    let shown: Vec<_> = std::iter::once(word.into()).chain(cased).collect();
+                    let titles = shown.iter().flat_map(|s| s.split(|c| listed && c == '\n'));
                     let words = titles.flat_map(|title| title.trim().split(' '));
                     let words = words.filter(|s| !s.is_empty());
                     for &face in &faces {

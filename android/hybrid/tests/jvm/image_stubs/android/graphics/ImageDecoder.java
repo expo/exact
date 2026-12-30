@@ -19,6 +19,7 @@ public class ImageDecoder {
 
     public void setAllocator(int allocator) {}
     public void setMemorySizePolicy(int policy) {}
+    public void setTargetColorSpace(ColorSpace space) {}
     public void setTargetSize(int width, int height) {
         this.width = width;
         this.height = height;

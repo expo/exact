@@ -12,18 +12,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(crate) fn targets_in_scope(&self, scope: &[String]) -> BTreeMap<String, CommandTarget> {
-        self.targets(None, scope)
+        self.targets(None, scope, exact_scene::Snapshot::inert)
     }
 
     pub(super) fn command_target(&self, id: &str, scope: &[String]) -> Option<CommandTarget> {
-        self.targets(Some(id), scope).remove(id)
+        self.targets(Some(id), scope, exact_scene::Snapshot::inert)
+            .remove(id)
     }
 
     pub(super) fn named(&self, name: &ElementName) -> Option<CommandTarget> {
         self.command_target(&name.id, &name.scope)
     }
 
-    fn targets(&self, only: Option<&str>, scope: &[String]) -> BTreeMap<String, CommandTarget> {
+    pub(super) fn targets(
+        &self,
+        only: Option<&str>,
+        scope: &[String],
+        is_inert: impl Fn(&exact_scene::Snapshot, u32) -> bool,
+    ) -> BTreeMap<String, CommandTarget> {
         let mut targets = BTreeMap::<_, CommandTarget>::new();
         let Some(session) = &self.session else {
             return targets;
@@ -52,26 +58,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let slot = row.id;
             let node = self.view.numbers.held(slot).unwrap_or(row.number);
-            let candidate = || CommandTarget {
+            let candidate = |covered| CommandTarget {
                 node,
                 slot,
                 unique: true,
+                covered,
             };
             targets
                 .entry(id)
                 .and_modify(|best| {
                     let scene = self.view.scene.snapshot();
-                    let inert = scene.inert(node);
-                    if inert == scene.inert(best.node) {
+                    let inert = is_inert(&scene, node);
+                    let best_inert = *best
+                        .covered
+                        .get_or_insert_with(|| is_inert(&scene, best.node));
+                    if inert == best_inert {
                         if order(slot) < order(best.slot) {
-                            *best = candidate();
+                            *best = candidate(Some(inert));
                         }
                         best.unique = false;
                     } else if !inert {
-                        *best = candidate();
+                        *best = candidate(Some(inert));
                     }
                 })
-                .or_insert_with(candidate);
+                .or_insert_with(|| candidate(None));
         };
         if let Some(rows) = rows {
             reader.for_each_named(|row| {

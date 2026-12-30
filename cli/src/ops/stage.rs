@@ -1,6 +1,6 @@
 //! What the desktop hosts share: a prebuilt program, copied beside an app's data
 //! and started as a child (LLP 1271.001 D5).
-use super::dev::watch::InputWatch;
+use super::dev::watch::{self, InputWatch};
 use exact_apple_tool::build as shared;
 use std::{
     collections::BTreeSet,
@@ -256,8 +256,9 @@ pub(super) fn develop<P: Product>(
         builds: 1,
         refused: None,
     };
+    let idle = watch::idle(root);
     loop {
-        thread::sleep(Duration::from_millis(180));
+        idle(Duration::from_millis(180));
         let build = |_: &mut Child| build();
         let open = |next: &P, _: &mut Child| next.launch(root);
         let status = shown.follow(host, &mut inputs, build, open, |line| eprintln!("{line}"))?;

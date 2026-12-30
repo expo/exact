@@ -178,7 +178,8 @@ import UIKit
       field.textStorage.attribute(.paragraphStyle, at: 2, effectiveRange: nil) as! NSParagraphStyle
     let size = UIFont.preferredFont(forTextStyle: .body, compatibleWith: field.traitCollection)
       .pointSize
-    precondition(font.pointSize == size && style.lineSpacing == ceil(size / 2))
+    precondition(
+      font.pointSize == size && style.lineSpacing == ceil((font.ascender - font.descender) / 2))
     precondition(field.textContainerInset.top == 8 + style.lineSpacing)
     precondition(annotated(2) && annotated(6) && field.selectedRange == NSRange(6..<7))
     precondition(edits.count == count + 1)
@@ -390,6 +391,46 @@ import UIKit
     precondition(field.isScrollEnabled && field.returnKeyType == .default)
     field.insertText("\n")
     precondition(edits.last!.text.contains("\n") && submissions.count == 2)
+
+    func tokyo(_ readings: [Reading], revision: Double) throws {
+      var styled = try props(ReadingDocument(text: "東京", readings: readings, revision: revision))
+      styled["returnKey"] = "next"
+      styled["lang"] = "ja"
+      styled["fontFamily"] = "Hiragino Sans"
+      styled["fontSize"] = "-exact-scaled(23px, -exact-body)"
+      try widget.setProps(styled)
+    }
+    field.traitOverrides.preferredContentSizeCategory = .large
+    field.updateTraitsIfNeeded()
+    try tokyo([], revision: 101)
+    let plain = fit(320)
+    let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+    let storage = field.textStorage
+    let face = storage.attribute(.font, at: 0, effectiveRange: nil) as! UIFont
+    precondition(face.pointSize == 23 && face.familyName == "Hiragino Sans")
+    precondition(storage.attribute(language, at: 0, effectiveRange: nil) as? String == "ja")
+    precondition(field.textContainerInset.top == 8)
+    field.selectedRange = NSRange(0..<2)
+    try tokyo([Reading(start: 0, end: 2, reading: "とうきょう")], revision: 102)
+    let ruby = fit(320)
+    precondition(ruby > plain && field.selectedRange == NSRange(0..<2))
+    field.insertText("東京")
+    precondition(fit(320) == plain && edits.last!.readings.isEmpty)
+    history.undo()
+    precondition(fit(320) == ruby && field.selectedRange == NSRange(0..<2))
+    field.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+    field.updateTraitsIfNeeded()
+    let scaled = fit(320)
+    let larger = storage.attribute(.font, at: 0, effectiveRange: nil) as! UIFont
+    precondition(larger.pointSize > face.pointSize && larger.familyName == face.familyName)
+    precondition(scaled > ruby && annotated(0) && field.selectedRange == NSRange(0..<2))
+    precondition(history.canRedo)
+    history.redo()
+    precondition(fit(320) < scaled && !annotated(0) && history.canUndo)
+    field.selectedRange = NSRange(2..<2)
+    field.insertText("駅")
+    precondition(storage.attribute(.font, at: 2, effectiveRange: nil) as? UIFont == larger)
+    precondition(storage.attribute(language, at: 2, effectiveRange: nil) as? String == "ja")
 
     let pair = ReadingDocument(
       text: "🌱生と生",
