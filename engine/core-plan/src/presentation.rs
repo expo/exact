@@ -468,6 +468,21 @@ pub fn turns_flat(plan: &Plan, b: &BindingsRow) -> bool {
     angles::<ROTATION_GUARDS>(plan, b, true).is_some()
 }
 
+/// Whether only the condition refuses a rotation that chooses between literal flat angles.
+pub fn refuses_condition(plan: &Plan, site: crate::AdmissionSite) -> bool {
+    use Angles::{Moving, Still};
+    let crate::AdmissionSite::NodeBinding(node, id) = site else {
+        return false;
+    };
+    let b = plan.binding(id);
+    crate::literal_value(plan, &b).is_none()
+        && matches!(
+            angles::<ROTATION_GUARDS>(plan, &b, true),
+            Some(Moving | Still)
+        )
+        && !scalar_choice::<ROTATION_GUARDS>(plan, plan.node(node).arm, &b, true, false)
+}
+
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.kind == BindingKind::Style
         && (binding.id == StyleId::Scale as u16
@@ -798,7 +813,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         let mut row = Presentation::default();
         let mut transition = None;
-        if uikit {
+        if uikit || host == AdmissionHost::AppKit {
             if let Some(scale) = template_scale(plan, &node) {
                 row.grouped_edges = scale << 14;
             }
@@ -807,10 +822,10 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             row.grouped_edges = 8;
         }
         for b in node_bindings(plan, &node) {
-            if uikit
+            if (uikit || host == AdmissionHost::AppKit)
                 && b.is_prop(PropId::ListStyle)
                 && (b.direct_text(plan) == Some("sidebar")
-                    || !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty())
+                    || uikit && !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty())
             {
                 row.grouped_edges |= 1 << 13;
             }

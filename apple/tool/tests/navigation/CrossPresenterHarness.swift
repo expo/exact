@@ -86,6 +86,7 @@ final class Snapshot {
   var paint: [UInt32: ExactScenePaint] = [:]
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   var parents: [UInt32: Int64] = [:]
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
@@ -143,6 +144,7 @@ final class SessionView: UIView {
   func placement(_ id: UInt32) -> (UIView, CGRect)? { nil }
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func accessibleContent(_ root: UInt32?) -> [Any] { [] }
+  func framePage(_ id: UInt32) -> Bool { true }
   func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController
     .Detent]?
   { nil }

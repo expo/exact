@@ -412,6 +412,8 @@ pub enum Step {
         prefix: String,
         /// Optional method restriction.
         method: Option<String>,
+        /// JSON that the request's body must hold.
+        request: Option<String>,
         /// Final HTTP status the data source receives.
         status: u16,
         /// Ordered header fields, including the body's content type.

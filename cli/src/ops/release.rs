@@ -31,7 +31,7 @@ use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIF
 use exact_apple_stamp::plist::{ios_info_keys, BundleOverrides};
 use exact_apple_stamp::stamp::{assemble, LinkModules, PrepareSigner, StampRequest, Tools};
 use exact_apple_stamp::{SdkTarget, StepEvent};
-use exact_apple_tool::build::module_pack;
+use exact_apple_tool::build::{module_pack, resident::links_whole_apps};
 use exact_apple_tool::developer_dir::{self, has_sdk};
 use exact_apple_tool::sign;
 use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
@@ -191,14 +191,18 @@ fn pack_refusal(id: Id, reasons: &[NativeReason], app: &Path, sdk: &str) -> Diag
         "The prebuilt iOS host cannot run this app: {}",
         details.join(" ")
     );
-    let command = if sdk.contains("sim") {
-        "cargo run --locked -p exact-apple-tool -- build simulator --app {}/app.contract core"
-    } else {
+    let mut place = "from the root of the Exact checkout";
+    let command = if !sdk.contains("sim") {
         "python3 -B toolchain/mobile_worker.py ios-payload {} --version 1.0.0 --build-number 1 --out {}-ipa"
+    } else if links_whole_apps() {
+        place = "from the app's directory and without a host pack";
+        "exact build ios --sdk simulator"
+    } else {
+        "cargo run --locked -p exact-apple-tool -- build simulator --app {}/app.contract core"
     };
     let app = app.to_string_lossy();
     Diagnostic::new(id, message).fix(Fix::command(
-        "If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout",
+        format!("If `exact check ios` passes, link the app whole on a Mac with Xcode, {place}"),
         Applicability::None,
         command.split(' ').map(|word| word.replace("{}", &app)),
     ))
@@ -220,9 +224,30 @@ pub(super) fn check_host_pack(request: &Request, app: &Path, pack: &str) -> Vec<
     }
 }
 
+fn development_driver(_request: &Request) -> impl Fn() -> std::process::Command + 'static {
+    #[cfg(not(test))]
+    return sign::development_driver;
+    #[cfg(test)]
+    tests::development_driver(&_request.cwd)
+}
+
 /// Links the whole app from the checkout.
 fn link_whole(request: &Request) -> Outcome {
-    exact_apple_tool::build::actor::link(request).unwrap_or_else(|err| {
+    if request.string("sign-identity").is_some() && !cfg!(target_os = "macos") {
+        return Outcome::refused(vec![signing_unavailable(current_target().tag())]);
+    }
+    let prepare = |out: &Path, app: &_, extensions| {
+        sign::prepare(
+            request,
+            SdkTarget::Device,
+            true,
+            out,
+            (app, extensions),
+            exact_toolchain::payload::unsigned_ios_file,
+            development_driver(request),
+        )
+    };
+    exact_apple_tool::build::actor::link(request, prepare).unwrap_or_else(|err| {
         if let exact_apple_tool::Failure::Internal(log) = &err {
             if let Some(d) = crate::module_error(&request.cwd, log, &request.argv) {
                 return Outcome::refused(vec![d]);
@@ -375,11 +400,12 @@ fn build_ios(
             return Outcome::refused(checked.findings);
         }
         let (id, reasons) = (ids::BUILD_STAMP_REFUSED, &classification.native_reasons);
-        let own = cfg!(target_os = "macos")
+        let own = links_whole_apps()
             && profile == DistributionProfile::Direct
-            && request.string("host-pack").is_none()
-            && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
-        if own && classify::standalone_sdk(request.string("sdk"), unsigned).is_ok() {
+            && request.string("host-pack").is_none();
+        if own
+            && classify::standalone_sdk(request.string("sdk"), unsigned || device_signing).is_ok()
+        {
             return link_whole(request);
         }
         let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
@@ -415,27 +441,16 @@ fn build_ios(
             Err(e) => return refuse(e, pack_help, &help),
         };
 
-    let destination = if device_signing {
-        "device-signed"
-    } else {
-        sdk.as_str()
-    };
-    let out_dir = request
-        .string("out")
-        .map(|p| request.cwd.join(p))
-        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination));
+    let out_dir = sign::ios_output(request, sdk);
     let prepare = |entitlements: &_| {
         sign::prepare(
             request,
             sdk,
             module_link,
             &out_dir,
-            entitlements,
+            (entitlements, Default::default()),
             exact_toolchain::payload::unsigned_ios_file,
-            #[cfg(not(test))]
-            sign::development_driver,
-            #[cfg(test)]
-            tests::development_driver(&request.cwd),
+            development_driver(request),
         )
     };
     let stamped = match assemble(
@@ -549,14 +564,26 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
-    let mut outcome = build_admitted(request);
+    let mut input = std::borrow::Cow::Borrowed(request);
+    let mut outcome = build_admitted(&mut input);
+    let request = input.as_ref();
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
-    let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
-    let out = request.cwd.join(request.string("out").unwrap_or(&default));
+    if !refused {
+        return outcome;
+    }
+    let out = if request.host == Some("ios") {
+        let Ok(sdk) = ios_sdk(request) else {
+            return outcome;
+        };
+        sign::ios_output(request, sdk)
+    } else {
+        let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
+        request.cwd.join(request.string("out").unwrap_or(&default))
+    };
     let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
     let files = std::fs::read_dir(out).into_iter().flatten().flatten();
-    let old = files.map(|f| f.path()).find(|p| refused && built(p));
+    let old = files.map(|f| f.path()).find(built);
     let note = |p: PathBuf| format!("{} is from an earlier build.", p.display());
     let warning = old.map(|p| Diagnostic::new(ids::CHECK_WARNING, note(p)));
     outcome.findings.extend(warning);
@@ -616,7 +643,8 @@ fn links_queries(request: &Request, manifest: &contract::Manifest) -> bool {
         && ios_plan(request).is_some_and(|plan| exact_core_plan::has_app_sources(&plan))
 }
 
-fn build_admitted(request: &Request) -> Outcome {
+fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
+    let request = input.as_ref();
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
     }
@@ -670,9 +698,6 @@ fn build_admitted(request: &Request) -> Outcome {
         .as_ref()
         .ok()
         .filter(|_| request.string("store-input").is_none());
-    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
-        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
-    }
     // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
         || host_str == "ios"
@@ -681,6 +706,22 @@ fn build_admitted(request: &Request) -> Outcome {
                 || manifest
                     .as_ref()
                     .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));
+    // A fallback link and the earlier-build warning must keep the original SDK.
+    // A store export takes no SDK.
+    if host_str == "ios"
+        && request.string("sdk").is_none()
+        && request.string("store-input").is_none()
+    {
+        let sdk = if standalone { "simulator" } else { "device" };
+        input
+            .to_mut()
+            .args
+            .insert("sdk", Some(exact_op::Arg::String(sdk.into())));
+    }
+    let request = input.as_ref();
+    if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
+        return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
+    }
     // A command to correct comes before anything about the app.
     if let Some(refusal) = refused_options(request, host_str, standalone) {
         return refusal;
@@ -731,10 +772,14 @@ fn build_admitted(request: &Request) -> Outcome {
     let manifest = manifest.as_ref().ok().filter(|_| !standalone);
     let mut warnings = super::check::build_source_warnings(request);
     warnings.extend(super::check::build_grant_warning(request));
-    // An ordinary macOS build skips the target check.
-    if host_str == "macos" {
-        warnings
-            .extend(packages.and_then(|m| super::check::icon_warning(m, &request.cwd, "macOS")));
+    // Ordinary macOS and Windows builds skip the target check.
+    let system = match host_str {
+        "macos" => Some("macOS"),
+        "windows" => Some("Windows"),
+        _ => None,
+    };
+    if let (Some(system), Some(m)) = (system, packages) {
+        warnings.extend(super::check::icon_warning(m, &request.cwd, system));
     }
     if request.flag("strict") && !warnings.is_empty() {
         return Outcome::refused(warnings);
@@ -967,10 +1012,18 @@ fn build_mobile(
     let pack = request.string("host-pack").filter(|_| !ios);
     if pack.is_some() {
         if exact_android_tool::app_code::present(&request.cwd) {
-            return Outcome::refused(vec![Diagnostic::new(
-                ids::CHECK_FINDING,
-                "Android cannot use app.rs with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
-            )]);
+            let message = match exact_android_tool::app_code::detect_for(
+                &request.cwd,
+                exact_android_tool::app_code::Host::Android,
+            ) {
+                Ok(Some((lang, _))) => format!(
+                    "Android cannot use {} with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
+                    lang.file_name()
+                ),
+                Ok(None) => unreachable!(),
+                Err(why) => why,
+            };
+            return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, message)]);
         }
         if let Some(refusal) = super::check::browser_refusal(request, manifest) {
             return refusal;
@@ -1284,6 +1337,7 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         "statuses",
         "regions",
         "head_policies",
+        "permissions_policy",
         "reader_policies",
         "reader_worker",
         "local_workers",

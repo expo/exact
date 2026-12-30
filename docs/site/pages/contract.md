@@ -832,7 +832,7 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. In an app without `tab` lines, every other route opens on top of the first route in the table, also when the app starts at its address. [To leave no way back](pitfalls.md#reset-still-shows-back), give the first route a guard. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - Two routes can match one address. The first in the table opens it, so write `newRecipe "/recipes/new"` before `recipe "/recipes/:name"`. See [overlapping routes](../../@main/web/REFERENCE.md#overlapping-routes) for the limits.
-- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`).
+- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`). Any other key, such as the name of a tab, has no effect there or on the root.
 - `when signedIn else redirect login` under a route shows it, and the routes indented under it, [only to signed-in people](sign-in.md#show-screens-only-to-signed-in-people).
 - Tab and a screen reader still reach a screen that you cover, for example with a lock drawn over the `outlet`. An `if` around the `outlet` resets the screens, and an element with `inert` cannot hold it, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
@@ -851,7 +851,7 @@ A router is a value. An action moves to another screen by assigning a new router
 | --- | --- |
 | `push(nav, location)` | Adds a screen unless its URL is already on top. `push(nav, path(...), result=action)` names the action that receives a choice from `back(nav, result=value)`. |
 | `back(nav)` | Removes the top screen if there is a screen below it. `back(nav, result=value)` can also [return a choice](navigation.md#return-a-choice-from-a-sheet) to the screen that opened it. |
-| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. At the root, the location must match the root route. |
+| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, the location must match the root route. |
 | `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. Without tabs, the first of them is the first route in the table. |
 | `go(nav, location)` | Goes to an open screen, or else pushes one. Use it for links and `navigate`. |
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
@@ -1956,7 +1956,7 @@ component Note:
 - a narrow window or the person hides the page's pane of a [`split`](navigation.md)
 - another tab is selected
 
-A sheet leaves the page below it on screen, so the value stays true. In a browser, some sheets are drawn as whole pages and cover the page below: one that a person opens at its own address, every declared sheet of an [embedded app](../../@main/web/REFERENCE.md), and a `modal-on-compact` page in an app without a `split`. While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
+A sheet leaves the page below it on screen, so the value stays true. In a browser, some sheets are drawn as whole pages and cover the page below: one that a person opens at its own address and every declared sheet of an [embedded app](../../@main/web/REFERENCE.md). While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
 
 The visit goes on while the page is covered. Its state, scroll position and the tasks and requests without `visitVisible()` continue. When the page is back, an `every` task starts a new interval and does not make up for missed calls. A request asks when the page is first on screen, and asks again each time the page is back.
 
@@ -1973,7 +1973,7 @@ The visit goes on while the page is covered. Its state, scroll position and the 
 
 `firstDayOfWeek` is the day that starts the person’s week, from 1 for Monday to 7 for Sunday, as in Temporal’s `dayOfWeek`. On iOS, macOS and Windows it follows the region and the person’s own choice in system settings. Android, Linux and the web follow `formatLocale` (7 in `en-US` and 1 in `de-DE`), and a browser that does not report week data gives 7. On Android 14 and later, `formatLocale` includes the person’s own choice.
 
-`formatLocale` is the locale for dates and numbers, such as `en-US`. On iOS, macOS and Android it includes `hc-h23` or `hc-h12` when the person chose 24- or 12-hour time and the locale has the other: `en-US-u-hc-h23` on a phone in the United States that is set to 24-hour time. Linux, Windows, the web and a macOS app with an account [collection](data.md) do not tell this choice.
+`formatLocale` is the locale for dates and numbers, such as `en-US`. On iOS, macOS, Android and Linux it includes `hc-h23` or `hc-h12` when the person chose 24- or 12-hour time and the locale has the other: `en-US-u-hc-h23` on a phone in the United States that is set to 24-hour time. On Linux the locale is that of `LC_TIME`, and the choice is GNOME’s time format setting. Windows, the web and a macOS app with an account [collection](data.md) do not tell this choice.
 
 `direction` is `"rtl"` while the app shows a [strings table](#translated-text) of a language that reads right to left, and `"ltr"` otherwise. Rows and text alignment mirror without it. Read it for what the layout cannot turn, such as an arrow: `text (time.direction == "rtl" ? "←" : "→")`.
 
@@ -2061,7 +2061,7 @@ If no table matches or the chosen table lacks a key, Exact uses the base text. T
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
-`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS and Android, times also follow the person’s 12- or 24-hour setting.
+`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS, Android and a GNOME desktop, times also follow the person’s 12- or 24-hour setting.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 

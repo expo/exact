@@ -551,7 +551,19 @@ fn compile_template(
                 asm.str(id);
             }
             TemplatePart::Expr(x) => {
-                if !compile(l, asm, x, scope, locals)?.is_string() {
+                let ty = compile(l, asm, x, scope, locals)?;
+                if let (Ty::Option(inner), [_]) = (&ty, parts) {
+                    // An optional number of a control, which leaves the attribute out at `none`.
+                    let (none, end) = (asm.label(), asm.label());
+                    asm.jump_if_none(none).simple(Opcode::Unwrap);
+                    if !inner.is_string() {
+                        asm.call(Stdlib::ToString);
+                    }
+                    asm.jump(end).place(none);
+                    asm.simple(Opcode::Pop).simple(Opcode::None).place(end);
+                    return Ok(Ty::String);
+                }
+                if !ty.is_string() {
                     asm.call(Stdlib::ToString);
                 }
             }

@@ -572,11 +572,11 @@ plan; a host carries none.
   `en-GB` prints `26 Sep 2026` and `13:02`, `de-CH` `1'234.5`. An app that wants a
   region's formats ships that region's table, which may be `{}` (it reads the base).
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
-  `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS and Android the tag has it when the person's
-  setting differs from the hours of the locale: `en-US-u-hc-h23` on a phone in the
-  United States that is set to 24-hour time. Linux, Windows, the web and a macOS app
-  with an account collection leave it out. The viewer's region does not otherwise
-  change a format.
+  `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS, Android and a GNOME desktop the tag has it
+  when the person's setting differs from the hours of the locale: `en-US-u-hc-h23` on a
+  phone in the United States that is set to 24-hour time. Other Linux desktops, Windows,
+  the web and a macOS app with an account collection leave it out. The viewer's region
+  does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where
@@ -684,7 +684,7 @@ tests marked `on web`. The browser applies a preference at launch only.
 
 Give each launch setting once per test. You can set one `stored` value per state and
 one `prefer` value per preference. Give one reply or failure per source or per URL
-prefix and method. You can change `answer`, `fail` and `prefer` between steps.
+prefix, method and `body`. You can change `answer`, `fail` and `prefer` between steps.
 
 | Form | Rule | Example |
 | --- | --- | --- |
@@ -699,7 +699,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `pointer` (`coarse`, `fine`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<resource>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP, local module or standard package stream. Resources that share a call share its list. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
 | `answer socket "<prefix>" with [at MS MESSAGE, …] [close [CODE] at MS or error at MS]` | Accepts each `WebSocket` that a [session actor](../../../docs/site/pages/testing.md#answer-a-websocket-from-typescript) opens at an address with this prefix, and sends the messages. The longest matching prefix wins. A message is quoted text or JSON, up to 64 KiB. Times are whole milliseconds since opening. The code is from 1000 through 4999, or 1000 when omitted. | `answer socket "wss://feed.example.com/" with [at 0 "Hi"] close 4000 at 50` |
-| `answer fetch "<prefix>" [method METHOD] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. At the same prefix, a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. The body is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
+| `answer fetch "<prefix>" [method METHOD] [body JSON] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. With `body`, the request’s JSON body must hold these values, and an object in it can have more fields. At the same prefix, a rule with a `body` wins over one without, and the longer JSON over the shorter. Then a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. `BODY`, the body of the reply, is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
 | `answer call "<name>" with JSON`, `answer source "<name>" with JSON` | Supplies up to 64 KiB of JSON matching the return type of the named source or module operation. In a hostless test, `answer source "exactActivities"` gives [what the host knows of the app's Live Activities](../../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). | `answer call "loadMeals" with "Soup"` |
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
@@ -754,6 +754,8 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `clock +MS` | Moves the clock forward, firing the timers on the way. | `clock +5000` |
 | `clock +MS real` | Advances the test clock alongside real time so that a module can reply during the wait. | `clock +100 real` |
 | `clock until state PATH == VALUE within MS` | Waits in real time, with the clock stopped, until the state holds a string, number, `true`, `false` or `null`. Give a positive whole number of milliseconds, up to one hour. | `clock until state saved == true within 100` |
+| `prefer midi.state STATE [midi.inputs "<names>"] [midi.outputs "<names>"]` | The MIDI permission (`prompt`, `granted`, `denied`, `unavailable`) and ports, in any order, one or more of the three. The app needs a `sequence` and a literal `device.midi` in its grants. It cannot be written at the top level. A `reload` keeps the ports. `exact test` runs it, as does `exact verify` when the app reads neither `exactTransport()` nor `exactMIDI()`. No device is opened. | `prefer midi.state granted midi.inputs "keys, pads"` |
+| `tap midi "<input>" BYTE…`, `tap midi "<input>" clock BPM MS` | Sends a message in two-digit hexadecimal bytes to the sequence whose `clock` names the input, or passes MS milliseconds, up to 600000, while the input ticks at BPM, from 1 to 2500. A test delivers Timing Clock (`f8`), Start (`fa`), Continue (`fb`), Stop (`fc`) and Song Position (`f2`). | `tap midi "keys" fa` |
 | `resize WIDTHxHEIGHT` | Changes the viewport. | `resize 844x390` |
 | `rotate ORIENTATION` | `portrait`, `portraitUpsideDown`, `landscapeLeft` or `landscapeRight`. | `rotate landscapeLeft` |
 | `fold DEGREES` | The hinge angle, from 0 through 180. Between the two, the viewport has two panes. A hostless test also sends the angle to [`hingeChanges()`](../../../modules/PACKAGES.md#exactsensors), even when the split stays the same. | `fold 130` |
@@ -778,6 +780,8 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. The step is `unknown` when the test ignores a style that can move the box. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
 | `remember layout "<id>" as NAME` | Keeps the node’s box under a name for the rest of the test. In `expect layout`, `layout NAME` without quotes [reads that box](#compare-with-an-earlier-box). | `remember layout "guide" as safe` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
+| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | Whether one sound since launch or the last `reload` matches every clause: `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and how it ended. That is `end` (it plays out), `group` or `cut` (a later sound of its group ends it after or before it starts), `stop` or `cancelled` (it is stopped after or before it starts), `edit` (the sequence changed before it starts) or `clock` (the MIDI clock that the sequence follows moved it or started again). Times are milliseconds on the test's clock. A loop has ended only once it is stopped or cut. `gain`, `playbackRate` and `pan` are the values last set. `exact test` runs it without a host, as does `exact verify` when the app reads neither `exactTransport()` nor `exactMIDI()`. [Nothing is heard](#check-a-sound). | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
+| `expect midi sent "<output>" BYTE… [at MS]`, `expect midi missing "<output>" BYTE… [at MS]` | Whether a `sequence` has queued this message since launch or the last `reload`, due at MS on the test's clock if given. | `expect midi sent "synth" 90 3c 64 at 500` |
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
 | `expect no failures` | No unexpected resource or send failures and no refused commits since the last check. | `expect no failures` |
@@ -801,6 +805,24 @@ The address in `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`,
 `app.json` without `launch: true`, and set it to an absolute HTTP(S) API base in
 the environment, `.env.local` or `.env`. The rest of the address is joined to that
 base as an endpoint's path is joined to its `api` group's `url`.
+
+### Check a sound
+
+`expect sound` reads what the app asked a player to do, so the test makes no noise. One sound
+has to match every clause of the line:
+
+```contract-test
+test "a second hit cuts the first":
+  tap "kick"
+  clock +20
+  tap "kick"
+  expect sound has "assets/kick.wav" at 0 ends 20 by group
+  expect sound has "assets/kick.wav" at 20 by end
+```
+
+A sound that `setSounds` slows or speeds up ends later or earlier, and `ends` follows it. While
+a change still glides, `gain`, `playbackRate` and `pan` already read as its target. The path has to
+be one that the app declares with `sound`.
 
 ### Compare with an earlier box
 
@@ -910,12 +932,8 @@ them. `exact verify`, `exact test ios` and `exact test web` report unsupported s
 | `await keyboard overlap`, `await keyboard no overlap` | Waits for the device's keyboard to cover the app or leave it. | `await keyboard overlap` |
 | `close` | Presses the window's close button. | `close` |
 | `screenshot "<file>"` | Saves the screen. | `screenshot "meals.png"` |
-| `prefer midi.state STATE [midi.inputs "<names>"] [midi.outputs "<names>"]` | The MIDI permission (`prompt`, `granted`, `denied`, `unavailable`) and ports, in any order, one or more of the three. It cannot be written at the top level. | `prefer midi.state granted midi.inputs "keys, pads"` |
-| `tap midi "<input>" BYTE…`, `tap midi "<input>" clock BPM MS` | Sends a message in two-digit hexadecimal bytes or ticks a MIDI clock at a positive tempo for the given duration. | `tap midi "keys" 90 3c 64` |
-| `expect midi sent "<output>" BYTE… [at MS]`, `expect midi missing "<output>" BYTE… [at MS]` | Whether the app queued this message. | `expect midi sent "synth" 90 3c 64 at 500` |
 | `expect mediasession FIELD == "<value>"`, `expect mediasession owner == none` | `owner`, `title`, `artist`, `album`, `artwork` or `playbackState`. | `expect mediasession title == "Soup song"` |
 | `expect mediasession has "<action>"`, `expect mediasession missing "<action>"` | Whether the app offers the action. | `expect mediasession has "nexttrack"` |
-| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | A sound the app played. A clause is `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and `end`, `group`, `cut`, `stop`, `cancelled`, `edit` or `clock`. | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
 
 `perf` counts the work of the steps indented under it. The `expect perf` lines after the
 block compare counts with `==` or `<=`. Follow `query` with a resource name. Follow `built`

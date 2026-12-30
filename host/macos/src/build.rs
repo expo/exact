@@ -36,7 +36,7 @@ use exact_apple_tool::{
         core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
-        scene_headers, uniform_archive,
+        uniform_archive, EmbeddedSwift,
     },
     reject_if, root, run_swift, sdk_tool, strings,
 };
@@ -205,10 +205,20 @@ fn code_of<'a>(
     }))
 }
 
-fn swift_driver(triple: &str, sdk: &str) -> Vec<String> {
-    strings(&["--sdk", "macosx", "swiftc", "-target", triple, "-sdk", sdk])
+pub(crate) fn bundle_app_code(
+    code: Option<app_code::Build<'_>>,
+    bundle: &Path,
+    inputs: Option<&mut Vec<PathBuf>>,
+) -> Result<(), String> {
+    let Some(code) = code else {
+        return Ok(());
+    };
+    let files = code.bundle(bundle)?;
+    if let Some(inputs) = inputs {
+        inputs.extend(files);
+    }
+    Ok(())
 }
-
 fn stage_mcp_relay(
     config: &MacosAppConfig,
     driver: &[String],
@@ -237,135 +247,39 @@ fn stage_mcp_relay(
 mod swift_inputs;
 use swift_inputs::{frameworks, host_sources, swift_imports};
 
-// Product and cached development hosts must agree on the selected scene and bridge.
-fn write_host_headers(
-    work: &Path,
-    selected: &SelectedPlan,
-    (header, swift): (String, String),
-    template: bool,
-) -> Result<(), String> {
-    let plan = &selected.archive_plan;
-    let (c, swift_scene) = if plan.mac_access_sets {
-        exact_scene::OptionalHeaders::Collections(
-            plan.playback.audio,
-            plan.field_decorations,
-            selected.scene_admission,
-            plan.catalogue.starts_with("rust-vectors"),
-            plan.images,
-            plan.tier2,
-        )
-        .headers()
-    } else if plan.playback.audio || plan.field_decorations {
-        exact_scene::OptionalHeaders::Native(
-            plan.playback.audio,
-            false,
-            plan.field_decorations,
-            selected.scene_admission,
-            plan.catalogue.starts_with("rust-vectors"),
-            plan.images,
-            plan.tier2,
-        )
-        .headers()
-    } else {
-        scene_headers(
-            selected.scene_admission,
-            plan.catalogue.starts_with("rust-vectors"),
-            // As the engine's own rows are chosen.
-            selected.native_hints || selected.uniform,
-            selected.typography || selected.archive_plan.images,
-            plan.images,
-            plan.tier2,
-        )
-    };
-    let write =
-        |file: &str, text: &str| fs::write(work.join(file), text).map_err(|e| e.to_string());
-    write("Scene.h", c)?;
-    write("Scene.swift", swift_scene)?;
-    if selected.workspace {
-        // Keep the selected reader in the same file as the private table class.
-        let mut workspace = include_str!("../swift/Workspace.swift").to_owned();
-        exact_apple_tool::swift_sources!(workspace; plan.mac_table => [include_str!("../swift/WorkspaceColumns.swift")]
-            else include_str!("../swift/WorkspaceList.swift"));
-        if !plan.mac_table {
-            exact_apple_tool::swift_sources!(workspace; selected.workspace_counts => [include_str!("../swift/WorkspaceCount.swift")]
-                else r#"extension MacDataTable {
-  struct Accessory: Equatable {
-    mutating func take(_: UInt32, _: String, _: Snapshot) -> Bool { false }
-    func detail(_ parts: [String], _ title: String) -> String { MacDataTable.details(parts, title) }
-  }
-}
-"#);
-        }
-        exact_apple_tool::swift_sources!(workspace; selected.workspace_activation => [include_str!("../swift/WorkspaceActivation.swift")]
-            else "extension MacDataTable { func installActivation() {} }\n");
-        exact_apple_tool::swift_sources!(workspace; plan.mac_type_select => [include_str!("../swift/WorkspaceTypeSelect.swift")]);
-        write("Workspace.swift", &workspace)?;
-    }
-    if selected.tier2 {
-        write("ExglWire.swift", exact_scene::EXGL_SWIFT)?;
-    }
-    if selected.box_shadow && selected.native_hints {
-        write("ShadowWire.swift", exact_scene::SHADOW_SWIFT)?;
-    }
-    let copy = |dir: &str, file: &str| {
-        fs::copy(root().join(dir).join(file), work.join(file))
-            .map_err(|e| format!("copy {file}: {e}"))
-    };
-    if selected.worlds {
-        copy("apple/world/include", "exact_world.h")?;
-        if selected.surfaces {
-            copy("apple/world/include", "exact_world_surface.h")?;
-        }
-        if plan.development {
-            copy("apple/world/include", "exact_world_snapshot.h")?;
-        }
-    }
-    if selected.transport {
-        copy("apple/transport", "Carrier.h")?;
-    }
-    write("Links.h", &header)?;
-    write("Links.swift", &swift)?;
-    let mut bridge = String::from(if template { "#pragma once\n" } else { "" });
-    for (enabled, name) in [
-        (plan.mac_type_select, "EXACT_MAC_TYPE_SELECT"),
-        (plan.interest, "EXACT_INTEREST"),
-        (plan.apple_backdrop, "EXACT_APPLE_BACKDROP"),
-        (plan.popover_side, "EXACT_POPOVER_SIDE"),
-        (plan.box_transforms, "EXACT_BOX_TRANSFORMS"),
-        (plan.background_layers, "EXACT_BACKGROUND_LAYERS"),
-        (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
-        (selected.native_hints, "NATIVE_HINTS"),
-        (selected.scene_admission, "SCENE_ADMISSION"),
-        (plan.images, "IMAGES"),
-        (selected.vectors, "VECTORS"),
-    ] {
-        if enabled {
-            bridge.push_str(&format!("#define {name} 1\n"));
-        }
-    }
-    bridge.push_str("#include \"Session.h\"\n#include \"Clock.h\"\n#include \"Links.h\"\n");
-    write("Bridge.h", &bridge)
-}
+#[path = "swift_job.rs"]
+mod swift_job;
+use swift_job::{development_flags, swift_driver, swift_job_flags, write_host_headers};
 
-fn development_flags() -> Vec<String> {
-    strings(&["-Onone", "-D", "DEVELOPMENT"])
-}
-
-fn swift_job_flags(work: &Path, release: bool, help: &str) -> Vec<String> {
-    let mut flags = if release {
-        strings(&["-Osize", "-g", "-emit-object"])
-    } else {
-        development_flags()
-    };
-    flags.extend(strings(&[
-        "-whole-module-optimization",
-        "-module-name",
-        exact_apple_stamp::plist::APP_MODULE,
-    ]));
-    // Swift keys the job on the precompiled header path. Give it a stable
-    // directory under the build lock, outside the disposable generation.
-    flags.extend(reuse::swift_cache_options(work, help));
-    flags
+/// Select the AppKit presenters for a host that links a native session.
+/// Use this target's scene headers. UIKit can omit tables that AppKit reads.
+pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwift, String> {
+    EmbeddedSwift::check_inputs(app, plan)?;
+    let config = MacosAppConfig::load(app)?;
+    config.validate_workspace(plan)?;
+    reject_if!(config.worker_engine || config.store || !config.store_sources.is_empty() =>
+        "Set host.macos.workerEngine to false and remove host.macos.store when the app owns its session.");
+    let selected =
+        crate::select::select_host(plan, &config, true, crate::select::Session::Embedded);
+    reject_if!(selected.tier2 => "An embedded session needs the native text scene.");
+    exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
+        .admit_appkit(plan)?
+        .require_supported()?;
+    let mut sources = host_sources(&selected, out, false);
+    sources.extend(crate::launch::sources(app, &config.launch)?);
+    fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
+    let delegate = sources
+        .iter_mut()
+        .find(|path| path.ends_with("App.swift"))
+        .ok_or("missing AppKit delegate")?;
+    *delegate = exact_apple_tool::build::embedded_delegate(delegate, out)?;
+    write_host_headers(out, &selected, emit_links(&selected), false)?;
+    Ok(EmbeddedSwift {
+        sources,
+        defines: crate::select::swift_conditions(&selected)
+            .map(str::to_owned)
+            .collect(),
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -374,6 +288,12 @@ mod account_tests;
 #[cfg(test)]
 #[path = "dev_host_tests.rs"]
 mod dev_host_tests;
+#[cfg(all(test, unix))]
+#[path = "embedded_tests.rs"]
+mod embedded_tests;
+#[cfg(all(test, unix))]
+#[path = "build_store_tests.rs"]
+mod store_tests;
 #[cfg(all(test, unix))]
 #[path = "build_tests.rs"]
 mod tests;
@@ -519,6 +439,7 @@ pub fn build_with_notary_defaults(
         release,
         Product::App,
         None,
+        None,
     )
 }
 
@@ -549,6 +470,7 @@ pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), Buil
         &release,
         Product::Update,
         None,
+        None,
     )?;
     Ok((temp, product.bundle.join("Contents/Resources")))
 }
@@ -576,6 +498,7 @@ fn build_compiled(
     release: &ReleaseOptions<'_>,
     product: Product,
     mut decision: Option<(&Path, serde_json::Value)>,
+    mut inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     let mut compiled = compiled;
     let plan = &compiled.plan;
@@ -610,7 +533,11 @@ fn build_compiled(
     if !matches!(product, Product::Update) {
         plan::check_groups(&groups, options, &compiled.packages)?;
     }
-    let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
+    let crate::calls::Provider {
+        ibc,
+        queries,
+        uses_app_code,
+    } = crate::calls::compile_mapped(
         plan,
         app_dir,
         Some(&compiled.map),
@@ -619,6 +546,7 @@ fn build_compiled(
         options.release,
         compiled.packages.declared_widgets(),
     )?;
+    config.app_code &= uses_app_code;
     if plan::app_store(options) {
         plan::store_category(&mut config, &manifest)
             .map_err(|reason| BuildError::Admission(reason.into()))?;
@@ -644,8 +572,9 @@ fn build_compiled(
         selected.archive_plan.queries = queries;
     }
     if config.app_code {
-        reject_if!(use_pack => BuildError::Admission(app_code::STANDALONE.into()));
+        reject_if!(use_pack => BuildError::Admission(app_code::standalone(app_code::file_name_in(app_dir))));
         selected.archive_plan.ibex_carrier = ibc.is_some();
+        selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = plan::app_http(&config, &manifest, ibc.as_deref());
@@ -1059,8 +988,8 @@ fn build_compiled(
             |cmd, op| package::checked(cmd, op).map(|_| ()),
         )?;
     }
-    if let Some(code) = code.filter(|_| !options.release) {
-        code.bundle(&stage_bundle)?;
+    if !options.release {
+        bundle_app_code(code, &stage_bundle, inputs.as_deref_mut())?;
     }
     if let Some(profile) = release.notary.as_ref() {
         package::notarize(&stage_bundle, profile).map_err(BuildError::Signing)?;
@@ -1148,6 +1077,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "swift/Clock.c",
         "swift/FittingWidth.swift",
         "swift/LinkOffer.swift",
+        "url-result/URLPolicy.swift",
         "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
         "scene/Suggestions.swift",
@@ -1229,15 +1159,36 @@ pub fn build_dev_selection(
     app_dir: &Path,
     cache_dir: &Path,
     generation: Option<u64>,
-    mut inputs: Option<&mut Vec<PathBuf>>,
+    inputs: Option<&mut Vec<PathBuf>>,
     preview: Option<&str>,
 ) -> Result<MacosProduct, BuildError> {
+    build_dev_launch(app_dir, cache_dir, generation, inputs, preview).map(|(product, _)| product)
+}
+
+/// Return the setup from the same compilation that produced this generation.
+pub fn build_dev_launch(
+    app_dir: &Path,
+    cache_dir: &Path,
+    generation: Option<u64>,
+    mut inputs: Option<&mut Vec<PathBuf>>,
+    preview: Option<&str>,
+) -> Result<(MacosProduct, Option<String>), BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
     let compiled = compile_presentation(&app_dir, inputs.as_deref_mut(), false, preview)?;
+    let setup = compiled.map.preview_setup().map(str::to_owned);
     let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
+    if config.app_code {
+        if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.extend(app_code::c_headers(
+                &app_dir,
+                macos_target_triple(),
+                &config.minimum_os,
+            ));
+        }
+    }
     config.check_containers(&app_dir)?;
     let options = MacosBuildOptions::default();
     plan::check_widget_signing(&options, &compiled.packages)?;
@@ -1270,8 +1221,9 @@ pub fn build_dev_selection(
             &ReleaseOptions::default(),
             Product::Development(generation),
             Some((cache_dir, report)),
+            inputs.as_deref_mut(),
         )?;
-        return Ok(product);
+        return Ok((product, setup));
     }
     if let Err(refusals) = crate::admit::development(&compiled.plan) {
         return Err(presentation(compiled.plan, compiled.map, refusals));
@@ -1426,22 +1378,25 @@ pub fn build_dev_selection(
     .map_err(|e| e.to_string())?;
     drop(lock);
     let host_exec = target_bundle.join(executable);
-    Ok(MacosProduct {
-        bundle: target_bundle,
-        executable: host_exec,
-        identifier: config.bundle_id,
-        catalogue: "rust-vectors-admission-images".to_owned(),
-        piece: "inputs".to_owned(),
-        no_std: false,
-        signed: true,
-        hardened_runtime: false,
-        entitlements_path: None,
-        dsym_archive: None,
-        compiler_work: work_dir,
-        executable_bytes,
-        bundle_bytes,
-        plan_digest: compiled.plan_digest,
-    })
+    Ok((
+        MacosProduct {
+            bundle: target_bundle,
+            executable: host_exec,
+            identifier: config.bundle_id,
+            catalogue: "rust-vectors-admission-images".to_owned(),
+            piece: "inputs".to_owned(),
+            no_std: false,
+            signed: true,
+            hardened_runtime: false,
+            entitlements_path: None,
+            dsym_archive: None,
+            compiler_work: work_dir,
+            executable_bytes,
+            bundle_bytes,
+            plan_digest: compiled.plan_digest,
+        },
+        setup,
+    ))
 }
 
 /// Build or reuse a cached stampable dynamic-core macOS dev host (`LLP 1252` D1.3, `LLP 1258.002` D2),

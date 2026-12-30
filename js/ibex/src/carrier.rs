@@ -40,10 +40,18 @@ pub(crate) struct InstallHttp {
 }
 
 /// The host services the app's capabilities reach.
+#[cfg(feature = "direct")]
+enum DirectBinding {
+    Libraries(Vec<exact_library_carrier::Library>),
+    Stub,
+}
+
 #[derive(Default)]
 struct Services {
     http: Option<std::sync::Arc<dyn crate::capsec_carriers::HttpTransport>>,
     secrets: Option<crate::capsec_secrets::Bind>,
+    #[cfg(feature = "direct")]
+    direct: Option<DirectBinding>,
 }
 
 /// By import and operation: the package the plan links, the options and the reply.
@@ -273,6 +281,26 @@ impl IbexAppCarrier {
         carrier.verify_exports(native)
     }
 
+    /// As [`Self::verify_sending_and_keeping`], for a host with compiled app code (`exact:app` and
+    /// `exact:table`) whose target library cannot be loaded on the build host.
+    #[cfg(feature = "direct")]
+    pub fn verify_sending_with_direct(
+        plan: &Plan,
+        ibc_bytes: &[u8],
+        native: &[String],
+        keeps: bool,
+    ) -> Result<(), String> {
+        let mut carrier =
+            Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
+        carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
+        if keeps {
+            carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
+        }
+        carrier.services.direct = Some(DirectBinding::Stub);
+        carrier.install_services(None)?;
+        carrier.verify_exports(native)
+    }
+
     fn verify_exports(self, native: &[String]) -> Result<(), String> {
         let mut carrier = self;
         for name in native {
@@ -322,6 +350,18 @@ impl IbexAppCarrier {
         Ok(self)
     }
 
+    /// Bind `exact:app` direct functions and `exact:table` shared tables from opened compiled
+    /// libraries, verifying every required direct function's SHA-256 type digest immediately.
+    #[cfg(feature = "direct")]
+    pub fn with_direct_libraries(
+        mut self,
+        libraries: Vec<exact_library_carrier::Library>,
+    ) -> Result<Self, String> {
+        self.services.direct = Some(DirectBinding::Libraries(libraries));
+        self.install_services(None)?;
+        Ok(self)
+    }
+
     fn install_services(&mut self, wake: Option<&str>) -> Result<(), String> {
         let module = crate::verified_module(&self.bytecode.bytes).map_err(|e| e.to_string())?;
         let fetch = if self.services.http.is_some() {
@@ -334,7 +374,28 @@ impl IbexAppCarrier {
         } else {
             Vec::new()
         };
-        if fetch.is_empty() && secrets.is_empty() {
+        #[cfg(feature = "direct")]
+        let direct_mints = if let Some(binding) = &self.services.direct {
+            if module.direct.is_empty() {
+                None
+            } else {
+                let trailer = exact_js_api::direct::DirectTrailer::decode(&module.direct)
+                    .ok_or_else(|| {
+                        "Invalid direct-function metadata in app.ibc. Rebuild the app.".to_owned()
+                    })?;
+                Some(match binding {
+                    DirectBinding::Libraries(libs) => crate::capsec_direct::bind(&trailer, libs)?,
+                    DirectBinding::Stub => crate::capsec_direct::bind_stub(&trailer),
+                })
+            }
+        } else {
+            None
+        };
+        #[cfg(not(feature = "direct"))]
+        let has_direct = false;
+        #[cfg(feature = "direct")]
+        let has_direct = direct_mints.is_some();
+        if fetch.is_empty() && secrets.is_empty() && !has_direct {
             return Ok(());
         }
         let lines = fetch.iter().chain(&secrets).cloned().collect::<Vec<_>>();
@@ -357,6 +418,15 @@ impl IbexAppCarrier {
         let mut resolver = crate::CapSecResolver::new(session.clone());
         if let Some(transport) = self.services.http.clone().filter(|_| !fetch.is_empty()) {
             resolver = resolver.with_gated_http(transport, gate.armed.clone());
+        }
+        #[cfg(feature = "direct")]
+        if let Some((app_mint, table_mint)) = direct_mints {
+            if let Some(mint) = app_mint {
+                resolver = resolver.with_direct_app(mint);
+            }
+            if let Some(mint) = table_mint {
+                resolver = resolver.with_direct_table(mint);
+            }
         }
         let bind = self.services.secrets.clone();
         let bind = bind.filter(|_| !secrets.is_empty());

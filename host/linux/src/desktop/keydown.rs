@@ -16,11 +16,13 @@ pub(super) struct Watch {
     signals: Option<[glib::SignalHandlerId; 2]>,
     task: glib::JoinHandle<()>,
     scope: Rc<Cell<Scope>>,
+    groups: Rc<groups::Groups>,
 }
 
 impl Drop for Watch {
     fn drop(&mut self) {
         self.task.abort();
+        self.groups.heard.set(false);
         if let (Some(window), Some(signals)) = (self.keys.widget(), self.signals.take()) {
             window.remove_controller(&self.keys);
             for signal in signals {
@@ -33,7 +35,6 @@ impl Drop for Watch {
 #[derive(Clone, Copy)]
 struct Scope {
     visit: u64,
-    menu: bool,
     hint: bool,
 }
 
@@ -50,7 +51,6 @@ impl Mount {
             listen: frame.watch_keys,
             scope: Scope {
                 visit: frame.visits[1],
-                menu: frame.layers.menu_open(),
                 hint: frame.layers.hint_open(),
             },
         }
@@ -80,6 +80,8 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
     let window = &state.window;
     let editors = state.editors.clone();
     let input = state.input.clone();
+    let groups = state.groups.groups.clone();
+    groups.heard.set(true);
     let scope = Rc::new(Cell::new(initial));
     let current = scope.clone();
     let owner = window.downgrade();
@@ -87,12 +89,13 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
     let serial = focus.clone();
     let changed = move |_: &Window| serial.set(serial.get() + 1);
     let moved = window.connect_focus_widget_notify(changed.clone());
+    let menu = state.layers.menu_seen();
     let target = move || {
         let window = owner
             .upgrade()
             .filter(|w| w.is_active() && w.is_sensitive())?;
         let scope = current.get();
-        if scope.menu {
+        if menu() {
             return None;
         }
         // A page or dialog without focus still takes keys. Leave title bar controls to GTK.
@@ -151,9 +154,9 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
                 owner,
                 Stroke {
                     name,
-                    held: native::aim::held(event),
+                    held: native::aim::held(event.modifier_state()),
                     repeat: !down.borrow_mut().insert(code),
-                    locks: native::aim::locks(event),
+                    locks: native::aim::locks(event.seat()),
                 },
             ))
         } else if down.borrow_mut().remove(&code) {
@@ -166,6 +169,8 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
     });
     // Intercept before the window's other controllers so they see a permitted key once.
     window.add_controller(keys.clone());
+    let inside = groups.clone();
+    let weak = window.downgrade();
     // A release must not overtake its press. Run GTK's default before offering the
     // next press to the worker so a field's edit reaches the app first.
     let task = glib::spawn_future_local(async move {
@@ -175,6 +180,20 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
             if let Some((owner, stroke)) = press {
                 if !stroke.repeat {
                     replayed.remove(&code);
+                }
+                // An action around a toolbar or a grid hears its keys after the focus has moved.
+                let moves = || {
+                    let key = event.downcast_ref::<gdk::KeyEvent>()?;
+                    let window = weak.upgrade()?;
+                    let same = target().is_some_and(|(visit, ..)| visit == owner.0);
+                    Some(same && inside.press(&window, key.keyval(), event.modifier_state()))
+                };
+                if moves() == Some(true) {
+                    if let Some((visit, node, _)) = target() {
+                        let (answer, _) = oneshot::channel();
+                        let _ = input.send(Action::Key(visit, node, stroke, answer));
+                    }
+                    continue;
                 }
                 if target() != Some(owner) {
                     continue;
@@ -209,6 +228,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
         signals: Some([moved, active]),
         task,
         scope,
+        groups,
     }
 }
 
@@ -358,6 +378,83 @@ mod tests {
             hand.focused("More").await;
             hand.0.close();
         });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_dialog_that_a_menu_item_opens_takes_the_focus() {
+        let source = r#"component App:
+  action ask:
+    showModal("card")
+  view:
+    column position="relative":
+      button "More" popovertarget="menu" width=120 height=32
+      column id="menu" popover="auto" role="menu" position="absolute":
+        button "Rename" press=ask role="menuitem" popovertarget="menu" popovertargetaction="hide"
+      dialog id="card" aria-label="Card" width=200:
+        input value="Draft" aria-label="Name" height=30
+"#;
+        let name = "keydown::tests::a_dialog_that_a_menu_item_opens_takes_the_focus";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("More").await;
+            hand.click("1", "More").await;
+            hand.focused("Rename").await;
+            hand.key("Return").await;
+            hand.focused("Draft").await;
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_menu_in_a_hidden_box_leaves_the_keys_to_the_page() {
+        let source = r#"component App:
+  state keys = ""
+  action key(k: string):
+    keys = keys + k
+  view:
+    column keydown=key:
+      button "More" popovertarget="menu" width=120 height=32
+      column visibility="hidden" position="relative":
+        column id="menu" popover="auto" role="menu" position="absolute":
+          button "Inside" role="menuitem" width=100 height=32
+      text `Log ${keys}`
+"#;
+        /// Whether the window has the menu, also when it does not show.
+        fn has_menu(widget: &Widget) -> bool {
+            let mut inside = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+            widget.accessible_role() == gtk4::AccessibleRole::Menu || inside.any(|w| has_menu(&w))
+        }
+        let name = "keydown::tests::a_menu_in_a_hidden_box_leaves_the_keys_to_the_page";
+        in_app(
+            name,
+            contract::compile(source).unwrap(),
+            async {
+                let hand = Hand::opened("More").await;
+                hand.click("1", "More").await;
+                let turned = async |open: bool| {
+                    for _ in 0..250 {
+                        if has_menu(hand.0.upcast_ref()) == open {
+                            return;
+                        }
+                        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+                    }
+                    panic!("the menu is not {}", if open { "open" } else { "closed" });
+                };
+                turned(true).await;
+                hand.focused("More").await;
+                hand.key("j").await;
+                hand.shows("Log j").await;
+                hand.key("Down").await;
+                hand.shows("Log jArrowDown").await;
+                turned(true).await;
+                hand.key("Escape").await;
+                hand.shows("Log jArrowDownEscape").await;
+                turned(false).await;
+                hand.0.close();
+            },
+            |app, plan| start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
+        );
     }
 
     #[test]

@@ -39,7 +39,7 @@ extension ExactMacAppDelegate {
         context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)!
       NSApp.postEvent(event, atStart: false)
       if let next = NSApp.nextEvent(
-        matching: kind == .leftMouseDown ? .leftMouseDown : .leftMouseUp, until: .distantPast,
+        matching: NSEvent.EventTypeMask(rawValue: 1 << kind.rawValue), until: .distantPast,
         inMode: .eventTracking, dequeue: true)
       {
         NSApp.sendEvent(next)
@@ -184,10 +184,89 @@ extension ExactMacAppDelegate {
       }
       if !near(hoverValue("opacity") as? CGFloat, 0.45) { failures.append("hover opacity") }
     }
+    func tab(to target: NSView, back: Bool = false) {
+      let window = target.window!
+      let key = back ? "\u{19}" : "\t"
+      window.sendEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: back ? .shift : [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+          keyCode: 48)!)
+      until("Tab to \(target)") { window.firstResponder === target }
+    }
+    host.updateHover(nil)
+    if !window.isKeyWindow { window.becomeKey() }
+    precondition(window.makeFirstResponder(host))
+    tab(to: card)
+    let yellow = packedCGColor(0xfacc_15ff)
+    guard hoverColour() == yellow else { fatalError("Tab did not draw the focus background") }
+    for part in [card] + shadows {
+      precondition(scales(part, card, to: 2, hover: true))
+    }
+    window.appearance = NSAppearance(named: .darkAqua)
+    guard hoverColour() == packedCGColor(0x854d_0eff) else { fatalError("dark focus") }
+    window.appearance = NSAppearance(named: .aqua)
+    host.updateHover(card)
+    guard hoverColour() == yellow else { fatalError("hover hid keyboard focus") }
+    checkPose()
+    let tile = view("tile") as! SceneBoxView
+    precondition(!(tile is SceneControlView))
+    tab(to: tile)
+    let fade = "exact.hover.opacity"
+    func fadedByFocus(_ target: NSView, _ opacity: CGFloat) -> Bool {
+      let animation = target.layer?.animation(forKey: fade) as? CABasicAnimation
+      return near(animation?.toValue as? CGFloat, opacity)
+    }
+    if !fadedByFocus(tile, 0.5) { failures.append("no focus on the tile") }
+    tab(to: view("kept"))
+    if tile.layer?.animation(forKey: fade) != nil { failures.append("tile kept focus") }
+    tab(to: tile, back: true)
+    if !fadedByFocus(tile, 0.5) { failures.append("no focus on the tile going back") }
+    guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("lost hover on blur") }
+    host.updateHover(nil)
+    window.resignKey()
+    if tile.layer?.animation(forKey: fade) != nil {
+      failures.append("inactive window kept focus paint")
+    }
+    window.becomeKey()
+    if !fadedByFocus(tile, 0.5) { failures.append("key window lost focus paint") }
+    send(.otherMouseDown, tile)
+    send(.otherMouseUp, tile)
+    if tile.layer?.animation(forKey: fade) != nil {
+      failures.append("middle click kept focus paint")
+    }
+    tab(to: card, back: true)
+    guard hoverColour() == yellow else { fatalError("missing focus on Shift-Tab") }
+    card.isHidden = true
+    refreshHoverLook(host)
+    if hoverColour() != nil { failures.append("the hidden card still draws its focus colour") }
+    // AppKit can accept the keyboard target after its view has been hidden.
+    precondition(window.makeFirstResponder(card))
+    macKeyboardLook(host, card)
+    card.isHidden = false
+    refreshHoverLook(host)
+    if hoverColour() != nil { failures.append("hidden card kept focus paint") }
+    precondition(window.makeFirstResponder(host))
+    tab(to: card)
+    precondition(hoverColour() == yellow)
+    // AppKit can keep the same responder while the control is disabled.
+    let toggle = (view("toggle") as! SceneBoxView).nodeId
+    for disabled in [true, false] {
+      precondition(host.performAccessiblePress(toggle))
+      until("card availability") { (card as! SceneBoxView).isDisabled == disabled }
+      guard hoverColour() == nil else {
+        fatalError("the card kept its keyboard look after disabling")
+      }
+    }
+    precondition(window.makeFirstResponder(host))
+    guard hoverColour() == nil else { fatalError("focus survived blur") }
+    tab(to: card)
     host.updateHover(card)
     checkPose()
-    guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("missing hover") }
+    guard hoverColour() == yellow else { fatalError("missing focus before press") }
     send(.leftMouseDown, card)
+    guard !hasKeyboardLook(card) else { fatalError("mouse down kept the keyboard look") }
     if hoverValue("transform") != nil || hoverValue("opacity") != nil {
       failures.append("hover hid press pose")
     }
@@ -350,6 +429,62 @@ extension ExactMacAppDelegate {
     guard running(gone, "transform") == nil, running(next, "transform") == nil
     else { fatalError("a removed button leaves its look behind") }
     send(.leftMouseUp, next)
+
+    let dialogs = MacDialogHost(background: false)
+    dialogs.host = host
+    host.dialogHostStorage = dialogs
+    precondition(host.performAccessiblePress((view("panelButton") as! SceneBoxView).nodeId))
+    until("popover") {
+      guard let panel = find("start")?.window else { return false }
+      return panel !== window && panel === macInputWindow(host)
+    }
+    let start = view("start")
+    let end = view("end")
+    let panel = start.window!
+    let dialog = dialogs.stack.last!.node
+    precondition(panel.makeFirstResponder(start))
+    tab(to: end)
+    if !fadedByFocus(end, 0.7) { failures.append("popover Tab") }
+    tab(to: start, back: true)
+    if !fadedByFocus(start, 0.6) { failures.append("popover Shift-Tab") }
+    // Tab back in the document while the manual popover is still open.
+    precondition(window.makeFirstResponder(card))
+    tab(to: tile)
+    precondition(fadedByFocus(tile, 0.5) && macInputWindow(host) === panel)
+    let tileID = tile.nodeId
+    for inert in [true, false] {
+      precondition(host.performAccessiblePress(toggle))
+      until("tile availability") { host.snapshot?.inert(tileID) == inert }
+      if tile.layer?.animation(forKey: fade) != nil {
+        failures.append("tile kept focus paint beside a popover, inert=\(inert)")
+      }
+    }
+    let row = view("row")
+    precondition(window.makeFirstResponder(next))
+    tab(to: row)
+    guard fadedByFocus(row, 0.35), macInputWindow(host) === panel else {
+      fatalError("missing document focus beside a popover")
+    }
+    let words = view("words")
+    send(.leftMouseDown, words)
+    send(.leftMouseUp, words)
+    if window.firstResponder !== row || row.layer?.animation(forKey: fade) != nil {
+      failures.append("a click on the focused row kept its keyboard look")
+    }
+    precondition(host.performAccessiblePress((view("done") as! SceneBoxView).nodeId))
+    until("closed popover") { macInputWindow(host) === window }
+
+    // A sheet can keep a different first responder from its document.
+    precondition(window.makeFirstResponder(tile))
+    tab(to: card, back: true)
+    precondition(hoverColour() == yellow)
+    dialogs.showDialog(dialog, invoker: nil, modal: true)
+    until("sheet") { window.attachedSheet != nil }
+    window.appearance = NSAppearance(named: .darkAqua)
+    if hoverColour() == yellow { failures.append("stale focus colour behind a sheet") }
+    window.appearance = NSAppearance(named: .aqua)
+    dialogs.dismissDialog(dialog, notifyClose: true)
+    until("closed sheet") { window.attachedSheet == nil }
 
     // The innermost control decides about a cue, when the button goes down.
     func cues(_ name: String, _ expected: [NSHapticFeedbackManager.FeedbackPattern]) {

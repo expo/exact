@@ -468,18 +468,37 @@ fn a_reveal_that_names_an_action_is_answered_where_nothing_scrolls() {
 #[test]
 fn open_url_links_independently_of_anchors_and_window_controls() {
     let config = MacosAppConfig::defaults_for("Links");
-    for (action, enabled) in [
-        (r#"openURL("https://example.test/")"#, true),
-        ("blur()", false),
+    for (action, enabled, answers, queries) in [
+        (r#"openURL("https://example.test/")"#, true, false, false),
+        (r#"openURL("reader:1", "link")"#, true, true, false),
+        (r#"canOpenURL("reader:1", "link")"#, true, true, true),
+        ("blur()", false, false, false),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  action run:\n    {action}\n  view:\n    button press=run:\n      text \"Run\"\n"
+            "component App:\n  action run:\n    {action}\n  view:\n    button id=\"link\" press=run:\n      text \"Run\"\n"
         )).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.host_commands && !selected.no_std);
         assert!(!selected.hrefs && !selected.window_commands);
         let (_, swift) = emit_links(&selected);
-        assert_eq!(swift.contains("NSWorkspace.shared.open("), enabled);
+        assert_eq!(
+            swift.contains("NSWorkspace.shared.open("),
+            enabled && !queries
+        );
+        assert_eq!(
+            swift.contains("NSWorkspace.OpenConfiguration()"),
+            answers && !queries
+        );
+        assert_eq!(swift.contains("SceneNativeEvent.urlresult"), answers);
+        assert_eq!(swift.contains("class MacWindowPage"), queries);
+        assert!(!swift.contains("window_page("));
+        assert_eq!(
+            swift.contains("NSWorkspace.shared.urlForApplication"),
+            queries
+        );
+        if answers {
+            assert!(selected.captured.unwrap().shown && selected.native_events);
+        }
         assert_eq!(swift.contains("text.unicodeScalars.append("), enabled);
         assert!(swift.contains("mutating func consume(_ host: SessionView"));
         assert!(!swift.contains("func appHrefValue("));
@@ -1133,6 +1152,10 @@ fn inset_reads_select_appkit_samples_without_changing_window_style() {
     assert_eq!(source.matches("STYLE").count(), 3);
     for (style, reads) in [
         (
+            r#"padding-inline-start="var(--exact-container-margins-inset-start, 16px)""#,
+            true,
+        ),
+        (
             r#"padding-right="var(--exact-safe-area-inset-right)""#,
             true,
         ),
@@ -1191,7 +1214,9 @@ fn inset_reads_select_appkit_samples_without_changing_window_style() {
             let (header, swift) = emit_links(&selected);
             assert_eq!(swift.contains("class AppViewport"), reads, "{style}");
             assert_eq!(swift.contains(r"view.observe(\.safeAreaInsets)"), reads);
-            let extra = selected.screen_insets || selected.window_content_insets;
+            let margins = style.contains("--exact-container-margins-");
+            assert_eq!(swift.contains("layoutMarginsGuide"), margins);
+            let extra = margins || selected.screen_insets || selected.window_content_insets;
             assert_eq!(header.contains("resize_with_window_insets"), extra);
             assert_eq!(
                 swift.contains(r#"window.observe(\.contentLayoutRect)"#),
@@ -1417,6 +1442,32 @@ fn only_standalone_apps_that_await_motion_link_the_reply() {
                 .any(|e| e.key.as_deref() == Some("command.motion.then")
                     && e.message.contains("standalone")));
         }
+    }
+}
+
+#[test]
+fn a_box_can_be_an_image_without_linking_artwork() {
+    let config = MacosAppConfig::defaults_for("Rating");
+    for (role, image) in [
+        (r#""group""#, false),
+        (r#""image""#, true),
+        (r#""img""#, true),
+        (r#"(open ? "tab" : "button")"#, false),
+        (r#"(open ? "group" : "unknown IMG")"#, true),
+        (r#""group img""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state open = true
+  view:
+    row role={role} aria-label="Rated 2 of 3":
+      text "★★☆"
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(!selected.archive_plan.images);
+        assert_eq!(selected.image_role, image, "{role}");
     }
 }
 

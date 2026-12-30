@@ -297,9 +297,10 @@ pub(crate) fn clipboard_provider(root: &Path, plan: &Plan) -> (Vec<u8>, SessionG
 }
 
 #[test]
-fn a_refused_permission_has_the_code_of_the_other_hosts() {
+fn a_refusal_has_the_code_of_the_other_hosts() {
     for (message, code) in [
         ("PermissionDenied: Allow notifications.", "PermissionDenied"),
+        ("INVALID_IMAGE", "INVALID_IMAGE"),
         ("Unavailable: Check the session bus.", "error"),
     ] {
         let mail = Arc::new(Mailbox::default());
@@ -809,6 +810,47 @@ pub(super) fn appears(name: String, cancelled: &dyn Fn() -> bool) -> Result<Stri
     Ok(name)
 }
 
+/// Write a query worker to `file`: a script that gives every call the text `words`.
+#[cfg(all(feature = "queries", feature = "providers"))]
+pub(crate) fn query_worker(file: &Path, words: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let reply = exact_engine_carrier::Answered {
+        key: 77,
+        reply: exact_engine_api::Reply::Called(Ok(Value::str(words).to_bytes())),
+    };
+    let reply = serde_json::to_string(&reply).unwrap();
+    let reply = reply.replace("77", "'\"$key\"'");
+    let script = format!(
+        r#"#!/bin/sh
+while read -r call; do
+    key=${{call#*'"key":'}}
+    key=${{key%%,*}}
+    echo 'exact-carrier {reply}'
+done
+"#
+    );
+    fs::write(file, script).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(all(feature = "queries", feature = "providers"))]
+#[test]
+fn a_module_and_the_query_worker_each_answer_their_own_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.queries");
+    query_worker(&file, "from the worker");
+    let mut calls = Driver::new();
+    let supervisor = calls.services.run_queries(file).unwrap();
+    calls.release.send(()).unwrap();
+    calls.send(1, "from the module");
+    assert_eq!(calls.reply(1), Ok(Value::str("from the module")));
+    let answer = Answer::to(2, calls.mail.clone());
+    calls.services.call("note", &[], answer);
+    assert_eq!(calls.reply(2), Ok(Value::str("from the worker")));
+    drop(calls);
+    supervisor.join().unwrap();
+}
+
 /// In the program itself, and from the library of a module.
 #[test]
 fn a_later_answer_leaves_the_module_free_and_comes_once() {
@@ -1113,15 +1155,16 @@ component App:
 }
 
 #[test]
-fn a_windows_image_copy_reaches_the_package_worker() {
-    struct Copy(mpsc::Sender<String>);
+fn a_windows_image_copy_reports_the_worker_result() {
+    struct Copy;
     impl Service for Copy {
         fn invoke(&mut self, _: &Context, name: &str, args: &Fields) -> Result<Json, String> {
             assert_eq!(name, "writeImage");
-            self.0
-                .send(args["source"].as_str().unwrap().into())
-                .unwrap();
-            Ok(Json::Null)
+            match args["source"].as_str().unwrap() {
+                "assets/badge.png" => Ok(Json::Null),
+                "app:/data/bad.png" => Err("INVALID_IMAGE".into()),
+                path => panic!("unexpected picture {path}"),
+            }
         }
     }
     let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
@@ -1134,10 +1177,9 @@ fn a_windows_image_copy_reaches_the_package_worker() {
     let schema =
         local::clipboard_provider(&plan, id, exact_pkg_clipboard::schema(), Target::Windows)
             .unwrap();
-    let (send, received) = mpsc::channel();
     let package = Package {
         schema,
-        open: Box::new(move || Box::new(Copy(send))),
+        open: Box::new(|| Box::new(Copy)),
     };
     let mut grants = SessionGrants::default();
     grants.allow_capability("clipboard.write");
@@ -1145,14 +1187,22 @@ fn a_windows_image_copy_reaches_the_package_worker() {
         Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
     services.foreground.set(true);
     let source = services.gate.exports.keys().next().unwrap().clone();
-    let path = "assets/badge.png";
-    let args = Value::record(vec![Value::str(path)]);
-    services.call(
-        &source,
-        &[args],
-        Answer::to(1, Arc::new(Mailbox::default())),
-    );
-    assert_eq!(received.recv_timeout(LIMIT).unwrap(), path);
+    let mail = Arc::new(Mailbox::default());
+    let (tx, rx) = mpsc::channel();
+    mail.wake_with(Box::new(move || {
+        let _ = tx.send(());
+    }));
+    let mut copy = |key, path: &str| {
+        let args = Value::record(vec![Value::str(path)]);
+        services.call(&source, &[args], Answer::to(key, mail.clone()));
+        rx.recv_timeout(LIMIT).unwrap();
+        let Some(Mail::Called(_, result)) = mail.take(true).pop() else {
+            panic!()
+        };
+        result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+    };
+    assert!(copy(1, "app:/data/bad.png").is_err());
+    assert_eq!(copy(2, "assets/badge.png").unwrap(), Value::Unit);
 }
 
 #[test]

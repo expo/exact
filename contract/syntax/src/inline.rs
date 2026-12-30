@@ -48,7 +48,7 @@ pub(crate) use rename::renamed_values;
 use rename::{map_attr_value, map_positional};
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
-pub use vnext::is_popover;
+pub use vnext::{guard_name, is_popover};
 
 fn err<T>(
     id: &'static str,
@@ -171,6 +171,8 @@ pub struct Expanded {
     pub bodies: BTreeSet<u32>,
     /// A literal argument rules out a nonempty arm that [`expand_pruned`] can omit.
     pub decided_arms: bool,
+    /// An excluded arm can call a component directly or through a slot.
+    pub excluded_calls: bool,
     /// A constant condition stands here whose taken arm [`expand_pruned`] can put in its place.
     pub folded_arms: bool,
     /// Every condition is kept and owns what its arms declare.
@@ -369,6 +371,26 @@ pub fn expand_selective_sites(
     capture_callers: bool,
     checked: &Expanded,
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
+    expand_selective_sites_with_guards(
+        file,
+        compiled,
+        sites,
+        capture_callers,
+        checked,
+        &BTreeMap::new(),
+    )
+}
+
+/// [`expand_selective_sites`], where every retained call of a component in `dead_empty_guards`
+/// passes `""` or `false` for the props named there. The arms that need more leave its body.
+pub fn expand_selective_sites_with_guards(
+    file: &File,
+    compiled: &BTreeSet<String>,
+    sites: Option<&KeepSite<'_>>,
+    capture_callers: bool,
+    checked: &Expanded,
+    dead_empty_guards: &BTreeMap<String, BTreeSet<String>>,
+) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, mut errors) = calls::expand_file(file);
     let mut called = called.into_owned();
     if checked.too_large {
@@ -382,6 +404,11 @@ pub fn expand_selective_sites(
     // Inlining a prepared body would substitute caller actions into nested defaults.
     let (mut expanded, root_errors) =
         owned::expand_prepared(&called, flags, Some(compiled), sites, Root::App);
+    for c in called.components.iter_mut().skip(1) {
+        if let Some(props) = dead_empty_guards.get(&c.name) {
+            vnext::prune_empty_guard_arms(&mut c.view, props);
+        }
+    }
     let (body_instances, body_errors) =
         vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
     let records = record_constructors(&called);
@@ -683,6 +710,7 @@ fn expand_once<'a>(
         capture_callers,
         mode,
         decided_arms: false,
+        excluded_calls: false,
         folded_arms: false,
         compiled,
         compiled_sites,
@@ -778,6 +806,7 @@ fn expand_once<'a>(
         unexpanded: BTreeSet::new(),
         bodies: ctx.bodies,
         decided_arms: ctx.decided_arms,
+        excluded_calls: ctx.excluded_calls,
         folded_arms: ctx.folded_arms,
         owning_arms: mode.owning(),
         too_large: false,
@@ -875,6 +904,7 @@ struct Ctx<'a> {
     capture_callers: bool,
     mode: Expansion,
     decided_arms: bool,
+    excluded_calls: bool,
     folded_arms: bool,
     /// Components kept as `Node::Use` for compiled-once lowering.
     compiled: Option<&'a BTreeSet<String>>,

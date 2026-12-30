@@ -1,0 +1,19 @@
+routes nav:
+  home "/":
+    note "/note" modal
+component App:
+  action note:
+    nav = push(nav, "/note")
+  view:
+    main viewport-fit="cover" width="100%" height="100%" position="relative" navigationBack="back":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column position="absolute" inset=0 navigationKey=`${e.id}` padding-top="var(--exact-safe-area-inset-top, 0px)":
+            header:
+              text "Home" role="heading" aria-level=2
+            button "Show note" press=note
+        else:
+          column position="absolute" inset=0 navigationKey=`${e.id}` background-color="light-dark(#168acd, #101018)" padding-top="var(--exact-safe-area-inset-top, 0px)":
+            header:
+              text "Note" role="heading" aria-level=2
+            text "Note screen"

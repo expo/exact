@@ -293,7 +293,8 @@ final class SessionView: UIView {
   var lastResize: CGRect = .zero
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
-    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false
+    exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false,
+    screen: UIViewController? = nil
   ) {
     self.identity = identity
     super.init(frame: frame)
@@ -736,6 +737,7 @@ final class Snapshot {
   var header = ExactSceneHeader()
   var all: [UInt32] = []
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func children(_ id: UInt32) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nil }

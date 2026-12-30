@@ -436,11 +436,11 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
         fs::write(dir.join("app.json"), json.to_string()).unwrap();
         let manifest = contract::Manifest::read(dir).unwrap();
 
-        let action = BuildAction::LinkOwn(core_product::Own::Core);
+        let mut action = BuildAction::LinkOwn(core_product::Own::Core);
         let recipe = prebuilt::Recipe::new(prebuilt::ResidentKind::Core);
         let admitted = admission::admit(
             &mut core_product::Selected::of(&action),
-            &action,
+            &mut action,
             admission::Request {
                 source: &dir.join("app.contract"),
                 app_dir: dir,
@@ -712,10 +712,12 @@ fn resident_writing_mode_uses_the_column_presenter() {
         Resident::preflight("preview", app.path())
     };
     check("").unwrap();
-    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
-        let error = check(&format!(r#"{name}="{value}""#))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains(name) && error.contains("Remove"), "{error}");
-    }
+    check(r#"user-select="text""#).unwrap();
+    let error = check(r#"text-decoration="underline""#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("text-decoration") && error.contains("Remove"),
+        "{error}"
+    );
 }

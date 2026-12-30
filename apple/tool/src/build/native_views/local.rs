@@ -31,9 +31,9 @@ pub(in crate::build) use editor::publish as publish_commands;
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
 
-#[path = "local_widgets.rs"]
-mod widgets;
-pub use widgets::MacWidgets;
+#[path = "local_mac.rs"]
+mod mac;
+pub use mac::{macos, macos_mapped, MacWidgets};
 
 #[derive(Debug, Default)]
 pub struct Packages {
@@ -49,7 +49,8 @@ pub struct Packages {
     pub picked_files: bool,
     pub playback_level: bool,
     documents: bool,
-    launch_file: bool,
+    pub launch_file: bool,
+    pub(super) mac_viewers: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
@@ -89,6 +90,7 @@ pub struct Packages {
     notification_shows: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
+    call_launch: String,
     push_handlers: String,
     /// The only package allowed to resolve a Spotlight selection.
     pub(super) spotlight: Option<String>,
@@ -224,22 +226,6 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
     resolve(plan, app, Target::Ios)
 }
 
-pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    macos_mapped(plan, app, None)
-}
-
-pub fn macos_mapped(
-    plan: &Plan,
-    app: &Path,
-    map: Option<&contract::SourceMap>,
-) -> Result<Packages, String> {
-    let mut packages = check_macos(plan, app, map).map_err(messages)?;
-    packages.documents = contract::Manifest::read(app)?
-        .host("macos")
-        .contains_key("document");
-    Ok(packages)
-}
-
 pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
     match resolve(plan, app, target)?.receipt {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
@@ -338,9 +324,8 @@ pub(crate) fn check_with_requests(
         ..Packages::default()
     };
     if target == Target::Macos {
-        result.mac_widgets = widgets::package(app, plan, map).map_err(general)?;
         result
-            .check_widget_scheme("protocol_handlers", result.routes.keys())
+            .select_mac_handlers(app, plan, map)
             .map_err(general)?;
     }
     if !uses.is_empty() || !reachable_hatches.is_empty() {
@@ -744,7 +729,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, push registration, playback levels or app.spotlight");
+            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, notificationshow, reminder paths, push registration, callEvents, playback levels or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -1172,7 +1157,11 @@ impl Packages {
             )
             .unwrap();
             if !separate {
-                registry.push_str(LAUNCH_HOST);
+                if self.call_launch.is_empty() {
+                    registry.push_str(LAUNCH_HOST);
+                } else {
+                    writeln!(registry, "@MainActor func launchAppModules(_ host: AppModuleHost) {{\n  let resolve = host.module\n  launchRegisteredModules(resolve)\n{}}}", self.call_launch).unwrap();
+                }
             }
         }
         if self.push_registration() {

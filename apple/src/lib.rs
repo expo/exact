@@ -73,6 +73,8 @@ pub use settings::account_settings;
 pub use settings::store as root_settings;
 #[cfg(exact_box_edges)]
 mod box_edges;
+#[cfg(exact_focus_look)]
+mod focus_look;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]
@@ -251,6 +253,23 @@ pub fn strip_app_scheme(original: &str) -> Cow<'_, str> {
             Cow::Owned(exact_engine_api::location_of(original))
         }
         _ => Cow::Borrowed(original),
+    }
+}
+
+#[cfg(not(exact_apple_canvas))]
+impl SessionState<CoreEngine> {
+    pub fn fonts_changed(&mut self) -> bool {
+        self.engine()
+            .is_ok_and(|s| s.engine.fonts_changed(exact_core_layout::refresh_fonts))
+    }
+
+    /// NaN stands for an answer that [`CoreEngine::measure_view`] does not have.
+    pub fn measure(&mut self, width: f32) -> f32 {
+        let answer = |s: &mut SessionLoader<CoreEngine>| {
+            s.engine
+                .measure_view(width, exact_core_layout::root_margins)
+        };
+        self.engine().ok().and_then(answer).unwrap_or(f32::NAN)
     }
 }
 
@@ -828,6 +847,13 @@ macro_rules! session_entries {
             /// Call once for the entire dismissed stack starting at `modal_root_visit` (LLP 1212.000 D3).
             exact_session_dismiss_modal(modal_root_visit: u64, count: u32) -> bool
                 => "dismiss_modal", dismiss_modal(modal_root_visit, count);
+            /// Refresh text measurements after the host registers a font.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_fonts_changed() -> bool => "fonts_changed", fonts_changed();
+            /// The height of the content at a positive `width`, its least width for 0 or its ideal
+            /// width for infinity. NaN before the session shows content.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_measure(width: f32) -> f32 => "measure", measure(width);
             /// The posted turn is separate from the control's action.
             exact_session_run() -> bool => "run", run();
             /// Call before the first development drive.
@@ -975,6 +1001,11 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(any(
+    test,
+    all(exact_button_metrics, any(exact_core_dynamic, not(exact_core_product)))
+))]
+mod session_dates;
 #[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
 pub use core_product::prepare_buttons;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]

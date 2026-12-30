@@ -24,6 +24,7 @@ pub fn accessibility(plan: &Plan) -> bool {
         || exact_core_link::plan_uses_native_slots(plan)
         || accessibility_focus(plan)
         || accessibility_rows(plan, None)
+        || super::accessibility_hidden(plan)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
         || exact_core_plan::list_rotors(plan)
@@ -43,8 +44,12 @@ pub fn spoken_ranges(plan: &Plan) -> bool {
 /// The Swift files for the actions and the details that elements offer and for the ranges that
 /// VoiceOver reads in their own way.
 pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str> {
-    let parts: [(fn(&Plan) -> bool, &[&str]); 4] = [
+    let parts: [(fn(&Plan) -> bool, &[&str]); 5] = [
         (exact_core_plan::list_rotors, &["accessibility/ListRotors"]),
+        (
+            exact_core_plan::window_rotors,
+            &["accessibility/WindowRotors"],
+        ),
         (
             exact_core_plan::access_actions,
             &["accessibility/AccessActions"],

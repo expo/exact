@@ -73,6 +73,26 @@ fn macos_refuses_dblclick_where_a_native_view_keeps_the_mouse() {
 }
 
 #[test]
+fn macos_refuses_an_image_role_where_the_native_view_keeps_its_role() {
+    let dir = tempfile::tempdir().unwrap();
+    for element in ["scroll height=40", r#"text "★""#] {
+        let source =
+            format!("component App:\n  view:\n    {element} role=\"img\" aria-label=\"Rating\"\n");
+        let errors =
+            admit_plan(&contract::compile(&source).unwrap(), dir.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|r| {
+                r.key.as_deref() == Some("host.macos.unpresented-role.image")
+                    && r.guidance
+                        .as_deref()
+                        .is_some_and(|hint| hint.contains("box"))
+            }),
+            "{element}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn macos_presents_an_own_spinbutton_that_hears_the_arrow_keys() {
     let dir = tempfile::tempdir().unwrap();
     for (attributes, admitted) in [
@@ -459,4 +479,21 @@ component App:
                 .as_deref()
                 .is_some_and(|s| s.contains("scroll-timeline"))
     }));
+}
+
+#[test]
+fn companion_url_results_need_a_standalone_mac_app() {
+    let app =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apple/tool/tests/companion");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    admit_plan(&plan, &app, false).unwrap();
+    let errors = admit_plan(&plan, &app, true).unwrap_err();
+    for key in ["command.canOpenURL", "command.openURL.reply"] {
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key) && e.message.contains("web link")),
+            "{errors:?}"
+        );
+    }
 }

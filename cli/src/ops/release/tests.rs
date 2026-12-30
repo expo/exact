@@ -194,12 +194,31 @@ pub(super) fn development_driver(cwd: &Path) -> impl Fn() -> std::process::Comma
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_development_publication() {
+    signing_fixture("publish");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links an iOS app, a WidgetKit extension and a share target with Xcode"]
+fn signed_extension_publication() {
+    signing_fixture("link");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links an account app and a recording control with Xcode"]
+fn signed_source_publication() {
+    signing_fixture("source");
+}
+
+#[cfg(target_os = "macos")]
+fn signing_fixture(mode: &str) {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
 
     // Python owns the temporary keychain for the lifetime of the CLI requests.
     let mut fixture = Command::new("/usr/bin/python3")
-        .args(["-IB", "tests/build_ios/development.py", "publish"])
+        .args(["-IB", "tests/build_ios/development.py", mode])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -390,24 +409,45 @@ fn a_log_without_a_compiler_error_keeps_its_last_lines() {
 
 #[test]
 fn a_refused_build_names_the_app_of_an_earlier_one() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(
-        root.path().join("app.contract"),
-        "component App\n  view\n    text missing\n",
-    )
-    .unwrap();
-    let args = ["build", "android"].map(String::from);
-    let (_, request) = crate::parse::parse(&crate::grammar(), &args, root.path()).unwrap();
-    let refused = build(&request).findings;
-    assert!(!refused.is_empty());
-    let out = root.path().join(".exact/build/android");
-    std::fs::create_dir_all(&out).unwrap();
-    std::fs::write(out.join("app.apk"), "").unwrap();
-    let findings = build(&request).findings;
-    assert_eq!(findings.len(), refused.len() + 1);
-    let last = &findings.last().unwrap().message;
-    assert!(
-        last.ends_with("app.apk is from an earlier build."),
-        "{last}"
-    );
+    for (command, path) in [
+        ("build android", "android/app.apk"),
+        ("build ios --sdk simulator", "ios/simulator/Voice.app"),
+        ("build ios --unsigned", "ios/device/Voice.app"),
+        (
+            "build ios --sdk device --sign-identity me --provisioning-profile app",
+            "ios/device-signed/Voice.app",
+        ),
+        ("build ios", "ios/simulator/Health.app"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("app.contract"),
+            "component App\n  view\n    text missing\n",
+        )
+        .unwrap();
+        if command == "build ios" {
+            std::fs::write(
+                root.path().join("app.json"),
+                r#"{"app":{"id":"org.example.health","name":"Health"},"frame_health":{"mode":"core"}}"#,
+            )
+            .unwrap();
+        }
+        let args = command
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let (_, request) = crate::parse::parse(&crate::grammar(), &args, root.path()).unwrap();
+        let refused = build(&request).findings;
+        assert!(!refused.is_empty());
+        let old = root.path().join(".exact/build").join(path);
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "").unwrap();
+        let findings = build(&request).findings;
+        assert_eq!(findings.len(), refused.len() + 1);
+        let last = &findings.last().unwrap().message;
+        assert_eq!(
+            last,
+            &format!("{} is from an earlier build.", old.display())
+        );
+    }
 }

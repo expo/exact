@@ -433,22 +433,32 @@ pub fn pad_buttons(plan: &Plan) -> bool {
     exact_core_plan::names_shortcut(plan, exact_stdlib::shortcut::names_gamepad)
 }
 
-/// Whether a button can name Command-Z, with or without Shift. A computed value can name it later.
+pub(crate) fn find_button(plan: &Plan) -> bool {
+    command_button(plan, "f", false)
+}
+
 pub(crate) fn undo_button(plan: &Plan) -> bool {
-    let undoes = |chord: &str| {
+    command_button(plan, "z", true)
+}
+
+/// A computed shortcut can name a system command after launch.
+fn command_button(plan: &Plan, letter: &str, allow_shift: bool) -> bool {
+    let matches = |chord: &str| {
         let parts: Vec<_> = chord.split('+').map(str::to_ascii_lowercase).collect();
         let command = |part: &String| matches!(part.as_str(), "meta" | "command" | "cmd");
         parts.split_last().is_some_and(|(key, held)| {
-            key == "z"
+            key == letter
                 && held.iter().any(command)
-                && held.iter().all(|p| command(p) || p == "shift")
+                && held
+                    .iter()
+                    .all(|p| command(p) || allow_shift && p == "shift")
         })
     };
     plan.nodes.iter().any(|node| {
         node_bindings(plan, &node).any(|b| {
             b.is_prop(PropId::AccessibilityKeyShortcuts)
                 && literal_string(plan, b.expr)
-                    .is_none_or(|keys| keys.split_whitespace().any(undoes))
+                    .is_none_or(|keys| keys.split_whitespace().any(matches))
         })
     })
 }
@@ -641,8 +651,12 @@ pub fn inline_paragraphs(plan: &Plan) -> bool {
 
 /// A leaf's authored state is already applied by the accessibility presenter.
 pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
-    container_nodes(plan)
-        .any(|id| has_prop(plan, &plan.node(id), PropId::AccessibilityElementsHidden))
+    container_nodes(plan).any(|id| {
+        node_bindings(plan, &plan.node(id)).any(|b| {
+            b.is_prop(PropId::AccessibilityElementsHidden)
+                || b.is_style(StyleId::Display) && may_return_word(plan, &b, "none")
+        })
+    })
 }
 
 /// A dynamic role can produce a heading; the property id comes from the kernel table.
@@ -679,10 +693,14 @@ pub fn sized_control(plan: &Plan, kind: exact_schema::text::ControlSample) -> bo
             Button => exact_core_plan::button(plan, &node),
             Field => node.node_type == NodeType::TextInput as u8,
             Select => control_kind(plan, &node) == Some(exact_schema::ControlKind::Select),
+            Switch => control_kind(plan, &node) == Some(exact_schema::ControlKind::Switch),
+            Checkbox => control_kind(plan, &node) == Some(exact_schema::ControlKind::Checkbox),
         };
         matches
-            && exact_core_plan::node_bindings(plan, &node)
-                .any(|b| exact_core_plan::button_size_binding(&b))
+            && exact_core_plan::node_bindings(plan, &node).any(|b| {
+                exact_core_plan::button_size_binding(&b)
+                    || matches!(kind, Switch) && exact_core_plan::implicit_control_size(&b)
+            })
     })
 }
 
@@ -738,12 +756,13 @@ pub use exact_origin_state::time::reads_region;
 pub use fields::{
     alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
     field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
-    password_field, prompt_fields, search_field, spaced_field, textarea, textarea_input,
+    markdown_format, password_field, prompt_fields, search_field, spaced_field, textarea,
+    textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, number_field, secure_field_text, suggestions, unsupported_keyboard_contexts,
-    DatePickers,
+    field_refuses, inline_cancel, number_field, secure_field_text, suggestions,
+    unsupported_keyboard_contexts, DatePickers,
 };
 
 pub(crate) fn keyboard_context(plan: &Plan) -> bool {
@@ -1363,11 +1382,11 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, clear_bars, context_menu_actions, large_titles, late_bar, leading_titles,
-    prominent_header_button, tab_targets, uikit_navigation_chrome,
+    back_title, context_menu_actions, large_titles, late_bar, leading_titles,
+    prominent_header_button, split_detail_bar, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
-    header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
+    clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
     search_controls, tab_contexts, tab_drops, tab_fade, tab_menus, uikit_search,
 };
 use bars::{is_header, projects_bar};
@@ -1426,6 +1445,7 @@ pub mod inset_readers;
 pub(crate) use inset_readers::style_reads;
 
 mod viewport;
+pub use viewport::glass_availability;
 pub use viewport::{
     appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
     keyboard_geometry, show_borders, viewport, viewport_preferences,

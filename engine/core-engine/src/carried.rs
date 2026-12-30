@@ -11,8 +11,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The session's journal lines, for a comparison of what each engine journals.
     #[doc(hidden)]
     pub fn journal_lines(&self) -> Vec<String> {
+        self.journal_since(&mut 0)
+    }
+    /// The lines since `read`, which moves to the journal's end. A new session starts a new journal.
+    #[doc(hidden)]
+    pub fn journal_since(&self, read: &mut usize) -> Vec<String> {
         let session = self.session.as_ref();
-        session.map_or(vec![], |session| session.journal().to_vec())
+        let journal = session.map_or(&[][..], |session| session.journal());
+        let start = core::mem::replace(read, journal.len());
+        journal.get(start..).unwrap_or(journal).to_vec()
     }
     pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
@@ -29,6 +36,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(not(exact_core_no_std))]
     pub fn widget_facts(&self, node: u32) -> Option<WidgetFacts> {
         WidgetFacts::read(self.properties(node)?.carried()?.as_ref())
+    }
+
+    /// Whether the lines of an element run from right to left.
+    #[cfg(any(not(exact_core_product), target_os = "linux"))]
+    pub fn is_rtl(&self, node: u32) -> bool {
+        let reader = self.session.as_ref().map(|session| session.reader());
+        reader.is_some_and(|reader| {
+            let id = self.view.numbers.id(node).or_else(|| reader.resolve(node));
+            let layout = id.and_then(|id| reader.get(id)?.layout);
+            layout.is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl)
+        })
     }
 
     /// The name that ties a mounted node to its place in another layout (LLP 1013.000).

@@ -196,8 +196,18 @@ impl Hand {
         panic!("the window does not show {text}");
     }
 
+    pub async fn eventually(&self, holds: impl Fn(&Window) -> bool) {
+        for _ in 0..250 {
+            if holds(&self.0) {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("the window does not change");
+    }
+
     /// Wait until the clipboard holds what `key` should have copied.
-    async fn copied(&self, key: &str, text: &str) {
+    pub async fn copied(&self, key: &str, text: &str) {
         let clipboard = self.0.clipboard();
         for _ in 0..250 {
             if clipboard.read_text_future().await.ok().flatten().as_deref() == Some(text) {
@@ -551,6 +561,59 @@ fn seeded_a_renamed_button_stays_and_takes_a_second_press() {
         name,
         contract::compile(RENAMED).unwrap(),
         press_a_renamed_button(),
+    );
+}
+
+const TALL: &str = r#"component App:
+  state chosen = "nothing"
+  action pick(name: string):
+    chosen = name
+  view:
+    column width=300 height=300:
+      button "Options" popovertarget="tools" width=100
+      text `Chose ${chosen}`
+      column id="tools" popover="auto" role="menu" position="absolute" width=160 max-height=100:
+        for name in ["First", "Second", "Third", "Fourth"] key=name:
+          button name role="menuitem" press=pick(name) height=40 flex-shrink=0 popovertarget="tools" popovertargetaction="hide"
+"#;
+
+async fn reach_the_last_row_of_a_tall_menu() {
+    let hand = Hand::opened("Options").await;
+    hand.click("1", "Options").await;
+    hand.focused("First").await;
+    let first = labelled(hand.0.upcast_ref(), "First").unwrap();
+    let port = first.ancestor(gtk4::ScrolledWindow::static_type()).unwrap();
+    let port = port.downcast::<gtk4::ScrolledWindow>().unwrap();
+    let axis = port.vadjustment();
+    assert_eq!((axis.upper(), axis.page_size()), (160., 100.));
+    // The focus brings its row into view, and a click reaches the row there.
+    hand.key("End").await;
+    hand.focused("Fourth").await;
+    for _ in 0..250 {
+        if axis.value() == 60. {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    assert_eq!(axis.value(), 60.);
+    hand.click("1", "Fourth").await;
+    hand.shows("Chose Fourth").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_menu_with_a_limited_height_scrolls() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.contract");
+    let (mut plan, map) = contract::compile_path_source_mapped(&path, TALL).unwrap();
+    map.select_scroll_views(&mut plan, |p| {
+        api::describe(root.path(), p, false).err().map(String::from)
+    });
+    in_window(
+        "layers::tests::a_menu_with_a_limited_height_scrolls",
+        plan,
+        reach_the_last_row_of_a_tall_menu(),
     );
 }
 

@@ -860,6 +860,9 @@ fn set(
                 _ => return None,
             },
             Some((Unit::TextStyle(i), 1.)) => StyleValue::NamedFont(u16::from(i)),
+            Some((Unit::ScaledFont(i), base)) => {
+                StyleValue::ScaledFont(u16::from(i), base.to_bits())
+            }
             Some((Unit::TextStyleAtMost(i), cap)) => {
                 StyleValue::CappedFont(u16::from(i), cap.to_bits())
             }
@@ -913,6 +916,7 @@ pub(super) fn appkit_metric(
             false,
             Some(
                 "-exact-grouped-card-fill"
+                | "-exact-grouped-switch-size"
                 | "-exact-grouped-compact-list-top"
                 | "-exact-grouped-heading-font"
                 | "-exact-grouped-header-weight"
@@ -1115,6 +1119,7 @@ pub(super) fn metric_with_roles(
             | StyleValue::Hairline
             | StyleValue::NamedFont(_)
             | StyleValue::CappedFont(..)
+            | StyleValue::ScaledFont(..)
             | StyleValue::Color(_)
             | StyleValue::ColorPair(_)
             | StyleValue::ColorRole(_)),

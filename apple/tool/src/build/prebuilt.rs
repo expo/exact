@@ -204,6 +204,8 @@ impl Recipe {
         let flags: Vec<_> = cfgs([
             (true, "exact_typography"),
             (true, "exact_native"),
+            (shared && !canvas, "exact_button_metrics"),
+            (shared && !canvas, "exact_date_metrics"),
             (shared || app.button_subtitles, "exact_button_subtitles"),
             (
                 shared || app.button_hints || app.pointer_titles,
@@ -212,6 +214,7 @@ impl Recipe {
             (shared || app.pointer_titles, "exact_pointer_titles"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
+            (shared || app.window_rotors, "exact_window_rotors"),
             (
                 route_motion(canvas, shared, app.route_motion),
                 "exact_route_motion",
@@ -292,6 +295,7 @@ impl Recipe {
             (app.delivery_check, "exact_delivery_check"),
             (app.update_script, "exact_update_script"),
             (self.live, "exact_app_library"),
+            (self.live, "exact_app_direct"),
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),
@@ -748,18 +752,21 @@ pub(super) fn stamp_with<'a>(
     let (mut app_code, mut rust_code) = (None, None);
     if live && uses_app_code {
         if app_code::file(data_app).is_some() {
-            app_code::check_ios(data_app, &manifest, false, false).map_err(Failure::check)?;
-            let work = output
-                .path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .filter(|name| name.starts_with("gen-"))
-                .and_then(|_| output.path.parent())
-                .unwrap_or(output.path)
-                .join("app-code");
-            let build = app_code::Build::for_simulator(data_app, &manifest.json, work);
-            let dylib = build.compile_bundle().map_err(Failure::check)?.library;
-            rust_code = Some((build, dylib));
+            app_code::check_ios(data_app, &plan, &manifest, false, false)
+                .map_err(Failure::check)?;
+            if app_code::uses_any(data_app, &plan) {
+                let work = output
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .filter(|name| name.starts_with("gen-"))
+                    .and_then(|_| output.path.parent())
+                    .unwrap_or(output.path)
+                    .join("app-code");
+                let build = app_code::Build::for_simulator(data_app, &manifest.json, work);
+                let dylib = build.compile_bundle().map_err(Failure::check)?.library;
+                rust_code = Some((build, dylib));
+            }
         }
         // npm packages resolve from the app's own directory, not from the private copy.
         app_code =
@@ -854,10 +861,21 @@ pub(super) fn stamp_with<'a>(
     .with_languages(app, &manifest)
     .map_err(|error| Failure::check(error.message))?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
+    opts.minimum_os = exact_apple_stamp::plist::minimum_os(
+        &manifest,
+        Some(exact_apple_stamp::plist::LINKED_MINIMUM),
+    )
+    .map_err(|error| Failure::check(error.message))?;
     opts.app_accent = exact_core_link::app_accent(&plan);
     opts.accent_follows_dial = exact_core_link::accent_follows_dial(&plan);
     opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
     module_pack::compile_host_icons(&manifest, app, "iphonesimulator", &bundle, &mut opts)?;
+    if interactive {
+        if let Some(live) = resident::Resident::live_server(preview, kind.draws()) {
+            opts.info_keys
+                .insert("ExactLiveDevServer".into(), serde_json::Value::String(live));
+        }
+    }
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     fs::write(bundle.join("hello.plan"), &bytes)?;

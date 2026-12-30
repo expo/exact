@@ -335,9 +335,15 @@ pub fn uses_field_length(plan: &Plan) -> bool {
     node_has(plan, NodeType::TextInput, PropId::Maxlength)
 }
 
-/// Whether a `text` of the plan is a popover, which takes no room on the page.
+/// Whether a write of `popover` moves an element out of the flow of the page: on a `text`, and on
+/// a box whose value is computed. A box with a literal value mounts outside the flow.
 pub fn uses_text_popover(plan: &Plan) -> bool {
-    node_has(plan, NodeType::Text, PropId::Popover)
+    plan.nodes.iter().any(|n| {
+        node_bindings(plan, &n).any(|b| {
+            b.is_prop(PropId::Popover)
+                && (n.node_type == NodeType::Text as u8 || b.direct_text(plan).is_none())
+        })
+    })
 }
 
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
@@ -604,6 +610,8 @@ macro_rules! native_readers {
             pub(crate) preview: bool,
             pub(crate) restart_session: bool,
             record_commands: bool,
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            pub(crate) sequence_observer: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
@@ -635,6 +643,8 @@ macro_rules! native_readers {
                     preview: false,
                     restart_session: false,
                     record_commands: false,
+                    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+                    sequence_observer: false,
                     unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
@@ -761,10 +771,26 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
+    /// A command observer that also schedules one sequence's sounds, on a portable or GTK
+    /// host.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const SEQUENCE_OBSERVER: Self = Self {
+        sequence_observer: true,
+        ..Self::COMMAND_OBSERVER
+    };
+
     /// A resident UIKit session observes commands but cannot replace its listener.
     pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
 
+    /// A resident UIKit session whose page schedules one sequence's sounds.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const UIKIT_SEQUENCE_OBSERVER: Self = Self::SEQUENCE_OBSERVER.with_vertical_text();
+
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if self.sequence_metadata(key) {
+            return true;
+        }
         if self.record_commands
             && (matches!(key, "table.sounds" | "command.sendMIDI")
                 || key
@@ -1126,14 +1152,18 @@ fn allows_route(
     })
 }
 
-/// The sheet routes whose visits can show this keyed page. The compiler inlines navigation
-/// attributes at each call, so the enclosing arms include the guards at that call.
+/// The routes among `of` whose visits can show this keyed page. The compiler inlines navigation
+/// attributes at each call, so the enclosing arms include the guards at that call. The list is
+/// empty for a page outside a loop over a stack.
 #[cfg(not(exact_core_no_std))]
-fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
-    use exact_plan::{RegionKind, RoutePresentation::*, Stdlib};
+pub fn page_routes<'p>(
+    plan: &'p Plan,
+    node: &NodesRow,
+    of: impl Fn(&&RoutesRow) -> bool,
+) -> Vec<&'p RoutesRow> {
+    use exact_plan::{RegionKind, Stdlib};
     use Opcode::{Call, Field, LoadItem, LoadSlot, Return};
-    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
-    let mut routes: Vec<_> = plan.routes.iter().filter(sheet).collect();
+    let mut routes: Vec<_> = plan.routes.iter().filter(of).collect();
     let around = |arm| {
         core::iter::successors(arm, |&arm| plan.region(plan.arm(arm).region).arm)
             .map(|arm| (arm, plan.region(plan.arm(arm).region)))
@@ -1188,7 +1218,9 @@ pub fn limited_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow>
     {
         return Vec::new();
     }
-    let routes = page_routes(plan, node);
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+    let routes = page_routes(plan, node, sheet);
     if routes.iter().any(|r| plan.sheet_stops(r).next().is_none()) {
         return Vec::new();
     }

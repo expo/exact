@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { modules } from "../../../../web/src/modules.js";
 import * as clipboardModule from "./clipboard.mjs";
 
 const { createClipboardSession, crc32Ieee, implementation, sanitizeHtml, sanitizePng } = clipboardModule;
@@ -169,6 +170,49 @@ function pictures({ mod = clipboardModule, body = vectorPng(METADATA_VECTOR), st
   seen.copy = (source) => session.writeImage(source, context).then(() => null, (err) => ({ error: err.code }));
   return seen;
 }
+
+/** An app whose clipboard holds `items`, each a map from a type to its bytes or to the error of their read, in a browser that draws `bitmap`. */
+function pasting(items, { mod = clipboardModule, bitmap = { width: 2, height: 1 }, grants = "clipboard.read", active = true, secure = true, decoding } = {}) {
+  const seen = { reads: 0, live: new Map(), drawn: 0 };
+  const read = async () => {
+    seen.reads += 1;
+    if (items instanceof Error) throw items;
+    const getType = async (item, type) => {
+      if (item[type] instanceof Error) throw item[type];
+      return new Blob([item[type]], { type });
+    };
+    return items.map((item) => ({ types: Object.keys(item), getType: (type) => getType(item, type) }));
+  };
+  const host = {
+    navigator: { clipboard: secure ? { read } : undefined, userActivation: { isActive: active } },
+    Blob,
+    URL: {
+      createObjectURL(blob) {
+        const address = `blob:${seen.live.size}`;
+        seen.live.set(address, blob);
+        return address;
+      },
+      revokeObjectURL: (address) => seen.live.delete(address),
+    },
+    async createImageBitmap(blob) {
+      await decoding;
+      if ((await blob.text()).startsWith("broken")) throw new DOMException("no picture", "InvalidStateError");
+      return { ...bitmap, close() {} };
+    },
+    document: {
+      createElement: () => ({
+        getContext: () => ({ drawImage: () => { seen.drawn += 1; } }),
+        toBlob: (done) => done(new Blob([vectorPng(METADATA_VECTOR)])),
+      }),
+    },
+  };
+  seen.app = mod.implementation({ grants, foreground: () => true }, host);
+  seen.host = host;
+  seen.file = async (address) => Buffer.from(await seen.live.get(address).arrayBuffer());
+  return seen;
+}
+
+const NO_PICTURE = { path: null, type: null, width: null, height: null };
 
 /** Clipboard touches a session makes when every call omits its call context. */
 async function touchesWithoutContext(mod) {
@@ -459,6 +503,122 @@ describe("@exact/clipboard web session", () => {
     await expect(sA.readText(GRANTED)).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
     expect(await sB.readText(GRANTED)).toEqual({ text: "01234567890123456789" });
     expect(Object.keys(sB).filter((k) => k.endsWith("ForTest"))).toEqual([]);
+  });
+});
+
+describe("@exact/clipboard web pasted pictures", () => {
+  test("a pasted PNG keeps its pixels and loses its metadata", async () => {
+    const page = pasting([{ "text/html": "<img>", "image/png": BADGE }]);
+    const picture = await page.app.readImage();
+    expect(picture).toEqual({ path: "blob:0", type: "image/png", width: 2, height: 1 });
+    expect(await page.file(picture.path)).toEqual(Buffer.from(sanitizePng(BADGE)));
+    expect(page.drawn).toBe(0);
+  });
+
+  test("another kind of picture becomes a PNG, and a PNG comes first", async () => {
+    const jpeg = pasting([{ "text/plain": "Tea" }, { "image/jpeg": "a photo" }]);
+    const picture = await jpeg.app.readImage();
+    expect(await jpeg.file(picture.path)).toEqual(Buffer.from(vectorExpected(METADATA_VECTOR).bytes));
+    expect(jpeg.drawn).toBe(1);
+
+    const both = pasting([{ "image/jpeg": "a photo", "image/png": BADGE }]);
+    expect((await both.app.readImage()).width).toBe(2);
+    expect(both.drawn).toBe(0);
+    const spare = pasting([{ "image/png": "broken", "image/jpeg": "a photo" }]);
+    expect((await spare.app.readImage()).type).toBe("image/png");
+  });
+
+  test("a picture that the browser cannot give leaves the next one to try", async () => {
+    const gone = new DOMException("no data", "NotFoundError");
+    for (const items of [[{ "image/png": gone, "image/jpeg": "a photo" }], [{ "image/png": gone }, { "image/png": BADGE }]]) {
+      expect((await pasting(items).app.readImage()).type).toBe("image/png");
+    }
+    expect(await pasting([{ "image/png": gone }]).app.readImage()).toEqual({ error: "UNAVAILABLE" });
+    const denied = new DOMException("denied", "NotAllowedError");
+    expect(await pasting([{ "image/png": denied, "image/jpeg": "a photo" }]).app.readImage()).toEqual({ error: "PermissionDenied" });
+  });
+
+  test("a session over the globals of a page pastes a picture", async () => {
+    const page = pasting([{ "image/png": BADGE }]);
+    const session = createClipboardSession(page.host);
+    expect((await session.readImage(GRANTED)).path).toBe("blob:0");
+    session.destroy();
+    expect(page.live.size).toBe(0);
+  });
+
+  test("a clipboard without a picture answers empty fields", async () => {
+    for (const items of [[], [{ "text/plain": "Tea", "text/html": "<b>Tea</b>" }], [{ "image/svg+xml": "<svg/>" }]]) {
+      const page = pasting(items);
+      expect(await page.app.readImage()).toEqual(NO_PICTURE);
+      expect(page.live.size).toBe(0);
+    }
+  });
+
+  test("a picture that cannot be pasted has its reason", async () => {
+    const photo = [{ "image/jpeg": "a photo" }];
+    for (const [error, items, options, reads] of [
+      ["PermissionDenied", new DOMException("denied", "NotAllowedError"), {}, 1],
+      ["UNAVAILABLE", photo, { secure: false }, 0],
+      ["GRANT_DENIED", photo, { grants: "clipboard.write" }, 0],
+      ["USER_ACTIVATION_REQUIRED", photo, { active: false }, 0],
+      ["INVALID_IMAGE", [{ "image/png": "broken" }], {}, 1],
+      ["PAYLOAD_TOO_LARGE", photo, { bitmap: { width: 8000, height: 8001 } }, 1],
+    ]) {
+      const page = pasting(items, options);
+      expect([error, await page.app.readImage(), page.reads, page.live.size]).toEqual([error, { error }, reads, 0]);
+    }
+    const large = { types: ["image/png"], getType: async () => ({ size: 65 << 20 }) };
+    const session = createClipboardSession({ clipboard: { read: async () => [large] } });
+    await expect(session.readImage(GRANTED)).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
+  });
+
+  test("the read starts inside the press", async () => {
+    const calls = async (mod) => {
+      const page = pasting([{ "image/png": BADGE }], { mod });
+      const reading = page.app.readImage();
+      const { reads } = page;
+      await reading;
+      return reads;
+    };
+    expect(await calls(clipboardModule)).toBe(1);
+    const late = await mutated("late read", [["await firstPicture(await clipboard.read(), env, maxBytes)", "await firstPicture(await Promise.resolve().then(() => clipboard.read()), env, maxBytes)"]]);
+    expect(await calls(late)).toBe(0);
+  });
+
+  test("a paste does not wait for an earlier copy", async () => {
+    const page = pasting([{ "image/png": BADGE }]);
+    const copying = Promise.withResolvers();
+    page.host.navigator.clipboard.writeText = () => copying.promise;
+    const host = modules({}, { clipboard: async () => ({ implementation: (context) => implementation(context, page.host) }) }, {}, {}, { grants: GRANTED.grants });
+    await host.call("clipboard", "readImage");
+    const copied = host.call("clipboard", "writeText", [{ text: "Tea" }]);
+    const reading = host.call("clipboard", "readImage");
+    // The task of the press ends here.
+    await new Promise((done) => setTimeout(done));
+    const { reads } = page;
+    copying.resolve();
+    expect((await reading).path).toBe("blob:1");
+    expect(await copied).toBe(null);
+    expect(reads).toBe(2);
+  });
+
+  test("the session revokes its pictures, and a paste that ends later leaves none", async () => {
+    const page = pasting([{ "image/png": BADGE }]);
+    await page.app.readImage();
+    await page.app.readImage();
+    expect(page.live.size).toBe(2);
+    page.app.destroy();
+    expect(page.live.size).toBe(0);
+
+    const decoding = Promise.withResolvers();
+    const closed = pasting([{ "image/png": BADGE }], { decoding: decoding.promise });
+    const reading = closed.app.readImage();
+    closed.app.destroy();
+    decoding.resolve();
+    expect(await reading).toEqual({ error: "SESSION_DESTROYED" });
+    const given = pasting([{ "image/png": BADGE }]);
+    expect(await given.app.readImage(undefined, AbortSignal.abort())).toEqual({ error: "UNAVAILABLE" });
+    expect([closed.live.size, given.live.size]).toEqual([0, 0]);
   });
 });
 

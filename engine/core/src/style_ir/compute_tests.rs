@@ -489,3 +489,33 @@ fn a_text_limit_leaves_a_menu_its_platform_font() {
         .unwrap();
     assert!(s.computed_style(menu).unwrap().text.font());
 }
+
+#[test]
+fn scaled_font_wire_checks_the_role_and_size() {
+    let size = StylePropId::FONT_SIZE;
+    let font = |points: f32| StyleValue::ScaledFont(0, points.to_bits());
+    let ir = StyleIr::compile(&[rule(size, font(20.5))]).unwrap();
+    assert_eq!(
+        StyleIr::decode(&ir.encode().unwrap()).unwrap().rules,
+        ir.rules
+    );
+    for points in [0., -1., f32::INFINITY, f32::NAN] {
+        assert!(StyleIr::compile(&[rule(size, font(points))]).is_err());
+    }
+    assert!(StyleIr::compile(&[rule(size, StyleValue::ScaledFont(u16::MAX, 1))]).is_err());
+    assert!(StyleIr::compile(&[rule(StylePropId::WIDTH, font(20.))]).is_err());
+}
+
+#[test]
+fn report_axis_ignores_visible_travel_beside_clip() {
+    let mut style = ComputedStyle::default();
+    style.display = Display::Flex;
+    style.flex_direction = FlexDirection::Column;
+    assert!(style.report_across((120., 0.)));
+    style
+        .apply(StylePropId::OVERFLOW_Y, StyleValue::Keyword(4), 16.)
+        .unwrap();
+    for travel in [(120., 0.), (0., 50.), (0., 0.)] {
+        assert!(!style.report_across(travel));
+    }
+}

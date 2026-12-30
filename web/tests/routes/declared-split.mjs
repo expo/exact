@@ -375,7 +375,9 @@ export function declaredSplitTests({ test, afterAll }) {
       await press(page, button);
       await resizeAndPaint(page, 900);
       assert.ok(await reading.evaluate(node => !!node.closest('[inert]')));
-      assert.equal(await reading.textContent(), 'true', 'the covered primary keeps its last text');
+      // A sheet leaves the primary on screen.
+      const shown = button === 'Open';
+      assert.equal(await reading.textContent(), String(!shown), 'a covered primary keeps its last text');
       await (button === 'Open' ? page.goBack() : press(page, button === 'Two' ? 'One' : 'Back'));
       await frames(page);
       assert.equal(await reading.textContent(), 'false', 'the primary catches up when shown');
@@ -497,7 +499,8 @@ export function declaredSplitTests({ test, afterAll }) {
   }, engines);
 
   // The engine's test `dragging_the_outer_split_can_shrink_the_inner_split_to_its_minimum` expects these widths too.
-  regressionTest('split-dividers', 1000, 'grows the first list until the second has its minimum', async (page, url) => {
+  // The page at /note is only text.
+  for (const path of ['/', '/note']) regressionTest('split-dividers', 1000, `grows the first list until the second has its minimum from ${path}`, async (page, url) => {
     const first = page.getByRole('separator').first(), second = page.getByRole('separator').nth(1);
     const check = async (widths, cause) => {
       await frames(page);
@@ -506,8 +509,8 @@ export function declaredSplitTests({ test, afterAll }) {
         ['aria-valuenow', 'aria-valuemax'].map(name => Number(sep.getAttribute(name)))));
       assert.deepEqual(sizes, [[widths[0], 540], [widths[1], Math.min(420, 760 - widths[0])]], cause);
     };
-    await page.goto(url.href);
-    for (const name of ['Detail', 'Home']) await page.getByRole('button', { name }).click();
+    await page.goto(new URL(path, url).href);
+    if (path === '/') for (const name of ['Detail', 'Home']) await page.getByRole('button', { name }).click();
     await check([240, 300, 460], 'the declared widths');
     await first.focus();
     const free = await first.evaluate(divider => [
@@ -556,6 +559,8 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.deepEqual(repeat, [true, 0], 'repeating End leaves column widths alone');
     assert.equal(await first.getAttribute('aria-label'), 'Sidebar width');
     assert.equal(await second.getAttribute('aria-label'), 'Second column width');
+    await page.getByRole('button', { name: 'Detail' }).click();
+    assert.equal(new URL(page.url()).pathname, '/detail', 'the first list takes a press');
   }, engines);
 
   regressionTest('split-hide-first', 1024, 'keeps the divider in use when another list closes', async (page, url) => {
@@ -611,11 +616,7 @@ export function declaredSplitTests({ test, afterAll }) {
       await page.goto(new URL(path, url).href);
       for (const [width, middle] of [[900, 400], [700, 299]]) {
         await resizeAndPaint(page, width);
-        const boxes = await page.locator('[data-exact-visit]').evaluateAll(panes => panes.map(pane => {
-          const box = pane.getBoundingClientRect();
-          return [box.left, box.width];
-        }));
-        assert.deepEqual(boxes, [[0, 400], [400, middle], [400 + middle, width - 400 - middle]], path);
+        assert.deepEqual(await columns(page), [[0, 400], [400, middle], [400 + middle, width - 400 - middle]], path);
       }
     }
   });
@@ -753,13 +754,18 @@ export function declaredSplitTests({ test, afterAll }) {
 
   for (const [reason, variant, start = '/', button, destination, width = 900, folded = false] of [
     ['across the first and next detail', 'split-composition'],
+    ['when the list opens a sibling detail', 'split-composition-switch'],
     ['in a list with viewport groups', 'split-composition-range'],
+    ['in a row of a virtualized list', 'split-composition-window'],
+    ['in a virtualized list that builds every row', 'split-composition-window-built'],
     ['a sheet', 'split-composition', '/', 'sheet-link', 'sheet'],
+    ['a sheet replacing a detail', 'split-composition-switch', '/first', 'sheet-link', 'sheet'],
     ['a sheet over viewport groups', 'split-composition-range', '/', 'sheet-link', 'sheet'],
     ['a conditional modal', 'split-departure', '/', 'sheet-link', 'sheet'],
     ['a removed filter', 'filter-removed', '/', 'first-link', 'pane-first'],
     ['a filter losing autofocus', 'filter-unfocused', '/', 'first-link', 'pane-first'],
     ['a disabled filter', 'filter-disabled', '/', 'first-link', 'pane-first'],
+    ['a read-only filter in a virtualized list', 'filter-windowed-readonly', '/', 'first-link', 'pane-first'],
     ['a read-only filter', 'filter-readonly', '/', 'first-link', 'pane-first'],
     ['a hidden filter', 'filter-hidden', '/', 'first-link', 'pane-first'],
     ['an inert ancestor', 'filter-inert', '/', 'first-link', 'pane-first'],
@@ -789,6 +795,7 @@ export function declaredSplitTests({ test, afterAll }) {
           await page.getByTestId(pane).waitFor();
           await frames(page);
         }
+        if (variant === 'split-composition-switch') assert.equal(await page.getByTestId('pane-first').count(), 0);
         await input.send('Input.insertText', { text: '二' });
         assert.equal(await field.inputValue(), '二');
         assert.equal(await saved.textContent(), '0');
@@ -808,6 +815,26 @@ export function declaredSplitTests({ test, afterAll }) {
       if (variant.startsWith('filter-')) assert.equal(await saved.textContent(), '1');
     });
   }
+
+  for (const profile of profiles) test(`declared split keeps no value of a row that ending marked text removes/${profile}`, async () => {
+    const variant = 'filter-windowed-readonly';
+    await fixtures(variant);
+    const { url } = serve('built-row-' + profile, join(root, variant, profile), source =>
+      once(source, 'function routeSplitKeepsField(', `
+        window.unowned = () => [...bindingCache.keys()].filter(key => !cacheRefs.has('b|' + key));
+        function routeSplitKeepsField(`));
+    await withPage('chromium', 900, async page => {
+      await page.goto(url.href);
+      await page.getByRole('textbox', { name: 'Filter' }).focus();
+      const input = await page.context().newCDPSession(page);
+      await input.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+      await page.getByTestId('first-link').evaluate(node => node.click());
+      await page.getByTestId('pane-first').waitFor();
+      await frames(page);
+      assert.equal(await page.getByRole('textbox', { name: 'Filter' }).count(), 0, 'the blur removed the row');
+      assert.deepEqual(await page.evaluate(() => window.unowned()), []);
+    });
+  }, 45_000);
 
   regressionTest('split-fragment-scroll', 900, 'places the scrolling list of a fragment', async (page, url) => {
     await page.goto(url.href);

@@ -4,7 +4,7 @@ use alloc::rc::Rc;
 use core::any::Any;
 #[cfg(exact_tier2_text)]
 use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
-use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
+use exact_core::layout_seam::{LayoutEnv, MeasurePoints, RefreshFonts, RootMargins, TextRequest};
 use exact_core::CoreFault;
 use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport, ViewSample};
 use exact_engine_api::{
@@ -148,6 +148,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         if self.session.is_some() {
             self.drain();
+        }
+        if let Some(session) = &mut self.session {
+            session.settle_layout();
         }
         let previous = self.host.text_scale.replace(scale);
         if let Some(session) = &mut self.session {
@@ -400,6 +403,46 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// A host font became available. Publish the resulting layout at the placed width.
+    pub fn fonts_changed(&mut self, refresh: RefreshFonts) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        if session.refresh_fonts(refresh).is_err() {
+            return false;
+        }
+        self.view.status.changed(true);
+        true
+    }
+
+    /// The size of the current content for a host that places the view in a layout of its own.
+    /// It runs no turn of the plan and changes neither the layout nor the revision. A positive
+    /// width answers the height at that width, in points. Zero answers the least width at which
+    /// the content fits, and infinity the width at which it does not wrap.
+    ///
+    /// `None` before the session is open and for a width that no window can have.
+    pub fn measure_view(&mut self, width: f32, margins: RootMargins) -> Option<f32> {
+        let mut points = self.window.layout_env().viewport;
+        let fit = [0., f32::INFINITY].iter().position(|&end| end == width);
+        if fit.is_none() {
+            points[0] = width;
+        }
+        let space = Constraints::from_points(points[0], points[1])?;
+        let linked = self.admitted.links().styles;
+        let linked = linked.is_some_and(|style| style.insets.is_some());
+        let env = (linked && self.window.env.is_some()).then(|| LayoutEnv {
+            viewport: points,
+            ..self.window.layout_env()
+        });
+        let roots = &self.view.sites.roots;
+        let session = self.session.as_mut().filter(|_| !roots.is_empty())?;
+        let fit = fit.map(|at| at == 0);
+        let size = session
+            .measure_roots(roots, space, points, env, fit, margins)
+            .ok()?;
+        Some(size[usize::from(fit.is_none())] as f32 / 64.)
+    }
+
     fn resize_inputs(&mut self, viewport: Viewport) -> Option<(Constraints, BodyFont)> {
         let (next, body) = sample(viewport)
             .inspect_err(|&key| self.log.resize_refused = Some(key))
@@ -568,7 +611,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             if DRAIN && !WITH_INSETS {
                 // The viewport sample itself is replayed between recorded turns.
-                let verdict = self.present_authored(Verdict::Accepted, &mut Vec::new());
+                let mut writes = Vec::new();
+                let verdict = self.present_authored(Verdict::Accepted, &mut writes);
+                let verdict = self.record_sequence(verdict, &mut writes);
                 if verdict != Verdict::Accepted {
                     return (verdict, arrival);
                 }
@@ -652,6 +697,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let prev_env = self.window.layout_env();
         core_env.display_corner = prev_env.display_corner;
+        #[cfg(exact_mac_margins)]
+        {
+            core_env.mac_margins = if let Some(window) = window {
+                let [Ok(l), Ok(r)] = window.margins.map(exact_core::layout_seam::point_units)
+                else {
+                    return Verdict::AppRefused;
+                };
+                Some([l, r])
+            } else {
+                prev_env.mac_margins
+            };
+        }
         #[cfg(exact_host_appkit)]
         {
             let hidden = window
@@ -800,6 +857,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             || core_env.window_content.is_some()
             || core_env.screen.is_some()
             || core_env.regions.present
+            || (cfg!(exact_mac_margins) && window.is_some())
             || (self.window.points.is_some() && sample_in.safe_area != inset_points(next_insets))
             || core_env.fold != default_fold
             || core_env.keyboard_height != 0.0
@@ -1103,17 +1161,18 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     } else {
         0
     };
+    let port = row.layout.map(|layout| layout.scroll_port(extended));
     // A native offset is scalar. Send the same axis that will interpret it,
     // even when all travel comes from insets and the layout has no overflow.
     let report_axis = if SELECT & exact_core_plan::WINDOWS != 0 && core.list_across(row.id) {
         1
-    } else if SELECT & exact_core_plan::SCROLL_ACTIONS == 0
+    } else if SELECT & (exact_core_plan::SCROLL_ACTIONS | exact_core_plan::WINDOWS) == 0
         || item.flags & (flag::SCROLLCHANGES | flag::SCROLLCOMPLETION) == 0
     {
         0
-    } else if extended.is_some_and(|e| e.horizontal_scroll())
-        && (SELECT & exact_core_plan::WINDOWS == 0 || core.list_total_count(row.id).is_none())
-    {
+    } else if SELECT & exact_core_plan::WINDOWS != 0 && core.list_total_count(row.id).is_some() {
+        2
+    } else if extended.is_some_and(|e| e.horizontal_scroll()) {
         1
     } else {
         2
@@ -1142,10 +1201,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         publish(sides, 0., 0.);
         return Ok(());
     }
-    let p = row
-        .layout
-        .ok_or("missing scrollport layout")?
-        .scroll_port(extended);
+    let p = port.ok_or("missing scrollport layout")?;
     side(sides, ClipRect::new(node, p.left, p.top, p.width, p.height));
     #[cfg(any(
         exact_scroll_clip,

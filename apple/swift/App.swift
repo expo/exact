@@ -150,8 +150,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     askForMicrophone(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
-    suspendRestoration(window?.rootViewController as? ScreenController)
-    (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
+    let screen = window?.rootViewController as? ScreenController
+    stopLiveDevReloader(screen)
+    suspendRestoration(screen)
+    screen?.sessions.forEach { $0.dispose() }
   }
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
     guard let url = contexts.first?.url,
@@ -335,7 +337,9 @@ class ScreenController: WindowScreen {
         let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
         session = SessionView(
           frame: frame(i), identity: sessionId, openAtCreation: false,
-          exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
+          exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch,
+          screen: self
+        )
       }
       recordSession(&sessions, i, session)
       #if ACCEPTANCE
@@ -382,6 +386,7 @@ class ScreenController: WindowScreen {
       attachScreenAcceptanceSuites(in: area)
     #endif
     handled(location)
+    startLiveDevReloader(self)
     receiveSharedText(self, foreground: false)
     #if NOTES && DEVELOPMENT && !RESIDENT
       if CommandLine.arguments.contains("--notes-suite"), let first = sessions.first {
@@ -511,6 +516,7 @@ class ScreenController: WindowScreen {
     #if NAVIGATION
       override func didMoveToWindow() {
         super.didMoveToWindow()
+        pageOrigin = nil
         // A page shown again at its old size has no layout of its own. Its bar can be another.
         if window != nil { setNeedsLayout() }
         guard window == nil, let host,
@@ -541,6 +547,21 @@ class ScreenController: WindowScreen {
         sceneContentDidLayoutHook(host, self)
         // Another title or page can change the bar alone. What stands below the page ends with it.
         if host.contentRect.size != host.viewport { host.setNeedsLayout() }
+        followOrigin(host)
+      }
+      private var pageOrigin: CGPoint?
+      // A tab shown for the first time gets its bar after its page has a place. Under a bar as high
+      // as the last tab's, the document ends at its old size and no revision moves the page.
+      private func followOrigin(_ host: SessionView) {
+        guard window != nil, let entry = host.entryByNode[UInt32(clamping: tag)],
+          entry.modal_group == 0
+        else { return }
+        let origin = host.entryContent(entry).origin
+        guard origin != pageOrigin else { return }
+        guard host.framePage(UInt32(clamping: tag)) else {
+          return DispatchQueue.main.async { [weak self] in self?.setNeedsLayout() }
+        }
+        pageOrigin = origin
       }
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
@@ -633,6 +654,8 @@ private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
 @inline(__always) func sceneLocation<T: UIViewController>(
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
+@MainActor private func startLiveDevReloader(_: some UIViewController) {}
+@MainActor private func stopLiveDevReloader<T: UIViewController>(_: T?) {}
 @MainActor private func resumeRestoration(_: some UIViewController, _: UIScene) {}
 @MainActor private func suspendRestoration<T: UIViewController>(_: T?) {}
 private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }

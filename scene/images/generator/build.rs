@@ -637,9 +637,11 @@ fn main() {
         "mac_meter",
         "shared_labels",
         "route_motion",
+        "split_detail_bar",
         "box_edges",
         "scroll_clip",
         "hover_look",
+        "focus_look",
         "scroll_zoom",
         "text_size_limit",
         "text_line_ink",
@@ -723,6 +725,9 @@ fn main() {
     let mut table = read_table("tables/scene.json");
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
+    }
+    if !optional::named("focus_look") {
+        omit(&mut table, &["tables"], "focus_look");
     }
     if !optional::named("shared_labels") {
         omit(&mut table, &["tables"], "shared_labels");
@@ -1073,6 +1078,13 @@ fn generate(table: &Value, suffix: &str) {
     let all = tables.len();
     tables.retain(|r| r["sparse_extension"] != true || optional::keeps(r));
     literal["reserved_arrays"] = (all - tables.len()).into();
+    // The two looks share a paint record. Only a hover needs its table.
+    if optional::named("focus_look") && !optional::named("hover_look") {
+        if let Some(row) = list(&table["tables"]).iter().find(|row| row["feature"] == "hover_look")
+        {
+            literal["records"].as_array_mut().unwrap().push(row.clone());
+        }
+    }
     generate_catalogue(&literal, suffix, false);
     if scene_colours() {
         generate_catalogue(table, suffix, true);
@@ -1232,7 +1244,6 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     let presented = lines(presented, |(r, h)| {
         let on = match s(&h["roles"]) {
             "every" => true,
-            column if r[column] == "implicit" => implicit(r),
             column => {
                 let present_own = !r[column].is_null();
                 let present_base = host_inherits(h).is_some_and(|base| !r[base].is_null());
@@ -1319,7 +1330,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     revision(table, native, &mut rust, &mut swift);
     raises(table, &mut rust, &mut swift);
     let hidden = list(&table["states"]).iter().position(|st| s(st) == "hidden").unwrap();
-    w!(swift, "private let sceneHidden: UInt32 = 1 << {hidden}\n");
+    w!(swift, "let sceneHidden: UInt32 = 1 << {hidden}\n");
     swift.push_str(
         r#"@inline(__always)
 func sceneTableMask(_ tables: UInt64) -> UInt64 {
@@ -1332,7 +1343,8 @@ func sceneLiveTables(_ header: UnsafePointer<ExactSceneHeader>) -> UInt64 {
 }
 @inline(__always)
 func sceneApplyHiddenRoots<R: SceneRevision>(
-    _ revision: R, _ header: UnsafePointer<ExactSceneHeader>, into hiddenRoots: inout Set<UInt32>
+    _ revision: R, _ header: UnsafePointer<ExactSceneHeader>, into hiddenRoots: inout Set<UInt32>,
+    hidesChildren: (ExactSceneAuthored) -> Bool = { _ in false }
 ) -> [UInt32] {
     let whole = header.pointee.whole != 0
     let mask = sceneTableMask(header.pointee.tables)
@@ -1348,7 +1360,7 @@ func sceneApplyHiddenRoots<R: SceneRevision>(
     }
     if mask & SceneTable.authoredBit != 0 {
         for r in revision.roles {
-            if r.state & sceneHidden != 0 {
+            if r.state & sceneHidden != 0 || hidesChildren(r) {
                 if hiddenRoots.insert(r.node).inserted && !whole { changed.append(r.node) }
             } else if hiddenRoots.remove(r.node) != nil {
                 changed.append(r.node)

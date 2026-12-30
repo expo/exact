@@ -11,6 +11,7 @@ import UIKit
 final class SceneSwitch: UISwitch {
   weak var host: SessionView?
   var node: UInt32?
+  private var widthWarning = SwitchWidthWarning()
 
   convenience init() {
     self.init(frame: .zero)
@@ -23,6 +24,7 @@ final class SceneSwitch: UISwitch {
     get { super.frame }
     set {
       let size = sizeThatFits(.zero)
+      widthWarning.check(node, allocated: newValue.width, native: size.width)
       super.frame = CGRect(
         x: newValue.midX - size.width / 2, y: newValue.midY - size.height / 2,
         width: size.width, height: size.height)

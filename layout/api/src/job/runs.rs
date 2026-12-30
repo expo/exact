@@ -14,7 +14,7 @@ pub(crate) type MeasuredBy = (FragmentId, u64, bool);
 pub(crate) struct Shared<'a>(
     pub(crate) u64,
     pub(crate) &'a [u64],
-    pub(crate) &'a Measured,
+    pub(crate) Option<&'a Measured>,
 );
 
 impl Shared<'_> {
@@ -97,13 +97,14 @@ impl<T: LayoutTree> Asking<'_, T> {
         if let Some((at, joins)) = own.and_then(|(run, joins)| Some((at(run)?, joins))) {
             shared[at] = joins;
         }
-        // A run is 0 where the parent found the layout again that an earlier run had made.
+        // The run that made each measured layout, and whether it is recorded already. The run is 0
+        // where the parent found the layout again that an earlier one had made.
         let mut noted = HashMap::new();
-        for &(layout, run, _) in measured {
-            let known = noted.entry(layout).or_insert(run);
-            *known = run.max(*known);
+        for &(layout, run, at_once) in measured {
+            let known = noted.entry(layout).or_insert((0, false));
+            *known = (run.max(known.0), at_once || known.1);
         }
-        let at_once = |layout| measured.iter().any(|m| m.0 == layout && m.2);
+        let at_once = |layout| noted.get(&layout).is_some_and(|known| known.1);
         // The serial of each box below one that shares its runs in this pass.
         let mut below = HashMap::new();
         let mut shares = HashSet::new();
@@ -122,7 +123,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             let content = (rec.content_height != ContentHeight::Unread && below_it())
                 .then(|| self.content_layout(rec))
                 .flatten()
-                .map(|id| (id, noted.get(&id).copied()));
+                .map(|id| (id, noted.get(&id).map(|known| known.0)));
             let Some(child_run) = rec.child_run.map(NonZeroU64::get) else {
                 // A box that did not run keeps the records it has.
                 let covers = |id| observed().is_some_and(|obs| obs.covers(id));

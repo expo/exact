@@ -64,6 +64,8 @@ pub(super) struct Pictures<'a> {
     pub lines: Option<&'a HashMap<u32, lines::Row>>,
     /// Whether an element of the app has an `intersect` action.
     pub observed: bool,
+    /// Whether an element of the app can show inside a hidden one.
+    pub nests: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     pub images: &'a [exact_core_engine::ImageNodeRow],
@@ -109,6 +111,26 @@ fn number_from_row(
     }
 }
 
+/// The elements in a dialog in reading order, those with `autofocus` before the others.
+pub(super) fn stops(host: &Surface<'_>, dialog: Target) -> Vec<Target> {
+    let (scene, companion) = (host.view.snapshot, host.view.companion);
+    let mut inside = Vec::new();
+    let mut next = vec![dialog.node];
+    while let Some(item) = next.pop().and_then(|node| scene.item(node)) {
+        inside.push(Target {
+            visit: dialog.visit,
+            node: item.node.node,
+            generation: item.node.generation,
+        });
+        next.extend(item.children.iter().rev());
+    }
+    inside.sort_by_key(|t| {
+        let asks = companion.node(t.node).and_then(|m| m.preferences.as_ref());
+        !asks.is_some_and(|p| p.autofocus)
+    });
+    inside
+}
+
 pub(super) fn project<const MOTION: bool>(
     fills: &mut Vec<paint::Quad>,
     host: &Surface<'_>,
@@ -127,6 +149,7 @@ pub(super) fn project<const MOTION: bool>(
         registry,
         lines,
         observed,
+        nests,
         mut drawings,
         mut photos,
         images,
@@ -177,6 +200,7 @@ pub(super) fn project<const MOTION: bool>(
     let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty()
         || companion.nodes.values().any(|m| m.held.is_some());
     let owners = native::hover::owners(scene, companion);
+    let keyed = std::cell::OnceCell::new();
     #[cfg(feature = "world-trial")]
     {
         receipt.canvas = None;
@@ -267,6 +291,7 @@ pub(super) fn project<const MOTION: bool>(
                     rect,
                     title: name,
                     alert: role == Role::Alertdialog,
+                    stops: None,
                     meta: Box::new(meta),
                 });
             }
@@ -307,6 +332,8 @@ pub(super) fn project<const MOTION: bool>(
         let root = companion.menu_root(node);
         // The window lifts an open dialog out of the boxes around it.
         let card = top.filter(|_| in_dialog);
+        // An svg and a box with a gesture play nothing else.
+        let visible = (meta.motion.as_ref().filter(|_| MOTION)).and_then(|m| m.visible);
         let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
             meta.motion.take().filter(|m| m.plays())
         } else {
@@ -351,31 +378,39 @@ pub(super) fn project<const MOTION: bool>(
         }
         // A widget of its own keeps it out of the content that scrolls.
         let lifted = fixed(node).is_some();
-        #[cfg(feature = "context-menus")]
         let around = fixed(node).and_then(|f| {
             let past = f.path.len() - usize::from(!f.pinned);
             let path = f.path[..past].iter().copied();
             let path = path.take_while(|&id| Some(id) != card);
-            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
-                let node = (!hears(&meta)).then_some(path.clone())?;
-                let node = { node }.find(|&id| companion.node(id).is_some_and(hears))?;
-                let generation = scene.item(node)?.node.generation;
+            let named = |node| {
                 Some(Target {
                     node,
-                    generation,
+                    generation: scene.item(node)?.node.generation,
                     ..target
                 })
+            };
+            #[cfg(feature = "context-menus")]
+            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
+                let node = (!hears(&meta)).then_some(path.clone())?;
+                named({ node }.find(|&id| companion.node(id).is_some_and(hears))?)
             };
             let around = Around {
                 #[cfg(feature = "commands")]
                 pointer: nearest(layers::hears_pointer)
                     .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
+                #[cfg(feature = "context-menus")]
                 context: nearest(layers::asks_context),
+                hovers: path
+                    .clone()
+                    .filter_map(|id| {
+                        let meta = companion.node(id)?;
+                        let hears = meta.has_hover && !meta.pointer_ignored;
+                        hears.then_some((named(id)?, layers::crosses(meta)))
+                    })
+                    .collect(),
             };
             around.hears().then(|| Box::new(around))
         });
-        #[cfg(not(feature = "context-menus"))]
-        let around = None::<()>;
         let hovered = paint::hover_paints(scene, companion, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
         // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
@@ -686,8 +721,12 @@ pub(super) fn project<const MOTION: bool>(
             parts.line_inks = line_inks;
         }
         let spills = (MOTION || hovers || fades) && !clips;
-        // A box that has lost its last child still holds that child's exit.
-        if rect.is_empty() && !(group && (fades || spills && kind == Kind::Box)) {
+        // A box that has lost its last child still holds that child's exit, one with `hover` tells
+        // of the pointer over a fixed box in it, and what the window puts elsewhere still inherits
+        // from a box without an area.
+        let heads = nests && (visible.is_some() || motion.is_some());
+        let kept = fades || heads || meta.has_hover || spills && kind == Kind::Box;
+        if rect.is_empty() && !(group && kept) {
             return true;
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
@@ -773,6 +812,19 @@ pub(super) fn project<const MOTION: bool>(
         let style = scene
             .row::<exact_scene::TextStyle>(style_node)
             .map(|(r, _)| *r);
+        // `visibility` comes from the element around it, also where the window puts a fixed box
+        // elsewhere. In an app that nests nothing, the boxes hide with the widget that holds them.
+        let within = (MOTION && !root && nests).then(|| {
+            let around = std::iter::successors(scene.parent(node), |&id| scene.parent(id));
+            let mut around = around.take_while(|&id| Some(id) != card && !companion.menu_root(id));
+            let has = |id: &u32| {
+                let motion = companion.node(*id).and_then(|m| m.motion.as_ref());
+                motion.is_some_and(|m| m.plays())
+            };
+            let id = around.find(has)?;
+            Some((id, scene.item(id)?.node.generation))
+        });
+        let within = within.flatten();
         let menu = layers::Command::read(host, node);
         let resolved = root || meta.popover.is_none() || menu.is_some();
         // A draggable link can lift even without a router.
@@ -789,9 +841,19 @@ pub(super) fn project<const MOTION: bool>(
                 .is_none_or(|l| l.enabled(host.engine.plan(), &addresses));
         #[cfg(all(feature = "commands", feature = "origin"))]
         let routed = routed || link.is_some();
+        let keys = {
+            use exact_core_engine::recovery::GroupKeys::{Column, Grid, Row};
+            let own = || keyed.get_or_init(|| recovery::keyed(scene, companion));
+            match role {
+                Role::Toolbar | Role::Grid if own().contains(&node) => None,
+                Role::Toolbar if authored.state & state::VERTICAL != 0 => Some(Column),
+                Role::Toolbar => Some(Row),
+                Role::Grid => Some(Grid),
+                _ => None,
+            }
+        };
         controls.push(Control {
             palette,
-            #[cfg(feature = "context-menus")]
             around,
             #[cfg(all(feature = "providers", not(exact_native)))]
             child: None,
@@ -855,8 +917,14 @@ pub(super) fn project<const MOTION: bool>(
                 .unwrap_or_default(),
             parent,
             role,
+            written: scene.role(node).unwrap_or(Role::None),
+            keys,
             symbol,
-            rtl: flags & flag::LAYOUTRTL != 0,
+            // On a scroller the flag says where its content starts.
+            rtl: match keys {
+                Some(_) => host.engine.is_rtl(node),
+                None => flags & flag::LAYOUTRTL != 0,
+            },
             graphic,
             photo,
             hidden,
@@ -883,8 +951,10 @@ pub(super) fn project<const MOTION: bool>(
                     unread.get_or_insert(why);
                     None
                 }
-                None => None,
-            },
+                None => (visible.is_some() || within.is_some())
+                    .then(|| Box::new(motion::Motion::still(visible))),
+            }
+            .map(|motion| motion.inside(within, nests)),
             hover: native::hover::Hover::read(
                 scene,
                 companion,

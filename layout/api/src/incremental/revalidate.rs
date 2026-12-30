@@ -48,6 +48,10 @@ impl LayoutJob {
         slices: &LayoutCheckpoints,
     ) {
         self.child_changed(node);
+        let obs = self.state.caches.observation(&node);
+        if obs.is_some_and(|obs| obs.missed == Missed::Unmatched) {
+            self.state.txn.over_gap = Some(above);
+        }
         self.touch_local_with_undo(above);
         if self.state.txn.scratch_queued.insert(above) {
             let depth = if self.tree.parent(node) == Some(above) {
@@ -69,6 +73,17 @@ impl LayoutJob {
             at += 1;
         }
         inside.len() > FEW
+    }
+
+    /// Whether a box in the wrapping column `node` can take its width from its height. The hint
+    /// counts the column itself, and leaves out an image of a given height, which has another
+    /// width once the column makes it grow or shrink.
+    fn holds_width_by_height(&self, node: NodeKey) -> bool {
+        self.tree.hints(node).intrinsic_depends_on_block > 1
+            || self.tree.children(node).iter().any(|&child| {
+                let s = self.tree.style(child);
+                s.leaf_sizing.is_replaced() && s.size[0].is_auto_or_intrinsic()
+            })
     }
 
     /// Whether `node`, or a box around it, no longer stands at its content height, where the parent
@@ -252,6 +267,7 @@ impl LayoutJob {
         let posts =
             !self.state.txn.other_dirty && self.state.txn.dirty.len() == self.state.txn.undo.len();
         self.state.txn.walked = None;
+        self.state.txn.over_gap = None;
         self.state.txn.as_wide = AsWide::No;
         if !self.state.txn.other_dirty && self.state.txn.dirty.len() == 1 {
             let leaf = *self.state.txn.dirty.last_mut().expect("one");
@@ -448,11 +464,10 @@ impl LayoutJob {
                             && obs.asked_at_several_widths(&self.state.arena)
                             && self.is_large(node)
                         // Before a wrapping column has a width, the general solver only measures it
-                        // and leaves out what the height of an item gives its width. The column
-                        // counts as one such box itself.
+                        // and leaves out what the height of an item gives its width.
                         || wraps_as_column(self.tree.style(node))
-                            && self.tree.hints(node).intrinsic_depends_on_block > 1
-                            && obs.asked_before_its_width(&self.state.arena);
+                            && obs.asked_before_its_width(&self.state.arena)
+                            && self.holds_width_by_height(node);
                     debug_assert!(
                         walked.is_none() || self.asked_by_accepted_layout(node, obs, true)
                     );

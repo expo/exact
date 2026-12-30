@@ -58,7 +58,7 @@ export function watch(recognizer, send, signal, active, win = window, doc = docu
       let refusal = 'unavailable';
       if (!win.isSecureContext || !Motion) return 'unavailable';
       if (Motion.requestPermission) {
-        const answer = await Motion.requestPermission().catch(error => { throw Error(`motion permission was not asked (${error.message}); fix: call allowShake() first thing in a button's click handler`); });
+        const answer = await Motion.requestPermission().catch(error => { throw Error(`motion permission was not asked (${error.message}); fix: ask first thing in a button's click handler`); });
         if (answer === 'denied') return answer;
         refusal = answer === 'granted' ? refusal : 'denied'; // A question put away unanswered.
       }

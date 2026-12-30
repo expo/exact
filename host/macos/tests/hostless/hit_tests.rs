@@ -203,7 +203,9 @@ component Detail:
     assert!(scroll.contains("axis == .vertical && range.height > 0"));
     assert!(links_full
         .contains("th.sync(items: items, showBack: showBack, search: search, segments: segments)"));
-    assert!(links_full.contains("win.toolbar === toolbar"));
+    assert!(links_full.contains("let current = win.toolbar"));
+    assert!(links_full.contains("guard current === toolbar else { return }"));
+    assert!(links_full.contains("guard current !== next else { return }"));
     assert!(!links_full.contains("snapshot.all"));
     assert!(links_full.contains("activeRoutes.contains(action.route)"));
     assert!(transport.contains("Bundle.main.bundleIdentifier"));

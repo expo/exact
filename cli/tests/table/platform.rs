@@ -276,7 +276,7 @@ fn a_check_gives_the_warnings_that_only_its_host_has() {
 }
 
 #[test]
-fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
+fn the_web_macos_and_linux_supply_the_keys_of_a_toolbar_and_a_grid() {
     let id = "[lower-role-keys]";
     let names = "  state heard = \"\"\n  action hear(key: string):\n    heard = key\n";
     let toolbar = "row role=ROLE:\n  button \"Bold\"\n  button \"Italic\"\ntext heard";
@@ -289,7 +289,7 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
             let out = run_app(&format!("exact check {host}"), &source(&written));
             let warned = finding(&out, id);
             match host {
-                "web" | "macos" => {
+                "web" | "macos" | "linux" => {
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     assert!(warned.is_none(), "{host} {role}: {warned:?}");
                 }
@@ -300,7 +300,7 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     let message = &warned.expect(host).message;
                     let named =
-                        format!("Only the web and macOS give `role={written}` one Tab stop");
+                        format!("Only the web, macOS and Linux give `role={written}` one Tab stop");
                     assert!(message.contains(&named), "{message}");
                 }
             }
@@ -325,7 +325,7 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
             let out = run_app(&format!("exact check {host}"), &app(names, &typed));
             assert_eq!(
                 finding(&out, id).is_some(),
-                !matches!(host, "web" | "macos" | "ios"),
+                !matches!(host, "web" | "macos" | "linux" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );
@@ -334,7 +334,7 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
             let out = run_app(&format!("exact check {host}"), &placed);
             assert_eq!(
                 finding(&out, id).is_some(),
-                role == "grid" && !matches!(host, "web" | "macos" | "ios"),
+                role == "grid" && !matches!(host, "web" | "macos" | "linux" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );
@@ -1128,7 +1128,7 @@ component App:
 }
 
 #[test]
-fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant_on_apple_hosts() {
+fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant() {
     let source = r#"component App:
   state shot = ""
   action save:
@@ -1156,10 +1156,10 @@ fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant_on_apple_hosts() {
     let out = check("android", "");
     let key = "command.captureScreenshot";
     assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "windows"] {
         let drawn = source.replace("canvas id", "canvas surface=board(marks=1) id");
         let app = r#"{"app":{"id":"org.example.ink","name":"Ink"},"surfaces":{"board":"ink::Board"},"grants":["fs.write app:/tmp"]}"#;
-        let apple = |source: &str| {
+        let surface = |source: &str| {
             run(
                 &format!("exact check {host}"),
                 &[
@@ -1169,8 +1169,49 @@ fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant_on_apple_hosts() {
             )
             .0
         };
-        let out = apple(&drawn);
+        let out = surface(&drawn);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        if host == "windows" {
+            let mixed = drawn
+                .replace(
+                    "canvas surface",
+                    "canvas id=\"ink\" width=10 height=10\n      canvas surface",
+                )
+                .replace("marks=1) id=\"ink\"", "marks=1)");
+            let refusal = surface(&mixed);
+            let grants = app.replace(
+                "fs.write app:/tmp",
+                r#"fs.write app:/data/picture.png","fs.write screenshots:/"#,
+            );
+            let file = drawn.replace("app:/tmp/", "app:/data/");
+            let both = run(
+                "exact check windows",
+                &[
+                    ("app.contract", file.as_bytes()),
+                    ("app.json", grants.as_bytes()),
+                ],
+            )
+            .0;
+            assert_eq!(both.exit_code, 0, "{:?}", both.findings);
+            assert!(
+                refusal
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("Windows") && f.message.contains("surfaces")),
+                "{:?}",
+                refusal.findings
+            );
+            let denied = surface(&drawn.replace("app:/tmp/", "app:/data/"));
+            assert!(
+                denied
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("fs.write app:/data")),
+                "{:?}",
+                denied.findings
+            );
+            continue;
+        }
         let collection = format!(
             r#"type Clip = {{ id: string, sort: number }}
 collection clips: Clip key id origin:
@@ -1182,14 +1223,14 @@ collection clips: Clip key id origin:
             text c.id
 "#
         );
-        let out = apple(&collection);
+        let out = surface(&collection);
         assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
         assert!(out
             .findings
             .iter()
             .any(|f| f.message.contains("standalone")));
         let outside = drawn.replace("app:/tmp/", "app:/data/");
-        let out = apple(&outside);
+        let out = surface(&outside);
         assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
         assert!(out
             .findings
@@ -1299,7 +1340,7 @@ fn graphical_hosts_say_how_the_screen_is_turned() {
 }
 
 #[test]
-fn apple_collections_refuse_screen_turns_by_name() {
+fn apple_collections_refuse_unlinked_screen_readers_by_name() {
     let plain = br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
     let account = include_bytes!("../../../contract/tests/fixtures/account/app.json");
     for (manifest, partition, resource) in [
@@ -1313,6 +1354,7 @@ fn apple_collections_refuse_screen_turns_by_name() {
         for (field, ty) in [
             ("width", "number"),
             ("orientationType", "string"),
+            ("liquidGlassAvailable", "bool"),
             ("orientationAngle", "number"),
         ] {
             let source = format!(
@@ -1341,7 +1383,11 @@ collection notes: Note key id origin:
                     assert!(
                         out.exit_code != 0
                             && out.findings.iter().any(|f| f.message.contains(field)
-                                && f.message.contains("width > height")),
+                                && f.message.contains(if field == "liquidGlassAvailable" {
+                                    "Remove"
+                                } else {
+                                    "width > height"
+                                })),
                         "{host} {partition} {field}: {:?}",
                         out.findings
                     );

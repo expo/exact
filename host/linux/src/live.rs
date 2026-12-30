@@ -83,6 +83,58 @@ impl Queries {
         host: Needs,
         initial: Queue,
     ) -> Result<(Self, thread::JoinHandle<()>), String> {
+        Self::worker(initial, move |owner| supervise(&file, host, owner))
+    }
+
+    /// A packaged runner links its source directly. Construct it on the worker
+    /// only after the first request, so verifying a package runs no app code.
+    #[cfg(feature = "linked-queries")]
+    pub fn linked<D: exact_data_seam::DataSource>(
+        make: impl FnOnce() -> D + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::worker(Queue::default(), move |owner| {
+            let Some(Next::Query(first)) = owner.next() else {
+                return;
+            };
+            let mailbox = Arc::downgrade(first.answer.mailbox());
+            let waking = Arc::downgrade(&owner);
+            // Close the queue even if the app panics in its constructor.
+            let _close = Queries(owner.clone());
+            let mut source = exact_engine_carrier::Waking::new(make(), move || {
+                if let Some(queue) = waking.upgrade() {
+                    queue.reread();
+                }
+            });
+            let mut first = Some(Next::Query(first));
+            while let Some(work) = first.take().or_else(|| owner.next()) {
+                match work {
+                    Next::Query(Request { call, answer }) => {
+                        if !owner.waits_for(call.key) {
+                            answer.discard();
+                            continue;
+                        }
+                        let reply = source.answer(&call.source, &call.args);
+                        if !owner.waits_for(call.key) {
+                            answer.discard();
+                        } else if let Reply::Called(result) = reply {
+                            answer.complete(result);
+                        }
+                    }
+                    Next::Reread => {
+                        if let Some(mail) = mailbox.upgrade() {
+                            mail.put(Mail::Reread);
+                        }
+                    }
+                }
+            }
+        })
+        .map(|(queries, _)| queries)
+    }
+
+    fn worker(
+        initial: Queue,
+        run: impl FnOnce(Arc<Queue>) + Send + 'static,
+    ) -> Result<(Self, thread::JoinHandle<()>), String> {
         let queue = Arc::new(Queue {
             requests: Mutex::new(Some(VecDeque::new())),
             ..initial
@@ -90,7 +142,7 @@ impl Queries {
         let owner = queue.clone();
         let supervisor = thread::Builder::new()
             .name("exact-queries".into())
-            .spawn(move || supervise(&file, host, owner))
+            .spawn(move || run(owner))
             .map_err(|e| e.to_string())?;
         Ok((Self(queue), supervisor))
     }
@@ -114,7 +166,9 @@ impl Calls for Queries {
 
     fn cancel(&mut self, key: u64) {
         if let Some(queue) = self.0.requests.lock().unwrap().as_mut() {
-            queue.retain(|r| r.call.key != key);
+            if let Some(index) = queue.iter().position(|r| r.call.key == key) {
+                queue.remove(index).unwrap().answer.discard();
+            }
             self.0.running.lock().unwrap().take_if(|k| *k == key);
         }
     }
@@ -128,11 +182,11 @@ impl Calls for Queries {
             args: bytes.into_vec(),
         };
         if call.args.len() + source.len() > MAX_ARGS {
-            return answer.give(Err("Linux query arguments exceed 256 KiB".into()));
+            return answer.give(Err("Rust query arguments exceed 256 KiB".into()));
         }
         let mut guard = self.0.requests.lock().unwrap();
         let Some(queue) = guard.as_mut().filter(|q| q.len() < MAX_QUEUE) else {
-            return answer.give(Err("Linux query queue is full or closed".into()));
+            return answer.give(Err("Rust query queue is full or closed".into()));
         };
         queue.push_back(Request { call, answer });
         self.0.wake.notify_one();
@@ -394,6 +448,42 @@ mod health {
 #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
 pub(crate) use health::Probe;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "live_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "linked-queries"))]
+#[test]
+fn linked_queries_skip_cancelled_work_and_discard_a_running_reply() {
+    use exact_data_seam::{DataError, DataSource, Value as Data};
+    struct Reader(mpsc::Sender<String>, Receiver<()>);
+    impl DataSource for Reader {
+        fn query(&mut self, name: &str, _: &[Data]) -> Result<Data, DataError> {
+            self.0.send(name.to_owned()).unwrap();
+            if name == "running" {
+                self.1.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            Ok(Data::Number(1.))
+        }
+    }
+    let (ran, names) = mpsc::channel();
+    let (finish, wait) = mpsc::channel();
+    let mut queries = Queries::linked(move || Reader(ran, wait)).unwrap();
+    let mailbox = Arc::new(Mailbox::default());
+    let (send, hear) = mpsc::channel();
+    mailbox.wake_with(Box::new(move || send.send(()).unwrap()));
+    let answer = |key| Answer::to(key, mailbox.clone());
+    queries.call("running", &[], answer(1));
+    assert_eq!(names.recv_timeout(DEADLINE).unwrap(), "running");
+    queries.call("queued", &[], answer(2));
+    queries.cancel(1);
+    queries.cancel(2);
+    queries.call("current", &[], answer(3));
+    finish.send(()).unwrap();
+    assert_eq!(names.recv_timeout(DEADLINE).unwrap(), "current");
+    hear.recv_timeout(DEADLINE).unwrap();
+    assert!(matches!(
+        mailbox.take(true).as_slice(),
+        [Mail::Called(3, Ok(_))]
+    ));
+}

@@ -62,4 +62,9 @@ extern "C" {
     pub fn kotlin_test_get_java_vm() -> *mut std::ffi::c_void;
     pub fn kotlin_test_make_counting_loader() -> *mut std::ffi::c_void;
     pub fn kotlin_test_counting_loader_hits() -> i32;
+    pub fn kotlin_test_open_mid_failure_closes(host: *const abi::Host) -> i32;
+    pub fn kotlin_test_second_loader_registers_natives(
+        jar_path: *const std::ffi::c_char,
+        host: *const abi::Host,
+    ) -> i32;
 }

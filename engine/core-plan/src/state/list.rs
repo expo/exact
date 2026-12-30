@@ -23,7 +23,7 @@ pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
 mod invalidation;
-pub use feedback::WindowFeedback;
+pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
 mod nodes;
 mod place;
@@ -81,6 +81,8 @@ pub(crate) struct List {
     /// Whether any kept row carries a numbered duplicate identity (`d<n>:...`).
     duplicates: bool,
     index: Rc<RefCell<SizeIndex>>,
+    #[cfg(exact_window_rotors)]
+    rotor_changed: bool,
     sections: section::Sections,
     subject: Rc<BTreeSet<usize>>,
     subject_props: Rc<BTreeSet<u32>>,
@@ -459,12 +461,20 @@ const FNS: rows::Fns = rows::Fns {
 };
 impl Patch {
     fn install(self, target: &mut List, live: &mut Instances<Value>) {
+        // An edit rebuilds the mounted sequence even when only distant keys
+        // move. A scroll that confirms the same window retains it.
+        #[cfg(exact_window_rotors)]
+        let changed = self.index_turn.is_some() && !Rc::ptr_eq(&target.mounted, &self.list.mounted);
         if let Some(armed) = self.index_turn {
             armed.0.borrow_mut().disarm();
             armed.1.borrow_mut().disarm();
         }
         *live = self.live;
         *target = self.list;
+        #[cfg(exact_window_rotors)]
+        {
+            target.rotor_changed |= changed;
+        }
         target.fold();
         target.measured_reads.settle();
     }
@@ -561,6 +571,8 @@ impl List {
             #[cfg(all(test, debug_assertions))]
             compare_unchanged: false,
             index: Rc::new(RefCell::new(index)),
+            #[cfg(exact_window_rotors)]
+            rotor_changed: false,
             sections: section::Sections::new(p, parent),
             subject: Default::default(),
             subject_props: Default::default(),
@@ -1253,6 +1265,8 @@ impl List {
         let selected = (!self.duplicates && self.subject.is_disjoint(changed))
             .then(|| program.forest()?.selected_keys(p, self.site.region, scope))
             .flatten();
+        #[cfg(exact_list_selection)]
+        let selected = selected.filter(|_| !self.bound_selection_changed(p, changed));
         for child in window {
             let prior = prior_mount(child);
             let held = prior.map(|at| &old.mounted[at]);

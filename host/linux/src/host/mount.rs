@@ -153,6 +153,8 @@ impl<
             awaiting_display: false,
             #[cfg(feature = "surfaces")]
             messages: Vec::new(),
+            #[cfg(feature = "surface-snapshots")]
+            captures: Vec::new(),
             presented: None,
             focus: None,
             scroll: HashMap::new(),
@@ -175,7 +177,7 @@ impl<
             replacement: None,
             #[cfg(any(feature = "pages", feature = "reader"))]
             asks: Vec::new(),
-            #[cfg(feature = "reader")]
+            #[cfg(all(feature = "desktop", feature = "web-links"))]
             links: Vec::new(),
             #[cfg(feature = "pages")]
             entry: Default::default(),

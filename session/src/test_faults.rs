@@ -1,4 +1,5 @@
 //! Test-only selectors and the typed replies they deliver to the session.
+use crate::request_json::{holds, Body};
 use contract_syntax::{
     CallFailure as CallFault, CallFailureKind as CallWord, FetchAssertion, FetchCheck,
     FetchFailure as FetchWord, Span, Step,
@@ -129,15 +130,19 @@ struct Filter {
     headers: BTreeMap<String, bool>,
 }
 
+/// The length and text of the JSON that a request's body must hold, then the method. The last
+/// filter that matches at a prefix is the most specific.
+type Selector = (Option<(usize, String)>, Option<String>);
+
 /// Fixture changes leave the observations at each prefix intact.
 #[derive(Default)]
 struct Prefixes {
     edges: HashMap<(usize, u8), usize>,
-    entries: Vec<BTreeMap<Option<String>, Filter>>,
+    entries: Vec<BTreeMap<Selector, Filter>>,
 }
 
 impl Prefixes {
-    fn filters(&mut self, prefix: &str) -> &mut BTreeMap<Option<String>, Filter> {
+    fn filters(&mut self, prefix: &str) -> &mut BTreeMap<Selector, Filter> {
         if self.entries.is_empty() {
             self.entries.push(BTreeMap::new());
         }
@@ -152,7 +157,7 @@ impl Prefixes {
     }
 
     fn filter(&mut self, prefix: &str, method: &Option<String>) -> &mut Filter {
-        self.filters(prefix).entry(method.clone()).or_default()
+        (self.filters(prefix).entry((None, method.clone()))).or_default()
     }
 
     /// Every matching filter counts the release.
@@ -179,9 +184,10 @@ impl Prefixes {
                 break;
             };
             node = next;
-            // The wildcard sorts before a method at the same prefix.
-            for (index, (key, filter)) in self.entries[node].iter_mut().enumerate() {
-                if key.as_ref().is_some_and(|m| m != &work.method) {
+            for (index, ((part, method), filter)) in self.entries[node].iter_mut().enumerate() {
+                let other = method.as_ref().is_some_and(|m| m != &work.method);
+                let fits = |(_, part): &(usize, String)| holds(&work.body, part);
+                if other || !part.as_ref().is_none_or(fits) {
                     continue;
                 }
                 visit(filter);
@@ -340,13 +346,16 @@ fn calls<'a>(
         .map(|m| plan.str(plan.source(m.source).name).to_owned())
         .chain(account_sources(plan).map(|(name, ..)| name.to_owned()))
         .chain((plan.sources.iter()).filter_map(|s| {
-            (plan.str(s.name) == exact_plan::SHARE_SEND).then(|| exact_plan::SHARE_SEND.into())
+            let name = plan.str(s.name);
+            (exact_plan::NAMED_SENDS.iter())
+                .any(|&(_, own)| own == name)
+                .then(|| name.into())
         }))
 }
 
 /// The plan's name of each module operation that the compiler had to rename, by the exported name
 /// that a test uses. An exported name that another source has, or that two renamed operations
-/// share, names neither. The built-in `share` that a mutation sends has another name there too.
+/// share, names neither. The sends of [`exact_plan::NAMED_SENDS`] have another name there too.
 pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
     let sources: BTreeSet<&str> = plan.sources.iter().map(|s| plan.str(s.name)).collect();
     let mut names: HashMap<&str, Option<&str>> = HashMap::new();
@@ -360,8 +369,10 @@ pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
                 .or_insert(Some(name));
         }
     }
-    if sources.contains(exact_plan::SHARE_SEND) && !sources.contains("share") {
-        names.insert("share", Some(exact_plan::SHARE_SEND));
+    for (written, own) in exact_plan::NAMED_SENDS {
+        if sources.contains(own) && !sources.contains(written) {
+            names.insert(written, Some(own));
+        }
     }
     (names.into_iter())
         .filter_map(|(exported, name)| Some((exported, name?)))
@@ -761,7 +772,10 @@ impl Table {
 
     pub fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
         let (method, url) = (&work.method, &work.url);
-        let why = format!("No reply for {method} {url}. Add `answer fetch` or `fail fetch`.");
+        let sent = std::str::from_utf8(&work.body).unwrap_or_default();
+        let request = format!("{method} {url} {sent}");
+        let request = request.trim_end();
+        let why = format!("No reply for {request}. Add `answer fetch` or `fail fetch`.");
         self.error(why.clone());
         why
     }
@@ -789,7 +803,7 @@ impl Table {
     pub fn check_fetch(&mut self, assertion: &FetchAssertion) -> Option<String> {
         let unsent = self.unsent();
         let prefix = &assertion.prefix;
-        let filter = &self.fetch.filters(prefix)[&assertion.method];
+        let filter = &self.fetch.filters(prefix)[&(None, assertion.method.clone())];
         let actual = filter.releases;
         let target = || fetch_word(prefix, &assertion.method);
         match &assertion.check {
@@ -948,18 +962,26 @@ impl Table {
             Step::AnswerFetch {
                 prefix,
                 method,
+                request,
                 status,
                 headers,
                 body,
-                ..
+                span,
             } => {
+                if let Some(Err(why)) = request.as_deref().map(Body::parse) {
+                    self.error(format!("{span}: answer fetch {prefix:?}: {why}"));
+                    return true;
+                }
                 let reply = Reply::Response {
                     status: *status,
                     headers: headers.clone(),
                     body: body.as_bytes().to_vec(),
                 };
                 let rule = armed(format!("answer fetch {prefix:?}"), Ok(reply), None);
-                self.fetch.filter(prefix, method).rule.replace(rule)
+                let request = request.clone().map(|text| (text.len(), text));
+                let filters = self.fetch.filters(prefix);
+                let filter = filters.entry((request, method.clone())).or_default();
+                filter.rule.replace(rule)
             }
             Step::FailFetch {
                 prefix,

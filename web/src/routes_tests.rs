@@ -171,7 +171,7 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
                 false,
                 false,
                 Default::default(),
-                false,
+                Default::default(),
             ),
         ),
         ("routed_href", include_str!("route-href.js").into()),
@@ -471,9 +471,22 @@ fn route_projection_lowers_a_viewport_derive_chain_on_workers() {
         writeln!(derives, "  derive d{n} = d{} + screen.width", n - 1).unwrap();
     }
     let page = project_viewport_on_workers(&derives, "          text(`${d32}`)\n");
+    let table: Vec<_> = page
+        .split("var [")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(']'))
+        .filter(|(_, init)| init.starts_with("=$dt"))
+        .flat_map(|(names, _)| names.split(','))
+        .collect();
+    assert!(
+        !table.is_empty(),
+        "the repeated links should share a factory"
+    );
     for id in 0..32 {
-        let declaration = format!("function d{id}(");
-        assert_eq!(page.matches(&declaration).count(), 1, "{declaration}");
+        let name = format!("d{id}");
+        let functions = page.matches(&format!("function {name}(")).count();
+        let bindings = table.iter().filter(|&&entry| entry == name).count();
+        assert_eq!(functions + bindings, 1, "{name}");
     }
 }
 
@@ -694,7 +707,7 @@ fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
         hover_js.contains("event.pointerType==='touch'"),
         "queueHover must guard against spurious touch hover transitions"
     );
-    let modules_rs = include_str!("modules.rs");
+    let modules_rs = include_str!("modules/runtime.rs");
     assert!(
         modules_rs.contains("$modReady.then(h=>h?.command(ext,op,args)).catch(")
             && modules_rs

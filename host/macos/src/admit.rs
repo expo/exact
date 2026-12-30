@@ -82,6 +82,15 @@ pub(crate) fn collection_product(
     compiled: &contract::CompiledCollection,
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
+    if let Some((lang, _)) = exact_apple_tool::build::app_code::detect_for(
+        dir,
+        exact_apple_tool::build::app_code::Host::Macos,
+    )? {
+        return Err(format!(
+            "Use {} in a standalone app without collections.",
+            lang.file_name()
+        ));
+    }
     let collection = &compiled.plan;
     reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
         "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
@@ -92,15 +101,8 @@ pub(crate) fn collection_product(
     };
     let config = MacosAppConfig::load(dir)?;
     let plan = collection.plan();
-    let selected = crate::select::select_with_modules(
-        plan,
-        &config,
-        false,
-        local::has_views(plan),
-        local::has_calls(plan),
-        true,
-        false,
-    );
+    let selected =
+        crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
@@ -481,6 +483,18 @@ pub(super) fn plan_refusals(
                 "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),
                 SPINBUTTON_REPAIR,
             ),
+            Ok(Some(Role::Image))
+                if !matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::View | NodeType::Pressable | NodeType::Image | NodeType::Svg)
+                ) =>
+            {
+                refuse(
+                    "host.macos.unpresented-role.image".into(),
+                    "AppKit cannot present role=\"image\" on this element.".into(),
+                    "Put the image role and its aria-label on a box around the content.",
+                )
+            }
             Ok(Some(r)) if !r.presented(Host::Appkit) && role != Some(r) => refuse(
                 format!("host.macos.unpresented-role.{}", r.name()),
                 format!("AppKit cannot present role={:?}", r.name()),
@@ -537,6 +551,19 @@ pub(super) fn plan_refusals(
             "command.showPicker",
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
         ));
+    }
+    if is_origin {
+        for (used, key) in [
+            (
+                exact_core_plan::calls_command(plan, "canOpenURL"),
+                "command.canOpenURL",
+            ),
+            (crate::select::url_replies(plan), "command.openURL.reply"),
+        ] {
+            if used {
+                out.push(keyed(key, format_refusal_guidance(key).1.unwrap()));
+            }
+        }
     }
     if is_origin && crate::select::uses_page_zoom(plan) {
         out.push(keyed(
@@ -619,6 +646,17 @@ pub(super) fn plan_refusals(
     out.extend(picture.map(|(key, message)| keyed(key, message)));
     let manifest = crate::build::mapped_manifest(app_dir, map);
     let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
+    if (is_origin
+        || manifest
+            .as_ref()
+            .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json)))
+        && exact_apple_stamp::classify::unlinked_template(plan).is_some()
+    {
+        out.push(keyed(
+            "node.template",
+            "For a share `template`, build a standalone Mac app with the default AppKit renderer. Remove `renderer` from app.json and build without a collection.",
+        ));
+    }
     if exact_core_plan::show_file_required(plan) {
         let grants = manifest.as_ref().map_err(Clone::clone).and_then(|m| {
             if is_origin || gpu == Ok(true) {

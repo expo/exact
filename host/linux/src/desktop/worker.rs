@@ -16,7 +16,7 @@ use input::Visits;
 pub(super) use input::{watch_parent, Action, Ended, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
 use project::reserve_list;
-use project::{project, Pictures};
+use project::{project, stops, Pictures};
 
 #[cfg(feature = "providers")]
 impl Control {
@@ -28,29 +28,43 @@ impl Control {
     }
 }
 
-/// The nearest elements that a fixed box is written in and that hear of the pointer over it. GTK
-/// tells only those whose widgets hold the box.
-#[cfg(feature = "context-menus")]
+impl Control {
+    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
+    pub fn content_left(&self, left: i32) -> i32 {
+        match &self.port {
+            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
+            _ => left,
+        }
+    }
+}
+
+/// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
+/// those whose widgets hold the box.
 pub(super) struct Around {
     #[cfg(feature = "commands")]
     pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
+    #[cfg(feature = "context-menus")]
     pub context: Option<Target>,
+    /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
+    pub hovers: Vec<(Target, bool)>,
 }
 
-#[cfg(feature = "context-menus")]
 impl Around {
     fn hears(&self) -> bool {
         #[cfg(feature = "commands")]
         if self.pointer.is_some() {
             return true;
         }
-        self.context.is_some()
+        #[cfg(feature = "context-menus")]
+        if self.context.is_some() {
+            return true;
+        }
+        !self.hovers.is_empty()
     }
 }
 
 pub(super) struct Control {
     pub palette: paint::Palette,
-    #[cfg(feature = "context-menus")]
     pub around: Option<Box<Around>>,
     #[cfg(feature = "providers")]
     child: Option<String>,
@@ -106,6 +120,10 @@ pub(super) struct Control {
     pub link: Option<std::sync::Arc<origin::links::Link>>,
     pub handle: Option<Box<height::Handle>>,
     pub role: Role,
+    /// The role that the author wrote. A link keeps it for the keys of the grid around it.
+    pub written: Role,
+    /// The keys that Exact supplies in a toolbar or a grid.
+    pub keys: Option<exact_core_engine::recovery::GroupKeys>,
     pub state: u32,
     pub value: u32,
     pub symbol: Option<&'static str>,
@@ -147,6 +165,8 @@ pub(super) struct Modal {
     pub title: String,
     pub rect: Rect,
     pub alert: bool,
+    /// Where the focus can go when the dialog opens, the best first. Only its first frame says.
+    pub stops: Option<Vec<Target>>,
     /// What the dialog itself hears.
     pub meta: Box<exact_core_engine::TerminalNodeMeta>,
 }
@@ -220,7 +240,10 @@ pub(super) struct Frame {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub projections: Vec<canvas::Layer>,
     pub controls: Vec<Control>,
+    /// The app can have a toolbar or a grid.
+    pub groups: bool,
     pub layers: layers::Stack,
+    pub lifted: Vec<motion::Lifted>,
     pub dialog: Option<Modal>,
     pub back: Option<u64>,
     #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
@@ -328,16 +351,20 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     );
     let mut detailed = None;
     let mut grouped = None;
+    let mut keyed = None;
     let symbols = vector::symbols(&images.inputs)?;
     let ends = input.clone();
     let mut cache = raster::Cache::new(images, input);
     #[cfg(feature = "uniform")]
     let mut painter = uniform::Painter::new(&catalogue, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    // The app opened with this choice.
+    let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
     let mut serial = 0;
     let mut visits = Visits::default();
+    let mut opened = 0;
     visits.rows = exact_core_plan::lists::program::Visit::new(opening);
     let mut session = |host: &mut B,
                        serial: &mut u64,
@@ -361,6 +388,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut shown: ShownGround = None;
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
+        let nests =
+            MOTION && exact_core_plan::visibility::outlasts_hidden(host.surface().engine.plan());
         let mut watch = intersect::Watch::default();
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
@@ -426,7 +455,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     ..Default::default()
                 }));
             }
-            #[cfg(feature = "reader")]
+            #[cfg(feature = "web-links")]
             host.take_links().into_iter().for_each(&open_web);
             if host.take_close() {
                 let _ = frames.unbounded_send(Ok(Frame {
@@ -454,6 +483,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             host.follow_window(seen.facts())?;
+            if hours != seen.system.hours {
+                hours = seen.system.hours;
+                host.follow_hours(hours)?;
+            }
             if let fill @ Some(_) = host.take_screen() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     fill,
@@ -541,6 +574,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "tray")]
                     icons.retire();
                     detailed = None;
+                    keyed = None;
                     grouped = None;
                     shown = None;
                     watch = Default::default();
@@ -707,7 +741,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 };
                 let observed = watch.hears(surface.engine);
                 let mut fills = Vec::new();
-                let (staged, controls, dialog) = project::<MOTION>(
+                let (staged, controls, mut dialog) = project::<MOTION>(
                     &mut fills,
                     &surface,
                     ground,
@@ -734,6 +768,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         }),
                         lines: lines.as_ref(),
                         observed,
+                        nests,
                         drawings,
                         photos,
                         images: rows,
@@ -741,6 +776,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "world-trial")]
                     &mut receipt,
                 )?;
+                if let Some(modal) = dialog.as_mut().filter(|_| opened != active) {
+                    modal.stops = Some(stops(&surface, modal.target));
+                    opened = active;
+                }
                 #[cfg(feature = "uniform")]
                 let sheets = {
                     let dialog = dialog.as_ref().map(|modal| modal.target.node);
@@ -835,6 +874,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         surface.title()
                     },
                     live: live.changes(&controls),
+                    lifted: match MOTION {
+                        true => motion::Lifted::read(&surface, active),
+                        false => Vec::new(),
+                    },
                     layers: layers::Stack::read(&surface, active),
                     background,
                     #[cfg(feature = "uniform")]
@@ -843,6 +886,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     projections: host.projections(&controls)?,
                     controls,
+                    groups: *keyed.get_or_insert_with(|| exact_core_plan::key_groups(plan)),
                     back: (dialog.is_some() || surface.nav.back).then_some(active),
                     dialog,
                     palette,
@@ -1165,8 +1209,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
-                Action::Hover(t, None) if ends(*t) => {}
+                Action::Scroll(t, _) | Action::Hover(t, ..) if live(*t) => {}
+                Action::Hover(t, None, _) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}

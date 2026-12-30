@@ -92,7 +92,11 @@ fn seeded_a_textarea_accepts_rows() {
 
 #[test]
 fn a_text_app_uses_the_smallest_program() {
-    assert_eq!(admit(&hello().1, &hello().0).unwrap(), Runner::Plain);
+    let (mut app, plan) = hello();
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Plain);
+    // The program that is compiled for such an app is the standard one with the renderer.
+    app.uniform = true;
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Standard);
 }
 
 /// The plain program never asks Windows for the person's languages.
@@ -554,7 +558,7 @@ component App:
     extra.types[port.0 as usize].fields.len = 2;
     assert!(refused(&extra).contains("exactGeometry"));
     let mixed = source.replace("scroll: Port?", "scroll: Port?, available: bool");
-    assert!(refused(&plan(&mixed)).contains("exactGeometry"));
+    assert!(refused(&plan(&mixed)).contains("only `scroll.visibleKeys`"));
 }
 
 #[test]
@@ -697,7 +701,7 @@ fn seeded_only_an_iframe_with_a_web_page_moves() {
 }
 
 #[test]
-fn seeded_an_iframe_with_scripts_needs_a_message_handler() {
+fn seeded_an_iframe_with_scripts_needs_a_message_or_navigate_handler() {
     let page = |frame: &str| {
         let source = format!("component App:\n  state note = \"\"\n  action hear(data: string):\n    note = data\n    postMessage(data, \"page\")\n  view:\n    iframe \"data:text/html,A\" id=\"page\" {frame}\n");
         contract::compile(&source).unwrap()
@@ -713,6 +717,9 @@ fn seeded_an_iframe_with_scripts_needs_a_message_handler() {
             .map_err(|all| all[0].message.clone())
     };
     packed(r#"sandbox="allow-scripts" message=hear close=hear("closed")"#).unwrap();
+    // The app can take the links of such a document, with or without its messages.
+    packed(r#"sandbox="allow-scripts" message=hear navigate=hear("gone")"#).unwrap();
+    packed(r#"sandbox="allow-scripts" navigate=hear("gone")"#).unwrap();
     for (frame, reason) in [
         (r#"sandbox="" message=hear"#, "with a message handler"),
         (
@@ -720,8 +727,8 @@ fn seeded_an_iframe_with_scripts_needs_a_message_handler() {
             "with a message handler",
         ),
         (
-            r#"sandbox="allow-scripts" message=hear navigate=hear("gone")"#,
-            "`navigate=`",
+            r#"sandbox="" message=hear navigate=hear("gone")"#,
+            "or `navigate=`",
         ),
     ] {
         let found = packed(frame).unwrap_err();

@@ -55,6 +55,7 @@ mod mouse;
 pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+pub mod reveal;
 pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
@@ -273,12 +274,12 @@ struct Editing {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Aimed {
     Focus,
-    Reveal,
+    Reveal(reveal::Align),
     /// Move a scroller by signed x and y distances, in finite float bits.
     ScrollBy([u32; 2]),
-    /// Move a list as little as brings its offset between a least and a greatest, in float bits.
+    /// Move a list as little as shows one of its rows, and the scrollers around the list.
     #[cfg(feature = "list-seek")]
-    ScrollWithin([u64; 2]),
+    ScrollWithin(reveal::RowAim),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
     /// Open the picker of a control.
@@ -436,6 +437,8 @@ pub struct Host<
     /// The texts of `postMessage` from the turns up to the applied revision.
     #[cfg(feature = "surfaces")]
     pub(crate) messages: Vec<exact_core_engine::SurfaceMessage>,
+    #[cfg(feature = "surface-snapshots")]
+    captures: Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)>,
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
@@ -465,7 +468,7 @@ pub struct Host<
     #[cfg(any(feature = "pages", feature = "reader"))]
     asks: Vec<(String, asks::Ask)>,
     /// The web addresses that presses asked the GTK window to open.
-    #[cfg(feature = "reader")]
+    #[cfg(all(feature = "desktop", feature = "web-links"))]
     pub(crate) links: Vec<String>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
@@ -608,6 +611,11 @@ impl<
     #[cfg(feature = "app-surfaces")]
     pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &mut self.engine
+    }
+
+    #[cfg(feature = "surface-snapshots")]
+    pub fn take_captures(&mut self) -> Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)> {
+        std::mem::take(&mut self.captures)
     }
 
     #[cfg(feature = "app-surfaces")]
@@ -836,6 +844,14 @@ impl<
             let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            let pictures_only = !quiet
+                && !called
+                && commands.is_empty()
+                && work.iter().all(|item| item.capability.picture.is_some())
+                && mail
+                    .iter()
+                    .all(|item| matches!(item, Mail::Fetched(cap, _) if cap.picture.is_some()));
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -856,7 +872,7 @@ impl<
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
-                    #[cfg(feature = "queries")]
+                    #[cfg(any(feature = "queries", feature = "linked-queries"))]
                     Mail::Reread => {
                         self.engine.refresh_app_sources();
                     }
@@ -913,6 +929,12 @@ impl<
             }
             // The action after an answer.
             self.obey();
+            // A picture pass already requires another drain. Include ready replies
+            // before taking a revision, without waiting for workers or a new wake.
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            if pictures_only {
+                continue;
+            }
             // `take` leaves later changes in the engine while a frame waits.
             let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
@@ -976,9 +998,14 @@ impl<
             let held = self
                 .pressed
                 .filter(|&node| !self.click_canceled && self.button(node));
-            let generation = held
-                .and_then(|node| self.snapshot.item(node))
-                .map(|item| item.node.generation);
+            let tap = self.contact.and_then(|c| c.target);
+            let [click, touch] = [held, tap].map(|target| {
+                target.and_then(|node| {
+                    self.snapshot
+                        .item(node)
+                        .map(|item| (node, item.node.generation))
+                })
+            });
             self.snapshot.apply(&revision)?;
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
@@ -986,11 +1013,14 @@ impl<
                 if let Some(media) = self.media.as_deref_mut() {
                     media.read(&self.engine)?;
                 }
-                if let Some(node) = held {
-                    self.click_canceled = self.snapshot.item(node).map(|item| item.node.generation)
-                        != generation
+                let replaced = |(node, generation)| {
+                    self.snapshot.item(node).map(|item| item.node.generation) != Some(generation)
                         || self.companion.nodes.get(&node).and_then(|m| m.id.as_ref())
-                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref());
+                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref())
+                };
+                self.click_canceled |= click.is_some_and(replaced);
+                if let Some(contact) = &mut self.contact {
+                    contact.canceled |= touch.is_some_and(replaced);
                 }
                 self.companion = companion;
                 #[cfg(feature = "artwork")]
@@ -1033,10 +1063,10 @@ impl<
             }
         }
         self.apply_aims();
-        #[cfg(feature = "commands")]
+        #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {
             let commands = self.engine.take_host_commands();
-            self.open_pickers(commands);
+            self.resolved_commands(commands);
         }
         Ok(())
     }
@@ -1221,12 +1251,7 @@ impl<
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
             // Enter sends a form as a press on its button does.
-            let press = cfg!(any(
-                feature = "native-fields",
-                feature = "loopback",
-                feature = "web-links"
-            ));
-            self.settle_from(press)?;
+            self.settle_from(true)?;
         }
         Ok(())
     }
@@ -1252,7 +1277,8 @@ impl<
 
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
-            self.aimed.push(Aim::Element(Aimed::Reveal, target));
+            self.aimed
+                .push(Aim::Element(Aimed::Reveal(reveal::Align::FRAGMENT), target));
         }
         self.settle()
     }

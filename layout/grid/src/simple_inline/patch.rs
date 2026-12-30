@@ -2,7 +2,7 @@
 //! style shows that nothing else can change.
 use super::placer::{Cell, Placer};
 use super::support::{
-    can_reuse_prebuilt, col_span_area_x, grid_columns, init_simple_cols, insert_or_reuse_childless,
+    can_reuse_prebuilt, col_span_area_x, init_simple_cols, insert_or_reuse_childless,
     positioned_item_offset, record_grid_child_obs, solve_childless_item,
 };
 use super::{is_flexible, publish_grid, ItemSolvers};
@@ -10,6 +10,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use crate::repeat::columns_in;
 use crate::sizing::finalize_simple_tracks;
 use crate::tracks::{unit, Breadth, SmallBuf, Track};
 use exact_layout::*;
@@ -43,12 +44,12 @@ enum Rows {
 ///
 /// `place_items` then asks that the items fill the rows in order.
 fn sizes_rows_apart(
-    s: &BoxStyle,
+    (s, columns): (&BoxStyle, &[GridTrackSize]),
     geom: &BoxGeometry,
     cols: &mut [Track],
     calc: &CalcTable,
 ) -> Option<Rows> {
-    let reads_items = init_simple_cols(grid_columns(s), geom.basis[0], calc, cols)?;
+    let reads_items = init_simple_cols(columns, geom.basis[0], calc, cols)?;
     if reads_items != (false, false) {
         return None;
     }
@@ -87,10 +88,7 @@ fn place_items(
     for (&ch, cell) in kids.iter().zip(cells) {
         let cs = tree.style(ch);
         // Another item can give the grid its baseline instead of this one.
-        if cs.grid_container.projected_subgrid
-            || cs.order != 0
-            || !matches!(cs.position, Position::Static | Position::Relative)
-        {
+        if cs.grid_container.projected_subgrid || cs.order != 0 || !in_flow(cs) {
             return None;
         }
         let Cell::At(row, start, end) = placer.next(&cs.grid_item)? else {
@@ -144,10 +142,12 @@ pub(super) fn try_patch_prev_grid(
     if arena.space(key?) != norm {
         return None;
     }
-    let ncols = grid_columns(s).len();
+    let mut filled = Vec::new();
+    let columns = columns_in(s, &geom, calc, &mut filled)?;
+    let ncols = columns.len();
     let mut col_tracks = SmallBuf::<Track, 4>::from_elem(Track::collapsed(), ncols);
     let cols: &mut [Track] = &mut col_tracks;
-    let rows = sizes_rows_apart(s, &geom, cols, calc)?;
+    let rows = sizes_rows_apart((s, columns), &geom, cols, calc)?;
     let [col_gap, row_gap] = geom.simple_gaps(s, calc)?;
 
     let (inner_x, _) = finalize_simple_tracks(cols, col_gap, &geom, 0);
@@ -320,6 +320,12 @@ impl Patch<'_, '_> {
                 for i in (lo..hi).filter(|i| !dirty.contains(i)) {
                     let slot = &mut prebuilts.slots[i - lo];
                     height = height.max(self.natural_height(i, slot, cold, budget)?);
+                    #[cfg(debug_assertions)]
+                    if let Some((id, _, run)) = *slot {
+                        let [now, placed] = [id, self.list.get(i)?.fragment]
+                            .map(|id| arena.with_space(id, |_, space| *space));
+                        assert!(run == 0 || now != placed, "a placed item is laid out again");
+                    }
                 }
             }
         }
@@ -423,9 +429,12 @@ impl Patch<'_, '_> {
             if geometry.fit_inline {
                 return None;
             }
-            let old = Some(self.list.get(i)?.fragment);
+            // The placed layout answers first. The cache can have lost it, as after a turn that was
+            // rolled back, and an item laid out again for the same question would give the boxes in
+            // it the records of a layout that is not placed.
+            let placed = Some((self.pf, i));
             let (space, child) = (geometry.space, (ch, &info));
-            let (id, run, _) = cold.layout_child(self.ctx, child, &space, None, old, budget)?;
+            let (id, run, _) = cold.layout_child(self.ctx, child, &space, placed, None, budget)?;
             // This releases one that it refuses.
             let height = arena.read_child(id, cs)?.size.height;
             *slot = Some((id, space.fixed[0], run));
@@ -483,7 +492,7 @@ impl Patch<'_, '_> {
         } else {
             let solved =
                 solve_childless_item(tree, ch, cs, &mut geometry, is_leaf, cold.leaf_memos)?;
-            insert_or_reuse_childless(arena, cold, slot, (ch, &info), &geometry.space, solved)
+            insert_or_reuse_childless(self.ctx, cold, slot, (ch, &info), &geometry.space, solved)
         };
         let placed = positioned_item_offset(&geometry, cs, child.size, calc)
             .filter(|_| child.proof != HeightProof::Unproved)

@@ -489,12 +489,37 @@ fn rotor_follows_current_rows() -> Result<()> {
 }
 
 #[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_without_scroll_handlers() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-quiet")?,
+        serde_json::json!([{"overscan":true,"distant":true,"tail":true,"previous":true,"clamped":true}])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_unmounted_rows() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-window")?,
+        serde_json::json!([
+            {"next":"C","previous":"B","state":"Presses 0 picked none count 2000"},
+            {"previousWon":true,"superseded":true},
+            {"moved":true,"cancelled":true},
+            {"removed":true,"state":"Presses 0 picked none count 1999"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "searches from a pushed page and a presented sheet on a simulator"]
 fn rotor_follows_the_presentation() -> Result<()> {
     assert_eq!(
         accessibility_steps("a-rotor-pages")?,
         serde_json::json!([
-            {"name":"Page","next":true,"previous":true},
+            {"name":"\nPage %","next":true,"previous":true},
             {"name":"Sheet","next":true,"previous":true},
         ])
     );
@@ -537,6 +562,16 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
 }
 
 #[test]
+#[ignore = "resizes a native radio picker on the simulator"]
+fn radio_picker_keeps_its_selection_and_control_when_resized() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("radio-size")?.as_array().unwrap().len(),
+        5
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "activates a list box option through UIKit on a simulator"]
 fn collection_items_expose_their_names_states_and_press() -> Result<()> {
     assert_eq!(
@@ -555,6 +590,7 @@ fn reading_turns_once_and_stops_at_the_last_page() -> Result<()> {
         serde_json::json!({
             "resumed": if n == 1 { vec![] } else { vec![resume] },
             "paragraphs": [format!("Page {n}"), format!("Last line of page {n}")],
+            "hidden": [n == 3, n == 3, n < 3, n < 3],
             "turns": [false, next], "accepted": next, "presses": u32::from(next),
         })
     };

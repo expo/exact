@@ -617,8 +617,12 @@ fn a_development_host_takes_the_keys_of_the_apps_canvas() {
 }
 
 #[test]
-fn canvas_composition_uses_the_shown_native_entry() {
-    for handler in ["input=edit", "compositionend=finish"] {
+fn canvas_inline_cancel_and_composition_use_the_shown_native_entry() {
+    for handler in [
+        "value=text input=edit",
+        "value=text compositionend=finish",
+        r#"type="search" bind=text cancel=clear"#,
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state text = ""
@@ -626,10 +630,12 @@ fn canvas_composition_uses_the_shown_native_entry() {
     text = value
   action finish(value: string):
     text = value
+  action clear:
+    text = ""
   view:
     column:
       canvas surface=rectangle(2) width=12 height=12
-      input value=text {handler} aria-label="Word"
+      input {handler} aria-label="Word"
 "#
         ))
         .unwrap();

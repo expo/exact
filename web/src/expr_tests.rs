@@ -1135,7 +1135,7 @@ fn negative_literals_under_sub_and_neg_are_parenthesized() {
 }
 
 #[test]
-fn only_state_access_needs_the_page_slot_numbers() {
+fn only_emitted_state_reads_need_page_slot_numbers() {
     let compiled = contract::compile(
         r#"component Counter
   state count = 0
@@ -1145,7 +1145,7 @@ fn only_state_access_needs_the_page_slot_numbers() {
     column
       text "Counter"
       button press=add
-        text `${count}`
+        text `count-${count}`
 "#,
     )
     .unwrap();
@@ -1157,6 +1157,12 @@ fn only_state_access_needs_the_page_slot_numbers() {
     let label = texts.next().unwrap().expr;
     let value = texts.next().unwrap().expr;
     assert_eq!(crate::expr::expr(&plan, label).unwrap(), r#""Counter""#);
+    let scope = crate::expr::Scope::default();
+    assert!(crate::expr::constant(&plan, value, &scope).is_none());
+    assert!(matches!(
+        crate::expr::id_text(&plan, value, &scope),
+        Some(crate::projection::props::idref::IdText::Edges { prefix, .. }) if prefix == "count-"
+    ));
     assert!(plan.facts.reached.get().is_none());
     assert!(crate::expr::expr(&plan, value).unwrap().contains("s0"));
     assert_eq!(plan.facts.reached.get().unwrap().slots, [0]);
@@ -1433,4 +1439,20 @@ fn unused_unwrapped_index_still_refuses_out_of_bounds() {
     if (error.message !== "UnwrapNone") throw error;
 }}"#
     ));
+}
+
+#[test]
+fn literal_comparisons_fold_outside_timer_gates() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+    let mut builder = PlanBuilder::new(0, 0);
+    let codes = [Opcode::Eq, Opcode::Ne].map(|op| {
+        let mut body = Asm::new();
+        body.number(0.).number(-0.).simple(op).simple(Opcode::Not);
+        builder.code(body)
+    });
+    let plan = crate::plan::Plan::new(builder.plan());
+    assert_eq!(
+        codes.map(|code| super::expr::expr(&plan, code).unwrap()),
+        ["false", "true"]
+    );
 }

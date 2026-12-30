@@ -573,8 +573,52 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TestValue(path) => return Ok(Answer::TestValue(self.read_test_value(&path))),
             Op::TestPreference { .. } | Op::TestViewport(..) => return Ok(self.configure_test(op)),
             Op::TestDeadline => return Ok(Answer::TestDeadline(self.test_schedule())),
+            Op::TestMidi(ref action) => {
+                if let Err(why) = self.require_test() {
+                    return Ok(Answer::TestMidi(Err(why)));
+                }
+                let result = self.engine.test_midi(action);
+                if !matches!(action, crate::api::TestMidi::Sent { .. }) {
+                    self.absorb(None);
+                    // A refused one can have moved the ports and stopped the sequence.
+                    self.journal_call(op);
+                }
+                return Ok(Answer::TestMidi(result));
+            }
             Op::TestClock(step) => {
                 Answer::TestClock(self.require_test().and_then(|()| self.advance_test(step)))
+            }
+            Op::TestSound {
+                src,
+                at,
+                gain,
+                ends,
+                rate,
+                pan,
+                by,
+            } => {
+                return Ok(Answer::TestSound(self.require_test().and_then(|()| {
+                    let engine = self.engine.read_engine();
+                    let plan = engine.plan();
+                    if !plan.sounds.iter().any(|row| plan.str(row.src) == src) {
+                        return Err(format!("the app does not declare the sound {src:?}"));
+                    }
+                    let hits = engine.sound_hits().unwrap_or_default();
+                    let close = |expected: Option<f64>, value: f64| {
+                        expected.is_none_or(|n| (n - value).abs() < 1e-6)
+                    };
+                    Ok(hits.iter().any(|hit| {
+                        hit.src == src
+                            && close(at, hit.at)
+                            && close(gain, hit.gain)
+                            && close(ends, hit.ends)
+                            && close(rate, hit.rate)
+                            && close(pan, hit.pan)
+                            // A loop that still plays has not ended in any way.
+                            && by.as_ref()
+                                .is_none_or(|how| hit.ends.is_finite() && how == hit.by)
+                    }))
+                })));
             }
             Op::TestMatches { path, comparison } => {
                 return Ok(Answer::TestMatches(
@@ -1218,6 +1262,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let seen = match until {
             Until::TestData if self.waiting_for_calls() => {
                 return Err("app calls outstanding".into())
+            }
+            Until::TestData if self.engine.collection_waits() => {
+                return Err("collection work outstanding".into())
             }
             Until::TestData => return Ok("app calls settled".into()),
             Until::TestState { path, expected } => return self.test_state_holds(path, expected),

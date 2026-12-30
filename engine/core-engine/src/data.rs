@@ -323,19 +323,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// The facts that the host last told.
+    pub fn host_facts(&self) -> Option<&HostFacts> {
+        let told = self.host.facts.as_deref();
+        told.or_else(|| self.session.as_ref().and_then(|s| s.host_facts()))
+    }
+
     /// Retain accepted samples even when the session needs no refresh.
     /// The result tells the host whether to wake the session.
     pub fn try_update_host_facts(
         &mut self,
         update: impl FnOnce(&mut HostFacts) -> Result<(), &'static str>,
     ) -> Result<bool, &'static str> {
-        let mut next = self
-            .host
-            .facts
-            .as_deref()
-            .or_else(|| self.session.as_ref().and_then(|s| s.host_facts()))
-            .cloned()
-            .unwrap_or_default();
+        let mut next = self.host_facts().cloned().unwrap_or_default();
         update(&mut next)?;
         let mut changed = false;
         if let Some(session) = self.session.as_mut() {
@@ -844,6 +844,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     *through = at;
                     halted = true;
                 }
+                // A timer can start the sequence, whose refill is then the next stop.
+                #[cfg(exact_engine_development)]
+                if seek.is_some() && engine.sequence_wake(at, *through).is_some() {
+                    *through = at;
+                    halted = true;
+                }
                 #[cfg(exact_engine_development)]
                 if let Some((old, handler)) = details {
                     let input = Detail {
@@ -1135,6 +1141,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let refused = asked_for_kept.is_some()
             && matches!(&reply, Some(Reply::Response { status, .. }) if matches!(status, 401 | 403));
         let mut resolved_from_304 = None;
+        #[cfg(not(exact_core_no_std))]
+        let mut decoder = self
+            .calls
+            .replies
+            .as_mut()
+            .map(|r| core::mem::take(&mut r.decoder))
+            .unwrap_or_default();
         let answer = match (http, reply) {
             (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
                 session.http_answer(cap.record, &body)
@@ -1198,6 +1211,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             .map(|v| v.filter(|value| !value.conforms(&self.plan, ty))),
                         decoded => decoded,
                     },
+                    #[cfg(not(exact_core_no_std))]
+                    None => decoder.decode(&bytes).map(Some),
+                    #[cfg(exact_core_no_std)]
                     None => exact_plan::Value::from_bytes(&bytes).map(Some),
                 };
                 match decoded.transpose() {
@@ -1358,6 +1374,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             }
         }
+        #[cfg(not(exact_core_no_std))]
+        if committed.is_some() && !http {
+            drop(value);
+            if decoder.release_unused() {
+                self.calls
+                    .replies
+                    .get_or_insert_with(Default::default)
+                    .decoder = decoder;
+            }
+        }
         self.append_writes(&receipt.writes, &mut writes);
         writes.extend(resource_write);
         let windows = self.project_changes(&receipt.writes, false);
@@ -1376,7 +1402,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn invalid_reply(&mut self, _cap: &Capability, why: String) -> Verdict {
         #[cfg(not(exact_core_no_std))]
-        self.calls.refusals.insert(_cap.info.ticket, why.clone());
+        self.calls
+            .replies
+            .get_or_insert_with(Default::default)
+            .refusals
+            .insert(_cap.info.ticket, why.clone());
         self.log
             .refused
             .push((self.recorded(), refusal::Reason::Message(why)));

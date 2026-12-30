@@ -217,6 +217,7 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
             "extension SessionView {",
         ),
         include_str!("../../../apple/selection/TextReplacement.swift"),
+        include_str!("../../../apple/selection/WaitingFormats.swift"),
         include_str!("../../../apple/selection/EditorText.swift"),
         include_str!("../swift/ReplaceText.swift"),
         include_str!("../swift/PlainReplacement.swift"),
@@ -305,8 +306,20 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
+        include_str!("../../../apple/glass/Availability.swift"),
         include_str!("../swift/ScreenOrientation.swift"),
         include_str!("SystemScheme.swift"),
+    ]);
+}
+
+#[test]
+fn appkit_reports_glass_alone_before_open() {
+    check_viewport(&[
+        include_str!("../swift/WindowInsets.swift"),
+        include_str!("../swift/SystemScheme.swift"),
+        include_str!("../../../apple/glass/Availability.swift"),
+        include_str!("DisplayWindow.swift"),
+        include_str!("GlassOpening.swift"),
     ]);
 }
 
@@ -316,6 +329,7 @@ fn appkit_reports_each_display_setting_that_the_app_reads() {
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
         include_str!("../swift/DisplayPreferences.swift"),
+        include_str!("DisplayWindow.swift"),
         include_str!("DisplayPreferences.swift"),
     ]);
 }
@@ -663,6 +677,9 @@ private let macSendSplitWidth = ";
             compile.arg(host.join(format!("{file}.swift")));
         }
     }
+    if selected.form_controls && selected.native_hints {
+        compile.arg(ws.join("apple/controls/SwitchWidth.swift"));
+    }
     if selected.box_shadow && selected.native_hints {
         compile.args([host.join("BoxShadow.swift"), work.join("ShadowWire.swift")]);
     }
@@ -712,7 +729,7 @@ private let macSendSplitWidth = ";
             .arg(host.join("VideoView.swift"))
             .args(["-framework", "AVFoundation"]);
     }
-    if !config.url_schemes.is_empty() {
+    if selected.mac_file_open || !config.url_schemes.is_empty() {
         compile.arg(work.join("ProtocolRoutes.swift"));
     }
     if matches!(name, "Presenter" | "Size" | "Frames") {
@@ -725,6 +742,7 @@ private let macSendSplitWidth = ";
             .arg(app.join(format!("modules/apple/{name}.swift")));
     }
     if let Some(provider) = match name {
+        "Books" => Some("-lLocalBook"),
         "ProcessIdentity" => Some("-lLocalDiagnostics"),
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
@@ -744,7 +762,10 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
-    if matches!(name, "Library" | "Forms" | "Meter" | "Goal" | "Slots") {
+    if matches!(
+        name,
+        "Library" | "Forms" | "Meter" | "Goal" | "Reading" | "Slots" | "TrayBooks"
+    ) {
         if name == "Slots" {
             compile.arg(ws.join("apple/native-views/NativeSlots.swift"));
         }
@@ -760,8 +781,10 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args(match name {
                 "Forms" => &["-lLocalDeckPopup", "-lLocalImportBar"][..],
+                "TrayBooks" => &["-lLocalImportBar"],
                 "Meter" => &["-lLocalDesktopWindow"],
                 "Goal" => &["-lLocalGoalGauge"],
+                "Reading" => &["-lLocalReadingText"],
                 "Slots" => &["-lLocalCard"],
                 _ => &["-lLocalLibrary", "-lLocalProbe"],
             })

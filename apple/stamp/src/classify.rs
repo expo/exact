@@ -42,24 +42,28 @@ pub struct NativeReason {
     pub key: Option<String>,
 }
 
-pub fn standalone_sdk(sdk: Option<&str>, unsigned: bool) -> Result<SdkTarget, String> {
+pub const STANDALONE_BUILD: &str = "For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. To sign a development build locally on macOS, use `exact build ios --sdk device --sign-identity ID --provisioning-profile FILE` with one profile per bundle.";
+
+pub fn standalone_sdk(sdk: Option<&str>, device_build: bool) -> Result<SdkTarget, String> {
     let sdk = SdkTarget::parse(sdk.unwrap_or("simulator")).map_err(|e| e.message)?;
-    if (sdk == SdkTarget::Device) != unsigned {
-        return Err("For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
+    if (sdk == SdkTarget::Device) != device_build {
+        return Err(STANDALONE_BUILD.into());
     }
     Ok(sdk)
 }
 
-/// The standalone linker uses the manifest's identity and leaves device signing to the caller.
+/// The standalone linker uses the manifest's identity.
 pub fn standalone_plan(
     request: &exact_op::Request,
 ) -> Result<(SdkTarget, exact_op::Outcome), String> {
-    let sdk = standalone_sdk(request.string("sdk"), request.flag("unsigned"))?;
+    let sdk = standalone_sdk(
+        request.string("sdk"),
+        request.flag("unsigned") || request.string("sign-identity").is_some(),
+    )?;
     if [
         "bundle-id",
         "version",
         "build-number",
-        "sign-identity",
         "store-input",
         "expect",
         "notary-profile",
@@ -68,7 +72,9 @@ pub fn standalone_plan(
     .any(|key| request.arg(key).is_some())
         || request.flag("dmg")
     {
-        return Err("Standalone builds use the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
+        return Err(format!(
+            "Standalone builds use the app.json identity. {STANDALONE_BUILD}"
+        ));
     }
     let release = request.flag("release");
     let flavor = if release { "release" } else { "development" };
@@ -215,6 +221,16 @@ pub fn check_call_audio(plan: &Plan, manifest: &serde_json::Value) -> Result<(),
         return Ok(());
     };
     Err(format!("{owner} also configures AVAudioSession. Remove it or the provider that requires device.calls."))
+}
+
+pub const ALARM_HOST_REQUIRED: &str = "The countdown in local/alarms needs the iOS development host pack with module linking. Use that pack without a second WidgetKit bundle or remove local/alarms.";
+
+pub fn alarm_countdown(app: &Path, plan: &Plan, module_host: bool) -> Result<bool, String> {
+    let selected = local::alarm_countdown(app, plan)?;
+    if selected && !module_host {
+        return Err(ALARM_HOST_REQUIRED.into());
+    }
+    Ok(selected)
 }
 
 pub(crate) fn classify_and_compile(
@@ -381,7 +397,11 @@ fn classify_compiled(
         (None, None, Flavor::Release)
     };
 
-    let grants: Vec<String> = derive_plan_grants(&plan).into_iter().collect();
+    let mut grants = derive_plan_grants(&plan);
+    if alarm_countdown(req.app_dir, &plan, req.development_host.is_some()).map_err(invalid)? {
+        grants.insert(local::ALARMS.into());
+    }
+    let grants: Vec<String> = grants.into_iter().collect();
     let development = flavor == Flavor::Development;
     let mut plist = options_from_manifest(
         &manifest,
@@ -451,12 +471,10 @@ fn classify_compiled(
     }
     let local_push = local_push_registration(req.app_dir, &manifest, &plan)
         .map_err(|e| StampError::new("stamp.compile-failed", e))?;
-    if remote_notification
-        || local_push
-        || packages
-            .values()
-            .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
-    {
+    let incoming_calls = packages
+        .values()
+        .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID);
+    if remote_notification || local_push || incoming_calls {
         entitlements.enable_push(development || req.sdk == SdkTarget::Simulator);
     }
     if packages
@@ -519,6 +537,9 @@ fn classify_compiled(
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
         }
+        if incoming_calls {
+            standalone("push_unsupported", "windowless delivery for `callEvents`");
+        }
         if local_push {
             standalone(
                 "push_unsupported",
@@ -580,6 +601,12 @@ fn classify_compiled(
                 .any(|b| b.is_style(StyleId::WritingMode))
         {
             unsupported("vertical_text_unlinked", "`writing-mode`");
+        }
+        if !host.vertical_selection && vertical_selection(full) {
+            unsupported(
+                "vertical_selection_unlinked",
+                "`user-select` on vertical text",
+            );
         }
         if !host.system_bars && system_bars(full) {
             unsupported("system_bars_unlinked", "UIKit system bar");
@@ -960,11 +987,19 @@ fn scan_dir(
                 refuse("native_module_dir", format!("native directory `{rel}/`"));
             }
         } else if meta.is_file() {
-            if s == "app.rs" {
+            if s == "app.kt" {
+                refuse(
+                    "kotlin_app_code_unsupported",
+                    "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS.".into(),
+                );
+                continue;
+            }
+            if matches!(s, "app.rs" | "app.c" | "app.swift") {
                 refuse(
                     "rust_app_code_unsupported",
-                    "An app with app.rs needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release.".into(),
+                    format!("An app with {s} needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release."),
                 );
+                continue;
             }
             if s == "app.ts" && !template.has_ibex_runtime() {
                 refuse(
@@ -1283,11 +1318,11 @@ fn classify_plan(
             "Build from source to measure a select or checkbox before layout.",
         );
     }
-    if crate::kinds::date_button(plan) {
+    if !template.date_metrics && crate::kinds::date_button(plan) {
         contract_reason(
             reasons,
             "date_metrics_required",
-            "Build from source to measure the localized date button before layout.",
+            "This host lacks localized date button measurements. Update the iOS host pack or build from source.",
         );
     }
     if exact_core_plan::needs_button_metrics(plan) {
@@ -1430,3 +1465,12 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
 
 #[cfg(test)]
 mod push_tests;
+
+pub fn vertical_selection(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| exact_core_plan::selection_binding(plan, &b))
+            && node_bindings(plan, &node).any(|b| {
+                b.is_style(StyleId::WritingMode) && b.direct_text(plan) != Some("horizontal-tb")
+            })
+    })
+}

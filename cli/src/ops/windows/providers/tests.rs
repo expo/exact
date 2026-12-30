@@ -154,7 +154,7 @@ fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
 }
 
 #[test]
-fn only_copy_sources_use_the_clipboard_limits() {
+fn only_copy_sources_use_the_clipboard_limits_even_with_a_send_key() {
     let fixture = contract::root::checkout().join("modules/packages/clipboard/tests/image");
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -162,13 +162,16 @@ fn only_copy_sources_use_the_clipboard_limits() {
     fs::create_dir(root.join("assets")).unwrap();
     let file = root.join("assets/badge.png");
     fs::copy(fixture.join("assets/badge.png"), &file).unwrap();
-    let page = fs::read_to_string(fixture.join("app.contract"))
-        .unwrap()
-        .replace("component App:", "component App:\n  state first = true")
-        .replace(
-            r#""assets/badge.png""#,
-            r#"(first ? "./assets/badge.png" : "assets/other.png")"#,
-        );
+    let page = r#"use writeImage from "@exact/clipboard"
+component App:
+  state first = true
+  mutation copied as shape unit parallel
+  action copy(id: string):
+    send copied = writeImage(source=(first ? "./assets/badge.png" : "assets/other.png")) key=id
+  view:
+    column:
+      button "Copy" press=copy("badge")
+"#;
     fs::copy(&file, root.join("assets/other.png")).unwrap();
     let compile = |text: &str| {
         fs::write(
@@ -205,7 +208,7 @@ fn only_copy_sources_use_the_clipboard_limits() {
 }
 
 #[test]
-#[ignore = "builds two generated Windows programs with Cargo"]
+#[ignore = "builds generated Windows programs with Cargo"]
 fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     let source = contract::root::checkout();
     let root = source.join("modules/packages/clipboard/tests/image");
@@ -216,18 +219,19 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     for file in ["Cargo.lock", "rust-toolchain.toml"] {
         fs::copy(source.join(file), dir.join(file)).unwrap();
     }
-    for surface in [None, Some([1; 32])] {
+    for (surface, capture) in [(None, false), (Some([1; 32]), false), (Some([1; 32]), true)] {
         let (files, manifest) = super::program(
-            (&stage, false),
+            (&stage, false, false),
             &source,
             package.runner,
             "picture",
             &[],
-            surface,
+            surface.map(|digest| (digest, capture)),
         )
         .unwrap();
         assert!(manifest.contains("clipboard-image"));
         assert_eq!(manifest.contains("surfaces"), surface.is_some());
+        assert_eq!(manifest.contains("canvas-capture"), capture);
         fs::write(dir.join("Cargo.toml"), manifest).unwrap();
         for (path, bytes) in files.files {
             let file = dir.join(path);
@@ -249,7 +253,7 @@ fn app_icon_uses_the_desktop_provider() {
     let package = super::super::compile(&root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, _) = super::program(
-        (&stage, false),
+        (&stage, false, false),
         contract::root::sdk_root(),
         package.runner,
         "icon",
@@ -295,7 +299,7 @@ component App:
     let package = super::super::compile(root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, manifest) = super::program(
-        (&stage, false),
+        (&stage, false, false),
         contract::root::sdk_root(),
         package.runner,
         "login",
@@ -355,8 +359,15 @@ fn installed_screenshots_save_to_a_redirected_folder() {
     let package = screenshot_program("fs.read app:/data/shot.png");
     let (stage, _) = package.modules.unwrap();
     let source = contract::root::checkout();
-    let (files, manifest) =
-        super::program((&stage, false), &source, package.runner, "shot", &[], None).unwrap();
+    let (files, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "shot",
+        &[],
+        None,
+    )
+    .unwrap();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     for file in ["Cargo.lock", "rust-toolchain.toml"] {
@@ -414,4 +425,256 @@ fn redirected_save() {
     if cfg!(windows) {
         assert_eq!(fs::read(dir.join("redirected/Shot.png")).unwrap(), png);
     }
+}
+
+#[test]
+fn windows_test_packages_an_unnamed_app() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    let package = super::super::compile_for(app.path(), false, true).unwrap();
+    assert!(package.app.providers.is_some());
+    assert_eq!(package.app.id, "local.exact.test");
+    assert_ne!(
+        package.app.id,
+        super::super::compile(app.path(), false).unwrap().app.id
+    );
+}
+
+#[test]
+fn windows_test_links_the_picture_cache_runner() {
+    let (files, manifest) = super::program(
+        (&Default::default(), false, false),
+        &contract::root::checkout(),
+        super::api::Runner::PictureCache,
+        "cache",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(manifest.contains("\"picture-cache\""));
+    assert!(std::str::from_utf8(&files.files["src/main.rs"])
+        .unwrap()
+        .contains("Runner::PictureCache"));
+}
+
+#[test]
+fn portable_program_includes_only_its_own_package_and_libraries() {
+    let stage = super::Stage::default();
+    let source = contract::root::checkout();
+    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
+    let main = |portable| {
+        let (files, _) = super::program(
+            (&stage, false, portable),
+            &source,
+            super::api::Runner::Standard,
+            "meter",
+            &libraries,
+            Some(([1; 32], true)),
+        )
+        .unwrap();
+        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+    };
+    assert!(!main(false).contains("include_bytes!"));
+    let code = main(true);
+    syn::parse_file(&code).unwrap();
+    for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
+        assert!(
+            code.contains(&format!("include_bytes!({file:?})")),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn release_programs_shorten_source_paths_and_keep_the_renderer_flags() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let sdk = root.join("Windows SDK");
+    let target = sdk.join("build output");
+    let vendor = root.join("Windows vendor");
+    fs::create_dir_all(&target).unwrap();
+    fs::create_dir(&vendor).unwrap();
+    let flags = |release, uniform| {
+        let mut cargo = std::process::Command::new("cargo");
+        cargo.current_dir(contract::root::checkout());
+        super::configure(&mut cargo, release, uniform, &sdk, &target, Some(&vendor)).unwrap();
+        cargo
+            .get_envs()
+            .find(|(name, _)| *name == "CARGO_ENCODED_RUSTFLAGS")
+            .and_then(|(_, value)| value?.to_str())
+            .expect("Cargo must keep each path in one argument")
+            .split('\u{1f}')
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    let crt = "-Ctarget-feature=+crt-static";
+    let mut uniform = vec![crt];
+    uniform.extend(super::UNIFORM_FLAGS.split_whitespace());
+    assert_eq!(flags(false, false), [crt]);
+    assert_eq!(flags(false, true), uniform);
+
+    let release = flags(true, false);
+    assert_eq!(release[0], crt);
+    let position = |root: &std::path::Path, label: &str| {
+        let rule = format!("--remap-path-prefix={}={label}", root.display());
+        release.iter().position(|arg| arg == &rule).expect(label)
+    };
+    assert!(position(&sdk, "exact") < position(&target, "target"));
+    position(&vendor, "cargo");
+    assert!(release.iter().any(|flag| flag.ends_with("=rust")));
+
+    let drawn = flags(true, true);
+    assert_eq!(drawn[..uniform.len()], uniform);
+    assert_eq!(drawn[uniform.len()..], release[1..]);
+}
+
+#[test]
+fn plain_windows_tests_name_the_build_prerequisites() {
+    let tools = super::missing_tools(&["Rust"]);
+    let source = super::missing_source(std::path::Path::new("windows-sdk"));
+    assert!(
+        tools.contains("Windows tests") && source.contains("Windows tests"),
+        "{tools} {source}"
+    );
+}
+
+fn reader() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let sdk = dir.path().join("sdk");
+    file(
+        "sdk/rust-toolchain.toml",
+        include_str!("../../../../../rust-toolchain.toml"),
+    );
+    file("sdk/Cargo.toml", "[workspace]\n");
+    file("sdk/Cargo.lock", "version = 4\npackage=[]\n");
+    file(
+        "sdk/engine/carrier/Cargo.toml",
+        "[package]\nname='exact-engine-carrier'\nversion='0.1.0'\n",
+    );
+    file(
+        "sdk/data/seam/Cargo.toml",
+        "[package]\nname='exact-data-seam'\nversion='0.1.0'\n",
+    );
+    file("sdk/data/seam/src/lib.rs", "");
+    let seam = super::quoted(&sdk.join("data/seam")).unwrap();
+    let abi = super::quoted(&sdk.join("logic/abi")).unwrap();
+    file("Cargo.toml", "[workspace]\nresolver='2'\nmembers=['app/data', 'shared']\n[workspace.dependencies]\nshared={path='shared'}\n");
+    file(
+        "shared/Cargo.toml",
+        "[package]\nname='shared'\nversion='0.1.0'\n",
+    );
+    file("shared/src/lib.rs", "");
+    file("app/app.contract", "component App:\n  resource count = articles(1) as shape number\n  view:\n    text count.toString()\n");
+    file(
+        "app/app.json",
+        r#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"reader-logic"}}}"#,
+    );
+    file("app/logic/Cargo.toml", &format!("[package]\nname='reader-logic'\n[lib]\ncrate-type=['cdylib']\n[dependencies]\nreader-data={{path='../data'}}\nexact-logic-abi={{path={abi}}}\n"));
+    file(
+        "app/logic/src/lib.rs",
+        "exact_logic_abi::export!(reader_data::Queries,reader_data::Queries);",
+    );
+    file("app/data/Cargo.toml", &format!("[package]\nname='reader-data'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nshared.workspace=true\nexact-data-seam={{path={seam}}}\n"));
+    file("app/data/src/lib.rs", "pub struct Queries;");
+    dir
+}
+
+#[test]
+fn reader_rebuilds_for_workspace_edits() {
+    let dir = reader();
+    let app = dir.path().join("app");
+    for name in ["shared/src/lib.rs", "Cargo.toml", "Cargo.lock"] {
+        let before = super::super::compile(&app, true).unwrap();
+        let mut inputs = super::super::watch(&app);
+        let file = dir.path().join(name);
+        let old = fs::read_to_string(&file).unwrap_or_default();
+        fs::write(file, old + "\n").unwrap();
+        let mut builds = 0;
+        inputs.rebuild(false, |_| builds += 1);
+        let after = super::super::compile(&app, true).unwrap();
+        let (_, plan) = before.modules.unwrap();
+        let changed = super::verify_providers(&app, &plan, &before.app).is_err();
+        assert_eq!(
+            (builds, before.app.providers != after.app.providers, changed),
+            (1, true, true),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn reader_builds_with_its_vendored_registry() {
+    let dir = reader();
+    let app = dir.path().join("app");
+    let data = app.join("data");
+    fs::create_dir_all(data.join(".cargo")).unwrap();
+    fs::write(
+        data.join(".cargo/config.toml"),
+        r#"
+[registries.harbor]
+index = "https://harbor.invalid/index"
+[source.harbor]
+registry = "https://harbor.invalid/index"
+replace-with = "vendored"
+[source.vendored]
+directory = "vendor"
+"#,
+    )
+    .unwrap();
+    let tides = data.join("vendor/tides");
+    fs::create_dir_all(tides.join("src")).unwrap();
+    fs::write(tides.join(".cargo-checksum.json"), r#"{"files":{}}"#).unwrap();
+    fs::write(
+        tides.join("Cargo.toml"),
+        "[package]\nname='tides'\nversion='1.0.0'\n",
+    )
+    .unwrap();
+    fs::write(tides.join("src/lib.rs"), "pub const HIGH:u8=4;").unwrap();
+    let file = data.join("Cargo.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(file, text + "tides={version='1',registry='harbor'}\n").unwrap();
+    fs::write(data.join("src/lib.rs"), "pub use tides::HIGH;").unwrap();
+    let cargo = std::path::Path::new("cargo");
+    assert!(std::process::Command::new(cargo)
+        .current_dir(&data)
+        .args(["generate-lockfile", "--offline"])
+        .status()
+        .unwrap()
+        .success());
+    let (mut stage, _) = super::super::compile(&app, true).unwrap().modules.unwrap();
+    stage.files.insert(
+        "src/main.rs".into(),
+        b"fn main(){assert_eq!(reader_data::HIGH,4);}".to_vec(),
+    );
+    let sdk = stage.queries.as_ref().unwrap().0.sdk.clone();
+    let manifest = format!("[package]\nname='reader'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nreader-data={{path={}}}\n", super::quoted(&data).unwrap());
+    super::Sdk {
+        host: "Windows",
+        root: &sdk,
+        lock: &fs::read(sdk.join("Cargo.lock")).unwrap(),
+        manifest: &manifest,
+        builds: &dir.path().join("builds"),
+        key: [0; 32],
+    }
+    .build(
+        &stage,
+        cargo,
+        false,
+        ("reader", &dir.path().join("reader")),
+        |cargo, _, _| {
+            assert!(cargo.get_args().any(|arg| arg == "--locked"));
+            assert!(!cargo.get_args().any(|arg| arg == "--offline"));
+            Ok(())
+        },
+    )
+    .unwrap();
 }

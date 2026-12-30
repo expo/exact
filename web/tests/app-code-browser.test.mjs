@@ -201,15 +201,17 @@ function buildWeb(appDir, outDir, dev) {
   expect(res.exitCode, res.stdout.toString() + res.stderr.toString()).toBe(0);
 }
 
-test('app.rs runs beside a server-driven view under the recorded policy', async () => {
+for (const screen of [true, false]) test(`app.rs runs beside a head script${screen ? ' and a server-driven view' : ''} under the recorded policy`, async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-appcode-screen-'));
   const app = join(work, 'app'), out = join(work, 'site');
   const api = startApiServer();
   let browser;
   try {
-    mkdirSync(app);
-    writeFileSync(join(app, 'app.json'), notesManifest(api.origin));
-    writeFileSync(join(app, 'app.contract'), `${NOTES_CONTRACT}      remote-surface testId="slot":\n        text "Slot"\n`);
+    mkdirSync(join(app, 'assets'), { recursive: true });
+    const head = [{ script: { src: 'assets/setup.js' } }];
+    writeFileSync(join(app, 'app.json'), JSON.stringify({ ...JSON.parse(notesManifest(api.origin)), host: { web: { head } } }));
+    writeFileSync(join(app, 'assets/setup.js'), 'window.ready = true');
+    writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT + (screen ? '      remote-surface testId="slot":\n        text "Slot"\n' : ''));
     writeFileSync(join(app, 'app.rs'), notesAppRs(api.origin));
     const built = Bun.spawnSync([EXACT_BIN, '--static-web', 'build', app, '--out', out, '--json'], { cwd: ROOT });
     expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
@@ -220,12 +222,14 @@ test('app.rs runs beside a server-driven view under the recorded policy', async 
       page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
       page.on('pageerror', (error) => errors.push(String(error)));
       const response = await page.goto(origin);
-      expect(await response.headerValue('content-security-policy')).toContain("'wasm-unsafe-eval'; style-src");
+      expect(await response.headerValue('content-security-policy')).toContain(screen ? "'wasm-unsafe-eval'; style-src" : "'wasm-unsafe-eval'; worker-src");
       await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 0');
       await page.getByTestId('add').click();
       await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 milk');
-      expect(await page.evaluate(() => import('exact-sdui/surface-host').then((library) => typeof library.mountRemoteSurface))).toBe('function');
+      if (screen) expect(await page.evaluate(() => import('exact-sdui/surface-host').then((library) => typeof library.mountRemoteSurface))).toBe('function');
       expect(errors.filter((text) => !text.includes('favicon'))).toEqual([]);
+      expect((await page.goto(`${origin}absent`)).status()).toBe(404);
+      expect(await page.evaluate(() => window.ready)).toBe(true);
     });
   } finally {
     await browser?.close();
@@ -509,6 +513,44 @@ impl App for ErrApp {
   }
 }, 90000);
 
+async function startDevWeb(app, port) {
+  let log = '';
+  const logWaiters = [];
+  const waitForLog = (needle, ms = 60000) => {
+    if (log.includes(needle)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`timed out waiting for dev log ${JSON.stringify(needle)}; got:\n${log.slice(-1500)}`)),
+        ms,
+      );
+      logWaiters.push({ needle, resolve: () => { clearTimeout(timer); resolve(); } });
+    });
+  };
+  const onData = (chunk) => {
+    log += chunk.toString();
+    for (let i = logWaiters.length - 1; i >= 0; i--) {
+      if (log.includes(logWaiters[i].needle)) logWaiters.splice(i, 1)[0].resolve();
+    }
+  };
+  const dev = spawn(EXACT_BIN, ['dev', 'web', '--port', String(port)], {
+    cwd: app,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '6' },
+  });
+  dev.stdout.on('data', onData);
+  dev.stderr.on('data', onData);
+  const stop = async () => {
+    if (!dev.pid) return;
+    try { process.kill(dev.pid, 'SIGTERM'); } catch {}
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => { try { process.kill(dev.pid, 'SIGKILL'); } catch {} resolve(); }, 3000);
+      dev.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+  };
+  await waitForLog(`http://127.0.0.1:${port}`);
+  return { waitForLog, stop };
+}
+
 test('exact dev web reloads on app.rs edit and keeps running app on app.rs compile error', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-appcode-devloop-'));
   const app = join(work, 'app');
@@ -521,40 +563,7 @@ test('exact dev web reloads on app.rs edit and keeps running app on app.rs compi
     writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT);
     writeFileSync(join(app, 'app.rs'), notesAppRs(api.origin, 'edit 0'));
 
-    let log = '';
-    const logWaiters = [];
-    const waitForLog = (needle, ms = 30000) => {
-      if (log.includes(needle)) return Promise.resolve();
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`timed out waiting for dev log ${JSON.stringify(needle)}; got:\n${log.slice(-1500)}`)), ms);
-        logWaiters.push({
-          needle,
-          resolve: () => {
-            clearTimeout(timer);
-            resolve();
-          },
-        });
-      });
-    };
-    const onData = (chunk) => {
-      log += chunk.toString();
-      for (let i = logWaiters.length - 1; i >= 0; i--) {
-        if (log.includes(logWaiters[i].needle)) {
-          logWaiters.splice(i, 1)[0].resolve();
-        }
-      }
-    };
-
-    dev = spawn(EXACT_BIN, ['dev', 'web', '--port', String(port)], {
-      cwd: app,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '6' },
-    });
-    dev.stdout.on('data', onData);
-    dev.stderr.on('data', onData);
-
-    await waitForLog(`http://127.0.0.1:${port}`);
-
+    dev = await startDevWeb(app, port);
     browser = await suiteBrowser();
     const page = await browser.newPage();
     try {
@@ -572,7 +581,7 @@ test('exact dev web reloads on app.rs edit and keeps running app on app.rs compi
         join(app, 'app.rs'),
         'exact_app::export!(Notes: greeting, addNote, crash);\nfn broken() { let x: u32 = "nope"; }\n',
       );
-      await waitForLog('compile app.rs');
+      await dev.waitForLog('compile app.rs');
       expect(await page.getByTestId('greeting').textContent()).toBe('edit 1');
       const res = await fetch(`http://127.0.0.1:${port}/`);
       expect(res.status).toBe(200);
@@ -588,20 +597,420 @@ test('exact dev web reloads on app.rs edit and keeps running app on app.rs compi
     }
   } finally {
     await browser?.close();
-    if (dev?.pid) {
-      try { process.kill(dev.pid, 'SIGTERM'); } catch {}
-      await new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          try { process.kill(dev.pid, 'SIGKILL'); } catch {}
-          resolve();
-        }, 3000);
-        dev.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
+    await dev?.stop();
     api.stop();
     rmSync(work, { recursive: true, force: true });
   }
 }, 90000);
+
+const HAS_KOTLIN = Boolean(process.env.EXACT_JAVA_HOME && process.env.EXACT_KOTLIN_HOME);
+
+const COEXIST_NOTES_CONTRACT = `type Added = { status: number, body: string }
+
+component App:
+  state draft = "milk"
+  state count = 2
+  resource greeting = greeting() as shape string
+  resource fromTs = tsDouble(count) as shape number
+  mutation added as shape Added
+  mutation crashed as shape string
+  action edit(v: string):
+    draft = v
+  action bump:
+    count = count + 1
+  action add:
+    send added = addNote(draft)
+  action end:
+    send crashed = crash()
+  view:
+    column gap=8 padding=16:
+      text greeting testId="greeting"
+      text \`\${fromTs}\` testId="ts"
+      button "Bump" press=bump testId="bump"
+      input value=draft input=edit aria-label="Title" testId="title"
+      button "Add" press=add testId="add"
+      button "End" press=end testId="end"
+      text match added { case some(a) => \`\${a.status} \${a.body}\`, case none => "nothing sent" } testId="reply"
+`;
+
+function notesAppC(apiOrigin, text = 'edit 0') {
+  return `#include "exact_app.h"
+
+#define API_ORIGIN "${apiOrigin}"
+#define GREETING_TEXT "${text}"
+
+typedef struct { uint8_t *data; size_t length, room; } out_t;
+static void put(out_t *out, const void *bytes, size_t len) {
+  if (out->length + len > out->room) {
+    size_t next = (out->length + len) * 2;
+    if (next < 64) next = 64;
+    out->room = next;
+    out->data = (uint8_t *)realloc(out->data, out->room);
+    if (!out->data) abort();
+  }
+  if (len) memcpy(out->data + out->length, bytes, len);
+  out->length += len;
+}
+static void put_tag(out_t *out, uint8_t tag) { put(out, &tag, 1); }
+static void put_count(out_t *out, uint8_t tag, uint32_t c) { put_tag(out, tag); put(out, &c, 4); }
+static void put_num(out_t *out, double n) { put_tag(out, EXACT_NUMBER); put(out, &n, 8); }
+static void put_text(out_t *out, const void *s, size_t len) { put_count(out, EXACT_TEXT, (uint32_t)len); put(out, s, len); }
+static void put_str(out_t *out, const char *s) { put_text(out, s, strlen(s)); }
+
+typedef struct { const uint8_t *at, *end; bool wrong; } in_t;
+static void take(in_t *in, void *to, size_t len) {
+  if ((size_t)(in->end - in->at) < len) { in->wrong = true; memset(to, 0, len); return; }
+  memcpy(to, in->at, len);
+  in->at += len;
+}
+static void expect_tag(in_t *in, uint8_t tag) { uint8_t g = 0; take(in, &g, 1); in->wrong |= (g != tag); }
+static uint32_t take_count(in_t *in, uint8_t tag) { uint32_t c = 0; expect_tag(in, tag); take(in, &c, 4); return in->wrong ? 0 : c; }
+static double take_num(in_t *in) { double n = 0; expect_tag(in, EXACT_NUMBER); take(in, &n, 8); return n; }
+static bool take_bool(in_t *in) { uint8_t v = 0; expect_tag(in, EXACT_BOOL); take(in, &v, 1); return v != 0; }
+static exact_bytes take_text(in_t *in) {
+  uint32_t len = take_count(in, EXACT_TEXT);
+  exact_bytes b = {in->at, len};
+  if ((size_t)(in->end - in->at) < len) { in->wrong = true; b.length = 0; return b; }
+  in->at += len;
+  return b;
+}
+static bool is_str(exact_bytes b, const char *s) {
+  size_t len = strlen(s);
+  return b.length == len && (len == 0 || memcmp(b.data, s, len) == 0);
+}
+
+typedef struct waiting { struct waiting *next; double call, request; bool is_greeting; } waiting_t;
+typedef struct {
+  waiting_t *waiting;
+  double requests;
+  out_t records;
+  uint32_t record_count;
+  uint8_t **bodies;
+  exact_view *views;
+  size_t view_count, view_cap;
+} app_t;
+
+static out_t *work_rec(app_t *app, uint8_t kind, uint32_t fields) {
+  app->record_count++;
+  put_count(&app->records, EXACT_LIST, fields + 1);
+  put_num(&app->records, kind);
+  return &app->records;
+}
+static void fail_call(app_t *app, double call, const char *code, const uint8_t *msg, size_t len) {
+  out_t *out = work_rec(app, EXACT_FAIL, 3);
+  put_num(out, call); put_str(out, code); put_text(out, msg, len);
+}
+static void free_views(app_t *app) {
+  for (size_t i = 0; i < app->view_count; i++) free(app->bodies[i]);
+  app->view_count = 0;
+}
+static size_t push_body(app_t *app, const uint8_t *data, size_t len) {
+  if (app->view_count == app->view_cap) {
+    size_t cap = app->view_cap ? app->view_cap * 2 : 4;
+    app->bodies = (uint8_t **)realloc(app->bodies, cap * sizeof *app->bodies);
+    app->views = (exact_view *)realloc(app->views, cap * sizeof *app->views);
+    if (!app->bodies || !app->views) abort();
+    app->view_cap = cap;
+  }
+  uint8_t *copy = NULL;
+  if (len) { copy = (uint8_t *)malloc(len); if (!copy) abort(); memcpy(copy, data, len); }
+  size_t idx = app->view_count++;
+  app->bodies[idx] = copy;
+  app->views[idx].handle = 0;
+  app->views[idx].bytes.data = copy;
+  app->views[idx].bytes.length = len;
+  return idx;
+}
+static void send_post(app_t *app, double call, const char *url, const uint8_t *body, size_t len, bool is_greeting) {
+  waiting_t *w = (waiting_t *)calloc(1, sizeof *w);
+  if (!w) abort();
+  w->call = call; w->request = ++app->requests; w->is_greeting = is_greeting;
+  w->next = app->waiting; app->waiting = w;
+  size_t idx = push_body(app, body, len);
+  out_t *out = work_rec(app, EXACT_SEND, 6);
+  put_num(out, call); put_num(out, w->request); put_str(out, "POST"); put_str(out, url);
+  put_count(out, EXACT_LIST, 0); put_tag(out, EXACT_SOME); put_num(out, (double)idx);
+}
+static void forget(app_t *app, waiting_t *w) {
+  waiting_t **at = &app->waiting;
+  while (*at && *at != w) at = &(*at)->next;
+  if (*at) { *at = w->next; free(w); }
+}
+static bool hear(app_t *app, in_t *in, const exact_batch *events) {
+  uint32_t fields = take_count(in, EXACT_LIST);
+  if (fields == 0) return false;
+  switch ((int)take_num(in)) {
+  case EXACT_OPENED: (void)take_bool(in); return !in->wrong;
+  case EXACT_CALL: {
+    double call = take_num(in);
+    exact_bytes source = take_text(in);
+    uint32_t argc = take_count(in, EXACT_LIST);
+    exact_bytes arg0 = {NULL, 0};
+    if (argc == 1) arg0 = take_text(in);
+    uint32_t vc = take_count(in, EXACT_LIST);
+    for (uint32_t i = 0; i < vc; i++) (void)take_num(in);
+    if (in->wrong) return false;
+    if (is_str(source, "greeting") && argc == 0) {
+      send_post(app, call, API_ORIGIN "/shown", (const uint8_t *)GREETING_TEXT, strlen(GREETING_TEXT), true);
+    } else if (is_str(source, "addNote") && argc == 1) {
+      send_post(app, call, API_ORIGIN "/notes", arg0.data, arg0.length, false);
+    } else if (is_str(source, "crash") && argc == 0) {
+      return false;
+    } else {
+      fail_call(app, call, "E_ARGUMENTS", source.data, source.length);
+    }
+    return true;
+  }
+  case EXACT_DROPPED: {
+    double call = take_num(in);
+    for (waiting_t *w = app->waiting; w; w = w->next) { if (w->call == call) { forget(app, w); break; } }
+    return !in->wrong;
+  }
+  case EXACT_REPLY: {
+    double req = take_num(in);
+    double status = take_num(in);
+    uint32_t hc = take_count(in, EXACT_LIST);
+    for (uint32_t i = 0; i < hc && !in->wrong; i++) {
+      if (take_count(in, EXACT_LIST) != 2) { in->wrong = true; break; }
+      (void)take_text(in); (void)take_text(in);
+    }
+    size_t place = (size_t)take_num(in);
+    if (in->wrong || place >= events->view_count) return false;
+    waiting_t *w = app->waiting;
+    while (w && w->request != req) w = w->next;
+    if (!w) return true;
+    out_t *out = work_rec(app, EXACT_ANSWER, 2);
+    put_num(out, w->call);
+    if (w->is_greeting) {
+      put_str(out, GREETING_TEXT);
+    } else {
+      size_t len = events->views[place].bytes.length;
+      uint8_t *buf = len ? (uint8_t *)malloc(len) : NULL;
+      if (len && !buf) return false;
+      if (!exact_view_read(&events->views[place], 0, len, buf)) { free(buf); return false; }
+      put_count(out, EXACT_RECORD, 2); put_num(out, status); put_text(out, buf, len);
+      free(buf);
+    }
+    forget(app, w);
+    return true;
+  }
+  case EXACT_REPLY_FAILED: {
+    double req = take_num(in);
+    exact_bytes reason = take_text(in);
+    if (in->wrong) return false;
+    waiting_t *w = app->waiting;
+    while (w && w->request != req) w = w->next;
+    if (!w) return true;
+    fail_call(app, w->call, "E_NETWORK", reason.data, reason.length);
+    forget(app, w);
+    return true;
+  }
+  default: return false;
+  }
+}
+static void *app_open(const exact_host *host) { (void)host; return calloc(1, sizeof(app_t)); }
+static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out) {
+  app_t *app = (app_t *)open;
+  free_views(app);
+  app->records.length = 0; app->record_count = 0;
+  put_count(&app->records, EXACT_LIST, 0);
+  in_t in = {events->records.data, events->records.data + events->records.length, false};
+  uint32_t count = take_count(&in, EXACT_LIST);
+  for (uint32_t i = 0; i < count; i++) { if (!hear(app, &in, events)) return 3; }
+  memcpy(app->records.data + 1, &app->record_count, 4);
+  out->records.data = app->records.data; out->records.length = app->records.length;
+  out->views = app->view_count ? app->views : NULL; out->view_count = app->view_count;
+  return 0;
+}
+static void app_release(void *open) { free_views((app_t *)open); }
+static void app_close(void *open) {
+  app_t *app = (app_t *)open;
+  while (app->waiting) forget(app, app->waiting);
+  free_views(app); free(app->bodies); free(app->views); free(app->records.data); free(app);
+}
+EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting", "addNote", "crash");
+`;
+}
+
+function notesAppKt(apiOrigin, text = 'edit 0') {
+  return `import exact.app.*
+
+class Notes(private val afterFailure: Boolean) : App {
+    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
+        when (source) {
+            "greeting" -> {
+                Http.post("${apiOrigin}/shown", "${text}").send()
+                Value.Text("${text}")
+            }
+            "addNote" -> {
+                val title = (args.firstOrNull() as? Value.Text)?.value
+                    ?: throw ExactError.code("E_ARGUMENTS", "expected title")
+                val reply = Http.post("${apiOrigin}/notes", title).send()
+                Value.Record(listOf(
+                    Value.Number(reply.status.toDouble()),
+                    Value.Text(reply.body.decodeToString()),
+                ))
+            }
+            "crash" -> throw RuntimeException("asked for")
+            else -> throw ExactError.code("E_ARGUMENTS", source)
+        }
+}
+
+val exactApp = exactExport(::Notes, "greeting", "addNote", "crash")
+`;
+}
+
+async function runLanguageWebLifecycle(fileName, makeSource, brokenSource, expectedCompileNeedle, expectKotlinPreload) {
+  const work = mkdtempSync(join(tmpdir(), `exact-appcode-${fileName.replace('.', '-')}-`));
+  const app = join(work, 'app');
+  const api = startApiServer();
+  let browser;
+  try {
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(app, 'app.json'), notesManifest(api.origin));
+    writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT);
+    writeFileSync(join(app, fileName), makeSource(api.origin, 'edit 0'));
+
+    browser = await suiteBrowser();
+    // 1. Standalone dev and release.
+    for (const mode of ['dev', 'release']) {
+      const siteDir = join(work, `site-${mode}`);
+      buildWeb(app, siteDir, mode === 'dev');
+      if (mode === 'release') {
+        const html = readFileSync(join(siteDir, 'index.html'), 'utf8');
+        expect(html).toMatch(/<link rel="preload" as="fetch" href="\/assets\/app\.[0-9a-f]{12}\.wasm" crossorigin>/);
+        if (expectKotlinPreload) {
+          expect(html).toMatch(/<link rel="modulepreload" href="\/assets\/exact-kotlin\.[0-9a-f]{12}\.mjs">/);
+        }
+      }
+      const site = serveSite(siteDir);
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      try {
+        await page.goto(site.url.href);
+        await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 0');
+        expect(api.shown).toContain('edit 0');
+
+        await page.getByTestId('add').click();
+        await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 milk');
+
+        await page.getByTestId('title').fill('bread');
+        await page.getByTestId('add').click();
+        await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 bread');
+
+        // Mid-write crash: exactly 1 write, E_UNKNOWN, and clean recovery on next write.
+        if (mode === 'dev') {
+          const writesBefore = api.notes.length;
+          api.setHoldNotes(true);
+          await page.getByTestId('title').fill('crashed-write');
+          await page.getByTestId('add').click();
+          await api.waitForNoteCount(writesBefore + 1);
+          await page.getByTestId('end').click();
+          await page.waitForFunction(() => document.querySelector('[data-testid="said"]')?.textContent?.includes('E_UNKNOWN'));
+          api.setHoldNotes(false);
+          expect(api.notes.slice(writesBefore)).toEqual(['crashed-write']);
+          await page.getByTestId('title').fill('after-crash');
+          await page.getByTestId('add').click();
+          await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 after-crash');
+
+          // Reload while a write is in flight: still only 1 write, clean session after reload.
+          const writesBeforeReload = api.notes.length;
+          api.setHoldNotes(true);
+          await page.getByTestId('title').fill('reloaded-write');
+          await page.getByTestId('add').click();
+          await api.waitForNoteCount(writesBeforeReload + 1);
+          await page.reload();
+          api.setHoldNotes(false);
+          await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 0');
+          expect(api.notes.slice(writesBeforeReload)).toEqual(['reloaded-write']);
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await page.context().close();
+        site.stop(true);
+      }
+    }
+
+    // 2. Coexistence beside app.ts in dev and release.
+    writeFileSync(join(app, 'app.contract'), COEXIST_NOTES_CONTRACT);
+    writeFileSync(join(app, 'app.ts'), 'export function tsDouble(n: number): number { return n * 2; }\n');
+    for (const mode of ['dev', 'release']) {
+      const siteDir = join(work, `coexist-${mode}`);
+      buildWeb(app, siteDir, mode === 'dev');
+      const site = serveSite(siteDir);
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      try {
+        await page.goto(site.url.href);
+        await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 0');
+        await page.waitForFunction(() => document.querySelector('[data-testid="ts"]')?.textContent === '4');
+        await page.getByTestId('bump').click();
+        await page.waitForFunction(() => document.querySelector('[data-testid="ts"]')?.textContent === '6');
+        await page.getByTestId('add').click();
+        await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 milk');
+        expect(errors).toEqual([]);
+      } finally {
+        await page.context().close();
+        site.stop(true);
+      }
+    }
+
+    // 3. exact dev web: edit reload + compile error leaves running app untouched + recovery.
+    writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT);
+    rmSync(join(app, 'app.ts'), { force: true });
+    const port = await freePort();
+    const dev = await startDevWeb(app, port);
+    try {
+      const page = await browser.newPage();
+      try {
+        await page.goto(`http://127.0.0.1:${port}/`);
+        await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 0');
+
+        writeFileSync(join(app, fileName), makeSource(api.origin, 'edit 1'));
+        await api.waitForShown('edit 1', 30000);
+        await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 1');
+
+        writeFileSync(join(app, fileName), brokenSource);
+        await dev.waitForLog(expectedCompileNeedle);
+        expect(await page.getByTestId('greeting').textContent()).toBe('edit 1');
+        expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
+        await page.getByTestId('add').click();
+        await page.waitForFunction(() => document.querySelector('[data-testid="reply"]')?.textContent === '201 milk');
+
+        writeFileSync(join(app, fileName), makeSource(api.origin, 'edit 2'));
+        await api.waitForShown('edit 2', 30000);
+        await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 2');
+      } finally {
+        await page.context().close();
+      }
+    } finally {
+      await dev.stop();
+    }
+  } finally {
+    await browser?.close();
+    api.stop();
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+test('app.c works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {
+  await runLanguageWebLifecycle(
+    'app.c',
+    notesAppC,
+    'EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting", "addNote", "crash");\nint bad(void) { return missing; }\n',
+    'compile app.c',
+    false,
+  );
+}, 120000);
+
+test.if(HAS_KOTLIN)('app.kt works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {
+  await runLanguageWebLifecycle(
+    'app.kt',
+    notesAppKt,
+    'import exact.app.*\nclass Notes(a: Boolean) : App { override suspend fun call(s: String, a: List<Value>, t: List<Table>): Value = missing }\nval exactApp = exactExport(::Notes, "greeting", "addNote", "crash")\n',
+    'compile app.kt',
+    true,
+  );
+}, 180000);

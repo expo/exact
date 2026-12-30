@@ -32,12 +32,13 @@ impl Packages {
 
     pub(super) fn can_register(&self) -> bool {
         !self.slots && self.mac_widgets.is_none() && !self.temporary_files
-            && !self.launch_file
+            && !self.mac_viewers && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
             && !self.reminder_paths && !self.notification_shows
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
+            && !self.has_module("ExactCalls")
             && !self.has_module("ExactLoginItem")
             && self.push_handlers.is_empty()
             && self.spotlight.is_none()

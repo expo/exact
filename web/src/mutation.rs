@@ -529,6 +529,7 @@ pub(crate) fn script(
         modules: !plan.modules.is_empty(),
         shares: crate::commands::sends_share(plan),
         ranges: crate::text_ranges::commits(plan),
+        permissions: commands.permission_send,
         timeouts: plan.has_timeouts(),
         pictures: plan.has_pictures(),
         split_reads: &split_reads,
@@ -619,6 +620,9 @@ pub(crate) fn script(
         }
         if transport.ranges {
             runtime.push_str(&crate::text_ranges::script(plan));
+        }
+        if transport.permissions {
+            runtime.push_str(&crate::world::permission::script(plan));
         }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), data_module, runtime)?
     };
@@ -714,8 +718,9 @@ pub(crate) fn script(
             }
         }
     }
+    let symbols = f.live_rows.borrow().symbols;
     if routed && !adoption.is_empty() && !variable_address {
-        adoption = crate::viewport_list::adopt_own_site(adoption, development)?;
+        adoption = crate::viewport_list::adopt_own_site(adoption, development, symbols)?;
     }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && platform && data_module;
@@ -847,16 +852,6 @@ pub(crate) fn script(
         runtime =
             events::replace_once(&runtime, "/*turn.equality*/", pick(!has_derives, equality))?;
     }
-    let mut definitions = String::new();
-    if has_derives {
-        definitions.push_str(equality);
-        definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
-        plan.facts
-            .derive_functions
-            .borrow()
-            .values()
-            .for_each(|b| definitions.push_str(b));
-    }
     crate::webmcp::turn(plan, &mut runtime)?;
     js.push_str(&crate::control_emission::compact(&runtime));
     let omit_dead_each = !development
@@ -952,7 +947,7 @@ pub(crate) fn script(
             row_hooks.after_patch,
         )?;
     }
-    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?)?;
+    dom = First::compare(&first, plan.facts.replies.patch(dom, cold_patch)?, symbols)?;
     if let Some(rebind) = row_hooks.rebind.take() {
         page.region_edits
             .push(Edit::at(head.len(), &row_hooks.binding, rebind));
@@ -996,6 +991,9 @@ pub(crate) fn script(
             "if(node._text.data!==value)node._text.data=value;",
             "previewText(node._text,value);",
         )?;
+    }
+    if routed && crate::routes::split::compact_sheets(plan) {
+        crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.
     crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut dom)?;
@@ -1097,6 +1095,7 @@ pub(crate) fn script(
         )?;
     }
     crate::routes::covered::wire(plan, &mut js)?;
+    crate::routes::split::watch_asks(plan, &mut js);
     // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
@@ -1124,6 +1123,18 @@ pub(crate) fn script(
     page.boot.tail_remove = tail_remove.map(|at| tail_length - "})();</script>".len() - at);
     page.viewport_activation = platform;
     census.handler_count(plan, census.emitted_handlers - emitted_start)?;
+    let view_code = shapes.runtime(plan, reached.len(), detached || module_url) + &view_functions;
+    let mut definitions = String::new();
+    if has_derives {
+        definitions.push_str(equality);
+        definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
+        let roots: &[&str] = if census.split_regions {
+            &[]
+        } else {
+            &[&head, &view, &view_code, &js, &boot_validation]
+        };
+        definitions.push_str(&crate::derive::emit_reachable_definitions(plan, roots));
+    }
     let mut insert_head = |at: usize, code: &str| {
         head.insert_str(at, code);
         page.region_edits
@@ -1133,7 +1144,6 @@ pub(crate) fn script(
     let maximum_code =
         crate::list_maximum::runtime(plan, development, crate::list_maximum::Carrier::Transaction);
     insert_head(maximum_start, &maximum_code);
-    let view_code = shapes.runtime(plan, reached.len(), detached || module_url) + &view_functions;
     let view_start = shape_start + definitions.len();
     let added = definitions.len() + view_code.len();
     page.boot.session += added + maximum_code.len();

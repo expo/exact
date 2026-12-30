@@ -18,9 +18,9 @@ mod support;
 use area::Seen;
 use device::{Pages, Screen, Step, Window};
 use exact_painted::{Part, Read, read_part};
-use exact_scene::Snapshot;
+use exact_scene::{ClipRect, Placed, ScrollExtent, Snapshot};
 use exact_uniform::{
-    Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Vectors, lower,
+    Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Texts, Vectors, lower,
 };
 use exact_uniform_text::BundledShaper;
 use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
@@ -431,20 +431,20 @@ fn every_device_draws_the_stored_picture() {
 fn every_device_covers_the_same_part_of_each_pixel() {
     each(all(), |screen, name, scale| {
         let size @ [width, height] = size(name, scale);
-        let page = page(&list(name), scale);
+        let mut page = page(&list(name), scale);
         let scrolled = scrolled(name, &page, scale);
         let mut all = vec![0; (width * height * 4) as usize];
         // Each box alone. Every other glyph is clear of the last, so two frames show them all.
         let mut frames = vec![vec![], vec![]];
         for mut item in page.items.iter().skip(1).cloned() {
             match &mut item {
-                Item::Quad(quad) => {
-                    quad.colour = [255; 4];
+                Item::Quad(index) => {
+                    page.quads[*index as usize].colour = [255; 4];
                     frames.push(vec![item]);
                 }
                 Item::Image(_) | Item::Gradient(_) => frames.push(vec![item]),
-                Item::Shadow(shadow) => {
-                    shadow.colour = [255; 4];
+                Item::Shadow(index) => {
+                    page.shadows[*index as usize].colour = [255; 4];
                     frames.push(vec![item]);
                 }
                 Item::Outlined(outlined) => {
@@ -459,17 +459,17 @@ fn every_device_covers_the_same_part_of_each_pixel() {
             }
         }
         for items in frames {
-            let (groups, fades) = (page.groups.clone(), vec![]);
             let drawn = screen.draw(
                 size,
                 [0; 3],
                 &Page {
                     items,
-                    groups,
-                    fades,
-                    apart: vec![],
-                    lacks: vec![],
-                    changes: vec![],
+                    quads: page.quads.clone(),
+                    images: page.images.clone(),
+                    gradients: page.gradients.clone(),
+                    shadows: page.shadows.clone(),
+                    groups: page.groups.clone(),
+                    ..Page::default()
                 },
                 &pictures(),
                 &scrolled,
@@ -605,6 +605,72 @@ fn feed() -> String {
          text \"Below\" font-size=13 color=\"#fff\"\n",
         cards.collect::<String>()
     )
+}
+
+/// A list with a field below it on a page of a height, as the keyboard leaves it.
+fn chat(height: u32) -> exact_plan::Plan {
+    let rows = (0..12).map(|nth| {
+        format!(
+            "          row padding=8 border-radius=8 flex-shrink=0 background-color=\"#fff\":\n            \
+             text \"Message {nth}\" font-size=15\n"
+        )
+    });
+    let page = format!(
+        "component Chat:\n  view:\n    \
+         column width=180 height={height} background-color=\"#efe9dd\":\n      \
+         box height=30 flex-shrink=0 background-color=\"#1c1b19\":\n        \
+         text \"Anna\" font-size=15 color=\"#fff\"\n      \
+         scroll flex-grow=1 flex-basis=0 min-height=0:\n        \
+         column padding=8 gap=8:\n{}      \
+         row padding=6 flex-shrink=0 border-top-width=1 border-color=\"#777\" background-color=\"#ffffffc0\":\n        \
+         text \"Write to Anna\" font-size=13\n",
+        rows.collect::<String>()
+    );
+    contract::compile(&page).unwrap()
+}
+
+/// So the page that the keyboard moves has the pixels of one that is laid out at each height.
+#[test]
+fn a_page_whose_boxes_are_placed_is_the_page_laid_out_so() {
+    // What the host's view has read already is kept from one height to the next.
+    let mut texts = Texts::default();
+    let mut read = |scene: &Snapshot| {
+        let read = texts.read(scene, Part::default()).unwrap();
+        page(&(read, Vectors::default()), 2)
+    };
+    let place = |scene: &Snapshot| {
+        let places = (0..scene.node_count()).map(|at| {
+            let node = scene.item_at(at).unwrap().node;
+            let clip = scene.row::<ClipRect>(node.node).map(|(clip, _)| clip);
+            let extent = scene.row::<ScrollExtent>(node.node);
+            Placed {
+                node: node.node,
+                frame: [node.x, node.y, node.width, node.height],
+                clip: clip.map_or([0.; 4], |clip| [clip.x, clip.y, clip.width, clip.height]),
+                content: extent.map_or(0., |(extent, _)| extent.height),
+            }
+        });
+        let read = exact_painted::read(scene).unwrap();
+        (
+            page(&(read, Vectors::default()), 2),
+            places.collect::<Vec<_>>(),
+        )
+    };
+    let mut shown = with_scene(chat(400), Snapshot::clone);
+    let first = read(&shown);
+    for height in [380, 301, 200, 333] {
+        let (page, places) = with_scene(chat(height), place);
+        assert!(read(&shown) != page, "{height}");
+        for placed in places {
+            shown.place(placed);
+        }
+        assert!(read(&shown) == page, "{height}");
+    }
+    let (_, places) = with_scene(chat(400), place);
+    for placed in places {
+        shown.place(placed);
+    }
+    assert!(read(&shown) == first);
 }
 
 /// Frames of a scroll, each of which copies what it can from the one before, are the page drawn in each
@@ -862,14 +928,15 @@ fn seeded_boxes_out_of_order_are_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_inner_curve_with_the_outer_radii_is_refused() {
     let fault = |page: &mut Page| {
-        let border = |item: &mut Item| match item {
-            Item::Quad(quad) if quad.hole != Default::default() => {
+        let border = |quad: &mut exact_uniform::Quad| {
+            if quad.hole != Default::default() {
                 quad.hole.corners = quad.outer.corners;
                 true
+            } else {
+                false
             }
-            _ => false,
         };
-        assert!(page.items.iter_mut().any(border));
+        assert!(page.quads.iter_mut().any(border));
     };
     refused("border", |_| (), fault);
 }
@@ -900,11 +967,9 @@ fn seeded_square_clip_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_gradient_two_pixels_along_its_line_is_refused() {
     let along = |page: &mut Page| {
-        for item in &mut page.items {
-            if let Item::Gradient(gradient) = item {
-                let [right, down, whole, part] = gradient.line;
-                gradient.line = [right, down, whole, part + 2 * (right + down)];
-            }
+        for gradient in &mut page.gradients {
+            let [right, down, whole, part] = gradient.line;
+            gradient.line = [right, down, whole, part + 2 * (right + down)];
         }
     };
     refused("gradient", |_| (), along);
@@ -914,10 +979,8 @@ fn seeded_gradient_two_pixels_along_its_line_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_shadow_a_pixel_low_is_refused() {
     let low = |page: &mut Page| {
-        for item in &mut page.items {
-            if let Item::Shadow(shadow) = item {
-                shadow.origin[1] += 1;
-            }
+        for shadow in &mut page.shadows {
+            shadow.origin[1] += 1;
         }
     };
     refused("shadow", |_| (), low);
@@ -934,10 +997,8 @@ fn seeded_opacity_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_picture_with_square_corners_is_refused() {
     let square = |page: &mut Page| {
-        for item in &mut page.items {
-            if let Item::Image(image) = item {
-                image.shape.corners = Corners::default();
-            }
+        for image in &mut page.images {
+            image.shape.corners = Corners::default();
         }
     };
     refused("picture", |_| (), square);
@@ -948,13 +1009,10 @@ fn seeded_picture_with_square_corners_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_picture_that_is_not_enlarged_is_refused() {
     let same = |page: &mut Page| {
-        let enlarged = |item: &&mut Item| matches!(item, Item::Image(it) if it.enlarged.is_some());
         let mut found = 0;
-        for item in page.items.iter_mut().filter(enlarged) {
-            if let Item::Image(image) = item {
-                image.enlarged = None;
-                found += 1;
-            }
+        for image in page.images.iter_mut().filter(|it| it.enlarged.is_some()) {
+            image.enlarged = None;
+            found += 1;
         }
         assert_eq!(found, 1);
     };

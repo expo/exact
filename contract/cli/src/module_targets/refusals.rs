@@ -40,6 +40,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
     },
     AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::window_rotors,
+        site: |sites| sites.window_rotors,
+        message: "cannot offer `-exact-rotor` on a virtualized list. Remove `-exact-rotor`, or on macOS omit `virtualized=true` and the size estimate (`estimated-item-height` or `estimated-item-width`)",
+    },
+    AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::list_rotors,
         site: |sites| sites.list_rotors,
@@ -436,7 +442,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if package != CLIPBOARD {
         return None;
     }
-    if operation == local::clipboard::READ_IMAGE && !matches!(target, "ios" | "macos") {
+    if operation == local::clipboard::READ_IMAGE && matches!(target, "android" | "windows") {
         return Some(local::clipboard_image_refusal(target));
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {

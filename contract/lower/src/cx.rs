@@ -12,8 +12,9 @@ use crate::theme::rows::{Left, Row};
 use crate::var_tokens::Noted as NotedDesign;
 use contract_syntax::Span;
 use exact_forma as forma;
+use exact_kernel_style::style::relative::Unit;
 use exact_kernel_style::style::{GridLine, GridPlacement};
-use exact_kernel_style::{StyleId, StyleProps, StyleValue, StyleValueError};
+use exact_kernel_style::{RowValue, StyleId, StyleProps, StyleValue, StyleValueError};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -49,6 +50,9 @@ pub struct LowerOptions {
     pub ios_target: bool,
     /// Admit web-only handlers during a web build or language check.
     pub web_target: bool,
+    /// The page finds the element of each ID reference in the browser (`web_mounted_references`),
+    /// so a `dialog` can hold a shared body that has an `id`. Takes effect with `web_target`.
+    pub web_mounted_references: bool,
     /// The routes to check a named path against, if a path can open another one of them.
     pub reserved_routes: Option<exact_route::Table>,
     /// Declared package views for this compilation, keyed by tag.
@@ -312,6 +316,35 @@ fn check_extent(row: StyleId, text: &str) -> Result<(), StyleValueError> {
     }
 }
 
+/// The largest font size, in pixels (`exact_core::style_ir::range::FONT_SIZE_END`).
+const FONT_SIZE_END: f32 = 3_355_443.;
+/// The largest binary32 number of pixels that the engine's sixty-fourths hold in 32 bits.
+const LENGTH_END: f32 = 33_554_430.;
+
+/// Refuse a value that `probe` holds in `row` and the engine does not: the app would not start.
+fn check_range(row: StyleId, probe: &StyleProps) -> Result<(), StyleValueError> {
+    use StyleId::*;
+    let end = match row {
+        FontWeight if (1..=1000).contains(&probe.font_weight) => return Ok(()),
+        FontWeight => return Err(StyleValueError::OutOfRange { style: row }),
+        FontSize => FONT_SIZE_END,
+        RowGap | ColumnGap | LineHeight | BorderWidthTop | BorderWidthRight | BorderWidthBottom
+        | BorderWidthLeft => LENGTH_END,
+        _ => return Ok(()),
+    };
+    let pixels = match (probe.relative.get(row), probe.get(row)) {
+        // The root's size is the reader's; a browser's own is 16 pixels.
+        (Some((Unit::Rem, n)), _) => n * 16.,
+        (None, RowValue::Number(n)) => n as f32,
+        (None, RowValue::LineHeight(exact_kernel_style::LineHeight::Length(n))) => n,
+        _ => return Ok(()),
+    };
+    if pixels > end {
+        return Err(StyleValueError::OutOfRange { style: row });
+    }
+    Ok(())
+}
+
 /// The fewest tracks of one axis that hold an item, however many of them the container's template
 /// gives.
 fn placement_extent(GridPlacement { start, end }: &GridPlacement) -> u32 {
@@ -365,6 +398,7 @@ impl StyleValidationCache {
 
                     probe.set_dynamic(row, value)?;
                     check_extent(row, &n.to_string())?;
+                    check_range(row, probe)?;
                     self.numbers.insert(key);
                 }
             }
@@ -376,6 +410,7 @@ impl StyleValidationCache {
                         None => probe.set_dynamic(row, value)?,
                     }
                     check_extent(row, text)?;
+                    check_range(row, probe)?;
                     valid.insert(text.as_ref().into());
                 }
             }

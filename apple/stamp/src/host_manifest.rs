@@ -182,11 +182,15 @@ pub struct HostTemplate {
     #[serde(default)]
     pub show_picker: bool,
     #[serde(default)]
+    pub date_metrics: bool,
+    #[serde(default)]
     pub url_results: bool,
     #[serde(default)]
     pub scroll_phase_and_flash: bool,
     #[serde(default)]
     pub vertical_text: bool,
+    #[serde(default)]
+    pub vertical_selection: bool,
     #[serde(default)]
     pub gesture_bridge: bool,
     #[serde(default)]
@@ -219,13 +223,15 @@ pub struct HostTemplate {
     pub symbols_id: Option<String>,
 }
 
+pub const PHONE: &str = "dev-phone";
+
 impl HostTemplate {
     pub fn supports_copy_text(&self, sdk: SdkTarget) -> bool {
         self.clipboard_writer
             && self.flavor == "development"
             && matches!(
                 (sdk, self.id.as_str(), self.engine.as_str()),
-                (SdkTarget::Device, "dev-device", "core")
+                (SdkTarget::Device, "dev-device" | PHONE, "core")
                     | (SdkTarget::Simulator, "dev-sim", "interim")
             )
     }
@@ -418,8 +424,31 @@ impl HostPackManifest {
         allow_unpinned_host_pack: bool,
         sdk: SdkTarget,
     ) -> Result<VerifiedHost, StampError> {
+        Self::verify_for_launch(
+            host_pack_dir,
+            expected_commit,
+            allow_unpinned_host_pack,
+            sdk,
+            false,
+        )
+    }
+
+    pub(crate) fn verify_for_launch(
+        host_pack_dir: &Path,
+        expected_commit: Option<&str>,
+        allow_unpinned_host_pack: bool,
+        sdk: SdkTarget,
+        phone: bool,
+    ) -> Result<VerifiedHost, StampError> {
         let path = manifest_entry(host_pack_dir, HOST_MANIFEST_REL_PATH)?;
         let mut manifest = Self::load_metadata_only(&path)?;
+        // Never fall back between an ordinary template and one that can take live saves.
+        manifest.hosts.retain(|host| (host.id == PHONE) == phone);
+        check!(
+            !phone || !manifest.hosts.is_empty(),
+            "stamp.invalid-template",
+            "This host pack lacks phone saves. Run exact update or rebuild the device pack."
+        );
         let core = expected_commit.unwrap_or(&manifest.commit);
         let unpinned_host_pack = manifest.commit != core;
         check!(
@@ -525,9 +554,11 @@ impl HostPackManifest {
                 clipboard_writer: true,
                 clipboard_pictures: true,
                 show_picker: true,
+                date_metrics: true,
                 url_results: true,
                 scroll_phase_and_flash: true,
                 vertical_text: true,
+                vertical_selection: true,
                 gesture_bridge: true,
                 svg_vectors: true,
                 images: true,

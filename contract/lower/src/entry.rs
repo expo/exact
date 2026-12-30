@@ -373,6 +373,15 @@ fn lower_for_port_tier(
             next = inline;
             continue;
         }
+        // Dropping an arm can make a shared component expand once per call.
+        // Compare bytes only if those copies add nodes. A region can cost more than a node.
+        let (before, after) = (&full.output.0, &lowered.output.0);
+        if after.component_uses.len() < before.component_uses.len()
+            && after.nodes.len() > before.nodes.len()
+            && after.encode().len() > before.encode().len()
+        {
+            return Ok(full.output);
+        }
         if let Some(captured) = capture_out {
             captured.delays = own.delays;
         }
@@ -522,7 +531,13 @@ fn lower_expanded<'a>(
     }
     // Collection origins keep both arms.
     let ordinary = origin.is_none();
-    let excluded = full_ex.folded_arms || full_ex.decided_arms;
+    // Removing a call or changing who owns a declaration can make separate copies cheaper.
+    let excluded = full_ex.folded_arms
+        || full_ex.excluded_calls
+        || full_ex.decided_arms
+            && selective
+                .as_ref()
+                .is_none_or(|p| p.has_constant_condition());
     let reusable = !full_ex.too_large && full_ex.decided_arms && full_ex.owning_arms;
     let retry = (ordinary && excluded).then(|| options.clone());
     let undecided =
@@ -849,4 +864,39 @@ pub(super) fn lower_origin(
     )?;
     let (plan, bytes) = origin.encode(plan)?;
     Ok((LoweredPlan::Collection(plan, bytes), sites))
+}
+
+#[test]
+fn pruning_keeps_a_shared_body_when_its_copies_are_larger() {
+    for calls in [1, 3, 32] {
+        let tiles = "      Tile(visible=true, forecast=false)\n".repeat(calls);
+        let source = format!(
+            r#"component App
+  view
+    column
+{tiles}component Tile(visible: bool, forecast: bool)
+  state pending = true
+  view
+    column
+      if visible && forecast:
+        Forecast()
+      else:
+        text "Today"
+component Forecast
+  state width = 12
+  view
+    column width=width
+      text "Later"
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        let plan = lower_at_tier(&checked, &analysis, None, ComponentTier::Frames).unwrap();
+        assert_eq!(plan.strings.iter().any(|s| s == "Later"), calls == 32);
+        assert_eq!(
+            plan.nodes.len(),
+            if calls == 32 { 5 } else { 2 * calls + 1 }
+        );
+    }
 }

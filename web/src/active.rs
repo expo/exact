@@ -170,7 +170,7 @@ fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::cens
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);
         if binding.kind == BindingKind::Prop && binding.id == prop as u16 {
-            census.record(format!("binding {}", id.0), "script");
+            census.record(crate::census::binding_key(NodesId(node), id), "script");
         }
     }
 }
@@ -193,7 +193,7 @@ impl Active {
             if crate::projection::props::fixed_markup(plan, &node, &binding)
                 || plan.facts.local_actions && !depends_on_route(plan, binding.expr)
             {
-                census.record(format!("binding {}", id.0), "markup");
+                census.record(crate::census::binding_key(site, id), "markup");
                 continue;
             }
             match self.binding(plan, &node, &binding) {
@@ -555,7 +555,7 @@ impl Active {
                 !plan.disabled_fieldsets().is_empty(),
                 plan.popover_toggles(),
                 cold.inert,
-                plan.facts.route_options.hosted,
+                crate::projection::props::idref::field::mount(plan),
             ));
         }
         let mut attribute_writer = "";

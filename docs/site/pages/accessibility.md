@@ -332,9 +332,9 @@ On both hosts, it cannot send VoiceOver or TalkBack to a heading or a button. To
 
 The hosts move the screen reader themselves when a screen changes:
 
-- **iOS:** opening a sheet moves VoiceOver into it. Closing it returns to the element that opened it, and scrolls that row back into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
+- **iOS:** opening a sheet moves VoiceOver into it. When the sheet closes, VoiceOver returns to the opener if it is still available and scrolls its row into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. If folding the phone hides a pane, VoiceOver can still reach any dialog or banner that stays on screen. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
 - **Android:** TalkBack goes to the first item of a new sheet. Each screen remembers where TalkBack was and returns there when you come back.
-- **Linux:** closing a dialog returns focus to the control that opened it.
+- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
 `tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts it without effect.
@@ -424,27 +424,30 @@ component App:
 
 ### Let VoiceOver move between some rows of a list
 
-On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor that moves between the rows you choose. Here a person can go from one missed answer to the next:
+On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor. Here a person can move between missed answers while ordinary swipes still visit every answer.
+
+On iOS a virtualized list can scroll to an answer it has yet to show. In this example, Next from B scrolls to C at index 1,500 and Previous returns to B. On macOS, omit `virtualized=true` and `estimated-item-height=44` to mount all the rows.
 
 ```contract
 component App:
-  state rows: string[4] = ["A", "B", "C", "D"]
-  state missedIds: string[4] = ["A", "C"]
-  state picked = ""
+  state rows: string[2000] = range(2000).map(i => i == 0 ? "A" : i == 1 ? "B" : i == 1500 ? "C" : `Answer ${i}`)
+  state missedIds: string[3] = ["C", "A", "B"]
+  state picked = "none"
   action choose(id: string):
     picked = id
   view:
     column:
-      list id="answers" height=240 -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
+      list id="answers" height=240 virtualized=true estimated-item-height=44 -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
         for row in rows key=row:
           button row press=choose(row) height=44
       text picked
 ```
 
-- `name` is a nonempty string literal. `keys` is a list of strings that match the `key` of each row, so the row keys must be strings too.
-- The rotor follows the order of the rows in the list, not the order of `keys`. When no row matches, VoiceOver does not offer the entry.
-- Moving to a row does not press it. In a row with several controls, VoiceOver goes to the first one.
-- Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row. It also refuses `virtualized=true`, so leave that out.
+- Give `name` a nonempty string literal. Use stable string keys for the rows and put the keys you want in `keys`.
+- The rotor follows display order and skips hidden rows. If no key matches, VoiceOver omits the entry.
+- Moving to a row leaves the selection alone and never presses a button. In a row with several controls, VoiceOver goes to the first one.
+- If you move or delete a match while the list scrolls, the search stops. Swipe again to search the updated list. You can append a page of other answers without interrupting the search.
+- Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row.
 - The web, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
 
 ## Actions beyond a press
@@ -508,9 +511,30 @@ Keep controls and clocks outside the selectable text.
 Have `press` replace the selectable paragraphs or change their text. If the
 next page takes time to load, keep the current paragraphs in place until
 the new ones are ready. iOS gets one notification when the new page
-appears. Put its first line first in reading order. If you mount pages
-ahead of time, set `aria-hidden=true` on each inactive page and clear it
-when that page comes into view.
+appears. Put its first line first in reading order.
+
+If you mount pages ahead of time, set `aria-hidden=true` on each inactive
+page. Bind each page's position and `aria-hidden` to the same state so
+they change together. On a phone narrower than 600 points, this reader
+keeps page 3 off screen to the right. When it replaces page 2, both
+paragraphs on page 3 enter reading order. The other article and its Next
+button leave reading order.
+
+```contract
+component App:
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    column padding=24:
+      article user-select="text" aria-hidden=(page == 3) position="absolute" left=(page == 3 ? -600 : 24) top=40 width=300:
+        text `Page ${page}`
+        text `Last line of page ${page}`
+        button "Next page" press=nextPage -exact-accessibility-action="page-next"
+      article user-select="text" aria-hidden=(page < 3) position="absolute" left=(page < 3 ? 600 : 24) top=40 width=300:
+        text "Page 3"
+        text "Last line of page 3"
+```
 
 On macOS, Android, the web, Linux and Windows, omit
 `-exact-accessibility-action` and keep the button for manual turns.

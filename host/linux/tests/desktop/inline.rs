@@ -14,6 +14,7 @@ fn span(start: usize, end: usize) -> Span {
         start: start as i32,
         end: end as i32,
         hears: true,
+        crosses: false,
         paint: Paint {
             background_light: 0xff,
             top: 1.,
@@ -114,10 +115,10 @@ fn the_pointer_leaves_one_line_of_an_element_for_the_next() {
         vec![],
     ];
     for next in steps {
-        crossing(&tx, &mut under, next);
+        crossing(&tx, &mut under, next, |_, _, _| None);
     }
     let heard = rx.try_iter().map(|action| match action {
-        Action::Hover(t, at) if t == FIRST => at,
+        Action::Hover(t, at, None) if t == FIRST => at,
         _ => panic!("only the element hears"),
     });
     let expected = [Some([40., 0., 30., 18.]), Some([0., 20., 60., 18.]), None];

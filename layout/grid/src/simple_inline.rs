@@ -1,5 +1,5 @@
 //! Synchronous cold inline fast path for horizontal sparse-row CSS Grids with
-//! definite inline size and fixed/flexible columns (no auto-repeat, no
+//! definite inline size and fixed/flexible columns (no `auto-fit`, no
 //! `fr` rows that share space, no baselines, no out-of-flow children).
 mod patch;
 mod placer;
@@ -9,6 +9,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use crate::repeat::{columns_in, grid_columns, has_columns};
 use crate::sizing::{finalize_simple_tracks, AxisSizing};
 use crate::style::ContentAlign;
 use crate::tracks::{unit, Breadth, FrRemainder, SmallBuf, Track, ONE_FR};
@@ -17,15 +18,14 @@ use placer::{search_cells, Cell, Placer};
 use room::{leaves_room, room_for_only_column};
 use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, fits_unwrapped,
-    follows_content, grid_columns, grow_flexible_track, init_simple_cols,
-    insert_or_reuse_childless, is_simple_space, knows_image_widths, least_height, least_row_height,
-    least_width, max_content_sum, positioned_item_offset, record_grid_child_obs,
-    simple_item_geometry, solve_childless_item, widths_read, ItemNat, PlacedGridItem,
-    PrebuiltGuard,
+    follows_content, grow_flexible_track, init_simple_cols, insert_or_reuse_childless,
+    is_simple_space, knows_image_widths, least_height, least_row_height, least_width, limits_read,
+    max_content_sum, positioned_item_offset, record_grid_child_obs, simple_item_geometry,
+    solve_childless_item, widths_read, ItemNat, PlacedGridItem, PrebuiltGuard, Took,
 };
 use support::{by_order, has_equal_columns, is_square_tile, tiles_fill_rows, tiles_width};
 
-const MAX_SIMPLE_COLS: usize = 32;
+pub(crate) const MAX_SIMPLE_COLS: usize = 32;
 const MAX_SIMPLE_ITEMS: usize = 4096;
 
 // Sparse placement advances in row order. Dense placement starts at the
@@ -169,7 +169,7 @@ fn only_flexible_row(style: &BoxStyle, row: usize) -> bool {
 #[inline]
 pub(crate) fn plain_item(info: &NodeInfo<'_>) -> bool {
     let style = info.style;
-    matches!(style.position, Position::Static | Position::Relative)
+    in_flow(style)
         && style.writing == Writing::default()
         && style.block.is_none()
         && !info.has_text
@@ -512,12 +512,11 @@ pub(crate) fn try_answer_cold_grid(
         || info.has_leaf
         || tree.text_style(node).properties.is_some()
         || s.grid_container.projected_subgrid
-        || s.grid_container.auto_repeat[0].is_some()
         || s.grid_container.auto_repeat[1].is_some()
         || s.grid_container.auto_flow.axis != GridFlowAxis::Row
         || s.grid.columns.len() > MAX_SIMPLE_COLS
         // The general solver's records of the items let later edits stop at more of them.
-        || s.grid.columns.is_empty() && cold.edits()
+        || !has_columns(s) && cold.edits()
     {
         cold.note_misfit(node);
         return None;
@@ -545,6 +544,10 @@ pub(crate) fn try_answer_cold_grid(
         let QuestionKind::Intrinsic(input) = kind else {
             unreachable!()
         };
+        if s.grid_container.auto_repeat[0].is_some() {
+            cold.note_misfit(node);
+            return None;
+        }
         let enough = cold.take_enough(input);
         return try_answer_cold_grid_intrinsic(
             input, ctx, s, kids, &geom, calc, enough, cold, budget,
@@ -552,7 +555,11 @@ pub(crate) fn try_answer_cold_grid(
     };
     let basis_x = geom.basis[0]?;
     let (implicit, mut more_tracks);
-    let mut columns = grid_columns(s);
+    let mut filled = Vec::new();
+    let Some(mut columns) = columns_in(s, &geom, calc, &mut filled) else {
+        cold.note_misfit(node);
+        return None;
+    };
     let mut ncols = columns.len();
 
     // 1. Initialize and verify explicit column tracks.
@@ -731,14 +738,18 @@ pub(crate) fn try_answer_cold_grid(
     }
 
     if any_auto_min_col {
-        for it in items.iter() {
+        for it in items.iter_mut() {
             let (c0, c1) = (usize::from(it.col_start), usize::from(it.col_end));
             // What several flexible columns would share has not been added to them.
             let shares = |t: &&Track| t.min == Breadth::Auto && matches!(t.max, Breadth::Flex(_));
             let shared = || cols[c0..c1].iter().filter(shares).count() > 1;
             let asked = c1 - c0 == 1 && any_auto_col || c1 - c0 > 1 && !shared();
             if !asked {
-                check_auto_min_col(ctx, it.node, c0, c1, cols, col_gap, sp.env, cold, budget)?;
+                let (node, env) = (it.node, sp.env);
+                let most = check_auto_min_col(ctx, node, c0, c1, cols, col_gap, env, cold, budget)?;
+                // Over several columns, or in one of a given minimum, its content is not read. An
+                // empty item has none that an edit could change.
+                it.most = most.filter(|_| c1 - c0 == 1 && (it.has_kids || it.is_leaf));
             }
         }
     }
@@ -1009,6 +1020,14 @@ pub(crate) fn try_answer_cold_grid(
         }
     }
 
+    // The share of the content, which gives the grid its height.
+    let share = |row: &Track| {
+        let height = i64::from(row.limit().raw());
+        FrRemainder::default().expand(height, factor, factor, row.base)
+    };
+    if let Some(row) = flexible {
+        rows[row].limit = Some(share(&rows[row]));
+    }
     if let Some(row) = fills {
         let gaps = i64::from(row_gap.raw()) * (nrows as i64 - 1);
         let content = gaps + rows.iter().map(|t| i64::from(t.limit().raw())).sum::<i64>();
@@ -1024,12 +1043,14 @@ pub(crate) fn try_answer_cold_grid(
         }
         rows[row].limit = Some(unit(height));
     }
-    if let Some(row) = flexible {
-        let row = &mut rows[row];
-        let height = i64::from(row.limit().raw());
-        let share = FrRemainder::default().expand(height, factor, factor, row.base);
-        // What the rounding leaves goes to the automatic rows, not to this one.
-        (row.base, row.limit, row.max) = (share, Some(share), Breadth::Fixed(share));
+    // The row takes its share of that height again. What this rounds off goes to the rows that
+    // stretch, which no longer differ from the others here.
+    if let Some(row) = flexible.map(|row| &mut rows[row]) {
+        if share(row) < row.limit() {
+            cold.note_misfit(node);
+            return None;
+        }
+        row.base = row.limit();
     }
 
     // 5. Finalize row heights and positions (matching `AxisSizing`).
@@ -1189,7 +1210,7 @@ pub(crate) fn try_answer_cold_grid(
                 }
             };
             let node = (it.node, &cinfo);
-            insert_or_reuse_childless(ctx.arena, cold, slot, node, &fgeo.space, solved)
+            insert_or_reuse_childless(ctx, cold, slot, node, &fgeo.space, solved)
         };
 
         let Some((offset, flow)) = positioned_item_offset(&fgeo, cs, child.size, calc) else {
@@ -1219,7 +1240,9 @@ pub(crate) fn try_answer_cold_grid(
         if rec_obs {
             let reads_content = !matches!(it.nat, ItemNat::Unmeasured);
             let widths = if it.leaves_room {
-                Some((None, false))
+                Some((None, Took::Both))
+            } else if let Some(most) = it.most.filter(|_| !fitted) {
+                limits_read(most, cs, calc)
             } else {
                 widths_read(it.widths, cs, col_w, calc)
             };

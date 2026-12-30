@@ -60,12 +60,16 @@ mod least_sizes;
 mod left_waiting;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
+#[path = "edited_and_fresh/measured_anew.rs"]
+mod measured_anew;
 #[path = "edited_and_fresh/natural_heights.rs"]
 mod natural_heights;
 #[path = "edited_and_fresh/new_heights.rs"]
 mod new_heights;
 #[path = "edited_and_fresh/order.rs"]
 mod order;
+#[path = "edited_and_fresh/own_alignment.rs"]
+mod own_alignment;
 #[path = "edited_and_fresh/percent_of_vertical_text.rs"]
 mod percent_of_vertical_text;
 #[path = "edited_and_fresh/random.rs"]
@@ -80,8 +84,12 @@ mod scene;
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
 mod shown_items;
+#[path = "edited_and_fresh/shown_lines.rs"]
+mod shown_lines;
 #[path = "edited_and_fresh/sidebars.rs"]
 mod sidebars;
+#[path = "edited_and_fresh/sticky.rs"]
+mod sticky;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/unloaded_images.rs"]
