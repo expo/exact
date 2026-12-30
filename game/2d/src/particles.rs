@@ -126,12 +126,6 @@ impl Sprites {
         }));
         self.particle_layers()
     }
-    pub(crate) fn particle_batch(&self, batch: Batch, blend: Blend) -> Batch {
-        match &self.extras {
-            Some(e) => e.batch(batch, blend),
-            None => batch,
-        }
-    }
 }
 fn checked<T>(value: Result<T, exact_game_fx::Refusal>) -> T {
     value.unwrap_or_else(|r| refusal::particle(r.code, r.effect, r.field, r.fix))
@@ -528,9 +522,12 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
             self.scopes.remove(scope_at);
         }
     }
-    fn batch(&self, batch: Batch, blend: Blend) -> Batch {
+    fn draw(&self, pass: &mut Pass<'_>, batch: Batch, blend: Blend) {
         let pipelines = self.pipelines.expect("registered particles");
-        batch.counted(pipelines[usize::from(blend == Blend::Add)], 6)
+        pass.draw(batch.counted(pipelines[usize::from(blend == Blend::Add)], 6));
+    }
+    fn particles(&self) -> Option<[PipelineId; 2]> {
+        self.pipelines
     }
     fn until(&self, view: ViewId) -> Option<Tick> {
         self.scopes

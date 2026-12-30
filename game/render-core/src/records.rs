@@ -383,12 +383,14 @@ impl Store {
 
     /// The clip slot encoded on the record at draw-order position `at`.
     pub(crate) fn order_clip(&self, at: u32) -> u32 {
+        self.record_at(at).clip
+    }
+
+    /// The record at draw-order position `at`.
+    pub(crate) fn record_at(&self, at: u32) -> &Record {
         let index = u32::from_le_bytes(self.order.get(at).try_into().expect("an order entry"));
-        self.rows[index as usize]
-            .as_ref()
-            .expect("an ordered row")
-            .record
-            .clip
+        let row = self.rows[index as usize].as_ref();
+        &row.expect("an ordered row").record
     }
 
     /// The pose slot of the record instance `at` of the draw order draws, which
