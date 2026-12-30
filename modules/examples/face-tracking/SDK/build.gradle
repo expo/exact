@@ -1,0 +1,8 @@
+plugins {
+    id 'java-library'
+}
+dependencyLocking { lockAllConfigurations() }
+
+dependencies {
+    runtimeOnly 'com.google.mediapipe:tasks-vision:0.10.29!!'
+}

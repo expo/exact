@@ -291,3 +291,38 @@ fn android_visibility_checks_the_values_written_to_state() {
         "{refusal}"
     );
 }
+
+#[test]
+fn only_a_transition_on_a_box_with_a_list_selects_the_android_player() {
+    for (node, selected) in [
+        (r#"box transition="transform 1s""#, false),
+        (
+            r#"column:
+      box transform="skewX(10deg)"
+      svg width=100 height=100 transform="skewX(10)" transition="transform 1s":
+        rect width=10 height=10"#,
+            false,
+        ),
+        (
+            r#"box transform="skewX(10deg)" transition="transform 1s" animation="none""#,
+            true,
+        ),
+        (
+            r#"svg width=100 height=100 transform="skewX(10)" transition="transform 1s, rotate 1s":
+      rect width=10 height=10"#,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {node}\n")).unwrap();
+        assert_eq!(
+            super::answer(&plan, "--has-list-transitions"),
+            Some(selected),
+            "{node}"
+        );
+        assert!(
+            !crate::android_presenter_refusals(&plan)
+                .any(|gap| gap.key == "host.android.transition.transform"),
+            "{node}"
+        );
+    }
+}

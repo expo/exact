@@ -35,7 +35,7 @@ pub struct ColumnLink {
     /// where the value was of another kind and the column is unset.
     pub publish: Publish,
     /// What a name of a field's `decorationStyles` table paints.
-    #[cfg(exact_field_decorations)]
+    #[cfg(any(exact_field_decorations, feature = "field-decorations"))]
     pub decoration: fn(&Plan, &str, &str) -> Option<[u32; 5]>,
     #[cfg(exact_inline_atoms)]
     pub atoms: crate::AtomLink,
@@ -86,7 +86,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         line: unset_line,
         ..link(exact_num::push_js)
     },
-    #[cfg(exact_field_decorations)]
+    #[cfg(any(exact_field_decorations, feature = "field-decorations"))]
     decoration: |_, _, _| None,
     #[cfg(exact_inline_atoms)]
     atoms: crate::AtomLink::NONE,
@@ -121,7 +121,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
 
 // Validate before JSON encoding can turn a non-finite offset into null.
 // A bad record unsets just this column and leaves the editor's value intact.
-#[cfg(any(test, exact_field_decorations))]
+#[cfg(any(test, exact_field_decorations, feature = "field-decorations"))]
 fn decoration_json(record: &exact_plan::Value) -> Option<String> {
     use core::fmt::Write;
     use exact_plan::{value::quote_json, Value};
@@ -172,7 +172,7 @@ fn publish(
         Some(Value::Option(None)) => None,
         other => other,
     };
-    #[cfg(exact_field_decorations)]
+    #[cfg(any(exact_field_decorations, feature = "field-decorations"))]
     if column == crate::vocab::PropId::Decorations as u16 {
         let json = value.and_then(decoration_json);
         let paint = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
