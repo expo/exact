@@ -514,3 +514,80 @@ fn editor_steps_belong_to_the_visit_that_opened_them() {
         assert_eq!(engine.url(), list);
     }
 }
+
+#[test]
+fn replacing_a_covered_visit_keeps_the_author_draft() {
+    let mut engine = visit_engine(
+        r#"
+routes nav:
+  library "/" Library:
+    preview "/preview" Preview:
+      author "/author" Author
+    saved "/saved" Saved
+
+component App:
+  view:
+    main:
+      outlet
+
+component Library:
+  view:
+    text "Library"
+
+component Preview:
+  view:
+    text "Preview"
+
+component Saved:
+  view:
+    text "Saved" testId="saved"
+
+component Author:
+  state draft = ""
+  view:
+    scroll height=300 testId="profile":
+      input bind=draft aria-label="Draft" testId="input"
+      text draft testId="draft"
+"#,
+    );
+    engine.open("/author").unwrap();
+    let initial = engine.take_revision().unwrap().unwrap();
+    let [_, preview, author] = initial.entries.as_slice() else {
+        panic!("expected three visits")
+    };
+    ack(&mut engine, &initial);
+    post(&mut engine, "input", Some("kept"));
+    let profile = || Question::Find {
+        test_id: "profile".into(),
+    };
+    let before = engine.sync(profile()).unwrap();
+    assert_eq!(
+        engine.replace_covered(preview.visit, "/saved"),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.url(), "/author");
+    assert_eq!(engine.back_top_visit(), Some(author.visit));
+    assert!(matches!(before, Answered::Node(Some(_))));
+    assert_eq!(engine.sync(profile()).unwrap(), before);
+    assert_text(&mut engine, "draft", "kept");
+    let change = engine.take_revision().unwrap().unwrap();
+    let saved = change
+        .entries
+        .iter()
+        .find(|e| e.visit > author.visit)
+        .unwrap();
+    assert_eq!(saved.order, preview.order);
+    ack(&mut engine, &change);
+    assert_eq!(
+        engine.replace_covered(preview.visit, "/preview"),
+        Verdict::Accepted
+    );
+    assert!(engine.take_revision().unwrap().is_none());
+    for (url, visit) in [("/saved", Some(saved.visit)), ("/", None)] {
+        assert_eq!(engine.post(Event::Back), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(engine.url(), url);
+        assert_eq!(engine.back_top_visit(), visit);
+        present(&mut engine);
+    }
+}

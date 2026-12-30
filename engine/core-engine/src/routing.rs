@@ -587,6 +587,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Replace the active visit with `location`, resolving static redirects and minting a fresh
     /// visit ID when route, path parameter, or declared identity query changes (LLP 1212 D1/D3).
     pub fn replace(&mut self, location: &str) -> Verdict {
+        self.replace_with(location, exact_route::replace_entity)
+    }
+
+    /// Replace only `visit` below the selected stack's top. Capture its ID before
+    /// pushing the next screen. If it is gone or on top, leave the stack alone.
+    pub fn replace_covered(&mut self, visit: u64, location: &str) -> Verdict {
+        self.replace_with(location, |table, router, url, keys| {
+            exact_route::replace_covered(table, router, visit, url, keys)
+        })
+    }
+
+    fn replace_with(
+        &mut self,
+        location: &str,
+        replace: impl FnOnce(
+            &exact_route::Table,
+            Router,
+            &str,
+            &[&str],
+        ) -> (Router, Option<exact_route::Refusal>),
+    ) -> Verdict {
         let mut writes = Vec::new();
         let verdict = self.navigate(
             |routes, router| {
@@ -595,7 +616,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .iter()
                     .map(String::as_str)
                     .collect();
-                exact_route::replace_entity(
+                replace(
                     &routes.table,
                     router,
                     &routes.resolve_redirect(location),
