@@ -249,7 +249,7 @@ fn app_c_builds_runs_and_handles_extra_sources_zero_sources_export_star_and_mism
     .unwrap();
     let mut dummy_resolve = |p: &Path| Ok(p.to_path_buf());
     let CompiledCode::Plain(other_wasm) =
-        compile_code(&other_app, false, None, &mut dummy_resolve).unwrap()
+        compile_code(&other_app, None, false, None, &mut dummy_resolve).unwrap()
     else {
         panic!("expected plain wasm");
     };
@@ -267,7 +267,7 @@ fn app_c_builds_runs_and_handles_extra_sources_zero_sources_export_star_and_mism
     )
     .unwrap();
     let CompiledCode::Plain(extra_wasm) =
-        compile_code(&extra_app, false, None, &mut dummy_resolve).unwrap()
+        compile_code(&extra_app, None, false, None, &mut dummy_resolve).unwrap()
     else {
         panic!("expected plain wasm");
     };

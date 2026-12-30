@@ -145,6 +145,10 @@ pub(crate) struct Scope {
     pub(crate) component_def_has_slot: bool,
     pub(crate) enclosing_list: Option<std::rc::Rc<str>>,
     pub(crate) enclosing_kept: Option<std::rc::Rc<str>>,
+    /// A direct call appends writes to its caller's turn.
+    pub(crate) shared_stores: bool,
+    /// A caller of this action can lengthen a list that the action reads.
+    counts_steps: bool,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
@@ -164,6 +168,8 @@ struct Entry {
     condition_taken: Option<bool>,
     subject: Option<std::rc::Rc<printer::Subject>>,
     scalar: bool,
+    /// A closed literal or a reference to one. Reading it cannot fail or observe a write.
+    const_literal: bool,
     option: bool,
     option_tag: Option<bool>,
     failure: bool,
@@ -277,6 +283,7 @@ fn known(v: Value) -> Option<Entry> {
     Some(Entry {
         js: literal(&v)?,
         scalar: !option,
+        const_literal: true,
         option,
         option_tag: match &v {
             Value::Option(payload) => Some(payload.is_some()),

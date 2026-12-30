@@ -783,7 +783,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let inputs = Self::drawing_inputs_for(&self.core, key, self.platform_accent);
         self.draws.check_layout(key, inputs)?;
         #[cfg(exact_app_calls)]
-        self.draws.check_resources(key, &self.resources)?;
+        {
+            if let Some(session) = &self.core.session {
+                self.resources.observe(session);
+            }
+            self.draws.check_resources(key, &self.resources)?;
+        }
         Ok(())
     }
 
@@ -1201,6 +1206,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
 {
     fn take_draws(&mut self) -> Result<Vec<DrawRequest<Self::Capability>>, String> {
+        #[cfg(exact_app_calls)]
+        if let Some(session) = &self.core.session {
+            self.resources.observe(session);
+        }
         self.refresh();
         let Some(session) = &self.core.session else {
             return Ok(vec![]);

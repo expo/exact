@@ -162,6 +162,14 @@ impl Edit {
         Ok(Self::at(start + offset, source, body.into()))
     }
 
+    pub(crate) fn expand(&mut self, expansion: &crate::expr::fns::LiteralExpansion) {
+        self.range = expansion.position(self.range.start)..expansion.position(self.range.end);
+        expansion.rewrite(&mut self.source);
+        if let Change::Replace(body) = &mut self.change {
+            expansion.rewrite(body);
+        }
+    }
+
     pub(crate) fn shift(&mut self, start: usize, bytes: usize) {
         if self.range.start >= start {
             self.range.start += bytes;
@@ -470,6 +478,12 @@ fn navigate_handlers<'a>(
         .filter(|h| h.event == exact_plan::EventKind::Navigate)
 }
 
+/// Whether `handler`, or an action that it calls, writes the router.
+fn moves(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    let body = plan.action(handler.action).body;
+    plan.any_instruction(vec![body], |op| writes_router(plan, op))
+}
+
 pub(crate) fn forwards_link(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
     crate::expr::navigation_hints(
         &Plan::new(plan),
@@ -483,11 +497,8 @@ fn navigation(plan: &Plan, hints: &mut BTreeSet<String>) -> bool {
     let scope = Plan::new(plan);
     let mut redirects = false;
     for handler in navigate_handlers(plan) {
-        let body = plan.action(handler.action).body;
-        if exact_plan::bytecode::instructions(plan.code(body))
-            .flatten()
-            .any(|op| writes_router(plan, &op))
-        {
+        if moves(plan, handler) {
+            let body = plan.action(handler.action).body;
             redirects |= !crate::expr::navigation_hints(&scope, body, handler.args.len, hints);
         }
     }

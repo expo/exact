@@ -92,15 +92,17 @@ pub(crate) fn collection_product(
         ));
     }
     let collection = &compiled.plan;
-    reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
-        "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
+    let plan = collection.plan();
     let Some(account) = account_origin::select(dir, collection)? else {
+        reject_if!(exact_core_plan::native_tables::plan_uses_window_links(plan)
+            || exact_core_link::plan_uses_open_window(plan)
+            || !plan.route_windows.is_empty() =>
+            r#"A local macOS collection supports one window. Remove `target="_blank"`, named window targets and `openWindow`. Use a link in the current window."#);
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
             .map_err(|failure| format!("On macOS, {}", failure.message()));
     };
     let config = MacosAppConfig::load(dir)?;
-    let plan = collection.plan();
     let selected =
         crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;
@@ -137,7 +139,7 @@ pub(crate) fn collection_product(
     reject_if!(selected.hrefs =>
         "In the macOS account collection `{name}`, use an internal link with target=\"_blank\" and no press handler, or a button with openWindow.");
     reject_if!(selected.native_events
-        || selected.host_commands
+        || selected.non_scroll_commands(plan)
         || selected.custom_fonts
         || selected.archive_plan.ibex_carrier
         // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
@@ -147,7 +149,7 @@ pub(crate) fn collection_product(
         || selected.audio
         || selected.menus
         || selected.viewport =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
+        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
@@ -163,11 +165,19 @@ pub fn admit_plan(plan: &Plan, app_dir: &Path, is_origin: bool) -> AdmissionResu
     check_macos_plan(plan, app_dir, None, is_origin, true)
 }
 
-/// Opening a list at its end needs the scene consumer of placement requests, which only a
-/// standalone product with a captured session links (LLP 1172.002.001). Following later
-/// appends needs no consumer.
+/// Only standalone products with captured sessions can apply a strip's anchor
+/// corrections or open a list at its end (LLP 1070 H6, LLP 1172.002.001).
 pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), MacosAdmissionRefusal> {
-    if linked || !exact_core_plan::lists::starts_at_end(plan) {
+    if linked {
+        return Ok(());
+    }
+    if exact_core_plan::lists::uses_strip(plan) {
+        return Err(keyed(
+            "list.window-axis",
+            "Build a standalone Mac app without an origin to window a horizontal list, or omit `virtualized=true` and `estimated-item-width` to build every card.",
+        ));
+    }
+    if !exact_core_plan::lists::starts_at_end(plan) {
         return Ok(());
     }
     Err(keyed(

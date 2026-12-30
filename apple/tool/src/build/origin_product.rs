@@ -89,7 +89,12 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.piece == "account-origin" && plan.localized,
             "exact_wall_clock",
         ),
+        (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.root_settings, "exact_root_settings"),
+        (
+            plan.piece == "origin" && plan.restoration_state,
+            "exact_restoration_state",
+        ),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
     ]));
@@ -251,6 +256,7 @@ pub(super) fn account_archive<'a>(
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
         box_transforms: hooks.box_transforms,
+        list_transitions: hooks.list_transitions,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
         search_tokens: hooks.owner.search_tokens,
@@ -342,6 +348,11 @@ pub(super) fn command(
             "exact_box_transforms",
         ),
         (
+            hooks.list_transitions,
+            "-list-transitions",
+            "exact_list_transitions",
+        ),
+        (
             hooks.background_layers,
             "-background-layers",
             "exact_background_layers",
@@ -377,6 +388,11 @@ pub(super) fn command(
             "exact_button_subtitles",
         ),
         (selected.root_settings, "-settings", "exact_root_settings"),
+        (
+            hooks.state_only_scene,
+            "-restore",
+            "exact_restoration_state",
+        ),
         (selected.localized, "-localized", "exact_localized"),
         (selected.text_language, "-language", "exact_text_language"),
         (selected.box_edges, "-box-edges", "exact_box_edges"),

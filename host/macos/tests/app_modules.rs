@@ -122,11 +122,15 @@ fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
         assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains("SceneNativeViewContainer"));
+        assert!(swift.contains("MacNativePictures"));
+        assert_eq!(swift.contains("captureControlPage"), !release);
         assert!(selected.multi_window && swift.contains("extension SessionView: ExactRouteHost"));
         let (_, unrelated_swift) = emit_links(&select_for_plan(&unrelated, &cfg, release));
         assert!(!unrelated_swift.contains("extension SessionView: ExactRouteHost"));
         let (_, plain_swift) = emit_links(&select_for_plan(&plain, &cfg, release));
         assert!(!plain_swift.contains("ExactRouteHost"));
+        assert!(!plain_swift.contains("MacNativePictures"));
+        assert_eq!(plain_swift.contains("captureControlPage"), !release);
         assert!(!plain_swift.contains("exactModule") && !plain_swift.contains("NativeViewHost"));
     }
 }
@@ -248,7 +252,13 @@ fn menu_presentation_requires_a_module_and_an_authored_menu_or_control() {
     let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let choices = contract::compile(include_str!("select/app.contract")).unwrap();
     let menu = contract::compile(include_str!("menus/context.contract")).unwrap();
-    for (plan, eligible) in [(&plain, false), (&choices, true), (&menu, true)] {
+    let page = contract::compile(include_str!("menus/page.contract")).unwrap();
+    for (plan, eligible) in [
+        (&plain, false),
+        (&choices, true),
+        (&menu, true),
+        (&page, true),
+    ] {
         let mut selected = select_for_plan(plan, &cfg, true);
         assert!(!emit_links(&selected).1.contains("ExactMenuPresenter"));
         selected.archive_plan.app_modules = true;

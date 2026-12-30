@@ -305,6 +305,9 @@ pub(super) use start::work_session;
 #[cfg(feature = "signed-live")]
 use updates::live::{Control as DeliveryControl, Event as Update, Step};
 
+/// A frame reads the whole page, so pictures that come within so many milliseconds share one.
+const TOGETHER: f64 = 100.;
+
 pub(super) fn drive<const MOTION: bool, B: Backend>(
     mut host: B,
     mut interactions: Interactions,
@@ -405,6 +408,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut previous = None;
         let mut activated = false;
         let mut changed = false;
+        // Whether pictures came that no frame shows, and when the next frame for some of them is due.
+        let mut pictures = (false, 0.);
         #[cfg(feature = "commands")]
         let mut epoch = ticket.epoch();
         let mut draining = false;
@@ -587,6 +592,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             let palette = appearance::resolve(host.surface().engine.app_scheme(), seen.system);
+            if can_stage && pictures.0 && (!cache.loads() || clock() >= pictures.1) {
+                changed = true;
+            }
             let ground = if can_stage {
                 changed |= palette != displayed;
                 host.appearance(palette.dark, palette.system_accent)?;
@@ -659,6 +667,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             {
                 last_positions = positions;
                 changed = false;
+                pictures = (false, clock() + TOGETHER);
                 let scene = surface.view.snapshot;
                 let (rows, vectors) = surface
                     .media
@@ -911,7 +920,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 pending = Some((staged, sizes, outcomes, palette, next));
             }
             #[cfg(feature = "surfaces")]
-            if let Some(frame) = drawn.turn(host) {
+            if let Some(frame) = drawn.turn(host, palette, !can_stage && pending.is_some()) {
                 if frames.unbounded_send(Ok(frame)).is_err() {
                     return Ok(());
                 }
@@ -928,7 +937,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 action
             } else if draining {
                 break;
-            } else if let Some(deadline) = host.deadline() {
+            } else if let Some(deadline) = {
+                let shows = (pictures.0 && pending.is_none()).then_some(pictures.1);
+                host.deadline().into_iter().chain(shows).reduce(f64::min)
+            } {
                 match events.recv_timeout(Duration::from_secs_f64(
                     ((deadline - clock()) / 1000.).max(0.),
                 )) {
@@ -1074,7 +1086,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 Action::Image(url, serial, image) => {
                     cache.finish(url, serial, image);
-                    changed = true;
+                    let surface = host.surface();
+                    if let Some(media) = surface.media {
+                        cache.load(host.provider(), surface.view.snapshot, &media.images);
+                    }
+                    pictures.0 = true;
                     continue;
                 }
                 _ if pending.is_some() && !draining && !flushing => {

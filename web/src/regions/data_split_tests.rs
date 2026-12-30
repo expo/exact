@@ -385,6 +385,7 @@ fn routed_data_apps_share_authenticated_modules() {
                 std::fs::read_to_string(path).unwrap()
             };
             let shared = script(&regions["continuation"]);
+            assert!(!shared.contains("Couldn’t load the notes list. Retry"));
             assert!(
                 shared.contains("exact:kept:v1:"),
                 "share the saved reply key"
@@ -695,6 +696,38 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
         .unwrap();
     assert!(library.contains("set n($v){n=$v}"));
     assert!(routes["home"].contains("$.n++;return {read:$.read,value:(0,$.read)()}"));
+}
+
+#[test]
+fn a_table_moves_after_the_constants_it_names() {
+    let start = "export default function(r){const read=v=>v;const rows=[{decode:read,at:[read]}];return rows}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (library, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    assert!(
+        library.contains("const read=v=>v;const rows=[{decode:read,at:[read]}];return{rows}"),
+        "{library}"
+    );
+    assert!(routes["home"].ends_with("return $.rows}"));
+
+    // The table stays where what it names can have another value or stays itself, where it runs
+    // something, and where it is only a second name.
+    for stays in [
+        "let read=v=>v;read=r;const rows=[{decode:read}];",
+        "const read=[r];const rows=[{decode:read}];",
+        "const read=v=>v;const rows=[{decode:read()}];",
+        "const read=v=>v;const rows=[-read];",
+        "const read=v=>v;const rows=read;",
+    ] {
+        let start =
+            format!("export default function(r){{const shared=1;{stays}return [rows,shared]}}");
+        let modules = BTreeMap::from([("home", start.clone()), ("item", start)]);
+        let (library, _) = super::super::data_library::share(&modules, &[])
+            .unwrap()
+            .unwrap();
+        assert!(!library.contains("rows="), "{stays} {library}");
+    }
 }
 
 #[test]

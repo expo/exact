@@ -251,7 +251,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
         owner.snap_changes |= reloadable && !canvas && origin.is_none();
         owner.scroll_drag_start |= owner.scroll_drag_end;
-        owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
+        owner.element_scroll = !canvas && (owner.element_scroll || reloadable && origin.is_none());
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
         hooks.viewport = is_resident
@@ -874,7 +874,12 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
         if let Some(prefix) = origin_prefix {
-            let host = origin::HostCalls::of(native_input, native_hints, development && observed);
+            let host = origin::HostCalls::of(
+                native_input,
+                native_hints,
+                development && observed,
+                hooks.state_only_scene,
+            );
             host.bind(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
@@ -929,6 +934,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sources.swift(
             hooks.button
                 || hooks.field
+                || hooks.field_decorations
                 || hooks.select_control
                 || hooks.colour_scopes
                 || hooks.hrefs
@@ -940,7 +946,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sharing::emit(
             selected_inputs,
             sharing::Commands {
-                origin: origin_prefix.filter(|_| account),
+                origin: origin_prefix,
                 companion,
                 reveal: owner.element_scroll,
                 scheme: (scheme || reloadable) && !canvas && origin.is_none(),
@@ -1144,6 +1150,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
         }
+        hooks.link_control_focus(&mut sources, &mut header, &mut registry);
         hooks.emit(&mut registry);
         if origin.as_ref().is_some_and(|o| o.archive.widget_values) {
             header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");

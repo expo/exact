@@ -110,10 +110,9 @@ pub(super) fn split_drafts(
         }
         let rules = projection::props::install_rules(&selected_plan);
         let login = crate::control::submit::split_guard(&selected_plan);
-        let fns = crate::expr::fns::definitions(&selected_plan, &[&helpers, code, view]);
-        let view = format!(
-            "(()=>{{{rules}{login}{tables}{row_tables}{helpers}{fns}{code}return ({view});}})()"
-        );
+        let mut view = format!("{helpers}{code}return ({view});");
+        let fns = crate::expr::fns::definitions(&selected_plan, &mut view, |_| {});
+        let view = format!("(()=>{{{rules}{login}{tables}{row_tables}{fns}{view}}})()");
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);
     }
