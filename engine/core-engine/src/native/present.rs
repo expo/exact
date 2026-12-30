@@ -253,7 +253,8 @@ pub(in super::super) fn present<const SELECT: u32>(
             if <exact_scene::Transform as exact_scene::Side>::HAS_TEXT
                 && tr.transitions & exact_core_plan::presentation::LIST_TRANSITION != 0
             {
-                let functions = paint.and_then(|p| p.transform_list).unwrap_or("none");
+                let list = paint.and_then(|p| p.transform_list);
+                let functions = list.map_or("none", |list| list.text.as_ref());
                 insert(sides, tr, functions.to_owned());
             } else {
                 side(sides, tr);
