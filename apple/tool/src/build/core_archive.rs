@@ -361,6 +361,8 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_sizing_titles"),
         (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
+        (true, "exact_button_metrics"),
+        (true, "exact_date_metrics"),
         (true, "exact_multiple_dates"),
         (true, "exact_color_input"),
         (true, "exact_field_length"),

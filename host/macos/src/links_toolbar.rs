@@ -96,6 +96,7 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
     ]);
     swift_sources!(swift; selected.nav_chrome && selected.native_hints => [
         include_str!("../swift/NavigationCover.swift"),
+        optional(selected.fullscreen_toolbar, include_str!("../swift/FullscreenToolbar.swift")),
         optional(selected.archive_plan.bar_placement, include_str!("../swift/WindowToolbar.swift")),
         optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
         if selected.navigation_scroll && !selected.origin {
@@ -152,6 +153,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         r#"  let th = MacToolbarHost.of(host)
   syncNavigationScroll(host, snapshot, revision, th, whole: whole)
 "#,
+        optional(selected.fullscreen_toolbar, "  if whole && win.reservesWindowButtons { th.observeToolbar(win) }\n"),
         optional(header_select, "  defer { refreshToolbarSelects(win, snapshot, whole ? nil : changed) }\n"),
         optional(header_select && route_toolbars(selected), r#"  defer {
     for sheet in host.routeSheets.windows {

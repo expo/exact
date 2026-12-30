@@ -843,6 +843,14 @@ impl<
             let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            let pictures_only = !quiet
+                && !called
+                && commands.is_empty()
+                && work.iter().all(|item| item.capability.picture.is_some())
+                && mail
+                    .iter()
+                    .all(|item| matches!(item, Mail::Fetched(cap, _) if cap.picture.is_some()));
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -920,6 +928,12 @@ impl<
             }
             // The action after an answer.
             self.obey();
+            // A picture pass already requires another drain. Include ready replies
+            // before taking a revision, without waiting for workers or a new wake.
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            if pictures_only {
+                continue;
+            }
             // `take` leaves later changes in the engine while a frame waits.
             let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
