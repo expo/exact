@@ -158,6 +158,7 @@ object AndroidHybridRegressionTest {
         FontWeightAxisTest.run()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         ImageEventsTest.run()
+        ImageRoomTest.run()
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()

@@ -247,7 +247,7 @@ fn fills_block(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
         && tree.parent(node).is_none_or(|p| {
             matches!(
                 tree.style(p).display,
-                Display::Block | Display::FlowRoot | Display::InlineBlock
+                Display::Block | Display::FlowRoot | Display::InlineBlock | Display::TableCell
             )
         })
 }
@@ -389,10 +389,11 @@ pub fn measure_leaf_cached(
     ))
 }
 
-/// The content size of an image whose host gives its natural size and ratio, or whose source has no
-/// ratio. A size that is `None` follows from the other, or both are natural. Without a width or a
-/// height in its style, an image whose ratio is not that of its rounded natural size takes its
-/// width back from its height: that is left to the general solver.
+/// The content size of an image whose host gives its ratio, or whose source has no ratio. A size
+/// that is `None` follows from the other. If both are, they are natural, and an image without a
+/// natural size, such as an `svg` with a `viewBox`, is left to the general solver. So is one with a
+/// natural size and no width or height in its style whose ratio is not that of its rounded size: it
+/// takes its width back from its height.
 #[cold]
 pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
     let natural = src.measure([None; 2]).ok()?;
@@ -408,8 +409,11 @@ pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2])
     let parts = ratio_components(ratio, size);
     let given = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
     let is_plain = natural.valid([None; 2])
-        && (parts.is_some() || s.size.into_iter().any(given))
-        && natural.has_natural_size
+        && if natural.has_natural_size {
+            parts.is_some() || s.size.into_iter().any(given)
+        } else {
+            known != [None; 2]
+        }
         && natural.baseline.is_none()
         && natural.contributions == size.map(MinMaxSizes::fixed);
     if !is_plain {

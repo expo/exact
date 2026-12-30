@@ -36,3 +36,32 @@ fn a_box_with_another_display_and_position_has_the_width_of_its_new_content() {
         }
     }
 }
+
+/// A text with a ratio fills a table cell, as it does any other block container. It fits its content
+/// in a flex box or a grid, and follows what its container becomes or where it is moved.
+#[test]
+fn a_text_with_a_ratio_has_the_width_for_the_display_of_its_container() {
+    use Display::{Block, Flex, FlowRoot, Grid, Table, TableCell};
+    let ratio = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        ..style(Block)
+    };
+    let kinds = [Block, FlowRoot, TableCell, Table, Flex, Grid];
+    for before in kinds {
+        for after in kinds {
+            let inside = vec![
+                node(style(before), vec![text(ratio.clone(), 1)]),
+                node(style(after), vec![]),
+            ];
+            let page = node(style(Block), vec![node(style(Block), inside)]);
+            if matches!(before, Block | FlowRoot | TableCell) {
+                let (boxes, _) = turns(&in_width(320), &page, &[], Lay::Fresh);
+                let size = boxes[0][3].2;
+                assert_eq!([size.width, size.height], [units(320), units(160)]);
+            }
+            let there_and_back = [after, before].map(|d| Edit::Style(2, style(d)));
+            assert_fresh(page.clone(), &there_and_back);
+            assert_fresh(page, &[Edit::Move(3, 4, 0), Edit::Move(3, 2, 0)]);
+        }
+    }
+}

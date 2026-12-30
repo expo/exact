@@ -1,0 +1,15 @@
+[package]
+name = "exact-service-authority"
+description = "Session-scoped capability policy, narrowing, hierarchical budgets, leases, and denial diagnostics."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[dependencies]
+exact-grants = { path = "../../grants" }

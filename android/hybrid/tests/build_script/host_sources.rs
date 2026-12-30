@@ -102,6 +102,11 @@ echo "$f"
             "press/EventFacts.kt",
         ),
         (
+            "FocusGroupsStub.kt",
+            "has_focus_groups",
+            "keyboard/FocusGroups.kt",
+        ),
+        (
             "FocusStopsStub.kt",
             "has_focus_stops",
             "keyboard/FocusStops.kt",
