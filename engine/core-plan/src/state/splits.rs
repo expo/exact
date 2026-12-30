@@ -694,16 +694,17 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     pub fn port_observation(
         &self,
         slot: SlotId,
-        document: Option<OwnerBlock>,
+        mut document: OwnerBlock,
+        awaits_owner: impl FnOnce(SlotId) -> bool,
     ) -> Option<([i32; 4], [i32; 4], i64, Option<i32>)> {
         let frame = self.owner_frame(slot, |root| {
-            let mut owner = document?;
-            // Presentation coordinates cannot tell us which window bands reach the port.
-            // Clear them before applying the local padding along the path.
-            if self.core.is_top_layer(root) {
-                owner.band = [0; 4];
+            // Local coordinates cannot locate a sheet in the window. Clear
+            // window measurements before applying reservations along the path.
+            if self.core.is_top_layer(root) && awaits_owner(root) {
+                document.band = [0; 4];
+                document.keyboard = Some(0);
             }
-            Some(owner)
+            Some(document)
         })?;
         let owner = frame.owner?;
         let ignored = self.ignored_edges(slot);
