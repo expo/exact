@@ -8,6 +8,8 @@ use exact_game_render_core::Renderer;
 /// each record, then step and submit the renderer's uploads until complete.
 pub struct ModelArrival<M: Mode = ()> {
     assets: ModelAssets<M>,
+    /// Where the group's pictures are placed.
+    shelf: Shelf,
     arrival: Arrival,
     pending: Option<(Entry, Vec<u8>)>,
     bound: u32,
@@ -43,21 +45,10 @@ impl $($generic)* ModelArrival<$mode> {
         if !s.registered {
             return Err(Refused::Place);
         }
-        let arrival = Arrival::models(&s.shelf, s.catalogue.clone(), group, bound)?;
+        let shelf = s.shelf.clone();
+        let arrival = Arrival::models(&shelf, s.catalogue.clone(), group, bound)?;
         drop(s);
-        Ok(Self {
-            assets,
-            arrival,
-            pending: None,
-            bound,
-            written: 0,
-            stage: 0,
-            at: 0,
-            models: Vec::new(),
-            materials: Vec::new(),
-            done: false,
-            fault: None,
-        })
+        Ok(Self::of(assets, shelf, arrival, bound))
     }
     /// The bytes each step from the next writes, at most: what a host's
     /// arrival has left of its own bound. A step under a row or a vertex
@@ -248,6 +239,25 @@ impl<M: Moving> ModelArrival<M> {
 }
 
 impl<M: Mode> ModelArrival<M> {
+    pub(super) fn of(assets: ModelAssets<M>, shelf: Shelf, arrival: Arrival, bound: u32) -> Self {
+        Self {
+            assets,
+            shelf,
+            arrival,
+            pending: None,
+            bound,
+            written: 0,
+            stage: 0,
+            at: 0,
+            models: Vec::new(),
+            materials: Vec::new(),
+            done: false,
+            fault: None,
+        }
+    }
+    pub(super) fn assets(&self) -> &ModelAssets<M> {
+        &self.assets
+    }
     fn finish(&mut self, renderer: &mut Renderer) {
         let mut s = self.assets.0.borrow_mut();
         while s.unwritten_placeholders != 0 {
@@ -296,7 +306,7 @@ impl<M: Mode> ModelArrival<M> {
                 let part = record.part(j).expect("checked part");
                 let m = record.material(part.material).expect("checked material");
                 self.materials
-                    .push(material_payload(&s.shelf, &record, part.material, &m)?);
+                    .push(material_payload(&self.shelf, &record, part.material, &m)?);
                 s.models[i].kinds[j as usize] = ((m.flags & 3) * 2 + ((m.flags >> 2) & 1)) as usize;
             }
             let m = &mut s.models[i];

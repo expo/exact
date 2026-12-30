@@ -9,6 +9,14 @@ const lifecycle = ['exact-game-3d', 'suite', 'model_lifecycle::replacing_models_
 const normal = ['exact-game-asset-bake', 'gltf', 'mirrored_nodes_reverse_winding_and_use_the_inverse_normal_transform'];
 const payload = 'let payload = overrides.then(';
 const resolve = 'let next = look.map(';
+const late = 'game/3d/src/model_late.rs';
+const loaded = test => ['exact-game-3d', 'suite', `late_models::${test}`];
+const [shown, refused, reserved, moving, stopped, stood] = [
+  'a_loaded_model_draws_as_in_a_renderer_made_with_it', 'a_load_that_does_not_fit_leaves_the_old_model',
+  'loading_and_unloading_keeps_what_is_reserved', 'animated_models_replace_one_another',
+  'a_replaced_load_stops', 'a_stand_in_comes_back_when_its_model_goes',
+].map(loaded);
+const partial = 'a frame shows a model that is not all there', opened = 'let c = Catalogue::read(catalogue)?;';
 const cases = [
   ['override payload retained', model, 'own.filter(|p| Some(*p) != payload)', 'own.filter(|_| false)', lifecycle, 'removing an override must free its private payload'],
   ['missing part', model, 'm.payloads.iter().enumerate()', 'm.payloads.iter().take(1).enumerate()', lifecycle, 'all three parts must draw'],
@@ -19,6 +27,15 @@ const cases = [
   ['forward normal', bake, 'inverse[j * 4] * n[0] + inverse[j * 4 + 1] * n[1] + inverse[j * 4 + 2] * n[2]', 'world[j] * n[0] + world[j + 4] * n[1] + world[j + 8] * n[2]', normal, 'assertion `left == right` failed'],
   ['untransformed normal', bake, 'inverse[j * 4] * n[0] + inverse[j * 4 + 1] * n[1] + inverse[j * 4 + 2] * n[2]', 'n[j]', normal, 'assertion `left == right` failed'],
   ['model path omitted', 'game/asset-bake/src/bake.rs', 'h.bytes(p.as_bytes());', '', ['exact-game-asset-bake', 'gltf', 'identical_models_in_different_folders_keep_their_own_picture_when_warm'], 'assertion `left == right` failed'],
+  ['late room unchecked', late, 'match needs <= holds {', 'match true {', refused, 'left: None'],
+  ['late model refused after the old one left', late, opened, 's.vacate(at);\n    ' + opened, refused, 'another frame'],
+  ['late layer kept', late, '                *held = None;', '                let _ = held;', reserved, 'colour layers of 256 pixels'],
+  ['late picture taken for the old one', late, '&= !(1 << (layer % 64));', '&= !0;', shown, 'each load shows its model once it is there'],
+  ['late model shown before its picture', late, '!POOLS.iter().any(|pool| renderer.writing_layers(pool))', 'true', shown, partial],
+  ['late load goes on after another', late, '!= Some(self.turn)', '.is_none()', stopped, 'assertion `left == right` failed'],
+  ['late motion kept', 'game/3d/src/animate.rs', '(model.record, model.arrived) = (None, false);', '', moving, 'mid > len'],
+  ['late targets counted as the old ones', 'game/3d/src/morph_layer.rs', 'self.places[model][1..].copy_from_slice(&counts);', 'let _ = counts;', moving, 'Unlike'],
+  ['late stand-in dropped', model, ' || s.models[i].late', '', stood, 'the stand-in covers'],
 ];
 const env = { ...process.env, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' };
 async function run([crate, suite, test]) {
@@ -36,7 +53,7 @@ for (const [name, path, from, to, command, refusal] of cases) {
     console.log(`${name}: REFUSED by ${command[2]}`);
   } finally { await writeFile(path, original); }
 }
-for (const command of [lifecycle, normal]) {
+for (const command of [lifecycle, normal, shown, refused, reserved, moving, stopped, stood]) {
   const result = await run(command);
   assert.equal(result.code, 0, result.text);
 }

@@ -15,6 +15,9 @@ mod arrival;
 pub use arrival::{ArrivalFault, ModelArrival};
 #[path = "model_draw.rs"]
 mod draw;
+#[path = "model_late.rs"]
+pub(crate) mod late;
+pub use late::{LateModels, LoadRefused, ModelLoad};
 #[path = "model_look.rs"]
 mod look;
 pub use look::ModelLook;
@@ -45,6 +48,9 @@ struct HeldModel {
     kinds: Vec<usize>,
     nodes: Vec<Node>,
     ready: bool,
+    /// Its place is [`LateModels`]'s: nothing but a stand-in is drawn of it until
+    /// it is ready, and `parts` may be fewer than `payloads`.
+    late: bool,
     /// The owners drawing its parts, across `[plain, stood, no_cast, stood|no_cast]`
     /// and `[unmirrored, mirrored]`: a class and winding no owner has is not drawn.
     drawn: [[u32; 2]; 4],
@@ -66,6 +72,7 @@ pub(super) struct State {
     /// Development counts: batches given to passes, and owners visited at sync.
     work: [std::cell::Cell<u64>; 2],
     registered: bool,
+    late: Option<Box<late::Late>>,
 }
 
 impl State {
@@ -115,6 +122,8 @@ pub trait Motion {
         bytes: Vec<u8>,
     ) -> Result<(), exact_game_asset::Missed>;
     fn open(&mut self, handle: u64, bytes: Vec<u8>) -> Result<Vec<u8>, Refused>;
+    /// Lets go of the model that arrived at a place.
+    fn close(&mut self, handle: u64);
     fn material(&self, handle: u64, part: usize, bytes: &mut [u8]);
     fn register(&mut self, r: &mut Registrar<'_>);
     fn pipeline(&mut self, r: &mut Registrar<'_>, p: Pipeline) -> PipelineId;
@@ -178,6 +187,23 @@ fn pool_shape(
         let side = 256u32 << (i % 3);
         (side, count, encoding.chain_bytes(side) as u32)
     }
+}
+
+/// Device bytes of a model's vertices and of its triangles in both windings.
+fn geometry_bytes(e: &Entry) -> u64 {
+    u64::from(e.size[0]) * 36 + u64::from(e.size[1]) * 8
+}
+
+/// Device bytes of the six pools.
+fn pool_bytes(
+    layers: &[u32; 6],
+    encodings: &[exact_game_asset::model_picture::Encoding; 6],
+) -> u64 {
+    let bytes = |(i, &n): (usize, &u32)| {
+        let (_, layers, length) = pool_shape(i, n, encodings[i]);
+        u64::from(layers) * u64::from(length)
+    };
+    layers.iter().enumerate().map(bytes).sum()
 }
 
 /// GPU texture format for a model pool's encoding and colour space.
@@ -248,7 +274,7 @@ impl ModelAssets {
         for i in 0..c.len() {
             let e = c.entry(i).ok_or(Refused::Index)?;
             if e.kind == Kind::Model {
-                geometry_bytes += u64::from(e.size[0]) * 36 + u64::from(e.size[1]) * 8;
+                geometry_bytes += self::geometry_bytes(&e);
                 if e.bytes as usize > exact_game_asset::model::MAX_BYTES
                     || geometry_bytes > 512 << 20
                 {
@@ -294,15 +320,7 @@ impl ModelAssets {
         {
             return Err(Refused::UnsupportedEncoding);
         }
-        let pool_bytes: u64 = layers
-            .iter()
-            .enumerate()
-            .map(|(i, &n)| {
-                let (_, layers, length) = pool_shape(i, n, encodings[i]);
-                u64::from(layers) * u64::from(length)
-            })
-            .sum();
-        if pool_bytes + geometry_bytes > 512 << 20 {
+        if pool_bytes(&layers, &encodings) + geometry_bytes > 512 << 20 {
             return Err(Refused::Bound);
         }
         let _ = Arrival::models(&shelf, catalogue.to_vec(), 0, 256)?;
@@ -324,6 +342,7 @@ impl ModelAssets {
                 kinds: vec![0; parts as usize],
                 nodes: Vec::new(),
                 ready: false,
+                late: false,
                 drawn: [[0; 2]; 4],
                 stands: Vec::new(),
             });
@@ -344,6 +363,7 @@ impl ModelAssets {
                 resident: [[0; 4]; 6],
                 work: Default::default(),
                 registered: false,
+                late: None,
             })),
             (),
         ))
@@ -605,6 +625,7 @@ impl ModelAssets {
                 resident: s.resident,
                 work: Default::default(),
                 registered: false,
+                late: s.late.clone(),
             })),
             motion,
         )
@@ -740,11 +761,14 @@ fn sync_parts(
                 out.remove(owner, part as u32 + 1);
             }
         }
-        // A stand-in while the model has not arrived; one written before is kept
-        // until its owner's look changes, and not drawn once the model is.
-        let stands = look
-            .zip(next)
-            .and_then(|(l, i)| l.stand_in.as_ref().filter(|_| !s.models[i].ready));
+        // A stand-in while the model has not arrived, and always at a late place,
+        // which can empty again. One written before is kept until its owner's
+        // look changes, and not drawn once the model is.
+        let stands = look.zip(next).and_then(|(l, i)| {
+            l.stand_in
+                .as_ref()
+                .filter(|_| !s.models[i].ready || s.models[i].late)
+        });
         if stands.is_some() || out.record(owner, stand_part).is_some() {
             let i = next.unwrap_or(0);
             assert!(

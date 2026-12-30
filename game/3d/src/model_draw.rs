@@ -138,7 +138,7 @@ pub(super) fn draw(
         let stood = m.ready && !a.seeded(SolidsFault::StoodUndrawn)
             || a.seeded(SolidsFault::PlaceholderUnderStandIn);
         for (part, &kind) in m.kinds.iter().enumerate() {
-            if !m.ready && part != 0 {
+            if !m.ready && (part != 0 || m.late) {
                 continue;
             }
             let kind = if m.ready { kind } else { 0 };
@@ -306,7 +306,8 @@ pub(super) fn report(a: &Attached<()>, solids: &Solids, view: &ViewMath, out: &m
         }
         let m = &s.models[(posed.record.words[1] & SHAPE) as usize];
         let part = ((posed.record.sort >> 32) as u32 & SHAPE) - m.first;
-        if !m.ready && (part != 0 || class & STOOD != 0) {
+        if part as usize >= m.kinds.len() || !m.ready && (part != 0 || m.late || class & STOOD != 0)
+        {
             return None;
         }
         let bounds = if m.ready {
@@ -481,7 +482,7 @@ pub(super) mod animated {
             let stood = m.ready && !a.seeded(SolidsFault::StoodUndrawn)
                 || a.seeded(SolidsFault::PlaceholderUnderStandIn);
             for (part, &kind) in m.kinds.iter().enumerate() {
-                if !m.ready && part != 0 {
+                if !m.ready && (part != 0 || m.late) {
                     continue;
                 }
                 let kind = if m.ready { kind } else { 0 };
@@ -606,7 +607,9 @@ pub(super) mod animated {
             }
             let m = &s.models[(posed.record.words[1] & SHAPE) as usize];
             let part = ((posed.record.sort >> 32) as u32 & SHAPE) - m.first;
-            if !m.ready && (part != 0 || class & STOOD != 0) {
+            if part as usize >= m.kinds.len()
+                || !m.ready && (part != 0 || m.late || class & STOOD != 0)
+            {
                 return None;
             }
             if m.ready {

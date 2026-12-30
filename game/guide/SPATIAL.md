@@ -621,7 +621,7 @@ A creator uploads `fox.glb` and wants to see it lit in the game at once. `exact-
 ```rust
 use exact_game_3d::{ModelAssets, Solids};
 use exact_game_asset::{animation::AnimatedModel, Shelf};
-use exact_game_glb::{catalogue, convert, digest, Budget, Fault, LargePictures};
+use exact_game_glb::{catalogue, convert, Budget, Fault, LargePictures};
 use exact_game_post::Post;
 use exact_game_render_core::Renderer;
 
@@ -647,8 +647,7 @@ fn preview(upload: &[u8], name: &str) -> Result<Renderer, Fault> {
     renderer.add(Post::builtins().lit());
 
     // The model asks for its record first, then for its pictures.
-    let pictures = model.pictures.into_iter().map(|picture| picture.record);
-    let records: Vec<_> = std::iter::once(model.model).chain(pictures).collect();
+    let records = model.records();
     let mut arrival = animation.assets().group("start", 1 << 20).unwrap();
     loop {
         let wanted: Vec<u64> = arrival.wanted().collect();
@@ -656,7 +655,7 @@ fn preview(upload: &[u8], name: &str) -> Result<Renderer, Fault> {
             break;
         }
         for id in wanted {
-            let record = records.iter().find(|r| digest(r) == id).unwrap();
+            let (_, record) = records.iter().find(|r| r.0 == id).unwrap();
             arrival.record(id, record.clone()).unwrap();
         }
     }
@@ -690,9 +689,97 @@ A picture larger than `picture_side` is refused by name. With `LargePictures::Sh
 
 The file must hold everything it uses: `convert` refuses a buffer or picture in another file. The other rules are the bake's. For example, each animation needs a name.
 
-To convert on a server, store the records under their `digest` and send them with the catalogue. The app then needs `exact-game-asset` and `exact-game-3d` only. To show uploads beside the game's own models, pass the game's catalogue as the first argument of `catalogue`. `Converted::clips` holds the length, markers and root motion of each animation. Add them to the simulation's clip library, and play one with the `Animate` look.
+To convert on a server, store what `Converted::records` gives, each record under its digest, and send the records with the catalogue. The app then needs `exact-game-asset` and `exact-game-3d` only. To show uploads beside the game's own models, pass the game's catalogue as the first argument of `catalogue`. `Converted::clips` holds the length, markers and root motion of each animation. Add them to the simulation's clip library, and play one with the `Animate` look.
 
-A renderer reserves its models when it is made, so make a new one to show a new upload. Conversion takes time in proportion to the file, mostly for pictures. Run it away from the thread that draws.
+Conversion takes time in proportion to the file, mostly for pictures. Run it away from the thread that draws.
+
+### Load an upload into a running renderer
+
+A renderer reserves the device memory of its models when it is made. To show uploads without making a new one, reserve places for them with `LateModels`. Each place has a name, which looks use like any model's, and holds one model at a time.
+
+```rust
+use exact_game_3d::{Animated, AnimationState, LateModels, LoadRefused, ModelAssets, ModelLoad};
+use exact_game_3d::Solids;
+use exact_game_asset::{Model, Shelf};
+use exact_game_glb::{catalogue, Converted};
+use exact_game_post::Post;
+use exact_game_render_core::Renderer;
+
+/// Looks draw what is in the place with `ModelLook::of(STAGE)`.
+const STAGE: Model = Model::named("stage");
+
+fn renderer() -> (Renderer, AnimationState) {
+    let room = LateModels {
+        places: vec![STAGE],
+        vertices: 60_000,
+        triangles: 100_000,
+        parts: 16,
+        colour_layers: [2, 2, 2],
+        data_layers: [3, 3, 3],
+        ..LateModels::default()
+    };
+    // The game's own catalogue goes here if it has models too.
+    let own = catalogue(None, &[]).unwrap();
+    let assets = ModelAssets::new(Shelf::default(), &own).unwrap();
+    let assets = assets.reserve(room).unwrap();
+    // One animated instance, of a model with at most 256 nodes and joints.
+    let (solids, animation) = Solids::new().animated_models(assets, 1, 256).unwrap();
+    let mut renderer = Renderer::new(Default::default(), 1, 1);
+    renderer.add(solids);
+    renderer.add(Post::builtins().lit());
+    (renderer, animation)
+}
+
+/// Starts to replace what is in the place. A refusal leaves it there.
+fn show(
+    renderer: &mut Renderer,
+    animation: &AnimationState,
+    upload: Converted,
+) -> Result<ModelLoad<Animated>, LoadRefused> {
+    let names = catalogue(None, std::slice::from_ref(&upload)).unwrap();
+    // At most 1 MiB is written in each step.
+    animation.load(renderer, STAGE, &names, upload.records(), 1 << 20)
+}
+
+/// Call this before each frame. The load is over once it is `None`.
+fn before_frame(renderer: &mut Renderer, load: &mut Option<ModelLoad<Animated>>) {
+    if let Some(running) = load {
+        if running.step(renderer) != Ok(false) {
+            *load = None;
+        }
+    }
+}
+# let json = r#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":36}],
+#   "bufferViews":[{"buffer":0,"byteLength":36}],
+#   "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+#   "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+#   "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}"#;
+# let json = format!("{json:<width$}", width = json.len().next_multiple_of(4));
+# let corners = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.];
+# let words = [0x46546C67, 2, 28 + json.len() as u32 + 36, json.len() as u32, 0x4E4F534A];
+# let mut bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+# bytes.extend(json.bytes());
+# bytes.extend([36, 0x004E4942u32].into_iter().flat_map(u32::to_le_bytes));
+# bytes.extend(corners.into_iter().flat_map(f32::to_le_bytes));
+# let budget = exact_game_glb::Budget::default();
+# let upload = exact_game_glb::convert(&bytes, "uploads/fox.glb", 60, &budget).unwrap();
+
+let (mut renderer, animation) = renderer();
+let mut load = Some(show(&mut renderer, &animation, upload).unwrap());
+before_frame(&mut renderer, &mut load);
+assert!(load.is_none() && animation.assets().ready(STAGE));
+
+animation.unload(&mut renderer, STAGE).unwrap();
+assert!(!animation.assets().ready(STAGE));
+```
+
+- **What is checked first.** `load` compares the model with its place and checks every record before it writes anything. A refusal says what is short, for example ``the model needs 70000 vertices, and its place has 60000``, and the old model stays.
+- **What is on the screen meanwhile.** The old model goes when `load` returns `Ok`. Until the new one is on the device, looks draw their stand-in, or nothing. A model with no picture that fits one step is there in the next frame. To keep the old model until the new one is ready, reserve two places, load into the free one, and change the look once `step` returns `true`.
+- **What it costs.** A place takes 36 bytes a vertex, 20 more in an animated producer, and 24 bytes a triangle. A texture layer takes 0.35, 1.4 or 5.6 MB at 256, 512 or 1,024 pixels, and all places share the layers. The renderer keeps the same amount again in ordinary memory. Loading and unloading never change it. Each look also has a draw record for every reserved part.
+- **What a model needs.** `colour_layers` holds base colour and emission, and `data_layers` holds normals, roughness and occlusion. A catalogue whose own pictures of a size are compressed cannot reserve layers of that size. For models with morph targets, use `morphed_models` and set `morph_weights` and `morph_words`.
+- **Without animations.** `ModelAssets::load` and `ModelAssets::unload` do the same for a producer that takes its models with `Solids::models`.
+
+The loop that calls `step` needs the `Renderer`. A `Session`, which the window and page hosts use, does not hand out its renderer after the first frame, so this is for a host that owns one.
 
 ## Pack static meshes for delivery
 

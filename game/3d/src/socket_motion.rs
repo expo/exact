@@ -121,6 +121,30 @@ impl<L: Layer, const ENABLED: bool> Sockets<L, ENABLED> {
             }
         }
     }
+    /// Asks again for what is attached with or to a model that came or went.
+    fn replaced(&mut self, handle: u64) {
+        {
+            let p = self.palettes.borrow();
+            for row in &self.rows {
+                if p.find(row.key.0, &row.key.1).is_some_and(|i| {
+                    p.models[p.instances[i].as_ref().expect("socket instance").model].handle
+                        == handle
+                }) {
+                    insert(&mut self.pending, row.key.clone());
+                }
+            }
+        }
+        let keys: Vec<_> = self
+            .hosts
+            .iter()
+            .filter(|h| h.model == Some(handle))
+            .map(|h| h.key.clone())
+            .collect();
+        for key in keys {
+            self.invalidate(&key);
+            self.queue_host(&key);
+        }
+    }
     fn queue_host(&mut self, key: &Key) {
         let Ok(h) = self.hosts.binary_search_by(|h| h.key.cmp(key)) else {
             return;
@@ -323,32 +347,18 @@ impl<L: Layer, const ENABLED: bool> Motion for Sockets<L, ENABLED> {
         } else {
             self.blended.retain(|h| *h != handle);
         }
-        {
-            let p = self.palettes.borrow();
-            for row in &self.rows {
-                if p.find(row.key.0, &row.key.1).is_some_and(|i| {
-                    p.models[p.instances[i].as_ref().expect("socket instance").model].handle
-                        == handle
-                }) {
-                    insert(&mut self.pending, row.key.clone());
-                }
-            }
-        }
         match self.geometry.binary_search_by_key(&handle, |s| s.0) {
             Ok(at) => self.geometry[at].1.clone_from(&bytes),
             Err(at) => self.geometry.insert(at, (handle, bytes.clone())),
         }
-        let keys: Vec<_> = self
-            .hosts
-            .iter()
-            .filter(|h| h.model == Some(handle))
-            .map(|h| h.key.clone())
-            .collect();
-        for key in keys {
-            self.invalidate(&key);
-            self.queue_host(&key);
-        }
+        self.replaced(handle);
         Ok(bytes)
+    }
+    fn close(&mut self, handle: u64) {
+        self.palettes.borrow_mut().close(handle);
+        self.blended.retain(|h| *h != handle);
+        self.geometry.retain(|g| g.0 != handle);
+        self.replaced(handle);
     }
     fn material(&self, handle: u64, part: usize, bytes: &mut [u8]) {
         self.palettes.borrow().material(handle, part, bytes);

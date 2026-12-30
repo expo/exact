@@ -396,6 +396,15 @@ impl Renderer {
         self.uploading_images() || self.gpu.external || !self.gpu.writes.is_empty()
     }
 
+    /// Whether rows given to [`Self::write_layer`] or [`Self::write_layer_mip`]
+    /// for the array `name` still wait for a frame.
+    pub fn writing_layers(&self, name: &str) -> bool {
+        self.gpu
+            .writes
+            .iter()
+            .any(|w| self.slots[w.slot as usize].registered.arrays[w.array as usize].name == name)
+    }
+
     /// The writes the queue of layer writes has room for, for a check that it does
     /// not grow once warm.
     #[doc(hidden)]

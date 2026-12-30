@@ -4,12 +4,13 @@ use crate::device;
 use crate::model_scene::{encode, files, frame, setup_baked, Args, Baked};
 use exact_game_asset::Kind;
 use exact_game_asset_bake::{bake, Inputs, Memo, Named, Seeds};
-use exact_game_glb::{catalogue, convert, digest, Budget, LargePictures};
+use exact_game_glb::{catalogue, convert, Budget, LargePictures};
 
 const NAME: &str = "model-0.glb";
 
-/// A triangle with its picture, `side` pixels square, inside the file.
-fn upload(side: u32) -> Vec<u8> {
+/// A triangle with its picture, `side` pixels square, inside the file. `turn`
+/// moves the picture's four colours along its quadrants.
+pub fn upload(side: u32, turn: usize) -> Vec<u8> {
     let texels = (0..side * side).flat_map(|i| {
         let quadrant = usize::from(i % side >= side / 2) + 2 * usize::from(i / side >= side / 2);
         [
@@ -17,7 +18,7 @@ fn upload(side: u32) -> Vec<u8> {
             [40, 250, 40, 255],
             [40, 40, 250, 255],
             [250; 4],
-        ][quadrant]
+        ][(quadrant + turn) % 4]
     });
     let png = encode::rgba_png(side, side, &texels.collect::<Vec<u8>>());
     let (json, mut bin) = files::split(&files::textured("paint.png", true));
@@ -49,11 +50,9 @@ fn converted(bytes: &[u8]) -> Baked {
     };
     let model = convert(bytes, NAME, 60, &budget).unwrap();
     let catalogue = catalogue(None, std::slice::from_ref(&model)).unwrap();
-    let pictures = model.pictures.into_iter().map(|p| p.record);
-    let records = std::iter::once(model.model).chain(pictures);
     Baked {
         catalogue,
-        records: records.map(|r| (digest(&r), r)).collect(),
+        records: model.records(),
     }
 }
 
@@ -83,14 +82,14 @@ fn baked(bytes: Vec<u8>) -> Baked {
 
 #[test]
 fn a_converted_upload_draws_as_its_bake_does() {
-    let small = upload(256);
+    let small = upload(256, 0);
     let args = Args {
         count: 1,
         models: 1,
         shadow: false,
     };
-    let [ours, theirs, shrunk] =
-        [converted(&small), baked(small), converted(&upload(2048))].map(|b| {
+    let [ours, theirs, shrunk] = [converted(&small), baked(small), converted(&upload(2048, 0))]
+        .map(|b| {
             let (sim, view, mut r, _) = setup_baked(args, true, |solids| solids, &b);
             let mut gpu = device::device().expect("model pixel check needs an adapter");
             // A large picture reaches the device over several uploads.
