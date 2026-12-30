@@ -122,6 +122,7 @@ fn an_open_iterator_and_its_count_are_part_of_the_encoded_state() {
     };
     let mut live = members(2);
     live.member_mut(1).asked.active = Some(cap);
+    live.pending = 1;
     let mut states = vec![encoded(&live)];
     assert!(live.open_stream(1, cap));
     states.push(encoded(&live));
