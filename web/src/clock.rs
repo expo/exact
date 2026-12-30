@@ -135,7 +135,7 @@ pub(crate) fn wire(
             ));
         }
     }
-    let mut rows = Vec::new();
+    let mut callbacks = Vec::new();
     let mut keys = Vec::new();
     // Keep every timer visible to dependency and command analysis. Only root
     // rows are installed here. A component factory supplies its own closures.
@@ -152,8 +152,6 @@ pub(crate) fn wire(
     gate_scope.shares_fns = true;
     let mut expr_scope = Scope::default();
     expr_scope.shares_fns = true;
-    let mut row_specs: Vec<(String, u8, String)> = Vec::with_capacity(root);
-    let mut fn_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for t in plan.timers.iter().take(root) {
         let body = plan.action(t.action).body;
         let timer_clock = reads(plan, body);
@@ -162,26 +160,12 @@ pub(crate) fn wire(
         scope.timer_clock = timer_clock;
         scope.action = Some(t.action);
         scope.shares_fns = true;
-        let delay = if t.frame {
-            "Infinity".into()
-        } else {
-            t.interval_ms.to_string()
-        };
-        let mode = if t.frame {
-            2u8
-        } else if t.once || t.change {
-            0u8
-        } else {
-            1u8
-        };
-        let fn_expr = format!(
+        callbacks.push(format!(
             "({})=>{{{}{}}}",
             crate::window_mode::argument(plan),
             action_sample(plan, timer_clock, t.frame),
             crate::expr::lower(plan, body, &scope)?
-        );
-        *fn_counts.entry(fn_expr.clone()).or_insert(0) += 1;
-        row_specs.push((delay, mode, fn_expr));
+        ));
         let gate = crate::expr::lower(plan, t.gate, &gate_scope)?;
         keys.push(match (gate.as_str(), t.keyed) {
             ("false", _) => "null".into(),
@@ -346,54 +330,44 @@ pub(crate) fn wire(
         )
     });
     let bridge = optional(handoff, || format!("const clockKeys=()=>{keys};"));
-    let mut shared_fns = String::new();
-    let mut fn_names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut shared_idx = 0usize;
-    for (_, _, fn_expr) in &row_specs {
-        if fn_names.contains_key(fn_expr) {
-            continue;
-        }
-        let count = fn_counts[fn_expr];
-        if count >= 2 {
-            let name = format!("$tf{shared_idx}");
-            let saved = (count - 1) * fn_expr.len();
-            let cost = "const =;".len() + (count + 1) * name.len();
-            if saved > cost {
-                shared_fns.push_str(&format!("const {name}={fn_expr};"));
-                fn_names.insert(fn_expr.clone(), name);
-                shared_idx += 1;
-            }
-        }
-    }
-    let use_row_helper = row_specs.len() >= 8;
-    if use_row_helper {
-        shared_fns.push_str(
-            "const $tr=(d,f,m)=>({d,...(m===1?{repeat:true}:m===2?{frame:true,epoch:0}:{}),k:null,at:Infinity,f});",
-        );
-    }
-    for (delay, mode, fn_expr) in row_specs {
-        let f_ref = fn_names
-            .get(&fn_expr)
-            .map_or(fn_expr.as_str(), String::as_str);
-        if use_row_helper {
-            if mode == 0 {
-                rows.push(format!("$tr({delay},{f_ref})"));
-            } else {
-                rows.push(format!("$tr({delay},{f_ref},{mode})"));
-            }
+    let rows = timer_rows(plan, &callbacks);
+    Ok(format!("{rows}{helper}{origin}{bridge}{runtime}"))
+}
+
+fn timer_rows(plan: &Plan, callbacks: &[String]) -> String {
+    let (declarations, names) =
+        crate::shapes::shared_constants(callbacks.iter().map(String::as_str), "$tf", 0);
+    let mut js = declarations.concat();
+    let mut rows = String::from("const T=[");
+    let mut factories = std::collections::BTreeSet::new();
+    for (i, (t, callback)) in plan.timers.iter().zip(callbacks).enumerate() {
+        rows.push_if(i != 0, ",");
+        let f = names.get(callback).unwrap_or(callback);
+        let delay = if t.frame {
+            "Infinity".into()
         } else {
-            let extra = match mode {
-                2 => "frame:true,epoch:0,",
-                1 => "repeat:true,",
-                _ => "",
-            };
-            rows.push(format!("{{d:{delay},{extra}k:null,at:Infinity,f:{f_ref}}}"));
+            t.interval_ms.to_string()
+        };
+        let (factory, fields) = if t.frame {
+            ("$trF", "frame:true,epoch:0,")
+        } else if t.once || t.change {
+            ("$tr", "")
+        } else {
+            ("$trR", "repeat:true,")
+        };
+        // Eight rows pay for all three factories. Each builds only the fields its timer uses.
+        if callbacks.len() >= 8 {
+            if factories.insert(factory) {
+                js.push_str(&format!(
+                    "const {factory}=(d,f)=>({{d,{fields}k:null,at:Infinity,f}});"
+                ));
+            }
+            rows.push_str(&format!("{factory}({delay},{f})"));
+        } else {
+            rows.push_str(&format!("{{d:{delay},{fields}k:null,at:Infinity,f:{f}}}"));
         }
     }
-    Ok(format!(
-        "{shared_fns}const T=[{}];{helper}{origin}{bridge}{runtime}",
-        rows.join(",")
-    ))
+    js + &rows + "];"
 }
 
 fn elapsed_runtime(plan: &Plan, mut runtime: String) -> Result<String, String> {

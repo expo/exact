@@ -38,7 +38,7 @@ fn seeded_clock_hooks_refuse_missing_and_duplicate_anchors() {
     }
 }
 
-fn timing(tasks: &str) -> String {
+fn wire_tasks(tasks: &str) -> String {
     let source = format!(
         r#"component App:
   state armed = false
@@ -54,7 +54,11 @@ fn timing(tasks: &str) -> String {
     let compiled = contract::compile(&source).unwrap();
     let plan = Plan::new(&compiled);
     let runtime = include_str!("mutation.js");
-    let wired = wire(&plan, runtime.into(), true, false, false).unwrap();
+    wire(&plan, runtime.into(), true, false, false).unwrap()
+}
+
+fn timing(tasks: &str) -> String {
+    let wired = wire_tasks(tasks);
     let (_, turn) = wired.split_once("const timing=").unwrap();
     turn.split_once(';').unwrap().0.to_owned()
 }
@@ -116,52 +120,41 @@ fn timer_gates_preserve_grouping_and_evaluate_the_left_operand() {
 }
 
 #[test]
-fn wire_hoists_shared_timer_callbacks_and_compacts_eight_or_more_rows() {
+fn shared_timer_callbacks_keep_independent_deadlines_and_modes() {
     let mut tasks = String::new();
-    for i in 0..8 {
-        let kind = match i % 3 {
-            0 => "every(100, fire)",
-            1 => "after(200, fire)",
-            _ => "every(100, fire)",
-        };
-        tasks.push_str(&format!("  task t{i} when armed:\n    {kind}\n"));
+    for i in 0..7 {
+        let task = ["every(100, fire)", "after(200, fire)", "every(frame, fire)"][i % 3];
+        tasks.push_str(&format!("  task t{i} when armed:\n    {task}\n"));
     }
-    let source = format!(
-        r#"component App:
-  state armed = false
-  state ticks = 0
-  action fire:
-    ticks = ticks + 1
-{tasks}
-  view:
-    text `${{ticks}}`
-"#
+    let small = wire_tasks(&tasks);
+    assert!(small.contains("const $tf0=") && !small.contains("$tr"));
+    tasks.push_str(
+        "  task last when armed:\n    after(300, clear)\n  action clear:\n    ticks = 0\n",
     );
-    let compiled = contract::compile(&source).unwrap();
-    let plan = Plan::new(&compiled);
-    let runtime = include_str!("mutation.js");
-    let wired = wire(&plan, runtime.into(), true, false, false).unwrap();
-    assert!(wired.contains("const $tf0="), "{wired}");
-    assert!(wired.contains("const $tr="), "{wired}");
-    assert!(wired.contains("$tr(100,$tf0,1)"), "{wired}");
-    assert!(wired.contains("$tr(200,$tf0)"), "{wired}");
-
-    // Verify $tr produces the exact expected row shapes at runtime.
+    let wired = wire_tasks(&tasks);
     let (prefix, _) = wired.split_once("];").unwrap();
+    assert!(prefix.contains("const $tr="));
     crate::tests::run_js(&format!(
         r#"
-        let s1 = 0;
-        {prefix}];
-        if (T.length !== 8) throw Error("length " + T.length);
-        for (let i = 0; i < 8; i++) {{
-            const row = T[i];
-            const wantRepeat = i % 3 !== 1;
-            if (row.d !== (wantRepeat ? 100 : 200)) throw Error("delay " + i);
-            if (Boolean(row.repeat) !== wantRepeat) throw Error("repeat " + i);
-            if (row.k !== null || row.at !== Infinity || typeof row.f !== "function")
-                throw Error("shape " + i);
-            if (row.f !== T[0].f) throw Error("expected shared callback");
+        {}
+        let s1=0;
+        function write(slot,value) {{
+            if (slot!==1) throw Error("unexpected slot");
+            s1=value;
         }}
-        "#
+        {prefix}];
+        if (T.length!==8 || new Set(T).size!==8) throw Error("expected eight rows");
+        for (const [i,row] of T.entries()) {{
+            const frame=i%3===2, repeat=i%3===0;
+            if (row.d!==(i===7?300:[100,200,Infinity][i%3])) throw Error("delay "+i);
+            if (!!row.repeat!==repeat || !!row.frame!==frame || (frame && row.epoch!==0))
+                throw Error("mode "+i);
+            if (row.k!==null || row.at!==Infinity) throw Error("armed "+i);
+            if ((row.f===T[0].f)!==(i!==7)) throw Error("callback "+i);
+            row.f();
+            if (s1!==(i===7?0:i+1)) throw Error("action "+i);
+        }}
+        "#,
+        include_str!("finite.js")
     ));
 }

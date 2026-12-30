@@ -38,6 +38,31 @@ pub(crate) struct ViewFunctions {
     literals: bool,
 }
 
+/// Share a literal or callback only when its uses pay for the declaration.
+pub(crate) fn shared_constants<'a>(
+    values: impl Iterator<Item = &'a str>,
+    prefix: &str,
+    offset: usize,
+) -> (Vec<String>, HashMap<String, String>) {
+    let mut counts = BTreeMap::new();
+    for value in values {
+        *counts.entry(value).or_insert(0usize) += 1;
+    }
+    let mut names = HashMap::new();
+    let mut declarations = Vec::new();
+    for (value, count) in counts {
+        if count < 2 {
+            continue;
+        }
+        let name = format!("{prefix}{}", offset + declarations.len());
+        if (count - 1) * value.len() > (count + 1) * name.len() + "const =;".len() {
+            declarations.push(format!("const {name}={value};"));
+            names.insert(value.to_owned(), name);
+        }
+    }
+    (declarations, names)
+}
+
 impl ViewFunctions {
     // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
     pub fn literal(&mut self, value: &str) -> String {
@@ -50,21 +75,12 @@ impl ViewFunctions {
         if !std::mem::take(&mut self.literals) {
             return;
         }
-        let mut counts = BTreeMap::new();
-        for body in self.bodies.iter().chain([&*view]) {
-            for value in body.split('\0').skip(1).step_by(2) {
-                *counts.entry(value).or_insert(0usize) += 1;
-            }
-        }
-        let mut names = HashMap::new();
-        let mut declarations = Vec::new();
-        for (value, count) in counts {
-            let name = format!("j{}", self.bodies.len() + declarations.len());
-            if (count - 1) * value.len() > (count + 1) * name.len() + "const =;".len() {
-                declarations.push(format!("const {name}={value};"));
-                names.insert(value.to_owned(), name);
-            }
-        }
+        let literals = self
+            .bodies
+            .iter()
+            .chain([&*view])
+            .flat_map(|body| body.split('\0').skip(1).step_by(2));
+        let (declarations, names) = shared_constants(literals, "j", self.bodies.len());
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
                 *body = body
@@ -260,76 +276,39 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
     }
 }
 
-fn parse_bv_index(dep: &str) -> Option<usize> {
-    let rest = dep.strip_prefix("$bv[")?.strip_suffix(']')?;
-    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    rest.parse().ok()
-}
-
-pub(crate) fn compact_bv_deps(deps: Vec<String>) -> Vec<String> {
-    if deps.len() < 4 {
-        return deps;
-    }
-    let mut out = Vec::with_capacity(deps.len());
-    let mut i = 0usize;
-    while i < deps.len() {
-        if parse_bv_index(&deps[i]).is_none() {
-            out.push(deps[i].clone());
-            i += 1;
-            continue;
-        }
-        let start = i;
-        let mut nums = Vec::new();
-        while i < deps.len() {
-            if let Some(n) = parse_bv_index(&deps[i]) {
-                nums.push(n);
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        if nums.len() >= 4 {
-            let raw_len: usize =
-                deps[start..i].iter().map(String::len).sum::<usize>() + (nums.len() - 1);
-            let mut args = String::new();
-            let mut j = 0usize;
-            while j < nums.len() {
-                let mut k = j + 1;
-                while k < nums.len() && nums[k] == nums[k - 1] + 1 {
-                    k += 1;
-                }
-                if !args.is_empty() {
-                    args.push(',');
-                }
-                let run = k - j;
-                if run >= 2 {
-                    use std::fmt::Write;
-                    let _ = write!(args, "{},{run}", -(nums[j] as isize) - 1);
-                } else {
-                    use std::fmt::Write;
-                    let _ = write!(args, "{}", nums[j]);
-                }
-                j = k;
-            }
-            let encoded = format!("...$br({args})");
-            if encoded.len() < raw_len {
-                out.push(encoded);
-                continue;
-            }
-        }
-        out.extend_from_slice(&deps[start..i]);
-    }
-    out
-}
-
 pub(crate) fn inputs(plan: &Plan, scope: &crate::expr::Scope, mut deps: Vec<String>) -> String {
     if scope.flat {
         deps.extend(environment(plan, scope));
     }
-    let deps = compact_bv_deps(deps);
-    format!("[{}]", deps.join(","))
+    if deps.len() < 4 || !deps.iter().any(|dep| dep.starts_with("$bv[")) {
+        return format!("[{}]", deps.join(","));
+    }
+    // Membership reads can move versions to a suffix. Preserve that order and
+    // the lexical frame while replacing consecutive indices with a snapshot.
+    fn index(dep: &str) -> Option<usize> {
+        dep.strip_prefix("$bv[")?.strip_suffix(']')?.parse().ok()
+    }
+    use std::fmt::Write;
+    let mut inputs = String::from("[");
+    for run in
+        deps.chunk_by(|a, b| matches!((index(a), index(b)), (Some(i), Some(j)) if j == i + 1))
+    {
+        if run.len() < 4 {
+            for dep in run {
+                inputs.push_if(inputs.len() > 1, ",");
+                inputs.push_str(dep);
+            }
+        } else {
+            let start = index(&run[0]).unwrap();
+            let end = start + run.len();
+            if run.len() == deps.len() {
+                return format!("$bv.slice({start},{end})");
+            }
+            inputs.push_if(inputs.len() > 1, ",");
+            let _ = write!(inputs, "...$bv.slice({start},{end})");
+        }
+    }
+    inputs + "]"
 }
 
 pub(crate) fn capture(plan: &Plan, scope: &crate::expr::Scope) -> String {

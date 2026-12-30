@@ -1372,7 +1372,7 @@ pub(crate) fn scope_runtime(plan: &Plan, instances: &str, slots: Option<usize>) 
         ],
     );
     match slots {
-        Some(slots) => format!("{scopes}let $bv=Array({slots}).fill(0);function $br(...a){{const o=[];for(let i=0;i<a.length;i++){{const x=a[i];if(x<0){{const s=~x,n=a[++i];for(let j=0;j<n;j++)o.push($bv[s+j]);}}else o.push($bv[x]);}}return o;}}{instances}"),
+        Some(slots) => format!("{scopes}let $bv=Array({slots}).fill(0);{instances}"),
         None => format!("{scopes}let routeSeen=scopeNew(),acceptedScope=null;"),
     }
 }

@@ -259,9 +259,6 @@ pub(crate) fn script(
         js.push_str("const $work={derives:{},bindings:0,writes:0,parses:0,turns:0,leafWork:0");
         js.push_if(platform, ",rowVisits:0,patchRows:0,domScans:0");
         js.push_str("};r.turnWork=$work;");
-        if !plan.derives.is_empty() {
-            js.push_str(crate::derive::WORK_DERIVE_HELPER);
-        }
     }
     let maximum_start = js.len();
     if let Some(cold) = &plan.facts.cold_region {

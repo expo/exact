@@ -273,16 +273,8 @@ pub(super) fn emit(
                         .is_some_and(|field| field.parse::<u32>().is_ok())
             });
             // A single list outside a component has no other key function to share.
-            let share = compact
-                && !joined
-                && (scope.component_def.is_some()
-                    || *plan.facts.multiple_lists.get_or_init(|| {
-                        plan.regions
-                            .iter()
-                            .filter(|r| r.kind == RegionKind::Each)
-                            .nth(1)
-                            .is_some()
-                    }));
+            let share =
+                compact && !joined && (scope.component_def.is_some() || multiple_lists(plan));
             let key = if share && index == Some(key_expr.as_str()) {
                 census.view_functions.declare("v", "return v[1]")
             } else if let Some(path) = simple.filter(|_| share) {
@@ -411,6 +403,16 @@ pub(super) fn emit(
         _ => return Err("resource region beyond keyed each and option match".into()),
     };
     Ok(format!("...{got}"))
+}
+
+fn multiple_lists(plan: &Plan) -> bool {
+    *plan.facts.multiple_lists.get_or_init(|| {
+        plan.regions
+            .iter()
+            .filter(|r| r.kind == RegionKind::Each)
+            .nth(1)
+            .is_some()
+    })
 }
 
 pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Census) -> bool {
@@ -620,12 +622,17 @@ pub(super) fn regions(
                         let key = format!("{param}=>{open}{}{close}", key()?);
                         if scope.qualified_keys {
                             let comma = choose(joined, ",", "");
-                            let qk = census.view_functions.declare(
-                                "p,r,k",
-                                "return JSON.stringify([...JSON.parse(p||'[]'),[r,k]])",
-                            );
+                            let instance = if multiple_lists(plan) {
+                                let extend = census.view_functions.declare(
+                                    "p,r,k",
+                                    "return JSON.stringify([...JSON.parse(p||'[]'),[r,k]])",
+                                );
+                                format!("{extend}(parentKey,{id},key)")
+                            } else {
+                                format!("JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]])")
+                            };
                             format!(
-                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k={qk}(parentKey,{id},key);return {a}}})({values}{comma}k))"
+                                "...each({subject},{key},({row},key)=>(({names}{comma}parentKey)=>{{const k={instance};return {a}}})({values}{comma}k))"
                             )
                         } else if plan.facts.each_prefix.get() {
                             let prefix = if crate::viewport_list::nested_each(plan, id) {
