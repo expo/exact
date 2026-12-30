@@ -63,7 +63,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         extra_args: &[Value],
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let sample = self.prepare_input(Some(id));
+        let sample = self.prepare_handler(id, kind);
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_at_args(id, kind, extra_args, sample);
         self.finish_input(id, kind, None, result, writes)
@@ -180,7 +180,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         release: Option<exact_engine_api::MouseRelease>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let clock = self.prepare_input(Some(id));
+        let clock = self.prepare_handler(id, EventKind::Press);
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_press_at(id, clock, &|session| {
             let Some(release) = release else {
@@ -200,10 +200,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         payload: Option<Value>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let sample = self.prepare_input(Some(id));
+        let sample = self.prepare_handler(id, kind);
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_at(id, kind, payload, sample);
         self.finish_input(id, kind, None, result, writes)
+    }
+
+    fn prepare_handler(&mut self, id: SlotId, _kind: EventKind) -> Option<f64> {
+        #[cfg(not(exact_core_no_std))]
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| !s.handler_reads_layout(id, _kind))
+        {
+            return self.sample_turn_clock();
+        }
+        self.prepare_input(Some(id))
     }
 
     pub(in super::super) fn prepare_input(&mut self, _origin: Option<SlotId>) -> Option<f64> {

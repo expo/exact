@@ -35,7 +35,14 @@ component App:
         "    copyText(",
         "    openURL(\"https://help.example/\")\n    copyText(",
     );
-    for source in [module, copy, &*both] {
+    let opens = copy.replace(
+        "copyText(count.toString())",
+        "openURL(\"https://help.example/\")",
+    );
+    let sends = module
+        .replace("  action", "  mutation more as shape number\n  action")
+        .replace("  view:", "    send more = articles(2)\n  view:");
+    for source in [module, copy, &*both, &*opens, &*sends] {
         assert_eq!(check(source, &[]), (0, String::new()), "{source}");
     }
     let grants = br#"fn grants(&self) -> &str { "secret.keep token\nfs.write app:/data" }"#;
@@ -43,13 +50,6 @@ component App:
         let kept = check(source, &[("data/src/lib.rs", &grants[..])]);
         assert_eq!(kept, (0, String::new()), "{source}");
     }
-    let sends = module
-        .replace("  action", "  mutation more as shape number\n  action")
-        .replace("  view:", "    send more = articles(2)\n  view:");
-    let opens = copy.replace(
-        "copyText(count.toString())",
-        "openURL(\"https://help.example/\")",
-    );
     let windows = module
         .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
         .replace(
@@ -58,16 +58,14 @@ component App:
         );
     let uniform = br#"{"app":{"id":"org.example.live","name":"Live"},"renderer":"uniform","grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
     for (source, more, reason) in [
-        (&*sends, &[][..], "can only answer resource queries"),
         // Without `openWindow` the app can open its address.
-        (&windows, &[], "Linux commands require"),
+        (&*windows, &[][..], "Linux commands require"),
         (
             copy,
             &[("rust/answers.json", &b"{}"[..])],
             "in place of rust/answers.json",
         ),
         (copy, &[("app.json", uniform)], "uniform renderer draws no"),
-        (&*opens, &[], "openURL"),
         (
             module,
             &[("app.ts", &b"export const twice = (n: number) => n * 2;"[..])],

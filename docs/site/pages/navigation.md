@@ -817,8 +817,9 @@ component Compose:
 - A row is selected when its `href` is the whole address of the first page in the next column. If two rows link there, or none does, no row is selected. A sheet or a page pushed by the detail leaves the selection and scroll position in place.
 - `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
 - On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
-- On a Mac, click a destination to give the list the keyboard. Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
-- On a Mac the list can also be the middle column of a nested split. The rows have the medium size, whatever “Sidebar icon size” says in System Settings. Typing a name does not select a row.
+- On a Mac, click a destination to give the list the keyboard. Type the start of a title to open the first matching link and scroll it into view. For example, type `tre` to reach Trees past Travel. Section headings and counts do not take part. When a search field has focus, typing edits the search.
+- Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
+- On a Mac the list can also be the middle column of a nested split. The rows have the medium size, whatever “Sidebar icon size” says in System Settings.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
 - The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).

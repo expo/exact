@@ -219,6 +219,22 @@ pub struct Inbox {
 }
 
 impl Pending<Ticket> {
+    pub fn accepts(&self, engine: &CoreEngine, ticket: u64) -> bool {
+        self.live
+            .get(&ticket)
+            .is_some_and(|request| live(engine, &request.capability, request.complete.as_ref()))
+    }
+
+    pub fn issuer<'a>(&self, engine: &'a CoreEngine, ticket: u64) -> Option<&'a str> {
+        engine.issuer(&self.live.get(&ticket)?.capability)
+    }
+
+    #[cfg(not(exact_host_appkit))]
+    pub fn retire(&mut self, engine: &mut CoreEngine, ticket: u64) -> bool {
+        let_or_return!(Some(request) = self.live.remove(&ticket) => false);
+        engine.retire_module_call(&request.capability) == Verdict::Accepted
+    }
+
     pub fn append(&mut self, _inbox: &mut Inbox) {
         #[cfg(feature = "ibex-carrier")]
         self.inbox.append(&mut _inbox.requests);
@@ -408,14 +424,10 @@ pub unsafe extern "C" fn exact_app_modules_take(
 pub unsafe extern "C" fn exact_app_modules_live(raw: *mut c_void, ticket: u64) -> bool {
     let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => false);
     let_or_return!(Some(pending) = session.modules.as_ref() => false);
-    let_or_return!(Some(request) = pending.live.get(&ticket) => false);
-    session.engine.as_ref().is_some_and(|loaded| {
-        live(
-            &loaded.engine,
-            &request.capability,
-            request.complete.as_ref(),
-        )
-    })
+    session
+        .engine
+        .as_ref()
+        .is_some_and(|loaded| pending.accepts(&loaded.engine, ticket))
 }
 
 /// Whether every Swift call has its answer. A subscription stays open, so it does not count.
@@ -443,9 +455,10 @@ pub unsafe extern "C" fn exact_app_modules_issuer(
     length: &mut usize,
 ) -> *const u8 {
     let name = raw.cast::<Session>().as_ref().and_then(|session| {
-        let request = session.modules.as_ref()?.live.get(&ticket)?;
-        let loaded = session.engine.as_ref()?;
-        loaded.engine.issuer(&request.capability)
+        session
+            .modules
+            .as_ref()?
+            .issuer(&session.engine.as_ref()?.engine, ticket)
     });
     *length = name.map_or(0, str::len);
     name.map_or(std::ptr::null(), str::as_ptr)
@@ -469,10 +482,7 @@ unsafe fn update_modules(
 #[cfg(not(exact_host_appkit))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_app_modules_retire(raw: *mut c_void, ticket: u64) -> bool {
-    update_modules(raw, |pending, engine| {
-        let_or_return!(Some(request) = pending.live.remove(&ticket) => false);
-        engine.retire_module_call(&request.capability) == Verdict::Accepted
-    })
+    update_modules(raw, |pending, engine| pending.retire(engine, ticket))
 }
 
 /// # Safety

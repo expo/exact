@@ -978,15 +978,17 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
 pub fn standalone_ios_refusals(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = (String, String)> + '_ {
-    standalone_apple_calls(plan).map(|(name, id)| {
-        (
-            format!(
-                "{name} from {} requires a standalone UIKit app",
-                provider_interface(id)
-            ),
-            format!("Use {name} without collections, Canvas drawers or worlds."),
-        )
-    })
+    standalone_apple_calls(plan)
+        .filter(|(_, id)| !id.starts_with("local/") || provider_interface(id) != calls::PACKAGE_ID)
+        .map(|(name, id)| {
+            (
+                format!(
+                    "{name} from {} requires a standalone UIKit app",
+                    provider_interface(id)
+                ),
+                format!("Use {name} without collections, Canvas drawers or worlds."),
+            )
+        })
 }
 
 /// Send a standard package's call to its linked provider.

@@ -148,7 +148,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 if rec.intrinsic_sizes.is_some() && !self.tree.children(rec.child).is_empty() {
                     self.note_unrecorded_widths(rec.child);
                 }
-                if rec.ineligible {
+                if rec.ineligible && !rec.left_to_edit() {
                     gaps.push(rec.parent);
                 }
                 continue;
@@ -251,7 +251,9 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             let ineligible = rec.ineligible || matches!(measured, Some((_, None)));
             if rec.ineligible {
-                gaps.push(rec.parent);
+                if !rec.left_to_edit() {
+                    gaps.push(rec.parent);
+                }
             } else if ineligible {
                 unmatched.push(rec.child);
             }
