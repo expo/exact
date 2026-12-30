@@ -662,4 +662,4 @@ pub(super) fn apply(w: &Widget, form: &Form, width: i32, kept: Option<&Kept>) {
 
 #[cfg(test)]
 #[path = "forms_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -149,6 +149,15 @@ pub enum Op {
     TestDeadline,
     /// Advance through the next release or the end of the authored interval.
     TestClock(TestClock),
+    TestSound {
+        src: String,
+        at: Option<f64>,
+        gain: Option<f64>,
+        ends: Option<f64>,
+        rate: Option<f64>,
+        pan: Option<f64>,
+        by: Option<String>,
+    },
     /// Match one committed value without exporting its contents.
     TestMatches {
         path: String,
@@ -429,6 +438,7 @@ pub enum Answer {
     TestDeadline(Result<TestSchedule, String>),
     TestClock(Result<Option<TestClock>, String>),
     TestMatches(Result<(), String>),
+    TestSound(Result<bool, String>),
     TestFailures(Result<Vec<TestFailure>, String>),
     Screen(Result<Vec<String>, String>),
     ImageNodes(Vec<u32>),

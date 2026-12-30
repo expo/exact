@@ -127,13 +127,18 @@ impl First {
     }
 
     /// Positions agree only between an element and a row of one site. A button can lack its site.
-    pub fn compare(first: &Option<Self>, mut dom: String) -> Result<String, String> {
+    pub fn compare(first: &Option<Self>, mut dom: String, symbols: bool) -> Result<String, String> {
         if !first.as_ref().is_some_and(Self::reopens) {
             return Ok(dom);
         }
+        let compare = choose(
+            symbols,
+            "k=>parseInt(k.slice(k.startsWith('svg:')?5:1)),stays=(n,row)=>n.localName===row.tag&&(!n.dataset.k||site(n.dataset.k)===site(row.key))",
+            "k=>parseInt(k.slice(1)),stays=(n,row)=>n.dataset.k?site(n.dataset.k)===site(row.key):n.localName===row.tag",
+        );
         dom.patch(
             "let coldPatch=false;",
-            "let coldPatch=false,reopened=false;const site=k=>parseInt(k.slice(1)),stays=(n,row)=>n.dataset.k?site(n.dataset.k)===site(row.key):n.localName===row.tag;",
+            &format!("let coldPatch=false,reopened=false;const site={compare};"),
         )?;
         dom.patch(
             "if(k.length===live.length){",
