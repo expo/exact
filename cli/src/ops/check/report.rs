@@ -11,6 +11,7 @@ pub(super) fn check_report(
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
+    let mut groups = Value::Null;
     // Every host refuses these. The compiler only warns when it has no host.
     for d in &mut report.diagnostics {
         if contract_lower::undescribed(&d.error.id).is_some() {
@@ -327,7 +328,7 @@ pub(super) fn check_report(
                 }
             }
         }
-        match check_standalone(request, host, &plan, map) {
+        match check_standalone(request, host, &plan, map, &mut groups) {
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
@@ -1014,6 +1015,9 @@ pub(super) fn check_report(
         result["regions"] = profile.report();
     }
     let mut out = Outcome::new(result, text);
+    if overall_ok {
+        super::show_app_groups(&mut out, groups);
+    }
     out.findings = findings;
     (out, tools)
 }

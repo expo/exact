@@ -35,6 +35,26 @@ fn profile(request: &Request) -> Option<&str> {
         .and_then(|_| request.string("profile"))
 }
 
+pub(super) fn show_app_groups(out: &mut Outcome, groups: Value) {
+    if let Some(bundles) = groups.as_object() {
+        for (id, names) in bundles {
+            let names = names
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
+            let list = if names.is_empty() {
+                "none".into()
+            } else {
+                names.join(", ")
+            };
+            out.text.push_str(&format!("\nApp Groups for {id}  {list}"));
+        }
+        out.result["app_groups"] = groups;
+    }
+}
+
 pub(super) fn direct_profile(request: &Request) -> bool {
     profile(request).is_none_or(|value| value.eq_ignore_ascii_case("direct"))
 }
