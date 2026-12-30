@@ -2,6 +2,7 @@
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
 mod providers;
+mod vision;
 use providers::{
     clipboard_sources, google_client, granted, passkey_sources, permitted, retain_reached,
 };
@@ -377,6 +378,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | photos::PACKAGE_ID
         | sign_in::PACKAGE_ID
         | language_model::ID
+        | vision::ID
         | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
@@ -410,6 +412,9 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     if language_model::provider(plan).is_some() {
         language_model::shared_lock(&root, plan)?;
         libraries.check_package_removals(language_model::MANIFEST);
+    }
+    if vision::provider(plan).is_some() {
+        libraries.check_package_removals(vision::MANIFEST);
     }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
 }
@@ -744,6 +749,14 @@ pub(crate) fn stage_or_check_with_cleartext(
             custom_tabs = true;
             sources += 1;
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == vision::ID {
+            let (mut schema, _) = granted(plan, id, &root)?;
+            retain_reached(&mut schema);
+            for (name, source) in vision::sources(&root)? {
+                write(dir, name, &source)?;
+                sources += 1;
+            }
+            (schema, vision::PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == clipboard::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
             for (name, source) in clipboard_sources(&schema) {
@@ -972,6 +985,16 @@ pub(crate) fn stage_or_check_with_cleartext(
     // Link after the app's modules so none can use a standard package's approvals.
     let shared =
         language_model::link_shared(&mut libraries, &root, plan, credentials, dir, min_sdk)?;
+    if !shared && vision::provider(plan).is_some() {
+        libraries.link_package(
+            vision::ID,
+            &vision::PROJECT,
+            vision::MANIFEST,
+            Some(vision::NATIVE),
+            dir,
+            min_sdk,
+        )?;
+    }
     if !shared {
         if pushes {
             push::link(&mut libraries, credentials, dir, min_sdk)?;

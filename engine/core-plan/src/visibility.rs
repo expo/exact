@@ -95,12 +95,19 @@ fn nested(p: &Plan, controls: bool) -> bool {
         if !controls {
             return around.iter().any(hides);
         }
+        // The platform draws a surface around every popover but a menu, which is `auto`.
+        let plain = |n: &NodesRow| {
+            let hint = |b: BindingsRow| {
+                b.is_prop(PropId::Popover)
+                    && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("auto"))
+            };
+            n.node_type == NodeType::View as u8 && !node_bindings(p, n).any(hint)
+        };
         // The list joins every use of a component, so ask what is around each control.
         around.iter().any(|id| {
             let control = p.node(*id);
             let within = |id: &NodesId| around.contains(id) && hides(id);
-            control.node_type != NodeType::View as u8
-                && (hides(id) || mounts.ancestors(&control).iter().any(within))
+            !plain(&control) && (hides(id) || mounts.ancestors(&control).iter().any(within))
         })
     })
 }
@@ -112,8 +119,8 @@ pub fn outlasts_hidden(p: &Plan) -> bool {
 }
 
 /// Whether an element that can be `visible` is in one that can be hidden, with something other
-/// than a plain box around it. A host can empty a box and keep what shows in it. A button or a
-/// scroller goes with all of its content.
+/// than a plain box around it. A host can empty a box and keep what shows in it. A button, a
+/// scroller or a hint goes with all of its content.
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub fn shows_inside_hidden_control(p: &Plan) -> bool {
     nested(p, true)
