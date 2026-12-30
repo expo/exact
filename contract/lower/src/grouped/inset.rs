@@ -16,7 +16,7 @@ pub(crate) struct Look {
     pub readable: bool,
 }
 
-pub(super) fn look(written: &str, span: Span, ios: bool) -> Result<Look, LowerError> {
+pub(super) fn look(written: &str, span: Span, sidebars: bool) -> Result<Look, LowerError> {
     let refuse = |message: String| err("lower-grouped-list", message, span);
     let mut words = written.split_ascii_whitespace();
     let first = words.next().unwrap_or_default();
@@ -28,7 +28,7 @@ pub(super) fn look(written: &str, span: Span, ios: bool) -> Result<Look, LowerEr
     let Some(style) = STYLES.into_iter().find(|style| *style == first) else {
         return refuse(format!(
             "`listStyle=\"{written}\"` is not a list style; styles: {}{} or `none` for rows of your own drawing",
-            STYLES.join(", "), if ios { ", sidebar," } else { "," }
+            STYLES.join(", "), if sidebars { ", sidebar," } else { "," }
         ));
     };
     let mut look = Look {
@@ -103,12 +103,20 @@ pub(crate) const CARD_INSET: &str = "cardInset";
 pub(crate) struct Sheet {
     pub look: Look,
     inset: Option<(f64, Span)>,
+    /// The rows and labels of a Mac's source list ([`source_list`]).
+    pub(super) source: bool,
     /// Its host puts each section in a slot of its own, where no margin collapses.
     pub(super) windowed: bool,
 }
 
-pub(crate) fn sheet(tag: &str, attrs: &[Attr], ios: bool) -> Result<Option<Sheet>, LowerError> {
-    let look = super::looks_for(tag, attrs, ios)?;
+pub(crate) fn sheet(
+    tag: &str,
+    attrs: &[Attr],
+    host: Option<&str>,
+) -> Result<Option<Sheet>, LowerError> {
+    let sidebars = matches!(host, None | Some("ios" | "macos"));
+    let look = super::looks_for(tag, attrs, sidebars)?;
+    let source = host == Some("macos") && look.is_some_and(|look| look.sidebar);
     let style = look.map(|look| look.style);
     let windowed = crate::collection::is_virtual_list(tag, attrs);
     let mut inset = None;
@@ -124,6 +132,7 @@ pub(crate) fn sheet(tag: &str, attrs: &[Attr], ios: bool) -> Result<Option<Sheet
             return Ok(look.map(|look| Sheet {
                 look,
                 inset: None,
+                source,
                 windowed,
             }));
         }
@@ -141,6 +150,7 @@ pub(crate) fn sheet(tag: &str, attrs: &[Attr], ios: bool) -> Result<Option<Sheet
     Ok(look.map(|look| Sheet {
         look,
         inset: inset.filter(|_| look.style == "inset-grouped"),
+        source,
         windowed,
     }))
 }
@@ -183,6 +193,80 @@ pub(super) fn align(nodes: &mut [Node], inset: &str) {
         }
         for list in node.child_lists_mut() {
             align(list, inset);
+        }
+    }
+}
+
+/// AppKit's source list at its medium row size (macOS 27.3): no card, separator or disclosure,
+/// rows of 32 points, and a small secondary heading 13 points under the section before it.
+pub(super) fn source_list(nodes: &mut [Node], chevron: &impl Fn(&Node) -> bool) {
+    const SIZES: [(&str, f64); 20] = [
+        ("separator-gap", 0.0),
+        ("cell-min-height", 32.0),
+        ("row-min-height", 32.0),
+        ("stack-min-height", 32.0),
+        ("row-padding-block", 8.0),
+        ("stack-padding-block", 8.0),
+        ("card-inset", 10.0),
+        ("card-radius", 0.0),
+        ("row-inset", 8.0),
+        ("row-padding-end", 8.0),
+        ("label-inset", 18.0),
+        ("header-padding-bottom", 5.0),
+        ("section-top-first", 10.0),
+        ("section-top-header-first", 10.0),
+        ("section-top", 13.0),
+        ("section-top-header", 13.0),
+        ("section-bottom", 0.0),
+        ("section-bottom-footer", 0.0),
+        ("symbol-width", 19.0),
+        ("symbol-gap", 0.0),
+    ];
+    fn resize(value: &mut Expr) {
+        match value {
+            Expr::Ternary(_, a, b, _) => {
+                resize(a);
+                resize(b);
+                // The space around a label that comes and goes is one size, which a window needs.
+                if let (Expr::Number(x, _), Expr::Number(y, _)) = (&**a, &**b) {
+                    if x == y {
+                        *value = (**a).clone();
+                    }
+                }
+            }
+            Expr::Str(name, span) => {
+                if let Some((_, size)) = SIZES.iter().find(|(size, _)| *name == metric(size)) {
+                    *value = Expr::Number(*size, *span);
+                } else if *name == metric("card-fill") {
+                    *name = "transparent".into();
+                } else if *name == metric("header-font") {
+                    *name = super::SUBHEADLINE.into();
+                } else if *name == metric("header-color") {
+                    *name = super::SECONDARY.into();
+                }
+            }
+            _ => {}
+        }
+    }
+    for node in nodes {
+        if let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        {
+            attrs.retain(|a| a.name != super::SEPARATED);
+            for a in attrs.iter_mut().filter(|a| a.name.starts_with(super::MARK)) {
+                resize(&mut a.value);
+            }
+            // The selection says where the link leads.
+            if tag == "link" && children.len() > 1 {
+                children.pop_if(|last| super::actions::ends_in(last, chevron));
+            }
+        }
+        for list in node.child_lists_mut() {
+            source_list(list, chevron);
         }
     }
 }

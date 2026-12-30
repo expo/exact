@@ -38,7 +38,7 @@ pub struct Gpu {
     textures: Textures,
     /// The memory of pictures, by the texture that is in it, and that of textures that ended, with
     /// the number of the last work that can read each.
-    lent: HashMap<u32, Lease>,
+    pub lent: HashMap<u32, Lease>,
     returning: Vec<(u64, Lease)>,
     /// What the parts have for the GPU, and the textures in lent memory that end with it.
     frame: Frame,
@@ -180,7 +180,8 @@ impl Gpu {
 
     /// Whether there is memory left that [`Self::tidy`] can let the system have.
     pub fn waits(&self) -> bool {
-        !self.textures.leaving.is_empty() || self.display.waits() || self.drew
+        let pictures = !self.lent.is_empty() || !self.returning.is_empty();
+        pictures || !self.textures.leaving.is_empty() || self.display.waits() || self.drew
     }
 
     /// Lets the system have the memory that nothing on the screen needs. Whether to call it again a
@@ -193,7 +194,10 @@ impl Gpu {
         }
         self.flush();
         self.frame.bytes = vec![];
-        self.textures.let_go() || self.display.waits() || drew
+        // The GPU has nothing to do for a frame that only ends textures.
+        self.poll();
+        let returns = !self.returning.is_empty();
+        self.textures.let_go() || returns || self.display.waits() || drew
     }
 
     /// Lets the system have the memory of what every part has shown, once each is hidden.

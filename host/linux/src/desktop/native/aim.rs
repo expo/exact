@@ -1,5 +1,6 @@
 //! Bind a command to the mounted control before GTK allocates its frame.
 use super::*;
+use crate::host::reveal::{Align, RowAim};
 use crate::host::Aimed;
 use exact_engine_api::MouseRelease;
 
@@ -35,9 +36,10 @@ pub(in crate::desktop) fn bind(
 }
 
 pub(in crate::desktop) enum Request {
-    Scroll(Widget, bool),
+    Focus(Widget),
     ScrollBy(ScrolledWindow, [f32; 2]),
-    ScrollWithin(ScrolledWindow, [f64; 2]),
+    Align(Widget, Align),
+    ScrollWithin(ScrolledWindow, RowAim),
     #[cfg(feature = "commands")]
     Open(Widget, Option<forms::picker::Field>),
     #[cfg(feature = "commands")]
@@ -69,13 +71,12 @@ pub(in crate::desktop) fn mount(
                     let port = native.scroll.as_ref()?.window.clone();
                     Request::ScrollBy(port, delta.map(f32::from_bits))
                 }
-                Aimed::ScrollWithin(span) => {
+                Aimed::ScrollWithin(aim) => {
                     let port = native.scroll.as_ref()?.window.clone();
-                    Request::ScrollWithin(port, span.map(f64::from_bits))
+                    Request::ScrollWithin(port, aim)
                 }
-                Aimed::Focus | Aimed::Reveal => {
-                    Request::Scroll(native.widget.clone(), matches!(action, Aimed::Focus))
-                }
+                Aimed::Focus => Request::Focus(native.widget.clone()),
+                Aimed::Reveal(align) => Request::Align(native.widget.clone(), align),
                 #[cfg(feature = "commands")]
                 Aimed::Picker => Request::Open(native.widget.clone(), native.picker.clone()),
                 #[cfg(feature = "commands")]
@@ -112,9 +113,10 @@ pub(in crate::desktop) fn run(batch: Vec<Request>) {
     let mut writes = Vec::new();
     for request in batch {
         match request {
-            Request::Scroll(widget, focus) => scroll::reveal(&widget, focus),
+            Request::Focus(widget) => scroll::reveal(&widget, true),
+            Request::Align(widget, how) => scroll::align(&widget, how),
             Request::ScrollBy(port, delta) => scroll::scroll_by(&port, delta),
-            Request::ScrollWithin(port, span) => scroll::scroll_within(&port, span),
+            Request::ScrollWithin(port, aim) => scroll::scroll_within(&port, aim),
             #[cfg(feature = "commands")]
             Request::Open(_, Some(field)) => field.open(),
             // A `GtkDropDown` opens its list.
@@ -754,23 +756,63 @@ pub(in super::super) fn place(
     event: &gdk::Event,
     detail: u32,
 ) -> Option<MouseRelease> {
-    let (x, y) = event.position()?;
     let window = widget.native().and_downcast::<Window>()?;
-    let (dx, dy) = window.surface_transform();
-    let point = gtk4::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
-    let client = window.compute_point(&viewport(&window)?, &point)?;
-    let local = window.compute_point(widget, &point)?;
+    let [client, local] = points(widget, &window, event.position()?)?;
     let bounds = widget.compute_bounds(widget)?;
-    let held = held(event);
-    let border = [local.x() - bounds.x(), local.y() - bounds.y()];
-    let mut release = held.release([client.x(), client.y()], Some(border), detail);
-    release.modifiers |= pointer(event) << 4 | locks(event);
+    let border = [local[0] - bounds.x(), local[1] - bounds.y()];
+    let mut release = held(event.modifier_state()).release(client, Some(border), detail);
+    release.modifiers |= pointer(event) << 4 | locks(event.seat());
     Some(release)
 }
 
-pub(in super::super) fn held(event: &gdk::Event) -> crate::Held {
+/// A place on the surface of a window, from the corners of the viewport and of a widget.
+fn points(widget: &Widget, window: &Window, (x, y): (f64, f64)) -> Option<[[f32; 2]; 2]> {
+    let (dx, dy) = window.surface_transform();
+    let point = gtk4::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
+    let client = window.compute_point(&viewport(window)?, &point)?;
+    let local = window.compute_point(widget, &point)?;
+    Some([client, local].map(|p| [p.x(), p.y()]))
+}
+
+/// The mouse as it comes over a box or leaves it. GTK tells a widget of a crossing without its
+/// event, so the device answers for the rest. `at` is where the mouse came over the widget, or was
+/// last in it: a mouse that has left the window has no other place. `corner` is that of the box,
+/// from the corner of the viewport.
+pub(in super::super) fn crossing(
+    widget: &Widget,
+    entered: bool,
+    at: (f64, f64),
+    corner: [f32; 2],
+) -> Option<Box<exact_engine_api::Crossing>> {
     use gdk::ModifierType as M;
-    let mask = event.modifier_state();
+    let window = widget.native().and_downcast::<Window>()?;
+    let seat = WidgetExt::display(widget).default_seat()?;
+    let mouse = seat.pointer()?;
+    let seen = window.surface()?.device_position(&mouse);
+    let client = match seen.filter(|_| !entered) {
+        Some((x, y, _)) => points(widget, &window, (x, y))?[0],
+        None => {
+            let at = gtk4::graphene::Point::new(at.0 as f32, at.1 as f32);
+            let client = widget.compute_point(&viewport(&window)?, &at)?;
+            [client.x(), client.y()]
+        }
+    };
+    let mask = seen.map_or_else(|| mouse.modifier_state(), |(_, _, mask)| mask);
+    let border = [client[0] - corner[0], client[1] - corner[1]];
+    let mut at = held(mask).release(client, Some(border), 1);
+    at.modifiers |= locks(Some(seat));
+    let buttons = [
+        (M::BUTTON1_MASK, 1),
+        (M::BUTTON3_MASK, 2),
+        (M::BUTTON2_MASK, 4),
+    ];
+    let down = buttons.iter().filter(|(button, _)| mask.contains(*button));
+    let buttons = down.map(|(_, bit)| bit).sum();
+    Some(Box::new(exact_engine_api::Crossing { at, buttons }))
+}
+
+pub(in super::super) fn held(mask: gdk::ModifierType) -> crate::Held {
+    use gdk::ModifierType as M;
     crate::Held {
         shift: mask.contains(M::SHIFT_MASK),
         control: mask.contains(M::CONTROL_MASK),
@@ -791,9 +833,9 @@ fn pointer(event: &gdk::Event) -> u8 {
 }
 
 /// The lock keys that are on, as an event record has them.
-pub(in super::super) fn locks(event: &gdk::Event) -> u8 {
+pub(in super::super) fn locks(seat: Option<gdk::Seat>) -> u8 {
     use exact_core_plan::{CAPS_LOCK, NUM_LOCK};
-    let keyboard = event.seat().and_then(|seat| seat.keyboard());
+    let keyboard = seat.and_then(|seat| seat.keyboard());
     keyboard.map_or(0, |keys| {
         let caps = if keys.is_caps_locked() { CAPS_LOCK } else { 0 };
         caps | if keys.is_num_locked() { NUM_LOCK } else { 0 }

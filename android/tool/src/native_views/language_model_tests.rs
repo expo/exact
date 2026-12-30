@@ -117,25 +117,48 @@ fn preflight_accepts_only_removals_covered_by_the_transport_archives() {
     );
 }
 
+fn release_hashes(
+    model: bool,
+    maps: bool,
+    push: bool,
+    keys: Option<&str>,
+) -> std::collections::BTreeMap<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    write_packages(&app, model, maps, push, keys);
+    crate::native_views::inspect(&app, &android_plan(&app))
+        .unwrap()
+        .implementations
+}
+
 #[test]
 fn release_pins_the_shared_project_for_each_package() {
-    let dir = tempfile::tempdir().unwrap();
-    let hashes = |name: &str, maps, push, keys| {
-        let app = dir.path().join(name);
-        write_app(&app, maps, push, keys);
-        crate::native_views::inspect(&app, &android_plan(&app))
-            .unwrap()
-            .implementations
-    };
-    let all = hashes("all", true, true, Some("signal"));
-    let without_keys = hashes("map-push", true, true, None);
-    let without_maps = hashes("push-keys", false, true, Some("signal"));
+    let all = release_hashes(true, true, true, Some("signal"));
+    let without_keys = release_hashes(true, true, true, None);
+    let without_maps = release_hashes(true, false, true, Some("signal"));
     for id in ["@exact/language-model", "@exact/maps"] {
         assert_ne!(all[id], without_keys[id], "{id}");
     }
     for id in ["@exact/notifications", "@exact/passkeys"] {
         assert_ne!(all[id], without_maps[id], "{id}");
     }
+}
+
+#[test]
+fn release_pins_map_partners_without_the_model() {
+    let maps = release_hashes(false, true, false, None);
+    let push = release_hashes(false, false, true, None);
+    let keys = release_hashes(false, false, false, Some("signal"));
+    let map_push = release_hashes(false, true, true, None);
+    let map_keys = release_hashes(false, true, false, Some("signal"));
+    assert_ne!(map_push["@exact/maps"], maps["@exact/maps"]);
+    assert_ne!(map_keys["@exact/maps"], maps["@exact/maps"]);
+    assert_ne!(map_push["@exact/maps"], map_keys["@exact/maps"]);
+    assert_ne!(
+        map_push["@exact/notifications"],
+        push["@exact/notifications"]
+    );
+    assert_ne!(map_keys["@exact/passkeys"], keys["@exact/passkeys"]);
 }
 
 #[test]
@@ -404,7 +427,76 @@ fn share_with_local_sdk(partners: bool) {
     }
 }
 
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Gradle"]
+fn passkeys_and_maps_link_together() {
+    if ran_with_kotlin("native_views_tests::language_model::passkeys_and_maps_link_together") {
+        return;
+    }
+    let project = tempfile::tempdir().unwrap();
+    prompt_project(project.path());
+    let output = std::process::Command::new("gradle")
+        .current_dir(project.path())
+        .args(["--offline", "-Ppartner=map-credentials", "help"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("map-credentials requires -Ppasskeys"),
+        "{error}"
+    );
+    for (push, keys) in [
+        (false, Some("signal")),
+        (false, Some("immediate")),
+        (true, Some("signal")),
+        (true, Some("immediate")),
+        (true, None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let staged = dir.path().join("staged");
+        write_packages(&app, false, true, push, keys);
+        let plan = android_plan(&app);
+        crate::check_manifests(&plan, &app, 29).unwrap();
+        crate::native_views::stage_android_native_views(&plan, &app, &staged).unwrap();
+        let inventory: serde_json::Value =
+            serde_json::from_slice(&fs::read(staged.join("ExactLibraries.json")).unwrap()).unwrap();
+        let mut modules = std::collections::BTreeMap::new();
+        for artifact in inventory["artifacts"].as_array().unwrap() {
+            if let Some(id) = artifact["module"].as_str() {
+                assert!(!id.starts_with("com.google.mlkit:"), "{id}");
+                let pin = (&artifact["version"], &artifact["digest"]);
+                if let Some(first) = modules.insert(id, pin) {
+                    assert_eq!(first, pin, "{id}");
+                }
+            }
+        }
+        assert!(modules.contains_key("androidx.core:core"));
+        assert_eq!(
+            modules.contains_key("androidx.credentials:credentials"),
+            keys.is_some()
+        );
+        assert_eq!(
+            modules.contains_key("androidx.credentials:credentials-play-services-auth"),
+            keys == Some("signal")
+        );
+        assert!(staged.join("jni/libmaplibre.so").is_file());
+        assert_eq!(staged.join("Details.kt").is_file(), keys == Some("signal"));
+        assert_eq!(
+            staged.join("Immediate.kt").is_file(),
+            keys == Some("immediate")
+        );
+        let manifest = fs::read_to_string(staged.join("AndroidManifest.xml")).unwrap();
+        assert!(!manifest.contains("com.google.android.aicore"));
+        assert_eq!(manifest.contains("JobInfoSchedulerService"), push);
+    }
+}
+
 fn write_app(app: &Path, maps: bool, push: bool, keys: Option<&str>) {
+    write_packages(app, true, maps, push, keys);
+}
+
+fn write_packages(app: &Path, model: bool, maps: bool, push: bool, keys: Option<&str>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages");
     let alarm = root.join("notifications/tests/alarm");
     fs::create_dir(app).unwrap();
@@ -418,13 +510,18 @@ fn write_app(app: &Path, maps: bool, push: bool, keys: Option<&str>) {
     } else {
         serde_json::json!({"app":{"id":"dev.exact.alarm","name":"Map"},"packages":[], "grants":[]})
     };
-    let mut imports =
-        String::from(r#"use availability, LanguageModelAvailability from "@exact/language-model""#);
-    let mut fields =
-        String::from("  resource model = availability() as shape LanguageModelAvailability");
-    let mut view = String::from("      text model.availability");
+    let mut imports = String::new();
+    let mut fields = String::new();
+    let mut view = String::new();
     let packages = config["packages"].as_array_mut().unwrap();
-    packages.push("@exact/language-model".into());
+    if model {
+        packages.push("@exact/language-model".into());
+        imports.push_str(
+            r#"use availability, LanguageModelAvailability from "@exact/language-model""#,
+        );
+        fields.push_str("  resource model = availability() as shape LanguageModelAvailability");
+        view.push_str("      text model.availability");
+    }
     if !maps && !push && keys.is_none() {
         add_news(app, &mut config);
         config["android"]["permissions"] = serde_json::json!(["android.permission.INTERNET"]);
