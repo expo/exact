@@ -198,7 +198,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
 | [`screenshots`](https://exact.expo.dev/docs/platforms/windows#save-an-existing-screenshot) | Windows | `fs.read` for the source and `fs.write screenshots:/` | None |
 | `shortcut-holds` | macOS | `device.global-shortcuts` | None |
-| `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
+| `speech` | iOS, macOS, Android | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription`, Android `RECORD_AUDIO` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`kv-storage`](#keep-drafts-and-preferences) | iOS, macOS, Android, web | `storage.files` | None |
@@ -271,10 +271,32 @@ call fails or the user declines.
   the Core Audio error code. Closing the session discards any unsaved take.
   For a separate microphone recording, use `@exact/media` with its own grant.
   Speech recognition still uses the microphone.
-- `startListening(locale="en-US")` needs on-device recognition for that
-  locale. If it returns true, `stopListening()` releases the microphone and
-  returns the words spoken until then. It waits up to five seconds for the
-  recognizer to finish, and returns the words heard so far if it does not.
+- Run `exact module install speech` to hear one short command. Add
+  `speech.recognize` and `media.microphone` to `grants`. On Android approve
+  `android.permission.RECORD_AUDIO` in `android.permissions`. On Apple
+  hosts explain both permissions from the table in `apple.permissions`.
+
+  In the [commands example](schema/src/local/install/speech/commands.contract),
+  press **Listen**, say “play again” and press **Stop**. Call
+  `startListening(locale="en-US")` from a press. A refusal of microphone
+  access returns `false`. Apple requires on-device recognition for the
+  locale. Android uses the on-device recognizer when available on Android
+  12 or later. Otherwise the [system recognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer)
+  may send audio to its provider. With no recognizer Android returns `false`.
+
+  After a successful start, `stopListening()` waits up to five seconds for
+  the final words. On Android it returns the latest result even if the
+  recognizer stopped early, or an empty string if it heard nothing.
+  Leaving the foreground or closing the Android session ends the take.
+  Stop before navigating away from a practice screen.
+
+  Use one microphone at a time. Finish `closeMicrophone()` before listening
+  for a command and finish `stopListening()` before reopening the microphone
+  for scoring. On Android a second start returns `false` while either module
+  is listening. Opening the microphone during a command returns `"unavailable"`.
+  To get this check with an older copy of `microphone`, save your edits,
+  move `modules/microphone` aside, remove `local/microphone` from `packages`
+  and run `exact module install microphone` again.
 
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
@@ -3764,7 +3786,8 @@ and an activity’s `android:fitsSystemWindows`, which change nothing.
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
 [services of its own](#run-an-android-service-from-a-module), private
-content providers and the query for the `android.intent.action.TTS_SERVICE` intent.
+content providers and queries for `android.intent.action.TTS_SERVICE` and
+`android.speech.RecognitionService`.
 
 For a provider, copy its authority, export and enablement settings,
 permissions, metadata and intent filters. Keep `${applicationId}` in

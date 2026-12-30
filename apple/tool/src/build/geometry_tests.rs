@@ -1162,3 +1162,19 @@ component App:
     assert!(!out.contains("exact_session_update_scroll_geometry("));
     assert!(hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false));
 }
+
+#[test]
+fn reloadable_selection_shares_the_inline_layout() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let mut hooks = super::super::SwiftHooks::default();
+    let mut sources = Vec::new();
+    crate::build::swift_link::text_sources(&mut sources, true, true, &plan, Some(&hooks));
+    super::attach_text_selection(&mut hooks, &plan, true, &mut sources);
+    assert_eq!(
+        sources
+            .iter()
+            .filter(|p| p.ends_with("TextSelectionLayout.swift"))
+            .count(),
+        1
+    );
+}

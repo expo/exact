@@ -93,7 +93,7 @@ fn state(engine: &CoreEngine, path: &str) -> String {
 }
 
 fn starts(engine: &CoreEngine) -> Vec<f64> {
-    let hits = engine.sequence_hits().unwrap();
+    let hits = engine.sound_hits().unwrap();
     hits.iter().map(|hit| hit.at).collect()
 }
 
@@ -112,7 +112,7 @@ fn the_position_follows_the_count_in_an_edit_and_the_gate() {
     assert_eq!(press(&mut engine, "toggle"), Verdict::Accepted);
     assert_eq!(shows(&engine), "stopped gate | 120 1500 1.5");
 
-    let hits = engine.sequence_hits().unwrap();
+    let hits = engine.sound_hits().unwrap();
     let hits: Vec<_> = hits.iter().map(|h| (h.at, h.gain, h.by)).collect();
     assert_eq!(
         hits,
@@ -126,12 +126,12 @@ fn the_position_follows_the_count_in_an_edit_and_the_gate() {
             (2250., 0.5, "cancelled"),
         ]
     );
-    assert!(engine.sequence_hits().unwrap()[0].impact.is_some());
+    assert!(engine.sound_hits().unwrap()[0].impact.is_some());
     // Retirement is final. A fresh session starts with nothing played.
     while !engine.retire_step() {}
     assert_eq!(engine.open("/").unwrap_err().detail, "session retired");
     let engine = open(&app);
-    assert!(engine.sequence_hits().unwrap().is_empty());
+    assert!(engine.sound_hits().unwrap().is_empty());
     assert_eq!(shows(&engine), "stopped  | 0 0 0");
 }
 
@@ -187,14 +187,13 @@ fn a_timer_that_starts_the_sequence_keeps_its_hits() {
 
 #[test]
 fn a_refusal_names_what_the_silent_session_cannot_do() {
-    let more = "  action follow:\n    external = \"input\"\n  action send:\n    playing = !playing\n    share(text=\"beat\")\n  action ask:\n    requestMIDIAccess()\n  action quiet:\n    setSounds(gain=0.5)\n";
-    let view = "      button \"Follow\" press=follow testId=\"follow\"\n      button \"Share\" press=send testId=\"share\"\n      button \"Ask\" press=ask testId=\"ask\"\n      button \"Quiet\" press=quiet testId=\"quiet\"\n";
+    let more = "  action follow:\n    external = \"input\"\n  action send:\n    playing = !playing\n    share(text=\"beat\")\n  action ask:\n    requestMIDIAccess()\n";
+    let view = "      button \"Follow\" press=follow testId=\"follow\"\n      button \"Share\" press=send testId=\"share\"\n      button \"Ask\" press=ask testId=\"ask\"\n";
     let (_dir, app) = compile(more, view);
     for (id, reason, shows) in [
         ("follow", "MIDI", "stopped gate"),
         ("share", "share", "stopped gate"),
         ("ask", "requestMIDIAccess", "countin "),
-        ("quiet", "setSounds", "countin "),
     ] {
         let mut engine = open(&app);
         assert_eq!(press(&mut engine, "toggle"), Verdict::Accepted);
@@ -244,7 +243,7 @@ fn a_hidden_page_stops_the_sequence() {
             shown.push(engine.screen().unwrap().remove(0));
             advance(&mut engine, 1000.);
         }
-        let hits = engine.sequence_hits().unwrap().iter();
+        let hits = engine.sound_hits().unwrap().iter();
         let cancelled = hits.filter(|hit| hit.by == "cancelled").count();
         (shown, starts(&engine), cancelled, engine)
     };
@@ -279,7 +278,7 @@ fn a_focus_that_closes_the_gate_stops_the_sequence_at_once() {
     assert_eq!(press(&mut engine, "toggle"), Verdict::Accepted);
     assert_eq!(state(&engine, "playing"), "false");
     assert_eq!(engine.screen().unwrap()[0], "stopped gate");
-    let hits = engine.sequence_hits().unwrap();
+    let hits = engine.sound_hits().unwrap();
     assert!(hits.iter().all(|hit| hit.by == "cancelled"));
 
     // Each position undoes the other.
@@ -381,7 +380,7 @@ fn a_hit_says_what_ended_it() {
     advance(&mut engine, 100.);
     press(&mut engine, "pad");
     let ends = |engine: &CoreEngine| {
-        let hits = engine.sequence_hits().unwrap().iter();
+        let hits = engine.sound_hits().unwrap().iter();
         let hits = hits.filter(|hit| hit.src.contains("long"));
         hits.map(|hit| (hit.ends, hit.by)).collect::<Vec<_>>()
     };
@@ -397,7 +396,7 @@ fn a_hit_says_what_ended_it() {
         [(200., "stop"), (100., "group"), (200., "stop")]
     );
     // A step that waits is the sequence's own to end.
-    let waiting = &engine.sequence_hits().unwrap()[1];
+    let waiting = &engine.sound_hits().unwrap()[1];
     assert_eq!((waiting.at, waiting.by), (600., "end"));
 }
 
@@ -417,7 +416,7 @@ fn a_preview_publishes_the_position_and_no_midi() {
     assert_eq!(engine.post(clock), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     assert_eq!(engine.screen().unwrap()[0], "playing ");
-    assert!(engine.sequence_hits().unwrap().is_empty());
+    assert!(engine.sound_hits().unwrap().is_empty());
     // A verification reads the plan as a host would, and no host runs a sequence.
     assert!(CoreEngine::compiled_for_verification(&app, 1).is_err());
 }

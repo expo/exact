@@ -181,6 +181,7 @@ fn unsupported(source: &str, step: &Step) -> Error {
             | Step::Prefer { .. }
             | Step::AnswerSocket { .. }
             | Step::ExpectSocket { .. }
+            | Step::ExpectSound { .. }
     ) {
         why.push_str(". Run this test with `exact test` without a host, from a file of its own that `exact test web` does not name.");
     }
@@ -1275,12 +1276,17 @@ impl Case<'_> {
                     name_source(range, root, app, self.source);
                 }
                 findings.append(&mut found);
-                Err(if platform == "web" {
-                    "the web build refused the app, so no page opened"
+                let name = match platform {
+                    "ios" => "iOS",
+                    "windows" => "Windows",
+                    other => other,
+                };
+                let suffix = if platform == "web" {
+                    ", so no page opened"
                 } else {
-                    "the iOS build refused the app"
-                }
-                .into())
+                    ""
+                };
+                Err(format!("the {name} build refused the app{suffix}"))
             }
         }
     }
