@@ -122,11 +122,14 @@ component App:
 
 ### What a relaunch opens
 
-Relaunching the app without a file or link opens only the main window. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+When you relaunch a Mac app without a file or link, it normally opens only the main window. It opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it remembers its position and size.
 
-- A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
-- A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
-- The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+In a standalone app with [`restore` state](../data.md#keep-a-value-with-its-window) and without Exact's sign-in, macOS can reopen the windows that were open when the app quit.
+
+- The main window and each unnamed window, such as one opened with `openWindow` or `window="new"`, can return with their own position, size and restored values. An app with a local `collection` can restore its one window.
+- If **Close windows when quitting an application** is on in System Settings, a normal quit leaves no windows to reopen.
+
+A [named window](../windows.md#window-size-and-relaunch), such as Settings, always waits for the app to open it again. It remembers its position and size even without `restore`.
 
 Opening files from Finder starts a standalone Mac app with one window per file. To use the same reader as your library, set the [`file_handlers` action](../../../@main/contract/reference/APP-JSON.md#macos-document-type) to the reader route, set `launch_handler.client_mode` to `navigate-new` and grant `fs.read doc:/`. A Swift provider with `requires fs.read` can call `try await self.context.readLaunchFile(context, offset: 0, count: 4096)` for the first 4 KiB of a read-only snapshot. A window opened from the library gets `nil`.
 
@@ -310,6 +313,45 @@ component App:
 
 The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
 
+On macOS, add `-exact-menu="view"` to the toolbar button to put the same command in the View menu. Bind `aria-pressed` on that button and `aria-expanded` on a section heading to the same value. Both buttons call the same action.
+
+```contract app.contract
+routes nav:
+  inbox "/"
+
+component App:
+  state inspecting = false
+  state query = ""
+  state rows = range(20)
+  action toggleInspector:
+    inspecting = !inspecting
+  action clear:
+    query = ""
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      row role="toolbar" toolbarPlacement="window" id="mail":
+        button "Clear" id="clear" press=clear
+        button "Show Inspector" id="inspector" -exact-menu="view" aria-pressed=inspecting press=toggleInspector
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            h2 "Mail"
+            input type="search" bind=query aria-label="Find mail"
+          list listStyle="inset-grouped" height=200:
+            section:
+              header:
+                button "Inspector" aria-expanded=inspecting press=toggleInspector testId="disclosure"
+              if inspecting:
+                text "Message details" testId="details"
+          text query testId="query"
+          list virtualized=true listStyle="none" height=160 estimated-item-height=40:
+            for i in rows key=`m${i}`:
+              row height=40:
+                text `Message ${i}`
+```
+
+Try **View > Show Inspector**, then close the section with its disclosure arrow. The toolbar button and the menu checkmark follow the section. If you remove Show Inspector from the toolbar, the View command still works. Put search in the page header so it stays in place when you restore the toolbar's default set.
+
 ## Lay out a window with panes and a table
 
 Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
@@ -321,6 +363,7 @@ Set `host.macos.workspace` in `app.json` for a window that shows a list beside a
 | `rows` | The `scroll` that holds the list, or a `table` that is the only child of its `scroll`. |
 | `documentTitle`, `documentField` | The text fields for the title and the body of the open item. |
 | `unsavedIndicator` | Optional. An element that the view shows only while an edit is unsaved. The window then shows that it has changes and asks before it closes. |
+| `saveButton` | Optional in standalone apps. Give the button a different `testId` from `unsavedIndicator`. Its compiled `press` action must contain exactly one `send` to an app source and no calls to other actions. |
 
 ```json app.json
 {
@@ -365,6 +408,12 @@ component App:
 - **File → New Document from Selection** copies the title and body into a new text document. Finish composing text first. If the focused field uses `change`, the command sends its edit to the app. If the app is still processing the edit, choose the command again when it becomes available.
 
 Write each `testId` as a literal, and use it once. `exact check macos` names a `testId` that is missing, repeated or on the wrong kind of element.
+
+To offer **Save**, **Cancel** and **Discard** when closing a window or quitting, add `"saveButton": "save-note"` and `"unsavedIndicator": "unsaved-indicator"` to `workspace`, as in Fieldbook. Keep the indicator visible until the write succeeds. The Mac sends the last edit to the app before it asks. Save presses the button in that window once. The window closes after the write succeeds and the indicator disappears. If the write fails, the draft stays open for editing.
+
+The two-second wait for pending edits ends before the prompt. Once you choose **Save**, the window waits for the write without a time limit. Choose **Cancel** on the progress sheet to keep editing. A write already sent to the app can still finish.
+
+When you quit, the Mac asks about every edited window before saving any of them. It discards drafts only after all the requested saves succeed. Text documents opened from the File menu use AppKit’s own save dialog.
 
 ## Build the app
 

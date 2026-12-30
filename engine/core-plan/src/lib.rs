@@ -195,7 +195,7 @@ pub use queries::{
     share_results_required, shares_stream, shares_streams, show_file_required, shows_time,
     sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
     uses_motion_results, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
-    uses_show_picker, FRAME_EVENTS,
+    uses_show_picker, workspace_save, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;

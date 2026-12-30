@@ -164,7 +164,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps.
 - **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer.
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS under the same waiver. Telling whose face it is stays out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS and face detection in still pictures on Android under the same waiver. Telling whose face it is stays out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android. The same waiver releases still and moving shaders on iOS and macOS. Textures as inputs, several passes and compute stay out.
 
@@ -395,7 +395,8 @@ than the beta still needs that reason answered.
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
   the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
-  and the `PointerEvent` of `hover` on Linux.
+  and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
+  released the pointer record and its fields for `hover` on iOS.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
   of 2026-12-23 releases a private process tap and aggregate device for the
@@ -463,7 +464,7 @@ than the beta still needs that reason answered.
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.
   The owner released the app-owned reading editor, including its
-  self-sizing iOS form field with a Next key, under the same waiver.
+  self-sizing form field with a Next key on iOS and macOS, under the same waiver.
   The same waiver covers the app-owned folder outline in
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks
@@ -700,7 +701,7 @@ than the beta still needs that reason answered.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
   `currentTime`. The same waiver covers `seeked` and a resolution limit
   based on the displayed picture for HLS video in standalone iOS and macOS apps.
-  It covers `-exact-video-start="best"` for HLS recordings in those apps.
+  The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps and on Android.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

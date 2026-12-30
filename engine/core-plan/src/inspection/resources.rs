@@ -77,9 +77,7 @@ pub(super) fn inspect<const SELECT: u32>(
             projector.filter(|&project| !sampled_surface && host_facts::samples(p, r, project));
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         if project.is_none()
-            && links
-                .native
-                .is_some_and(|t| t.preview && t.sequence_observer)
+            && links.silent_sequence()
             && matches!(src, "exactTransport" | "exactMIDI")
         {
             missing_resource("resources.host-fact-fields");
@@ -119,11 +117,6 @@ pub(super) fn inspect<const SELECT: u32>(
             facts.delivery.production = (host == AdmissionHost::UIKit).then_some(true);
             if project(p, r, &facts).is_none() {
                 missing_resource("resources.host-fact-fields");
-            }
-            // An installed host refuses the unknown fields themselves.
-            #[cfg(not(any(exact_core_product, exact_android_delivery)))]
-            if host == AdmissionHost::AppKit && host_facts::reads_refusal(p, r) {
-                missing_resource("resources.delivery-refusal");
             }
         }
         if signature.is_some_and(|s| {

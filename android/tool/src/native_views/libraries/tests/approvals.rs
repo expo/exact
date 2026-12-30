@@ -40,7 +40,7 @@ fn an_app_keeps_what_its_manifest_says_beside_a_standard_package() {
         read(&mut libs, "sdk.library", &library);
         libs.approvals.complete(keys);
         libs.check("example.app").unwrap();
-        let base = crate::hybrid_verify::hybrid_manifest(29);
+        let base = crate::hybrid_verify::hybrid_manifest(29, crate::TARGET_SDK);
         exact_module_schema::android::assemble_android_manifest(&base, &libs.approvals.selected)
             .unwrap()
     };
@@ -718,4 +718,54 @@ fn bluetooth_scan_requires_the_apps_assertion_and_permission() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn a_refused_component_names_its_attribute_and_a_tile_has_a_name_and_an_icon() {
+    let tile = r#"<service android:name="sdk.BackTile" android:exported="true"
+            android:icon="@android:drawable/ic_menu_revert" android:label="Back &amp; forth"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+        <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter></service>"#;
+    let error = approved("", &[("sdk", tile)]).unwrap_err();
+    let merged = approved(&printed(&error), &[("sdk", tile)]).unwrap();
+    assert_eq!(merged, approved(tile, &[("sdk", tile)]).unwrap());
+    for kept in [
+        r#"android:icon="@android:drawable/ic_menu_revert""#,
+        r#"android:label="Back &amp; forth""#,
+    ] {
+        assert!(merged.contains(kept), "{merged}");
+    }
+    let icon = "@android:drawable/ic_menu_revert";
+    for (from, to) in [
+        ("Back &amp; forth", "@string/back"),
+        (icon, "@drawable/back"),
+        (icon, "@mipmap/back"),
+    ] {
+        let other = tile.replace(from, to);
+        assert!(approved(&other, &[("sdk", &other)]).unwrap().contains(to));
+    }
+    for (from, to, named) in [
+        (
+            "Back &amp; forth",
+            "@style/a",
+            r#"android:label="@style/a""#,
+        ),
+        (icon, "back.png", r#"android:icon="back.png""#),
+        ("android:icon", "android:banner", "android:banner="),
+        ("android:icon", "icon", "icon="),
+    ] {
+        let other = tile.replace(from, to);
+        let error = approved(&other, &[("sdk", &other)]).unwrap_err();
+        assert!(
+            error.contains(&format!("BackTile. Its {named}")) && error.contains("is not supported"),
+            "{error}"
+        );
+    }
+    let provider = r#"<provider android:name="sdk.Files" android:authorities="sdk.files"
+        android:exported="false" android:label="Files"/>"#;
+    let error = approved(provider, &[("sdk", provider)]).unwrap_err();
+    assert!(
+        error.contains(r#"Its android:label="Files" is not supported"#),
+        "{error}"
+    );
 }

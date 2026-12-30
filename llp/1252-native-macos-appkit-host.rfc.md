@@ -241,6 +241,33 @@ changing the saved order. After a move, apply the most recent page state,
 including the default button for Return. An empty arrangement still offers
 Customize Toolbar while the page offers commands.
 
+Window buttons can also declare menu commands (LLP 1253.001 D1). For
+example, `-exact-menu="view"` keeps Show Inspector in the View menu
+when a person removes its toolbar button. Use the key window’s target
+and checked state for the menu. Each window’s toolbar and overflow menu
+reflect its own scene. When a native dialog covers the toolbar, disable
+its commands in the menu bar and the Dock. Release their shortcuts
+so standard commands can use them. A submenu follows its opener even
+when the opener has no keyboard shortcut.
+
+AppKit supplies an unchecked overflow entry for a plain image item.
+When the command is pressed, give the item a button and a checked
+overflow entry. Keep the button pressed until the scene changes, even
+if a click has no effect. When the command turns off, AppKit can supply
+both again.
+
+Include search alongside the window commands in the default set so a
+reset leaves the field editor attached. Give the palette a separate preview.
+Copying the live item can end editing. Keep search out of the saved
+commands and the list of items a person can drag into the toolbar.
+
+`window_commands_follow_the_inspector_and_keep_search_editing` toggles
+one section through the View menu, the window button and the disclosure
+heading. It checks the editor, query and caret after restoring the default
+set in an offscreen window. `toolbar_commands_follow_the_key_window_and_its_dialogs`
+checks a symbol button and a submenu while disabled, under a dialog and
+after switching windows.
+
 `list_windows_on_main` and `list_windows_on_appkit` move a command beside Back
 and search, change its title and press Archive for a different message in
 each window. Both checks verify the order and display mode after relaunch.
@@ -380,6 +407,12 @@ the file so running apps retain their existing mappings. If the cache is
 unavailable, keep the read-only memory mapping. The primary window releases
 the last delivery reply at first pixel. A framed update borrows its expanded
 bytes only for the duration of the native call.
+
+A direct release that reads either refusal field in `exactDelivery()`
+links the Apple refusal reader and lists it among its signed capabilities.
+Each window observes the delegate's check and stops observing when it retires.
+Only the primary window starts the check. The `mac_push` test serves a damaged
+file for a signed update, relaunches and then serves the intact file.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
@@ -769,6 +802,8 @@ On UIKit, `removeAllRanges()` clears selectable paragraphs, groups and shaped la
 Keep a selection in a shaped label or a read-only paragraph when the text grows by appending whole characters. Clear it on replacement or reuse. After `removeAllRanges()` clears the document, post `exact.documentSelectionCleared` on its window. Leave editable fields alone.
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
+
+AppKit rounds the descent of text to whole points. On a selectable line with a font gap, round the baseline offset’s descent and both edges of an inline pill to that grid (LLP 1172.001 E11). A fractional descent can deepen every line. Position the label from the top of the pill so that rounding the bottom leaves the ink on the baseline.
 
 The reader makes no autoresizing constraints. The text around it has none, so
 in a window that uses any, AppKit would size that text to zero to satisfy
@@ -2474,6 +2509,18 @@ clock rearming. Section 8 defines which windows use the engine worker.
 A closed window discards pending wakes and releases the session after the
 active turn returns. File I/O and JS execution never borrow an AppKit
 object or a live session on the worker.
+
+During workspace review (LLP 1115.002), suspend edits and cancel timer
+wakes in each window. When the workspace binds Save, also hold the live
+clock at its last sample so the button press cannot trigger an autosave.
+Start tracking the write only when both the app worker and its libraries
+are idle. A window saving a draft still pumps its worker replies. End the
+review if the worker stops or its connection closes.
+Run the review in AppKit's modal loop as well as the normal run loop.
+Resume editing as soon as a reviewed window declines to close. During
+quit, AppKit may hold the main dispatch queue until the quit reply arrives.
+Resume surviving windows when normal event processing returns so a
+discarded draft cannot autosave during shutdown.
 
 The Fieldbook editor keeps its key when a new note receives its store ID
 (LLP 1254). Two notes with equal text have distinct undo histories.

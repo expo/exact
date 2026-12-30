@@ -536,7 +536,7 @@ component App:
         button "Update" press=update
 ```
 
-On iOS, Android and Linux, read `refusedReason` and `refusedSeq` to say why
+On iOS, macOS, Android and Linux, read `refusedReason` and `refusedSeq` to say why
 the device did not take an update.
 
 ```contract
@@ -573,11 +573,26 @@ update is selected. A check that finds nothing new, or no metadata file
 (HTTP 404), leaves them unchanged. The path or address of a failure is
 only in the development log.
 
-On iOS and Android, an open window shows a refusal as soon as the check ends. On
-Linux, it does so with live updates. With `"nextLaunch"`, the app reads
+On iOS, macOS and Android, an open window shows a refusal as soon as the
+check ends. On Linux, it does so with live updates. With `"nextLaunch"`, the app reads
 the refusal the next time it starts. An app without installed updates
-reads `""` and 0. An installed iOS or Android app that does not read these
+reads `""` and 0. An installed iOS, macOS or Android app that does not read these
 fields refuses an update that does, because it does not contain them.
+
+For a Mac app distributed directly, build a new executable with
+`delivery.json` and include the fields in the resource shape. For example,
+if release 4 needs a native part the app lacks, this shows `Refused incompatible 4`
+even after a restart.
+
+```contract
+type Release = { refusedReason: string, refusedSeq: number }
+component App:
+  resource release = exactDelivery() as shape Release
+  view:
+    column:
+      if release.refusedReason != "":
+        text `Refused ${release.refusedReason} ${release.refusedSeq}`
+```
 
 See [stage a signed mobile update](../toolchain/guides/app.md) for how a
 release reaches the app.
@@ -591,10 +606,10 @@ release reaches the app.
 | `version`, `buildNumber` | `string` | The installed app or web publication | |
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
-| `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
-| `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
-| `refusedReason` | `string` | Why the device last refused an update, on iOS, Android and Linux | Web, macOS |
-| `refusedSeq` | `number` | Sequence of the refused update, on iOS, Android and Linux. 0 if unknown | Web, macOS |
+| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS with the refusal reader. Otherwise `false` | Web |
+| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS without the refusal reader | Web |
+| `refusedReason` | `string` | Why the device last refused an update | Web |
+| `refusedSeq` | `number` | Sequence of the refused update, or 0 if unknown | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |

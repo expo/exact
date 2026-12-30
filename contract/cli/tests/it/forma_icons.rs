@@ -1206,3 +1206,40 @@ fn atom_faces_keep_every_icon_they_can_name() {
     assert_eq!(plan.icons.len(), 1);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// `app.json` need not list a host that a check or a build names.
+#[test]
+fn a_build_that_names_android_refuses_an_icon_drawn_with_strokes() {
+    let design = "  icon.boat = icon(sf \"sailboat\", svg \"icons/boat.svg\")\n";
+    let path = app(
+        "named",
+        "\"ios\": {}",
+        design,
+        &view("symbol:icon.boat\" alt=\""),
+    );
+    let compile = |host| contract::compile_path_ported_for_target(&path, host);
+    let write = |drawing: &str| {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{drawing}</svg>"#
+        );
+        std::fs::write(path.with_file_name("assets/icons/boat.svg"), svg).unwrap();
+    };
+    write(r#"<path d="M4 18h16" fill="none" stroke="currentColor"/>"#);
+    for host in ["ios", "macos", "web", "linux"] {
+        compile(host).unwrap_or_else(|e| panic!("{host}: {e:?}"));
+    }
+    let errors = compile("android").err().expect("Android draws no stroke");
+    assert_eq!(errors[0].id, "forma-icon-svg", "{errors:?}");
+    for part in [
+        "assets/icons/boat.svg",
+        "it has a stroke",
+        "ships android",
+        "outline the stroke into a filled path",
+    ] {
+        assert!(errors[0].message.contains(part), "{part}: {errors:?}");
+    }
+    assert!(!errors[0].message.contains("app.json"), "{errors:?}");
+    write(r#"<path d="M4 18h16v2H4Z"/>"#);
+    compile("android").unwrap_or_else(|e| panic!("{e:?}"));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
