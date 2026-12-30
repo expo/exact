@@ -113,7 +113,7 @@ func inlineParagraph(
       host.platformFont(styled), height, label.textAlignment, label.lineBreakMode,
       spacing, direction, hyphenate: hyphenate,
       tightening: label.allowsDefaultTighteningForTruncation)
-    attributes.merge(textDecoration(symbol ? 0 : run?.decoration ?? 0)) { _, new in new }
+    attributes.merge(textDecoration(symbol ? 0 : (run?.decoration ?? 0) & 3)) { _, new in new }
     attributes[.foregroundColor] = ink(child, linked)
     if let pill { attributes[inlinePillKey] = pill }
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
