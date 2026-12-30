@@ -54,7 +54,11 @@ class Files : ContentProvider() {
     override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor =
         MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(names[uri.lastPathSegment])) }
 
-    override fun getType(uri: Uri) = if (uri.lastPathSegment!!.startsWith("png")) "image/png" else null
+    override fun getType(uri: Uri) = when {
+        uri.lastPathSegment == "csv" -> "text/csv; charset=utf-8"
+        uri.lastPathSegment!!.startsWith("png") -> "image/png"
+        else -> null
+    }
     override fun insert(uri: Uri, values: ContentValues?) = null
     override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?) = 0
     override fun delete(uri: Uri, where: String?, args: Array<String>?) = 0
@@ -151,13 +155,39 @@ class FilePickerTest {
         assertArrayEquals(arrayOf("application/epub+zip", "image/*"), several.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
         assertTrue(several.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
         picker.close()
-        for ((accept, type) in listOf(" .EPUB " to "application/epub+zip", "" to "*/*", "image/*,.unheard" to "*/*")) {
+        for ((accept, type) in listOf(" .EPUB " to "application/epub+zip", "" to "*/*", "*/*,image/*" to "*/*", "image/*,.unheard" to "*/*")) {
             val one = open(accept)
             assertEquals(type, one.type)
             assertNull(accept, one.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
             assertFalse(one.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, true))
             picker.close()
         }
+    }
+
+    @Test fun mimeParametersDoNotChangeTheFileType() {
+        val csv = provider.add("csv", "report.csv")
+        for (filter in listOf("text/*", "text/csv")) {
+            open(filter)
+            choose(csv)
+            assertEquals(filter, "report.csv", delivered().single()[1])
+        }
+    }
+
+    @Test fun theFilterAtOpenAppliesToEveryAnswerInOrder() {
+        shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("epub", "application/epub+zip")
+        val book = provider.add("book", "Read.EPUB", "123")
+        val picture = provider.add("png", "photo.png", "12345")
+        val other = provider.add("other", "other.txt")
+        open(".epub,image/*", multiple = true)
+        choose(book, other, picture)
+        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        assertEquals(0, left())
+
+        open(".epub,image/*", multiple = true)
+        mount("text/plain")
+        choose(picture, book)
+        assertEquals(listOf(listOf("photo.png", "image/png", "5"),
+            listOf("Read.EPUB", "application/octet-stream", "3")), delivered().map { it.drop(1) })
     }
 
     @Test fun filesOfOneNameKeepTheirOwnCopies() {

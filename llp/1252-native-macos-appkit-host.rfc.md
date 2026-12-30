@@ -429,6 +429,8 @@ callbacks identifies a session. Return each window during restoration and
 mount its session after launch URLs arrive. When no saved window can reopen,
 launch normally. Reserve session 1 for the primary even if it arrives last.
 Open each returning session at the app’s start URL before applying its record.
+For a local collection, the primary window reads and writes the record through
+the collection view. Apply it after the store opens and before the first frame.
 After quit review approves, the worker takes the record in
 input order before the delegate replies. A cancelled quit or the next edit
 invalidates that copy.
