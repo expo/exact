@@ -1061,6 +1061,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         "list-placement/GroupedTitle",
         "list-placement/ReadableLines",
         "panes/SidebarCount",
+        "panes/SidebarSelection",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();
@@ -1121,7 +1122,8 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("site", "for site in sites { changed(site.node) }", ""),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
-        ("ambiguous", "matches.count == 1", "!matches.isEmpty"),
+        ("source", "if source == id", "if false"),
+        ("ambiguous", "matches == 1", "matches > 0"),
         (
             "restore",
             "content?.isOpaque = saved.1",

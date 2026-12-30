@@ -400,9 +400,12 @@ impl Navigation {
         })
     }
 
-    /// The page beneath the page `key` in the same stack.
-    fn beneath(key: u64, sides: &Sides) -> Option<&exact_scene::Entry> {
+    /// Each split column starts its own stack at zero. Only a named source
+    /// can reach into the preceding column from the root of a detail stack.
+    fn beneath(key: u64, sides: &Sides, named_source: bool) -> Option<&exact_scene::Entry> {
         let page = &sides.entries.get(&key)?.0;
+        let adjacent = named_source && page.stack_order() == 0 && matches!(page.column, 1 | 2);
+        let column = page.column - u32::from(adjacent);
         sides
             .entries
             .values()
@@ -411,7 +414,8 @@ impl Navigation {
                 entry.outlet == page.outlet
                     && entry.modal_group == page.modal_group
                     && entry.presented_stack == page.presented_stack
-                    && entry.stack_order() < page.stack_order()
+                    && entry.column == column
+                    && (adjacent || entry.stack_order() < page.stack_order())
             })
             .max_by_key(|entry| entry.stack_order())
     }
@@ -426,7 +430,7 @@ impl Navigation {
         sides: &Sides,
     ) -> Option<u32> {
         let named = self.names.get(name)?;
-        let beneath = Self::beneath(route.key?, sides)?;
+        let beneath = Self::beneath(route.key?, sides, true)?;
         let root = numbers.resolve(reader, beneath.node)?;
         let mut found = named.iter().copied();
         found.find(|&node| node_in_subtree(reader, numbers, node, root))

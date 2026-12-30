@@ -4,8 +4,10 @@ let groupedSeparatorEnd: CGFloat = 20
 
 func suppressLayerActions(_ layer: CALayer) {}
 
-enum SceneTable: UInt32 { case site, imagesource, href, entry }
+enum SceneTable: UInt32 { case site, imagesource, href, entry, routesource }
+struct ExactSceneRouteSource { var source: UInt32 }
 struct ExactSceneEntry {
+  var node: UInt32 = 20
   var visit: UInt64
   var modal_group: UInt32 = 0
 }
@@ -62,6 +64,7 @@ final class Snapshot {
   func role(_ id: UInt32) -> SceneRole { id == 11 ? .listitem : .none }
   var raw: Snapshot { self }
   let visit = UInt64.max - 7
+  var source: UInt32?
   var path = "/one"
   var links: [UInt64: String] = [2: "/one", 3: "/two"]
   var rows: [UInt32] = [2, 3, 4]
@@ -95,6 +98,8 @@ final class Snapshot {
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
     case .entry: return nil
+    case .routesource:
+      return id == 20 ? source.map { ExactSceneRouteSource(source: $0) } as? T : nil
     case .href: return links[UInt64(id)].map { _ in ExactSceneHref(external: 0) } as? T
     case .site: return marks[id].map { ExactSceneSite(node: id, grouped_edges: $0) } as? T
     case .imagesource:
@@ -398,6 +403,18 @@ final class List: UIScrollView {
       detail.pushViewController(UIViewController(), animated: false)
       refreshSidebar(host, primary, detail, force: false)
       precondition(first.subviews.first === plate)
+      scene.path = "/one/cards?q=owl"
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(!first.accessibilityTraits.contains(.selected))
+      scene.source = 2
+      painter.apply(host, scene, [20], [])
+      precondition(first.accessibilityTraits.contains(.selected), "cards lost the selected deck")
+      scene.source = 4
+      painter.apply(host, scene, [20], [])
+      precondition(!first.accessibilityTraits.contains(.selected))
+      scene.source = nil
+      scene.path = "/one"
+      refreshSidebar(host, primary, detail, force: true)
       host.chromeRow.implicit_backgrounds = 1
       scene.links[3] = "/one"
       painter.apply(host, scene, [3], [9])

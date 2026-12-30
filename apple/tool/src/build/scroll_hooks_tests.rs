@@ -534,6 +534,7 @@ func suppressLayerActions(_ layer: CALayer) {}
         }
         let out = swiftc
             .arg(root.join("apple/scene/SceneReads.swift"))
+            .arg(root.join("apple/panes/SidebarSelection.swift"))
             .arg(root.join("apple/panes/SidebarList.swift"))
             .arg(root.join("apple/image-pipeline/SymbolVariantStub.swift"))
             .arg(root.join("apple/list-placement/GroupedTitle.swift"))
@@ -1093,10 +1094,13 @@ fn split_sidebar_links_without_an_inspector() {
         hooks.select_list_paint(&plan, false, &mut sources);
         assert!(!hooks.owner.inspector);
         assert_eq!(hooks.owner.enabled, expected);
-        assert_eq!(
-            sources.iter().any(|p| p.ends_with("SidebarList.swift")),
-            expected
-        );
+        for name in ["SidebarList.swift", "SidebarSelection.swift"] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(name)),
+                expected,
+                "{name}"
+            );
+        }
         if expected {
             assert!(sources.iter().any(|p| p.ends_with("Inspector.swift")));
         }
