@@ -488,6 +488,7 @@ selection_flags! {
         own_spinbutton: true from exact_core_plan::own_spinbutton(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
             || selection::has_role(plan, &["alert", "status"]),
+        window_corners: true from selection::window_corners(plan),
         window_content_insets: true,
         screen_insets: true,
         native_chain: true from selection::native_chain(plan),
@@ -1148,6 +1149,7 @@ pub(crate) fn select_with_modules(
     s.viewport = s.archive_plan.mac_margins
         || s.page_zoom
         || s.system_scheme
+        || s.window_corners
         || s.window_content_insets
         || s.screen_insets
         || selection::appkit_viewport(plan);

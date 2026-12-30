@@ -166,13 +166,23 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_links_the_cut() {
 
 #[test]
 fn only_a_style_that_reads_the_display_corner_links_the_probe() {
-    for (style, linked) in [
-        (r#"border-radius=9"#, false),
+    for (style, linked, window) in [
+        (r#"border-radius=9"#, false, false),
+        (
+            r#"border-radius="max(24px, -exact-concentric)""#,
+            false,
+            true,
+        ),
         (
             r#"border-radius="env(-exact-display-corner-radius, 0px)""#,
             true,
+            false,
         ),
-        (r#"width="env(-exact-display-corner-radius, 9px)""#, true),
+        (
+            r#"width="env(-exact-display-corner-radius, 9px)""#,
+            true,
+            false,
+        ),
     ] {
         let plan = plan(&format!("column {style}"));
         assert!(!crate::selection::fold_env(&plan), "{style}");
@@ -187,7 +197,12 @@ fn only_a_style_that_reads_the_display_corner_links_the_probe() {
             linked,
             "{style}"
         );
-        if linked {
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("WindowCorners.swift")),
+            window,
+            "{style}"
+        );
+        if linked || window {
             assert!(refusals(host_without("viewport"), &plan)
                 .iter()
                 .any(|(method, _)| method == "viewport"));

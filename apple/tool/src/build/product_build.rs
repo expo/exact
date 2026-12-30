@@ -254,7 +254,10 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.element_scroll = !canvas && (owner.element_scroll || reloadable && origin.is_none());
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
+        let window_corners = enabled(selection::window_corners);
+        sources.swift(window_corners, "display-corner/WindowCorners");
         hooks.viewport = is_resident
+            || window_corners
             || display_corner
             || selection::viewport(&plan)
             || fold_env

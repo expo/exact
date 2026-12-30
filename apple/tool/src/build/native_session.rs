@@ -297,6 +297,7 @@ impl Host {
         need.hover = exact_core_plan::hover_looks(plan) || selection::listens(plan, Hover);
         need.clock = selection::clock(plan);
         need.viewport = exact_core_plan::uses_display_corner(plan)
+            || selection::window_corners(plan)
             || selection::viewport(plan)
             || need.fold_env
             || owner.scroll_geometry;
@@ -575,6 +576,10 @@ impl Host {
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);
         files.swift(display_corner, "display-corner/DisplayCorner");
+        files.swift(
+            selection::window_corners(plan),
+            "display-corner/WindowCorners",
+        );
         if hooks.vectors {
             selected.select_vector_features(plan);
             let uikit = &selected.config.uikit;

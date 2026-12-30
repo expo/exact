@@ -278,7 +278,7 @@ CLOCK(scroll_padding) CLOCK(scroll_terms) CLOCK(set_presented_dialogs) CLOCK(sho
 CLOCK(submit) CLOCK(take) CLOCK(text) CLOCK(update_controller) CLOCK(update_controller_chain)
 CLOCK(update_controller_native) CLOCK(update_controller_regions) CLOCK(update_owner)
 CLOCK(update_scroll_geometry) CLOCK(update_view_geometry) CLOCK(url) CLOCK(viewport_cover)
-CLOCK(viewport_layout_pass) CLOCK(wake)
+CLOCK(viewport_layout_pass) CLOCK(wake) CLOCK(window_corners)
 #define SNAPSHOT(name) STUB(snapshot_##name)
 SNAPSHOT(accepts_target) SNAPSHOT(all) SNAPSHOT(apply) SNAPSHOT(children) SNAPSHOT(create)
 SNAPSHOT(entries) SNAPSHOT(error) SNAPSHOT(font) SNAPSHOT(free) SNAPSHOT(grid_update)
