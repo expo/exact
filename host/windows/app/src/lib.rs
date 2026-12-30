@@ -381,10 +381,12 @@ pub fn check_linked(
     #[cfg(feature = "script")]
     let script = app.script && exact_core_plan::has_app_sources(&plan);
     // The worker of the modules runs app.ts too, so that it can call them. It has no HTTP client.
-    #[cfg(feature = "script")]
+    #[cfg(all(feature = "modules", feature = "script"))]
     let joined = script
         && app.providers.is_some()
         && exact_js_ibex::fetch_grants(&app.module).is_ok_and(|lines| lines.is_empty());
+    #[cfg(all(not(feature = "modules"), feature = "script"))]
+    let joined = false;
     let mut page = Standard {
         #[cfg(feature = "surfaces")]
         surface: None,
