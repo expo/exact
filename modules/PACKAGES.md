@@ -924,6 +924,12 @@ Start the type with `x-exact/`, followed by one or more ASCII letters,
 digits or characters from `-._+`, as in `x-exact/card`. All fields together
 can occupy at most 1 MiB in UTF-8. On other hosts, use `copyText`.
 
+On iPad and macOS, give a bound list a `paste=` action that takes a
+`ClipboardEvent`. Command-V delivers the original items in order through
+`e.items` while the session's copy is still on the pasteboard. For text
+from another app, `e.items` is empty and `e.text` holds the public text.
+The paste action needs no clipboard read grant.
+
 The [`clipboardKinds` stream](#show-paste-only-when-it-can-paste) follows
 the kinds of content on the clipboard. It needs no grant.
 

@@ -397,6 +397,7 @@ than the beta still needs that reason answered.
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
   released the pointer record and its fields for `hover` on iOS.
+  On Android the owner released the ordinary pointer record for mouse and pen crossings.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
   of 2026-12-23 releases a private process tap and aggregate device for the
