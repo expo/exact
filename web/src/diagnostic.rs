@@ -38,6 +38,8 @@ pub(crate) const CANVAS_KEYBOARD: Id = warning(
     "web.canvas-keyboard",
     "A browser opens its keyboard only for a field",
 );
+pub(crate) const SHAKE_OFF: Id =
+    warning("web.shake-off", "The app does not let its game read motion");
 pub(crate) const MOTION_IGNORED: Id =
     warning("web.motion-ignored", "Web motion playback is unavailable");
 pub(crate) const KEPT_OFF: Id = warning("web.kept-values-disabled", "Kept values are off");

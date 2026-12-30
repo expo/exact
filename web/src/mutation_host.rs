@@ -174,6 +174,8 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         "instances",
         plan.repeated_mutations(),
     );
+    let asks = crate::commands::selected(plan).permission_send;
+    let end = select_template(&end, "permission", asks);
     let end = select_template(&end, "snaps", census.list_windows.snaps);
     let end = select_template(&end, "across", census.list_windows.across);
     let end = select_template(&end, "windows", census.list_windows.enabled());

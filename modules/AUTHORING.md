@@ -1778,6 +1778,30 @@ Inserting 今 before the first 生 moves both readings. Replacing just
 the second 生 removes only its reading. Undo restores both the text
 and the readings. The editor sends one document when conversion ends.
 
+For a form, set `returnKey="next"` and leave out the height. The editor
+grows and shrinks with the text, including the space above each line for
+readings. The form scrolls as a whole. Replace the `view` above with
+these declarations and the new `view`.
+
+```contract
+  state meaning = ""
+  action advance(value: ReadingDocument):
+    doc = value
+    focus("meaning")
+  view:
+    scroll height="100%":
+      column gap=12 padding=16:
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
+        input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
+```
+
+During conversion, Return commits the candidate and leaves focus in the
+editor. With the caret in the editor, the next Return sends the
+committed document to `submitted`. With text selected, Return deletes
+the selection without submitting. Pasting drops line breaks.
+With the default `returnKey="newline"`, Return inserts a line break
+and the editor scrolls within its height.
+
 To correct an existing reading, save its range and the document revision
 when the prompt opens. Send those values with the new reading. For example,
 after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).
@@ -7462,7 +7486,20 @@ transport. This includes the installed `local/speech` provider.
 
 To ring a stopped app, add [`@exact/calls`](packages/calls/README.md).
 It uses `app.launch` and `device.calls-push` to register with PushKit before
-the first window opens. Keep `device.calls` on the transport.
+the first window opens. Keep `device.calls` on the transport. Follow the
+[call events example](packages/calls/README.md) to run a transport operation
+on Answer or Decline while the phone is locked. Call the Swift module
+directly from a Contract action. It must work without a window or a user
+gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
+need a scene. Apps with local or account collections and Canvas apps
+queue events until the first scene opens. Request microphone access
+beforehand.
+
+To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
+the transport's iOS source and conform its `ExactModule` subclass to
+`ExactCallAudio`. Implement `func callAudio(_ session: AVAudioSession,
+active: Bool)` on the main actor. Forward the session and flag to the
+media engine. CallKit controls activation, so leave `setActive` to it.
 
 ### Continue audio playback on iOS
 

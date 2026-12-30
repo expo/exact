@@ -1114,12 +1114,28 @@ fn embedded_list_rotors_link_both_sides_of_the_reader() {
         contract::compile(include_str!("../../../../apps/apple-list/a-rotor.contract")).unwrap();
     let bindings = host_without("").emit(&plan).unwrap();
     assert!(bindings.required_cfgs.contains(&"exact_list_rotors"));
+    assert!(!bindings.required_cfgs.contains(&"exact_window_rotors"));
     assert!(bindings.header.contains("exact_snapshot_list_rotor"));
     assert!(bindings.swift.contains("func listRotorName("));
     assert!(bindings
         .required_sources
         .iter()
         .any(|path| path.ends_with("accessibility/ListRotors.swift")));
+    let plan = contract::compile(include_str!(
+        "../../tests/accessibility/a-rotor-quiet.contract"
+    ))
+    .unwrap();
+    let bindings = host_without("").emit(&plan).unwrap();
+    assert!(bindings.required_cfgs.contains(&"exact_window_rotors"));
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("accessibility/WindowRotors.swift")));
+    for method in ["reports", "row_recycle"] {
+        assert!(refusals(host_without(method), &plan)
+            .iter()
+            .any(|(name, _)| name == method));
+    }
 }
 
 #[test]
@@ -1298,4 +1314,13 @@ fn embedded_hosts_refuse_a_checkbox_without_a_presenter() {
         .err()
         .expect("missing checkbox");
     assert!(error.to_string().contains("checkbox"), "{error}");
+}
+
+#[test]
+fn embedded_host_refuses_inline_search_cancel() {
+    let app = plan(r#"input type="search" bind=text cancel=go aria-label="Search""#);
+    let dir = tempfile::tempdir().unwrap();
+    crate::build::EmbeddedSwift::check_inputs(dir.path(), &app).unwrap();
+    let error = host_without("").emit(&app).err().expect("embedded Cancel");
+    assert!(error.to_string().contains("Remove `cancel`"));
 }

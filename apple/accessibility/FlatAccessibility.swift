@@ -68,7 +68,7 @@ extension SessionView {
           && frame.size.height.isFinite ? frame : .zero
       return element
     }
-    let spoken = withTaskBoxes(content)
+    let spoken = withTaskBoxes(inlineSearchList(self, content))
     if !markers.isEmpty { return spoken + markers }
     return spoken
   }
@@ -79,6 +79,7 @@ private func rowAccessElement<T: UIView, N>(_: T, _: N, _ parent: UIView) -> UIA
 {
   UIAccessibilityElement(accessibilityContainer: parent)
 }
+private func inlineSearchList(_: some UIView, _ content: [Any]) -> [Any] { content }
 private func hasButtonCaptions<T>(_: T) -> Bool { false }
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
