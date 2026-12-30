@@ -135,6 +135,7 @@ export async function open(canvas, options = {}) {
   const { onError: _, ...workerOptions } = options;
   delete workerOptions.maxPixelRatio; delete workerOptions.renderScale;
   if (BRIDGE) { delete workerOptions.onPublish; delete workerOptions.onMessage; delete workerOptions.keyTarget; workerOptions.bridge = [!!(options.onPublish || (EMBED && options.onPacket)), !!options.onMessage, !!(EMBED && options.onPacket)]; }
+  else if (EMBED) delete workerOptions.onMessage;
   if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; }
   workerOptions.origin = performance.timeOrigin;
   /* PAGE_STORE_OPTIONS */

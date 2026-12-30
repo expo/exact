@@ -78,6 +78,17 @@ fn stmts(body: &[Stmt], targets: &Targets<'_>, ambiguous: &BTreeSet<Span>, sink:
                     }
                 }
             }
+            Stmt::Send { source, args, .. }
+                if exact_plan::GAME_SENDS.contains(&source.as_str()) =>
+            {
+                if let Some(Expr::Str(surface, at)) = args.first() {
+                    if !targets.canvases.contains(surface.as_str()) {
+                        let message =
+                            format!("{} names no canvas surface `{surface}`", &source[1..]);
+                        sink.push(TypeError::new("type-model-argument", message, *at));
+                    }
+                }
+            }
             Stmt::Command { name, args, span }
                 if name == "postMessage" && !ambiguous.contains(span) =>
             {

@@ -11,18 +11,22 @@ use exact_game_web::{GameSession, Refusal, Renderer, Uploads, WebGame};
 /// The name that the app loads by and that the look draws by.
 pub const STAGE: Model = Model::named("stage");
 
+/// The game takes no arguments.
+#[derive(Clone, Copy, Default, Data)]
+pub struct Args {}
+
 pub struct Preview;
 
 impl Game for Preview {
-    type Args = ();
+    type Args = Args;
     fn registration() -> Registration {
         Registration::new()
             .list(exact_game_3d::list())
             .list(exact_game_post::list())
             .list(exact_game_post::grade_list())
     }
-    fn setup(_: &mut World, _: &()) {}
-    fn tick(_: &mut World, _: &Input, _: &()) {}
+    fn setup(_: &mut World, _: &Args) {}
+    fn tick(_: &mut World, _: &Input, _: &Args) {}
     fn present(_: &Read, present: &mut Present, _: &Settings) {
         present.global(|out| {
             let sun = Sun::new(Vec3::new(-0.3, -0.3, -1.0), 1000.0);

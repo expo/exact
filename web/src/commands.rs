@@ -80,6 +80,8 @@ pub(crate) struct Selection {
     share_send: bool,
     /// A mutation takes the answer to a `requestPermission`.
     pub(crate) permission_send: bool,
+    /// A mutation takes the end of a `loadModel` or an `unloadModel`.
+    pub(crate) model_send: bool,
     copy_text: bool,
     /// Commands and sends of the clipboard package that write.
     copy_commands: bool,
@@ -464,6 +466,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             if instruction.op != Opcode::Command {
                 seen.share_send |= crate::outbound::sent(plan, instruction);
                 seen.permission_send |= crate::world::permission::sent(plan, instruction);
+                seen.model_send |= crate::world::model::sent(plan, instruction);
                 seen.copy_sends |= instruction.op == Opcode::Send
                     && crate::modules::copies(
                         plan,

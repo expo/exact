@@ -19,6 +19,8 @@ use std::{
 mod bundle;
 #[path = "world_message.rs"]
 mod message;
+#[path = "world_model.rs"]
+pub(crate) mod model;
 #[path = "world_permission.rs"]
 pub(crate) mod permission;
 #[path = "world_shader.rs"]
@@ -515,7 +517,11 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
         );
         let mount = select_template(&mount, "frames", development);
         let selected = crate::commands::selected(plan);
-        let mount = select_template(&mount, "permission", selected.permission_send);
+        let mount = select_template(
+            &mount,
+            "ask",
+            selected.permission_send || selected.model_send,
+        );
         let sending = selected.game_message;
         js.push_str(&select_template(&mount, "send", sending));
         js.push_if(sending, include_str!("world-send.js"));

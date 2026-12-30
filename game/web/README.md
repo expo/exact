@@ -126,7 +126,7 @@ checks for `host.mjs` and `worker.mjs` measure the templates before generation.
 | What the lines cover | Rust | Shipped JS | Build script |
 |---|---:|---:|---:|
 | Optional half precision in game shaders | | 10 | |
-| Models that an app loads into reserved places, on pages that export them | 71 | 48 | 3 |
+| Models that an app loads into reserved places, on pages that export them | 71 | 49 | 3 |
 | A shake of the phone as a control, on pages that export it | 31 | 86 | 1 |
 | Word in `bridge.json` that a mounted game reads the motion of the device | | | 2 |
 | Optional lazy pipeline hints after the first committed picture | 15 | 8 | 6 |

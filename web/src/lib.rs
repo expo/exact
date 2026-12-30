@@ -600,6 +600,10 @@ fn prepare_inner(
     if plan.has_pictures() || modules::pastes_pictures(&plan) {
         collected.head_sources.pictures();
     }
+    if commands::selected(&plan).model_send {
+        // A file that the page made has a `blob:` URL.
+        collected.head_sources.connect(&["blob:".into()]);
+    }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
     let fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
         .map_err(input_error("Use a local font file in the assets directory"))?;
