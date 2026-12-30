@@ -46,7 +46,7 @@ class Files : ContentProvider() {
     val reads = mutableListOf<String>()
 
     val tree = Docs.buildTreeDocumentUri(FILES, "root")
-    var extras: Bundle? = Bundle()
+    var listingExtras: Bundle? = Bundle()
     val children = mutableMapOf<String, List<String>>()
 
     fun photo(key: String, name: String) {
@@ -71,7 +71,7 @@ class Files : ContentProvider() {
     override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor {
         if (uri.lastPathSegment == "children") {
             return object : MatrixCursor(columns!!) {
-                override fun getExtras() = this@Files.extras
+                override fun getExtras() = listingExtras
             }.apply {
                 for (key in children.getValue(Docs.getDocumentId(uri))) {
                     val mime = when {
@@ -241,7 +241,7 @@ class FilePickerTest {
             Bundle().apply { putBoolean(Docs.EXTRA_LOADING, true) },
             Bundle().apply { putString(Docs.EXTRA_ERROR, "Offline") },
         )) {
-            provider.extras = extra
+            provider.listingExtras = extra
             album()
             choose(provider.tree)
             assertEquals(listOf(FILE_ERROR) to "", sent.single())
@@ -250,7 +250,7 @@ class FilePickerTest {
         assertTrue(provider.reads.isEmpty())
         for (extra in listOf(null, Bundle().apply { putString(Docs.EXTRA_ERROR, null) },
             Bundle().apply { putString(Docs.EXTRA_ERROR, "") })) {
-            provider.extras = extra
+            provider.listingExtras = extra
             mount("image/*", folder = true)
             picker.open(INPUT, GENERATION)
             choose(provider.tree)
