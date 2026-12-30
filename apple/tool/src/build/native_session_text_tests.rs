@@ -208,3 +208,78 @@ fn embedded_paragraph_presenters_match_the_app() {
         );
     }
 }
+
+fn styled_host() -> super::Host {
+    super::Host::default()
+        .appearance()
+        .text_styles()
+        .typography()
+        .native_hints()
+        .accessibility()
+}
+
+#[test]
+fn embedded_links_supply_control_colour_and_navigation() {
+    for view in [
+        r#"text "Hello""#,
+        r#"text:
+      text "Read " font-size=14
+      text "the " font-size=18
+      text "terms" font-size=16 href="https://example.org/terms""#,
+        r#"text "Terms" href="https://example.org/terms""#,
+    ] {
+        let bindings = styled_host().emit(&plan(view)).unwrap();
+        let files = &bindings.required_sources;
+        for file in ["Href.swift", "NativeInput.swift", "Control.swift"] {
+            assert_eq!(
+                files.iter().filter(|p| p.ends_with(file)).count(),
+                usize::from(view.contains("href")),
+                "{view} {file} {files:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn embedded_language_links_both_readers_with_the_archive() {
+    for (view, linked) in [
+        (r#"text "Bonjour" lang="fr""#, true),
+        (r#"text "Hello""#, false),
+    ] {
+        let bindings = styled_host().emit(&plan(view)).unwrap();
+        for file in ["TextLanguage.swift", "LabelLanguage.swift"] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(file)),
+                linked
+            );
+        }
+        for name in [
+            "exact_revision_text_languages",
+            "exact_snapshot_text_language",
+        ] {
+            assert_eq!(bindings.header.contains(name), linked, "{name}");
+        }
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_text_language"),
+            linked
+        );
+    }
+}
+
+#[test]
+fn embedded_runs_require_their_host_services() {
+    let atoms = contract::compile(include_str!("../../tests/fields/atoms.contract")).unwrap();
+    let hover = plan(
+        r#"text:
+      text "Details" hover=over"#,
+    );
+    for (page, method) in [(&hover, "hover"), (&atoms, "images")] {
+        assert!(
+            refusals(host_without(method), page)
+                .iter()
+                .any(|(name, _)| name == method),
+            "{method}"
+        );
+        let _ = host_without("").emit(page).unwrap();
+    }
+}

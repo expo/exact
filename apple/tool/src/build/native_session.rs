@@ -112,6 +112,7 @@ impl Host {
         self
     }
 
+    /// Opt in to screen orientation. Only a plan that reads it needs the viewport companions.
     /// The scene delegate calls `scheduleViewportUpdate()` on each mounted view
     /// when the interface orientation changes, even if the bounds stay the same.
     pub fn screen_orientation(mut self) -> Self {
@@ -313,7 +314,7 @@ impl Host {
             ..Default::default()
         };
 
-        need.images = selection::native(plan, "Image");
+        need.images = selection::native(plan, "Image") || exact_core_plan::atom_faces(plan);
         need.hover = exact_core_plan::hover_looks(plan) || selection::listens(plan, Hover);
         need.clock = selection::clock(plan);
         need.viewport = exact_core_plan::uses_display_corner(plan)
@@ -444,6 +445,7 @@ impl Host {
         self.hooks.hrefs = selection::hrefs(plan);
         sources.swift(self.hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(self.hooks.hrefs, "swift/Href");
+        sources.swift(self.hooks.hrefs, "swift/Control");
         let (needs, commands, flags) = self.needs(plan, typography)?;
         let missing: Vec<_> = needs
             .into_iter()
@@ -517,6 +519,7 @@ impl Host {
         }
         let number = hooks.field && selection::number_field(plan);
         let editor_find = exact_core_plan::native_tables::editor_find(plan);
+        let language = exact_core_plan::text_language(plan);
         let mut bindings = Bindings {
             vectors,
             header: String::new(),
@@ -559,6 +562,7 @@ impl Host {
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (selection::grouped_labels(plan), "exact_grouped_labels"),
+                (language, "exact_text_language"),
                 (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
@@ -719,6 +723,9 @@ impl Host {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");
         }
+        if language {
+            super::text_language::emit(false, header, swift);
+        }
         super::text_size_limit::emit(hooks, false, header, swift);
 
         let submit = selection::field_submit(plan);
@@ -780,7 +787,8 @@ impl Host {
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = hooks.press_detail
+        let native = hooks.hrefs
+            || hooks.press_detail
             || hooks.paragraph_selection
             || receiver
             || keys
