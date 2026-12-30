@@ -72,6 +72,9 @@ mod cluster_slices;
 mod clusters;
 #[path = "compressed_models.rs"]
 mod compressed_models;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "converted_models.rs"]
+mod converted_models;
 #[path = "cover.rs"]
 mod cover;
 #[path = "culling.rs"]

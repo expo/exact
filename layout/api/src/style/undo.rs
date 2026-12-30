@@ -107,7 +107,7 @@ impl BoxStyle {
             && self.grid_item == other.grid_item
             && self.block == other.block
             && self.absolute_clearance == other.absolute_clearance
-            && self.inset_credit == other.inset_credit
+            && self.positioned_flags == other.positioned_flags
             && self.resolved_deps == other.resolved_deps
     }
 

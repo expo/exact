@@ -849,6 +849,39 @@ component App:
 }
 
 #[test]
+fn check_says_that_a_browser_shows_no_choice_of_button_style() {
+    let source = r##"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  state on = true
+  action flip:
+    on = !on
+  view:
+    column:
+      if page.platform == "web":
+        button "Here" press=flip background-color=(on ? "#0a5" : "#eee")
+      else:
+        button "Here" press=flip buttonStyle=(on ? "filled" : "plain")
+      button "Save" press=flip buttonStyle="bordered-prominent"
+      Choice(on=on, flip=flip)
+      Choice(on=!on, flip=flip)
+component Choice(on: bool, flip: action):
+  view:
+    button "Pick" press=flip aria-pressed=on buttonStyle=(on ? "bordered-prominent" : "bordered")
+"##;
+    let (_dir, request) = fixture(source);
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    let ids = Vec::from_iter(findings.iter().map(|f| &*f.id));
+    assert_eq!(ids, ["web.button-style-ignored"], "{findings:?}");
+    let range = findings[0].range.as_ref().unwrap();
+    assert_eq!(
+        range.start,
+        source.rfind("buttonStyle").unwrap(),
+        "{range:?}"
+    );
+}
+
+#[test]
 fn a_canvas_keeps_its_keyboard_mode_and_check_says_a_phone_ignores_it() {
     for (mode, warns) in [("text", true), ("none", false)] {
         let source = format!(
