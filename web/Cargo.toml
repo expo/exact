@@ -10,6 +10,9 @@ description = "Static Contract routes as documents and scoped fragments"
 worker-counts = []
 packed-toolchain = ["dep:exact-toolchain"]
 
+[build-dependencies]
+jobserver = "0.1.36"
+
 [dependencies]
 exact-color = { path = "../color" }
 exact-stdlib = { path = "../engine/stdlib" }
