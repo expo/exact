@@ -36,9 +36,30 @@ fn shows(e: &mut Engine, times: &[(f64, bool)]) {
 fn a_delay_keeps_a_closing_box_until_its_end() {
     let mut e = engine("visibility 0s 600ms", true);
     set(&mut e, false);
+    assert!(!e.spatial(), "a delayed hide needs no high refresh rate");
     assert_eq!(e.next_change(), Some(0.6), "a delay needs no frames");
     shows(&mut e, &[(0., true), (0.599, true), (0.6, false)]);
     assert!(e.quiescent());
+}
+
+#[test]
+fn only_the_slide_needs_the_full_refresh_rate() {
+    let mut e = engine("translate 300ms, visibility 0s 600ms", true);
+    let slide = |x| Change {
+        node: NODE,
+        property: Property::Translate,
+        value: Value::new(x, 0.),
+        velocity: None,
+    };
+    e.observe(slide(0.)).unwrap();
+    e.frame();
+    set(&mut e, false);
+    e.observe(slide(100.)).unwrap();
+    assert!(e.spatial());
+    shows(&mut e, &[(0.3, true)]);
+    assert!(!e.spatial());
+    assert_eq!(e.next_change(), Some(0.6));
+    shows(&mut e, &[(0.599, true), (0.6, false)]);
 }
 
 #[test]
@@ -86,6 +107,7 @@ fn a_held_value_needs_no_frames() {
         let mut e = engine("none", true);
         e.set_animations(NODE, &list.unwrap()).unwrap();
         e.advance(0.).unwrap();
+        assert!(!e.spatial(), "blinking needs no high refresh rate");
         let seen = |e: &Engine| e.sampled_value(NODE, Property::Visibility).unwrap();
         let (mut shown, mut next, mut sleeps) = (seen(&e), e.next_change().unwrap(), 0);
         for ms in 1..4000 {

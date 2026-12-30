@@ -106,8 +106,10 @@ struct AppRouteOwners {
         bounds.size.height = room.height + max(0, safe.top) + max(0, safe.bottom)
       }
       let cover =
-        content.dialog
-        ? content.window?.styleMask.contains(.fullSizeContentView) == true : host.viewport.cover
+        content.respectsSafeArea
+        ? false
+        : content.dialog
+          ? content.window?.styleMask.contains(.fullSizeContentView) == true : host.viewport.cover
       guard let hierarchy = content.source.sample(content, host, safe: safe) else { return nil }
       allocation = Allocation(
         size: bounds.size, safe: safe, cover: cover, hierarchy: hierarchy)
@@ -165,6 +167,7 @@ final class AppRoutePane: NSView {
   var onLayout: (() -> Void)?
 
   var dialog = false
+  var respectsSafeArea = false
   // The size to report for a dialog, where it follows its content. A percentage of the
   // sheet's own size would shrink on every pass. Zero reports the sheet's own.
   var room = CGSize.zero

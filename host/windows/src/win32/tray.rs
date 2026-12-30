@@ -248,16 +248,7 @@ impl Tray {
             false => &[],
         };
         let popup = menu::Popup::new()?;
-        for (at, row) in rows.iter().enumerate() {
-            match row {
-                None => popup.add(0, "", MF_SEPARATOR)?,
-                Some(row) => {
-                    let gray = if row.enabled { 0 } else { MF_GRAYED };
-                    let check = if row.checked { MF_CHECKED } else { 0 };
-                    popup.add(at + 1, &row.name, gray | check)?;
-                }
-            }
-        }
+        popup.fill(rows)?;
         if rows.is_empty() && !self.exit {
             return None;
         }

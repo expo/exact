@@ -184,3 +184,113 @@ fn check_swift_link(app: &Path, drawing: &str, provider: bool) {
         assert_eq!(links.contains("pumpAppModules()"), provider);
     }
 }
+
+#[test]
+fn app_surfaces_keep_standalone_uikit_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let entry = app.join("app.contract");
+    let source = r##"routes nav:
+  home "/"
+component App:
+  state w = 0
+  state played = false
+  action copy:
+    copyText("hello")
+    copyImage("#label")
+  action read:
+    showFile("app:/data/plan.pdf")
+  action resized(width: number, height: number):
+    w = width
+  action onPlay:
+    played = true
+  view:
+    column resize=resized:
+      canvas surface=pane() width=300 height=200
+      text searchParam(top(nav), "text") id="label"
+      button "Copy" press=copy
+      button "Read" press=read
+      video src="https://example.com/demo.mp4" play=onPlay width=160 height=90
+"##;
+    fs::write(&entry, source).unwrap();
+    let mut manifest = serde_json::json!({
+        "app": {"id": "org.example.pane", "name": "Pane"},
+        "grants": ["clipboard.write", "fs.read app:/data"],
+        "surfaces": {"pane": "pane_view::Pane"},
+        "share_target": {"action": "/", "params": {"text": "text"}}
+    });
+    let write =
+        |value: &serde_json::Value| fs::write(app.join("app.json"), value.to_string()).unwrap();
+    write(&manifest);
+    let (plan, _) = contract::compile_path_source_mapped(&entry, source).unwrap();
+    crate::admit_ios_plan(&plan, app, false).unwrap();
+    let link = || {
+        super::super::prebuilt_reader_tests::Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &entry,
+            &Default::default(),
+        )
+    };
+    let build = link().unwrap();
+    let links = fs::read_to_string(build.out.path().join("Links.swift")).unwrap();
+    for symbol in [
+        "SurfaceView.self",
+        "takeClipboardWrites",
+        "GeometryObservers",
+        "let sharePrefix",
+    ] {
+        assert!(links.contains(symbol), "{symbol}");
+    }
+    manifest["worlds"] = serde_json::json!({"game": "exact-game-vector-swarm"});
+    write(&manifest);
+    let errors = crate::admit_ios_plan(&plan, app, false).unwrap_err();
+    for key in [
+        "command.copyImage",
+        "command.showFile",
+        "handlers.event.resize",
+        "handlers.player-unlinked",
+        "share_target",
+    ] {
+        assert!(
+            errors.iter().any(|e| e.key.as_deref() == Some(key)),
+            "{errors:?}"
+        );
+    }
+    let error = link().err().expect("a game world must refuse the build");
+    assert!(error.to_string().contains("share_target"), "{error}");
+}
+
+#[test]
+fn a_surface_selects_the_apps_text_and_orientation_readers() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let source = include_str!("../../tests/appearance/SurfaceText.contract");
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.meter", "name": "Meter"},
+        "surfaces": {"meter": "meter_view::Meter"}
+    });
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let (plan, _) = contract::compile_path_source_mapped(&entry, source).unwrap();
+    crate::admit_ios_plan(&plan, app.path(), false).unwrap();
+    let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    own.set_worlds(true);
+    own.select_plan_providers(&plan, &manifest, app.path(), (false, false, false))
+        .unwrap();
+    let archive = own.ios_plan(
+        false,
+        ("rust-native", "aarch64-apple-ios", "session"),
+        false,
+    );
+    let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+    for flag in [
+        "exact_core_product",
+        "exact_apple_world",
+        "exact_orientationlock",
+        "exact_field_decorations",
+        "exact_inline_atoms",
+        "EXACT_CORE_LINKS",
+    ] {
+        assert!(args.iter().any(|arg| arg.contains(flag)), "{flag}");
+    }
+}
