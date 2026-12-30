@@ -430,6 +430,7 @@ extension SessionView {
         gates.insert(id)
       }
     #endif
+    retireKeyboardLook(self, snapshot)
     let recycled = detachRecycledViews(recycle)
     holdLeavingField(self, whole, replaced, removed)
     generations.forEach { remove($0) }
@@ -1104,4 +1105,5 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func retiringGridMembers<T>(_: T, _: Revision) -> Set<UInt32>? { nil }
 @inline(__always) private func bindGrids<T, U>(_: T, _: U, _: U, _: Set<UInt32>?) {}
 
+@MainActor private func retireKeyboardLook<T>(_: T, _: Snapshot) {}
 @MainActor private func refreshKeyboardLook<T>(_: T, _: Set<UInt32>) {}

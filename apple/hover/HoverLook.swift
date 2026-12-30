@@ -6,7 +6,7 @@ import UIKit
 
 @MainActor private func keyboardPress<T>(_: T, _: UIView, _: UInt32?) -> UInt32? { nil }
 @MainActor private func applyKeyboardLook<T>(
-  _: T, _: UIView, _: UInt32, _: inout ExactSceneHoverFeedback?
+  _: T, _: UIView, _: UInt32, _: inout ExactSceneHoverFeedback?, _: inout [CALayer]
 ) {}
 
 @MainActor func refreshEnteredHover(_ host: SessionView, _ id: UInt32) {
@@ -30,7 +30,8 @@ import UIKit
   #if UNIFORM
     UniformPages.of(host)?.state(.over, id, row != nil, scales: (row?.flags ?? 0) & 2 != 0)
   #endif
-  applyKeyboardLook(host, view, id, &row)
+  var siblings = outerShadowLayers(host, id)
+  applyKeyboardLook(host, view, id, &row, &siblings)
   #if UNIFORM
     let ground: ExactSceneHoverFeedback? = nil
   #else
@@ -49,7 +50,6 @@ import UIKit
     fill.removeAnimation(forKey: "exact.hover.opacity")
     fill.removeAnimation(forKey: "exact.hover.transform")
   }
-  var siblings = outerShadowLayers(host, id)
   if fill !== face && !nested { siblings.append(fill) }
   paintHover(
     view.layer, fill: fill, row: row, colour: colour,

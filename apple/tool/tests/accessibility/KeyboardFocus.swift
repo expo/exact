@@ -243,9 +243,41 @@ extension AccessibilityChecks {
         failures.append("Missing Tile")
         return finish()
       }
+      for (name, x) in [("Relative", -6), ("Local", -6), ("Thin", -1)] {
+        guard let item = control(name), tab(name) else {
+          failures.append("Missing \(name)")
+          continue
+        }
+        line(item, CGFloat(x), [255, 0, 255])
+      }
+      if let role = control("Role"), tab("Role") {
+        let id = UInt32(role.tag)
+        let ink = ([id] + scene.children(id)).compactMap {
+          scene.row($0, .textcolour) as ExactSceneTextColour?
+        }.first
+        if let ink, let feedback = focusFeedback(scene, id) {
+          if ink.light != feedback.outline_light || ink.dark != feedback.outline_dark {
+            failures.append("Role outline differs from the text colour")
+          }
+        } else {
+          failures.append("Missing role or text")
+        }
+      } else {
+        failures.append("Missing role")
+      }
       tile.tintColor = .magenta
       if !tab("Tile") { failures.append("Could not focus Tile") }
       line(tile, -6, [255, 0, 255])
+      if pixel(tile, -6, -6) == [255, 0, 255] { failures.append("Square corner on Tile") }
+      if let hover = tile.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover {
+        hover.entered = host.deliverHover(tile, entered: true)
+        paint("Tile", [0, 0, 255])
+        line(tile, -6, [255, 0, 255])
+        hover.entered = false
+        host.deliverHover(tile, entered: false)
+      } else {
+        failures.append("No hover on Tile")
+      }
       if pixel(tile, -2) == [255, 0, 255] { failures.append("No outline offset") }
       tile.tintColor = .cyan
       line(tile, -6, [0, 255, 255])
@@ -299,13 +331,23 @@ extension AccessibilityChecks {
       guard !host.dialogues.moving, focus("Cancel"), tab("Remove"), let remove = control("Remove")
       else { return poll() }
       if focus("Bold") { failures.append("Focus left the sheet") }
-      for mode in [UIUserInterfaceStyle.light, .dark] {
-        window.overrideUserInterfaceStyle = mode
-        window.layoutIfNeeded()
-        paint("Remove", mode == .light ? [0, 255, 0] : [0, 0, 255])
-        line(remove, -2, mode == .light ? [255, 0, 255] : [255, 255, 0])
+      guard
+        let sheet = sequence(first: remove as UIView, next: \.superview).first(where: {
+          $0 is SceneContent
+        })
+      else {
+        failures.append("No sheet")
+        return finish()
       }
-      window.overrideUserInterfaceStyle = .unspecified
+      for owner in [window as UIView, sheet] {
+        for mode in [UIUserInterfaceStyle.light, .dark] {
+          owner.overrideUserInterfaceStyle = mode
+          window.layoutIfNeeded()
+          paint("Remove", mode == .light ? [0, 255, 0] : [0, 0, 255])
+          line(remove, -2, mode == .light ? [255, 0, 255] : [255, 255, 0])
+        }
+        owner.overrideUserInterfaceStyle = .unspecified
+      }
       press("Remove")
     case 18:
       expect("Done")
@@ -316,8 +358,34 @@ extension AccessibilityChecks {
       }
       line(done, -2, [0, 255, 255])
       press("Done")
-    default:
+    case 19:
       guard !host.dialogues.moving, focus("Action"), tab("Tile") else { return poll() }
+      press("Show deck")
+    case 20:
+      guard let card = control("Card"), focus("Start"), tab("Card") else { return poll() }
+      expect("Card")
+      removedControl = card
+      press("Card")
+    case 21:
+      if observer() != nil { failures.append("Kept the observer after removing Card") }
+      if removedControl?.layer.animationKeys()?.contains(where: { $0.hasPrefix("exact.hover.") })
+        == true
+      {
+        failures.append("Kept focus paint on the pooled card")
+      }
+      press("Start")
+    default:
+      guard let plain = control("Plain"), let finishButton = control("Finish") else {
+        return poll()
+      }
+      if plain !== removedControl || plain.focusEffect == nil {
+        failures.append("Expected the recycled card with the system ring")
+      }
+      paint("Plain", [255, 0, 0])
+      if !focus("Start") || !tab("Finish") { failures.append("Could not focus Finish") }
+      expect("Finish")
+      paint("Finish", [0, 255, 0])
+      line(finishButton, -2, [255, 0, 255])
       if observer() == nil { failures.append("No active look at disposal") }
       host.dispose()
       if observer() != nil { failures.append("Kept the touch observer after disposal") }

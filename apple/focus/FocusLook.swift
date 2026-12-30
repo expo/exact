@@ -1,12 +1,52 @@
 import UIKit
 
-// A view inherits changes to the control’s tint while the outline is visible.
+// Stay inside the control to inherit its tint and appearance even when the line
+// has to sit outside a clipping mask.
 private final class FocusRing: UIView {
+  weak var host: SessionView?
+  let line = CAShapeLayer()
+  var outside: CALayer?
   var followsTint = false
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    if let host, let control = superview, let id = UInt32(exactly: control.tag),
+      traitCollection.hasDifferentColorAppearance(comparedTo: previous)
+    {
+      refreshEnteredHover(host, id)
+    }
+  }
 
   override func tintColorDidChange() {
     super.tintColorDidChange()
-    if followsTint { layer.borderColor = tintColor.cgColor }
+    if followsTint { setInk(tintColor.cgColor) }
+  }
+
+  func setInk(_ colour: CGColor) {
+    line.borderColor = colour
+    line.strokeColor = colour
+  }
+
+  func place(_ control: UIControl, _ siblings: inout [CALayer]) {
+    let box = control.layer
+    if box.masksToBounds || box.mask != nil, let parent = box.superlayer {
+      let carrier = outside ?? CALayer()
+      outside = carrier
+      suppressLayerActions(carrier)
+      carrier.bounds = box.bounds
+      carrier.anchorPoint = box.anchorPoint
+      carrier.position = box.position
+      carrier.transform = box.transform
+      carrier.zPosition = box.zPosition
+      carrier.opacity = box.opacity
+      parent.insertSublayer(carrier, above: box)
+      carrier.addSublayer(line)
+      siblings.append(carrier)
+    } else {
+      outside?.removeFromSuperlayer()
+      outside = nil
+      layer.addSublayer(line)
+    }
   }
 }
 
@@ -20,7 +60,8 @@ private final class FocusRing: UIView {
   var pressed: UInt32 = 0
   private var ring: FocusRing?
 
-  init(_ host: SessionView, _ control: UIControl, _ stop: FocusStop) {
+  init?(_ host: SessionView, _ control: UIControl, _ stop: FocusStop) {
+    guard let window = control.window else { return nil }
     self.host = host
     self.control = control
     self.stop = stop
@@ -28,9 +69,9 @@ private final class FocusRing: UIView {
     name = "exact.focus"
     cancelsTouchesInView = false
     delaysTouchesEnded = false
-    control.window?.addGestureRecognizer(self)
+    window.addGestureRecognizer(self)
     NotificationCenter.default.addObserver(
-      self, selector: #selector(clear), name: UIWindow.didResignKeyNotification, object: view)
+      self, selector: #selector(clear), name: UIWindow.didResignKeyNotification, object: window)
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -41,41 +82,69 @@ private final class FocusRing: UIView {
   @objc func clear() {
     NotificationCenter.default.removeObserver(self)
     view?.removeGestureRecognizer(self)
+    ring?.host = nil
+    ring?.outside?.removeFromSuperlayer()
     ring?.removeFromSuperview()
     guard let host, host.keyboardLook === self else { return }
     host.keyboardLook = nil
     if let control, host.views[stop.id] === control {
-      drawHover(host, control, hoverTracking(host, control, nil).entered)
+      let kept = host.snapshot?.controlStop(stop.id) == stop
+      drawHover(host, control, kept && hoverTracking(host, control, nil).entered)
+      if !kept { restoreFocusEffect(control) }
     }
   }
 
-  func outline(_ host: SessionView, _ control: UIControl, _ row: ExactSceneFocusFeedback) {
+  func outline(
+    _ host: SessionView, _ control: UIControl, _ row: ExactSceneFocusFeedback,
+    _ siblings: inout [CALayer]
+  ) {
+    guard row.outline_width > 0 || row.bg_light != row.bg_dark || ring != nil else { return }
+    let ring = ring ?? FocusRing()
+    if self.ring == nil {
+      self.ring = ring
+      suppressLayerActions(ring.line)
+      ring.isUserInteractionEnabled = false
+      ring.accessibilityElementsHidden = true
+      control.addSubview(ring)
+      ring.host = host
+    }
+    let line = ring.line
     guard row.outline_width > 0 else {
-      ring?.removeFromSuperview()
+      ring.outside?.removeFromSuperlayer()
+      line.removeFromSuperlayer()
       return
     }
-    let ring = ring ?? FocusRing()
-    self.ring = ring
     let width = CGFloat(row.outline_width)
     let inset = -width - CGFloat(row.outline_offset)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    ring.frame = control.bounds.insetBy(dx: inset, dy: inset)
-    ring.isUserInteractionEnabled = false
-    ring.accessibilityElementsHidden = true
-    ring.layer.borderWidth = width
+    ring.frame = control.bounds
+    ring.place(control, &siblings)
+    line.frame = control.bounds.insetBy(dx: inset, dy: inset)
     let face = host.layers[stop.id] ?? control.layer
     let radius = face.cornerRadius
-    ring.layer.cornerRadius = radius > 0 ? max(0, radius - inset) : 0
-    ring.layer.maskedCorners = face.maskedCorners
-    ring.layer.cornerCurve = face.cornerCurve
+    line.cornerRadius = radius > 0 ? max(0, radius - inset) : 0
+    line.maskedCorners = face.maskedCorners
+    line.cornerCurve = face.cornerCurve
+    line.borderWidth = width
+    line.path = nil
+    if radius == 0, let paint: ExactScenePaint = host.snapshot?.row(stop.id, .paint) {
+      let radii = paintRadii(paint)
+      let fit = radiusScale(radii, control.bounds.width, control.bounds.height)
+      let centre = inset + width / 2
+      func expand(_ r: CGFloat) -> CGFloat { r > 0 ? max(0, r * fit - centre) : 0 }
+      let box = line.bounds.insetBy(dx: width / 2, dy: width / 2)
+      line.path = roundedBoxPath(
+        box.minX, box.minY, box.width, box.height,
+        radii.map { (expand($0.0), expand($0.1)) })
+      line.fillColor = nil
+      line.borderWidth = 0
+      line.lineWidth = width
+    }
     ring.followsTint = row.outline == 3
-    ring.layer.borderColor =
+    ring.setInk(
       ring.followsTint
-      ? control.tintColor.cgColor
-      : host.packedColour(row.outline_light, row.outline_dark, in: control.traitCollection).cgColor
-    if ring.superview == nil { control.addSubview(ring) }
-    CATransaction.commit()
+        ? control.tintColor.cgColor
+        : host.packedColour(row.outline_light, row.outline_dark, in: control.traitCollection)
+          .cgColor)
   }
 }
 
@@ -122,6 +191,11 @@ extension SessionView {
   }
 }
 
+// The old view and paint layer are still indexed together before row recycling.
+@MainActor func retireKeyboardLook(_ host: SessionView, _ scene: Snapshot) {
+  if let look = host.keyboardLook, scene.controlStop(look.stop.id) != look.stop { look.clear() }
+}
+
 @MainActor func bindFocusEffect(_ host: SessionView, _ view: UIView, _ id: UInt32) {
   guard let control = view as? UIControl, let scene = host.snapshot else { return }
   if let look = host.keyboardLook, look.control === view, scene.controlStop(id) != look.stop {
@@ -134,7 +208,14 @@ extension SessionView {
       objc_setAssociatedObject(control, key, effect, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       control.focusEffect = nil
     }
-  } else if let saved = objc_getAssociatedObject(control, key) as? UIFocusEffect {
+  } else {
+    restoreFocusEffect(control)
+  }
+}
+
+@MainActor private func restoreFocusEffect(_ control: UIControl) {
+  let key = KeyboardLook.key
+  if let saved = objc_getAssociatedObject(control, key) as? UIFocusEffect {
     control.focusEffect = saved
     objc_setAssociatedObject(control, key, nil, .OBJC_ASSOCIATION_ASSIGN)
   }
@@ -147,7 +228,8 @@ extension SessionView {
 }
 
 @MainActor func applyKeyboardLook(
-  _ host: SessionView, _ view: UIView, _ id: UInt32, _ row: inout ExactSceneHoverFeedback?
+  _ host: SessionView, _ view: UIView, _ id: UInt32, _ row: inout ExactSceneHoverFeedback?,
+  _ siblings: inout [CALayer]
 ) {
   var flags: UInt32 = 0
   var paint = row ?? ExactSceneHoverFeedback()
@@ -157,7 +239,7 @@ extension SessionView {
   {
     flags = focus.flags
     if flags != 0 { row = paint }
-    look.outline(host, control, focus)
+    look.outline(host, control, focus, &siblings)
   }
   #if UNIFORM
     UniformPages.of(host)?.state(.keyed, id, flags != 0, scales: flags & 2 != 0)

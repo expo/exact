@@ -46,17 +46,39 @@ pub struct Look {
 #[cfg(all(exact_focus_look, target_os = "ios"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outline {
-    pub width: f32,
-    pub offset: f32,
+    width: Length,
+    offset: Length,
     /// None means the control’s tint (AccentColor).
     pub colour: Option<Colour>,
 }
 
 #[cfg(all(exact_focus_look, target_os = "ios"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Length {
+    Px(f32),
+    Rem(f32),
+    Em(f32),
+}
+
+#[cfg(all(exact_focus_look, target_os = "ios"))]
+impl Outline {
+    pub fn dimensions(self, core: &CoreSession, row: &TextNode) -> [f32; 2] {
+        [self.width, self.offset].map(|length| match length {
+            Length::Px(n) => n,
+            Length::Rem(n) => {
+                let limit = row.layout.map_or(0, |l| l.text_limit());
+                n * core.body_font().limited(limit).points()
+            }
+            Length::Em(n) => n * row.layout.map_or(16., |l| l.text.size(l.font_size)),
+        })
+    }
+}
+
+#[cfg(all(exact_focus_look, target_os = "ios"))]
 fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
     let mut line = None;
-    let mut width = Some(3.);
-    let mut offset = Some(0.);
+    let mut width = Some(Length::Px(3.));
+    let mut offset = Some(Length::Px(0.));
     let mut colour = Some(Some(Colour::Current));
     for id in row.bindings.iter() {
         let b = plan.binding(id);
@@ -71,11 +93,21 @@ fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
         };
         let value = crate::literal_value(plan, &b)?;
         let length = || {
-            value
-                .as_number()
-                .map(|n| n as f32)
-                .or_else(|| crate::computed::parse_pixel_length_open(value.as_str()?))
-                .filter(|n| n.is_finite())
+            use crate::computed::{parse_pixel_length_open, strip_unit};
+            let valid = |n: f32| n.is_finite() && (style != StyleId::OutlineWidth || n >= 0.);
+            if let Some(n) = value.as_number() {
+                return valid(n as f32).then_some(Length::Px(n as f32));
+            }
+            let text = value.as_str()?;
+            if let Some(px) = parse_pixel_length_open(text) {
+                return valid(px).then_some(Length::Px(px));
+            }
+            let (number, unit): (_, fn(f32) -> Length) = match strip_unit(text, "rem") {
+                Some(n) => (n, Length::Rem),
+                None => (strip_unit(text, "em")?, Length::Em),
+            };
+            let n = exact_num::css_f32(number)?;
+            valid(n * exact_core::style_ir::range::FONT_SIZE_END).then_some(unit(n))
         };
         match style {
             StyleId::OutlineStyle => {
@@ -85,7 +117,7 @@ fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
                     _ => return None,
                 })
             }
-            StyleId::OutlineWidth => width = length().filter(|n| *n >= 0.),
+            StyleId::OutlineWidth => width = length(),
             StyleId::OutlineOffset => offset = length(),
             StyleId::OutlineColor => {
                 colour = match value.as_str()? {
@@ -101,10 +133,10 @@ fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
             _ => {}
         }
     }
-    if !line? || width == Some(0.) {
+    if !line? || width == Some(Length::Px(0.)) {
         return Some(Outline {
-            width: 0.,
-            offset: 0.,
+            width: Length::Px(0.),
+            offset: Length::Px(0.),
             colour: None,
         });
     }

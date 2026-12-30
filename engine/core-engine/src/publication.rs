@@ -896,9 +896,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                         .of(site.declaration, core, row)
                         .and_then(|l| l.outline)
                     {
-                        focus.outline_width = line.width;
-                        focus.outline_offset = line.offset;
-                        focus.outline = if line.width == 0. {
+                        [focus.outline_width, focus.outline_offset] = line.dimensions(core, row);
+                        focus.outline = if focus.outline_width == 0. {
                             1
                         } else if let Some(colour) = line.colour {
                             [focus.outline_light, focus.outline_dark] =

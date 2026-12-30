@@ -554,7 +554,7 @@ On an iPad with a hardware keyboard or on a Mac, press Tab or Shift-Tab to move 
 
 On iPad, a touch anywhere in the window clears the keyboard style. If the control becomes hidden, disabled or inert, the next control keeps its resting style until you navigate with the keyboard again. For a focus background, use a literal colour or a `light-dark()` pair.
 
-On iPad, leave out `outline` to keep the system ring. With `outline="2px solid"`, the line follows the card’s corners and uses its text colour (`currentcolor`). You can also specify a literal colour, a `light-dark()` pair or `AccentColor` to follow the control’s tint. Set `outline-offset=4` to leave a four-pixel gap. Use `outline="none"` only if the control has another clear focus indicator.
+On iPad, leave out `outline` to keep the system ring. With `outline="2px solid"`, the line uses the card’s text colour (`currentcolor`) and follows its corners even with `overflow="hidden"`. You can also specify a literal colour, a `light-dark()` pair or `AccentColor` to follow the control’s tint. Set `outline-offset=4` to leave a four-pixel gap. To size the line with the text, use `outline-style="solid"` with `outline-width="0.2em"` and `outline-offset="0.2em"`. Use `rem` for the root font size. Use `outline="none"` only if the control has another clear focus indicator.
 
 This button turns blue under the pointer and gold on keyboard focus. On iPad it also draws a two-pixel outline in the accent colour.
 
