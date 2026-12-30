@@ -84,15 +84,6 @@ impl SwiftHooks {
 
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
-        if !self.control_focus {
-            out.push_str("func holdControlFocus(_: SessionView, _: Revision) -> ((SessionView) -> Void)? { nil }\n");
-        }
-        if !self.grid_keys {
-            out.push_str(
-                "func retiringGridMembers(_: SessionView, _: Revision) -> Set<UInt32>? { nil }\n",
-            );
-            out.push_str("func bindGrids(_: SessionView, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>?) {}\n");
-        }
         if self.press_detail {
             let _ = writeln!(out, "let sendsPressPointer = {}", self.press_pointer);
             let _ = writeln!(out, "let sendsPressCaps = {}", self.press_caps);

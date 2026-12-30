@@ -8,6 +8,12 @@ private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
 private func tapApplied(_: some UIView, _: Int) {}
 private func finishSelectPicks(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
+private struct NoControlRecovery {
+  @inline(__always) func restore(_: SessionView) -> Bool { false }
+}
+private func holdControlFocus(_: some UIView, _: Revision) -> NoControlRecovery {
+  NoControlRecovery()
+}
 private func offerDefaultFocus(_: some UIView) {}
 @inline(__always) private func settleFocusLoss(_: some UIView) {}
 private func watchAccessFocus(_: some UIView) {}
@@ -181,7 +187,6 @@ extension SessionView {
       return
     }
     let autofocus: [UInt32]
-    let recover: ((SessionView) -> Void)?
     #if CANVAS
       let canvasFrame = CanvasFrame(raw)
       var revision = Revision(canvasFrame)
@@ -195,13 +200,13 @@ extension SessionView {
       CATransaction.setDisableActions(CATransaction.disableActions())
     #endif
     seedCanvasRevision(&revision)
+    let recovery = holdControlFocus(self, revision)
     let intersections = pendingIntersections(self, revision)
     let applyStops = pendingSheetStops(self, revision)
     do {
       // The frame can refuse a part of itself, so only an earlier refusal ends here.
       clearFailure()
       try loadVectorsIfNeeded()
-      recover = holdControlFocus(self, revision)
       #if CANVAS
         if canvasFrame.drawingOnly, let snapshot {
           guard exact_canvas_apply_drawing(session, snapshot.raw, revision.raw) else {
@@ -286,6 +291,8 @@ extension SessionView {
       }
       return
     }
+    // A separate capture for recovery grows the acknowledgement even when the app has no controls.
+    let focus = (recovery: recovery, autofocus: autofocus)
     observeLaunchCommit(self, revision.header.revision)
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
@@ -367,11 +374,10 @@ extension SessionView {
       if accepted, !self.finishFieldCommands(session, ack, pending: fields.pending, blur: &blur),
         !fields.placed
       {
-        if let recover {
-          recover(self)
+        if focus.recovery.restore(self) {
           guard hatchObserverAlive(self, session, snapshot, observer) else { return }
         }
-        self.applyAutofocus(autofocus, owner: session)
+        self.applyAutofocus(focus.autofocus, owner: session)
       }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       intersections.apply(self, accepted)

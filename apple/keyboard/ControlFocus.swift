@@ -80,32 +80,44 @@ extension SessionView: ControlEnvironment {
 
 private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { nil }
 
+@MainActor func holdControlFocus(_ host: SessionView, _ revision: Revision) -> ControlRecovery {
+  ControlRecovery(host, revision)
+}
+
 /// Capture identities before UIKit detaches a control and the snapshot reuses its node.
-@MainActor func holdControlFocus(_ host: SessionView, _ revision: Revision) -> (
-  (SessionView) -> Void
-)? {
-  guard let scene = host.snapshot, let stop = host.focusedControl(scene) else { return nil }
-  if revision.header.whole == 0 && revision.removals.isEmpty {
-    let path = Set(scene.focusPath(stop.id))
-    guard
-      revision.nodes.contains(where: { path.contains($0.node) })
-        || revision.presented.contains(where: path.contains)
-    else { return nil }
-  }
-  let group: FocusGroup
-  if let grid = focusGrid(host, scene, stop.id) {
-    group = grid
-  } else {
-    guard let parent = UInt32(exactly: scene.parent(stop.id)) else { return nil }
-    let cells = scene.children(parent).compactMap { id -> FocusGroupCell? in
-      guard let item = scene.controlStop(id), host.focusView(item, scene) != nil else { return nil }
-      return FocusGroupCell(stops: [item])
+@MainActor struct ControlRecovery {
+  private var previous: (FocusStop, [FocusStop])?
+
+  init(_ host: SessionView, _ revision: Revision) {
+    guard let scene = host.snapshot, let stop = host.focusedControl(scene) else { return }
+    if revision.header.whole == 0 && revision.removals.isEmpty {
+      let path = Set(scene.focusPath(stop.id))
+      guard
+        revision.nodes.contains(where: { path.contains($0.node) })
+          || revision.presented.contains(where: path.contains)
+      else { return }
     }
-    group = FocusGroup(id: parent, grid: false, rows: [cells])
+    let group: FocusGroup
+    if let grid = focusGrid(host, scene, stop.id) {
+      group = grid
+    } else {
+      guard let parent = UInt32(exactly: scene.parent(stop.id)) else { return }
+      let cells = scene.children(parent).compactMap { id -> FocusGroupCell? in
+        guard let item = scene.controlStop(id), host.focusView(item, scene) != nil else {
+          return nil
+        }
+        return FocusGroupCell(stops: [item])
+      }
+      group = FocusGroup(id: parent, grid: false, rows: [cells])
+    }
+    previous = (stop, group.near(stop))
   }
-  let order = group.near(stop)
-  return { host in
-    guard let scene = host.snapshot, host.focusView(stop, scene) == nil else { return }
+
+  func restore(_ host: SessionView) -> Bool {
+    guard let (stop, order) = previous, let scene = host.snapshot,
+      host.focusView(stop, scene) == nil
+    else { return false }
     _ = order.first { host.focusControl($0) }
+    return true
   }
 }
