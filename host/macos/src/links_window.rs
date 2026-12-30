@@ -76,6 +76,8 @@ struct MacPickerFocus {
         else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
     let restoration = selected.archive_plan.restoration_state && !selected.origin;
     if restoration {
+        swift_sources!(swift; selected.archive_plan.development => ["let macRestoreWindows = Bundle.main.object(forInfoDictionaryKey: \"ExactRestoreWindows\") as? Bool == true\n"]
+            else "let macRestoreWindows = true\n");
         swift.push_str(include_str!("../swift/WindowRecord.swift"));
         if !selected.workspace {
             swift.push_str("extension ExactMacAppDelegate { func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true } }\n");
@@ -86,7 +88,7 @@ struct MacPickerFocus {
             swift.push_str(include_str!("../swift/WorkerRecord.swift"));
         } else {
             let prefix = selected.session_prefix();
-            if selected.captured.is_none() || !(selected.router || selected.multi_window) {
+            if selected.captured.is_some() && !(selected.router || selected.multi_window) {
                 writeln!(header, "const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);").unwrap();
             }
             writeln!(swift, "let restoreMacRecord = {prefix}restore_nav\nlet exportMacRecord = {prefix}export_nav").unwrap();
@@ -107,7 +109,7 @@ struct MacPickerFocus {
   let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
   app.windowRegistryStorage = registry
   registry.appHandle = handle
-  _ = registry.openAuxiliaryWindow(planData: app.planData, url: "/", title: macAppName,
+  _ = registry.openAuxiliaryWindow(planData: app.planData, url: app.defaultStartURL, title: macAppName,
     size: window.frame.size, reuse: false, epoch: exact_app_auth_epoch(handle), present: false,
     restoring: window)
 }

@@ -452,3 +452,39 @@ component App:
         assert!(!swift.contains("view = MotionViewSource("));
     }
 }
+
+#[test]
+fn shared_host_restores_only_windows_of_plans_with_restore_state() {
+    let config = MacosAppConfig::defaults_for("library");
+    let (_, swift) = emit_links(&dynamic_dev_selection(&config.minimum_os));
+    for marker in ["", " restore"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state selection = 0{marker}\n  view:\n    text selection\n"
+        ))
+        .unwrap();
+        let plist = crate::plist::render_plan_plist(
+            &config,
+            false,
+            &plan,
+            &Default::default(),
+            None,
+            false,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            plist.contains("<key>ExactRestoreWindows</key>"),
+            !marker.is_empty()
+        );
+    }
+    assert!(swift.contains("object(forInfoDictionaryKey: \"ExactRestoreWindows\")"));
+    assert!(swift.contains(
+        "waitsForMacRestoration(_ app: ExactMacAppDelegate) -> Bool { macRestoreWindows }"
+    ));
+    let (_, enable) = swift.split_once("func enableMacRestoration(").unwrap();
+    assert!(enable
+        .lines()
+        .nth(1)
+        .unwrap()
+        .contains("guard macRestoreWindows"));
+}

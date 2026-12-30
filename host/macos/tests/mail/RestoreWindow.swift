@@ -72,6 +72,17 @@ extension ExactMacAppDelegate {
       return win
     }
     func file(_ id: Int) -> URL { URL(fileURLWithPath: "window-\(id)") }
+    if CommandLine.arguments.contains("--cancel") {
+      startIfNeeded()
+      press(sessionView!, "second")
+      check(window!, "Selected B open")
+      let record = MacWindowRecord.state(window!)
+      reviewApp.services = .terminateCancel
+      precondition(applicationShouldTerminate(reviewApp) == .terminateLater)
+      let approved: Bool = wait { reviewApp.replies.first }
+      precondition(!approved && record.saved == nil, "cancelled quit kept a record")
+      return
+    }
     if CommandLine.arguments.contains("--decode") {
       applicationWillFinishLaunching(
         Notification(name: NSApplication.willFinishLaunchingNotification))
@@ -124,20 +135,22 @@ extension ExactMacAppDelegate {
         let saved = NSSize(width: 493, height: 387)
         opened[1]!.setContentSize(saved)
         let oldFrame = opened[1]!.frame
-        startIfNeeded(at: "/")
+        startIfNeeded(at: "/library")
         precondition(window!.frame != oldFrame, "link kept the restored frame")
       }
       reviewApp.pendingFile = finder
       if !late { applicationDidFinishLaunching(launch) }
       if finder {
         precondition(!started, "restoration overtook Finder")
-        startIfNeeded(at: "/") { win, _ in precondition(win === opened[1]) }
+        startIfNeeded(at: "/library") { win, _ in precondition(win === opened[1]) }
         reviewApp.pendingFile = false
         finishWindowLaunch()
       }
       if late {
         precondition(
           sessionView != nil && sessionView === opened[1]?.sessionView, "blank main window")
+        precondition(registry.liveCount == 2, "late main displaced a secondary")
+        precondition(registry.findWindow(sessionId: 1, targetId: nil) === opened[1])
       }
       if earlyLink { opened[1] = window }
       #if TEST_WORKER_ENGINE
@@ -154,15 +167,30 @@ extension ExactMacAppDelegate {
       }
       for id in ids {
         let win = wait { opened[id] }
+        if id != 1 {
+          precondition(win.sessionView?.startURL == "/library", "wrong auxiliary start URL")
+        }
         let defaults =
           ((link || finder || earlyLink) && id == 1) || ((bad || refused) && id == 2) || full
         check(win, defaults ? "Selected  open" : id == 3 ? "Selected B open" : "Selected A closed")
+      }
+      if late {
+        for scheme: UInt8 in [1, 2] {
+          registry.applyAppSchemeToAllWindows(scheme)
+          for win in opened.values {
+            precondition(win.appearance?.name == macSchemeAppearance(UInt32(scheme))?.name)
+          }
+        }
+        opened[2]!.close()
+        precondition(registry.liveCount == 1)
+        precondition(registry.findWindow(sessionId: 1, targetId: nil) === opened[1])
+        return
       }
       if secondaryOnly {
         precondition(sessionView == nil && registry.liveCount == 2)
         return
       }
-      if full || refused || bad || link || earlyLink || finder || late { return }
+      if full || refused || bad || link || earlyLink || finder { return }
       let large = CommandLine.arguments.contains("--large")
       if large || CommandLine.arguments.contains("--empty") {
         let win = opened[2]!
@@ -202,22 +230,12 @@ extension ExactMacAppDelegate {
         func captured(_ choice: String) -> Bool {
           record.saved?.range(of: Data("selection=\"\(choice)\"".utf8)) != nil
         }
-        press(last.sessionView!, "second")
-        app.observe = { precondition(captured("B"), "reply preceded capture") }
-        app.services = .terminateCancel
-        precondition(
-          applicationShouldTerminate(app) == .terminateLater, "worker quit skipped capture")
-        let _: Bool = wait { app.replies.first }
-        precondition(app.replies == [false])
         press(last.sessionView!, "first")
         check(last, "Selected A closed")
-        precondition(record.saved == nil, "stale quit record")
-        app.replies.removeAll()
         app.deferReview = true
         app.observe = {
           precondition(captured("B") && record.saved!.range(of: Data("collapsed=true".utf8)) != nil)
         }
-        app.services = .terminateNow
         precondition(applicationShouldTerminate(app) == .terminateLater)
         precondition(record.saved == nil && app.replies.isEmpty)
         press(last.sessionView!, "second")

@@ -17,9 +17,7 @@ private final class MacWindowReply: @unchecked Sendable {
   }
 }
 
-@MainActor func saveMacWindows(
-  _ app: ExactMacAppDelegate, _ finish: @escaping @MainActor () -> Void
-) -> Bool {
+@MainActor func saveMacWindows(_ app: ExactMacAppDelegate) -> Bool {
   let group = DispatchGroup()
   let pending = NSApp.windows.compactMap { window -> (ExactWindow, MacWindowReply)? in
     guard let win = window as? ExactWindow, win.isRestorable, let view = win.sessionView,
@@ -28,15 +26,25 @@ private final class MacWindowReply: @unchecked Sendable {
     return (win, MacWindowReply(raw, group: group))
   }
   guard !pending.isEmpty else { return false }
+  let finish: @MainActor () -> Void = {
+    for (window, reply) in pending {
+      // An empty answer also completes the export. AppKit must not ask again during teardown.
+      MacWindowRecord.state(window).saved = reply.bytes ?? Data()
+      window.invalidateRestorableState()
+    }
+    let result = app.completeQuit()
+    if result == .terminateCancel {
+      for (window, _) in pending {
+        MacWindowRecord.state(window).saved = nil
+        window.invalidateRestorableState()
+      }
+    }
+    app.replyToQuit(result)
+  }
   // AppKit can run only the modal loop while it waits for a termination reply.
   group.notify(queue: .global()) {
     RunLoop.main.perform(inModes: [.common, .modalPanel]) {
       MainActor.assumeIsolated {
-        for (window, reply) in pending {
-          // An empty answer also completes the export. AppKit must not ask again during teardown.
-          MacWindowRecord.state(window).saved = reply.bytes ?? Data()
-          window.invalidateRestorableState()
-        }
         finish()
       }
     }

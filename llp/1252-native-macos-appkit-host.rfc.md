@@ -412,8 +412,11 @@ every unnamed secondary window. AppKit decides which windows return. Each coder
 holds its window's engine record, so neither a page name nor the order of
 callbacks identifies a session. Return each window during restoration and
 mount its session after launch URLs arrive. When no saved window can reopen,
-launch normally. After quit review approves, the worker takes the record in
-input order before the delegate replies. The next edit invalidates that copy.
+launch normally. Reserve session 1 for the primary even if it arrives last.
+Open each returning session at the app’s start URL before applying its record.
+After quit review approves, the worker takes the record in
+input order before the delegate replies. A cancelled quit or the next edit
+invalidates that copy.
 `mail::restore_windows` opens two unnamed windows, then reads their archives
 in reverse order in a second process on both engine paths.
 

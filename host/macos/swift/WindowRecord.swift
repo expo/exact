@@ -22,7 +22,7 @@ import AppKit
     withIdentifier identifier: NSUserInterfaceItemIdentifier, state coder: NSCoder,
     completionHandler: @escaping (NSWindow?, Error?) -> Void
   ) {
-    guard let app = NSApp.delegate as? ExactMacAppDelegate else {
+    guard macRestoreWindows, let app = NSApp.delegate as? ExactMacAppDelegate else {
       completionHandler(nil, nil)
       return
     }
@@ -52,10 +52,11 @@ import AppKit
   }
 }
 
-@MainActor func waitsForMacRestoration(_ app: ExactMacAppDelegate) -> Bool { true }
+@MainActor func waitsForMacRestoration(_ app: ExactMacAppDelegate) -> Bool { macRestoreWindows }
 
 @MainActor func restoredMacPrimary(_ app: ExactMacAppDelegate, _ incoming: String?) -> ExactWindow?
 {
+  guard macRestoreWindows else { return nil }
   let state = MacWindowRecord.state(app)
   guard let window = state.primaryWindow else { return nil }
   state.primaryWindow = nil
@@ -69,6 +70,7 @@ import AppKit
 }
 
 @MainActor func finishMacRestoration(_ app: ExactMacAppDelegate) {
+  guard macRestoreWindows else { return }
   let state = MacWindowRecord.state(app)
   state.ready = true
   if state.primaryWindow != nil {
@@ -82,6 +84,7 @@ import AppKit
 }
 
 @MainActor func enableMacRestoration(_ window: ExactWindow, primary: Bool) {
+  guard macRestoreWindows else { return }
   if window.identifier == nil {
     window.identifier =
       primary ? MacWindowRecord.primary : .init("exact.blank." + UUID().uuidString)

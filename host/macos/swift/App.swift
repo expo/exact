@@ -262,6 +262,11 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   enum MacPresentation { case show, restore, auxiliariesOnly }
 
+  @MainActor var defaultStartURL: String {
+    let raw = Bundle.main.object(forInfoDictionaryKey: "ExactStartURL") as? String ?? "/"
+    return macLaunchLocation(self, raw)
+  }
+
   @MainActor func startIfNeeded(
     at incoming: String? = nil, presentation: MacPresentation = .show,
     prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
@@ -272,8 +277,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       startHost()
     }
     guard presentation != .auxiliariesOnly else { return }
-    let info = Bundle.main.infoDictionary ?? [:]
-    let startURL = incoming ?? macLaunchLocation(self, (info["ExactStartURL"] as? String) ?? "/")
+    let startURL = incoming ?? defaultStartURL
     func makeView() -> SessionView {
       SessionView(
         planData: planData, startURL: startURL, frame: ExactWindow.openingRect,
@@ -339,7 +343,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     return review == .terminateNow ? finishQuit() : review
   }
 
-  @MainActor private func replyToQuit(_ reply: NSApplication.TerminateReply) {
+  @MainActor func replyToQuit(_ reply: NSApplication.TerminateReply) {
     if reply != .terminateLater {
       NSApp.reply(toApplicationShouldTerminate: reply == .terminateNow)
     }
@@ -347,11 +351,11 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   @MainActor private func finishQuit() -> NSApplication.TerminateReply {
     for sheet in window?.sheets ?? [] { window?.endSheet(sheet) }
-    if saveMacWindows(self, { self.replyToQuit(self.completeQuit()) }) { return .terminateLater }
+    if saveMacWindows(self) { return .terminateLater }
     return completeQuit()
   }
 
-  @MainActor private func completeQuit() -> NSApplication.TerminateReply {
+  @MainActor func completeQuit() -> NSApplication.TerminateReply {
     let delay = launchParts.quitDelay
     guard delay > 0 else { return reviewMacServicesQuit(sessionView) }
     // A quit from the main queue can hold that queue while AppKit runs its modal loop.

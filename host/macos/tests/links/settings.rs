@@ -50,11 +50,22 @@ fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
 fn direct_window_restoration_declares_navigation_once() {
     let mut config = MacosAppConfig::defaults_for("library");
     config.worker_engine = false;
-    let plan = contract::compile(include_str!("../mail/restore.contract")).unwrap();
-    let (selection, _) = preview_recipe_args(&plan, &config, true).unwrap();
-    let (header, _) = exact_macos::links::emit_links(&selection);
-    for name in ["export_nav(", "restore_nav("] {
-        assert_eq!(header.matches(name).count(), 1, "{name}");
+    for source in [
+        include_str!("../mail/restore.contract"),
+        "component App:\n  state selection = 0 restore\n  view:\n    text selection\n",
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let (selection, _) = preview_recipe_args(&plan, &config, true).unwrap();
+        let (mut header, _) = exact_macos::links::emit_links(&selection);
+        if selection.captured.is_none() {
+            header = header.replace(
+                "#include \"Session.h\"",
+                include_str!("../../../../apple/include/Session.h"),
+            );
+        }
+        for name in ["export_nav(", "restore_nav("] {
+            assert_eq!(header.matches(name).count(), 1, "{name}");
+        }
     }
 }
 

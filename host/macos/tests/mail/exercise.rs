@@ -111,6 +111,7 @@ pub(in super::super) fn exercise_list_fixture(
         });
     }
     if case == "Restore" {
+        manifest["start_url"] = "/library".into();
         manifest["protocol_handlers"] = serde_json::json!([
             {"protocol":"books-demo","url":"/book?source=%s"}
         ]);

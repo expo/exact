@@ -296,7 +296,8 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   // A link can request reuse even when the route has no window policy.
   private var requests: [UInt64: (target: String?, url: String, epoch: UInt64)] = [:]
   private var lastSettings: (root: String, pane: String, epoch: UInt64)?
-  private var nextId: UInt64 = 1
+  // The primary keeps session 1 even when AppKit restores it last.
+  private var nextId: UInt64 = 2
 
   func allocateSessionId() -> UInt64 {
     defer { nextId += 1 }
