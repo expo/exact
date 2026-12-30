@@ -48,9 +48,14 @@ function mountedReferences(records){
   refreshFocusRecords(focusObserver.takeRecords());
   mountedIds();
   /*covered{*/// A keyed match still takes precedence. Only the fallback is shared for this pass.
-  let visible;
+  let visible,changes;
   function fallback(nodes){
-    visible??=new Map();
+    // A custom element can change pane coverage while it reflects a reference.
+    if(!visible){
+      visible=new Map();
+      changes=new MutationObserver(()=>{});
+      changes.observe(r.getRootNode(),{subtree:true,childList:true,attributeFilter:['inert','data-route-pane','data-route-top']});
+    }else if(changes.takeRecords().length)visible.clear();
     if(!visible.has(nodes))visible.set(nodes,liveTargets(nodes));
     return visible.get(nodes);
   }
@@ -68,11 +73,10 @@ function mountedReferences(records){
       const name=refNames[i];
       if(!names.length||i>1&&(names.length!==ids.length||i>=5&&ids.length>1))node.removeAttribute(name);
       else if(node.getAttribute(name)!==names.join(' '))node.setAttribute(name,names.join(' '));
-      /*covered{*/// A custom element can change pane coverage while it reflects a reference.
-      if(visible&&'attributeChangedCallback' in node)visible.clear();
-    /*}else{*//*}covered*/}
+    }
   }
-  for(const {target,attributeName} of records){
+  /*covered{*/changes?.disconnect();
+  /*}else{*//*}covered*/for(const {target,attributeName} of records){
     const index=refAttrs.indexOf(attributeName);
     if(index>=0&&!target.hasAttribute(attributeName))target.removeAttribute(refNames[index]);
   }
