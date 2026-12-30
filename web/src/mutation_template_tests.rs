@@ -88,6 +88,22 @@ fn seeded_member_target_hooks_refuse_absent_and_duplicate_anchors() {
 }
 
 #[test]
+fn a_named_text_read_passes_the_row_frame_as_a_turn_does() {
+    let host = select_template(include_str!("host-dev.js"), "shaped", true);
+    let mut lines = host.lines();
+    let reader = lines
+        .find(|line| line.starts_with("if(typeof kept"))
+        .unwrap();
+    let script = format!(
+        "let hostReading=true,kept=()=>'cached';{reader}
+        const read=(...site)=>kept('list','',[1,['last']],items=>items[0],...site);
+        console.log(read(),read(['given']));"
+    );
+    let output = crate::tests::run_js(&script);
+    assert_eq!(String::from_utf8(output).unwrap().trim(), "last given");
+}
+
+#[test]
 fn large_inspector_tables_preserve_inline_text_and_source_locations() {
     let site = serde_json::json!({"file":"it's\\quoted</script>\u{2028}漢.contract","line": 19});
     let sites = vec![site; 4096];
