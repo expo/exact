@@ -240,6 +240,7 @@ pub fn check_selection(app: &Path, preview: Option<&str>) -> Result<()> {
         actor::check(&plan, &map)?;
     }
     let mut packages = native_views::local::ios(&plan, app)?;
+    packages.preview_setup(app, &map)?;
     return_if!(!packages.can_reuse_host() => Ok(()));
     packages.enable_installed_abi();
     let manifest = if preview.is_some() {
@@ -299,6 +300,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         }
     }
     let mut packages = native_views::local::ios(plan, app)?;
+    packages.preview_setup(app, map)?;
     packages.warn_short_purposes();
     #[cfg(target_os = "macos")]
     if reuse.is_none() {

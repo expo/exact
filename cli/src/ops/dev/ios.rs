@@ -99,6 +99,7 @@ impl Modules {
         app: &Path,
         out: &Path,
         preview: Option<&str>,
+        stage: bool,
     ) -> Result<Linked> {
         if matches!(host, InteractiveHost::Standalone(_)) {
             let product = actor::link_interactive(app, &standalone(app))?;
@@ -110,8 +111,9 @@ impl Modules {
         }
         let id = if preview.is_some() {
             self.preview_id
-                .get_or_insert_with(|| format!("org.exact.preview.{}", super::run_id()))
                 .clone()
+                .filter(|_| !stage)
+                .unwrap_or_else(|| format!("org.exact.preview.{}", super::run_id()))
         } else {
             bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?
         };
@@ -123,11 +125,27 @@ impl Modules {
         })
     }
 
+    pub(super) fn installed_preview(&mut self, sim: &str, id: &str, success: bool) {
+        if self.preview_id.as_deref() == Some(id) {
+            return;
+        }
+        if success {
+            self.close_preview(sim);
+            self.preview_id = Some(id.into());
+        } else {
+            Self::uninstall(sim, id);
+        }
+    }
+
     pub(super) fn close_preview(&mut self, sim: &str) {
         if let Some(id) = self.preview_id.take() {
-            if let Err(why) = exact_apple_tool::simulator::simctl(&["uninstall", sim, &id]) {
-                eprintln!("exact dev (iOS): could not uninstall preview {id}: {why}");
-            }
+            Self::uninstall(sim, &id);
+        }
+    }
+
+    fn uninstall(sim: &str, id: &str) {
+        if let Err(why) = exact_apple_tool::simulator::simctl(&["uninstall", sim, id]) {
+            eprintln!("exact dev (iOS): could not uninstall preview {id}: {why}");
         }
     }
 

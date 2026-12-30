@@ -417,16 +417,24 @@ preview "Three words"(setup="words/threeWords"):
 "#;
     let compile =
         |target| contract::CompileSession::new().compile_dev_preview(&entry, target, "Three words");
-    fs::write(&entry, sample).unwrap();
-    compile("macos").unwrap();
-    compile("ios").unwrap();
-    assert!(compile("android").err().unwrap()[0]
-        .to_string()
-        .contains("exact dev ios"));
-    fs::write(&entry, sample.replace("words/threeWords", "../threeWords")).unwrap();
-    for host in ["macos", "ios"] {
-        assert!(compile(host).err().unwrap()[0]
+    for setup in ["words/threeWords", "words/threeWords:memory"] {
+        fs::write(&entry, sample.replace("words/threeWords", setup)).unwrap();
+        compile("macos").unwrap();
+        compile("ios").unwrap();
+        assert!(compile("android").err().unwrap()[0]
             .to_string()
-            .contains("setup"));
+            .contains("exact dev ios"));
+    }
+    for invalid in [
+        "../threeWords",
+        "../threeWords:memory",
+        "words/threeWords:disk",
+    ] {
+        fs::write(&entry, sample.replace("words/threeWords", invalid)).unwrap();
+        for host in ["macos", "ios"] {
+            assert!(compile(host).err().unwrap()[0]
+                .to_string()
+                .contains("setup"));
+        }
     }
 }

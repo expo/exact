@@ -5,6 +5,10 @@ import ObjectiveC
   import AppKit
 #endif
 
+@inline(__always) private func prepareProviderPreview<T>(
+  _: T, _: ExactModuleContext, _: ExactModule.Type
+) {}
+
 @MainActor
 protocol ModuleServiceLifetime: AnyObject {
   func retire(_ ticket: UInt64)
@@ -115,6 +119,7 @@ final class AppModuleHost {
     #if os(macOS)
       context.displayView = owner as? NSView
     #endif
+    prepareProviderPreview(self, context, type)
     let instance = type.init(context: context)
     if closed || modules[id] != nil {
       instance.context.close()

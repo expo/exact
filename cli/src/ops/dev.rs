@@ -458,7 +458,7 @@ fn run_once(request: &Request) -> Outcome {
             }
             let bundle = runner
                 .modules
-                .build(&host, app, out, runner.preview.as_deref())?
+                .build(&host, app, out, runner.preview.as_deref(), false)?
                 .bundle;
             Ok(Some(bundle).filter(|bundle| !bundle.starts_with(out)))
         });
@@ -827,20 +827,24 @@ impl IosRunner {
             sim.name,
             sim.os_label()
         );
-        let (bundle, identifier, publication, setup) = match host {
+        let (mut bundle, mut identifier, publication, setup) = match host {
             InteractiveHost::Resident => {
                 let publication = self.build_resident(&gen_dir)?;
                 let (bundle, id) = (publication.bundle.clone(), publication.identifier.clone());
                 (bundle, id, Some(publication), None)
             }
             linked => {
-                let built =
-                    self.modules
-                        .build(&linked, &self.app, &gen_dir, self.preview.as_deref())?;
+                let built = self.modules.build(
+                    &linked,
+                    &self.app,
+                    &gen_dir,
+                    self.preview.as_deref(),
+                    false,
+                )?;
                 (built.bundle, built.identifier, None, built.setup)
             }
         };
-        let candidate = preview::prepare(
+        let mut candidate = preview::prepare(
             &self.app,
             setup.as_ref().map(|(name, _)| name.as_str()),
             self.store.as_ref(),
@@ -855,7 +859,7 @@ impl IosRunner {
             }
         })?;
         self.code_files = ios::code_files(&self.app, &self.run_root, publication.is_none());
-        let built = bundle_digest(&bundle);
+        let mut built = bundle_digest(&bundle);
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
         if candidate.is_none() && open.is_some() && built.is_some() && built == self.running {
             eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
@@ -911,8 +915,34 @@ impl IosRunner {
                 }
             }
         }
+        // Keep the live app installed until its replacement has a working database.
+        // The second stamp reuses the executable and only runs on an actual replacement.
+        if self.store.is_some()
+            && candidate
+                .as_ref()
+                .or(self.store.as_ref())
+                .is_some_and(preview::Store::memory)
+        {
+            let staged = self.modules.build(
+                &InteractiveHost::Modules,
+                &self.app,
+                &gen_dir.join("staged"),
+                self.preview.as_deref(),
+                true,
+            )?;
+            if staged.setup != setup {
+                return Err("The preview setup changed during the build. Save again.".into());
+            }
+            bundle = staged.bundle;
+            identifier = staged.identifier;
+            built = bundle_digest(&bundle);
+        }
+        let handoff =
+            preview::Handoff::stage(&mut candidate, self.store.as_ref()).inspect_err(|_| {
+                let _ = fs::remove_dir_all(&gen_dir);
+            })?;
         let store = candidate.as_ref().or(self.store.as_ref());
-        if candidate.is_none() {
+        if candidate.is_none() || handoff.is_some() {
             interactive::boot_and_raise(&sim)?;
         }
         let listener = make_listener(
@@ -926,8 +956,25 @@ impl IosRunner {
         )?;
         let socket = listener_socket(&listener);
         let (pid, accepts_edits) = if let Some(store) = store {
-            let pid = interactive::launch_preview(&sim, &bundle, &identifier, store.folder.path())?;
-            (pid, false)
+            let launch =
+                interactive::launch_preview(&sim, &bundle, &identifier, store.folder.path())
+                    .and_then(|pid| {
+                        if let Some(handoff) = handoff {
+                            let (name, location) = setup.as_ref().unwrap();
+                            handoff.finish(candidate.as_mut().unwrap()).map_err(|why| {
+                                format!("{location}: Preview setup {name}: {why}")
+                            })?;
+                        }
+                        Ok(pid)
+                    });
+            self.modules
+                .installed_preview(&sim.udid, &identifier, launch.is_ok());
+            (
+                launch.inspect_err(|_| {
+                    let _ = fs::remove_dir_all(&gen_dir);
+                })?,
+                false,
+            )
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
             let url = restart_url.unwrap_or(default_url);

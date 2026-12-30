@@ -228,7 +228,13 @@ fn file_for_span(srcs: &crate::sources::Sources, app_root: &Path, span: Span) ->
         .unwrap_or_default()
 }
 
+/// A memory fixture runs in the selected Swift provider's process.
+pub fn memory_setup(value: &str) -> Option<&str> {
+    value.strip_suffix(":memory")
+}
+
 fn valid_setup(value: &str) -> bool {
+    let value = memory_setup(value).unwrap_or(value);
     let Some((module, function)) = value.split_once('/') else {
         return false;
     };
