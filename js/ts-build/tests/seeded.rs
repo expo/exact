@@ -386,6 +386,20 @@ fn seeded_checker_variable_names_a_program_on_path() {
 }
 
 #[test]
+fn seeded_request_from_a_newer_exact_is_refused() {
+    let request = tempfile::NamedTempFile::new().unwrap();
+    let json = r#"{"app_dir":"","contract_dts":"","sources":[],"dev":false,"skip_typecheck":false,"later":1}"#;
+    fs::write(&request, json).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_exact-ts-build"))
+        .stdin(fs::File::open(&request).unwrap())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let why = String::from_utf8(out.stderr).unwrap();
+    assert!(why.contains("unknown field `later`"), "{why}");
+}
+
+#[test]
 fn seeded_tools_missing_refusal_names_tool_directory() {
     let dir = tempfile::tempdir().unwrap();
     let err = Tools::resolve_in(dir.path()).unwrap_err();

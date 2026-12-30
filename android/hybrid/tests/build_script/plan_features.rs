@@ -34,6 +34,8 @@ printf '%s' "$rustflags""#
         String::from_utf8(out.stdout).unwrap()
     };
     let built = [
+        "--has-field-commands",
+        "--has-set-range-text",
         "--has-visibility",
         "--has-file-drops",
         "--has-sizing-titles",
@@ -70,6 +72,8 @@ printf '%s' "$rustflags""#
     assert_eq!(
         built,
         [
+            "--cfg exact_field_commands ",
+            "--cfg exact_set_range_text ",
             "--cfg exact_canvas_visibility ",
             "--cfg exact_file_error --cfg exact_android_file_drops ",
             "--cfg exact_sizing_titles ",
