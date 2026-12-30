@@ -3419,6 +3419,15 @@ component Row(@footer: view):
 3:5 [type-missing-slot] `Row` needs `@footer`
 ```
 
+### `type-model-argument`
+
+```text
+`loadModel` answers `true` once the model is on the device, and `unloadModel` answers `false`: declare `mutation shown as shape bool`
+`loadModel` takes the name of the game's canvas as a literal, the name of a place and the URL of a converted model: `send shown = loadModel("world", "stage", url)`
+`unloadModel` takes the name of the game's canvas as a literal and the name of a place: `send shown = unloadModel("world", "stage")`
+… names no canvas surface `…`
+```
+
 ### `type-more-not-paginated`
 
 ```contract
@@ -11411,7 +11420,7 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
-`…` does not answer `…` yet: only the web hands a model to a running game. Call it only where the `platform` field of `exactPage()` is `"web"`.
+does not answer `…` yet: only the web hands a model to a running game
 ```
 
 ### `mouse-detail-target`
@@ -11463,7 +11472,7 @@ This plan is for another platform. Rebuild it for ….
 ### `permission-target`
 
 ```text
-`…` does not answer `requestPermission("accelerometer", …)`, which a browser needs before a game can take a shake. Call it only where the `platform` field of `exactPage()` is `"web"`.
+does not answer `requestPermission("accelerometer", …)`, which a browser needs before a game can take a shake
 ```
 
 ### `screenshot-target`
