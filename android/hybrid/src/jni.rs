@@ -1319,9 +1319,7 @@ session_jni!(Java_exact_android_LocalCalls_take(
 session_jni!(Java_exact_android_LocalCalls_signedOut(
     _env, session: &mut Session, now: JLong,
 ) -> JBoolean, fallback(0) {
-    session.engine.enable_accounts();
-    let _ = session.engine.refresh_terminal_sources(&["exactAccount"]);
-    session.pump_loader(now as u64);
+    session.account_signed_out(now as u64);
     1
 });
 

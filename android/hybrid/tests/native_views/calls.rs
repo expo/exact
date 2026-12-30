@@ -65,21 +65,7 @@ fn android_account_refreshes_after_sign_in_and_sign_out() {
             assert!(!session.complete_local_call(ticket, None, tick));
         };
         if operation == "invalid_grant" {
-            extern "C" {
-                fn Java_exact_android_LocalCalls_signedOut(
-                    env: *const (),
-                    class: *const (),
-                    handle: i64,
-                    now: i64,
-                ) -> u8;
-            }
-            let handle = &raw mut session as i64;
-            let none = std::ptr::null();
-            // The owner calls this without an exactSignOut mutation to settle.
-            let result = unsafe {
-                Java_exact_android_LocalCalls_signedOut(none, none, handle, press_time as i64)
-            };
-            assert_eq!(result, 1);
+            session.account_signed_out(press_time);
         } else if !press.is_empty() {
             let node = mirror.by_test_id(press).unwrap();
             assert!(session.press(
