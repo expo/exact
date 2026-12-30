@@ -70,11 +70,26 @@ pub(crate) fn used_views(
         .collect()
 }
 
+// A local provider needs identifiers for Swift and Kotlin fields. Keep the
+// CSS spelling at the call site when it declares the corresponding font prop.
+pub(crate) fn local_font_prop<'a>(view: &DeclaredView, name: &'a str) -> &'a str {
+    let field = match name {
+        "font-family" => "fontFamily",
+        "font-size" => "fontSize",
+        _ => return name,
+    };
+    if view.extension.starts_with("local/") && view.props.contains_key(field) {
+        field
+    } else {
+        name
+    }
+}
+
 /// Whether the package view `tag` declares a prop named `name`.
 pub(crate) fn declares_prop(cx: &LowerCx, tag: &str, name: &str) -> bool {
     cx.declared_views.get(tag).is_some_and(|v| {
         if v.extension.starts_with("local/") {
-            v.props.contains_key(name) || v.events.contains_key(name)
+            v.props.contains_key(local_font_prop(v, name)) || v.events.contains_key(name)
         } else {
             v.props.contains_key(name) && crate::tags::renamed(name).is_none()
         }

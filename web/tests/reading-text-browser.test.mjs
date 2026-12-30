@@ -74,7 +74,7 @@ component App:
       button "Show label" press=showLabel
       if labelShown:
         button press=open("row") aria-label="明日は東京に行きます。" appearance="none" width="100%":
-          reading-text runs=sentence revealed=["tomorrow", "tokyo"] singleLine=true width="100%" min-height=1
+          reading-text lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label" runs=sentence revealed=["tomorrow", "tokyo"] singleLine=true width="100%" min-height=1
 `;
 
 let root;
@@ -174,6 +174,8 @@ describe(engine, () => {
     const row = part('明日は東京に行きます。');
     const label = row.locator('p');
     await label.waitFor();
+    expect(await label.evaluate(node => [node.lang, getComputedStyle(node).fontSize,
+      node.style.fontFamily.includes('Hiragino Sans'), !!node.style.color])).toEqual(['ja', '21px', true, true]);
     const height = (await label.boundingBox()).height;
     const tokyo = label.locator('ruby').last();
     // Remove the ink without changing the space reserved for the base or its reading.

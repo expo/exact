@@ -70,6 +70,27 @@ import ExactAppModules
     precondition(text.accessibilityHelp() == "東京 とうきょう")
     precondition(lines() == hidden && text.selectedRange() == tokyo)
     let store = text.textStorage!
+    props["lang"] = "ja"
+    props["fontFamily"] = "Hiragino Sans"
+    props["fontSize"] = "-exact-scaled(21px, -exact-headline)"
+    props["color"] = "-exact-secondary-label"
+    try instance.setProps(props)
+    page.layoutSubtreeIfNeeded()
+    func face() -> NSFont { store.attribute(.font, at: 3, effectiveRange: nil) as! NSFont }
+    precondition(face().pointSize == 21 && face().familyName == "Hiragino Sans")
+    precondition(
+      store.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor
+        == .secondaryLabelColor)
+    let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+    precondition(store.attribute(language, at: 3, effectiveRange: nil) as? String == "ja")
+    precondition(text.selectedRange() == tokyo && sizes.last!.height > wide.height)
+    props["fontFamily"] = "Missing Reading Face"
+    try instance.setProps(props)
+    precondition(face() == NSFont.systemFont(ofSize: 21))
+    for key in ["lang", "fontFamily", "fontSize", "color"] { props[key] = nil }
+    try instance.setProps(props)
+    fit(75)
+    precondition(face() == page.bodyFont && text.selectedRange() == tokyo)
     var range = NSRange()
     let ruby =
       store.attribute(

@@ -118,6 +118,12 @@ pub(crate) fn split_declared(
         .iter()
         .cloned()
         .partition(|a| addressed(a) || declared(cx, tag, a));
+    for prop in &mut props {
+        let field = crate::native_typed::local_font_prop(view, &prop.name);
+        if field != prop.name {
+            prop.name = field.to_owned();
+        }
+    }
     // Keep the box id and send the same value through the native prop
     // channel so hosts can resolve committed view commands.
     if let Some(id) = mount {
@@ -349,7 +355,13 @@ impl Lowerer<'_> {
                     return err("lower-native-attr", message, a.span);
                 }
                 None => {
-                    keyed.insert(a.name.as_str(), a);
+                    if keyed.insert(a.name.as_str(), a).is_some() {
+                        return err(
+                            "contract-view-prop",
+                            format!("Give `{tag}` the prop `{}` once", a.name),
+                            a.span,
+                        );
+                    }
                 }
             }
         }

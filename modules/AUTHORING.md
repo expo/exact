@@ -1664,6 +1664,14 @@ component App:
 - For `highlightColor`, use a CSS hex color or two of them in
   `light-dark(#ffe08a, #6b5200)`. The web also takes other CSS colors.
   The default is the view's accent color at a quarter of its strength.
+- Set `lang`, `font-family`, `font-size` and `color` directly on the view.
+  List installed families in order, separated by commas. If none is
+  available, the system font keeps the requested size. Use a positive
+  size such as `21px` or `-exact-scaled(21px, -exact-headline)`. The latter
+  follows the headline size curve on iOS and stays at 21 on macOS and
+  the web. Use `-exact-label`, `-exact-secondary-label` or the same color
+  forms as `highlightColor`. With no overrides, Apple uses the body font
+  and label color.
 - `scale` is the size of a reading relative to its base, above 0 and up
   to 1. The default is 0.5.
 - `spans` marks the parts of a base that a person can press. `start` and
@@ -1686,7 +1694,7 @@ accessible name. Let the label shrink so the count keeps its space.
 ```contract
 button press=visit aria-label="東京駅から新宿駅まで" appearance="none" width="100%" height="3.5rem":
   row width="100%" gap=8 pointer-events="none":
-    reading-text runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
+    reading-text lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label" runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
     text "12"
 ```
 

@@ -25,12 +25,22 @@ class ReadingText {
     element.append(this.root);
   }
 
-  setProps({ runs, revealed, highlighted, highlightColor, scale = 0.5, singleLine = false }) {
+  setProps({ runs, revealed, highlighted, highlightColor, scale = 0.5, singleLine = false,
+    lang, fontFamily, fontSize, color: ink }) {
     if (!(scale > 0 && scale <= 1)) throw Error('Give scale a number above 0 and up to 1');
     const color = highlightColor ?? 'color-mix(in srgb, var(--exact-accent, AccentColor) 25%, transparent)';
     const fill = `linear-gradient(${color} 0 0)`;
     // `inherit` passes the first check alone, and `red, blue` the second.
     if (!CSS.supports('color', color) || !CSS.supports('background', fill)) throw Error('Give highlightColor a CSS color');
+    const scaled = /^-exact-scaled\(\s*([\d.]+px)\s*,\s*-exact-(?:large-title|title[123]|headline|subheadline|body|callout|footnote|caption[12])\s*\)$/i.exec(fontSize?.trim());
+    const size = scaled?.[1] ?? fontSize;
+    if (size != null && (!/^([\d.]+)px$/i.test(size.trim()) || !(parseFloat(size) > 0) || !CSS.supports('font-size', size))) {
+      throw Error('Use a positive px font-size or -exact-scaled(21px, -exact-headline).');
+    }
+    const foreground = ink === '-exact-secondary-label' ? 'light-dark(#3c3c4399, #ebebf599)'
+      : ink === '-exact-label' ? 'CanvasText' : ink;
+    if (foreground != null && !CSS.supports('color', foreground)) throw Error('Give color a CSS color');
+    if (fontFamily != null && !CSS.supports('font-family', fontFamily)) throw Error('Give font-family a CSS family list');
     // Replacing the text would drop the selection, so a reveal or a highlight only changes how it looks.
     const text = JSON.stringify(runs);
     if (this.text !== text || this.singleLine !== singleLine) {
@@ -54,6 +64,11 @@ class ReadingText {
       this.bases = bases;
       this.text = text;
     }
+    if (lang == null) this.root.removeAttribute('lang');
+    else this.root.lang = lang;
+    this.root.style.fontFamily = fontFamily ?? '';
+    this.root.style.fontSize = size ?? '';
+    this.root.style.color = foreground ?? '';
     for (const [id, rt] of this.readings) {
       rt.style.fontSize = scale + 'em';
       // A hidden box keeps its place in the line and leaves the accessibility tree.
