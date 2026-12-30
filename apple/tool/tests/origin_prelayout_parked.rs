@@ -50,6 +50,7 @@ func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}
 
 @MainActor
 final class StubState {
+  var refuseRoot = false
   var beginCalls = 0
   var pumpCalls = 0
   var dropCalls = 0
@@ -70,6 +71,7 @@ final class StubState {
   var sessionViewsCreated = 0
 
   func reset() {
+    refuseRoot = false
     beginCalls = 0
     pumpCalls = 0
     dropCalls = 0
@@ -130,7 +132,11 @@ final class SessionView: UIView {
   OPEN_SESSION
   var restored: NSUserActivity?
   var frames: [NSUserActivity?] = []
-  func take() { frames.append(restored) }
+  var firstFont: Float?
+  func take() {
+    if frames.isEmpty { firstFont = font }
+    frames.append(restored)
+  }
   func restoreWindowActivity(_ record: NSUserActivity) -> Bool {
     guard record.activityType == "saved" else { return false }
     restored = record
@@ -140,7 +146,7 @@ final class SessionView: UIView {
   func exportWindowRestorationActivity() -> NSUserActivity? { current }
   let current = NSUserActivity(activityType: "current")
   var failure: String?
-  func refuse(_ error: String) { check(false, error) }
+  func refuse(_ error: String) { failure = error }
   func sessionError() -> String { "resize refused by stub" }
   func dispose() {
     stub.disposedHosts += 1
@@ -366,7 +372,7 @@ func refusedSitesReleaseTheSessionAndDelivery() {
   _: SessionView, _: UnsafeMutableRawPointer, _ url: String, launching: Bool
 ) -> Bool {
   stub.openedURLs.append(url)
-  return true
+  return !stub.refuseRoot
 }
 func exact_session_open(_: UnsafeMutableRawPointer, _: UnsafePointer<UInt8>, _: Int) -> Bool { false }
 func pumpAppTransport(_: SessionView) {}
@@ -378,6 +384,7 @@ func pressIconRow(_: IconScreen, _: UIApplicationShortcutItem) -> Bool { false }
 
 // UIKit constructs the session and connection options. Lend their Objective-C getters.
 @objcMembers final class Connection: NSObject {
+  var delegate: UISceneDelegate?
   var stateRestorationActivity = NSUserActivity(activityType: "saved")
   var userActivities = Set<NSUserActivity>()
   @objc(URLContexts) var urlContexts = Set<UIOpenURLContext>()
@@ -386,6 +393,7 @@ func pressIconRow(_: IconScreen, _: UIApplicationShortcutItem) -> Bool { false }
 @MainActor final class AppDelegate: NSObject {
   var pendingSession: SessionView?
   func openPending(_ view: SessionView) -> SessionView? {
+    if stub.refuseRoot { view.dispose(); return nil }
     pendingSession = view
     return view
   }
@@ -439,7 +447,8 @@ func returningCollection() {
   }
 }
 
-@MainActor func adoptPendingSession(_ app: AppDelegate, _ area: CGRect) -> SessionView? {
+@MainActor func adoptPendingSession(_ app: AppDelegate, _ area: CGRect, font: Float) -> SessionView? {
+  app.pendingSession?.font = font
   defer { app.pendingSession = nil }
   return app.pendingSession
 }
@@ -452,7 +461,9 @@ func adoptLaunchedModules(_: OriginStartup, _: SessionView) {}
   let scene = unsafeBitCast(NSObject(), to: UIScene.self)
   stub.reset()
   stub.nextStatus = ExactOriginRefused
-  check(!openCollection(app) {}, "synchronous refusal accepted")
+  var failures = 0
+  check(!openCollection(app) { failures += 1 }, "synchronous refusal accepted")
+  check(failures == 0, "synchronous refusal also called the asynchronous handler")
   drainMainQueue()
   check(stub.beginCalls == 1, "busy opening retried after failure")
   let foreground = connectingOrigin(OriginStartup())
@@ -468,6 +479,7 @@ func adoptLaunchedModules(_: OriginStartup, _: SessionView) {}
   parked.window = UIWindow()
   parked.begin(viewport: (UIScreen.main.bounds.size, 17))
   check(openCollection(app) { check(false, "parked call failed") }, "parked call refused")
+  check(app.pendingSession != nil, "connected scene held a call until layout")
   parked.sceneDidDisconnect(scene)
   check(app.pendingSession != nil, "parked call still waiting for layout after disconnect")
   let returning = UIWindow(frame: UIScreen.main.bounds)
@@ -477,6 +489,24 @@ func adoptLaunchedModules(_: OriginStartup, _: SessionView) {}
   returning.layoutIfNeeded()
   parked.sceneDidDisconnect(scene)
 
+  stub.reset()
+  failures = 0
+  check(openCollection(app) { failures += 1 }, "waiting call refused")
+  let opening = connectingOrigin(OriginStartup())
+  let visible = UIWindow(frame: UIScreen.main.bounds)
+  opening.window = visible
+  visible.rootViewController = opening
+  visible.isHidden = false
+  visible.layoutIfNeeded()
+  stub.refuseRoot = true
+  stub.nextStatus = ExactOriginReady
+  stub.nextSession = UnsafeMutableRawPointer(bitPattern: 0x9876)
+  stub.savedSignal?(stub.savedContext, stub.savedAttempt)
+  drainMainQueue()
+  check(failures == 1, "root refusal after layout failed the call \(failures) times")
+  opening.sceneDidDisconnect(scene)
+  visible.isHidden = true
+
   for shortcut in [true, false] {
     stub.reset()
     stub.nextStatus = ExactOriginReady
@@ -484,6 +514,7 @@ func adoptLaunchedModules(_: OriginStartup, _: SessionView) {}
     var failed = false
     check(openCollection(app) { failed = true }, "synchronous ready refused")
     let host = app.pendingSession!
+    host.font = 42
     let vc = connectingOrigin(OriginStartup())
     vc.window = UIWindow()
     vc.sceneDidDisconnect(scene)
@@ -496,7 +527,11 @@ func adoptLaunchedModules(_: OriginStartup, _: SessionView) {}
         userInfo: ["url": "exact3:///inbox" as NSString])
     }
     let options = unsafeBitCast(connection, to: UIScene.ConnectionOptions.self)
-    connectOriginRecord(vc, unsafeBitCast(connection, to: UISceneSession.self), options)
+    let delegate = OriginStartup()
+    connection.delegate = delegate
+    let session = unsafeBitCast(connection, to: UISceneSession.self)
+    delegate.scene(unsafeBitCast(connection, to: UIScene.self), willConnectTo: session, options: options)
+    connectOriginRecord(vc, session, options)
     connectShortcut(vc, options)
     let window = UIWindow(frame: UIScreen.main.bounds)
     vc.window = window
@@ -507,7 +542,17 @@ func adoptLaunchedModules(_: OriginStartup, _: SessionView) {}
     check(stub.witnesses == ["begin", "ready", "mounted"], "missing adoption witness")
     check(stub.openedURLs == (shortcut ? ["exact3:///inbox"] : []), "wrong opening shortcut")
     check(host.restored === (shortcut ? nil : connection.stateRestorationActivity), "lost record")
+    check(host.firstFont == vc.bodyFont, "first frame used the detached font")
     check(host.frames.count == 1 && stub.beginCalls == 1, "reopened at adoption")
+    let owner = connection.delegate as! OriginStartup
+    check(owner.stateRestorationActivity(for: scene) === host.current, "delegate lost restoration")
+    let item = UIApplicationShortcutItem(
+      type: "exact.url", localizedTitle: "Chat", localizedSubtitle: nil, icon: nil,
+      userInfo: ["url": "exact3:///chat" as NSString])
+    owner.windowScene(unsafeBitCast(scene, to: UIWindowScene.self), performActionFor: item) {
+      check($0, "delegate refused shortcut")
+    }
+    check(stub.openedURLs.last == "exact3:///chat", "delegate lost shortcut")
     vc.sceneDidDisconnect(scene)
   }
 }

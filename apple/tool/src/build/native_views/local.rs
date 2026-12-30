@@ -38,6 +38,7 @@ pub use mac::{macos, macos_mapped, MacWidgets};
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
+    pub(crate) call_transport: Option<String>,
     #[cfg(target_os = "macos")]
     pub(in crate::build) editor: Option<PathBuf>,
     #[cfg(target_os = "macos")]
@@ -612,6 +613,16 @@ impl Packages {
         self.operations
             .iter()
             .any(|op| op.module == "ExactClipboard" && op.name == local::clipboard::WRITE_IMAGE)
+    }
+
+    pub(in crate::build) fn only_call_providers(&self, plan: &Plan) -> bool {
+        self.call_transport.as_deref().is_some_and(|transport| {
+            !has_views(plan)
+                && calls(plan).all(|row| {
+                    let id = local::provider_interface(plan.str(row.package));
+                    id == local::calls::PACKAGE_ID || id == transport
+                })
+        })
     }
 
     pub(in crate::build) fn has_module(&self, name: &str) -> bool {

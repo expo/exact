@@ -274,6 +274,48 @@ fn ios_answer_before_scene_with_history() -> crate::Result<()> {
 }
 
 #[test]
+fn collection_binds_only_call_events() -> crate::Result<()> {
+    let dir = history_app()?;
+    let entry = dir.path().join("app.contract");
+    let path = dir.path().join("app.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    manifest["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("@exact/clipboard".into());
+    manifest["grants"]
+        .as_array_mut()
+        .unwrap()
+        .push("clipboard.read".into());
+    fs::write(path, manifest.to_string())?;
+    let source = fs::read_to_string(&entry)?
+        .replace(
+            "component App:",
+            r#"component App:
+  mutation linked as shape bool
+  action menu:
+    send linked = hasProbableWebURL()"#,
+        )
+        .replace("  view:", "  view:\n    button \"Import\" press=menu");
+    fs::write(
+        &entry,
+        format!("use hasProbableWebURL from \"@exact/clipboard\"\n{source}"),
+    )?;
+    let errors = contract::CompileSession::new()
+        .compile_path_ported_for_target(&entry, "ios")
+        .err()
+        .unwrap();
+    assert!(
+        errors.iter().any(|e| e
+            .message
+            .contains("hasProbableWebURL from @exact/clipboard")
+            && e.message.contains("standalone")),
+        "{errors:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn collection_call_transport_admission() -> crate::Result<()> {
     let dir = history_app()?;
     let app = dir.path();
@@ -325,6 +367,27 @@ fn collection_call_transport_admission() -> crate::Result<()> {
         .unwrap_err()
         .iter()
         .any(|e| e.message.contains("device.calls")));
+    fs::write(
+        app.join("modules/other/module.contract"),
+        "module:\n  async second() -> unit\n",
+    )?;
+    let other = compile();
+    let plan = other.plan.plan();
+    let refusals = crate::admit_ios_plan(plan, app, true).unwrap_err();
+    assert!(
+        refusals.iter().any(|e| e.message.contains("local/other")),
+        "{refusals:?}"
+    );
+    let mut product = crate::build::core_product::Selected::of(&crate::build::BuildAction::Link);
+    let error = product
+        .select_plan_providers(plan, &manifest, app, (false, false, true))
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Local Swift providers require a standalone UIKit app"),
+        "{error}"
+    );
     Ok(())
 }
 

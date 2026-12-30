@@ -203,11 +203,6 @@ pub fn check_ios_product(
         (true, false) => Some(Unlinked::Collection),
         _ => canvas.then_some(Unlinked::Drawers),
     };
-    refusals.extend(
-        session
-            .into_iter()
-            .flat_map(|session| unlinked_providers(app_dir, plan, &manifest, session)),
-    );
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
             .node(node)
@@ -361,6 +356,7 @@ pub fn check_ios_product(
     }
     .filter(is_new);
     let info_keys = exact_apple_stamp::plist::ios_info_keys(&manifest.json);
+    let mut transport = None;
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),
@@ -414,6 +410,7 @@ pub fn check_ios_product(
                     .unused
                     .retain(|key| !packages.purposes.contains_key(key));
                 advice.short = packages.short_purposes();
+                transport = packages.call_transport.take();
                 if packages.has_hatches() && !standalone {
                     refusals.push(app_error(
                         Some("host.ios.hatches.standalone".into()),
@@ -436,6 +433,14 @@ pub fn check_ios_product(
         if is_new(&message) {
             refusals.push(app_error(None, message, None));
         }
+    }
+    if let Some(session) = session {
+        refusals.extend(unlinked_providers(
+            transport.as_deref(),
+            plan,
+            &manifest,
+            session,
+        ));
     }
     if standalone && !check_links {
         if let Err(message) = link::check_decorations(plan, exact_core_plan::AdmissionHost::UIKit) {

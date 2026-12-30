@@ -52,7 +52,10 @@ host logs the failure and ends the call as failed once CallKit accepts it.
 
 With a local collection, the host opens the database after reporting the
 call. The subscription waits for the initial read so the first event can
-write a row. The first window uses the same database and reader. If file protection
+write a row, even if a scene connects without laying out its window.
+The first window uses the same database and reader. Keep signalling in
+the Swift module that requires `device.calls`. Other local providers
+still require a standalone app. If file protection
 prevents the open, the call fails and the app receives no actions from it.
 An account collection cannot use `callEvents` on iOS. Canvas apps still
 need a scene.

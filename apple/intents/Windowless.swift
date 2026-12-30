@@ -48,15 +48,25 @@ extension AppDelegate {
 @MainActor func adoptPendingSession(_ app: AppDelegate?, _ area: @autoclosure () -> CGRect)
   -> SessionView?
 {
+  adoptPendingSession(app, area(), font: nil)
+}
+
+@MainActor func adoptPendingSession(
+  _ app: AppDelegate?, _ area: @autoclosure () -> CGRect, font: Float?
+)
+  -> SessionView?
+{
   guard let app, let view = app.pendingSession else { return nil }
   app.pendingSession = nil
   // Only the first open can hydrate kept answers, even if the file appears later.
   objc_setAssociatedObject(view, adoptionKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   let frame = area()
   view.frame = frame
-  if view.viewport != frame.size, let raw = view.session {
+  let font = font ?? view.font
+  if view.viewport != frame.size || view.font != font, let raw = view.session {
     let size = frame.size
-    if exact_session_resize(raw, Float(size.width), Float(size.height), view.font) {
+    if exact_session_resize(raw, Float(size.width), Float(size.height), font) {
+      view.font = font
       view.viewport = size
     }
   }

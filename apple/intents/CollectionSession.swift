@@ -11,6 +11,7 @@ let exact_app_modules_retire = exact_origin_modules_retire
 // controller after the window takes over, even for a write already in flight.
 @MainActor private final class Opening {
   let controller: OriginStartup
+  var startingCall = false
   var failures = [@MainActor () -> Void]()
 
   init(_ controller: OriginStartup) { self.controller = controller }
@@ -29,25 +30,26 @@ extension AppDelegate {
 
 @MainActor func openCollection(_ app: AppDelegate, failed: @escaping @MainActor () -> Void) -> Bool
 {
-  if let opening = app.opening {
-    guard !opening.controller.refused else { return false }
-    if app.pendingSession == nil { opening.failures.append(failed) }
-    return true
-  }
-  let startup = OriginStartup()
-  let opening = Opening(startup)
-  opening.failures.append(failed)
+  if app.pendingSession != nil { return true }
+  let opening = app.opening ?? Opening(OriginStartup())
+  let startup = opening.controller
+  guard !startup.refused else { return false }
   app.opening = opening
-  startup.begin(
-    viewport: (
-      UIScreen.main.bounds.size, Float(UIFont.preferredFont(forTextStyle: .body).pointSize)
-    ))
-  return app.opening != nil || startup.mounted != nil
+  // The caller handles a synchronous refusal from the return value.
+  opening.startingCall = true
+  startup.startCall()
+  opening.startingCall = false
+  if startup.mounted != nil { return true }
+  guard app.opening === opening, !startup.refused else { return false }
+  opening.failures.append(failed)
+  return true
 }
 
 @MainActor func openingWithoutWindow(_ startup: OriginStartup) -> Bool {
-  startup.window == nil
-    && (UIApplication.shared.delegate as? AppDelegate)?.opening?.controller === startup
+  guard let opening = (UIApplication.shared.delegate as? AppDelegate)?.opening,
+    opening.controller === startup
+  else { return false }
+  return opening.startingCall || !opening.failures.isEmpty
 }
 
 @MainActor func disconnectOrigin(_ startup: OriginStartup) -> Bool {
@@ -72,7 +74,7 @@ extension AppDelegate {
   guard let app = UIApplication.shared.delegate as? AppDelegate,
     let opening = app.opening, opening.controller === startup
   else { return }
-  NSLog("Cannot open collection session. %@", message)
+  if !opening.startingCall { NSLog("Cannot open collection session. %@", message) }
   opening.failures.forEach { $0() }
   opening.failures.removeAll()
   if startup.window == nil { app.opening = nil }
@@ -81,10 +83,7 @@ extension AppDelegate {
 @MainActor func prepareOrigin(_ startup: OriginStartup, _ host: SessionView) -> Bool {
   guard let app = UIApplication.shared.delegate as? AppDelegate else { return false }
   if openingWithoutWindow(startup) {
-    guard app.openPending(host) != nil else {
-      refuseOrigin(startup, "The root could not open.")
-      return false
-    }
+    guard app.openPending(host) != nil else { return false }
     finishWindowlessTurn(host)
   } else {
     adoptLaunchedModules(startup, host)
@@ -99,7 +98,7 @@ extension AppDelegate {
     app.pendingSession === host
   else { return false }
   app.opening = nil
-  _ = adoptPendingSession(app, area)
+  _ = adoptPendingSession(app, area, font: startup.bodyFont)
   startup.view.addSubview(host)
   return true
 }

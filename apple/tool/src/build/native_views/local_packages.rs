@@ -125,8 +125,8 @@ pub(super) fn resolve_packages(
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.optional_purposes);
         result.purposes.extend(access.purposes);
-        if access.background_modes.iter().any(|mode| mode == "voip") {
-            transport = Some(module.clone());
+        if local::app_owned(id) && access.background_modes.iter().any(|mode| mode == "voip") {
+            transport = Some((module.clone(), schema.package_id.clone()));
         }
         result.background_modes.extend(access.background_modes);
         result.flags.extend(access.flags);
@@ -350,8 +350,9 @@ pub(super) fn resolve_packages(
         }
     }
     if result.has_module("ExactCalls") {
-        let transport =
+        let (transport, id) =
             transport.ok_or_else(|| "Keep device.calls on the iOS transport.".to_owned())?;
+        result.call_transport = Some(id);
         writeln!(
             result.call_launch,
             r#"  if let module = resolve(ExactCallsProvider()) {{

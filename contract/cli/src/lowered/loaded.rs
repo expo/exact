@@ -59,16 +59,14 @@ pub(super) fn compile_loaded_once(
         }
     }
     if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
-        if matches!(target, "linux" | "web")
-            || file.collections().is_empty()
-            || target == "ios"
-                && file.collections().iter().all(|c| c.partition.is_none())
-                && file
-                    .modules
-                    .iter()
-                    .any(|m| m.package == exact_module_schema::local::calls::PACKAGE_ID)
-        {
+        if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
+        } else if target == "ios" && file.collections().iter().all(|c| c.partition.is_none()) {
+            for module in &mut file.modules {
+                if module.package == exact_module_schema::local::calls::PACKAGE_ID {
+                    exact_module_schema::local::bind_provider(module);
+                }
+            }
         }
     }
     let invalid_manifest = |message, file: &Path| {
