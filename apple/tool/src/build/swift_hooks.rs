@@ -436,6 +436,7 @@ pub(super) struct SwiftHooks {
     pub access_options: bool,
     pub list_rotors: bool,
     pub accessibility_actions: bool,
+    pub page_turn: bool,
     pub access_focus: bool,
     /// The plan reads the other element of a focus move.
     pub focus_pairs: bool,
@@ -502,8 +503,10 @@ pub(super) struct SwiftHooks {
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub symbol_replace: bool,
+    pub symbol_scale: bool,
     pub symbol_value: bool,
     pub reader: Option<super::reader::Reader>,
+    pub reader_edges: bool,
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
@@ -533,6 +536,7 @@ pub(super) struct SwiftHooks {
     pub suggestions: bool,
     pub date_suggestions: bool,
     pub switch_control: bool,
+    pub checkbox: bool,
     pub control_label: bool,
     pub file_picker: bool,
     pub file_folders: bool,
@@ -1091,6 +1095,7 @@ struct HistoryPop {
             gesture_hooks::emit_face(out, self.transform);
             out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.forHost(self).syncReorder(in: self) }\n");
             methods! { out, "@inline(__always) ";
+                self.owner.list_strip, "reorderStrips() -> Bool" => "true", "false";
                 self.window_host, "reorderView(_ layer: CALayer?) -> UIView" => "modals.reorderView(layer) ?? self", "self";
                 self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => self.paint_layer(), "nil";
             }

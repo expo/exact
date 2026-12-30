@@ -833,6 +833,31 @@ component App:
 }
 
 #[test]
+fn live_rust_queries_allow_local_module_sends_on_apple() {
+    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    let source = br#"use read from "local/meter"
+component App:
+  resource count = articles(1) as shape number
+  mutation reading as shape string
+  action measure:
+    send reading = read()
+  view:
+    button count.toString() press=measure
+"#;
+    let mut files = live_files(source, manifest);
+    files.push((
+        "modules/meter/module.contract",
+        b"module:\n  async read() -> string\n",
+    ));
+    files.push(("modules/meter/ios/Meter.swift", b""));
+    files.push(("modules/meter/macos/Meter.swift", b""));
+    for host in ["ios", "macos"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn live_rust_queries_require_a_linked_provider() {
     let mut files = live_files(LIVE_QUERY, LIVE_APP);
     for host in ["ios", "macos", "android"] {

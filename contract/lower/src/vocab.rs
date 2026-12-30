@@ -67,10 +67,10 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The current value of a button for screen readers on iOS, macOS and Android. Use `button value aria-label=\"Edit reading for 生\" -exact-accessibility-value=value press=edit`. An empty string clears the value.",
         ),
         "-exact-accessibility-action" => Some(
-            "Designate one visible button with a press action. Use `magic-tap` on iOS or `escape` on iOS and macOS.",
+            "Designate one visible button with a press action. Use `page-next` or `magic-tap` on iOS, or `escape` on iOS and macOS.",
         ),
         "-exact-rotor" => Some(
-            "On iOS, offer a named subset of a fully mounted list in row order. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
+            "On iOS and macOS, offer a named subset of a fully mounted list in row order. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
         ),
         "-exact-input-labels" => Some(
             "The names that Voice Control takes for a button on iOS and macOS, in order: `-exact-input-labels=[\"Play pronunciation\", \"Listen\"]`. The first one is shown. VoiceOver keeps the button's own name, and an empty list gives that name back to Voice Control.",
@@ -370,7 +370,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS and Linux draw other lists at rest and in `keyframes`. Only the web and Linux transition a list";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS and Linux draw other lists at rest and in `keyframes`. Android draws other lists at rest on canvas boxes. Only the web and Linux transition a list";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {

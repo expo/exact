@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
+import {policyOf} from '../route-loading/publication-host.mjs';
+import {staticPublication} from '../../serve/static-publication.mjs';
 import {login, session, withLogin} from './login.mjs';
 
 export async function staticSite({publish, served, MANIFEST, until}) {
@@ -65,4 +67,58 @@ export async function staticSite({publish, served, MANIFEST, until}) {
     site.stop(true);
     await browser.close();
   }
+}
+
+export function mountedGate({publish, MANIFEST, install, openTab, until, backend}) {
+  const manifest = {...MANIFEST, web_mounted_references: true};
+  const source = `routes nav:
+  mounted "/" render=build
+
+type Account = { state: string, subject: string, error: string }
+type Profile = { subject: string }
+
+source greeting() -> Profile:
+  origin serving
+  url "/api/greeting"
+
+source profile() -> Profile:
+  origin serving
+  url "/api/me"
+
+component App:
+  resource account = exactAccount() as shape Account
+  resource hello = greeting() as shape Profile
+  view:
+    column:
+      text account.state testId="state"
+      text hello.subject testId="greeting"
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=entry.id.toString():
+          PrivateProfile(signedIn=account.state == "signed-in")
+
+component PrivateProfile(signedIn: bool):
+  resource data = profile() when signedIn as shape Profile
+  view:
+    text data.subject testId="private-profile"
+`;
+  let publication;
+  return async (context, violations) => {
+    publication ??= staticPublication(publish('mounted-gate', source, manifest));
+    const html = (await publication('/')).found.body.toString();
+    const tab = await openTab(context, violations, '/', async page => {
+      await page.route('**/', route =>
+        route.fulfill({body: html, headers: {'Content-Type': 'text/html', 'Content-Security-Policy': policyOf(html)}}));
+      await page.route(/\.m?js$/, async route => {
+        const {found} = await publication(new URL(route.request().url()).pathname);
+        await route.fulfill({body: found.body, contentType: 'text/javascript'});
+      });
+    });
+    await until(tab, 'signed-out');
+    await until(tab, 'anonymous', 'greeting');
+    assert.equal(await tab.getByTestId('private-profile').textContent(), '');
+    assert.ok(!backend.asked.some(call => call.path === '/api/me'));
+    await install(context, 'alice');
+    await tab.reload();
+    await until(tab, 'alice', 'private-profile');
+  };
 }

@@ -1174,7 +1174,8 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
         assert_eq!(cfg, linked, "{limit}");
         let source = |path: &std::path::PathBuf| path.ends_with("text-size/TextSizeLimit.swift");
         assert_eq!(host.required_sources.iter().any(source), linked, "{limit}");
-        let found: Vec<_> = super::super::button_metrics::limits(&page)
+        let found: Vec<_> = super::super::button_metrics::content(&page)
+            .limits
             .into_iter()
             .collect();
         assert_eq!(found, sizes, "{limit}");
@@ -1457,4 +1458,14 @@ fn rounded_clips_require_both_a_radius_and_overflow() {
             .any(|p| p.ends_with("clip/RoundedClip.swift"));
         assert_eq!(selected, linked, "{attrs}");
     }
+}
+
+#[test]
+fn embedded_hosts_refuse_a_checkbox_without_a_presenter() {
+    let page = plan(r#"input type="checkbox" press=go aria-label="Done""#);
+    let error = host_without("")
+        .emit(&page)
+        .err()
+        .expect("missing checkbox");
+    assert!(error.to_string().contains("checkbox"), "{error}");
 }

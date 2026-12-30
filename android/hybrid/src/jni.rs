@@ -67,6 +67,8 @@ macro_rules! launch_jni {
 mod activities;
 #[cfg(exact_app_http)]
 mod app_http;
+#[cfg(exact_app_library)]
+mod app_library;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]

@@ -849,7 +849,8 @@ pub(super) fn authored_scroller(p: &Plan, n: &NodesRow) -> bool {
     }) && !clip_choice(p, n)
 }
 pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
-    if n.node_type != NodeType::View as u8 {
+    let scrolls = [NodeType::ScrollView as u8, NodeType::List as u8].contains(&n.node_type);
+    if !scrolls && n.node_type != NodeType::View as u8 {
         return None;
     }
     let (mut tag, mut popover, mut sticky) = (None, false, false);
@@ -863,10 +864,14 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         }
     }
     match tag {
-        Some("dialog") => Some(LayoutKind::Dialog),
-        _ if popover && !sticky => Some(LayoutKind::Popover),
-        Some(tag) => table_tag(tag),
-        None => None,
+        Some("dialog") if !scrolls => Some(LayoutKind::Dialog),
+        _ if popover && !sticky => Some(if scrolls {
+            LayoutKind::ScrollPopover
+        } else {
+            LayoutKind::Popover
+        }),
+        Some(tag) if !scrolls => table_tag(tag),
+        _ => None,
     }
 }
 fn table_tag(tag: &str) -> Option<LayoutKind> {
@@ -908,12 +913,16 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     })
 }
 
-/// The box of a control. Only a date input for one day shows the button that the host measures.
+/// Keep calendars and selects with other presentations out of button measurement.
 pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     let kind = form_control(p, n)?;
     let days = cfg!(exact_date_metrics)
         && kind == LayoutKind::Date
         && node_bindings(p, n).any(|b| b.is_prop(PropId::Multiple));
+    #[cfg(exact_button_metrics)]
+    if kind == LayoutKind::Select && !popup_button(p, n) {
+        return Some(LayoutKind::SelectList);
+    }
     Some(if days { LayoutKind::Dates } else { kind })
 }
 
@@ -926,6 +935,26 @@ fn controls_of_kind(p: &Plan, kind: LayoutKind) -> impl Iterator<Item = NodesId>
         .iter()
         .enumerate()
         .filter_map(move |(i, n)| (form_control(p, &n) == Some(kind)).then_some(NodesId(i as u32)))
+}
+
+pub fn popup_button(p: &Plan, n: &NodesRow) -> bool {
+    form_control(p, n) == Some(LayoutKind::Select)
+        && literal_text(p, n, PropId::ToolbarPlacement) != Some("search")
+        && !node_bindings(p, n)
+            .any(|b| b.is_prop(PropId::SelectWheel) || b.is_prop(PropId::NavigationPresentation))
+}
+
+pub fn needs_popup(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| popup_button(p, &n))
+}
+
+pub(super) fn checkbox_button(p: &Plan, n: &NodesRow) -> bool {
+    form_control(p, n) == Some(LayoutKind::Checkbox)
+        && literal_text(p, n, PropId::Type) == Some("checkbox")
+}
+
+pub fn needs_checkbox(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| checkbox_button(p, &n))
 }
 
 pub fn needs_switch(p: &Plan) -> bool {
@@ -1312,7 +1341,8 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
             .or_else(|| progress(p, n))
             .or_else(|| control_box(p, n)),
         Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
-        Some(NodeType::View) => view_kind(p, n),
+        Some(NodeType::View | NodeType::ScrollView) => view_kind(p, n),
+        Some(NodeType::List) if LISTS => view_kind(p, n),
         Some(NodeType::TextInput) => form_control(p, n),
         _ => None,
     };

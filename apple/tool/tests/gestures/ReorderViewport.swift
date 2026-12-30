@@ -58,11 +58,13 @@ struct ExactSceneReorder { let flags, role: UInt32 }
 enum SceneTable { case reorder }
 struct TileSnapshot {
   func row(_ id: UInt32, _: SceneTable) -> ExactSceneReorder? {
-    ExactSceneReorder(flags: id == 10 ? 4 : 0, role: id == 11 ? 1 : 0)
+    ExactSceneReorder(flags: [10: 4, 12: 8, 13: 24][id] ?? 0, role: id == 11 ? 1 : 0)
   }
 }
 
 final class SessionView: UIView {
+  var hasStrip = false
+  func reorderStrips() -> Bool { hasStrip }
   let snapshot: TileSnapshot? = TileSnapshot()
   var views: [UInt32: UIView] = [:]
   let modals = ModalChain()
@@ -215,7 +217,27 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets {
     precondition(tileAction(host, 1, 1) == nil)
   }
 
+  @MainActor static func checkStrip() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 180, height: 200))
+    host.clipsToBounds = true
+    let list = UIScrollView(frame: CGRect(x: -24, y: 20, width: 220, height: 72))
+    host.addSubview(list)
+    list.contentInsetAdjustmentBehavior = .never
+    list.contentInset = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 12)
+    list.contentSize = CGSize(width: 404, height: 72)
+    list.contentOffset.x = 30
+    host.views = [12: list, 13: list]
+    precondition(host.reorderAxis(12) == .vertical)
+    host.hasStrip = true
+    var g = [Double](repeating: 0, count: 9)
+    precondition(host.measureReorder(12, &g))
+    precondition(g == [0, 20, 180, 72, 40, 206, 404, 20, 14], "rightward strip \(g)")
+    precondition(host.measureReorder(13, &g))
+    precondition(g == [0, 20, 180, 72, 166, 206, 404, 20, 4], "leftward strip \(g)")
+  }
+
   @MainActor static func main() {
+    checkStrip()
     checkGrid()
     checkPresentation()
     let root = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 840))

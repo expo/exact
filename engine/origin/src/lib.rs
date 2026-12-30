@@ -541,6 +541,15 @@ impl Collecting {
         }
     }
 
+    #[cfg(exact_frame_counts)]
+    pub fn attach_frame_counts(
+        &mut self,
+        counts: exact_core_plan::host_facts::FrameCounts,
+    ) -> Result<(), String> {
+        self.dispatch(|engine| engine.attach_frame_counts(counts))
+            .map_err(Into::into)
+    }
+
     #[cfg(exact_page)]
     pub fn set_window_visibility(&mut self, focused: bool, hidden: bool) -> Result<bool, String> {
         self.dispatch(|engine| engine.set_window_visibility(focused, hidden))

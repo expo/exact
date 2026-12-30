@@ -158,7 +158,12 @@ final class ImageDiskCache: @unchecked Sendable {
 
   private func readEntry(_ url: URL) -> CachedEntry? {
     let file = entryURL(for: url.absoluteString)
-    guard let raw = try? Data(contentsOf: file),
+    // A picture can keep its encoded bytes for as long as it is shown. Mapped, they are pages of the
+    // file, which the system can read again, and not the app's own memory. That is safe because an
+    // entry never changes (a newer one takes its name), and a mapping outlives the name.
+    // `mappedIfSafe` reads a file that iOS closes while the device is locked, and one on a volume
+    // that can go away.
+    guard let raw = try? Data(contentsOf: file, options: .mappedIfSafe),
       let entry = Self.decodeExic(raw),
       entry.meta.url == url.absoluteString
     else { return nil }
@@ -203,6 +208,14 @@ final class ImageDiskCache: @unchecked Sendable {
         url: url.absoluteString, headers: headers, byteLen: data.count, nowWallMs: nowWallMs)
     else { return }
     enqueueWrite(meta, data)
+  }
+
+  /// Stores a picture and gives its bytes as the entry's pages, or `data` when it was not stored.
+  /// It waits for the write, so it is not for the main thread.
+  func keep(_ url: URL, response: HTTPURLResponse?, data: Data) -> Data {
+    store(url, response: response, data: data)
+    guard let entry = lookup(url), entry.data == data else { return data }
+    return entry.data
   }
 
   private func enqueueWrite(_ meta: EntryMeta, _ data: Data) {

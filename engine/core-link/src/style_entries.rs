@@ -310,6 +310,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::SymbolValue, V::Fit(i)) => format!("symbol_value({i})"),
                         (F::SymbolEffect, V::Fit(i)) => format!("symbol_replace({i})"),
                         (F::SymbolRendering, V::Fit(i)) => format!("symbol_rendering({i})"),
+                        (F::SymbolScale, V::Fit(i)) => format!("symbol_scale({i})"),
                         (F::ObjectFit, V::Fit(i)) => format!("fit({i})"),
                         (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
                         (F::Corner(i), V::Rem(n)) => {
@@ -436,7 +437,10 @@ pub(super) fn style_entries<const EMIT: bool>(
             continue;
         }
         let drawn = id == StyleId::Transform
-            && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+            && matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+            )
             && box_lists.contains(&index)
             || matches!(id, StyleId::Cursor | StyleId::FontSmoothing)
                 && host == AdmissionHost::AppKit;

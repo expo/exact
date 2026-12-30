@@ -21,6 +21,49 @@ impl GridFrame {
         Some(value)
     }
 
+    /// Keeps the geometry that sizes an item's row, if `placed_geometry` can go on from it.
+    fn keep_row_geometry(&mut self, style: &BoxStyle, index: usize, geometry: &ItemGeometry) {
+        if self.lanes.is_none()
+            && matches!(self.kind, QuestionKind::Layout(_))
+            && style.aspect_ratio.is_none()
+            && style.part != Some(BoxPart::TableCaption)
+        {
+            let count = self.placement.as_ref().unwrap().items.len();
+            self.row_geometry.resize_with(count, || None);
+            self.row_geometry[index] = Some(*geometry);
+        }
+    }
+
+    /// Where an item goes in its area. Its block axis is all that is new since its row was sized.
+    pub(super) fn placed_geometry(
+        &self,
+        ctx: &StepContext<'_>,
+        item: Item,
+        index: usize,
+    ) -> Result<ItemGeometry, UnitDiagnostic> {
+        if let Some(Some(kept)) = self.row_geometry.get(index) {
+            let start = self.geometry.as_ref().unwrap().start;
+            let areas = [0, 1].map(|axis| {
+                let sizing = self.axes[axis].as_ref().unwrap();
+                let (offset, size) = sizing.area(self.range(item, axis));
+                (offset + i64::from(start[axis].raw()), size)
+            });
+            // The columns can have been sized again since.
+            if areas[0].1 == kept.size[0] {
+                let child = (
+                    ctx.tree.style(item.node),
+                    ctx.tree.has_measured_leaf(item.node),
+                );
+                let mut geometry = *kept;
+                geometry.enter_row(child, areas, ctx.tree.calc_table())?;
+                geometry.space.late_block = self.is_late(ctx, item);
+                debug_assert!(geometry == self.item_geometry(ctx, item, None)?);
+                return Ok(geometry);
+            }
+        }
+        self.item_geometry(ctx, item, None)
+    }
+
     #[inline(never)]
     pub(super) fn collect(
         &mut self,
@@ -58,6 +101,8 @@ impl GridFrame {
                 self.pending = Some(Pending::Contribution(index, ContributionProbe::Row(None)));
                 return Ok(Some(Self::child_question(ctx, item.node, kind)));
             }
+            self.keep_row_geometry(child, index, &geometry);
+            let parent = self.geometry.as_ref().unwrap();
             if fills_rows && parent.basis[0].is_none() {
                 geometry.space.percent_basis[0] = None;
                 geometry.space.available[0] = Available::Definite(LayoutUnit::MAX);
@@ -675,5 +720,9 @@ impl GridFrame {
             self.repeat_columns |= repeats;
             self.axes[1].as_mut().unwrap().used_by_columns |= repeats && !assumed;
         }
+        // Once the grid is given its height, the columns also read the space between the rows.
+        let span = self.range(item, 1);
+        let rows = self.axes[1].as_ref().unwrap();
+        self.measured_block &= !reads_row || rows.review_extent(span.clone()) == rows.area(span).1;
     }
 }

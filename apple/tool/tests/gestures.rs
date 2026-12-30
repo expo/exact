@@ -12,7 +12,11 @@ mod ui;
 #[test]
 #[ignore = "opens a list menu on an owned iOS simulator"]
 fn list_menu_targets_the_held_row_or_its_selection() -> Result<()> {
-    drag_test("gestures/list-menu", "w2-list-actions-ios", "testListMenu")
+    drag_test(
+        "gestures/list-menu",
+        "w3-swipe-shared-action",
+        "testListMenu",
+    )
 }
 
 #[test]
@@ -191,6 +195,19 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     device.delete()?;
     let samples = result?;
     eprintln!("{samples}");
+    assert_eq!(
+        samples["styled"],
+        serde_json::json!([[100, 10, 2, 0.5], [100, 10, 2, 0.5]])
+    );
+    assert_eq!(
+        samples["unstyled"],
+        serde_json::json!([[0, 0, 1, 1], [0, 0, 1, 1]])
+    );
+    assert_eq!(
+        samples["photos"],
+        serde_json::json!([[25, 25], [25, 25], [25, 25]])
+    );
+    assert_eq!(samples["rotation"], serde_json::json!([1, 0]));
     assert_eq!(samples["ends"], "a150a100b100");
     assert_eq!(samples["blocks"], true);
     let destinations = &samples["destinations"];
@@ -364,6 +381,16 @@ fn a_pager_keeps_its_page_when_the_phone_turns() -> Result<()> {
         "turned-pager",
         ["testPagerKeepsItsPage", "testSeededPagerLosesItsPage"],
         &[lost("pager"), lost("cards"), lost("mirrored")],
+    )
+}
+
+#[test]
+#[ignore = "swipes a strip and drags a clip with real touches on an owned simulator"]
+fn reorder_a_horizontal_strip() -> Result<()> {
+    drag_test(
+        "gestures/strip-reorder",
+        "w2-strip-reorder",
+        "testStripReorder",
     )
 }
 

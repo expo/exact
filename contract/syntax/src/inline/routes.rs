@@ -254,7 +254,9 @@ pub fn expand_outlets(file: &File, view: &[Node]) -> Option<Vec<Node>> {
     }
     let mut out = view.to_vec();
     if outlet {
-        return rewrite_nodes(&mut out, file, routes).then_some(out);
+        let expanded = rewrite_nodes(&mut out, file, routes);
+        key_root_by_visit(&mut out, file, routes);
+        return expanded.then_some(out);
     }
     let mut held = build_pending_outlet_node(routes, routes.span);
     let Node::When {
@@ -287,6 +289,85 @@ pub fn expand_outlets(file: &File, view: &[Node]) -> Option<Vec<Node>> {
     Some(out)
 }
 
+/// Marks the root's key as the compiler's when the `outlet` keys its pages by visit. Lowering puts
+/// the top visit's id for such a key.
+fn key_root_by_visit(view: &mut [Node], file: &File, routes: &RoutesDecl) {
+    if !keys_by_visit(file, view, routes) {
+        return;
+    }
+    if let Some(Node::Element { attrs, .. }) = view.first_mut() {
+        for key in attrs.iter_mut().filter(|a| a.name == "navigationKey") {
+            key.written = is_top_id(&key.value);
+        }
+    }
+}
+
+/// Whether the `outlet` in `view` keys its pages by their visits. No other key on the root matches
+/// a screen without one, so the author's keys stay only when every screen has its own. They stay too
+/// in an app with a function named `top`, which the key that lowering writes would call.
+pub(super) fn keys_by_visit(file: &File, view: &[Node], routes: &RoutesDecl) -> bool {
+    if file.fns.iter().any(|f| f.name == "top") {
+        return false;
+    }
+    let root = match view.first() {
+        Some(Node::Element { attrs, .. }) => attrs.iter().find(|a| a.name == "navigationKey"),
+        _ => None,
+    };
+    let seen = &mut BTreeSet::new();
+    let mut screens = routes.rows.iter().filter_map(|r| r.component.as_deref());
+    root.is_none_or(|key| is_top_id(&key.value)) || !screens.all(|name| keyed(file, name, seen))
+}
+
+/// `top(nav).id`, alone or as a whole template.
+fn is_top_id(key: &Expr) -> bool {
+    let id = match key {
+        Expr::Template(parts, _) => match &parts[..] {
+            [TemplatePart::Expr(id)] => id,
+            _ => return false,
+        },
+        id => id,
+    };
+    matches!(id, Expr::Member(top, id, _)
+        if id == "id" && matches!(&**top, Expr::Call(f, ..) if f == "top"))
+}
+
+/// Whether every outermost element that component `name` draws writes a `navigationKey`.
+fn keyed<'a>(file: &'a File, name: &'a str, seen: &mut BTreeSet<&'a str>) -> bool {
+    if !seen.insert(name) {
+        return true;
+    }
+    let component = file.components.iter().find(|c| c.name == name);
+    let mut nodes: Vec<&Node> = component.iter().flat_map(|c| &c.view).collect();
+    while let Some(node) = nodes.pop() {
+        let own = match node {
+            Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == "navigationKey"),
+            Node::Use { name, .. } => keyed(file, name, seen),
+            Node::Children { .. } => false,
+            node => {
+                nodes.extend(node.child_lists().into_iter().flatten());
+                true
+            }
+        };
+        if !own {
+            return false;
+        }
+    }
+    true
+}
+
+/// Marks the keys that a screen's outermost elements write as the compiler's.
+pub(super) fn drop_keys(screen: &mut [Node]) {
+    for node in screen {
+        if let Node::Element { attrs, .. } = node {
+            for key in attrs.iter_mut().filter(|a| a.name == "navigationKey") {
+                key.written = false;
+            }
+        } else {
+            node.child_lists_mut().into_iter().for_each(drop_keys);
+        }
+    }
+}
+
 fn reads_route_hold(node: &Node) -> bool {
     let Node::When { cond, .. } = node else {
         return false;
@@ -298,7 +379,7 @@ fn reads_route_hold(node: &Node) -> bool {
     matches!(first, Expr::Ident(name, _) if name == ROUTE_HOLD_SLOT)
 }
 
-fn has_outlet(nodes: &[Node]) -> bool {
+pub(crate) fn has_outlet(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
         Node::Element { tag, children, .. } => tag == "outlet" || has_outlet(children),
         node => node.child_lists().into_iter().any(has_outlet),
@@ -383,7 +464,7 @@ fn build_outlet(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node> {
 
 /// Find the page below the first declared modal group, including pushes inside it.
 /// Appending true makes the end of a stack without a sheet the slice boundary.
-fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
+fn split_page_is(file: &File, routes: &RoutesDecl, row: &RouteDecl, span: Span) -> Expr {
     let sheets: Vec<_> = routes
         .rows
         .iter()
@@ -396,7 +477,7 @@ fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
         .map(|row| Expr::Str(row.name.clone(), span))
         .collect();
     if sheets.is_empty() {
-        return top_is(routes, name, span);
+        return top_is(routes, &row.name, span);
     }
     let call = |op: &str, args| Expr::Call(op.into(), args, span);
     let stack = || call("stack", vec![Expr::Ident(routes.slot.clone(), span)]);
@@ -419,21 +500,26 @@ fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
     );
     let first = call("indexOf", vec![end, Expr::Bool(true, span)]);
     let pages = call("slice", vec![stack(), Expr::Number(0., span), first]);
+    let mut visible = Expr::Binary(
+        BinOp::Eq,
+        Box::new(page()),
+        Box::new(Expr::Str(row.name.clone(), span)),
+        span,
+    );
+    if let Some(drawn) = not_refused(file, routes, row, "@page") {
+        visible = Expr::Binary(BinOp::And, Box::new(visible), Box::new(drawn), span);
+    }
     Expr::Match {
         subject: Box::new(call("at", vec![pages, Expr::Number(-1., span)])),
         var: "@page".into(),
-        some: Box::new(Expr::Binary(
-            BinOp::Eq,
-            Box::new(page()),
-            Box::new(Expr::Str(name.into(), span)),
-            span,
-        )),
+        some: Box::new(visible),
         none: Box::new(Expr::Bool(false, span)),
         span,
     }
 }
 
 fn build_split_empty_nodes(
+    file: &File,
     routes: &RoutesDecl,
     tabbed: bool,
     settled_guards: bool,
@@ -454,7 +540,7 @@ fn build_split_empty_nodes(
         }) else {
             continue;
         };
-        let top_is_row = split_page_is(routes, &row.name, span);
+        let top_is_row = split_page_is(file, routes, row, span);
         let cond = if tabbed {
             Expr::Binary(
                 BinOp::And,
@@ -629,7 +715,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
     };
     let (arms, index) = build_route_arms(file, routes, settled_guards, &stack);
     let key = stack_key_expr(file, routes, span);
-    let empty_nodes = build_split_empty_nodes(routes, tabbed, settled_guards, span);
+    let empty_nodes = build_split_empty_nodes(file, routes, tabbed, settled_guards, span);
     let mut result = if tabbed {
         let panel_id = Expr::Template(
             vec![

@@ -101,6 +101,11 @@ fn the_command_line_takes_one_known_request() {
     assert_eq!(ask(&["--dev", "a b"]), Ok((Request::Dev, named("a b"))));
     assert_eq!(ask(&["--verify", "x"]), Ok((Request::Verify, named("x"))));
     assert!(ask(&["--protocol", "x"]).is_err());
+    assert_eq!(
+        ask(&["--exact-login"]).is_ok(),
+        cfg!(feature = "login-item")
+    );
+    assert!(ask(&["--exact-login", "x"]).is_err());
     assert!(ask(&["--verify", "x", "y"]).is_err());
     for argument in ["app.plan", "example://open/notes/42"] {
         let error = ask(&[argument]).unwrap_err();

@@ -343,8 +343,10 @@ impl<'a> Validator<'a> {
                 bound_extra.push((got_layout, entries.as_ref()));
             }
         }
-        // Check that no live RW storage buffer is duplicated or aliased with any
-        // read-only storage, uniform, or indirect dispatch buffer in one dispatch.
+        // A group can outlive its buffers and samplers, so each dispatch checks that they are
+        // live. `set_compute_group` has checked its views, and a pass destroys nothing.
+        // No RW storage buffer may be duplicated or aliased with any read-only storage,
+        // uniform, or indirect dispatch buffer in one dispatch.
         let mut rw_buffers = SmallHandleSet::<Handle<Buffer>>::default();
         let mut ro_buffers = SmallHandleSet::<Handle<Buffer>>::default();
         if let Some(buf) = indirect_buffer {
@@ -357,19 +359,26 @@ impl<'a> Validator<'a> {
         {
             let kinds = &self.table.binding_layout(layout)?.kinds;
             for e in entries {
-                if let BindingResource::Buffer(b, _, _) = &e.resource {
-                    match kinds[&e.binding] {
-                        BindingKind::StorageReadWrite => {
-                            require(
-                                rw_buffers.insert(*b),
-                                "aliased read-write storage buffer; fix: bind each StorageReadWrite buffer at most once",
-                            )?;
+                match &e.resource {
+                    BindingResource::Buffer(b, offset, size) => {
+                        self.table.buffer(b, BufferUsage(0), *offset, *size)?;
+                        match kinds[&e.binding] {
+                            BindingKind::StorageReadWrite => {
+                                require(
+                                    rw_buffers.insert(*b),
+                                    "aliased read-write storage buffer; fix: bind each StorageReadWrite buffer at most once",
+                                )?;
+                            }
+                            BindingKind::StorageRead | BindingKind::Uniform => {
+                                ro_buffers.insert(*b);
+                            }
+                            _ => {}
                         }
-                        BindingKind::StorageRead | BindingKind::Uniform => {
-                            ro_buffers.insert(*b);
-                        }
-                        _ => {}
                     }
+                    BindingResource::Sampler(s) => {
+                        self.table.get(Kind::Sampler, s)?;
+                    }
+                    _ => {}
                 }
             }
         }

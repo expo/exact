@@ -27,6 +27,10 @@ use fetch::take_requests;
 pub type NativeAnswers =
     Box<dyn Fn(LocalRequest) -> Result<Vec<u8>, exact_engine_api::CallFailure> + Send>;
 
+/// Answers a package call that Contract makes itself, by its source and encoded arguments.
+/// `None` leaves the call pending.
+pub type DirectAnswers = Arc<dyn Fn(&str, &[u8]) -> Option<exact_engine_api::Reply> + Send + Sync>;
+
 mod calls;
 pub(crate) mod clock;
 mod cookies;
@@ -588,9 +592,6 @@ impl Case {
             };
             table.active_step = *span;
             let at = format!("{span}: stored {name}");
-            let AppPlan::Ordinary(plan, _) = app else {
-                return Err(format!("{at} is unsupported for collection apps"));
-            };
             let text = stored(plan, name, value, &at)?;
             let restored = launch::restored(plan, name);
             if restored {
@@ -1015,16 +1016,16 @@ fn run_lines(
                     }
                     answer
                     @ (Answer::TestPointerMount(None) | Answer::TestScrollBlocked { .. }) => {
-                        let why = match (answer, step) {
+                        let need = match (answer, step) {
+                            (_, Step::Drag { release: Some(_), .. }) => "explicit pointer handlers for `release`".into(),
                             // The blocking node was found at the center, where only a drag without `from` starts.
                             (
                                 Answer::TestScrollBlocked { node, role },
                                 Step::Drag { from: None, .. },
-                            ) => format!(" because {role} node {node} receives the touch at the center of the scroll box"),
-                            _ => ", explicit pointer handlers or a local view drag in views.test.json".into(),
+                            ) => format!("a host because {role} node {node} receives the touch at the center of the scroll box"),
+                            _ => "a host, explicit pointer handlers or a local view drag in views.test.json".into(),
                         };
-                        let reason =
-                            format!("line {}: drag on {target:?} needs a host{why}", span.line);
+                        let reason = format!("line {}: drag on {target:?} needs {need}", span.line);
                         result.unknown = Some((*span, reason));
                         break;
                     }

@@ -33,6 +33,7 @@ pub mod simulator;
 mod stage;
 
 pub use admit::{admit_ios_plan, IosAdmissionRefusal};
+pub use build::widgets::declared::mac as mac_widgets;
 pub use exact_native_cache::swift::swift_module_cache;
 pub use failure::{Failure, Result};
 pub use stage::{first_build, stage};

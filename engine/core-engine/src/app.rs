@@ -802,11 +802,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// input or landing any async reply (`LLP 1212.000` D4, P14). Returns `true` if a
     /// sibling auth-fence was applied.
     pub fn sync_auth_fence(&mut self) -> bool {
-        let fenced = self.apply_sibling_fence();
+        let remaining = self.apply_sibling_fence();
+        let fenced = remaining.is_some();
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
         self.adopt_saved_settings();
         // Its requests read the settings of the next person.
-        self.hear_reset();
+        self.hear_reset(remaining);
         fenced
     }
 
@@ -824,14 +825,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Another window called `reset`. This window's answers are from before it.
-    fn hear_reset(&mut self) {
+    fn hear_reset(&mut self, remaining: Option<Vec<usize>>) {
         let app = self.window.app.as_ref();
         let resets = app.map_or(0, |app| app.resets.load(Ordering::Acquire));
         if resets != self.window.seen_resets {
             self.window.seen_resets = resets;
             self.drop_kept();
             if let Some(session) = &mut self.session {
-                let settled = session.end_kept();
+                let settled = session.end_kept(remaining);
                 self.record_root_state(settled);
             }
             #[cfg(any(not(exact_core_product), exact_shared_settings))]
@@ -841,16 +842,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    fn apply_sibling_fence(&mut self) -> bool {
-        let Some(app) = self.window.app.as_ref() else {
-            return false;
-        };
+    fn apply_sibling_fence(&mut self) -> Option<Vec<usize>> {
+        let app = self.window.app.as_ref()?;
         if app.auth_epoch() == self.window.seen_auth_epoch {
-            return false;
+            return None;
         }
         let (epoch, fence_url) = app.fence_snapshot();
         if epoch == self.window.seen_auth_epoch {
-            return false;
+            return None;
         }
         self.window.seen_auth_epoch = epoch;
         #[cfg(exact_restoration_state)]
@@ -885,6 +884,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             exact_engine_api::WindowIntent::Open { issued_epoch, .. }
             | exact_engine_api::WindowIntent::Close { issued_epoch, .. } => *issued_epoch >= epoch,
         });
+        let remaining = self
+            .session
+            .as_ref()
+            .map_or_else(Vec::new, |s| s.resources_to_restart(true));
         if ROUTES && self.session.is_some() {
             let _ = self.apply_local_fence_reset(&fence_url);
         }
@@ -896,7 +899,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     issued_epoch: epoch,
                 });
         }
-        true
+        Some(remaining)
     }
 
     /// Last `ExactApp.auth_epoch` observed by this window (`0` when single-window or before any fence).
