@@ -140,10 +140,11 @@ impl PlanCheck for Build {
         })?;
         let mut count = 0;
         let mut names = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         self.record
             .each_missing_style(&plan, |name, offset| {
                 count += 1;
-                if names.len() < 4 {
+                if seen.insert(name) {
                     use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
                     let property = STYLE_NAMES
                         .iter()

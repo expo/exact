@@ -47,6 +47,9 @@ impl LinkedValues {
             (linked_bodies(plan, images)?, None)
         };
         let mut styles = std::collections::BTreeSet::new();
+        if any_expression.is_some() {
+            styles.insert(length_reader_key());
+        }
         each_style(plan, |_, key| {
             styles.insert(key);
         })?;
@@ -99,6 +102,13 @@ pub fn expression_instructions(body: &[u8]) -> impl Iterator<Item = Option<Strin
         };
         Some(exact_core_link::instruction(step.op, call))
     })
+}
+
+fn length_reader_key() -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(exact_core_plan::update_lengths::READER)
+    )
 }
 
 fn each_style(
@@ -162,11 +172,19 @@ impl BuildRecord {
         mut missing: impl FnMut(&'static str, u32),
     ) -> std::result::Result<(), String> {
         use exact_core_plan::BindingKey;
+        let lengths = self
+            .links
+            .styles
+            .binary_search(&length_reader_key())
+            .is_ok();
         let mut last = None;
         each_style(plan, |id, key| {
             if last != Some(id) && self.links.styles.binary_search(&key).is_err() {
                 last = Some(id);
                 let row = plan.binding(id);
+                if lengths && exact_core_link::reads_update_length(plan, &row) {
+                    return;
+                }
                 missing(
                     row.style_id().map_or("style", |id| id.name()),
                     row.expr.offset,

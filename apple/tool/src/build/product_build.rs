@@ -254,6 +254,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.element_scroll = !canvas && (owner.element_scroll || reloadable && origin.is_none());
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
+        if own.config.any_expression && hooks.scroll {
+            owner.insets.padding = true;
+            owner.insets.scroll_credit = true;
+            owner.insets.dynamic_padding = true;
+        }
         hooks.viewport = is_resident
             || display_corner
             || selection::viewport(&plan)

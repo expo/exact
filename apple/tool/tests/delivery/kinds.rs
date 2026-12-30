@@ -126,6 +126,18 @@ fn install<const N: usize>(
     entry: &str,
     canvas: bool,
 ) -> (Journey, Origin, [Release; N]) {
+    install_with(dir, name, installed, updates, entry, canvas, |_, _| {})
+}
+
+fn install_with<const N: usize>(
+    dir: &Path,
+    name: &str,
+    installed: &str,
+    updates: [(&str, Option<&[u8]>); N],
+    entry: &str,
+    canvas: bool,
+    edit: impl Fn(u64, &mut [u8]),
+) -> (Journey, Origin, [Release; N]) {
     let base = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -143,7 +155,8 @@ fn install<const N: usize>(
     let releases = updates.map(|(text, script)| {
         seq += 1;
         fs::write(&source, text).unwrap();
-        let plan = contract::compile_path(&source).unwrap().encode();
+        let mut plan = contract::compile_path(&source).unwrap().encode();
+        edit(seq, &mut plan);
         let extra = script.map(|bytes| {
             blobs.insert(encode_hex(sha256(bytes)), bytes.to_vec());
             ("app.ibc", bytes)
@@ -166,7 +179,7 @@ fn install<const N: usize>(
         !link::live(&link::link_map(&app), entry).is_empty(),
         "missing {entry}"
     );
-    let device = Simulator::fresh_named("fx-apple-updates").unwrap();
+    let device = Simulator::fresh_named(name).unwrap();
     device.install(&app).unwrap();
     let journey = Journey {
         device,
@@ -242,4 +255,69 @@ export { label };"#;
         false,
     );
     check_release(app, "exact:secrets");
+}
+
+#[test]
+#[ignore = "launches a signed safe-area update on a Simulator"]
+fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = r#"component App:
+  state count = 1
+  view:
+    column padding-top=24:
+      text (count == 1 ? "Today" : "Away")
+"#;
+    let next = installed
+        .replace("count == 1", "count > 0 && count < 3")
+        .replace("24", r#""env(safe-area-inset-top)""#);
+    let (mut journey, origin, [bad, good]) = install_with(
+        dir.path(),
+        "f3-update-lengths",
+        installed,
+        [(&next, None), (&next, None)],
+        "exact_delivery_is_staged",
+        false,
+        |sequence, plan| {
+            if sequence == 2 {
+                let name = b"safe-area-inset-top";
+                let at = plan.windows(name.len()).position(|w| w == name).unwrap();
+                plan[at + name.len() - 1] = b'x';
+            }
+        },
+    );
+    let top = |launch: &Launch| {
+        let session = &launch.tree["sessions"][0];
+        let label = session["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["text"] == "Today")
+            .unwrap();
+        eprintln!(
+            "content area {}, label {}",
+            launch.tree["contentArea"], label["sceneFrame"]
+        );
+        label["sceneFrame"][1].as_f64().unwrap()
+    };
+    origin.serve(bad.json());
+    let first = journey.launch();
+    assert_eq!(top(&first), 24.);
+    journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
+    journey.stop(&first);
+    origin.serve(good.json());
+    let kept = journey.launch();
+    let refusal = journey.logged(&kept, "refused the update");
+    eprintln!("{refusal}");
+    assert!(refusal.contains("style.value-unlinked"), "{refusal}");
+    assert_eq!(top(&kept), 24.);
+    journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
+    journey.stop(&kept);
+
+    origin.serve(Vec::new());
+    let updated = journey.launch();
+    // The default viewport already starts below the safe area.
+    assert!(updated.tree["contentArea"][1].as_f64().unwrap() > 0.);
+    assert_eq!(top(&updated), 0.);
+    assert_eq!(sequence(&journey.record()["a"]), Some(3));
+    journey.stop(&updated);
 }

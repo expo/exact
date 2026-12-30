@@ -161,10 +161,24 @@ pub(super) fn emit_workspace_check(
         )
         .unwrap();
     }
-    if !delivery || (!selected.archive_plan.mac_table && selected.workspace_save.is_none()) {
+    let inspect = selected.archive_plan.any_expression;
+    if !delivery
+        || (!inspect && !selected.archive_plan.mac_table && selected.workspace_save.is_none())
+    {
         return;
     }
     swift.push_str("func deliverySessionRefusal(_ plan: Data) -> String? {\n");
+    if inspect {
+        header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
+        swift.push_str(
+            r#"  var message = [UInt8](repeating: 0, count: 1024)
+  guard let count = withDecodedPlanBytes(plan, { bytes in
+    exact_apple_check_update(bytes.baseAddress, bytes.count, nil, 0, &message, message.count)
+  }) else { return "Cannot read the update plan." }
+  if count != 0 { return String(decoding: message.prefix(count), as: UTF8.self) }
+"#,
+        );
+    }
     if selected.workspace_save.is_some() {
         header.push_str(
             "bool exact_mac_save_matches(const uint8_t *, size_t, const uint8_t *, size_t);\n",

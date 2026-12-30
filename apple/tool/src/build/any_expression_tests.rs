@@ -66,9 +66,41 @@ fn seeded_the_setting_links_every_reader_that_an_expression_needs() {
         assert!(any.contains(marker), "{marker}");
         assert!(!own.contains(marker), "{marker}");
     }
-    // The style parser stays out of a release.
+    assert!(any.contains("update_lengths::parse"));
+    assert!(!own.contains("update_lengths::parse"));
+    // The full style parser stays out of a release.
     assert!(any.contains("lower: exact_core_eval::lower"));
     assert!(!any.contains("exact_core_link::"));
+}
+
+#[test]
+fn the_length_reader_matches_the_linker_for_each_edge_and_leaves_other_math_closed() {
+    let (_, record) = release(&app("count == 1"), true);
+    for (property, value, covered) in [
+        ("top", "env(safe-area-inset-top)", true),
+        ("padding-right", "env(safe-area-inset-right)", true),
+        (
+            "margin-bottom",
+            "calc(8px + env(safe-area-inset-bottom))",
+            true,
+        ),
+        ("left", "calc(env(safe-area-inset-left) - 1px)", true),
+        ("width", "calc(50% - 5px)", true),
+        ("max-height", "1.5rem", true),
+        ("padding-top", "2em", true),
+        ("margin-left", "-10%", true),
+        ("height", "calc(25vh + 8px)", false),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column {property}=\"{value}\":\n      text \"Today\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut missing = Vec::new();
+        record
+            .each_missing_style(&plan, |name, _| missing.push(name))
+            .unwrap();
+        assert_eq!(missing.is_empty(), covered, "{source} {missing:?}");
+    }
 }
 
 #[test]

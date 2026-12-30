@@ -1120,13 +1120,17 @@ fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
     };
     let installed = compile("count == 1", "24", "");
     let record = release_record(&installed, &bootstrap, true);
-    let mut lacking = release_record(&installed, &bootstrap, true);
+    let mut earlier = record.clone();
+    earlier.links.styles = build_record(&installed, &bootstrap).links.styles;
+    let mut lacking = record.clone();
     let names = &mut lacking.links.any_expression.as_mut().unwrap().instructions;
     names.retain(|name| name != "opcode.Lt");
     let mut legacy = build_record(&installed, &bootstrap);
     legacy.links.kinds = None;
     let insets = "\"env(safe-area-inset-top)\"";
     let added = "      text \"New\"\n";
+    let paints = "      text \"New\" letter-spacing=2\n".repeat(4)
+        + "      view background-image=\"linear-gradient(red, blue)\"\n";
     for (record, next, refusal) in [
         (
             legacy,
@@ -1149,9 +1153,28 @@ fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
             None,
         ),
         (
-            record.clone(),
-            compile("count == 1", insets, ""),
+            earlier,
+            compile("count > 0 && count < 3", insets, ""),
             Some("style.value-unlinked: 1 binding"),
+        ),
+        (
+            record.clone(),
+            compile("count > 0 && count < 3", insets, ""),
+            None,
+        ),
+        (
+            record.clone(),
+            compile(
+                "count == 1",
+                r#""calc(env(safe-area-inset-bottom) + 8px)""#,
+                "",
+            ),
+            None,
+        ),
+        (
+            record.clone(),
+            compile("count == 1", insets, &paints),
+            Some("background-image at offset"),
         ),
         (
             record,

@@ -1157,7 +1157,8 @@ pub(crate) fn select_with_modules(
         s.archive_plan.mac_margins = false;
         s.window_corners = false;
     }
-    s.viewport = s.archive_plan.mac_margins
+    s.viewport = config.any_expression
+        || s.archive_plan.mac_margins
         || s.page_zoom
         || s.system_scheme
         || s.window_corners

@@ -225,3 +225,52 @@ fn seeded_a_release_refuses_a_look_that_shares_its_census_keys() {
         }
     }
 }
+
+#[test]
+fn seeded_updates_read_box_lengths_and_reject_a_damaged_inset() {
+    const ANY: Links = include!(concat!(env!("OUT_DIR"), "/any-expression.any.rs"));
+    let app = |value: &str| {
+        contract::compile(&format!(
+            "component App:\n  state count = 1\n  view:\n    column padding-top=\"{value}\":\n      text (count > 0 && count < 3 ? \"Today\" : \"Away\")\n"
+        )).unwrap()
+    };
+    let inset = "env(safe-area-inset-top)";
+    for (value, expected) in [
+        (inset, 47.),
+        ("calc(env(safe-area-inset-top) + 8px)", 55.),
+        ("calc(50% - 5px)", 190.),
+        ("10%", 39.),
+        ("5px", 5.),
+        ("2em", 34.),
+        ("2rem", 34.),
+    ] {
+        let plan = app(value);
+        let mut engine = product!(ANY, &plan).unwrap_or_else(|why| panic!("{value}: {why}"));
+        let mut scene = Snapshot::default();
+        let mut sample = ViewportSample::from_viewport(host().viewport);
+        sample.safe_area.top = 47.;
+        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+        engine.open("/").unwrap();
+        while let Some(revision) = engine.take_revision().unwrap() {
+            let h = revision.header;
+            scene.apply(&revision).unwrap();
+            let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        }
+        let label = scene
+            .all_reading_order()
+            .into_iter()
+            .find(|&id| scene.name(id).as_deref() == Some("Today"))
+            .unwrap();
+        assert_eq!(scene.item(label).unwrap().node.y, expected, "{value}");
+    }
+    let mut bytes = app(inset).encode();
+    let start = bytes
+        .windows(inset.len())
+        .position(|s| s == inset.as_bytes())
+        .unwrap();
+    bytes[start + inset.len() - 2] = b'x';
+    let damaged = Plan::decode(&bytes).unwrap();
+    let why = product!(ANY, &damaged).err().unwrap();
+    assert!(why.contains("style.value-unlinked"), "{why}");
+}

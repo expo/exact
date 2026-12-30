@@ -32,6 +32,7 @@ pub mod backdrops;
 pub mod baked;
 pub mod page_motion;
 pub mod slider_parts;
+pub mod update_lengths;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
     clipboard_writer_required, copy_image_required, deferred_evaluation_order,

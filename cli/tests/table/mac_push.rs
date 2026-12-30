@@ -86,7 +86,7 @@ component App:
         "{refusal:?}"
     );
 
-    edit("After", 2, "");
+    edit("After", 2, r#" padding-top="env(safe-area-inset-top)""#);
     let args = "--keys private/release --commit second --sequence 2 --out origin";
     run(
         &format!("push macos --against installed/Reader.app {args}"),
