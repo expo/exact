@@ -85,7 +85,7 @@ The pump records the epoch of each outgoing actor ticket. It sends every
 completion through the engine with the original capability. A reset can
 overtake a resource call before the worker knows whether it returns an
 iterator. A resource that still awaits that call asks again on a fresh ticket
-(LLP 1209.001 D1). For a mutation, a page or an `each` member, the pump
+(LLP 1209.001 D1). For a mutation or a page, the pump
 replaces the retired actor's result with a source-named failure. Replies
 from outside the actor pass through unchanged. The engine decides whether
 the caller can still receive the answer. A provider operation belongs to the

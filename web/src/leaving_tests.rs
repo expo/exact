@@ -46,6 +46,25 @@ fn only_a_page_with_state_in_an_element_that_leaves_holds_it() {
 }
 
 #[test]
+fn a_refused_patch_forgets_rows_only_where_a_patcher_compares_them() {
+    let page = |list: &str| {
+        let html = crate::expr_tests::build(&format!(
+            "component App:\n  state open = true\n  state draft = \"\"\n  action edit(v: string):\n    draft = v\n  action close:\n    open = false\n  view:\n    column:\n      button \"Close\" press=close\n      if open:\n        input value=draft input=edit aria-label=\"Draft\"\n{list}"
+        ))
+        .unwrap();
+        assert!(html.contains("let gone;"));
+        let compares = html.contains("._row=") || html.contains("._rows=");
+        (
+            compares,
+            html.contains("catch(error){for(let [node,parent]of gone)"),
+        )
+    };
+    assert_eq!(page(""), (false, false));
+    let list = "      list virtualized=true estimated-item-height=40 display=\"block\" height=120 overflow-y=\"auto\":\n        for i in range(90) key=i:\n          column height=40:\n            text \"Row\"\n";
+    assert_eq!(page(list), (true, true));
+}
+
+#[test]
 fn a_field_of_a_shared_component_leaves_with_its_calls() {
     let held = |calls: &str, size: &str, row: &str, note: &str| {
         let raw = contract::compile(&format!(

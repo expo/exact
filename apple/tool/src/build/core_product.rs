@@ -378,6 +378,7 @@ impl Selected {
             && !self.config.sounds
             && !self.config.reader
             && !(per_app && self.config.timer_delays)
+            && !(per_app && self.config.confirm_leave)
             && !self.config.uikit.button_metrics
             && !(per_app && exact_core_plan::max_zoom(plan))
             && !(per_app && exact_core_plan::text_language(plan))
@@ -450,6 +451,14 @@ impl Selected {
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
+        let supports_leave = !has_canvas && !origin && !self.config.worlds;
+        let confirms_leave = exact_core_plan::confirms_leave(plan);
+        if !supports_leave && confirms_leave {
+            let (reason, remedy) = crate::admit::CONFIRM_LEAVE_REFUSAL;
+            return Err(format!("{reason} {remedy}").into());
+        }
+        self.config.confirm_leave =
+            supports_leave && (self.links_every_reader(resident) || confirms_leave);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);

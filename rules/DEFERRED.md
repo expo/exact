@@ -419,10 +419,10 @@ than the beta still needs that reason answered.
   note again until the session ends. General temporary writes stay
   unavailable on macOS.
 
-- **Video recording on Android, iOS and macOS** (LLP 1172.008.000 §3.5). The owner waiver of
+- **Video recording on Android, iOS, macOS and the web** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
-  Android, iOS or macOS app, with the camera, size, frame rate and length
-  the app chooses. The owner released muting on iOS and macOS and still capture
+  Android, iOS, macOS or web app, with the camera, size, frame rate and length
+  the app chooses. The owner released muting on iOS, macOS and the web and still capture
   from a live `Viewfinder` on iOS, Android and the web. This includes
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web, including an attached frame
@@ -491,7 +491,8 @@ than the beta still needs that reason answered.
   Windows in stages beyond the Win32 tally. Start with `apps/hello` and the tally on
   the shared CPU painter. Keep the hardware measurements and W1–W4 qualification
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
-  remains deferred.
+  remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
+  stop, arrow keys and focus recovery in toolbars and grids (LLP 1271.002 D9).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.

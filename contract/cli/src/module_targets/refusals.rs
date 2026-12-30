@@ -32,9 +32,8 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
-        // Enable APPLE when the issuing window can answer a pending departure.
-        hosts: (&[], ""),
-        used: |plan| exact_core_plan::binds_column(plan, PropId::ConfirmLeave as u16),
+        hosts: APPLE,
+        used: exact_core_plan::confirms_leave,
         site: |sites| sites.confirm_leave,
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
     },
@@ -431,7 +430,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
             "android",
         )
     {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS and macOS. On `android`, `startVideoRecording` records with sound from start to end."));
+        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS, macOS and the web. On `android`, `startVideoRecording` records with sound from start to end."));
     }
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)

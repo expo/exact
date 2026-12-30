@@ -494,7 +494,8 @@ impl<
     /// 2. The page's `keydown` handlers hear it, and one that calls `preventDefault()`
     ///    keeps it.
     /// 3. With reorder steps enabled, Ctrl+Up or Ctrl+Down moves a focused handle's row.
-    /// 4. The key does what it does on the web. Tab moves the focus to the next stop and
+    /// 4. With `focus-groups`, an arrow, Home or End moves the focus within its toolbar or grid.
+    /// 5. The key does what it does on the web. Tab moves the focus to the next stop and
     ///    Shift+Tab to the one before. A key that types joins a focused field's text, and
     ///    Backspace takes its last character. Enter and Space press a focused control.
     ///    Escape dismisses an open dialog. The Back key, and Alt with the left arrow, go
@@ -546,6 +547,11 @@ impl<
             }
             return Ok(self.after());
         }
+        #[cfg(feature = "focus-groups")]
+        if self.group_key(name, held) {
+            self.settle()?;
+            return Ok(self.after());
+        }
         if name == "Tab" && held.types() {
             self.tab(held.shift);
         } else if back || name == "Escape" {
@@ -587,18 +593,24 @@ impl<
     /// Tab: the focus moves to the next stop, or with `back` to the one before, and from
     /// the last around to the first. The stops with a positive `tabindex` come first, from
     /// the lowest, and the others follow in the page's order. From a focus that is no stop
-    /// it goes on from that node's place in the page.
+    /// it goes on from that node's place in the page. With `focus-groups`, a toolbar and a
+    /// grid are one stop each.
     pub fn tab(&mut self, back: bool) {
         let order = self.snapshot.all_reading_order();
+        #[cfg_attr(not(feature = "focus-groups"), expect(unused_mut))]
+        let mut nodes: Vec<u32> = self.stops(true).iter().map(|stop| stop.0).collect();
+        #[cfg(feature = "focus-groups")]
+        let members = self.group_stops(&order, &mut nodes);
         let place = |node: u32| {
             let rank = self.tab_index(node).filter(|&index| index > 0);
+            #[cfg(feature = "focus-groups")]
+            let rank = rank.filter(|_| !members.contains(&node));
             let at = order.iter().position(|&other| other == node)?;
             Some((rank.unwrap_or(i64::MAX), at))
         };
-        let mut stops: Vec<((i64, usize), u32)> = self
-            .stops(true)
-            .iter()
-            .filter_map(|&(node, _)| Some((place(node)?, node)))
+        let mut stops: Vec<((i64, usize), u32)> = nodes
+            .into_iter()
+            .filter_map(|node| Some((place(node)?, node)))
             .collect();
         stops.sort_unstable();
         #[cfg(feature = "toggles")]

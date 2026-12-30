@@ -544,6 +544,8 @@ impl<
     /// focus, and from everything for a press on none. A disabled control leaves the
     /// focus where it is. A focus a pointer placed is not shown, but on a field.
     fn aim(&mut self, target: Option<u32>) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         let flags = |node: u32| self.snapshot.item(node).map_or(0, |item| item.node.flags);
         let takes = flag::FOCUSABLE | flag::EDITABLE;
         let before = self.painted_focus();

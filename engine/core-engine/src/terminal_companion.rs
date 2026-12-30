@@ -826,7 +826,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_dispatch(node, event, payload, &[])
     }
 
-    fn companion_dispatch(
+    pub(super) fn companion_dispatch(
         &mut self,
         node: u32,
         event: EventKind,
