@@ -1305,6 +1305,7 @@ fn verify_folder(
     native_views::car::verify(
         &tree,
         entries.contains_key(native_views::car::FILE),
+        resource_inventory.is_some(),
         expected.manifest.as_ref(),
         || {
             Ok((

@@ -190,12 +190,12 @@ pub use queries::{
     frame_partition, frame_veto, haptic_commands_required, has_app_sources, has_focus_stops,
     hears_paste, list_seek_required, lossless_changes, lossless_stream, modal_back_required,
     music_without_host, needs_dialogs, never_wakes, open_url_required, opens_find,
-    paste_html_required, reads_points, root_font_command_required, route_sheets, routes_keys,
-    secret_header_names, share_html_required, share_preview_required, share_required,
-    share_results_required, shares_stream, shares_streams, show_file_required, shows_time,
-    sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
-    uses_motion_results, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
-    uses_show_picker, workspace_save, FRAME_EVENTS,
+    paste_html_required, paste_items_required, reads_points, root_font_command_required,
+    route_sheets, routes_keys, secret_header_names, share_html_required, share_preview_required,
+    share_required, share_results_required, shares_stream, shares_streams, show_file_required,
+    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
+    uses_media_seek, uses_motion_results, uses_motion_transaction, uses_range_frame,
+    uses_scroll_metrics, uses_show_picker, workspace_save, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -222,11 +222,11 @@ pub use sites::{
     is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents,
     names_shortcut, needs_checkbox, needs_clips, needs_date_picker, needs_popup, needs_slider_text,
     needs_switch, needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title,
-    pinches, plain_line, pointer_events, popup_button, pressed_look, pressed_row, pressed_rows,
-    range_input, range_inputs, reads_orientation, reads_pointers, relative_paths, scales_font,
-    scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,
-    snap_changes, takes_load_size, text_fields, unkept_date_step, uses_display_corner,
-    vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    pinches, plain_line, plan_reads_orientation, pointer_events, popup_button, pressed_look,
+    pressed_row, pressed_rows, range_input, range_inputs, reads_orientation, reads_pointers,
+    relative_paths, scales_font, scroll_drags, selection_events, shrinking_titles,
+    shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
+    uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,

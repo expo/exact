@@ -212,7 +212,7 @@ component App:
             ])
         );
     }
-    for target in ["linux", "android", "web"] {
+    for target in ["linux", "android", "windows", "web"] {
         let contract::PortCompiled::Ordinary(plan, map) =
             contract::compile_path_ported_for_target(&entry, target).unwrap()
         else {
@@ -220,20 +220,6 @@ component App:
         };
         contract::check_plan_target(&plan, target, Some(&map), &entry).unwrap();
     }
-    let target = "windows";
-    let error = contract::compile_path_ported_for_target(&entry, target)
-        .and_then(|compiled| {
-            let contract::PortCompiled::Ordinary(plan, map) = compiled else {
-                panic!()
-            };
-            contract::check_plan_target(&plan, target, Some(&map), &entry)
-        })
-        .unwrap_err();
-    let reason = format!("{error:?}");
-    assert!(
-        reason.contains("readImage") && reason.contains(target) && reason.contains("omit"),
-        "{reason}"
-    );
 }
 
 #[test]
