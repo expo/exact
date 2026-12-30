@@ -242,6 +242,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
                 "\0\u{1e}exact/android/ScreenTurnStubKt",
                 "\0\u{1c}exact/android/PointersStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
+                "\0\u{1e}exact/android/KeySurfaceStubKt",
                 "\0\u{1e}exact/android/EventFactsStubKt",
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",

@@ -99,6 +99,14 @@ To end a long title with dots, put `white-space="nowrap" overflow="hidden" text-
 
 For a wrapping paragraph, use `line-clamp=2` to show at most two lines. Exact supplies the clipping and ellipsis. Leave out `overflow="visible"` so the browser keeps that clipping.
 
+On iOS, adding `user-select="text"` keeps the ellipsis on the last visible line. Set `line-height` to reserve the same height for each line even when an emoji uses another font. Here each line gets 60 px (40 × 1.5). The font determines how many letters fit before the ellipsis.
+
+```contract
+component App:
+  view:
+    text "H H H H H 😀" width=110 font-size=40 line-height=1.5 line-clamp=2 user-select="text"
+```
+
 The number can change with state. Here the text shows as many whole lines as the card has room for:
 
 ```contract
