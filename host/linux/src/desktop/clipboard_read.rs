@@ -703,6 +703,12 @@ mod tests {
             .unwrap();
         paste("Refused", "INVALID_IMAGE");
 
+        // A damaged picture does not hide a good one of another kind.
+        let damaged = encoded("image/png", b"no picture".to_vec());
+        let both = ContentProvider::new_union(&[damaged, tiff]);
+        clipboard.set_content(Some(&both)).unwrap();
+        paste("2 by 1", "");
+
         // Another app copied a photo that is stored on its side, 32 by 16 pixels.
         let name =
             "desktop::clipboard_read::tests::a_press_pastes_the_picture_that_is_on_the_clipboard";
@@ -736,6 +742,36 @@ mod tests {
         let read = glib::MainContext::default().block_on(read);
         assert!(read.unwrap_err().contains("does not answer"));
         assert_eq!(owner.imp().0.get(), 1);
+    }
+
+    #[gtk4::test]
+    #[ignore = "requires a GTK display"]
+    #[cfg(feature = "clipboard-paste")]
+    fn a_picture_that_is_over_the_limit_only_as_a_png_is_too_large() {
+        let (width, height) = (22_360, 1000);
+        // Noise does not compress, so the PNG is the pixels and its own overhead.
+        let mut noise = 1_u64;
+        let words = std::iter::repeat_with(|| {
+            noise ^= noise << 13;
+            noise ^= noise >> 7;
+            noise ^= noise << 17;
+            noise.to_le_bytes()
+        });
+        let pixels: Vec<u8> = words.take(width * height * 3 / 8).flatten().collect();
+        let texture = gdk::MemoryTexture::new(
+            width as i32,
+            height as i32,
+            gdk::MemoryFormat::R8g8b8,
+            &glib::Bytes::from_owned(pixels),
+            width * 3,
+        );
+        let tiff = texture.save_to_tiff_bytes();
+        assert!(tiff.len() <= exact_pkg_clipboard::MAX_CLIPBOARD_BYTES);
+        let clipboard = gdk::Display::default().unwrap().clipboard();
+        let tiff = ContentProvider::for_bytes("image/tiff", &tiff);
+        clipboard.set_content(Some(&tiff)).unwrap();
+        let read = glib::MainContext::default().block_on(paste::picture(&clipboard, WAIT));
+        assert_eq!(read.unwrap_err(), "PAYLOAD_TOO_LARGE");
     }
 
     #[gtk4::test]

@@ -983,9 +983,9 @@ save it. On the web it is a `blob:` address, and on the other hosts it is below
 `app:/tmp/picked/`.
 
 A picture can have at most 64 MiB and 64 million pixels. On Linux, `image`
-[shows smaller pictures](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved), and a window keeps at most 512 MiB of
-pasted pictures. A refused paste reports one of these values in the failure's
-`code`.
+[shows smaller pictures](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved), and a window keeps at most 512
+pasted pictures and 512 MiB of them. A refused paste reports one of these
+values in the failure's `code`.
 
 | Code | Reason |
 |---|---|

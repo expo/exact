@@ -1,7 +1,7 @@
 //! Paste the copied picture as a PNG that only this window holds (LLP 1231.000 D29).
 use crate::providers::{Json, Presentation};
 use exact_linux_api::{copied_png, pasted::Pasted, pasted::Picture};
-use exact_pkg_clipboard::{sanitize_png, MAX_CLIPBOARD_BYTES, MAX_PIXELS};
+use exact_pkg_clipboard::{sanitize_png, SanitizeError, MAX_CLIPBOARD_BYTES, MAX_PIXELS};
 use futures_util::future::{select, Either};
 use gtk4::{gdk, gio, glib, prelude::*, Window};
 use serde_json::json;
@@ -11,11 +11,6 @@ use std::{future::Future, time::Duration};
 const KINDS: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
 const INVALID: &str = "INVALID_IMAGE";
 const LARGE: &str = "PAYLOAD_TOO_LARGE";
-
-enum Copied {
-    File(Vec<u8>),
-    Pixels(gdk::Texture),
-}
 
 pub(super) async fn read(
     parent: &Window,
@@ -44,45 +39,54 @@ pub(super) async fn picture(
         Some(own) => own.formats().union_serialize_mime_types(),
         None => clipboard.formats(),
     };
+    let mimes = offered.mime_types();
+    let others = mimes.iter().map(|kind| kind.as_str()).filter(|kind| {
+        let read = gdk::ContentFormats::new(&[kind]).union_deserialize_types();
+        !KINDS.contains(kind) && read.contains_type(gdk::Texture::static_type())
+    });
+    let own = KINDS
+        .into_iter()
+        .filter(|kind| offered.contain_mime_type(kind));
     let mut failure = None;
-    for kind in KINDS {
-        if !offered.contain_mime_type(kind) {
-            continue;
-        }
-        let file = bytes(clipboard, kind, wait).await?;
-        match gio::spawn_blocking(move || save(Copied::File(file))).await {
-            Ok(Err(reason)) if reason == INVALID => failure = Some(reason),
+    for kind in own.chain(others) {
+        let file = match bytes(clipboard, kind, wait).await? {
+            Ok(file) => file,
+            Err(e) => {
+                failure.get_or_insert(format!("Cannot read the clipboard: {e}"));
+                continue;
+            }
+        };
+        let decodes = KINDS.contains(&kind);
+        match gio::spawn_blocking(move || save(file, decodes)).await {
+            Ok(Err(reason)) if reason == INVALID => {
+                failure.get_or_insert(reason);
+            }
             saved => return saved.map_err(|_| INVALID)?.map(Some),
         }
     }
-    if let Some(reason) = failure {
-        return Err(reason);
-    }
-    let read = clipboard.formats().union_deserialize_types();
-    if !read.contains_type(gdk::Texture::static_type()) {
-        return Ok(None);
-    }
-    let texture = within(wait, clipboard.read_texture_future()).await?;
-    let Some(texture) = texture.map_err(|_| INVALID)? else {
-        return Ok(None);
-    };
-    let saved = gio::spawn_blocking(move || save(Copied::Pixels(texture))).await;
-    saved.map_err(|_| INVALID)?.map(Some)
+    failure.map_or(Ok(None), Err)
 }
 
-async fn bytes(clipboard: &gdk::Clipboard, kind: &str, wait: Duration) -> Result<Vec<u8>, String> {
-    let failed = |e: glib::Error| format!("Cannot read the clipboard: {e}");
+/// A read that fails leaves the other kinds to try. Silence and a file over the limit end the paste.
+async fn bytes(
+    clipboard: &gdk::Clipboard,
+    kind: &str,
+    wait: Duration,
+) -> Result<Result<Vec<u8>, glib::Error>, String> {
     let priority = glib::Priority::DEFAULT;
     let kinds = [kind];
-    let (stream, _) = within(wait, clipboard.read_future(&kinds, priority))
-        .await?
-        .map_err(failed)?;
+    let stream = match within(wait, clipboard.read_future(&kinds, priority)).await? {
+        Ok((stream, _)) => stream,
+        Err(e) => return Ok(Err(e)),
+    };
     let mut all = Vec::new();
     loop {
-        let part = within(wait, stream.read_bytes_future(1 << 18, priority)).await?;
-        let part = part.map_err(failed)?;
+        let part = match within(wait, stream.read_bytes_future(1 << 18, priority)).await? {
+            Ok(part) => part,
+            Err(e) => return Ok(Err(e)),
+        };
         if part.is_empty() {
-            return Ok(all);
+            return Ok(Ok(all));
         }
         if all.len() + part.len() > MAX_CLIPBOARD_BYTES {
             return Err(LARGE.into());
@@ -99,22 +103,21 @@ async fn within<T>(wait: Duration, read: impl Future<Output = T>) -> Result<T, S
     }
 }
 
-/// Runs off the window's thread.
-fn save(copied: Copied) -> Result<(Picture, u32, u32), String> {
-    let file = match copied {
-        Copied::File(file) => file,
-        Copied::Pixels(texture) => {
-            if texture.width() as u64 * texture.height() as u64 > MAX_PIXELS {
-                return Err(LARGE.into());
-            }
-            texture.save_to_png_bytes().to_vec()
+/// Runs off the window's thread. GDK decodes what the app does not.
+fn save(mut file: Vec<u8>, decodes: bool) -> Result<(Picture, u32, u32), String> {
+    if !decodes {
+        let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(file));
+        let texture = texture.map_err(|_| INVALID)?;
+        if texture.width() as u64 * texture.height() as u64 > MAX_PIXELS {
+            return Err(LARGE.into());
         }
-    };
-    let png = sanitize_png(&copied_png(&file)?).map_err(|_| INVALID)?;
-    // A decoded picture can be larger as a PNG than what was copied.
-    if png.len() > MAX_CLIPBOARD_BYTES {
-        return Err(LARGE.into());
+        file = texture.save_to_png_bytes().to_vec();
     }
+    // A decoded picture can be larger as a PNG than what was copied.
+    let png = sanitize_png(&copied_png(&file)?).map_err(|e| match e {
+        SanitizeError::PayloadTooLarge { .. } => LARGE,
+        _ => INVALID,
+    })?;
     let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
     let (width, height) = (side(16), side(20));
     let key = glib::uuid_string_random();

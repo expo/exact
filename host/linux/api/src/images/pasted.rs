@@ -9,6 +9,8 @@ use std::{
 };
 
 const MAX_BYTES: u64 = 512 * MIB as u64;
+/// Each picture is an open file, of which a process commonly gets 1024.
+const MAX_PICTURES: usize = 512;
 const FILE: &str = "/image.png";
 
 /// Whether `source` has the form of a pasted picture's address. A picked file ends in a number.
@@ -48,7 +50,8 @@ impl Pasted {
     /// The address for `image`, or `None` if the window holds as much as it may.
     pub fn keep(&self, key: &str, picture: Picture) -> Option<String> {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if held.values().map(|p| p.size).sum::<u64>() + picture.size > MAX_BYTES {
+        let size = held.values().map(|p| p.size).sum::<u64>() + picture.size;
+        if size > MAX_BYTES || held.len() == MAX_PICTURES {
             return None;
         }
         let name = format!("app:/tmp/picked/{key}{FILE}");
@@ -103,5 +106,18 @@ mod tests {
         assert!(pasted.keep("one", sized(MAX_BYTES)).is_some());
         assert!(pasted.keep("two", sized(1)).is_none());
         assert!(!pasted.holds("app:/tmp/picked/two/image.png"));
+    }
+
+    #[test]
+    fn a_window_keeps_open_at_most_512_pasted_pictures() {
+        let folder = tempfile::tempdir().unwrap();
+        let pasted = Pasted::default();
+        let keep = |key: usize| {
+            let key = key.to_string();
+            let picture = Picture::save(b"", folder.path(), &key).unwrap();
+            pasted.keep(&key, picture)
+        };
+        assert!((0..MAX_PICTURES).all(|key| keep(key).is_some()));
+        assert!(keep(MAX_PICTURES).is_none());
     }
 }

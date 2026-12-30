@@ -347,7 +347,20 @@ test("a press in a published app shows the picture that was copied", async () =>
         const page = await context.newPage();
         const refused = [];
         page.on("console", message => { if (message.type() === "error") refused.push(message.text()); });
-        await page.goto(origin);
+        // Safari allows a read only in the task of the press.
+        await page.addInitScript(() => {
+          let pressed = false;
+          addEventListener("click", () => {
+            pressed = true;
+            setTimeout(() => { pressed = false; });
+          }, true);
+          const read = Clipboard.prototype.read;
+          Clipboard.prototype.read = function () {
+            globalThis.readInPress = pressed;
+            return read.call(this);
+          };
+        });
+        await page.goto(origin, {waitUntil: "networkidle"});
         const copy = async (kind, content) => page.evaluate(async ([kind, content]) => {
           let blob = new Blob([content], {type: kind});
           if (kind === "image/png") {
@@ -363,6 +376,7 @@ test("a press in a published app shows the picture that was copied", async () =>
           await page.getByTestId("paste").click();
           await page.getByTestId("status").filter({hasText: status}).waitFor({timeout: 5000});
           expect(await page.getByTestId("code").textContent()).toBe(code);
+          expect(await page.evaluate(() => readInPress)).toBe(true);
         };
         await copy("text/plain", "npm run build");
         await paste("0 by 0", "");
