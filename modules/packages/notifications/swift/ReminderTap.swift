@@ -101,12 +101,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
       }
       guard let location = tap.take(in: scene) else { return }
       screen.sessions.forEach { $0.syncWindowAuthFence() }
-      if screen.sessions.isEmpty {
-        screen.restorationActivity = nil
-        screen.location = location
-      } else {
-        screen.open(location)
-      }
+      screen.open(location)
     }
   }
 }

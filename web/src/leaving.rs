@@ -147,12 +147,16 @@ pub(crate) fn held(plan: &Plan, media: bool) -> Held {
 
 /// During a patch, `gone` maps each element that leaves to its parent. A patch that throws forgets
 /// them, and drops the row identities above each, so that the next patch compares those rows again.
-const HOLD: &str = "let gone;const stay=n=>{while(gone.has(n))n=n.nextElementSibling;return n;}/*steps*/;\
+const HOLD: &str =
+    "let gone;const stay=n=>{while(gone.has(n))n=n.nextElementSibling;return n;}/*steps*/;\
 function dropGone(){for(const [node,parent]of gone??[])/*remove*/gone?.clear();}\
 function holdGone(run){const held=gone;gone=new Map();try{run();dropGone();}\
-catch(error){for(let [node,parent]of gone){node._row=null;/*restore*/for(;parent;parent=parent.parentNode)parent._rows=parent._row=null;}/*rows*/throw error;}\
+/*refused*/\
 finally{gone=held;}}\
 function patch(...args){/*join*/holdGone(()=>patchHeld(...args));}function patchHeld(";
+
+/// Only a patcher that compares a row with the last one it wrote has these identities.
+const FORGET: &str = "catch(error){for(let [node,parent]of gone){node._row=null;/*restore*/for(;parent;parent=parent.parentNode)parent._rows=parent._row=null;}/*rows*/throw error;}";
 
 /// Whether an element is in one that leaves.
 const STEPS: &str = ",isLeaving=n=>[...gone?.keys()??[]].some(node=>node.contains?.(n))";
@@ -179,6 +183,7 @@ pub(crate) fn wire(
     dom: &mut String,
     hooks: &RowHooks,
     lists: bool,
+    compares: bool,
     held: Held,
 ) -> Result<(), String> {
     // With exits, the function that owns the live children has another name.
@@ -217,7 +222,10 @@ pub(crate) fn wire(
         *dom = dom.replace(from, to);
     }
     let retire = hooks.remove_now();
-    let mut hold = HOLD.replace("function patch(", &format!("function {entry}"));
+    // A list region, and a list window that holds a leaving element, always compare rows.
+    let compares = compares || lists || held.rows;
+    let mut hold = HOLD.replace("/*refused*/", pick(compares, FORGET));
+    hold = hold.replace("function patch(", &format!("function {entry}"));
     if lists {
         *dom = dom
             .replace("patch(unit,row.children", "patchHeld(unit,row.children")
@@ -241,7 +249,9 @@ pub(crate) fn wire(
         hold.insert_str(0, HOLD_RANGE);
         hold.patch("/*remove*/", &format!("if(parent){retire}"))?;
     } else {
-        hold.patch("/*restore*/", "")?;
+        if compares {
+            hold.patch("/*restore*/", "")?;
+        }
         hold.patch("/*remove*/", &retire)?;
     }
     // With exits, the copies take their places after the walk, so the elements leave before that.
@@ -251,7 +261,9 @@ pub(crate) fn wire(
         pick(join, "if(args[0]===r&&gone)return patchHeld(...args);"),
     )?;
     hold.patch("/*steps*/", pick(held.steps, STEPS))?;
-    hold.patch("/*rows*/", pick(held.rows, UNDO_ROWS))?;
+    if compares {
+        hold.patch("/*rows*/", pick(held.rows, UNDO_ROWS))?;
+    }
     if held.rows {
         hold.insert_str(0, HOLD_ROWS);
         let leave = if lists {
