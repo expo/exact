@@ -5641,6 +5641,12 @@ To run a worker of the app’s `modules/web`, write `import { moduleURL } from "
 and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
 `new URL("./model.bin", import.meta.url)` names the file beside it.
 
+A web provider can also import a `.wasm` file, its own or one of an SDK. The
+import gives the file's address relative to the provider, so make it absolute
+before use: `import file from "./codec.wasm"`, then
+`fetch(new URL(file, import.meta.url))`. The site publishes the file beside the
+provider.
+
 In TypeScript, an editor needs a declaration of `exact:modules`. Put it beside
 the provider, in `modules/viewer/web/exact-modules.d.ts`:
 

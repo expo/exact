@@ -453,6 +453,14 @@ impl Binding {
         first.map_or(0, |word| self.resolve(word))
     }
 
+    /// The side of the box, 1 to 4 for top, bottom, left and right or 0, and what lies along the
+    /// box: 0 for its middle, the side toward which the menu extends from the opposite edge, or
+    /// that side plus 4 in a corner.
+    pub fn sides(&self) -> [u32; 2] {
+        let area = crate::anchors::area(self.area.name(), self.rtl);
+        [area & 7, area >> 3]
+    }
+
     /// Try the opposite side before shifting the menu inside the window.
     pub fn place(
         &self,
