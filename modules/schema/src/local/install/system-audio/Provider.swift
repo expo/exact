@@ -5,6 +5,7 @@ import ExactAppModules
 import ExactModules
 import Foundation
 import UniformTypeIdentifiers
+import os
 
 struct Take: Sendable {
   let url: URL
@@ -14,6 +15,11 @@ struct Take: Sendable {
 protocol Recorder: Sendable {
   @available(macOS 14.2, *)
   func start(_ pid: pid_t) async throws
+  @available(macOS 14.2, *)
+  func open(_ pid: pid_t) async throws
+  func read() async -> ProcessAudioRead
+  func close() async throws -> Bool
+  func abandon() async
   func stop() async throws -> Take
   func destroy() async
 }
@@ -34,6 +40,39 @@ final class SystemAudioModule: ExactModule {
     try Task.checkCancellation()
   }
 
+  private func process(_ value: Double) throws -> pid_t {
+    guard let pid = pid_t(exactly: value), pid > 0, pid != getpid() else {
+      throw refusal("Choose the PID of another process playing audio.")
+    }
+    return pid
+  }
+
+  func openProcessAudio(
+    context: CallContext, args: LocalSystemAudio_OpenProcessAudioArgs
+  ) async throws -> Bool {
+    try checkLive()
+    guard #available(macOS 14.2, *) else {
+      throw refusal("Process audio needs macOS 14.2 or later.")
+    }
+    try await recorder.open(process(args.pid))
+    if case .closed = state { throw CancellationError() }
+    return true
+  }
+
+  func readProcessAudio(
+    context: CallContext, args: LocalSystemAudio_ReadProcessAudioArgs
+  ) async throws -> ProcessAudioRead {
+    try checkLive()
+    return await recorder.read()
+  }
+
+  func closeProcessAudio(
+    context: CallContext, args: LocalSystemAudio_CloseProcessAudioArgs
+  ) async throws -> Bool {
+    try checkLive()
+    return try await recorder.close()
+  }
+
   func startProcessRecording(
     context: CallContext, args: LocalSystemAudio_StartProcessRecordingArgs
   ) async throws -> Bool {
@@ -45,9 +84,7 @@ final class SystemAudioModule: ExactModule {
     guard #available(macOS 14.2, *) else {
       throw refusal("Process recording needs macOS 14.2 or later.")
     }
-    guard let pid = pid_t(exactly: args.pid), pid > 0, pid != getpid() else {
-      throw refusal("Choose the PID of another process playing audio.")
-    }
+    let pid = try process(args.pid)
     let setup = Task { [recorder] in try await recorder.start(pid) }
     state = .starting(setup)
     let result = await withTaskCancellationHandler {
@@ -61,7 +98,7 @@ final class SystemAudioModule: ExactModule {
     state = .recording
     if Task.isCancelled {
       state = .stopping
-      await recorder.destroy()
+      await recorder.abandon()
       if case .stopping = state { state = .idle }
       throw CancellationError()
     }
@@ -136,16 +173,14 @@ final class SystemAudioModule: ExactModule {
     let previous = state
     state = .closed
     switch previous {
-    case .idle: discard()
-    case .starting(let setup):
-      setup.cancel()
-      Task { [recorder] in
-        _ = await setup.result
-        await recorder.destroy()
-      }
-    case .recording: Task { [recorder] in await recorder.destroy() }
+    case .closed: return
+    case .starting(let setup): setup.cancel()
     case .stopping: panel?.cancel(nil)
-    case .closed: break
+    case .idle, .recording: discard()
+    }
+    Task { [recorder] in
+      if case .starting(let setup) = previous { _ = await setup.result }
+      await recorder.destroy()
     }
   }
 }
@@ -162,10 +197,15 @@ private func check(_ status: OSStatus, _ operation: String) throws {
 
 // Serialize setup and teardown off the main actor, including a stop during a permission prompt.
 private actor ProcessRecorder: Recorder {
-  private var tap = AudioObjectID(kAudioObjectUnknown)
-  private var device = AudioObjectID(kAudioObjectUnknown)
-  private var callback: AudioDeviceIOProcID?
+  private let tap: any Tap
+  private var watch: DispatchSourceProcess?
+  private var consumers: Consumers?
   private var output: RecordingFile?
+  private var meter: Meter?
+  private var teardown = noErr
+  private var closed = false
+
+  init(tap: sending any Tap = ProcessTap()) { self.tap = tap }
 
   @available(macOS 14.2, *)
   static func source(_ process: AudioObjectID) -> CATapDescription {
@@ -177,9 +217,182 @@ private actor ProcessRecorder: Recorder {
   }
 
   @available(macOS 14.2, *)
-  func start(_ pid: pid_t) throws {
-    guard output == nil else { throw ModuleCallError.busy(resource: "process audio") }
+  private func join(_ pid: pid_t, attach: (Consumers) throws -> Void) throws {
     try Task.checkCancellation()
+    guard !closed else { throw CancellationError() }
+    if let consumers {
+      guard consumers.pid == pid else { throw ModuleCallError.busy(resource: "process audio") }
+      try attach(consumers)
+      return
+    }
+    guard meter == nil && output == nil else {
+      throw refusal("The process exited. Close the track and stop any recording first.")
+    }
+    let id = UUID()
+    let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit)
+    watch.setEventHandler { [weak self] in
+      Task { await self?.exited(id) }
+    }
+    self.watch = watch
+    watch.activate()
+    do {
+      let format = try tap.connect(pid)
+      let sink = Consumers(pid: pid, id: id, format: format)
+      try Task.checkCancellation()
+      try attach(sink)
+      consumers = sink
+      try tap.run(sink)
+      teardown = noErr
+    } catch {
+      disconnect()
+      meter = nil
+      output = nil
+      throw error
+    }
+  }
+
+  private func exited(_ id: UUID) {
+    guard consumers?.id == id else { return }
+    disconnect()
+  }
+
+  private func disconnect() {
+    guard let watch else { return }
+    watch.cancel()
+    self.watch = nil
+    teardown = tap.disconnect()
+    consumers?.setFile(nil)
+    consumers?.setMeter(nil)
+    consumers = nil
+  }
+
+  @available(macOS 14.2, *)
+  func start(_ pid: pid_t) throws {
+    guard output == nil else { throw ModuleCallError.busy(resource: "recording") }
+    try join(pid) { sink in
+      output = try RecordingFile(sink.format)
+      sink.setFile(output)
+    }
+    if Task.isCancelled {
+      abandon()
+      throw CancellationError()
+    }
+  }
+
+  @available(macOS 14.2, *)
+  func open(_ pid: pid_t) throws {
+    guard meter == nil else { throw ModuleCallError.busy(resource: "meter") }
+    try join(pid) { sink in
+      guard sink.format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+        sink.format.mBitsPerChannel == 32
+      else { throw refusal("Meter needs Float32 audio.") }
+      meter = Meter()
+      sink.setMeter(meter)
+    }
+    if Task.isCancelled {
+      _ = try close()
+      throw CancellationError()
+    }
+  }
+
+  func read() -> ProcessAudioRead {
+    guard let meter else { return ProcessAudioRead(peak: 0, state: "closed") }
+    return ProcessAudioRead(peak: meter.take(), state: consumers == nil ? "process-exited" : "live")
+  }
+
+  func close() throws -> Bool {
+    guard meter != nil else { return false }
+    meter = nil
+    consumers?.setMeter(nil)
+    if output == nil {
+      disconnect()
+      try check(teardown, "release process audio")
+    }
+    return true
+  }
+
+  func abandon() {
+    consumers?.setFile(nil)
+    output = nil
+    if meter == nil { disconnect() }
+  }
+
+  func stop() throws -> Take {
+    guard let file = output else { throw refusal("Start a process recording first.") }
+    abandon()
+    return try file.finish(teardown: teardown)
+  }
+
+  func destroy() {
+    closed = true
+    disconnect()
+    meter = nil
+    output = nil
+  }
+}
+
+// The callback borrows the input only for this call. Reading a level never locks the file.
+private final class Consumers: @unchecked Sendable {
+  let pid: pid_t
+  let id: UUID
+  let format: AudioStreamBasicDescription
+  private let file = OSAllocatedUnfairLock<RecordingFile?>(uncheckedState: nil)
+  private let meter = OSAllocatedUnfairLock<Meter?>(uncheckedState: nil)
+
+  init(pid: pid_t, id: UUID, format: AudioStreamBasicDescription) {
+    self.pid = pid
+    self.id = id
+    self.format = format
+  }
+
+  func setFile(_ value: RecordingFile?) { file.withLockUnchecked { $0 = value } }
+  func setMeter(_ value: Meter?) { meter.withLockUnchecked { $0 = value } }
+
+  func append(_ input: UnsafePointer<AudioBufferList>) {
+    _ = file.withLockIfAvailableUnchecked { $0?.append(input) }
+    _ = meter.withLockIfAvailableUnchecked { $0?.append(input) }
+  }
+}
+
+private final class Meter {
+  private let lock = NSLock()
+  private var peak: Float = 0
+
+  func append(_ input: UnsafePointer<AudioBufferList>) {
+    let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+    var value: Float = 0
+    for buffer in list {
+      guard let data = buffer.mData else { continue }
+      let samples = data.assumingMemoryBound(to: Float.self)
+      for i in 0..<(Int(buffer.mDataByteSize) / 4) { value = max(value, abs(samples[i])) }
+    }
+    guard lock.try() else { return }
+    peak = max(peak, value)
+    lock.unlock()
+  }
+
+  func take() -> Double {
+    lock.withLock {
+      defer { peak = 0 }
+      return Double(peak)
+    }
+  }
+}
+
+private protocol Tap {
+  @available(macOS 14.2, *)
+  func connect(_ pid: pid_t) throws -> AudioStreamBasicDescription
+  func run(_ sink: Consumers) throws
+  func disconnect() -> OSStatus
+}
+
+private final class ProcessTap: Tap {
+  private var tap = AudioObjectID(kAudioObjectUnknown)
+  private var device = AudioObjectID(kAudioObjectUnknown)
+  private var callback: AudioDeviceIOProcID?
+
+  @available(macOS 14.2, *)
+  func connect(_ pid: pid_t) throws -> AudioStreamBasicDescription {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
       mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
@@ -192,50 +405,37 @@ private actor ProcessRecorder: Recorder {
         &selected, &size, &process) == noErr, process != kAudioObjectUnknown
     else { throw refusal("Choose a running process that has opened audio.") }
 
-    let description = Self.source(process)
-    do {
-      try check(AudioHardwareCreateProcessTap(description, &tap), "tap the selected process")
-      let settings: [String: Any] = [
-        kAudioAggregateDeviceNameKey: description.name,
-        kAudioAggregateDeviceUIDKey: UUID().uuidString,
-        kAudioAggregateDeviceIsPrivateKey: true,
-        kAudioAggregateDeviceTapAutoStartKey: true,
-        kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString]],
-      ]
-      try check(
-        AudioHardwareCreateAggregateDevice(settings as CFDictionary, &device),
-        "create a private recording device")
-      var format = AudioStreamBasicDescription()
-      size = UInt32(MemoryLayout.size(ofValue: format))
-      address.mSelector = kAudioTapPropertyFormat
-      try check(
-        AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &format),
-        "read the tap format")
-      let file = try RecordingFile(format)
-      output = file
-      try check(
-        AudioDeviceCreateIOProcIDWithBlock(&callback, device, nil) {
-          @Sendable _, input, _, _, _ in file.append(input)
-        }, "connect the recorder")
-      try check(
-        AudioDeviceStart(device, callback), "start capture. Check System Audio Recording access")
-      try Task.checkCancellation()
-    } catch {
-      _ = disconnect()
-      throw error
-    }
+    let description = ProcessRecorder.source(process)
+    try check(AudioHardwareCreateProcessTap(description, &tap), "tap the selected process")
+    let settings: [String: Any] = [
+      kAudioAggregateDeviceNameKey: description.name,
+      kAudioAggregateDeviceUIDKey: UUID().uuidString,
+      kAudioAggregateDeviceIsPrivateKey: true,
+      kAudioAggregateDeviceTapAutoStartKey: true,
+      kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString]],
+    ]
+    try check(
+      AudioHardwareCreateAggregateDevice(settings as CFDictionary, &device),
+      "create a private recording device")
+    var format = AudioStreamBasicDescription()
+    size = UInt32(MemoryLayout.size(ofValue: format))
+    address.mSelector = kAudioTapPropertyFormat
+    try check(
+      AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &format),
+      "read the tap format")
+    return format
   }
 
-  func stop() throws -> Take {
-    guard let file = output else { throw refusal("Start a process recording first.") }
-    return try file.finish(teardown: disconnect())
+  func run(_ sink: Consumers) throws {
+    try check(
+      AudioDeviceCreateIOProcIDWithBlock(&callback, device, nil) {
+        @Sendable _, input, _, _, _ in sink.append(input)
+      }, "connect the recorder")
+    try check(
+      AudioDeviceStart(device, callback), "start capture. Check System Audio Recording access")
   }
 
-  func destroy() {
-    _ = disconnect()
-  }
-
-  private func disconnect() -> OSStatus {
+  func disconnect() -> OSStatus {
     var status = noErr
     if let callback {
       status = AudioDeviceStop(device, callback)
@@ -253,16 +453,14 @@ private actor ProcessRecorder: Recorder {
       if status == noErr { status = result }
       tap = AudioObjectID(kAudioObjectUnknown)
     }
-    output = nil
     return status
   }
 }
 
-// A failed disconnect can leave callbacks in flight. Never block the audio thread.
-private final class RecordingFile: @unchecked Sendable {
+// Detach under the file lock before finishing, even if Core Audio fails to disconnect.
+private final class RecordingFile {
   let url = FileManager.default.temporaryDirectory.appendingPathComponent(
     UUID().uuidString + ".caf")
-  private let lock = NSLock()
   private let stride: UInt32
   private var file: ExtAudioFileRef?
   private var status = noErr
@@ -292,8 +490,6 @@ private final class RecordingFile: @unchecked Sendable {
   }
 
   func append(_ buffers: UnsafePointer<AudioBufferList>) {
-    guard lock.try() else { return }
-    defer { lock.unlock() }
     guard let file else { return }
     let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: buffers))
     guard !list.isEmpty else { return }
@@ -308,8 +504,6 @@ private final class RecordingFile: @unchecked Sendable {
   }
 
   func finish(teardown: OSStatus) throws -> Take {
-    lock.lock()
-    defer { lock.unlock() }
     try check(status, "write the recording")
     guard received else {
       throw refusal("No audio buffers arrived. Check the process and capture permission.")

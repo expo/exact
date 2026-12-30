@@ -52,6 +52,10 @@ import AVFoundation
   var resume: CheckedContinuation<Void, Never>?
   var stops = 0
   var closed = false
+  func open(_ pid: pid_t) async throws { fatalError() }
+  func read() async -> ProcessAudioRead { fatalError() }
+  func close() async throws -> Bool { fatalError() }
+  func abandon() async { closed = true }
   var status = noErr
   func start(_ pid: pid_t) async throws {
     await withCheckedContinuation { resume = $0 }
@@ -66,6 +70,34 @@ import AVFoundation
 
 struct LocalSystemAudio_DiscardProcessRecordingArgs {}
 struct CallContext {}
+struct LocalSystemAudio_OpenProcessAudioArgs { let pid: Double }
+struct LocalSystemAudio_ReadProcessAudioArgs {}
+struct LocalSystemAudio_CloseProcessAudioArgs {}
+struct ProcessAudioRead: Sendable {
+  let peak: Double
+  let state: String
+}
+
+private final class TestTap: Tap, @unchecked Sendable {
+  var starts = 0
+  private let disconnects = OSAllocatedUnfairLock(initialState: 0)
+  var stops: Int { disconnects.withLock { $0 } }
+  var sink: Consumers?
+  var duringSetup: (@Sendable () -> Void)?
+  func connect(_ pid: pid_t) throws -> AudioStreamBasicDescription {
+    starts += 1
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+    return withExtendedLifetime(format) { format.streamDescription.pointee }
+  }
+  func run(_ sink: Consumers) throws {
+    self.sink = sink
+    duringSetup?()
+  }
+  func disconnect() -> OSStatus {
+    disconnects.withLock { $0 += 1 }
+    return noErr
+  }
+}
 struct LocalSystemAudio_StartProcessRecordingArgs { let pid: Double }
 struct LocalSystemAudio_StopProcessRecordingArgs {}
 enum ModuleCallError: Error {
@@ -185,9 +217,130 @@ enum ModuleCallError: Error {
       precondition(!FileManager.default.fileExists(atPath: capture.url.path))
     }
   }
+  @MainActor @available(macOS 14.2, *)
+  static func duringSetup() async throws {
+    for destroy in [false, true] {
+      let module = SystemAudioModule()
+      let tap = TestTap()
+      let recorder = ProcessRecorder(tap: tap)
+      module.recorder = recorder
+      let resume = DispatchSemaphore(value: 0)
+      let pid = Double(getppid())
+      let began = OSAllocatedUnfairLock(initialState: false)
+      tap.duringSetup = {
+        began.withLock { $0 = true }
+        precondition(resume.wait(timeout: .now() + 20) == .success)
+      }
+      let opening = Task {
+        if destroy {
+          return try await module.openProcessAudio(context: .init(), args: .init(pid: pid))
+        }
+        return try await module.startProcessRecording(context: .init(), args: .init(pid: pid))
+      }
+      await wait { began.withLock { $0 } }
+      if destroy {
+        module.destroy()
+        resume.signal()
+        guard case .failure(is CancellationError) = await opening.result else {
+          fatalError("Opened a track after session close")
+        }
+      } else {
+        Task { @MainActor in resume.signal() }
+        _ = try await module.openProcessAudio(context: .init(), args: .init(pid: pid))
+        _ = try await opening.value
+        module.destroy()
+      }
+      await wait { tap.stops > 0 }
+      precondition(tap.starts == 1 && tap.stops == 1)
+    }
+  }
+
+  @MainActor @available(macOS 14.2, *)
+  static func sharing() async throws {
+    for first in ["meter", "file", "exit"] {
+      let module = SystemAudioModule()
+      let child = Process()
+      let pipe = Pipe()
+      child.standardInput = pipe
+      child.executableURL = URL(fileURLWithPath: "/bin/cat")
+      try child.run()
+      defer { try? pipe.fileHandleForWriting.close() }
+      let pid = Double(child.processIdentifier)
+      let tap = TestTap()
+      module.recorder = ProcessRecorder(tap: tap)
+      func read() async throws -> ProcessAudioRead {
+        try await module.readProcessAudio(context: .init(), args: .init())
+      }
+      func close() async throws {
+        _ = try await module.closeProcessAudio(context: .init(), args: .init())
+      }
+      func open() async throws {
+        _ = try await module.openProcessAudio(context: .init(), args: .init(pid: pid))
+      }
+      if first != "file" { try await open() }
+      if first == "meter" {
+        do {
+          _ = try await module.startProcessRecording(
+            context: .init(), args: .init(pid: Double(Int32.max)))
+          fatalError("Joined another process")
+        } catch ModuleCallError.busy {}
+      }
+      _ = try await module.startProcessRecording(context: .init(), args: .init(pid: pid))
+      if first == "file" { try await open() }
+      precondition(tap.starts == 1)
+      let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 64)!
+      buffer.frameLength = 64
+      for i in 0..<64 {
+        buffer.floatChannelData![0][i] = 0
+        buffer.floatChannelData![1][i] = -0.75
+      }
+      tap.sink!.append(buffer.audioBufferList)
+      let level = try await read()
+      precondition(level.state == "live" && level.peak == 0.75)
+      let quiet = try await read()
+      precondition(quiet.state == "live" && quiet.peak == 0)
+      if first == "meter" {
+        try await close()
+        precondition(tap.stops == 0)
+        tap.sink!.append(buffer.audioBufferList)
+      } else if first == "exit" {
+        try pipe.fileHandleForWriting.close()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while try await read().state != "process-exited" {
+          precondition(ContinuousClock.now < deadline)
+          await Task.yield()
+        }
+        precondition(tap.stops == 1)
+        tap.sink!.append(buffer.audioBufferList)
+      }
+      let save = Task { try await module.stopProcessRecording(context: .init(), args: .init()) }
+      await wait { module.sheet != nil }
+      if first == "file" {
+        precondition(tap.stops == 0)
+        tap.sink!.append(buffer.audioBufferList)
+        let next = try await read()
+        precondition(next.peak == 0.75)
+      }
+      try await close()
+      precondition(tap.stops == 1)
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+        UUID().uuidString + ".caf")
+      defer { try? FileManager.default.removeItem(at: url) }
+      module.sheet!.url = url
+      module.sheet!.answer!(.OK)
+      _ = try await save.value
+      let file = try AVAudioFile(forReading: url)
+      precondition(file.length == (first == "meter" ? 128 : 64))
+      module.destroy()
+    }
+  }
+
   static func main() async throws {
     guard #available(macOS 14.2, *) else { return }
     try await lifecycle()
+    try await duringSetup()
+    try await sharing()
     let source = ProcessRecorder.source(37)
     precondition(source.processes == [37] && !source.isExclusive && source.isPrivate)
     if #available(macOS 26, *) { precondition(!source.isProcessRestoreEnabled) }
