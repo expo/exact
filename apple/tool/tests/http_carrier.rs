@@ -259,23 +259,17 @@ fn app_rs_http_links_sender_without_js_engine() -> Result<()> {
     )?;
     fs::write(
         app.path().join("app.rs"),
-        r#"use exact_app::{http, Answering, App, Table, Value};
-use std::rc::Rc;
+        r#"use exact_app::{http, Error};
 
-struct RsHttp;
+#[derive(Default)]
+struct App;
 
-exact_app::export!(RsHttp: fetchOne);
+exact_app::export!(App: fetchOne);
 
-impl App for RsHttp {
-    fn open(_: bool) -> Self {
-        RsHttp
-    }
-
-    fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
-        Box::pin(async {
-            let reply = http::get("https://api.example.test/ok").send().await?;
-            Ok(Value::Text(String::from_utf8_lossy(&reply.body).into_owned()))
-        })
+impl App {
+    async fn fetch_one(&self) -> Result<String, Error> {
+        let reply = http::get("https://api.example.test/ok").send().await?;
+        Ok(String::from_utf8_lossy(&reply.body).into_owned())
     }
 }
 "#,
