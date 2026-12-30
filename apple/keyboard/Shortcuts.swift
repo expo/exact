@@ -15,6 +15,7 @@ struct Shortcut {
     "f10": UIKeyCommand.f10, "f11": UIKeyCommand.f11, "f12": UIKeyCommand.f12,
   ]
   let input: String
+  let physical: Bool
   var flags: UIKeyModifierFlags = []
 
   var id: String { "\(flags.rawValue):\(input)" }
@@ -30,7 +31,8 @@ struct Shortcut {
   }
 
   init?(_ chord: Substring) {
-    var token = chord.lowercased()
+    physical = chord.hasPrefix("Physical+")
+    var token = (physical ? chord.dropFirst("Physical+".count) : chord).lowercased()
     if token == "+" || token.hasSuffix("++") { token = token.dropLast() + "plus" }
     let parts = token.split(separator: "+", omittingEmptySubsequences: false)
     guard let key = parts.last, let value = key.count == 1 ? String(key) : Self.named[String(key)]
@@ -130,9 +132,11 @@ extension ScreenController {
       }
     }
     return keys.map { key in
-      UIKeyCommand(
+      let command = UIKeyCommand(
         title: "", action: #selector(ScreenController.activateShortcut), input: key.input,
         modifierFlags: key.flags, propertyList: [key.id, buttons[key.id]!] as [Any])
+      if key.physical { command.allowsAutomaticMirroring = false }
+      return command
     }
   }
 
@@ -265,6 +269,7 @@ private struct MenuPlacement: Equatable {
       let command = UIKeyCommand(
         title: primary == nil ? scene.name(id) : "", action: action, input: key.input,
         modifierFlags: key.flags, propertyList: target)
+      if key.physical { command.allowsAutomaticMirroring = false }
       if primary == nil { primary = command } else { secondary.append(command) }
     }
     return primary ?? UICommand(title: scene.name(id), action: action, propertyList: target)

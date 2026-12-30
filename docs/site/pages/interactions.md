@@ -165,6 +165,16 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
 
+On iPhone, iPad and Mac, leave navigation shortcuts automatic. For a command that moves something in a physical direction, start the chord with `Physical+`. Use the same literal in `formatShortcut`.
+
+```text
+column direction=(arabic ? "rtl" : "ltr"):
+  button "Back" aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[") press=back
+  button "Move Left" aria-keyshortcuts="Physical+Mod+ArrowLeft" title=formatShortcut("Physical+Mod+ArrowLeft") press=moveLeft
+```
+
+When the page turns right to left, Back changes from ⌘[ to ⌘]. Move Left stays ⌘←. The system still adapts the keys to the keyboard layout. Put `Physical+` on each alternative that should stay fixed. Other hosts accept the prefix and ignore it.
+
 On the web, macOS, Linux, Windows and Android, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus. A chord with Command or Control, such as `Mod+Enter` or `Mod+K`, does. On the web, a field keeps the chords that edit it: Command or Control with A, C, V, X, Y or Z, an arrow, Home, End, Page Up, Page Down, Backspace, Delete or Insert.
 
 On iPhone and iPad, an arrow, Space or Return presses its button before the page scrolls. While a person edits a text field, these keys go to the field.

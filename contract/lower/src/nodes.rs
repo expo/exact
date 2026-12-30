@@ -387,6 +387,11 @@ impl Lowerer<'_> {
         let control_size =
             self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
+        if matches!(self.cx.shortcut_platform, Some("ios" | "macos")) {
+            if let Some(dir) = expanded.iter().rev().find(|a| a.name == "direction") {
+                self.shortcut_direction = Some(std::rc::Rc::new(dir.value.clone()));
+            }
+        }
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
                 if self.has_form_controls(children) {

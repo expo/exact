@@ -148,6 +148,9 @@ fn the_target_sets_the_command_key_in_button_and_link_plans() {
   view:
     column -exact-menu-keys="close-window=Shift+Mod+W":
       button "Run" aria-keyshortcuts="Mod+K"
+      column direction="rtl":
+        button "Left" aria-keyshortcuts="Physical+Mod+[ Mod+ArrowLeft"
+        text formatShortcut("Physical+Mod+[") title=formatShortcut("Mod+ArrowLeft")
       text formatShortcut("Mod+Shift+O") title=formatShortcut("Mod+Shift+O")
       link "Help" href="https://example.com" aria-keyshortcuts="Shift+Mod+Plus /"
 "#,
@@ -173,20 +176,29 @@ fn the_target_sets_the_command_key_in_button_and_link_plans() {
             .collect();
         assert_eq!(
             values,
-            [format!("{key}+K"), format!("Shift+{key}+Plus /")],
+            [
+                format!("{key}+K"),
+                if key == "Meta" {
+                    "Physical+Meta+[ Physical+Meta+ArrowRight".into()
+                } else {
+                    "Control+[ Control+ArrowLeft".into()
+                },
+                format!("Shift+{key}+Plus /")
+            ],
             "{host}"
         );
-        let title = plan
+        let titles: Vec<_> = plan
             .bindings
             .iter()
-            .find(|b| b.is_prop(PropId::Title))
-            .unwrap();
+            .filter(|b| b.is_prop(PropId::Title))
+            .map(|b| literal_string(&plan, b.expr).unwrap())
+            .collect();
         assert_eq!(
-            literal_string(&plan, title.expr).unwrap(),
-            if key == "Meta" {
-                "⇧⌘O"
-            } else {
-                "Ctrl+Shift+O"
+            titles,
+            match host {
+                "ios" | "macos" => ["⌘→", "⇧⌘O"],
+                "windows" => ["Ctrl+Left arrow", "Ctrl+Shift+O"],
+                _ => ["Ctrl+Left", "Ctrl+Shift+O"],
             }
         );
         let menu = plan

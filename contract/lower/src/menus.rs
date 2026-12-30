@@ -222,6 +222,7 @@ pub(crate) fn shortcut(
 ) -> Result<(), LowerError> {
     if let Expr::Str(text, span) = value {
         for chord in text.split_whitespace() {
+            let chord = chord.strip_prefix("Physical+").unwrap_or(chord);
             let why = contract_analyze::split_chord(chord, "Mod").err();
             if let Some(why) = why.or_else(|| gamepad(chord, host)) {
                 return err(
@@ -242,6 +243,9 @@ pub(crate) fn shortcut(
                     *span,
                 );
             }
+        }
+        if !matches!(host, Some("ios" | "macos")) && text.contains("Physical+") {
+            *text = text.replace("Physical+", "");
         }
         if let Some(key) = command.filter(|_| text.contains("Mod+")) {
             *text = text.replace("Mod+", &format!("{key}+"));
@@ -1314,5 +1318,99 @@ impl Lowerer<'_> {
                 arms.pop();
             }
         }
+    }
+}
+
+// AppKit and UIKit mirror these pairs in the system direction. A page can
+// change direction independently, so resolve its pairs before indexing them.
+fn opposite(chord: &str) -> Option<String> {
+    if chord.starts_with("Physical+") {
+        return None;
+    }
+    let key = chord.rsplit('+').next()?;
+    let other = match key {
+        "[" => "]",
+        "]" => "[",
+        "{" => "}",
+        "}" => "{",
+        "(" => ")",
+        ")" => "(",
+        "<" => ">",
+        ">" => "<",
+        "ArrowLeft" => "ArrowRight",
+        "ArrowRight" => "ArrowLeft",
+        _ => return None,
+    };
+    Some(format!("{}{other}", &chord[..chord.len() - key.len()]))
+}
+
+impl Lowerer<'_> {
+    /// Emit a binding or its label from the same pair of effective chords.
+    pub(super) fn directional_shortcut(
+        &mut self,
+        asm: &mut exact_plan::asm::Asm,
+        text: &str,
+        label: Option<&str>,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<bool, LowerError> {
+        use exact_plan::Opcode;
+        if !text.split_whitespace().any(|c| opposite(c).is_some()) {
+            return Ok(false);
+        }
+        let render = |rtl: bool| {
+            if let Some(host) = label {
+                let flipped = rtl.then(|| opposite(text)).flatten();
+                return exact_stdlib::shortcut::label(flipped.as_deref().unwrap_or(text), host);
+            }
+            text.split_whitespace()
+                .map(|c| match opposite(c) {
+                    Some(other) => format!("Physical+{}", if rtl { &other } else { c }),
+                    None => c.to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        if let Some(direction) = self.shortcut_direction.take() {
+            if let Expr::Str(word, _) = direction.as_ref() {
+                asm.str(self.b.str(&render(word == "rtl")));
+                self.shortcut_direction = Some(direction);
+                return Ok(true);
+            }
+            // The direction expression may itself call formatShortcut.
+            crate::expr::compile(self, asm, &direction, scope, locals)?;
+            self.shortcut_direction = Some(direction);
+            asm.str(self.b.str("rtl")).simple(Opcode::Eq);
+        } else if let Some(strings) = &self.types.shapes.strings {
+            let direction = icu_locale::LocaleDirectionality::new_extended();
+            let rtl: Vec<_> = strings
+                .tables
+                .keys()
+                .filter(|name| {
+                    name.parse::<icu_locale::Locale>()
+                        .ok()
+                        .is_some_and(|locale| direction.is_right_to_left(&locale.id))
+                })
+                .cloned()
+                .collect();
+            if rtl.is_empty() {
+                return Ok(false);
+            }
+            let slot = self.locale_slot()?;
+            for name in &rtl {
+                asm.str(self.b.str(name));
+            }
+            asm.list(crate::expr::members(rtl.len(), self.root.span)?)
+                .load_slot(slot)
+                .call(exact_plan::Stdlib::Includes);
+        } else {
+            return Ok(false);
+        }
+        let (ltr, end) = (asm.label(), asm.label());
+        asm.jump_if_false(ltr)
+            .str(self.b.str(&render(true)))
+            .jump(end);
+        asm.place(ltr).str(self.b.str(&render(false))).place(end);
+        Ok(true)
     }
 }

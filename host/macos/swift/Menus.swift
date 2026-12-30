@@ -170,6 +170,7 @@ struct MacProjectedMenuItem: Equatable {
   let checked: Bool
   let startsSection: Bool
   let toolTip: String?
+  var physical = false
   var inDock = false
   var inSearch = false
   var inStatusBar: Bool { menuTitle == nil && !inDock && !inSearch }
@@ -178,7 +179,8 @@ struct MacProjectedMenuItem: Equatable {
   func sameCommand(as other: Self) -> Bool {
     nodeId == other.nodeId && generation == other.generation
       && menuTitle == other.menuTitle && startsSection == other.startsSection
-      && chord == other.chord && isDefaultSettings == other.isDefaultSettings
+      && physical == other.physical && chord == other.chord
+      && isDefaultSettings == other.isDefaultSettings
   }
 }
 
@@ -462,6 +464,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         let item = NSMenuItem(
           title: entry.title, action: #selector(handleProjectedMenuItem(_:)),
           keyEquivalent: "")
+        if entry.physical { item.allowsAutomaticKeyEquivalentMirroring = false }
         item.keyEquivalentModifierMask = entry.chord?.modifiers ?? []
         item.target = self
         item.tag = Int(entry.nodeId)
