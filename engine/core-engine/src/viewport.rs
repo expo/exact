@@ -403,6 +403,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// The size of the current content for a host that places the view in a layout of its own.
+    /// It runs no turn of the plan and changes neither the layout nor the revision. A positive
+    /// width answers the height at that width, in points. Zero answers the least width at which
+    /// the content fits, and infinity the width at which it does not wrap.
+    ///
+    /// `None` before the session is open and for a width that no window can have.
+    pub fn measure_view(&mut self, width: f32) -> Option<f32> {
+        let mut points = self.window.layout_env().viewport;
+        let fit = [0., f32::INFINITY].iter().position(|&end| end == width);
+        if fit.is_none() {
+            points[0] = width;
+        }
+        let space = Constraints::from_points(points[0], points[1])?;
+        let linked = self.admitted.links().styles;
+        let linked = linked.is_some_and(|style| style.insets.is_some());
+        let env = (linked && self.window.env.is_some()).then(|| LayoutEnv {
+            viewport: points,
+            ..self.window.layout_env()
+        });
+        let roots = &self.view.sites.roots;
+        let session = self.session.as_mut().filter(|_| !roots.is_empty())?;
+        let fit = fit.map(|at| at == 0);
+        let size = session.measure_roots(roots, space, points, env, fit).ok()?;
+        Some(size[usize::from(fit.is_none())] as f32 / 64.)
+    }
+
     fn resize_inputs(&mut self, viewport: Viewport) -> Option<(Constraints, BodyFont)> {
         let (next, body) = sample(viewport)
             .inspect_err(|&key| self.log.resize_refused = Some(key))

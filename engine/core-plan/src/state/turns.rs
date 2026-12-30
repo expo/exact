@@ -271,6 +271,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             _ => CoreVerdict::Refused(RefusalCause::Fault(CoreFault::InvalidPlan)),
         })
     }
+    /// Lay the mounted boxes out in another viewport and read the largest size of a root in 1/64
+    /// px. A `fit` takes the width from the content: the least if `true`, else the widest. The
+    /// session keeps its layout, and the plan does not see the other viewport.
+    pub fn measure_roots(
+        &mut self,
+        roots: &[SlotId],
+        space: Constraints,
+        points: [f32; 2],
+        env: Option<exact_core::layout_seam::LayoutEnv>,
+        fit: Option<bool>,
+    ) -> Result<[i32; 2], CoreFault> {
+        self.core.trial(|turn| {
+            if let Some(env) = env {
+                turn.set_layout_env(env)?;
+            }
+            turn.set_font_viewport(points)?;
+            let mut size = [0; 2];
+            for &root in roots {
+                turn.constrain_root(root, space)?;
+                if let Some(least) = fit {
+                    turn.fit_width(root, least)?;
+                }
+            }
+            for &root in roots {
+                let [width, height] = turn.outer_size(root, space.width)?;
+                size = [size[0].max(width), size[1].max(height)];
+            }
+            Ok(size)
+        })
+    }
     pub fn resize_sample(
         &mut self,
         roots: &[SlotId],

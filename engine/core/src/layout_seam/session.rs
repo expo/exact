@@ -807,6 +807,34 @@ impl Turn<'_> {
         })
     }
 
+    /// Give a root the width of its content where its own follows the viewport: its min-content
+    /// width, or its max-content width. The caller takes the turn back.
+    pub fn fit_width(&mut self, id: SlotId, least: bool) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let mut style = s.layout.style(id).ok_or(CoreFault::StaleSlot)?.clone();
+            if matches!(style.width, StyleValue::Auto | StyleValue::Percent(_)) {
+                style.width = StyleValue::Keyword(u16::from(!least));
+                let driver = s.layout_links.driver.as_mut();
+                driver
+                    .ok_or(CoreFault::InvalidPlan)?
+                    .set_style(id, &style)?;
+                s.layout.needs_flush = true;
+            }
+            Ok(())
+        })
+    }
+
+    /// A root's settled width and height with its margins, in 1/64 px.
+    pub fn outer_size(&mut self, id: SlotId, basis: i32) -> Result<[i32; 2], CoreFault> {
+        let rect = self.layout_rect(id)?;
+        let margin = self.session.layout.style(id).map(|style| style.margin);
+        let side = |i: usize| margin.and_then(|m| m[i].length(basis).ok()?).unwrap_or(0);
+        Ok([
+            rect.width.saturating_add(side(1)).saturating_add(side(3)),
+            rect.height.saturating_add(side(0)).saturating_add(side(2)),
+        ])
+    }
+
     /// A missing text binding contributes no run. An authored empty run still has metrics.
     pub fn text_present(&mut self, id: SlotId, present: bool) -> Result<(), CoreFault> {
         self.change_kind(id, LayoutKind::AbsentText, LayoutKind::Text, present)

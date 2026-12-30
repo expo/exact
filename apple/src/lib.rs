@@ -256,6 +256,15 @@ pub fn strip_app_scheme(original: &str) -> Cow<'_, str> {
     }
 }
 
+#[cfg(not(exact_apple_canvas))]
+impl SessionState<CoreEngine> {
+    /// NaN stands for an answer that [`CoreEngine::measure_view`] does not have.
+    pub fn measure(&mut self, width: f32) -> f32 {
+        let answer = |s: &mut SessionLoader<CoreEngine>| s.engine.measure_view(width);
+        self.engine().ok().and_then(answer).unwrap_or(f32::NAN)
+    }
+}
+
 /// Validate a host monotonic clock reading before mutating session state (P13).
 #[inline]
 pub fn validate_live_clock_sample(sample: f64) -> Result<f64, &'static str> {
@@ -830,6 +839,10 @@ macro_rules! session_entries {
             /// Call once for the entire dismissed stack starting at `modal_root_visit` (LLP 1212.000 D3).
             exact_session_dismiss_modal(modal_root_visit: u64, count: u32) -> bool
                 => "dismiss_modal", dismiss_modal(modal_root_visit, count);
+            /// The height of the content at a positive `width`, its least width for 0 or its ideal
+            /// width for infinity. NaN before the session shows content.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_measure(width: f32) -> f32 => "measure", measure(width);
             /// The posted turn is separate from the control's action.
             exact_session_run() -> bool => "run", run();
             /// Call before the first development drive.

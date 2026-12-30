@@ -456,28 +456,54 @@ impl CoreSession {
             Err(fault) => {
                 let own = |r: (_, _, _)| slot::try_box((r, self.repeated_row(r.0).cloned())).ok();
                 self.refused_box = self.layout_driver().and_then(|d| d.refused()).and_then(own);
-                let mut journal = core::mem::take(&mut self.scratch.journal);
-                let replayed = journal.replay(mark.records, self);
-                self.scratch.journal = journal;
-                self.layout.rollback(&mut self.layout_links.driver);
-                let fault = match replayed {
-                    Ok(_n) => {
-                        #[cfg(debug_assertions)]
-                        {
-                            self.counters.journal_replays += _n;
-                        }
-                        fault
-                    }
-                    Err(invalid) => invalid,
-                };
+                let fault = self.take_back(mark).err().unwrap_or(fault);
                 drop((reader, pending));
-                self.evaluation.clear();
-                self.reset_writes(mark);
                 let cause = RefusalCause::Fault(fault);
                 self.finish(cap, Some(cause))?;
                 Err(CoreVerdict::Refused(cause))
             }
         }
+    }
+    /// Undo what the open turn staged since `mark`.
+    fn take_back(&mut self, mark: Watermark) -> Result<(), CoreFault> {
+        let mut journal = core::mem::take(&mut self.scratch.journal);
+        let replayed = journal.replay(mark.records, self);
+        self.scratch.journal = journal;
+        self.layout.rollback(&mut self.layout_links.driver);
+        self.evaluation.clear();
+        self.reset_writes(mark);
+        let _n = replayed?;
+        #[cfg(debug_assertions)]
+        {
+            self.counters.journal_replays += _n;
+        }
+        Ok(())
+    }
+    /// Answer a question with a turn that keeps nothing: what `ask` stages is taken back,
+    /// and neither the scene, its epoch nor the record of turns shows that it ran.
+    pub fn trial<T>(
+        &mut self,
+        ask: impl FnOnce(&mut Turn<'_>) -> Result<T, CoreFault>,
+    ) -> Result<T, CoreFault> {
+        if self.door.writer || self.scratch.document.is_some() {
+            return Err(CoreFault::InvalidPhase);
+        }
+        let revision = self.clocks().0;
+        let stamp = self.protocol.trial_stamp(self.limits)?;
+        self.evaluation.begin(revision, stamp);
+        self.scratch.journal.begin(stamp);
+        let mark = self.scratch.mark();
+        self.layout.begin(&mut self.layout_links.driver);
+        let mut turn = Turn {
+            session: self,
+            baked: None,
+            fault: None,
+            style_run: None,
+        };
+        let answer = ask(&mut turn);
+        let answer = turn.fault.map_or(answer, Err);
+        self.take_back(mark)?;
+        answer
     }
     /// Step 2 writes the already reserved log entry and fixed-size cells.
     fn finish(
