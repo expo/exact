@@ -1,6 +1,7 @@
 use super::measure_points;
 use exact_core::layout_seam::{TextRequest, TextRunSpan};
 use exact_core::style_ir::{TextFace, TypographyRows};
+use exact_core_layout::root_margins;
 use exact_scene::text::{Measurement, StyledPlatform};
 use exact_scene::Metrics;
 use std::cell::RefCell;
@@ -335,4 +336,121 @@ fn page_zoom_keeps_native_chain_edges_in_window_points() {
         );
         assert!(host.window.geometry() == before);
     }
+}
+
+#[test]
+fn a_view_is_measured_at_other_widths_without_a_turn() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::Engine;
+    let plan = contract::compile(
+        r#"type Size = {
+  width: number,
+  height: number,
+}
+component App:
+  resource window = exactViewport() as shape Size
+  state draft = ""
+  state runs = 0
+  action edit(value: string):
+    draft = value
+  action started:
+    runs = runs + 1
+  task counted key=window.width:
+    change(started)
+  view:
+    column padding=10 gap=4:
+      text "A title that wraps when it is offered less than its own width" testId="title"
+      row:
+        text "Part of the window's width" width="40vw"
+      input value=draft change=edit testId="draft" aria-label="Draft"
+      text `${window.width} ${runs}` testId="seen"
+"#,
+    )
+    .unwrap();
+    let open = |width: f32| {
+        let mut host = Host::new(&plan);
+        for op in [Op::Resize(width), Op::Open("/"), Op::Present, Op::Clock(1.)] {
+            host.apply(&op);
+        }
+        host.apply(&Op::Present);
+        host
+    };
+    let root = |host: &Host| host.scene.item(1).unwrap().node;
+    let mut host = open(320.);
+    host.apply(&Op::Type("draft", "kept".into()));
+    host.apply(&Op::Present);
+    let shown = format!("{:?}", host.scene);
+    let outcomes = host
+        .engine
+        .session
+        .as_ref()
+        .unwrap()
+        .core()
+        .outcomes()
+        .len();
+
+    let ideal = host
+        .engine
+        .measure_view(f32::INFINITY, root_margins)
+        .unwrap();
+    let least = host.engine.measure_view(0., root_margins).unwrap();
+    assert!(least <= 180. && 320. < ideal, "{least} {ideal}");
+    let mut heights = Vec::new();
+    for width in [ideal, 180., 320.] {
+        let height = host.engine.measure_view(width, root_margins).unwrap();
+        assert_eq!(height, root(&open(width)).height, "{width}");
+        heights.push(height);
+    }
+    assert!(
+        heights[0] < heights[2] && heights[2] < heights[1],
+        "{heights:?}"
+    );
+    for width in [f32::NAN, -1., f32::NEG_INFINITY] {
+        assert_eq!(host.engine.measure_view(width, root_margins), None);
+    }
+
+    assert!(host.engine.take_revision().unwrap().is_none());
+    assert_eq!(format!("{:?}", host.scene), shown);
+    let core = host.engine.session.as_ref().unwrap().core();
+    assert_eq!(core.outcomes().len(), outcomes);
+    // The task runs once for each width that the host shows, and for no width it asks about.
+    host.apply(&Op::Clock(1.));
+    host.apply(&Op::Present);
+    let seen = |host: &Host| format!("{:?}", host.scene);
+    assert!(seen(&host).contains("\"320 1\""), "{}", seen(&host));
+    for op in [Op::Resize(180.), Op::Present, Op::Clock(1.), Op::Present] {
+        host.apply(&op);
+    }
+    assert!(seen(&host).contains("\"180 2\""), "{}", seen(&host));
+}
+
+#[test]
+fn root_measurements_resolve_margins_and_viewport_units() {
+    use crate::failure_tests::{Host, Op};
+    let measure = |style: &str, placed| {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    view height=20 {style}\n"
+        ))
+        .unwrap();
+        let mut host = Host::new(&plan);
+        for op in [Op::Resize(placed), Op::Open("/"), Op::Present] {
+            host.apply(&op);
+        }
+        [f32::INFINITY, 0., 180.].map(|width| host.engine.measure_view(width, root_margins))
+    };
+    let sizes = [
+        measure(r#"width="50vw""#, 320.),
+        measure(r#"width="50vw""#, 200.),
+        measure(r#"width=60 margin="calc(10vw + 2px)""#, 320.),
+        measure("width=10 margin=-30", 320.),
+    ];
+    assert_eq!(
+        sizes,
+        [
+            [Some(160.), Some(160.), Some(20.)],
+            [Some(100.), Some(100.), Some(20.)],
+            [Some(128.), Some(128.), Some(60.)],
+            [Some(0.), Some(0.), Some(0.)],
+        ]
+    );
 }

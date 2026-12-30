@@ -1,0 +1,16 @@
+component App:
+  state mode = "flex" persist
+  state count = 0
+  action hide:
+    mode = "none"
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Hide" testId="hide" press=hide
+      button "Add" testId="add" press=add
+      for name in ["only"] key=name:
+        column testId="plain" display=mode:
+          text `Plain ${count}`
+          column display=mode testId="keyed":
+            text `Keyed ${count}`

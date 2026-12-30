@@ -5,7 +5,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, string::String};
 use exact_core::style_ir::{
     literal::{Baked, Literal},
-    StylePropId, StyleValue,
+    Display, StylePropId, StyleValue,
 };
 use exact_plan::{BindingKind, BindingsId, BindingsRow, Plan, Value};
 
@@ -273,12 +273,17 @@ impl Baked for Values {
 /// The named styles' link a product's style unit holds.
 type Names = Option<exact_core::style_ir::named::NamedStyles>;
 
+/// The reader of the styles that a new row takes before its publisher runs. In a product without
+/// the grid solver it answers nothing for `grid`, so the publisher reads that row.
 pub(crate) const fn row_literals<const SELECT: u32>(
+    no_grid: bool,
 ) -> Option<exact_core::keyed::tree::StyleOf<Value>> {
-    if SELECT & crate::STYLE_MASK != 0 {
-        Some(scalar)
-    } else {
+    if SELECT & crate::STYLE_MASK == 0 {
         None
+    } else if no_grid {
+        Some(|p, v, names| scalar(p, v, names).filter(|v| *v != StyleValue::Display(Display::Grid)))
+    } else {
+        Some(scalar)
     }
 }
 

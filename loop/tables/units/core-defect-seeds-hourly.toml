@@ -1,9 +1,10 @@
 check = "python3 engine/core/tests/seeds/check.py"
-builds = "Each mutation builds its named integration test in the temporary source tree."
+builds = "Each mutation builds its named library or integration test in the temporary source tree."
+hourly_seconds = 3700.0
 exclusive = ["build-directory"]
 gate = false
-# Forty mutations, each rebuilt in a copied tree: an exhaustive sweep, daily.
+# Over eighty mutations, each rebuilt in a copied tree: an exhaustive sweep, daily.
 daily = true
 platform = "linux"
 paths = ["."]
-reason = "Run the clean witnesses, apply every core and layout mutation, and require its named assertion or allocator abort in a child process."
+reason = "Run the clean witnesses, apply every core, engine and layout mutation, name those that no longer apply, and require its named assertion or allocator abort in a child process."

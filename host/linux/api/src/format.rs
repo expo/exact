@@ -69,7 +69,7 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
     app.images.photos.append(&mut body);
     match &app.payload {
         #[cfg(feature = "providers")]
-        Some(Payload::Providers(data)) => data.encode(&mut body, plan),
+        Some(Payload::Providers(data)) => data.encode(&mut body, plan)?,
         #[cfg(feature = "activities")]
         Some(Payload::Activities(entry)) => activity::encode(&mut body, entry, plan)?,
         #[cfg(feature = "activity-queries")]

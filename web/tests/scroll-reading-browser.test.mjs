@@ -126,6 +126,34 @@ published('focus on a kept last row ends with the row in the port', 'kept-end', 
   });
 });
 
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`a pinned reveal keeps DOM and Tab order across a gap in ${engine}`, 'pin-order', `component App:
+  action reveal:
+    scrollIntoView("strip", 200, inline="start", behavior="smooth")
+  view:
+    column width=390:
+      button "Reveal" press=reveal
+      list virtualized=true id="strip" display="flex" listStyle="none" height=96 estimated-item-width=96 keep-mounted=[999]:
+        for n in range(1000) key=n:
+          view width=96 height=96:
+            input id=\`field-\${n}\` aria-label=\`Field \${n}\`
+      input id="after" aria-label="After"
+`, '/', async page => {
+    const order = await page.locator('#field-999').evaluate(async last => {
+      last.focus({preventScroll:true});
+      // Move the band and pin the reveal target before the browser delivers the scroll.
+      document.getElementById('strip').scrollLeft = 9600;
+      document.querySelector('button').click();
+      await Promise.resolve();
+      return [...document.querySelectorAll('#strip input')].map(node => node.id);
+    });
+    expect(await page.evaluate(() => document.activeElement.id)).toBe('field-999');
+    await page.keyboard.press('Tab');
+    expect([order.slice(-2), await page.evaluate(() => document.activeElement.id)])
+      .toEqual([['field-200', 'field-999'], 'after']);
+  }, [], {}, engine);
+}
+
 published('an app whose only command moves the page keeps the move beside a new page', 'scroll-by', `routes nav:
   feed "/" render=build
   about "/about" render=build

@@ -24,9 +24,7 @@ use finite_eval::StyleType;
 pub(crate) use finite_eval::{StyleFacts, Swatch};
 #[path = "expr_lower.rs"]
 mod lowered;
-pub(crate) use lowered::{
-    collect, collect_with_sites, expr, finite, has_text, lower, CollectedError,
-};
+pub(crate) use lowered::{collect, collect_with_sites, expr, finite, lower, CollectedError};
 #[path = "expr_print.rs"]
 mod printer;
 #[path = "expr_scope.rs"]
@@ -96,6 +94,8 @@ pub(crate) struct Scope {
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
     pub(crate) pending_derives: Option<crate::derive::Pending>,
+    /// Compiler-owned callee capture used during single-pass derive lowering.
+    pub(crate) derive_callees: Option<crate::derive::CalleeMap>,
     pub(crate) gesture: bool,
     pub(crate) ordered: bool,
     pub(crate) page: bool,
@@ -218,11 +218,6 @@ impl Entry {
             "false" => Some(false),
             _ => None,
         }
-    }
-
-    fn literal_text(&self) -> Option<&str> {
-        let text = self.value.as_ref()?.as_str()?;
-        (self.js == quote(text)).then_some(text)
     }
 
     fn selected_arm(&self, scope: &Scope) -> Option<bool> {
