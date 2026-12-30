@@ -12,6 +12,7 @@ doctest = false
 
 [features]
 account-streams = ["exact-auth-door/stream-retirement", "exact-apple-session/event-streams"]
+account-sockets = ["account-actor", "exact-apple-session/actor-sockets"]
 account-actor = ["app-sources", "dep:exact-js-api", "dep:exact-service-http", "dep:libc", "dep:socket2", "exact-auth-door/account-actor"]
 app-sources = ["dep:exact-js-ibex"]
 account-files = ["app-sources", "dep:base64"]
