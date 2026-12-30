@@ -139,6 +139,36 @@ fn seeded_a_move_to_a_fixed_child_has_its_length_in_a_real_window() {
     in_window(name, contract::compile(APART).unwrap(), use_trail());
 }
 
+const EMPTY: &str = r#"component App:
+  state log = ""
+  action over(on: bool):
+    log = `${log}${on ? "in" : "out"}; `
+  view:
+    column width=400 height=400:
+      text "Page"
+      box width=0 height=0 overflow="hidden" hover=over:
+        box position="fixed" left=200 top=0 width=60 height=60:
+          text "Out"
+      text `Log ${log}.`
+"#;
+
+async fn use_empty() {
+    let hand = Hand::opened("Page").await;
+    for (place, log) in [([230., 30.], "in; "), ([350., 300.], "in; out; ")] {
+        at(&hand, 0., place, &[]).await;
+        logs(&hand, log).await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_empty_box_counts_the_pointer_over_its_fixed_child_in_a_real_window() {
+    let name =
+        "contacts::tests::areas::seeded_an_empty_box_counts_the_pointer_over_its_fixed_child_in_a_real_window";
+    in_window(name, contract::compile(EMPTY).unwrap(), use_empty());
+}
+
 const BETWEEN: &str = r#"component App:
   state log = ""
   action down(id: string):
@@ -238,4 +268,80 @@ fn seeded_text_that_is_selected_ends_no_press_in_a_real_window() {
     let name =
         "contacts::tests::areas::seeded_text_that_is_selected_ends_no_press_in_a_real_window";
     in_window(name, contract::compile(WORDS).unwrap(), use_words());
+}
+
+/// The rows with a `gesture` hear no `pointerdown`, because a new frame ends a swipe.
+const TAKEN: &str = r#"component App:
+  state log = ""
+  action hear(what: string):
+    log = `${log}${what}; `
+  action act:
+    log = `${log}swiped; `
+  view:
+    column width=400 height=400:
+      scroll width=300 height=60:
+        column width=300 height=600:
+          text "illillillillill" pointerup=hear("up") pointercancel=hear("cancel")
+      scroll width=300 height=60:
+        column width=300 height=600:
+          box pointerup=hear("up") pointercancel=hear("cancel"):
+            text "lilillilillili"
+      column width=300 height=40 gesture="swipe(both, knee=40, commit=110)" swipeleft=act swiperight=act:
+        text "liilliilliilliill" pointerup=hear("up") pointercancel=hear("cancel")
+      column width=300 height=40 gesture="swipe(both, knee=40, commit=110)" swipeleft=act swiperight=act:
+        box pointerup=hear("up") pointercancel=hear("cancel"):
+          text "iilliilliilliilli"
+      text `Log ${log}.`
+"#;
+
+/// The letters are so narrow that the text selects one before the scroller or the swipe takes the
+/// drag. From GTK 4.22 that keeps both from it.
+async fn use_taken() {
+    let hand = Hand::opened("illillillillill").await;
+    let mut log = String::new();
+    for (words, scrolls) in [
+        ("illillillillill", true),
+        ("lilillilillili", true),
+        ("liilliilliilliill", false),
+        ("iilliilliilliilli", false),
+    ] {
+        let label = labelled(hand.0.upcast_ref(), words).unwrap();
+        let corner = native::aim::bounds(&label).unwrap();
+        let label = label.downcast::<Label>().unwrap();
+        let [x, y] = [corner.x() + 5., corner.y() + 8.];
+        if scrolls {
+            let ways = [[4., -6.], [4., -12.], [4., -20.], [4., -45.]];
+            drags(&hand, [x, y], &ways).await;
+        } else {
+            at(&hand, 0., [x, y], &["mousedown", "1"]).await;
+            // The swipe takes a longer step at once.
+            for way in [1., 2., 3., 4.] {
+                at(&hand, 0., [x + way, y], &[]).await;
+                glib::timeout_future(std::time::Duration::from_millis(50)).await;
+            }
+            at(&hand, 0., [x + 60., y], &[]).await;
+            at(&hand, 0., [x + 80., y], &["mouseup", "1"]).await;
+        }
+        let (_, end) = label.selection_bounds().expect(words);
+        let taken = match scrolls {
+            true => scrolled(&hand, [x, y]) > 0.,
+            false => end < words.len() as i32,
+        };
+        assert!(taken || gtk4::minor_version() >= 22, "{words}");
+        log += if taken { "cancel; " } else { "up; " };
+        logs(&hand, &log).await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_text_ends_the_press_that_another_takes_in_a_real_window() {
+    let name =
+        "contacts::tests::areas::seeded_text_ends_the_press_that_another_takes_in_a_real_window";
+    let plan = contract::compile(TAKEN).unwrap();
+    // A `gesture` needs a presenter with motion.
+    in_app(name, plan, use_taken(), |app, plan| {
+        start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
 }

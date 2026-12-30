@@ -915,9 +915,7 @@ impl Native {
             forms::label_click(&widget);
         }
         let pointer = || mounts.pointer.get_or_init(Box::default);
-        #[allow(unused_mut)]
         let mut hovered: Vec<_> = c.meta.has_hover.then_some(target).into_iter().collect();
-        #[cfg(feature = "context-menus")]
         hovered.extend(c.around.iter().flat_map(|around| &around.hovers));
         if !hovered.is_empty() {
             let hovers = &pointer().hovers;
@@ -1057,7 +1055,6 @@ impl Native {
             // What such an element holds can still tell it, or the element around a fixed box, of
             // the pointer.
             let hears = layers::hears_pointer(&c.meta);
-            #[cfg(feature = "context-menus")]
             let hears = hears || c.around.is_some();
             let ignored = c.meta.pointer_ignored && hears;
             group.imp().passive.set(c.passive || ignored);

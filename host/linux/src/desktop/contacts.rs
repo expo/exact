@@ -213,11 +213,11 @@ impl Listener {
     /// Follow the pointer by its way from the press. An element with `pointermove` takes a drag
     /// from the controls and the text under it.
     fn follow(&self, widget: &Widget, gesture: &GestureDrag, event: &gdk::Event) {
-        let Some(contact) = self.contact(widget, event) else {
-            return;
-        };
         let mut held = self.held.borrow_mut();
         let Some(hold) = held.as_mut().filter(|hold| hold.holder.moves(event)) else {
+            return;
+        };
+        let Some(contact) = self.contact(widget, event) else {
             return;
         };
         hold.place(contact);
@@ -268,13 +268,12 @@ impl Listener {
 
     /// The pointer lifted. After a drag, the button under it hears no release.
     fn release(&self, widget: &Widget, gesture: &GestureDrag, event: &gdk::Event) {
-        let place = self.contact(widget, event);
         let mut held = self.held.borrow_mut();
         let lifts = |hold: &&mut Hold| forms::holder(event).as_ref() == Some(&hold.holder);
         let Some(hold) = held.as_mut().filter(lifts) else {
             return;
         };
-        if let Some(contact) = place {
+        if let Some(contact) = self.contact(widget, event) {
             hold.place(contact);
         }
         let claims = self.hears.moves && hold.dragged && !hold.claimed;
