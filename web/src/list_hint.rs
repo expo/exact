@@ -2,6 +2,7 @@
 //! literal pixel height or min-height without `content-visibility`.
 use crate::plan::{first_style, style_literal};
 use crate::{bindings::constant_value, plan::Plan, projection::styles};
+use exact_core_plan::Mounts;
 use exact_kernel_style::{Dimension, NodeType, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::bytecode::MAX_LIST_STEPS;
 use exact_plan::{Code, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, TypeKind, TypesId, Value};
@@ -44,6 +45,8 @@ pub(crate) fn collect_cached(
         let mut selected = plan.selection();
         selected.facts.route_arms = Some(route_arms.clone()).into();
         let mut found = Vec::new();
+        let mut index = Default::default();
+        let mounts = Mounts::new(plan, &mut index);
         for (idx, region) in plan.regions.iter().enumerate() {
             if region.kind != RegionKind::Each {
                 continue;
@@ -55,7 +58,7 @@ pub(crate) fn collect_cached(
             if !may_be_long(plan, region_id) {
                 continue;
             }
-            if has_scroll_ancestor(plan, region_id) {
+            if has_scroll_ancestor(plan, &mounts, region_id) {
                 continue;
             }
             let Some((_, row_id, row)) = crate::list_window::single_row(plan, &region) else {
@@ -230,10 +233,11 @@ pub(crate) fn literal_list_count(plan: &Plan, code: Code) -> Option<usize> {
     (list_op.op == Opcode::List).then_some(list_op.args[0] as usize)
 }
 
-fn has_scroll_ancestor(plan: &Plan, region_id: RegionsId) -> bool {
+/// The scroller can be in the body of a component that draws these rows as its `children`.
+fn has_scroll_ancestor(plan: &Plan, mounts: &Mounts<'_>, region_id: RegionsId) -> bool {
     let region = plan.region(region_id);
-    let parent = crate::mode::dom_parent(plan, region.parent, region.arm);
-    crate::mode::ancestry(plan, parent).any(|id| is_scroll_container(plan, &plan.node(id)))
+    let around = mounts.ancestors_until(region.parent, region.arm, None, |_, _, _| false);
+    (around.into_iter()).any(|id| is_scroll_container(plan, &plan.node(id)))
 }
 
 fn is_scroll_container(plan: &Plan, node: &NodesRow) -> bool {

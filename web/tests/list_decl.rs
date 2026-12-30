@@ -529,6 +529,19 @@ fn overflow_hidden_suppresses_hint_and_clip_does_not() {
     check_one_hint(&e_clip, "36px").unwrap();
 }
 
+/// A component compiled once holds the scroller, and each call holds its own rows.
+#[test]
+fn rows_in_the_scroller_of_a_shared_component_get_no_hint() {
+    let page = |tag: &str| {
+        let rows = "        for i in range(200) key=i:\n          view height=36:\n            text `${i}`\n";
+        format!("component App:\n  view:\n    column:\n      Box():\n{rows}      Box():\n{rows}component Box:\n  slot\n  view:\n    {tag}:\n      children\n")
+    };
+    let (scrolls, _, _) = build_source(&page("scroll height=400"), false);
+    assert!(scrolls.get("long_list_hints").is_none(), "{scrolls}");
+    let (grows, _, _) = build_source(&page("column"), false);
+    assert_eq!(grows["long_list_hints"].as_object().unwrap().len(), 2);
+}
+
 #[test]
 fn state_list_of_unknown_length_gets_no_hint() {
     // A 5-row list held in state (no resource/collection) with a literal row height

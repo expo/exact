@@ -6,12 +6,13 @@ use crate::components::{
     SiteContexts,
 };
 use crate::components_admit_sites::{
-    attr_is_literal, attrs_of, holding, holding_slot_wrappers, places_scroller,
-    propagate_dimension_props, prune_elements, Selection, SiteFilter, UseContexts, ID_REFS,
+    attr_is_literal, attrs_of, holding, places_scroller, propagate_dimension_props, prune_elements,
+    Selection, SiteFilter, UseContexts, ID_REFS,
 };
 use crate::components_empty;
 use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_INNER_TAGS};
 use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
+use crate::components_slots::{self, Scrolled};
 use crate::labelled_by::untyped;
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node, Span};
 use contract_types::Checked;
@@ -304,7 +305,7 @@ fn use_contexts<'a>(
                 let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
                     || at.scroller && scrollers.contains(name.as_str());
                 let sized_scroll = strict
-                    && around.sized_children.contains(name.as_str())
+                    && around.scrolled.in_sized_box(name)
                     && around.children_may_scroll(children);
                 let (context, bad_kind) = if !fully_bound(name, args) {
                     (None, Some("unproved_action"))
@@ -314,6 +315,8 @@ fn use_contexts<'a>(
                     (None, Some("open-guard"))
                 } else if holds_page(children) {
                     (None, Some("page_scroll"))
+                } else if around.scrolled.reads_children(name, children) {
+                    (None, Some("scroller_reads_children"))
                 } else if sized_scroll {
                     (None, Some("sized_children_scroll"))
                 } else if (at.plain || at.in_text)
@@ -337,6 +340,7 @@ fn use_contexts<'a>(
                 out.entry(name.as_str())
                     .or_default()
                     .push((*span, chain, context, bad_kind));
+                at.bad |= around.scrolled.in_list(name);
             }
             Node::WithStyle { .. } => at.bad |= strict,
             Node::Element { children, .. } if children.is_empty() => continue,
@@ -429,8 +433,7 @@ struct Around<'a> {
     runs: bool,
     /// Those with a `scroll` (directly or through a callee), for `sized-children` call checks.
     scroll_holders: BTreeSet<&'a str>,
-    /// Components that wrap `children` inside a call-sized box (directly or through a callee).
-    sized_children: BTreeSet<&'a str>,
+    scrolled: Scrolled<'a>,
 }
 
 /// Supply the same bare callback signatures to preview stubs and compiled components.
@@ -469,16 +472,10 @@ impl<'a> Around<'a> {
                 naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
             }),
             scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
+            scrolled: Scrolled::new(components),
             ids: holding(components, ids),
             runs,
             scroll_holders: holding(components, |c| Node::walk(&c.view).any(has_scroll)),
-            sized_children: holding_slot_wrappers(components, |c| {
-                Node::walk(&c.view).any(|n| {
-                    matches!(n, Node::Element { attrs, children, .. }
-                        if crate::scroll_bounds::sized_by_call(c, attrs)
-                            && Node::walk(children).any(|k| matches!(k, Node::Children { .. })))
-                })
-            }),
         }
     }
 
@@ -834,7 +831,13 @@ pub(crate) fn prepare_with_expanded_tier(
                 &signatures,
                 classes,
                 &style_map,
-                (keyed.contains(c.name.as_str()), strict, draws(c)),
+                (
+                    keyed.contains(c.name.as_str()),
+                    strict,
+                    draws(c),
+                    options.web_target
+                        && components_slots::one_scroller(c, &file.components, &style_map),
+                ),
                 &around.tied,
                 &options.declared_views,
             )

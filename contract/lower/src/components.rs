@@ -874,6 +874,12 @@ impl<'a> Lowerer<'a> {
             // The element around `children` in the body lays the fill out, not the caller's.
             let outer_flex = self.parent_horizontal_flex.take();
             let outer_radio = std::mem::take(&mut self.in_radio_row);
+            let in_list = {
+                let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+                let components = &self.file.components;
+                crate::components_slots::rows(component, components, &style) == Some(true)
+            };
+            let outer_rows = std::mem::replace(&mut self.row_depth, u8::from(in_list));
             self.fills.push((fill_arm, (parent, arm)));
             let rows = self.rows_of_children(name, args)?;
             self.inherited_styles.push(rows);
@@ -884,8 +890,9 @@ impl<'a> Lowerer<'a> {
                 &mut 0,
                 scope,
                 locals,
-                parent_tag,
+                if in_list { Some("list") } else { parent_tag },
             );
+            self.row_depth = outer_rows;
             self.inherited_styles.pop();
             self.fills.pop();
             self.parents = outer;
