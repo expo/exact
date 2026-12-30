@@ -51,6 +51,7 @@ mod components_empty;
 mod components_frames;
 mod components_frames_exprs;
 mod components_inputs;
+mod components_slots;
 mod components_styles;
 mod components_svg_tint;
 pub use collection::{check_collection_port, strip_reorder_refusal};
@@ -289,6 +290,8 @@ pub(crate) struct Lowerer<'a> {
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
+    /// What the action being lowered holds in the plan so far.
+    held: contract_syntax::inline::calls::Cost,
     /// Whether a state can hold an event with fields that only some handlers fill.
     saves_events: std::cell::OnceCell<bool>,
     /// Boxed, since unoptimised code copies a lowerer on the stack.
@@ -556,6 +559,7 @@ fn lower_with_sites(
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
+        held: Default::default(),
         saves_events: Default::default(),
         sharing: sharing::Sharing::new(ex),
         root,
@@ -822,14 +826,19 @@ fn lower_body<'a>(
         }
     }
     for (i, a) in root.actions.iter().enumerate() {
-        let params: Vec<(String, TypesId)> = a
-            .params
-            .iter()
-            .enumerate()
-            .map(|(pi, p)| Ok((p.name.clone(), l.ty_id(&root_types.actions[i][pi])?)))
-            .collect::<Result<_, LowerError>>()?;
-        let mut params_ref: Vec<(&str, TypesId)> =
-            params.iter().map(|(n, t)| (n.as_str(), *t)).collect();
+        // Tool callers use the plan's names. Only the body needs the
+        // inliner's suffix to distinguish bindings (LLP 1089).
+        let tool = root.tools.iter().any(|t| t.action.0 == a.name);
+        let mut params_ref = Vec::with_capacity(a.params.len());
+        for (pi, p) in a.params.iter().enumerate() {
+            let mut name = p.name.as_str();
+            if tool && !name.starts_with('@') {
+                if let Some((declared, _)) = name.split_once("@c") {
+                    name = declared;
+                }
+            }
+            params_ref.push((name, l.ty_id(&root_types.actions[i][pi])?));
+        }
         // @ref LLP 1035.005.000 D1 — the VM's allowlist is exactly what the
         // body assigns or sends through every branch, in slot order.
         let mut writes: Vec<_> = a.effects().iter().map(|e| l.slot_named(e.target)).collect();

@@ -624,9 +624,9 @@ mod tests {
 
     #[test]
     fn windows_rejects_an_unsupported_step_before_publishing_the_app() {
-        let suite = r#"test "crop"
+        let suite = r#"test "tree"
   tap "meter"
-  remember screenshot "meter" at 144 12 size 32 24 as before
+  expect tree has "meter"
 "#;
         let dir = folder(&[("app.contract", APP), ("app.test.contract", suite)]);
         let mut command = request(dir.path(), &[]);
@@ -763,7 +763,6 @@ mod tests {
     fn the_files_of_an_app_that_cannot_start_print_its_reasons_once() {
         let build = AppBuilder {
             typescript: |_| Err("first reason\nsecond reason".into()),
-            rust: |_, _| Ok(None),
             web: |_, _, _| false,
         };
         let app = "component App\n  resource said = words() as shape string\n  view\n    text said testId=\"title\"\n";

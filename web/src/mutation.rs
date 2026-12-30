@@ -530,6 +530,7 @@ pub(crate) fn script(
         shares: crate::commands::sends_share(plan),
         ranges: crate::text_ranges::commits(plan),
         permissions: commands.permission_send,
+        models: commands.model_send,
         timeouts: plan.has_timeouts(),
         pictures: plan.has_pictures(),
         split_reads: &split_reads,
@@ -623,6 +624,12 @@ pub(crate) fn script(
         }
         if transport.permissions {
             runtime.push_str(&crate::world::permission::script(plan));
+        }
+        if transport.models {
+            runtime.push_str(&crate::world::model::script(plan));
+        }
+        if transport.permissions || transport.models {
+            runtime.push_str(&crate::world::model::ask(transport.models));
         }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), data_module, runtime)?
     };
@@ -785,7 +792,9 @@ pub(crate) fn script(
         census.split_regions && !cold,
         transport.after_history,
     )?;
-    if (f.binding_graph.get() || f.replies.atoms) && (!delivery || plan.resource_pages.is_empty()) {
+    if (f.binding_graph.get() || f.replies.atoms || delivery && transport.keyed)
+        && (!delivery || plan.resource_pages.is_empty())
+    {
         if flat && f.binding_graph.get() {
             js.push_str("const cacheEqual=(a,b)=>Object.is(a,b)||(Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b));");
         } else {
@@ -999,7 +1008,10 @@ pub(crate) fn script(
     crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut dom)?;
     if row_hooks.holds_leaving {
         let lists = crate::viewport_list::enabled(plan);
-        crate::leaving::wire(&mut dom, &row_hooks, lists, plan.facts.leaving.get())?;
+        let records = |script: &str| script.contains("._row=") || script.contains("._rows=");
+        let compares = census.list_windows.enabled() || records(&dom) || records(&js);
+        let held = plan.facts.leaving.get();
+        crate::leaving::wire(&mut dom, &row_hooks, lists, compares, held)?;
     }
     if patch_guard {
         dom = events::guard_patch(&dom)?;

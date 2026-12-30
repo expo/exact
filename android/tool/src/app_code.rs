@@ -4,10 +4,10 @@
 //! in development.
 
 use crate::Result;
+use exact_grants::PlainHttp;
 pub use exact_library_build::{
     check_kotlin_tools, detect, detect_for, direct, Host, KotlinDevCompiler, Language,
 };
-use exact_grants::PlainHttp;
 use exact_library_build::{CrateType, Package};
 use exact_plan::Plan;
 use std::fs;
@@ -70,7 +70,9 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
     }
     if app.join("app.json").is_file() {
         let manifest = contract::Manifest::read(app)?;
-        if manifest.json.pointer("/rust/module/package").is_some() {
+        if manifest.json.pointer("/rust/module/package").is_some()
+            && !exact_library_build::drawing_only_module(app)
+        {
             return Err(format!(
                 "Android cannot combine {file} with rust.module.package; remove rust.module.package from app.json or remove {file}."
             ));

@@ -803,13 +803,9 @@ impl crate::Manifest {
             .into_iter()
             .filter(|name| {
                 !plan
-                    .resources
+                    .resource_pages
                     .iter()
-                    .any(|row| !row.each.is_empty() && plan.str(row.source) == name)
-                    && !plan
-                        .resource_pages
-                        .iter()
-                        .any(|page| plan.str(plan.resource(page.resource).source) == name)
+                    .any(|page| plan.str(plan.resource(page.resource).source) == name)
             })
             .map(|name| serde_json::json!(name).to_string())
             .collect();

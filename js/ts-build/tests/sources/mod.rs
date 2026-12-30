@@ -206,7 +206,12 @@ export async function countLetters(text: string): Promise<number> {
   return text.length;
 }
 "#;
-    for option in ["tapUrl: \"/\"", "at: 0", "daily: \"08:30\""] {
+    for option in [
+        "tapUrl: \"/\"",
+        "at: 0",
+        "daily: \"08:30\"",
+        r#"actions: [{ action: "reply", title: "Reply", placeholder: "Where?", textInputButtonTitle: "Send" }]"#,
+    ] {
         with_source(dir.path(), &tap.replace("tapUrl: \"/\"", option), |req| {
             let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
             assert!(error.contains("TS2353"), "{error}");
@@ -473,7 +478,9 @@ fn web_uploads_follow_runtime_http_imports() {
     let app = tempfile::tempdir().unwrap();
     let (types, sources) = compile_contract_seam(&corpus_dir("web-fixture").join("app.contract"));
     let bundle = |id: &str, import: &str, grants: &str| {
-        let code = format!("{import}\nexport const grants = {grants:?}\nexport function countLetters(text: string) {{ return text.length }}");
+        let code = format!(
+            "{import}\nexport const grants = {grants:?}\nexport function countLetters(text: string) {{ return text.length }}"
+        );
         std::fs::write(app.path().join("app.ts"), code).unwrap();
         exact_js_ts_build::bundle_app_sources(
             &tools,
@@ -522,6 +529,36 @@ fn web_uploads_follow_runtime_http_imports() {
     assert_eq!(functions(http, "import.meta.storage, fetch"), store + 1);
     let typed = "import type { fetch } from 'exact:http'";
     assert_eq!(bundle("", typed, wildcard).unwrap(), plain);
+}
+
+#[test]
+fn a_page_without_a_session_actor_refuses_the_convex_package() {
+    let Some(tools) = resolve_tools_or_skip("convex_page") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(app.path().join("node_modules/convex")).unwrap();
+    let code = "import { convex } from '@exact/convex'\nexport const { connection } = convex('https://a.example.test')";
+    std::fs::write(app.path().join("app.ts"), code).unwrap();
+    for factory in [None, Some(exact_js_ts_build::Factory::Login)] {
+        let error = exact_js_ts_build::bundle_app_sources(
+            &tools,
+            app.path(),
+            "org.exact.test",
+            &Default::default(),
+            &Default::default(),
+            "",
+            &[],
+            &[],
+            false,
+            factory,
+            None,
+            None,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("`dataActor`"), "{error}");
+    }
 }
 
 #[test]

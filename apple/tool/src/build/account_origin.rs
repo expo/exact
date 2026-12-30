@@ -204,8 +204,6 @@ pub(super) fn select_for(
     plan: &CollectionPlan,
     ios: bool,
 ) -> std::result::Result<Option<Account>, String> {
-    // Both local and account collections use their own window startup.
-    super::wakelock::reject_unlinked_screen_readers(plan.plan())?;
     // On iOS `Origin::select` reports each of these calls at the collection.
     if !ios {
         super::native_views::local::check_unbound_calls(plan.plan())?;
@@ -266,6 +264,28 @@ fn hooks(record: &str, windows: bool, header: &mut String, ios: bool) -> String 
         ONE_WINDOW,
         "      mount: { _ in 0 },\n      view: { _ in nil },\n",
     )
+}
+
+pub(super) fn link_wall_clock(
+    archive: crate::selection::OriginArchive,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if !archive.wall_clock {
+        return;
+    }
+    *header += "int32_t exact_account_view_refresh_wall_clock(void *);\n";
+    *swift += include_str!("../../../account-origin/swift/WallClock.swift");
+}
+
+#[cfg(test)]
+pub(super) fn assert_wall_clock_links(archive: crate::selection::OriginArchive, expected: bool) {
+    let (mut header, mut swift) = Default::default();
+    link_wall_clock(archive, &mut header, &mut swift);
+    let entry = "exact_account_view_refresh_wall_clock";
+    assert_eq!(header.contains(entry), expected);
+    assert_eq!(swift.contains(entry), expected);
+    assert_eq!(swift.contains("sceneDidBecomeActive"), expected);
 }
 
 /// The account product's scene, its view entries and its Swift host, in place of the origin

@@ -2,6 +2,22 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
+fn collection_archives_link_the_margin_reader_only_when_requested() {
+    for piece in ["origin", "account-origin"] {
+        for mac_margins in [false, true] {
+            let flags = origin_product::target_flags(&CoreArchivePlan {
+                appkit_host: true,
+                mac_margins,
+                piece: piece.into(),
+                catalogue: "rust-native".into(),
+                ..Default::default()
+            });
+            assert_eq!(flags.contains(&"exact_mac_margins"), mac_margins, "{piece}");
+        }
+    }
+}
+
+#[test]
 fn only_a_translated_account_uses_the_session_clock_for_collection_languages() {
     for piece in ["origin", "account-origin"] {
         for localized in [false, true] {
@@ -21,7 +37,7 @@ fn only_a_translated_account_uses_the_session_clock_for_collection_languages() {
 }
 
 #[test]
-fn only_a_persisted_state_selects_the_preference_store() {
+fn collections_select_settings_and_restoration_independently() {
     for (root_settings, piece, kept) in [
         (true, "origin", true),
         (false, "origin", false),
@@ -29,11 +45,13 @@ fn only_a_persisted_state_selects_the_preference_store() {
         (false, "account-origin", false),
     ] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
+            restoration_state: !root_settings,
             root_settings,
             piece: piece.into(),
             catalogue: "rust-native".into(),
             ..Default::default()
         });
+        assert_eq!(flags.contains(&"exact_restoration_state"), !kept, "{piece}");
         assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
     }
 }
@@ -236,6 +254,7 @@ fn origin_archive_matches_the_swift_readers() {
         let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
             pointer_samples: context_events,
+            touch_facts: context_events,
             context_events,
             access_focus,
             focus_pairs: access_focus,
@@ -337,6 +356,7 @@ fn origin_archive_matches_the_swift_readers() {
             ("-press-detail", press_detail),
             ("exact_context_events", context_events),
             ("exact_pointer_samples", context_events),
+            ("exact_touch_facts", context_events),
             ("-samples", context_events),
             ("-context", context_events),
             ("exact_access_focus", access_focus),

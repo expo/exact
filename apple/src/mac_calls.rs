@@ -55,10 +55,7 @@ impl Drop for Wake {
     }
 }
 
-#[cfg(all(exact_live_queries, target_os = "watchos"))]
-pub use crate::watch_queries::Queries;
-
-#[cfg(all(exact_live_queries, not(target_os = "watchos")))]
+#[cfg(exact_live_queries)]
 pub type Queries = Box<dyn FnMut(&str, &[u8], &dyn Fn() -> bool) -> Reply>;
 
 /// The queries that the session waits for, by ticket.
@@ -190,6 +187,10 @@ impl Runtime {
                 let awaited = self.awaited.upgrade();
                 awaited.is_some_and(|a| a.lock().unwrap().contains_key(&ticket))
             };
+            // The engine can withdraw a send while an earlier call of its batch runs.
+            if !waits() {
+                return Self::unavailable("The session no longer waits for this call");
+            }
             (self.queries)(name, args, &waits)
         }
         #[cfg(not(any(feature = "ibex-carrier", exact_live_queries)))]
@@ -208,7 +209,7 @@ mod library;
 #[cfg(feature = "data-actor")]
 pub(crate) mod actor;
 #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
-mod sockets;
+use crate::actor_sockets as sockets;
 
 enum Request {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -715,7 +716,14 @@ impl Worker {
                     settle(loaded);
                 }
             }
-            session.ordinary_calls()
+            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
+            let mut calls = session.ordinary_calls()?;
+            #[cfg(exact_live_queries)]
+            {
+                let engine = &session.engine()?.engine;
+                calls.retain(|call| engine.accepts_reply(&call.capability));
+            }
+            Ok(calls)
         })
     }
 }

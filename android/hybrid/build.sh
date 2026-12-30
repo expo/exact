@@ -363,6 +363,7 @@ for row in \
     has_share_pictures:SharedPngs.kt \
     has_show_file:ShownFiles.kt \
     has_canvas_capture:capture/CaptureGrants.kt \
+    has_reminder_clicks:reminder-clicks \
     has_local_calls:calls.kt \
     has_launch:launch.kt \
     has_clipboard_html:WriteHtml.kt \
@@ -463,6 +464,11 @@ exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native"
+has_world=0
+if [ -n "$world_game" ]; then
+    has_world=1
+    rustflags="$rustflags --cfg exact_android_world"
+fi
 if [ "$has_quiet_push" = 1 ]; then
     rustflags="--cfg exact_quiet_push $rustflags"
 fi
@@ -578,6 +584,8 @@ for option in \
     "$has_video_picture:--cfg exact_video_picture" \
     "$has_canvas_capture:--cfg exact_canvas_capture" \
     "$has_show_file:--cfg exact_show_file" \
+    "$has_file_folders:--cfg exact_file_folders" \
+    "$has_file_drops:--cfg exact_file_error --cfg exact_android_file_drops" \
     "$has_file_input:--cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error" \
     "$has_show_picker:--cfg exact_show_picker" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
@@ -585,6 +593,7 @@ for option in \
     "$((has_motion_results * gestures)):--cfg exact_motion_tracks" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
+    "$has_set_range_text:--cfg exact_set_range_text" \
     "$has_markdown_field:--cfg exact_markdown_field" \
     "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
@@ -600,6 +609,7 @@ for option in \
     "$has_invokers:--cfg exact_invokers" \
     "$has_focus_groups:--cfg exact_focus_groups" \
     "$has_key_routes:--cfg exact_key_routes" \
+    "$has_reminder_clicks:--cfg exact_reminder_clicks" \
     "$has_key_shortcuts:--cfg exact_android_shortcuts" \
     "$has_access_actions:--cfg exact_access_actions" \
     "$has_access_sets:--cfg exact_access_sets" \
@@ -626,6 +636,7 @@ for option in \
     "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_selection_events:--cfg exact_selection_events" \
+    "$has_visibility:--cfg exact_canvas_visibility" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
@@ -817,6 +828,7 @@ for option in \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
     "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report; Java_exact_android_SlotNative_*;" \
+    "$has_reminder_clicks:reminder-clicks:Java_exact_android_ReminderClicks_*;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
@@ -853,6 +865,7 @@ for option in \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
+    "$has_world:world:Java_exact_android_WorldMotionNative_*;" \
     "$has_surfaces:surfaces:Java_exact_android_SurfaceNative_*;" \
     "$has_haptics:haptics:Java_exact_android_HapticNative_take;" \
     "$has_sounds:sounds:Java_exact_android_SoundNative_*;" \
@@ -990,8 +1003,14 @@ if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sy
 android_lock="$root/target/android/android-target.lock"
 # Cargo compiles the host again for flags it has not seen.
 compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" | cksum | tr ' ' -)"
+# A flag can carry another name than the property or element that asks for it, so both are listed.
 # shellcheck disable=SC2086
-printf '%s\n' $rustflags | sed -n 's/^exact_//p' | sort -u > "$stage/features"
+{
+    printf '%s\n' $rustflags | sed -n 's/^exact_//p'
+    for feature in $plan_variables; do eval "[ \"\$$feature\" != 1 ] || echo ${feature#has_}"; done
+} | sort -u > "$stage/features"
+# A development host has nearly every feature. Compare a build with the last one of its kind.
+last_features="$storage/features-$profile-$dev_host"
 if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
     which="with the features this app uses"
     if [ "$dev_host" = 1 ]; then
@@ -1000,8 +1019,8 @@ if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
         echo "This app has text that the full text engine draws, so it needs a host of its own." >&3
     fi
     echo "Compiling the Android host $which. This takes a few minutes, and later builds reuse it." >&3
-    if [ -f "$storage/features" ]; then
-        echo "Features that only this build or only the last one has: $(comm -3 "$storage/features" "$stage/features" | tr -d '\t' | paste -sd ' ' -)" >&3
+    if [ -f "$last_features" ]; then
+        echo "Features that only this build or only the last one has: $(comm -3 "$last_features" "$stage/features" | tr -d '\t' | paste -sd ' ' -)" >&3
     fi
 elif [ "$installed" = 0 ] && [ -n "$links" ] && ! cmp -s "$links" "$storage/core-links.rs"; then
     echo "Compiling part of the Android host again, because the edit changed the code that this app links." >&3
@@ -1056,7 +1075,7 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
                 --target "$rust_target" --message-format=json-render-diagnostics
         )
     fi
-    [ "$installed" = 1 ] || { : > "$compiled" && cp "$stage/features" "$storage/features"; }
+    [ "$installed" = 1 ] || { : > "$compiled" && cp "$stage/features" "$last_features"; }
     strip_library android
 
     delivery_library
@@ -1285,6 +1304,11 @@ elif [ "$has_surfaces" = 1 ]; then
     set -- "$@" "$host_dir/world/$surface_keyboard" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
 fi
 [ "$has_quiet_push" = 0 ] || set -- "$@" "$host_dir/push/QuietPush.kt"
+# release.kt constructs the messaging service. Compile them together when the app has modules.
+module_inputs=$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file
+if [ "$module_inputs" = 00000 ] && [ -f "$nv_stage/src/CarMessagingService.kt" ]; then
+    set -- "$@" "$nv_stage/src/CarMessagingService.kt"
+fi
 if [ "$has_native_views$has_local_calls" = 00 ]; then
     for name in ExactProtocol LauncherIcons; do
         [ ! -f "$nv_stage/src/$name.kt" ] || set -- "$@" "$nv_stage/src/$name.kt"
@@ -1309,7 +1333,7 @@ else
         compile_host "$@"
     fi
 
-    if [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file" != "00000" ]; then
+    if [ "$module_inputs" != "00000" ]; then
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib"
         for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do

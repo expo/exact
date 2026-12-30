@@ -41,7 +41,7 @@ pub(super) fn compile_loaded_once(
         .and_then(|()| alternates(&file))
         .and_then(|()| crate::text_ranges::refuse(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
-    if let Some(host) = host.filter(|h| *h != "web") {
+    if let Some(host) = host.filter(|h| !matches!(*h, "web" | "windows")) {
         let mut steps = file
             .tests
             .iter()
@@ -52,7 +52,7 @@ pub(super) fn compile_loaded_once(
         {
             let error = contract_lower::LowerError {
                 id: "screenshot-target",
-                message: format!("`{host}` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`."),
+                message: format!("`{host}` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`, or `on windows` and run `exact test windows`."),
                 span: step.span(),
             };
             return Err(vec![sources.resolve(error.into())]);
@@ -61,6 +61,12 @@ pub(super) fn compile_loaded_once(
     if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
+        } else if target == "ios" && file.collections().iter().all(|c| c.partition.is_none()) {
+            for module in &mut file.modules {
+                if module.package == exact_module_schema::local::calls::PACKAGE_ID {
+                    exact_module_schema::local::bind_provider(module);
+                }
+            }
         }
     }
     let invalid_manifest = |message, file: &Path| {

@@ -238,7 +238,7 @@ pub struct Painted {
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
     pub hovers: Vec<Control>,
-    /// Each element that handles a pointer event, and how many of `controls` were painted before it.
+    /// Each pointer handler or cursor region and the number of controls painted before it.
     #[cfg(feature = "pointer-events")]
     pub pointers: Vec<(Control, usize)>,
     /// Each element painted, when the view asks for them.
@@ -275,8 +275,24 @@ struct RowRun {
 impl Painted {
     /// Opposite turns can have the same bounds and different hit areas.
     #[cfg(feature = "poses")]
-    pub fn same_target_poses(&self, other: &Self) -> bool {
-        self.posed == other.posed
+    pub fn same_target_poses(&self, other: &Self, hears: impl Fn(u32) -> bool) -> bool {
+        self.target_poses(&hears).eq(other.target_poses(&hears))
+    }
+
+    #[cfg(feature = "poses")]
+    fn target_poses<'a>(
+        &'a self,
+        _hears: &'a impl Fn(u32) -> bool,
+    ) -> impl Iterator<Item = (Target, &'a posed::Upright)> + 'a {
+        self.posed.iter().filter_map(|&(target, ref pose)| {
+            // A cursor-only box can shift every later pointer index without moving a receiver.
+            #[cfg(feature = "pointer-events")]
+            if let Target::Pointer(i) = target {
+                let node = self.pointers[i].0.node;
+                return _hears(node).then_some((Target::Pointer(node as usize), pose));
+            }
+            Some((target, pose))
+        })
     }
 
     pub(crate) fn control_covers(&self, at: usize, x: i32, y: i32) -> bool {
@@ -341,6 +357,10 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         && view.caret.is_none()
         && view.companion.open_modals.is_empty()
         && view.snapshot.roots().len() == 1;
+    // A projected pane has its own origin and its controls stay still as the page scrolls.
+    #[cfg(feature = "custom-sidebar")]
+    let eligible =
+        eligible && (view.sidebar_host.is_none() || view.companion.custom_sidebar().is_none());
     let reuse = previous.filter(|old| {
         eligible
             && old.rows.as_ref().is_some_and(|run| {
@@ -399,6 +419,20 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     painted
 }
 
+/// Native host sidebar layout state shared by Linux GTK 4 (`separated: true`) and
+/// Windows Win32 (`separated: false`).
+#[cfg(feature = "custom-sidebar")]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SidebarHost {
+    /// Logical pane width. Zero withdraws the pane and returns the aside to the page.
+    pub width: u32,
+    /// Logical height of the native sidebar pane (`0` falls back to `view.size.1`).
+    pub height: u32,
+    /// True when the host mounts the sidebar in a separate native container at `(0, 0)`
+    /// (GTK 4 `Paned`); false when composited into one window frame at `[0..width]` (Win32).
+    pub separated: bool,
+}
+
 /// What a frame is painted from: one applied revision and the host's presentation state.
 pub struct View<'a> {
     pub snapshot: &'a Snapshot,
@@ -433,6 +467,8 @@ pub struct View<'a> {
     #[cfg(feature = "places")]
     pub places: bool,
     pub size: (u32, u32),
+    #[cfg(feature = "custom-sidebar")]
+    pub sidebar_host: Option<SidebarHost>,
 }
 
 /// High contrast keeps the host's dimming and skips the filter.
@@ -615,26 +651,26 @@ pub struct Effect {
     /// Red in the high byte and alpha in the low byte.
     pub background: Option<u32>,
     /// The node's own opacity, in place of the one in its revision.
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "motion")]
     pub opacity: Option<f32>,
     /// A place that whole layout pixels cannot give, in place of `dx` and `dy`.
     #[cfg(feature = "poses")]
     pub pose: Option<Pose>,
 }
 
-#[cfg(feature = "frames")]
+#[cfg(feature = "motion")]
 impl Effect {
     /// `alpha`, unless this effect gives the node an opacity over its `parent`.
     fn alpha(
         self,
+        palette: Palette,
         alpha: u32,
         parent: u32,
         node: &exact_scene::Node,
         meta: Option<&TerminalNodeMeta>,
     ) -> u32 {
-        let styled = meta.is_some_and(|m| m.disabled_styled);
         self.opacity.map_or(alpha, |own| {
-            (parent as f32 * node.drawn_opacity(own, styled).clamp(0., 1.)).round() as u32
+            palette.faded(parent, node, meta.is_some_and(|m| m.disabled_styled), own)
         })
     }
 }
@@ -670,6 +706,10 @@ fn node<'scene, const HARDWARE: bool>(
     let meta = row.map_or_else(|| view.companion.node(id), |r| r.meta);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
+    #[cfg(feature = "custom-sidebar")]
+    let custom_sidebar = view.sidebar_host.is_some() && view.companion.custom_sidebar() == Some(id);
+    #[cfg(not(feature = "custom-sidebar"))]
+    let custom_sidebar = false;
     // The paint walk stops at hidden ancestors. A lifted layer starts a new walk.
     let hidden = if top_root {
         navigation.covered(snapshot, id)
@@ -677,7 +717,7 @@ fn node<'scene, const HARDWARE: bool>(
         navigation.hidden.contains(&id)
     };
     let absent = row.is_none_or(|r| r.authored) && snapshot.display_none(id);
-    if absent || hidden || (!top_root && (dialog || menu)) {
+    if absent || hidden || (!top_root && (dialog || menu || custom_sidebar)) {
         return;
     }
     out.visited += 1;
@@ -690,10 +730,10 @@ fn node<'scene, const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
         posed::open(pose, &record, &mut from, out, native)
     });
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "motion")]
     let blank = Paint::default();
     // A background can fade in on a box that has no paint of its own.
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "motion")]
     let fill = fill.or(change.background.map(|_| &blank));
     let (x, y) = (
         from.origin.0 + record.x + f32::from(change.dx),
@@ -716,8 +756,8 @@ fn node<'scene, const HARDWARE: bool>(
         _ => palette,
     };
     let alpha = palette.opacity(from.alpha, &record, meta);
-    #[cfg(feature = "frames")]
-    let alpha = change.alpha(alpha, from.alpha, &record, meta);
+    #[cfg(feature = "motion")]
+    let alpha = change.alpha(palette, alpha, from.alpha, &record, meta);
     let ink = || {
         if row.is_some_and(|r| !r.ink) && snapshot.rows::<exact_scene::ColourRoles>().is_empty() {
             return from.ink;
@@ -825,29 +865,22 @@ fn node<'scene, const HARDWARE: bool>(
         let fit = meta.map_or(0, |m| m.object_fit);
         #[cfg_attr(not(feature = "artwork"), expect(unused_mut))]
         let (mut iw, mut ih) = (picture.width.into(), picture.height.into());
-        // These two compare the box with the file, which can have more pixels.
+        // The file gives the size, which can have more pixels than the picture.
         #[cfg(feature = "artwork")]
-        if matches!(fit, 4 | 5) {
-            let artist = view.artwork.map(|all| all.artist.borrow_mut());
-            let outcome = artist.zip(source).and_then(|(mut a, s)| a.outcome(s));
-            if let Some(Ok((w, h))) = outcome {
+        if let Some((artwork, source)) = view.artwork.zip(source) {
+            if let Some(Ok((w, h))) = artwork.artist.borrow_mut().outcome(source) {
                 (iw, ih) = (w.into(), h.into());
             }
         }
         let dest = grid.rect(destination(rect, fit, iw, ih));
         let clip = grid.clip(from.clip);
         let tint = meta.and_then(|m| palette.tint(m.tint, m.tint_role));
-        let shown = (mask.iter()).fold(clip.within(dest).rect, |r, (edge, _)| r.intersect(*edge));
-        let tinted = tint
-            .filter(|_| !shown.is_empty())
-            .map(|ink| picture.tinted(ink));
-        let picture = tinted.as_ref().unwrap_or(picture);
         out.frame.blit(
             picture,
             dest,
             mask,
             clip,
-            (alpha, background),
+            (alpha, background, tint),
             from.sampling,
         );
     }
@@ -870,7 +903,11 @@ fn node<'scene, const HARDWARE: bool>(
         && (source.is_some()
             || kind.drawn_by_role()
             || matches!(kind, Kind::Text | Kind::Svg)
-            || fill.is_some_and(|p| shows(&palette.resolve(snapshot, id, *p))))
+            || fill.is_some_and(|p| {
+                let mut paint = palette.resolve(snapshot, id, *p);
+                paint.background_light = change.background.unwrap_or(paint.background_light);
+                shows(&paint)
+            }))
     {
         let drawn = rect.intersect(from.clip.rect);
         #[cfg(feature = "native-fields")]
@@ -1204,7 +1241,15 @@ fn node<'scene, const HARDWARE: bool>(
             (from.posed && below.clip.round.is_some() && below.clip.round != from.clip.round)
                 .then(|| posed::Targets::start(out));
         for &child in &children[range] {
-            let Some(from) = fixed::inherit(view, navigation, child, below) else {
+            let from = fixed::inherit(
+                view,
+                navigation,
+                child,
+                below,
+                #[cfg(feature = "motion")]
+                &mut |id| sample(id).0,
+            );
+            let Some(from) = from else {
                 continue;
             };
             node::<HARDWARE>(

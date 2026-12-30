@@ -5,6 +5,7 @@ use exact_plan::{Opcode, TypeKind};
 use image::{metadata::Orientation, ImageDecoder, ImageFormat};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod colours;
 #[cfg(feature = "photos")]
 mod copied;
 #[cfg(feature = "photos")]
@@ -307,9 +308,9 @@ impl Images {
     /// Let an app with a module of its own show what the module saves in `folder`.
     #[cfg(feature = "providers")]
     pub fn open_saved(&mut self, plan: &Plan, folder: Option<std::path::PathBuf>) {
-        self.folder = folder.filter(|_| saves_files(plan)).map(|root| {
+        self.folder = saves_files(plan).then(|| {
             Box::new(providers::Saved {
-                root,
+                root: folder,
                 decoders: Default::default(),
             })
         });
@@ -641,6 +642,55 @@ impl Raster {
         u32::from_be_bytes([255, r, g, b]).to_ne_bytes()
     }
 
+    /// The picture in `width` by `height` pixels, at most as many as it has, each the average
+    /// of the part that it covers. A color counts by its alpha.
+    pub fn reduced(&self, width: u32, height: u32) -> Self {
+        let line = self.width as usize * 4;
+        let (columns, rows) = (shares(self.width, width), shares(self.height, height));
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        // The sums down each column of a row of the result.
+        let mut sums = vec![0f32; line];
+        for (top, parts) in rows {
+            let covered = self.rgba[top * line..].chunks_exact(line).zip(&parts);
+            let opaque = |(row, _): (&[u8], _)| row.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+            let opaque = covered.clone().all(opaque);
+            sums.fill(0.);
+            for (row, &part) in covered {
+                if opaque {
+                    for (sum, &byte) in sums.iter_mut().zip(row) {
+                        *sum += f32::from(byte) * part;
+                    }
+                    continue;
+                }
+                let pixels = sums.as_chunks_mut::<4>().0.iter_mut();
+                for (sum, pixel) in pixels.zip(row.as_chunks::<4>().0) {
+                    let [r, g, b, a] = pixel.map(f32::from);
+                    for (sum, byte) in sum.iter_mut().zip([r * a, g * a, b * a, a]) {
+                        *sum += byte * part;
+                    }
+                }
+            }
+            let tall = parts.iter().sum::<f32>();
+            for (left, parts) in &columns {
+                let mut all = [0f32; 4];
+                for (pixel, &part) in sums.as_chunks::<4>().0[*left..].iter().zip(parts) {
+                    for (sum, down) in all.iter_mut().zip(pixel) {
+                        *sum += down * part;
+                    }
+                }
+                let area = tall * parts.iter().sum::<f32>();
+                let whole = if opaque { area } else { all[3].max(1.) };
+                let [r, g, b, a] = all;
+                rgba.extend([r / whole, g / whole, b / whole, a / area].map(|n| (n + 0.5) as u8));
+            }
+        }
+        Self {
+            width,
+            height,
+            rgba,
+        }
+    }
+
     /// Each square of `side` pixels, at most 128, as its average. A color counts by its alpha,
     /// so what a clear pixel hides stays hidden. The last column and row average what they have.
     fn averaged(&self, side: usize) -> Self {
@@ -691,6 +741,21 @@ impl Raster {
             rgba,
         }
     }
+}
+
+/// What each of `into` equal parts of a side of `pixels` covers: its first pixel, and how much of
+/// that and of each further one.
+fn shares(pixels: u32, into: u32) -> Vec<(usize, Vec<f32>)> {
+    // Whole numbers of a part, so that no edge is off by a rounding.
+    let (pixels, into) = (u64::from(pixels), u64::from(into));
+    let share = |part: u64| {
+        let (from, to) = (part * pixels, (part + 1) * pixels);
+        let first = from / into;
+        let covers = |pixel: u64| to.min((pixel + 1) * into) - from.max(pixel * into);
+        let covered = (first..to.div_ceil(into)).map(|pixel| covers(pixel) as f32 / into as f32);
+        (first as usize, covered.collect())
+    };
+    (0..into).map(share).collect()
 }
 
 /// The sum of each channel.
@@ -758,10 +823,14 @@ fn bake_photo(bytes: &[u8], format: ImageFormat) -> Result<Baked, String> {
     Ok((data, reduced))
 }
 
-/// The PNG again with its pixels turned, or `None` if it is upright. The presenters then
+/// The PNG again with its pixels turned and in sRGB, or `None` if they are. The presenters then
 /// decode a packaged PNG as it is.
 fn upright_png(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    if orientation(png_reader(bytes)?.info()) == Orientation::NoTransforms {
+    let reader = png_reader(bytes)?;
+    let profile = reader.info().icc_profile.as_deref();
+    if orientation(reader.info()) == Orientation::NoTransforms
+        && profile.and_then(colours::Colours::read).is_none()
+    {
         return Ok(None);
     }
     let photo = png(bytes)?;
@@ -775,6 +844,15 @@ fn upright_png(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
 }
 
 impl Raster {
+    /// The picture in sRGB, as the windows draw it, from the colours that the profile of its file
+    /// describes.
+    pub fn in_srgb(mut self, profile: Option<&[u8]>) -> Self {
+        if let Some(colours) = profile.and_then(colours::Colours::read) {
+            colours.show(&mut self.rgba);
+        }
+        self
+    }
+
     /// The picture as a file, for a renderer that keeps files.
     pub fn png(&self) -> Result<Vec<u8>, String> {
         pack(self, png::ColorType::Rgba, &self.rgba)
@@ -864,6 +942,35 @@ pub fn still_size(bytes: &[u8]) -> Result<(u32, u32), String> {
     let (w, h) = decoder.dimensions();
     let turned = decoder.orientation().is_ok_and(|turn| turn.to_exif() >= 5);
     Ok(if turned { (h, w) } else { (w, h) })
+}
+
+/// The upright size of a complete file that `still` decodes whole, without decoding it. `None`
+/// for any other, whose limits and errors only decoding tells.
+pub fn plain_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let size = match image::guess_format(bytes).ok()? {
+        ImageFormat::Jpeg => jpeg_picture(bytes).and_then(jpeg_size)?,
+        ImageFormat::Png if png_ends(bytes) => {
+            let reader = png_reader(bytes).ok()?;
+            let info = reader.info();
+            (orientation(info) == Orientation::NoTransforms).then_some((info.width, info.height))?
+        }
+        _ => return None,
+    };
+    (bytes.len() <= 8 * MIB && valid_dimensions(size.0, size.1)).then_some(size)
+}
+
+/// Whether the file has every chunk of its picture (PNG, section 5.3).
+fn png_ends(bytes: &[u8]) -> bool {
+    let mut at = 8;
+    while let Some(head) = bytes.get(at..at + 8) {
+        let length = u32::from_be_bytes(head[..4].try_into().unwrap()) as usize;
+        // The length, the name and the checksum.
+        at = at.saturating_add(length).saturating_add(12);
+        if &head[4..] == b"IEND" {
+            return at <= bytes.len();
+        }
+    }
+    false
 }
 
 /// The most bytes of a file that `still` or `own_still` takes.
@@ -967,6 +1074,7 @@ fn reduced<const OWN: bool>(
     debug_assert_eq!(scaled, (rw as u16, rh as u16));
     decoder.set_max_decoding_buffer_size((rw * rh * 3) as usize);
     let data = decoder.decode().map_err(damaged)?;
+    let profile = decoder.icc_profile();
     drop(decoder);
     let pixels = match info.pixel_format {
         PixelFormat::L8 => GrayImage::from_raw(rw, rh, data).map(DynamicImage::ImageLuma8),
@@ -981,7 +1089,8 @@ fn reduced<const OWN: bool>(
             width: pixels.width(),
             height: pixels.height(),
             rgba: pixels.into_rgba8().into_raw(),
-        },
+        }
+        .in_srgb(profile.as_deref()),
         natural: upright((w, h)),
         more: steps().any(|larger| larger > step),
         large: true,
@@ -1054,6 +1163,19 @@ fn jpeg_picture(bytes: &[u8]) -> Option<&[u8]> {
     }
 }
 
+/// The upright size of a JPEG, without a copy of its file.
+fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut decoder = zune_jpeg::JpegDecoder::new(zune_core::bytestream::ZCursor::new(bytes));
+    decoder.decode_headers().ok()?;
+    let (w, h) = decoder.dimensions()?;
+    let turn = decoder
+        .exif()
+        .and_then(|exif| Orientation::from_exif_chunk(exif));
+    let turned = turn.is_some_and(|turn| turn.to_exif() >= 5);
+    let (w, h) = (w as u32, h as u32);
+    Some(if turned { (h, w) } else { (w, h) })
+}
+
 /// A JPEG of luma and chroma, as a camera writes one, decoded straight to the channels of a
 /// raster. `photograph` decodes to RGB, which it then converts. `None` leaves it any other
 /// JPEG, and a damaged one, whose error it names.
@@ -1084,7 +1206,7 @@ fn coloured<const OWN: bool>(bytes: &[u8]) -> Option<Raster> {
         .and_then(|exif| Orientation::from_exif_chunk(exif));
     let pixels = image::RgbaImage::from_raw(w, h, decoder.decode().ok()?)?;
     let turn = turn.unwrap_or(Orientation::NoTransforms);
-    Some(upright(pixels.into(), turn))
+    Some(upright(pixels.into(), turn).in_srgb(decoder.icc_profile().as_deref()))
 }
 
 fn photograph<const OWN: bool>(mut decoder: impl ImageDecoder) -> Result<Raster, String> {
@@ -1095,8 +1217,9 @@ fn photograph<const OWN: bool>(mut decoder: impl ImageDecoder) -> Result<Raster,
         return Err("expected an image within 8192 pixels per side and 4 megapixels".into());
     }
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
+    let profile = decoder.icc_profile().map_err(|e| e.to_string())?;
     let pixels = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    Ok(upright(pixels, orientation))
+    Ok(upright(pixels, orientation).in_srgb(profile.as_deref()))
 }
 
 fn upright(mut pixels: image::DynamicImage, turn: Orientation) -> Raster {
@@ -1199,17 +1322,20 @@ pub fn png(bytes: &[u8]) -> Result<Raster, String> {
 fn png_of<const OWN: bool>(bytes: &[u8]) -> Result<Raster, String> {
     let reader = png_reader_of::<OWN>(bytes)?;
     let turn = orientation(reader.info());
+    let profile = reader.info().icc_profile.as_deref().map(<[u8]>::to_vec);
     let (width, height, rgba) =
         read_png(reader, |[r, g, b]| [r, g, b, 255], std::convert::identity)?;
-    if turn == Orientation::NoTransforms {
-        return Ok(Raster {
+    let raster = if turn == Orientation::NoTransforms {
+        Raster {
             width,
             height,
             rgba,
-        });
-    }
-    let pixels = image::RgbaImage::from_raw(width, height, rgba).ok_or("invalid PNG size")?;
-    Ok(upright(pixels.into(), turn))
+        }
+    } else {
+        let pixels = image::RgbaImage::from_raw(width, height, rgba).ok_or("invalid PNG size")?;
+        upright(pixels.into(), turn)
+    };
+    Ok(raster.in_srgb(profile.as_deref()))
 }
 
 /// Expand opaque rows in the destination layout. Only images with alpha

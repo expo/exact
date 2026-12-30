@@ -26,8 +26,6 @@ use std::{
 };
 
 struct Folders {
-    #[cfg(feature = "providers")]
-    decoder: Mutex<Option<library::Decode>>,
     app: PathBuf,
     package: PathBuf,
 }
@@ -40,9 +38,22 @@ pub struct Context {
     /// The session and the key of a call that can answer later.
     owner: Option<(Arc<Mutex<Session>>, u64)>,
     answers_later: AtomicBool,
+    /// Whether the root hears a click on a reminder without a path.
+    #[cfg(feature = "notifications")]
+    clicks: bool,
+    #[cfg(feature = "reminder-clicks")]
+    opener: Option<Opener>,
 }
 
 impl Context {
+    /// Where a click on the reminder that this call posts goes.
+    #[cfg(feature = "reminder-clicks")]
+    pub fn opener(&self) -> Result<Opener, String> {
+        self.opener
+            .clone()
+            .ok_or_else(|| "this call has no window".into())
+    }
+
     fn folders(&self) -> Result<&Folders, String> {
         self.folders
             .as_deref()
@@ -108,6 +119,9 @@ pub trait Service: Send {
 pub struct Package {
     pub(crate) schema: ModuleSchema,
     pub(crate) open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
+    /// The path and the build of a library that has a decoder for pictures. On Windows any
+    /// library is here, and the program names those with a decoder.
+    pub(crate) library: Option<(PathBuf, u64)>,
 }
 
 impl Package {
@@ -119,6 +133,7 @@ impl Package {
         Ok(Self {
             schema,
             open: Box::new(open),
+            library: None,
         })
     }
 }
@@ -137,6 +152,10 @@ mod nearby;
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
 mod portal_tests;
+#[cfg(feature = "reminders")]
+mod reminders;
+#[cfg(feature = "reminder-clicks")]
+pub use reminders::Opener;
 #[cfg(feature = "script-worker")]
 mod script;
 mod stream;
@@ -149,6 +168,8 @@ pub use stream::Sender;
 
 struct Export {
     folders: Option<Arc<Folders>>,
+    #[cfg(feature = "provider-images")]
+    decoder: Option<Arc<library::Decoder>>,
     package: String,
     operation: String,
     access: LinuxAccess,
@@ -319,6 +340,10 @@ impl Session {
                 output: None,
                 owner: None,
                 answers_later: AtomicBool::new(false),
+                #[cfg(feature = "notifications")]
+                clicks: false,
+                #[cfg(feature = "reminder-clicks")]
+                opener: None,
             },
             operation: export.operation.clone(),
             arguments,
@@ -515,13 +540,17 @@ struct Gate {
     shared: Arc<Mutex<Session>>,
     exports: BTreeMap<String, Export>,
     workers: Mutex<BTreeMap<String, Worker>>,
-    #[cfg(feature = "notifications")]
+    #[cfg(feature = "reminders")]
     destinations: Option<Box<Plan>>,
+    #[cfg(feature = "notifications")]
+    clicks: bool,
 }
 
 type Present = Box<dyn Fn(Notice) -> bool + Send>;
 
 pub struct Services {
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    app_code: Option<crate::app_code::AppCode>,
     #[cfg(feature = "script-worker")]
     script: Option<script::Script>,
     #[cfg(all(feature = "queries", feature = "providers"))]
@@ -532,7 +561,7 @@ pub struct Services {
     pub(crate) mounts: Mounts,
     pub foreground: Arc<Foreground>,
     gate: Arc<Gate>,
-    #[cfg(feature = "notifications")]
+    #[cfg(feature = "reminders")]
     reminders: Vec<Job>,
     #[cfg(feature = "notifications")]
     badge: Option<futures_channel::mpsc::UnboundedSender<u32>>,
@@ -544,10 +573,34 @@ impl Services {
         self.gate.exports.contains_key(source)
     }
 
+    /// Answer compiled app-code sources (`app.rs` / `app.c`) beside linked packages.
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    pub fn run_app_code(&mut self, app_code: crate::app_code::AppCode) {
+        self.app_code = Some(app_code);
+    }
+
     /// Answer the plan's other sources with app.ts, which can call the linked packages.
     #[cfg(feature = "script-worker")]
     pub fn run_script(&mut self, plan: &Plan, module: Vec<u8>) -> Result<(), String> {
         let script = script::Script::open(plan.clone(), module, self.gate.clone())?;
+        self.script = Some(script);
+        Ok(())
+    }
+
+    /// Answer app.ts sources beside compiled `app.rs` (including direct functions) and packages.
+    #[cfg(all(target_os = "linux", feature = "app-code-direct"))]
+    pub fn run_script_with_libraries(
+        &mut self,
+        plan: &Plan,
+        module: Vec<u8>,
+        libraries: Vec<exact_library_session::Library>,
+    ) -> Result<(), String> {
+        let script = script::Script::open_with_libraries(
+            plan.clone(),
+            module,
+            self.gate.clone(),
+            libraries,
+        )?;
         self.script = Some(script);
         Ok(())
     }
@@ -610,7 +663,12 @@ impl Services {
         let mut methods = BTreeMap::new();
         let mut workers = BTreeMap::new();
         let mut schemas = Vec::new();
-        for Package { mut schema, open } in packages {
+        for Package {
+            mut schema,
+            open,
+            library: _library,
+        } in packages
+        {
             let package = &schema.package_id;
             let access = match target {
                 Target::Linux => linux_access(&schema)?,
@@ -632,8 +690,6 @@ impl Services {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "providers")]
-                        decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.join("modules").join(slug),
                     })
@@ -641,8 +697,6 @@ impl Services {
             } else if package == NOTIFICATIONS {
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "providers")]
-                        decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.into(),
                     })
@@ -650,6 +704,8 @@ impl Services {
             } else {
                 None
             };
+            #[cfg(feature = "provider-images")]
+            let decoder = _library.map(|library| Arc::new(library::Decoder::new(library)));
             if workers.contains_key(package) {
                 return Err(format!("invalid module {package}"));
             }
@@ -686,6 +742,8 @@ impl Services {
                     source.to_string(),
                     Export {
                         folders: folders.clone(),
+                        #[cfg(feature = "provider-images")]
+                        decoder: decoder.clone(),
                         package: package.clone(),
                         operation: op.name.clone(),
                         access,
@@ -751,6 +809,8 @@ impl Services {
         }));
         let foreground = Arc::<Foreground>::default();
         Ok(Self {
+            #[cfg(all(target_os = "linux", feature = "app-code"))]
+            app_code: None,
             #[cfg(feature = "script-worker")]
             script: None,
             #[cfg(all(feature = "queries", feature = "providers"))]
@@ -766,11 +826,13 @@ impl Services {
                 shared,
                 exports,
                 workers: Mutex::new(workers),
-                #[cfg(feature = "notifications")]
+                #[cfg(feature = "reminders")]
                 destinations: exact_module_schema::local::routed_reminders(plan)
                     .then(|| Box::new(plan.clone())),
+                #[cfg(feature = "notifications")]
+                clicks: exact_module_schema::local::notification_clicks(plan),
             }),
-            #[cfg(feature = "notifications")]
+            #[cfg(feature = "reminders")]
             reminders: Vec::new(),
             #[cfg(feature = "notifications")]
             badge: None,
@@ -820,9 +882,9 @@ impl Gate {
             } else {
                 Bytes::new()
             };
-            #[cfg(feature = "notifications")]
+            #[cfg(feature = "reminders")]
             if export.package == NOTIFICATIONS {
-                notifications::validate(&fields, self.destinations.as_deref())?;
+                reminders::validate(&fields, self.destinations.as_deref())?;
             }
             // The lock stays until the call is in `pending`: the end of the session on another
             // thread cancels only what it finds there.
@@ -839,9 +901,17 @@ impl Gate {
                 return None;
             }
         };
+        #[cfg(feature = "reminder-clicks")]
+        {
+            job.context.opener = Some(Opener(Arc::downgrade(answer.mailbox())));
+        }
         let line = export
             .stream
             .map(|policy| Arc::new(Line::new(policy, export.result.clone())));
+        #[cfg(feature = "notifications")]
+        {
+            job.context.clicks = self.clicks;
+        }
         job.context.output = line.clone().map(|line| {
             Arc::new(Output {
                 line,
@@ -928,6 +998,10 @@ impl Calls for Services {
     }
 
     fn cancel(&mut self, key: u64) {
+        #[cfg(all(target_os = "linux", feature = "app-code"))]
+        if let Some(app_code) = &mut self.app_code {
+            app_code.cancel(key);
+        }
         #[cfg(feature = "script-worker")]
         if let Some(script) = &self.script {
             script.cancel(key);
@@ -937,6 +1011,26 @@ impl Calls for Services {
             queries.cancel(key);
         }
         self.gate.cancel(key);
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn call_bytes(&mut self, source: &str, args: &[u8], answer: Answer) -> Option<Answer> {
+        if let Some(app_code) = &mut self.app_code {
+            return app_code.call_bytes(source, args, answer);
+        }
+        Some(answer)
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn poll(&mut self) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.poll();
+        }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn dev_nav_dir(&self) -> Option<&Path> {
+        self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
@@ -959,7 +1053,7 @@ impl Calls for Services {
         let Some((package, job)) = self.gate.admit(export, args, Vec::new(), answer) else {
             return;
         };
-        #[cfg(feature = "notifications")]
+        #[cfg(feature = "reminders")]
         if package == NOTIFICATIONS {
             // The portal may acknowledge a post before the desktop assigns it
             // an id. Send only the last valid post or cancellation per id this turn.
@@ -975,11 +1069,15 @@ impl Calls for Services {
         self.gate.dispatch(package, job);
     }
 
-    #[cfg(feature = "notifications")]
+    #[cfg(feature = "reminders")]
     fn flush_reminders(&mut self) {
+        #[cfg_attr(not(feature = "notifications"), allow(unused_mut))]
         for mut job in self.reminders.drain(..) {
-            job.badge =
-                notifications::badge(&job.operation, &job.arguments).zip(self.badge.clone());
+            #[cfg(feature = "notifications")]
+            {
+                job.badge =
+                    notifications::badge(&job.operation, &job.arguments).zip(self.badge.clone());
+            }
             self.gate.dispatch(NOTIFICATIONS, job);
         }
     }

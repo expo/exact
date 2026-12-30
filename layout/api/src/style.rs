@@ -727,12 +727,22 @@ impl BoxStyle {
     }
 
     pub fn dependencies(&self, calc: &CalcTable) -> SubtreeDeps {
+        self.scan_dependencies(calc).0
+    }
+
+    fn scan_dependencies(&self, calc: &CalcTable) -> (SubtreeDeps, bool) {
         #[cfg(test)]
         calc.box_scans.set(calc.box_scans.get() + 1);
         let mut deps = self.resolved_deps;
-        self.visit_lengths(|axis, l| read_maybe_dep(&mut deps, calc, axis, l));
+        // Even a calculation that reads no basis can change in another table.
+        let mut calculated = false;
+        let mut read = |axis, length| {
+            calculated |= matches!(length, LengthValue::Calc(_));
+            read_maybe_dep(&mut deps, calc, axis, length);
+        };
+        self.visit_lengths(&mut read);
         if self.establishes_columns() {
-            read_maybe_dep(&mut deps, calc, 0, self.column_style().gap);
+            read(0, self.column_style().gap);
         }
         // The height around a vertical box is the room for its lines, and what the percentages of
         // its inline size are of. Without one it is the page's.
@@ -744,7 +754,7 @@ impl BoxStyle {
         deps.available_block += u32::from(deps.reads_basis(1, false));
         let beside_floats = self.float != FloatSide::None || self.clear != ClearSide::None;
         deps.clearance += u32::from(beside_floats);
-        deps
+        (deps, calculated)
     }
 
     /// Whether no other length than the height itself refers to the height that percentages

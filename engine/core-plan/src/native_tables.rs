@@ -165,6 +165,17 @@ pub fn plan_uses_return_default(plan: &Plan) -> bool {
     })
 }
 
+pub fn handles_view_event(plan: &Plan, tag: &str, event: &str) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.handlers
+            .iter()
+            .any(|id| plan.view_event_name(plan.handler(id)) == Some(event))
+            && node_bindings(plan, &node).any(|b| {
+                b.is_prop(PropId::NativeViewModuleName) && literal_string(plan, b.expr) == Some(tag)
+            })
+    })
+}
+
 pub fn literal_string(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
     let (body, _) = plan.read_code_at(expr);
     crate::direct(&body, Opcode::Str).map(|id| plan.str(StrId(id)))
@@ -389,43 +400,6 @@ pub fn uses_invokers(plan: &Plan) -> bool {
             || (cfg!(any(not(exact_core_product), exact_interest))
                 && b.is_prop(PropId::Interestfor))
     })
-}
-
-/// Single source of truth for UIKit popover presentation semantics (`P11`), shared
-/// between `engine/core-engine` (`Sites::dialog_entry` and `Dialogs::publish`) and `apple/tool` (`admit_ios_plan`).
-#[inline]
-pub fn is_alertdialog_role(role: &str) -> bool {
-    role == "alertdialog"
-}
-
-#[inline]
-pub fn is_popover_command(cmd: &str) -> bool {
-    cmd.to_ascii_lowercase().ends_with("-popover")
-}
-
-/// A menu row with this command opens a dialog when it is chosen.
-#[inline]
-pub fn is_show_modal_command(cmd: &str) -> bool {
-    cmd.eq_ignore_ascii_case("show-modal")
-}
-
-#[inline]
-pub fn is_popover_hide_action(action: &str) -> bool {
-    action.eq_ignore_ascii_case("hide")
-}
-
-#[inline]
-pub fn uikit_refuses_popover_root(has_popover: bool, is_alertdialog: bool) -> bool {
-    has_popover && !is_alertdialog
-}
-
-#[inline]
-pub fn uikit_admits_popover_close(
-    has_commandfor: bool,
-    action_is_hide: bool,
-    target_is_alertdialog_popover: bool,
-) -> bool {
-    !has_commandfor && action_is_hide && target_is_alertdialog_popover
 }
 
 #[cfg(any(exact_native, not(exact_core_no_std)))]
@@ -686,7 +660,7 @@ macro_rules! native_readers {
 
 native_readers! {
     features {
-        "desktop-audio" => [desktop_audio, desktop_video, media_time, media_seek, media_volume, media_rate],
+        "desktop-audio" => [desktop_audio, desktop_video, video_parts, media_time, media_seek, media_volume, media_rate],
         "text-export" => [text_export],
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
@@ -856,6 +830,15 @@ impl NativeTables {
         desktop_video: true,
         ..Self::DESKTOP_AUDIO
     };
+
+    /// A video presenter that follows the bounds and repeats selected by the page.
+    #[cfg(feature = "desktop-audio")]
+    pub const fn with_video_parts(mut self) -> Self {
+        self.desktop_audio = true;
+        self.desktop_video = true;
+        self.video_parts = true;
+        self
+    }
 
     /// The presenter supplies position and duration for the active load.
     #[cfg(feature = "desktop-audio")]
@@ -1357,6 +1340,8 @@ mod media;
 pub use media::*;
 mod panels;
 pub use panels::*;
+mod popovers;
+pub use popovers::*;
 #[cfg(exact_native)]
 mod rows;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]

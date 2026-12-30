@@ -27,7 +27,7 @@ Build one feature at a time. After each one:
 
 At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` that the app runs on. Rerun `exact test`. On macOS or Linux, also rerun `exact verify`. Report what each command printed and explain any claim that `exact verify` lists as false or unknown.
 
-Show me the files to edit and how to open the app on each platform. Use `exact dev` for the web, iOS, macOS, Linux and Windows. For Android and the terminal, follow the platform guides at https://exact.expo.dev/docs/platforms.md.
+Show me the files to edit and how to open the app on each platform. Use `exact dev` for the web, iOS, macOS, Android, Linux and Windows. For the terminal, follow the platform guide at https://exact.expo.dev/docs/platforms/terminal.md.
 ```
 
 ## Install Exact
@@ -149,12 +149,12 @@ Run `exact dev` in the app's directory. It builds the app, serves the web build 
 | `I` | Pick an iOS Simulator, then open the app in it. |
 | `m` | Build and open the native macOS app. |
 | `r` | Rebuild now. |
-| `a` | Turn agent input on or off for the last opened iOS or macOS app. |
+| `a` | Allow or stop [commands that act in the iOS or macOS app you opened last](testing.md#look-inside-the-app-you-have-open). |
 | `l` | Show or hide the iOS Simulator's logs. |
 | `?` | List the keys. |
 | `q` | Quit. |
 
-To start on one platform, name it. Use `exact dev web` for the browser or `exact dev ios` for the iOS Simulator. Use `exact dev macos`, `exact dev linux` or `exact dev windows` to open a native desktop window. Android and the terminal have their own commands in their guides.
+To start on one platform, name it. Use `exact dev web` for the browser, `exact dev ios` for the iOS Simulator or `exact dev android` for an Android phone or emulator. Use `exact dev macos`, `exact dev linux` or `exact dev windows` to open a native desktop window. The terminal has its own command in the [terminal guide](platforms/terminal.md).
 
 ## Edit, check and test
 

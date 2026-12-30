@@ -1,6 +1,7 @@
 //! Read the members and the cell positions of toolbars and grids from a Linux presentation.
 use super::*;
-use exact_core_engine::recovery::{recovery_order, FocusCell};
+use crate::focus_group::{boundary, Place};
+use exact_core_engine::recovery::recovery_order;
 use exact_scene::Role;
 use std::collections::HashSet;
 
@@ -15,13 +16,6 @@ pub(super) fn allowed(
         && !aim
             .iter()
             .any(|(node, action)| matches!(action, crate::host::Aimed::Focus) && takes(*node))
-}
-
-fn boundary(role: Role) -> bool {
-    matches!(
-        role,
-        Role::Toolbar | Role::Grid | Role::Tablist | Role::Radiogroup | Role::Menu | Role::Dialog
-    )
 }
 
 /// The toolbars and grids whose own actions hear the keys. The keys of a text field are its own.
@@ -64,63 +58,10 @@ fn eligible(c: &Control) -> bool {
     c.enabled && !c.hidden && member(c.kind)
 }
 
-/// Where an element stands in its group, with the sides of its cell.
-#[derive(Clone, Copy, Default)]
-struct Place {
-    row: Option<u32>,
-    cell: Option<(u32, (f64, f64))>,
-    selected: bool,
-}
-
-/// The controls of a toolbar or a grid that keys reach, in order.
-#[derive(Default)]
-pub(super) struct Group {
-    grid: bool,
-    pub cells: Vec<FocusCell>,
-    last: Option<u32>,
-    pub stops: Vec<Target>,
-    /// The members that `aria-hidden` keeps from the keys and from Tab.
-    pub hidden: Vec<Target>,
-    /// The first stop of a grid that shows as selected.
-    pub selected: Option<usize>,
-}
+/// The controls of a toolbar or a grid on this page.
+pub(super) type Group = crate::focus_group::Group<Target>;
 
 impl Group {
-    fn new(grid: bool) -> Self {
-        Self {
-            grid,
-            ..Self::default()
-        }
-    }
-
-    /// Whether the control is a member. In a grid, one outside the cells is none.
-    fn add(&mut self, place: Place, target: Target, hidden: bool) -> bool {
-        let (row, (id, (left, right))) = match (self.grid, place.row, place.cell) {
-            (true, Some(row), Some(cell)) => (row, cell),
-            (true, ..) => return false,
-            (false, ..) => (0, (target.node, (0., 0.))),
-        };
-        if hidden {
-            self.hidden.push(target);
-            return true;
-        }
-        if self.last != Some(id) {
-            self.cells.push(FocusCell {
-                row,
-                count: 0,
-                left,
-                right,
-            });
-            self.last = Some(id);
-        }
-        self.cells.last_mut().unwrap().count += 1;
-        if self.grid && place.selected && self.selected.is_none() {
-            self.selected = Some(self.stops.len());
-        }
-        self.stops.push(target);
-        true
-    }
-
     fn candidates(
         self,
         focused: Target,
@@ -138,32 +79,6 @@ impl Group {
                 .map(move |i| self.stops[i])
                 .filter(move |t| live.contains(t)),
         )
-    }
-}
-
-impl Place {
-    fn child(
-        self,
-        id: u32,
-        role: Role,
-        selected: bool,
-        sides: impl FnOnce() -> (f64, f64),
-    ) -> Self {
-        let mut place = self;
-        place.selected |= selected;
-        match role {
-            Role::Row => {
-                place.row = Some(id);
-                place.cell = None;
-            }
-            Role::Gridcell | Role::Columnheader | Role::Rowheader
-                if place.row.is_some() && place.cell.is_none() =>
-            {
-                place.cell = Some((id, sides()));
-            }
-            _ => (),
-        }
-        place
     }
 }
 
@@ -196,7 +111,7 @@ pub(super) fn read(
                     sides(target, &widget)
                 });
                 if member(native.kind) {
-                    group.add(place, target, hidden);
+                    group.add(place, target.node, target, hidden);
                 }
             }
         }
@@ -258,7 +173,7 @@ pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
             (x as f64, x as f64 + c.rect.w as f64)
         });
         if member(c.kind) {
-            group.add(place, c.target, c.hidden);
+            group.add(place, c.target.node, c.target, c.hidden);
         }
         places.insert(c.target, (place, c.content_left(x)));
     }
@@ -365,6 +280,10 @@ fn group_recovery_on_gtk() {
                 .unwrap()
                 .vadjustment()
         };
+        // GTK scrolls to what gets the focus, in later frames.
+        let passed = Rc::new(Cell::new(false));
+        let far = passed.clone();
+        button("Far").connect_has_focus_notify(move |_| far.set(true));
         for (from, to) in MOVES {
             if from == "File 6" {
                 let axis = scroll(from);
@@ -376,6 +295,7 @@ fn group_recovery_on_gtk() {
             hand.key("space").await;
             hand.focused(to).await;
         }
+        assert!(!passed.get(), "the focus went by way of Far");
         assert_eq!(scroll("Far").value(), 0.);
         hand.0.close();
     });

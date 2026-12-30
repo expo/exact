@@ -55,7 +55,8 @@ pub mod rust;
 #[cfg(test)]
 use release::release_for;
 pub use release::{
-    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record, Release,
+    check_ios_calls, finish_selection, inspect, linux_providers, protocol_routes, release,
+    release_record, release_with_bundles, IosBundles, Release,
 };
 
 /// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
@@ -451,7 +452,7 @@ fn illustration(schema: &ModuleSchema, op: &OperationDecl) -> bool {
 /// Public compiler declaration. Provider source is compiled separately by its target.
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
     let (mut unit, _) = Workspace::read(app, package_id)?;
-    install::document_declaration(&mut unit.schema);
+    install::restrict_declaration(&mut unit.schema);
     // The plan holds a digest of this text. A new Swift file for macOS must not change the
     // plan of a running iPhone app.
     for slice in &mut unit.schema.slices {
@@ -672,7 +673,7 @@ pub const VAPID_FORMAT: &str =
     "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
 pub const PUSH_EVENTS: &str = "pushEvents";
 pub const NOTIFICATION_SHOW: &str = "notificationshow";
-pub const SHOW_REFUSAL: &str = "iOS, macOS and the web report when a reminder appears. On Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
+pub const SHOW_REFUSAL: &str = "iOS, macOS and the web report when a reminder appears. On Android, Linux and Windows, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
 
 /// The uncompressed P-256 point is 65 bytes starting with 04. Check the
 /// base64url prefix and unused final bits. The browser checks the point.
@@ -705,14 +706,15 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
-            "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux lets the desktop decide whether to show a reminder.",
+            "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt.",
             "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
-            "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
+            "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android, Linux and Windows support it.",
             "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
             "badge" => "Use iOS, macOS, Linux or the web to set the number on an icon.",
             "push" => "Use iOS, Android or the web for push registration.",
             "events" => "Remove pushEvents() or use Android or the web.",
             "show" => SHOW_REFUSAL,
+            "wake" => PUSH_MESSAGE_REFUSAL,
             _ => return Some(reason),
         }.into())
     }
@@ -720,6 +722,7 @@ impl ModuleSchema {
 
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
+pub const REMINDER_ACTIONS: &str = "actions";
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
@@ -736,7 +739,9 @@ pub fn records_presence(package: &str, option: &str) -> bool {
     match package {
         clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
         passkeys::PACKAGE_ID => option == passkeys::IMMEDIATE,
-        NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
+        NOTIFICATIONS => {
+            matches!(option, REMINDER_PATH | REMINDER_ACTIONS) || REMINDER_TIMES.contains(&option)
+        }
         _ => false,
     }
 }
@@ -747,15 +752,14 @@ pub fn passes(substitute: &str, option: &str) -> bool {
         .is_ok_and(|v| v["declared"][option][0] == true)
 }
 
-/// The substitute of a clipboard write whose record is the text alone. It keeps which options the
-/// calls pass, for target admission.
-pub fn without_clipboard_options(substitute: &str) -> String {
+/// Keep declared options for target admission when a provider omits them from its record.
+pub fn without_options(substitute: &str, omitted: &[&str]) -> String {
     let Ok(mut value) = serde_json::from_str::<serde_json::Value>(substitute) else {
         return substitute.into();
     };
     for part in ["bounds", "schemaWire"] {
         if let Some(fields) = value.get_mut(part).and_then(|v| v.as_object_mut()) {
-            fields.retain(|name, _| !CLIPBOARD_OPTIONS.contains(&name.as_str()));
+            fields.retain(|name, _| !omitted.contains(&name.as_str()));
         }
     }
     value.to_string()
@@ -769,24 +773,35 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     })
 }
 
+pub const PUSH_MESSAGE_REFUSAL: &str =
+    "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.";
+pub const PUSH_MESSAGE: &str = "pushmessage";
 pub const NOTIFICATION_CLICK: &str = "notificationclick";
 
 pub fn push_messages(plan: &exact_plan::Plan) -> bool {
-    notification_event(plan, "pushmessage")
+    notification_event(plan, PUSH_MESSAGE).is_some()
 }
 
 pub fn notification_clicks(plan: &exact_plan::Plan) -> bool {
-    notification_event(plan, NOTIFICATION_CLICK)
+    notification_event(plan, NOTIFICATION_CLICK).is_some()
 }
 
-fn notification_event(plan: &exact_plan::Plan, event: &str) -> bool {
+fn notification_event<'a>(
+    plan: &'a exact_plan::Plan,
+    event: &str,
+) -> Option<&'a exact_plan::ModuleEventsRow> {
     plan.module_events
         .iter()
-        .any(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
+        .find(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
 }
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
+}
+
+/// Whether a click on one of the app's reminders opens a page or runs an action.
+pub fn answers_reminders(plan: &exact_plan::Plan) -> bool {
+    routed_reminders(plan) || notification_clicks(plan)
 }
 
 /// Where the app hears that one of its reminders appeared.
@@ -968,15 +983,17 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
 pub fn standalone_ios_refusals(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = (String, String)> + '_ {
-    standalone_apple_calls(plan).map(|(name, id)| {
-        (
-            format!(
-                "{name} from {} requires a standalone UIKit app",
-                provider_interface(id)
-            ),
-            format!("Use {name} without collections, Canvas drawers or worlds."),
-        )
-    })
+    standalone_apple_calls(plan)
+        .filter(|(_, id)| !id.starts_with("local/") || provider_interface(id) != calls::PACKAGE_ID)
+        .map(|(name, id)| {
+            (
+                format!(
+                    "{name} from {} requires a standalone UIKit app",
+                    provider_interface(id)
+                ),
+                format!("Use {name} without collections, Canvas drawers or worlds."),
+            )
+        })
 }
 
 /// Send a standard package's call to its linked provider.
@@ -1039,7 +1056,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
-        | (vision::PACKAGE_ID, "faces", _)
+        | (vision::PACKAGE_ID, "faces" | "crop", _)
         | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
@@ -1082,11 +1099,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }
-        (NOTIFICATIONS, "local", SCHEDULE) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
-        }
-        (NOTIFICATIONS, "dismiss", CANCEL) => {
-            matches!(target, "ios" | "macos" | "android" | "linux")
+        (NOTIFICATIONS, "local", SCHEDULE) | (NOTIFICATIONS, "dismiss", CANCEL) => {
+            matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE | PUSH_SUBSCRIPTION) => {
             matches!(target, "ios" | "android")

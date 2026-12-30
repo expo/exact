@@ -16,9 +16,87 @@ fn measurement(([edges, frame, content], phase): ([[f32; 4]; 3], u8)) -> ScrollM
 
 const NO_BANDS: NativeReport<'static> = NativeReport::chain(&[]);
 
+/// Whether `row` is an authored `aside toolbarPlacement="sidebar"` without `appearance="none"`.
+#[cfg(any(
+    not(exact_core_no_std),
+    all(
+        exact_native,
+        exact_host_appkit,
+        any(not(exact_core_product), exact_custom_sidebar)
+    )
+))]
+pub(crate) fn is_custom_sidebar_aside(row: &exact_core::scene_delta::TextNode) -> bool {
+    row.properties
+        .string(exact_core::scene_delta::StringProperty::SemanticTag)
+        .is_some_and(|tag| tag == "aside")
+        && row.properties.carried().is_some_and(|c| {
+            matches!(
+                c.get(PropId::ToolbarPlacement as u16),
+                Some(exact_core::scene_delta::columns::Value::Str(s))
+                    if s.with_str(|w| w == "sidebar")
+            )
+        })
+        && !row.layout.is_some_and(|l| l.appearance & 0x0b == 10)
+}
+
+/// Walk the published tree in document order, skipping hidden subtrees.
+#[cfg(any(
+    not(exact_core_no_std),
+    all(
+        exact_native,
+        exact_host_appkit,
+        any(not(exact_core_product), exact_custom_sidebar)
+    )
+))]
+pub(crate) fn select_custom_sidebar_aside(
+    core: &exact_core::CoreSession,
+    numbers: &exact_core::scene_names::NodeNumbers,
+    projection: &crate::publication::Projection,
+) -> Option<u32> {
+    let entries = projection.tables.sides.entries.values();
+    let covered = (entries.len() != 0)
+        .then(|| exact_scene::Snapshot::covered_entry_roots(entries.map(|(entry, _)| *entry)));
+    let reader = core.reader();
+    let mut stack: alloc::vec::Vec<u32> = projection.tables.roots.iter().rev().copied().collect();
+    while let Some(id) = stack.pop() {
+        if covered.as_ref().is_some_and(|roots| roots.contains(&id)) {
+            continue;
+        }
+        let Some(slot) = numbers.id(id) else { continue };
+        let Some(idx) = projection.rows.index(slot) else {
+            continue;
+        };
+        let Some(row) = reader.get(slot) else {
+            continue;
+        };
+        if row
+            .layout
+            .is_some_and(|l| l.display == exact_core::style_ir::Display::None)
+        {
+            continue;
+        }
+        if is_custom_sidebar_aside(&row) {
+            return Some(id);
+        }
+        stack.extend(projection.tables.items[idx].children.iter().rev().copied());
+    }
+    None
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Single engine-chosen custom sidebar `aside` for the currently published revision.
+    #[cfg(not(exact_core_no_std))]
+    pub(crate) fn selected_custom_sidebar(&self) -> Option<u32> {
+        if !self.view.sites.custom_sidebar() {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let projection = self.view.last.as_ref()?;
+        select_custom_sidebar_aside(session.core(), &self.view.numbers, projection)
+    }
+
     /// Requested UIKit view measurements. Bit zero selects layout regions,
     /// bit one selects the readable content guide. Bits two through five
     /// restrict regions to the requested families when nonzero. Bit six selects
@@ -571,12 +649,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .is_some_and(|(item, _)| matches!(item.flags, 1024 | 2048 | 4096));
         #[cfg(not(all(exact_native, any(not(exact_core_product), exact_sidebar_content))))]
         let sidebar = false;
+        #[cfg(all(
+            exact_native,
+            exact_host_appkit,
+            any(not(exact_core_product), exact_custom_sidebar)
+        ))]
+        let custom_sidebar = snapshot
+            .row::<exact_scene::TabBarItem>(owner.node)
+            .is_some_and(|(item, _)| item.flags == crate::tab_bar::CUSTOM_SIDEBAR_FLAG);
+        #[cfg(not(all(
+            exact_native,
+            exact_host_appkit,
+            any(not(exact_core_product), exact_custom_sidebar)
+        )))]
+        let custom_sidebar = false;
+        #[cfg(not(exact_core_no_std))]
+        let custom_sidebar = custom_sidebar
+            || (self.view.sites.drawn_bars()
+                && self.view.sites.custom_sidebar()
+                && self.view.last.as_ref().and_then(|projection| {
+                    select_custom_sidebar_aside(session.core(), &self.view.numbers, projection)
+                }) == Some(owner.node));
         #[cfg(exact_native)]
         let mounted = mounted
             || sidebar
+            || custom_sidebar
             || dialog
             || (next.is_none() && session.has_content_owner(slot))
             || crate::carried::controller_child(snapshot, owner.node);
+        #[cfg(not(exact_native))]
+        let mounted =
+            mounted || custom_sidebar || (next.is_none() && session.has_content_owner(slot));
         if !mounted || row.layout.and_then(|l| l.parent).is_none() {
             #[cfg(exact_names_issuers)]
             {

@@ -305,6 +305,8 @@ open class ExactActivity : SourcePictureActivity() {
             h != 0L
         }
 
+        if (REMINDER_CLICKS) queueReminder(intent, savedInstanceState != null)
+
         images = ImageStore(this, assets, httpTransport, preloadCache::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
@@ -732,6 +734,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (::images.isInitialized) {
             images.onTrimMemory(level)
         }
+        if (UNIFORM && level >= TRIM_MEMORY_RUNNING_LOW) scene.uniform.trim()
         worldHost.onTrimMemory(level)
     }
 
@@ -783,6 +786,7 @@ open class ExactActivity : SourcePictureActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (REMINDER_CLICKS && queueReminder(intent, false)) return
         val appHost = application as? ExactAppHost
         val url = resolveNewIntentUrl(intent, appHost) ?: return
         deliverReuseUrl(url)
@@ -1000,6 +1004,7 @@ open class ExactActivity : SourcePictureActivity() {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         if (EVENT_STREAMS) streams?.drain(h, nowMs())
+        if (worldHost.answerMotion(h)) owner.scheduleDrain { drainOwner() }
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
             if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         }
@@ -1176,9 +1181,12 @@ open class ExactActivity : SourcePictureActivity() {
                                         fields(id).moveFocus(own ?: if (sheet) sheetCanvas else canvasView, id, blur)
                                         // Without an id it takes the focus from any element.
                                         if (NATIVE_SLOTS && id == 0) scene.eachSlot { it.fields.moveFocus(it.canvas, id, blur) }
-                                    }) { id, words ->
+                                    }, { id, words ->
                                         val fields = fields(id)
                                         fields.inOrder(id) { fields?.formatField(id, words) }
+                                    }) { id, text, start, end, mode ->
+                                        val fields = fields(id)
+                                        fields.inOrder(id) { fields?.replaceRange(id, text, start, end, mode) }
                                     }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
@@ -1345,6 +1353,7 @@ open class ExactActivity : SourcePictureActivity() {
         presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
         if (SELECT_MENUS) scene.dismissMenu()
+        if (FILE_DROPS) scene.releaseDroppedFiles()
         scene.layoutMotion.clear()
         if (SHARED_ELEMENTS) {
             scene.shared.clear()

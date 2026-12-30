@@ -5,24 +5,14 @@ import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.LruCache
 import android.util.Size
-import exact.android.UNIFORM
-import exact.android.FIT_MASK
-import exact.android.FIT_NONE
-import exact.android.HTTP_PRIORITY_HIGH
-import exact.android.HTTP_PRIORITY_LOW
-import exact.android.HTTP_PRIORITY_NORMAL
-import exact.android.HttpCallHandle
-import exact.android.HttpTransport
-import exact.android.IMAGE_BODY_CEILING_BYTES
-import exact.android.IMAGE_BLUR
-import exact.android.IMAGE_EVENTS
-import exact.android.blurred
+import exact.android.*
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
@@ -105,11 +95,14 @@ class ImageStore(
         }
     }
     internal var pictures: SourcePictures? = null
+    private val decoder = pictureDecoder()
     private val diskCache = ImageDiskCache(context.cacheDir)
     private val appImages = AppImages<ImageCacheKey, Decoded>(
         AppFiles.forApp(context.filesDir, context.cacheDir),
     ) { it.url }
     private val deliveredInSession = ConcurrentHashMap.newKeySet<String>()
+    /** Those of them that can be another picture when they are decoded again. */
+    private val changing = ConcurrentHashMap.newKeySet<String>()
     private val failures = FailureHistory()
     private val pendingUrls = ConcurrentLinkedQueue<String>()
     private val notifyScheduled = AtomicBoolean(false)
@@ -341,8 +334,18 @@ class ImageStore(
         while (true) {
             val (url, bitmap) = dropped.poll() ?: return
             // The garbage collector would wait, as it does not count the memory of the pixels.
-            if (free(url)) bitmap.get()?.recycle()
+            if (free(url)) bitmap.get()?.let { letGo(url, it) }
         }
+    }
+
+    private fun letGo(url: String, bitmap: Bitmap) {
+        // The scene can still have a file of the app.
+        if (UNIFORM && !url.startsWith("app:/")) decoder.takeBack(bitmap) else bitmap.recycle()
+    }
+
+    /** Lets go of memory that only the next pictures could use. */
+    fun rest() {
+        if (UNIFORM) decoder.rest()
     }
 
     /** Drops the pixels of the pictures of [url], which the uniform renderer has, if they can be decoded again. */
@@ -353,9 +356,12 @@ class ImageStore(
             if (key.url != url || key in liveKeys || image.isGiven) continue
             cache.put(key, image.given())
             // The garbage collector does not count the memory of the pixels.
-            image.bitmap.recycle()
+            letGo(url, image.bitmap)
         }
     }
+
+    /** Whether [url] is the same picture when the scene names it again. A file of the app can be another by then. */
+    fun stays(url: String) = url in deliveredInSession && url !in changing || bundledAssetPath(url) != null
 
     /** Drops every size of [url], which no scene shows again. */
     fun forget(url: String) {
@@ -376,7 +382,7 @@ class ImageStore(
     fun getOrFetch(url: String, reqWidthPx: Int, reqHeightPx: Int, fit: Int = 0): Bitmap? {
         val key = cacheKey(url, reqWidthPx, reqHeightPx, fit)
         if (UNIFORM && cache.get(key)?.isGiven == true) cache.remove(key)
-        return find(key)
+        return find(key).also { if (UNIFORM && it != null) decoder.draws(it) }
     }
 
     /** Runs [block], in which [getUnlessGiven] leaves the order in which the cache drops pictures as it is. */
@@ -647,6 +653,7 @@ class ImageStore(
                         if (shutdown.get()) return@enqueueDecode
                         val probe = decodeBitmap(Encoded(reply.body), 64, 64, 0)
                         if (probe != null && !shutdown.get()) {
+                            changing.add(url)
                             diskCache.storeAsync(url, reply.headers, reply.body)
                         }
                     }
@@ -747,6 +754,9 @@ class ImageStore(
             if (!noStore && deliveredInSession.size < 1024) {
                 deliveredInSession.add(flight.url)
             }
+            // Without a `storeUrl` the server was asked, and said that the stored file is still right.
+            val changes = if (headers == null) encoded.changes else storeUrl == null || ImageDiskCache.asksAgain(headers)
+            if (changes) changing.add(flight.url) else changing.remove(flight.url)
             if (!noStore && encoded.bytes != null && headers != null && storeUrl != null) {
                 diskCache.storeAsync(storeUrl, headers, encoded.bytes)
             }
@@ -782,6 +792,12 @@ class ImageStore(
         private val kept: ImageDiskCache.CachedEntry? = null,
     ) {
         val isEmpty get() = bytes == null && asset == null && kept == null
+        val changes get() = kept?.meta?.let { it.noCache || it.mustRevalidate } == true
+
+        fun decode(boxW: Int, boxH: Int, fit: Int): Decoded? {
+            val file = kept?.open()
+            return file.use { decoder.decode(bytes, it?.fd, boxW, boxH, fit, maxRamBytes / 16) }
+        }
 
         fun source(): ImageDecoder.Source? = when {
             asset != null -> ImageDecoder.createSource(assets, asset)
@@ -833,6 +849,8 @@ class ImageStore(
         dataHeader: String? = null,
     ): Decoded? {
         return try {
+            val isPlain = dataHeader == null && (!IMAGE_BLUR || fit <= FIT_MASK)
+            if (UNIFORM && isPlain) encoded.decode(bucketW, bucketH, fit)?.let { return it }
             val src = encoded.source() ?: return null
             var width = 0
             var height = 0
@@ -840,8 +858,12 @@ class ImageStore(
                 if (IMAGE_DATA && dataHeader != null) require(dataHeader == "data:${info.mimeType};base64,")
                 // Software allocator keeps GestureController software-canvas rendering safe (LLP 1240.003 D3).
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                // The uniform renderer shows the colours of the file, as on every platform.
-                if (!UNIFORM) decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                if (UNIFORM) {
+                    // The renderer reads the pixels as sRGB, and shows all the colours that they have.
+                    decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+                } else {
+                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                }
                 val nw = info.size.width
                 val nh = info.size.height
                 if (fit and FIT_MASK != FIT_NONE && bucketW > 0 && bucketH > 0 && nw > 0 && nh > 0) {

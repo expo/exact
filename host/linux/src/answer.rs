@@ -21,6 +21,9 @@ pub(crate) enum Mail {
     /// The app's data source asks for its live queries to be read again.
     #[cfg(any(feature = "queries", feature = "linked-queries"))]
     Reread,
+    /// A person clicked a reminder, which can name a page.
+    #[cfg(feature = "reminder-clicks")]
+    Reminder(Option<String>),
     /// What was typed on the system's keyboard, or nothing if it was put away.
     Typed(Option<String>),
 }
@@ -67,6 +70,18 @@ impl Mailbox {
 
     pub(crate) fn put(&self, mail: Mail) {
         held(&self.mail).push(mail);
+        if let Some(wake) = held(&self.wake).as_ref() {
+            wake();
+        }
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn put_quiet(&self, mail: Mail) {
+        held(&self.mail).push(mail);
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn wake(&self) {
         if let Some(wake) = held(&self.wake).as_ref() {
             wake();
         }
@@ -154,6 +169,7 @@ impl Answer {
 
     #[cfg(any(
         test,
+        feature = "app-code",
         feature = "services",
         feature = "queries",
         feature = "linked-queries"
@@ -164,6 +180,7 @@ impl Answer {
 
     #[cfg(any(
         test,
+        feature = "app-code",
         feature = "services",
         feature = "queries",
         feature = "linked-queries"
@@ -217,6 +234,12 @@ impl Answer {
     pub(crate) fn complete(mut self, reply: Result<Vec<u8>, CallFailure>) {
         self.given = true;
         self.mailbox.put(Mail::Called(self.call, reply));
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn complete_quiet(mut self, reply: Result<Vec<u8>, CallFailure>) {
+        self.given = true;
+        self.mailbox.put_quiet(Mail::Called(self.call, reply));
     }
 }
 

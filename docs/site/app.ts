@@ -167,8 +167,11 @@ async function resolve(url: string): Promise<Result<'resolveMoved'>> {
   if (!url) return { to: '', go: '', suggestions: [] };
   const moved = await movedPages();
   const clean = cleaned(url);
-  const go = (to: string) => ({ to, go: `${to}?from=${encodeURIComponent(clean)}`, suggestions: [] });
-  if (moved.redirects[clean]) return go(moved.redirects[clean]);
+  const go = (to: string) => {
+    const [path, fragment] = to.split('#');
+    return { to, go: `${path}?from=${encodeURIComponent(clean)}${fragment ? `#${fragment}` : ''}`, suggestions: [] };
+  };
+  if (Object.hasOwn(moved.redirects, clean)) return go(moved.redirects[clean]);
   const alias = resolveLatestAlias(clean) ?? resolveArchivedIndexAlias(clean);
   if (alias) {
     const location = `${alias}${url.slice(url.search(/[?#]|$/))}`;
@@ -209,10 +212,12 @@ async function pageAt(given: string) {
   if (!url || ![here.origin, moved.origin].includes(url.origin)) throw new Error('path must start with "/", or be a URL of these docs.');
   const clean = cleaned(url.pathname);
   const aliased = resolveLatestAlias(clean) ?? resolveArchivedIndexAlias(clean) ?? clean;
-  const path = moved.redirects[aliased] ?? (aliased === '/index' ? '/' : aliased);
+  const target = Object.hasOwn(moved.redirects, aliased) ? moved.redirects[aliased] : undefined;
+  const [path, fragment] = target ? target.split('#') : [aliased === '/index' ? '/' : aliased, ''];
   const page = moved.pages.find(page => page.path === path);
   if (!page) throw new Error(`No page is at ${clean}. search_docs and list_sections return the paths of the pages.`);
-  return { ...page, location: `${path}${url.search}${url.hash}` };
+  const hash = fragment ? `#${fragment}` : url.hash;
+  return { ...page, location: `${path}${url.search}${hash}` };
 }
 
 async function pageInfoAt(route: string): Promise<PageInfo> {

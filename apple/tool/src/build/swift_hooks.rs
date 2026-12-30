@@ -82,7 +82,7 @@ mod hook_selection;
 #[path = "host_hooks.rs"]
 mod host_hooks;
 #[path = "row_raster.rs"]
-mod row_raster;
+pub(super) mod row_raster;
 pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
 #[path = "page_ground.rs"]
 mod page_ground;
@@ -609,6 +609,7 @@ pub(super) struct SwiftHooks {
     pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
+    pub touch_facts: bool,
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
@@ -1021,6 +1022,27 @@ struct HistoryPop {
                 else "typealias ExactSduiHostRef = Void\n";
         }
         out.when(
+            self.pointer_events && !self.touch_facts,
+            r#"
+@MainActor struct TouchFacts {
+  @inline(__always) func sample(_: UITouch, _: UIEvent, _: CGPoint, _: CGPoint, _: Bool, on _: UIGestureRecognizer) {}
+  @inline(__always) func flags(_ device: Int) -> Int { device }
+  @inline(__always) func value(_ point: String, _: Bool) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.context_events && !self.touch_facts,
+            r#"
+@MainActor struct MenuFacts {
+  @inline(__always) func sample(_: UITouch) {}
+  @inline(__always) func forView(_: UIView, observedBy _: UIGestureRecognizer) -> Self { self }
+  @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
+  @inline(__always) func value(_ point: String) -> String { point }
+}
+"#,
+        );
+        out.when(
             self.pointer_events && !self.pointer_samples,
             r#"
 @MainActor struct PointerSamples {
@@ -1083,6 +1105,9 @@ struct HistoryPop {
         let menu_interactions = self.uses_menu_interactions();
         let controls = self.inline_controls;
         if self.tier2_text {
+            methods! { out;
+                self.appearance, "labelInk(_ ink: ExactSceneTextColour?) -> UIColor", ".label";
+            }
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
             out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
             out.when(

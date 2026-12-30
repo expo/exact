@@ -80,6 +80,8 @@ pub(crate) struct Selection {
     share_send: bool,
     /// A mutation takes the answer to a `requestPermission`.
     pub(crate) permission_send: bool,
+    /// A mutation takes the end of a `loadModel` or an `unloadModel`.
+    pub(crate) model_send: bool,
     copy_text: bool,
     /// Commands and sends of the clipboard package that write.
     copy_commands: bool,
@@ -481,6 +483,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             if instruction.op != Opcode::Command {
                 seen.share_send |= crate::outbound::sent(plan, instruction);
                 seen.permission_send |= crate::world::permission::sent(plan, instruction);
+                seen.model_send |= crate::world::model::sent(plan, instruction);
                 seen.copy_sends |= instruction.op == Opcode::Send
                     && crate::modules::copies(
                         plan,
@@ -1073,15 +1076,10 @@ pub(crate) fn wire(
         let field = idref::field::authored_field(plan);
         script.push_str(&idref::field::read_authored(field, &focus));
         if plan.facts.mounted_refs {
-            let references = select_template(
-                &select_template(
-                    &select_template(include_str!("mounted-references.js"), "bound-dialog", bound),
-                    "exits",
-                    exits,
-                ),
-                "interest",
-                crate::tooltip::has_interest(plan),
-            );
+            let references =
+                select_template(include_str!("mounted-references.js"), "bound-dialog", bound);
+            let references = select_template(&references, "exits", exits)
+                .replace("REFERENCE_RULES", &idref::mounted_rules(plan));
             let references = select_template(&references, "covered", covers);
             let references = select_template(&references, "copies", copied);
             let names = idref::field::names(plan);

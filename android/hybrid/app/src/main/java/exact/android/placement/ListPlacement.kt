@@ -1,8 +1,7 @@
 package exact.android
 
 import java.nio.ByteBuffer
-import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlin.math.round
 
 internal const val LIST_PLACEMENT = true
 
@@ -74,6 +73,8 @@ internal class ListPlacement {
 
     private class OldRow(val generation: Int, val start: Float, val size: Float)
 
+    private class MovedRow(val at: Float, val now: Float, val visible: Boolean)
+
     private class Mount(val generation: Int) {
         var viewport = 0f
         var before: HashMap<Int, OldRow>? = null
@@ -119,10 +120,7 @@ internal class ListPlacement {
             // A trip to the end shifts no rows while the finger rests.
             val known = request?.takeUnless(::ends)?.let(::remainder) ?: 0.0
             if (start <= 0 && remainder(next) == known) return next.copy(shownShift = start - list.along)
-            val votes = HashMap<Int, Int>()
-            var count = 0
-            var nearest = Float.POSITIVE_INFINITY
-            var first = 0
+            val rows = ArrayList<MovedRow>()
             fun visit(id: Int, oldStart: Float, newStart: Float, levels: Int) {
                 val row = scene.nodes[id] ?: return
                 if (row.children.isEmpty()) return
@@ -132,31 +130,35 @@ internal class ListPlacement {
                 val now = if (list.placesAcross) row.x else row.y
                 val at = oldStart + (prior?.start ?: now)
                 val size = prior?.size ?: if (list.placesAcross) row.width else row.height
-                if (size <= 0 || at >= start + viewport || at + size <= start) return
+                if (size <= 0 || at >= start + 2 * viewport || at + size <= start - viewport) return
                 if (levels > 0) {
                     for (child in row.children) visit(child, at, newStart + now, levels - 1)
                     return
                 }
-                val delta = newStart + now - at
-                val shift = (abs(delta) * 64).roundToInt() * if (delta < 0) -1 else 1
-                if (at < nearest) {
-                    nearest = at
-                    first = shift
-                }
-                votes[shift] = (votes[shift] ?: 0) + 1
-                count++
+                rows += MovedRow(at, newStart + now, at < start + viewport && at + size > start)
             }
-            // Grouped lists add a slot, section and card above each row wrapper. Only visible
-            // wrappers with children vote. Spacers are empty and nested content moves with its row.
+            // Grouped lists add a slot, section and card above each row wrapper. Only wrappers
+            // with children count. Spacers are empty and nested content moves with its row.
             val levels = if (next.kind == 2) 3 else 0
             for (id in list.children) visit(id, 0f, 0f, levels)
-            if (count == 0) {
+            rows.sortBy { it.at }
+            // A first row that stands while Core moved the reader is a "Loading…" row with a page
+            // behind it.
+            if (remainder(next) != 0.0 && rows.firstOrNull()?.let { it.now == it.at } == true) rows.removeAt(0)
+            val shown = rows.indices.filter { rows[it].visible }
+            if (shown.isEmpty()) {
                 if (next.kind == 2) return next
                 val old = before ?: return next
                 if (old.values.none { it.start < start + viewport && it.start + it.size > start }) return next
             }
-            val shift = votes.entries.firstOrNull { it.value > count / 2 }?.key ?: first
-            return next.copy(shownShift = start - list.along + shift / 64.0)
+            // The reader's row is the first visible one that still stands between its old
+            // neighbours. A row that a reorder takes away does not carry the reader along.
+            val row = shown.firstOrNull { i ->
+                (i == 0 || rows[i - 1].now < rows[i].now) &&
+                    (i == rows.lastIndex || rows[i].now < rows[i + 1].now)
+            } ?: shown.firstOrNull()
+            val shift = row?.let { round((rows[it].now - rows[it].at) * 64) / 64.0 } ?: 0.0
+            return next.copy(shownShift = start - list.along + shift)
         }
     }
 

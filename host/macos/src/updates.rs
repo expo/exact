@@ -161,10 +161,24 @@ pub(super) fn emit_workspace_check(
         )
         .unwrap();
     }
-    if !delivery || (!selected.archive_plan.mac_table && selected.workspace_save.is_none()) {
+    let inspect = selected.archive_plan.any_expression;
+    if !delivery
+        || (!inspect && !selected.archive_plan.mac_table && selected.workspace_save.is_none())
+    {
         return;
     }
     swift.push_str("func deliverySessionRefusal(_ plan: Data) -> String? {\n");
+    if inspect {
+        header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
+        swift.push_str(
+            r#"  var message = [UInt8](repeating: 0, count: 1024)
+  guard let count = withDecodedPlanBytes(plan, { bytes in
+    exact_apple_check_update(bytes.baseAddress, bytes.count, nil, 0, &message, message.count)
+  }) else { return "Cannot read the update plan." }
+  if count != 0 { return String(decoding: message.prefix(count), as: UTF8.self) }
+"#,
+        );
+    }
     if selected.workspace_save.is_some() {
         header.push_str(
             "bool exact_mac_save_matches(const uint8_t *, size_t, const uint8_t *, size_t);\n",
@@ -706,4 +720,17 @@ fn only_a_mac_app_reading_refusals_links_and_admits_the_reader() {
             assert!(stage(&installed, update).contains("update_refusals"));
         }
     }
+}
+
+#[test]
+fn a_mac_update_needs_the_departure_prompt_in_the_binary() {
+    let source = include_str!("../../../apple/tool/tests/navigation/departure/app.contract");
+    let update = recorded_with_evaluator(source, false, true, true);
+    let mut installed = recorded_with_evaluator(source, false, true, false);
+    assert_eq!(stage(&installed, update.clone()), "staged");
+    // A plain editor can also lack Back guards. Isolate the prompt.
+    let prompt = "host.macos.v1.core.confirm_leave";
+    assert!(installed.remove(prompt));
+    let reason = stage(&installed, update);
+    assert!(reason.contains(prompt), "{reason}");
 }

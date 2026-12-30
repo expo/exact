@@ -32,7 +32,7 @@ struct TimeRequest<'a> {
 }
 
 /// Contract dates have Gregorian years 1 through 9999.
-pub(crate) fn instant(n: f64) -> bool {
+pub fn instant(n: f64) -> bool {
     n.is_finite() && (-62_135_596_800_000.0..=253_402_300_799_999.0).contains(&n)
 }
 
@@ -331,6 +331,8 @@ impl Interval {
 /// Staged with the turn so a refusal preserves the committed presentation and deadlines.
 #[derive(Clone)]
 pub(crate) struct LiveTimes {
+    #[cfg(any(test, exact_preview_clock))]
+    preview_now: Option<f64>,
     pub(crate) context: Rc<TimeContext>,
     pub(crate) context_changed: bool,
     columns: &'static crate::ColumnLink,
@@ -346,6 +348,10 @@ impl LiveTimes {
     ) -> Self {
         let context = facts.map(TimeContext::from_host_facts).unwrap_or_default();
         Self {
+            #[cfg(exact_preview_clock)]
+            preview_now: facts.and_then(|facts| facts.preview_now),
+            #[cfg(all(test, not(exact_preview_clock)))]
+            preview_now: None,
             context_changed: false,
             context: Rc::new(context),
             columns,
@@ -356,6 +362,10 @@ impl LiveTimes {
     }
 
     pub(crate) fn due(&self) -> Option<f64> {
+        #[cfg(any(test, exact_preview_clock))]
+        if self.preview_now.is_some() {
+            return None;
+        }
         self.next_due
     }
 
@@ -387,6 +397,10 @@ impl LiveTimes {
         if !cfg!(exact_live_time) {
             return Err(CoreFault::InvalidPlan);
         }
+        #[cfg(any(test, exact_preview_clock))]
+        let now_ms = self
+            .preview_now
+            .map_or(now_ms, |now| now - context.epoch_at_zero);
         let mut next = self.clone();
         let replace_context = *self.context != *context;
         let reset = self.context_changed || replace_context;

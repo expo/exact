@@ -178,6 +178,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
         (plan.module_emissions, "exact_module_emissions"),
+        (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
         (plan.app_socket, "exact_app_socket"),
@@ -253,7 +254,12 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
                     && flags.contains(&"exact_native"),
                 "exact_later_rows",
             ),
+            (plan.uikit.bundled_plan, "exact_bundled_plan"),
             (plan.uikit.delivery_check, "exact_delivery_check"),
+            (
+                plan.appkit_host && plan.any_expression,
+                "exact_check_update",
+            ),
             (fixed && !plan.markdown_runs, "exact_no_markdown"),
             (fixed && !plan.uikit.section_rows, "exact_no_section_rows"),
             (product && !plan.timer_delays, "exact_literal_timers"),
@@ -266,6 +272,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.uikit.key_routes, "exact_key_routes"),
             (plan.uikit.pointer_events, "exact_pointer_events"),
             (plan.uikit.pointer_samples, "exact_pointer_samples"),
+            (plan.uikit.touch_facts, "exact_touch_facts"),
             (plan.uikit.context_events, "exact_context_events"),
             (plan.uikit.bar_menus, "exact_bar_menus"),
             (plan.uikit.split_detail_bar, "exact_split_detail_bar"),
@@ -406,6 +413,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_zoom"),
         (true, "exact_image_fade"),
         (true, "exact_pane_choice"),
+        (true, "exact_leave_reply"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
         (true, "exact_localized"),
@@ -416,6 +424,7 @@ pub(super) fn ios_dynamic_recipe(
             "exact_vector_gradients",
         ),
         (true, IOS_DEVELOPMENT),
+        (true, "exact_preview_clock"),
         (true, "exact_modal_blur"),
         (true, "exact_copy_image"),
         (true, "exact_share_results"),
@@ -444,6 +453,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_hover_pointer"),
         (true, "exact_pointer_events"),
         (true, "exact_pointer_samples"),
+        (true, "exact_touch_facts"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_event_facts"),
@@ -560,6 +570,7 @@ pub struct UIKitFeatures {
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
+    pub(super) bundled_plan: bool,
     pub(super) delivery_check: bool,
     pub(super) control_focus: bool,
     pub(super) keyboard_context: bool,
@@ -584,6 +595,7 @@ pub struct UIKitFeatures {
     pub(super) hover_pointer: bool,
     pub(super) pointer_events: bool,
     pub(super) pointer_samples: bool,
+    pub(super) touch_facts: bool,
     pub(super) scroll_drag_end: bool,
     pub(super) resource_usage: bool,
     /// A `contextmenu` handler outside the links that open a menu.
@@ -618,6 +630,7 @@ pub struct UIKitFeatures {
     /// The app saves values for its widgets from the displayed session.
     pub widget_values: bool,
     pub(super) app_intents: bool,
+    pub(super) push_wakes: bool,
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
@@ -663,6 +676,7 @@ pub struct CoreArchivePlan {
     pub reader_selection: bool,
     pub mac_sidebar_sections: bool,
     pub mac_sidebar_content: bool,
+    pub mac_custom_sidebar: bool,
     pub mac_table: bool,
     pub mac_save: bool,
     pub mac_meter: bool,
@@ -713,6 +727,7 @@ pub struct CoreArchivePlan {
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
+    pub confirm_leave: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
     pub focus_pairs: bool,
@@ -1104,6 +1119,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
             "exact_mac_sidebar_sections",
         ),
         (mac && plan.mac_sidebar_content, "exact_sidebar_content"),
+        (mac && plan.mac_custom_sidebar, "exact_custom_sidebar"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_save, "exact_mac_save"),
         (mac && plan.mac_meter, "exact_mac_meter"),
@@ -1117,6 +1133,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
         (plan.pane_choice, "exact_pane_choice"),
+        (plan.confirm_leave, "exact_leave_reply"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
         (plan.page_scroll, "exact_page_scroll"),
@@ -1144,6 +1161,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &
             || plan.mac_store.is_some()
             || plan.queries.is_some());
     cfgs([
+        (plan.development, "exact_preview_clock"),
         (!mac && plan.development && archive, IOS_DEVELOPMENT),
         (plan.uikit.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),

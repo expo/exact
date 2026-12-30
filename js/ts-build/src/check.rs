@@ -224,6 +224,7 @@ fn diagnostic<'a>(
 ) -> BuildError {
     let mut location = None;
     let mut messages = Vec::new();
+    let mut misfit = false;
     for row in rows {
         if Path::new(row).is_absolute() && Path::new(row).is_file() {
             continue;
@@ -244,6 +245,12 @@ fn diagnostic<'a>(
             continue;
         };
         let file = resolved.strip_prefix(stage).expect("staged checker input");
+        // The package is no file of the app, and only the `convex` below it varies.
+        if file.strip_prefix("node_modules") == Ok(Path::new("@exact/convex.ts")) {
+            messages.push(format!("@exact/convex({line},{col}) TS{message}"));
+            misfit = true;
+            continue;
+        }
         let position = if file == Path::new("__exact_check.ts") {
             let name = (line as usize)
                 .checked_sub(first)
@@ -254,7 +261,7 @@ fn diagnostic<'a>(
                     || message.contains("AsyncGenerator<")
             }) {
                 messages.push(format!(
-                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages or `each` can return an async iterator. A resource in the screen of a route counts as `each`, so declare it in the root component. Yield its declared shape or return one result."
+                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages can return an async iterator. Yield its declared shape or return one result."
                 ));
             }
             let (line, col) = export_position(source, name.map(String::as_str));
@@ -292,6 +299,11 @@ fn diagnostic<'a>(
             position.col
         ));
         location.get_or_insert(position);
+    }
+    if misfit {
+        messages.push(
+            "The app's version of `convex` does not fit `@exact/convex`. Run `bun add convex` in the app's folder.".into(),
+        );
     }
     let mut error = BuildError::new(
         "contract-ts-typecheck",

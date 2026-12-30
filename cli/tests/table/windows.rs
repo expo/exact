@@ -219,15 +219,27 @@ fn a_uniform_windows_app_has_its_own_program_and_is_refused_what_it_cannot_draw(
         let found = found.collect::<Vec<_>>().join("\n");
         (out.result["build_mode"].clone(), found)
     };
-    for (renderer, mode, refused) in [
-        ("platform", "local-stamp", ""),
-        ("uniform", "local-cargo", "a box with `scale`"),
+    for (renderer, mode, refused, played) in [
+        ("platform", "local-stamp", "", ""),
+        (
+            "uniform",
+            "local-cargo",
+            "a box with `scale`",
+            "The uniform renderer plays no `transition` on Windows",
+        ),
     ] {
         let (made, found) = run("exact build windows --plan", renderer, "");
         assert_eq!((made.as_str(), &*found), (Some(mode), ""));
-        for style in [
-            "(scale=2)",
-            r#"(transform="skewX(-3deg) scaleY(1.06)", transform-origin="50% 0")"#,
+        for (style, refused) in [
+            ("(scale=2)", refused),
+            (
+                r#"(transform="skewX(-3deg) scaleY(1.06)", transform-origin="50% 0")"#,
+                refused,
+            ),
+            (
+                r#"(opacity=(read ? 1 : 0.5), transition="opacity 1s")"#,
+                played,
+            ),
         ] {
             let (_, found) = run("exact check windows", renderer, style);
             assert_eq!(found.is_empty(), refused.is_empty(), "{found}");

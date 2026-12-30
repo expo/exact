@@ -5,7 +5,7 @@ use crate::{
     letters::{Drawn, Font},
     pace::Due,
     screen::Screen,
-    surface::{Gpu, Look, Surface, hurry},
+    surface::{Gpu, Look, Surface, ends, hurry},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
@@ -58,10 +58,15 @@ enum Kept {
 }
 
 impl Encoded for Kept {
+    fn is_read(&self) -> bool {
+        matches!(self, Self::Bitmap(bitmap) if bitmap.is_read())
+    }
+
     fn decode(&self) -> Picture {
         match self {
             Self::Bitmap(bitmap) => {
-                Picture::from_premultiplied(bitmap.size, bitmap.pixels().into())
+                let pixels = bitmap.lend().unwrap_or_else(|| bitmap.pixels().into());
+                Picture::from_premultiplied(bitmap.size, pixels)
             }
             Self::Png(size, file) => Picture {
                 size: *size,
@@ -464,6 +469,22 @@ impl View {
         if let Some(number) = self.pictures.remove(source) {
             self.workers.remove(number);
             self.given.remove(&number);
+            self.end_pictures(&[number]);
+        }
+    }
+
+    /// Frees the textures of pictures that nothing names any longer. Without this they would stay until
+    /// there is no room for others.
+    fn end_pictures(&mut self, numbers: &[u32]) {
+        let mut frame = ends(std::iter::empty());
+        let ended = self.ended.iter_mut().map(|(_, surface)| surface);
+        for surface in self.surfaces.values_mut().chain(ended) {
+            for number in numbers {
+                surface.tiles.end_picture(*number, &mut frame);
+            }
+        }
+        if !frame.commands.is_empty() {
+            self.gpu.give(frame, vec![]);
         }
     }
 
@@ -552,6 +573,8 @@ impl View {
             self.begin(PAGE);
             self.changed();
         }
+        let ended = self.fields.take_ended();
+        self.end_pictures(&ended);
         self.split();
         self.take();
         let look = Look {

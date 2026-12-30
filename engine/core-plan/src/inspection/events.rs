@@ -66,12 +66,21 @@ pub(super) fn inspect<const SELECT: u32>(
         let supported = raised == "activation"
             || cfg!(any(not(exact_core_product), feature = "app-modules"))
                 && matches!(raised, "emit" | "wake");
-        if !matches!(
-            host,
-            AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-        ) || !supported
-            || p.action(event.action).params.len > 1
-        {
+        let reminder_click = raised == "activation"
+            && p.str(event.package) == catalog::NOTIFICATIONS_PACKAGE
+            && p.str(event.declared) == "notificationclick";
+        let delivers = match host.presenter() {
+            AdmissionHost::AndroidCanvas => {
+                cfg!(any(not(exact_core_product), exact_reminder_clicks)) && reminder_click
+            }
+            AdmissionHost::Gtk => {
+                cfg!(any(not(exact_core_product), feature = "app-modules")) && reminder_click
+            }
+            AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable => supported,
+            #[cfg(any(not(exact_core_product), exact_android_placement))]
+            AdmissionHost::AndroidHybrid => false,
+        };
+        if !delivers || p.action(event.action).params.len > 1 {
             record("completion.module_events", 1);
         }
     }

@@ -32,11 +32,13 @@ exact-gpu-device.workspace = true
 [dev-dependencies]
 exact-game-2d.workspace = true
 exact-game-post.workspace = true
+exact-game-session.workspace = true
 exact-gpu-wgpu.workspace = true
 pollster.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 exact-game-asset-bake.workspace = true
+exact-game-hosted.workspace = true
 exact-game-glb.workspace = true
 exact-gpu-bake = { path = "../../gpu/bake" }
 exact-gpu-manifest.workspace = true

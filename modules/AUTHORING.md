@@ -75,6 +75,7 @@ It can also depend on a package in the app directory. For example, with
 
 Exact copies the bundles in `ios/Resources/` on each save. An edit to a file
 of a bundle keeps the executable. A new or removed bundle triggers a new link.
+An edit in another platform's folder, such as `web/`, keeps the executable too.
 
 Exact links on every save, and names the file or setting that is the reason:
 
@@ -1654,6 +1655,34 @@ options. If an Exact recorder holds the session, `speak` fails with
 `busy` and leaves the recorder running. The example skips that word.
 Speech that was playing without a hold keeps playing.
 
+On iOS, subscribe to `speechSynthesisAudioStatus()` to decide when to
+offer Listen. Check the same two flags before starting ambient speech
+on a new card. Keep the saved Autoplay preference separate.
+
+```contract
+use speak, SpeechUtteranceInfo, speechSynthesisAudioStatus, SpeechSynthesisAudioStatus from "local/speech-synthesis"
+
+component Card:
+  state autoplay = true persist
+  state word = "tea"
+  resource audio = speechSynthesisAudioStatus() as shape SpeechSynthesisAudioStatus
+  mutation reading as shape SpeechUtteranceInfo
+  action listen:
+    send reading = speak(text=word, lang="en-US")
+  view:
+    column:
+      text word
+      if !autoplay || audio.outputVolumeZero || audio.secondaryAudioShouldBeSilencedHint:
+        button "Listen" press=listen
+```
+
+The first value reports whether output volume is zero and whether iOS
+asks secondary audio to yield. Neither flag reads the silent switch.
+The stream checks both again on volume changes, route changes, silence
+hints and return to the foreground. It never activates the audio session
+or changes its category. iOS sends silence hints only to foreground apps
+with an active audio session. Outside iOS, omit this stream.
+
 To prepare the next sentence while the first plays, call
 `enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
@@ -1663,8 +1692,9 @@ A dictionary pronunciation can replace the queue by omitting `queue`.
 
 For Stop All, call `cancelSpeech()`. For cleanup when leaving a card,
 save the ID returned by `speak` and call `cancelSpeech(id=cardId)`.
-The provider stops the whole queue only if that utterance is speaking
-or paused. A late cleanup leaves the next card alone.
+The ID can stop the whole queue as soon as its utterance reaches the
+front, even before playback starts. An ID waiting behind it cannot stop
+speech. A late cleanup leaves the next card alone.
 
 On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
 `resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
@@ -1796,7 +1826,8 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-If your installed `speak` lacks `audioSession`, save any local edits,
+If your module lacks `audioSession` or `speechSynthesisAudioStatus`,
+save any local edits,
 remove `local/speech-synthesis` from `packages`, move the
 `modules/speech-synthesis` directory aside and run
 `exact module install speech-synthesis` again.
@@ -1921,9 +1952,11 @@ Undo restores the text and both readings together. The editor sends
 one document when conversion ends.
 
 For a form, set `returnKey="next"` and leave out the height. The editor
-grows and shrinks with the text, including the space above each line for
-readings. The form scrolls as a whole. Replace the `view` above with
-these declarations and the new `view`.
+reserves space above each line only while the document has readings.
+The form scrolls as a whole. Set `lang`, `font-family` and `font-size` as
+on `reading-text`. Here the editor uses Hiragino Sans at 23 points and
+follows the body size curve on iOS. Replace the `view` above with these
+declarations and the new `view`.
 
 ```contract
   state meaning = ""
@@ -1933,7 +1966,7 @@ these declarations and the new `view`.
   view:
     scroll height="100%":
       column gap=12 padding=16:
-        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance, lang="ja", font-family="Hiragino Sans", font-size="-exact-scaled(23px, -exact-body)")
         input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
 ```
 
@@ -1944,19 +1977,49 @@ the selection without submitting. Pasting drops line breaks.
 With the default `returnKey="newline"`, Return inserts a line break
 and the editor scrolls within its height.
 
-To correct an existing reading, save its range and the document revision
-when the prompt opens. Send those values with the new reading. For example,
-after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).
+To put Edit Reading beside Copy, import `ReadingSelection` from
+`"local/reading-editor"` and set `editReadingTitle="Edit Reading"` and
+`editReading=ask` on the editor. Leave the title empty to omit the command.
+It appears when one selection covers exactly one existing reading and
+the input method has no marked text. Moving the selection cancels the
+open menu's action, even if the text stays the same.
+
+In `🌱生と生`, choosing the second 生 gives `ask` UTF-16 offsets
+`start=4` and `end=5`. Prefill the prompt with `selection.reading` and
+send the saved offsets and revision on submit, as in the
+[complete form](schema/src/local/install/reading-editor/readings.contract).
 
 ```contract
-  action correct(savedRevision: number, value: string):
-    reading-editor.correctReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
+  state prompt: ReadingSelection? = none
+  state draft = ""
+  action ask(selection: ReadingSelection):
+    prompt = some(selection)
+    draft = selection.reading
+  action correct:
+    match prompt:
+      some(saved):
+        reading-editor.correctReading(target="sentence", revision=saved.revision, start=saved.start, end=saved.end, reading=draft)
+      none:
+        draft = ""
+    prompt = none
 ```
 
-The editor sends one `changed` document. Undo restores the old reading
-before it undoes the insertion. The editor ignores corrections during
-conversion, for an older revision, or without an exact range match.
-An empty or unchanged reading also leaves history alone.
+To remove the reading or add one where the text has none, save the
+current revision and the UTF-16 range when the prompt opens. These
+actions target the second 生 in `🌱生と生`.
+
+```contract
+  action clearReading(savedRevision: number):
+    reading-editor.removeReading(target="sentence", revision=savedRevision, start=4, end=5)
+  action annotate(savedRevision: number, value: string):
+    reading-editor.addReading(target="sentence", revision=savedRevision, start=4, end=5, reading=value)
+```
+
+Each edit preserves text and selection, sends one `changed` document
+and takes one undo step. Use the new revision for the next edit.
+Additions must cover whole characters and cannot overlap a reading.
+Corrections and removals require an exact range match. The editor ignores
+empty or unchanged readings, stale revisions and commands during conversion.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that
@@ -2321,6 +2384,11 @@ See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts
 Run `exact module install group-storage` in each app. The installer binds
 the module to one root. The app can sign for other groups too.
 
+On iOS, [list the extensions that share the module’s group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
+to give a widget or keyboard access to that container. Run
+`exact check ios --sdk device --json` and look up each bundle ID under
+`result.bundle_requirements` to see its grants, entitlements and plist entries.
+
 From `app.ts`, read the last complete value when the app opens.
 
 ```ts
@@ -2621,8 +2689,8 @@ must be listed. An import used only for its type brings in no provider.
   `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
 - A view has typed props, events with zero or one payload, and commands. It can
   also declare one unnamed `slot`, which lets an app
-  [place Contract children](#build-a-widget) in the view on iOS and macOS.
-  Give each command target a literal `id`. Call
+  [place Contract children](#build-a-widget) in the view on iOS, macOS and
+  Android. Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
@@ -4034,12 +4102,24 @@ then removes one library’s permission request.
 A library query can name a package, a provider or an intent with one literal action.
 Inside `<application>`, copy a `<meta-data>` with a literal value or an
 [XML file](#name-an-xml-file-in-the-manifest), or a
-private `<activity>` with a fully qualified class name, explicit
-`android:exported="false"` and no children. An activity can also specify
-`android:configChanges`, `android:launchMode`, `android:theme`,
-`android:excludeFromRecents`, `android:stateNotNeeded` and
-`android:visibleToInstantApps`. You can leave out `android:enabled="true"`
+private `<activity>` with a fully qualified class name and no children.
+Its `android:exported` is `false` or left out. An activity can also specify
+`android:clearTaskOnLaunch`, `android:configChanges`,
+`android:excludeFromRecents`, `android:launchMode`,
+`android:screenOrientation`, `android:showWhenLocked`,
+`android:stateNotNeeded`, `android:taskAffinity`, `android:theme`,
+`android:turnScreenOn`, `android:visibleToInstantApps` and
+`android:windowSoftInputMode`. You can leave out `android:enabled="true"`
 and an activity’s `android:fitsSystemWindows`, which change nothing.
+
+Leave `android:taskAffinity` empty, use the app’s package name or add a
+dot and a suffix to that name. For example, `${applicationId}.ring`
+follows the package name even when the build overrides it.
+An activity with an intent filter must declare `android:exported`.
+For apps targeting API 36 or higher, Android 16 and later
+[ignore orientation restrictions by default](https://developer.android.com/about/versions/16/behavior-changes-16#adaptive-layouts)
+on displays whose smallest width is at least 600 dp.
+
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
 [services of its own](#run-an-android-service-from-a-module), private
@@ -4089,7 +4169,7 @@ Without the value `false`, only devices with that library can install the app.
 
 An exported service, receiver, activity alias or enabled provider needs an
 explicit permission. Only services that Exact generates for car screens,
-media browsing and Wear updates from [app.json](../contract/reference/APP-JSON.md)
+media browsing and Wear updates from [app.json](https://exact.expo.dev/docs/reference/app-json)
 can omit it. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
@@ -4299,6 +4379,65 @@ The service has to call `startForeground` with a notification within a few
 seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
 has its own permission. Google Play asks for the reason that an app uses it.
 
+Decide what happens after a crash. With `START_NOT_STICKY` the service stays
+stopped and its notification goes away. With `START_STICKY` Android starts it
+again after about a second, with a null `intent`. It may then go back to the
+foreground only if it was there when the app crashed. A player that called
+`stopForeground` during a pause gets a `ForegroundServiceStartNotAllowedException`
+from `startForeground`. Uncaught, it is a second crash. If the service crashes
+within two minutes of such a start, the next try comes 30 minutes later.
+
+This service goes on by itself where Android allows it, and otherwise asks the
+person. A tap on a notification
+[may start a foreground service](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#background-start-restriction-exemptions)
+from the background:
+
+```kotlin
+class RecorderService : Service() {
+    private val notes get() = getSystemService(NotificationManager::class.java)
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try {
+            startForeground(1, notification("Recording"))
+        } catch (refused: RuntimeException) {
+            if (intent != null) throw refused
+            // Android started the service again after a crash, but not in the foreground.
+            val again = Intent(this, javaClass)
+            val tap = PendingIntent.getForegroundService(this, 0, again, PendingIntent.FLAG_IMMUTABLE)
+            notes.notify(1, notification("Recording stopped. Tap to go on.", tap))
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Start the work here. If `intent` is null, go on with what the module last saved.
+        return START_STICKY
+    }
+
+    private fun notification(text: String, tap: PendingIntent? = null): Notification {
+        val channel = NotificationChannel("recorder", "Recorder", NotificationManager.IMPORTANCE_DEFAULT)
+        notes.createNotificationChannel(channel)
+        return Notification.Builder(this, channel.id)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(text)
+            .setContentIntent(tap)
+            .build()
+    }
+}
+```
+
+From Android 13 on, notifications show only after the person allows them.
+[Request `android.permission.POST_NOTIFICATIONS`](#ask-for-access) before the
+start. An exact alarm could start the service without a tap, but it is not for
+this: Google Play allows `USE_EXACT_ALARM` only in an app
+[whose main function needs exact times](https://support.google.com/googleplay/android-developer/answer/13161072),
+such as an alarm clock or a calendar, and the person has to grant
+`SCHEDULE_EXACT_ALARM` in the settings.
+
+To try it, start the service, leave the app and run
+`adb shell am crash com.example.app`, once while the service is in the
+foreground and once after `stopForeground`.
+
 If the module also [records on iOS](#record-a-route-on-ios), its
 `module.contract` requires `geolocation` and `geolocation.background-updates`.
 The same two `grants` in `app.json` then cover both hosts. On Android they
@@ -4400,6 +4539,9 @@ dependency or an AAR that ships beside the module’s Kotlin files or is
 built by its Gradle project. Only application and service metadata can use
 `android:resource`. An app with [car screens](#show-screens-on-android-auto)
 or a [media browser](#let-android-auto-browse-audio) uses the descriptor the build writes for it.
+For the built-in messaging screen, set `host.android.carMessagingService` to `true` in
+`app.json`. Omit the descriptor and its metadata from both manifests. Exact adds
+`notification` alongside any other capabilities and generates the launcher service.
 
 ### Show screens on Android Auto
 
@@ -5308,7 +5450,7 @@ to that profile and regenerate it before building again. Bundles that
 share a Keychain group need the same `ApplicationIdentifierPrefix` in
 their profiles.
 
-For a [compiled keyboard](../contract/reference/APP-JSON.md#compiled-ios-extensions)
+For a [compiled keyboard](https://exact.expo.dev/docs/reference/app-json/system-integration#compiled-ios-extensions)
 in place of the share target, replace `share.mobileprovision` with the
 profile for the keyboard’s `CFBundleIdentifier`. Supply an unsigned device
 product. Exact signs the copy in the app and leaves the original untouched.
@@ -5587,6 +5729,12 @@ error.
 To run a worker of the app’s `modules/web`, write `import { moduleURL } from "exact:modules"`
 and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
 `new URL("./model.bin", import.meta.url)` names the file beside it.
+
+A web provider can also import a `.wasm` file, its own or one of an SDK. The
+import gives the file's address relative to the provider, so make it absolute
+before use: `import file from "./codec.wasm"`, then
+`fetch(new URL(file, import.meta.url))`. The site publishes the file beside the
+provider.
 
 In TypeScript, an editor needs a declaration of `exact:modules`. Put it beside
 the provider, in `modules/viewer/web/exact-modules.d.ts`:
@@ -7253,8 +7401,17 @@ standalone iOS build from source. It does not prompt or start registration.
 After opt-in, call `UIApplication.shared.registerForRemoteNotifications()`
 or use [`subscribePush()`](PACKAGES.md#register-for-push) for one result per
 call. For live registration, enable push on the app identifier and sign
-with a matching profile. Prebuilt hosts, other platforms and Rust providers
-cannot use this callback. Remove the requirement there.
+with a matching profile.
+
+The app must select the module: mount its view, call one of its operations or
+add `"link": ["local/<slug>"]` to `app.json`. Omit collections, Canvas drawers
+in `data/`, `surfaces`, `worlds` and `@exact/shader` canvases. With any of
+them, `exact check ios` refuses the requirement of a selected module.
+
+Prebuilt hosts, other platforms and Rust providers cannot use this callback.
+If the app also ships on another platform, [use the module on iOS
+only](#leave-a-module-out-of-one-host) or remove the requirement. On Android
+and the web, call `subscribePush()` for one registration result.
 
 Local reminders need no push grant. In a standalone iOS, macOS or Android app
 without collections, use `scheduleLocal` with `notifications.deliver` to show a
@@ -7263,8 +7420,8 @@ leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
 macOS, build from an Exact checkout.
 
 On Linux, use `scheduleLocal` with the same grant in an app that meets its
-[Linux requirements](PACKAGES.md#exactnotifications). `exact check` refuses a
-set time there.
+[Linux requirements](PACKAGES.md#exactnotifications). [Windows](../docs/site/pages/platforms/windows.md#show-a-reminder)
+needs the same grant. `exact check` refuses a set time on both.
 
 On iOS and macOS, your own provider can instead request authorization directly
 from `UNUserNotificationCenter`. To post from your own Android provider,
@@ -7933,9 +8090,10 @@ the first window opens. Keep `device.calls` on the transport. Follow the
 on Answer or Decline while the phone is locked. Call the Swift module
 directly from a Contract action. It must work without a window or a user
 gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
-need a scene. Apps with local or account collections and Canvas apps
-queue events until the first scene opens. Request microphone access
-beforehand.
+need a scene. A [local call history](packages/calls/tests/ios/history.contract)
+can record the event before the first window opens. Account collections
+cannot use `callEvents` on iOS. Canvas apps need a scene. Request
+microphone access beforehand.
 
 To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
 the transport's iOS source and conform its `ExactModule` subclass to

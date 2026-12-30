@@ -7,7 +7,7 @@ Start with `exact dev` on the web. You can keep the same app directory for other
 | [Web](../../../@main/web/AUTHORING.md) | Any computer | `exact dev web` | Most complete |
 | [iOS](ios.md) | A Mac with Apple silicon and Xcode | `exact dev ios` | Most complete |
 | [macOS](macos.md) | A Mac with Apple silicon and Xcode | `exact dev macos` | Most complete |
-| [Android](android.md) | A Mac or Linux computer with the Android SDK | Rebuild and reinstall | Ready to try |
+| [Android](android.md) | A Mac or Linux computer with the Android SDK | `exact dev android` | Ready to try |
 | [Windows](windows.md) | Windows x64 or Arm | `exact dev windows` | Alpha. Refuses more than the others |
 | [Terminal](terminal.md) | A Mac or Linux computer | `exact tui dev` | Ready to try |
 | [Linux](linux.md) | Linux x86-64 with GTK 4 | `exact dev linux` | Alpha. Refuses more than the others |
@@ -18,7 +18,7 @@ Start with `exact dev` on the web. You can keep the same app directory for other
 
 Run `exact check` for each platform you plan to ship. It catches unsupported features without a platform SDK or device. Apps with `app.ts` still need the [TypeScript tools](../start.md#typescript-tools) for the macOS, Linux and Windows checks.
 
-Try the app on the target platform too. [Controls on each host](../controls.md) lists the controls that each platform draws and the ones it refuses. For example, Linux draws `input type="color"`, and Android and Windows refuse it.
+Try the app on the target platform too. [Controls on each host](../controls.md) lists the controls that each platform draws and the ones it refuses. For example, Linux and Windows draw `input type="color"`, and Android refuses it.
 
 ```sh
 exact check web

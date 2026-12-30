@@ -758,7 +758,27 @@ images[0]: the picture is KTX2, which `convert` does not read
 
 Call `convert_with_ktx2` instead, with the same arguments. It reads both forms the extension allows, ETC1S and UASTC, and everything `convert` reads. The reader adds about 28 KB of WebAssembly to a game, 10 KB after Brotli. A game that calls only `convert` does not link it. The bake always reads KTX2, so a game's own models can have these pictures too.
 
-A KTX2 is small in the file only. It is decoded and kept as RGBA with its mips, like a PNG, and counts the same against `picture_bytes`. If a texture names a PNG or JPEG beside its KTX2, that picture is used, because it has lost less.
+`convert_with_ktx2` keeps RGBA8 mips. If a texture names a PNG or JPEG beside its KTX2, that picture is used, because it has lost less.
+
+To keep compressed mips on the GPU, use the capabilities granted to the renderer. Pass the same capabilities to `ModelAssets::with_capabilities` and to the reservation in the running renderer example below.
+
+```rust
+use exact_game_3d::{LateModels, ModelAssets};
+use exact_game_glb::{Budget, Converted, Fault};
+use exact_gpu_device::Capabilities;
+
+fn prepare(assets: ModelAssets, room: LateModels, caps: Capabilities,
+           upload: &[u8], budget: &Budget) -> Result<(ModelAssets, Converted), Fault> {
+    let assets = assets.reserve_for(room, caps).unwrap();
+    let encoding = ModelAssets::upload_encoding(caps);
+    let model = exact_game_glb::convert_encoded(upload, "uploads/art.glb", 60, budget, encoding)?;
+    Ok((assets, model))
+}
+```
+
+This selects ASTC 4×4 first, then BC7, then RGBA8. Every picture in the upload uses that format, including PNG and JPEG. A texture array has one format, so any baked layers of the same side and colour space must match. With no compression grant the same code draws RGBA8.
+
+A 1,024 px picture with mips takes 1,398,128 bytes in either block format and 5,592,404 in RGBA8. `picture_bytes` and the renderer's layer limit count the chosen format. `decode_bytes` still covers the temporary RGBA pixels. Encoding is lossy and takes CPU time. An upload worker can cache the records for each format and send the one the device needs.
 
 The [example on `convert_with_ktx2`](../glb/src/convert.rs) converts a GLB with an ETC1S picture. Run it from the repository root:
 
@@ -854,11 +874,31 @@ assert!(!animation.assets().ready(STAGE));
 
 - **What is checked first.** `load` compares the model with its place and checks every record before it writes anything. A refusal says what is short, for example ``the model needs 70000 vertices, and its place has 60000``, and the old model stays.
 - **What is on the screen meanwhile.** The old model goes when `load` returns `Ok`. Until the new one is on the device, looks draw their stand-in, or nothing. A model attached to one of its joints waits with it. A model with no picture that fits one step is there in the next frame. To keep the old model until the new one is ready, reserve two places, load into the free one, and change the look once `step` returns `true`.
-- **What it costs.** A place takes 36 bytes a vertex, 20 more in an animated producer, and 24 bytes a triangle. A texture layer takes 0.35, 1.4, 5.6 or 22 MB at 256, 512, 1,024 or 2,048 pixels, and all places share the layers. The renderer keeps the same amount again in ordinary memory. Loading and unloading never change it. Each look also has a draw record for every reserved part.
-- **What a model needs.** `colour_layers` holds base colour and emission, and `data_layers` holds normals, roughness and occlusion. Each lists the layers for 256, 512, 1,024 and 2,048 pixels. If the models and layers pass the limit given to `ModelAssets::with_limit`, 2,048 pixel pictures are drawn at 1,024 pixels, also those of later uploads. A catalogue whose own pictures of a size are compressed cannot reserve layers of that size. For models with morph targets, use `morphed_models` and set `morph_weights` and `morph_words`.
+- **What it costs.** A place takes 36 bytes a vertex, 20 more in an animated producer, and 24 bytes a triangle. An RGBA8 layer takes 0.35, 1.4, 5.6 or 22 MB at 256, 512, 1,024 or 2,048 pixels. ASTC 4×4 and BC7 take about a quarter as much. All places share the layers. The renderer keeps the same amount again in ordinary memory. Loading and unloading never change it. Each look also has a draw record for every reserved part.
+- **What a model needs.** `colour_layers` holds base colour and emission, and `data_layers` holds normals, roughness and occlusion. Each lists the layers for 256, 512, 1,024 and 2,048 pixels. If the models and layers pass the limit given to `ModelAssets::with_limit`, 2,048 pixel pictures are drawn at 1,024 pixels, also those of later uploads. `reserve` reserves RGBA8 layers. Use `reserve_for` for compressed layers. For models with morph targets, use `morphed_models` and set `morph_weights` and `morph_words`.
 - **Without animations.** `ModelAssets::load` and `ModelAssets::unload` do the same for a producer that takes its models with `Solids::models`.
 
-The loop that calls `step` needs the `Renderer`. A `Session`, which the window and page hosts use, does not hand out its renderer after the first frame, so this is for a host that owns one.
+The loop that calls `step` needs the `Renderer`, so this is for a host that owns one. A host that keeps a `Session` calls `Session::reserve`, `load_model`, `step_model` and `unload_model` instead. The web host does this for a game, and an app [loads a model with one call](WEB.md#load-a-model-into-a-running-world).
+
+If you mount a native Rust `HostedWorld`, give it the `Uploads` returned by `session.reserve` before mounting it. Use the mount’s `notices.wake()` so a request can wake a resting world. Hand the returned handle to your upload worker. For example, call `let models = world.models(uploads, notices.wake())?;` once, then `let shown = models.load_model("stage", fox.bundle()?)?;` on the worker. To clear the preview, call `models.unload_model("stage")`.
+
+The worker can call `shown.recv()` for the result. Never wait on the frame or UI thread. One request can wait for the next frame. Once the frame thread takes it, another can replace it. The receiver reports a refusal or a boolean when the world encodes the picture, before the mount presents it. Closing the world disconnects outstanding receivers. The model survives hiding and device loss while the world lives. Native Contract apps cannot yet send these requests.
+
+**A Rust app that mounts an Apple world.** Enable the `models` feature of `exact-apple-world`. In the world constructor, call `sides.install_models(&mut world, uploads)?;` before `RenderedWorld::from_hosted(world, sides, kept, at)`. This uses the Apple mount’s own wake. Once the mounted `WorldSession` is ready, give its `models()` handle to a worker. A world without places returns `None`, as does a session before it is ready or after it ends. A hidden preview waits for visibility. If the display goes silent during an upload, the mount requests another frame while a reply is pending.
+
+For example, to preview a converted Fox file on the worker, open it with `let file = std::fs::File::open("fox.model")?;` and call `let shown = models.read_model("stage", file, 96 << 20)?;`. This example allows 96 MiB for the file. The reader stops one byte past the limit and leaves the place alone if the file is too large. The renderer checks the model against its own reservation. A damaged bundle returns `E0533` through `shown.recv()`, and one that needs more room returns `E0532`.
+
+Run the [Apple mount example](../../apple/world/tests/models.rs) to see two places share one texture layer.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test models
+```
+
+Run the [native preview check](../3d/tests/late_models/places.rs) on a machine with a GPU.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-game-3d --test suite native_world_steps_uploads_and_restores_before_drawing
+```
 
 ## Pack static meshes for delivery
 

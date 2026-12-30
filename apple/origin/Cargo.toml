@@ -7,6 +7,7 @@ publish = false
 
 [features]
 startup-probe = []
+app-modules = ["exact-apple-session/app-modules", "exact-engine-origin/app-modules"]
 # The build selects this for an origin whose plan declares a projected order.
 projected-order = []
 notebook-write-stamps = ["projected-order"]

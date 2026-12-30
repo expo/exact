@@ -25,6 +25,11 @@ pub use video::VideoFacts;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Whether one native editor serves all fields in this window.
+    pub fn windows_forms(&self) -> bool {
+        self.admitted.links().windows_forms()
+    }
+
     pub fn bubbles_presses(&self) -> bool {
         self.admitted.links().windows_events()
     }
@@ -150,7 +155,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             node,
             generation: self.slot_generation(row.id)?,
             source: carried_str(row, PropId::Src).unwrap_or_default(),
-            paused: !matches!(props.get(PropId::Paused as u16), Some(Column::Bool(false))),
+            paused: match props.get(PropId::Paused as u16) {
+                Some(Column::Bool(paused)) => *paused,
+                _ => !carried_bool(Some(props.as_ref()), PropId::Autoplay),
+            },
         })
     }
 
@@ -301,6 +309,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(session) = self.session.as_ref() else {
             return false;
         };
+        if self.selected_custom_sidebar() != previous.custom_sidebar() {
+            return true;
+        }
         let reader = session.style_reader();
         #[cfg_attr(not(exact_translate_math), allow(unused_mut))]
         let Some(mut updates) = reader
@@ -330,8 +341,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(feature = "desktop-audio")]
             if let Some(old) = previous.audio.get(&node_num) {
                 if self.track(node_num, row).as_ref() != Some(old)
-                    || audio_volume(row) != previous.audio_volume.get(&node_num).copied()
-                    || audio_rate(row) != previous.audio_rate.get(&node_num).copied()
+                    || playback_settings(row).as_ref()
+                        != previous.playback.get(&node_num).map(Box::as_ref)
                 {
                     return true;
                 }
@@ -358,6 +369,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
+            #[cfg(feature = "windows-cursor")]
+            if self.admitted.links().windows_display()
+                && paint.as_ref().map(|p| p.cursor).unwrap_or_default() != prev.pointer.cursor
+            {
+                return true;
+            }
             let declaration = (&*self.plan, site.declaration);
             if self.view.moves {
                 let (motion, own_ink) =
@@ -826,7 +843,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_dispatch(node, event, payload, &[])
     }
 
-    fn companion_dispatch(
+    pub(super) fn companion_dispatch(
         &mut self,
         node: u32,
         event: EventKind,
@@ -1116,11 +1133,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         meta.image_source = Some(track.source.clone());
                     }
                     companion.audio.insert(node_num, track);
-                    if let Some(rate) = audio_rate(row) {
-                        companion.audio_rate.insert(node_num, rate);
-                    }
-                    if let Some(level) = audio_volume(row) {
-                        companion.audio_volume.insert(node_num, level);
+                    if let Some(settings) = playback_settings(row) {
+                        companion.playback.insert(node_num, Box::new(settings));
                     }
                 }
             }
@@ -1243,8 +1257,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
             if let Some(scope) = paint.as_ref().and_then(|p| p.colour_scope()) {
                 companion
+                    .presentation
+                    .get_or_insert_default()
                     .scopes
-                    .get_or_insert_with(Default::default)
                     .insert(node_num, scope);
             }
             meta.navigation = navigation(row);
@@ -1263,6 +1278,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let declaration = (&*self.plan, site.declaration);
                 (meta.motion, meta.own_ink) =
                     crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref());
+            }
+            #[cfg(feature = "windows-cursor")]
+            if self.admitted.links().windows_display() {
+                meta.pointer.cursor = paint.as_ref().map(|p| p.cursor).unwrap_or_default();
             }
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
@@ -1354,6 +1373,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(meta) = companion.nodes.get_mut(&owner) {
                 Arc::make_mut(meta).height_owner = true;
             }
+        }
+        if let Some(id) = self.selected_custom_sidebar() {
+            companion
+                .presentation
+                .get_or_insert_default()
+                .custom_sidebar = Some(id);
         }
         companion
     }

@@ -33,7 +33,7 @@ pub(super) fn inline_each(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let Node::Each {
         var,
         index,
@@ -106,7 +106,7 @@ pub(super) fn inline_each(
     } else {
         Gate::Row
     };
-    let body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
     if receiver {
         ctx.slot_keys.pop();
     }
@@ -114,7 +114,6 @@ pub(super) fn inline_each(
         index = ctx.row.take().and_then(|row| row.index);
     }
     ctx.tabs = tabs;
-    let mut body = body?;
     local_ids::bind_key(&mut body, capture);
     let mut each = Node::Each {
         tag,
@@ -127,7 +126,6 @@ pub(super) fn inline_each(
     };
     local_ids::bind_source(&mut each, source);
     out.push(each);
-    Ok(())
 }
 
 impl Ctx<'_> {

@@ -226,35 +226,41 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if SELECT & exact_core_plan::CARRIED == 0 {
             return false;
         }
-        let inert = PropId::Inert as u16;
-        let mut cur = Some(slot);
-        while let Some(id) = cur {
-            let Some(row) = reader.get(id) else {
-                break;
-            };
-            if row.properties.flag(inert) == Some(true) {
-                return true;
-            }
-            #[cfg(exact_native)]
-            if self.view.sites.has_dialogs()
-                && self
-                    .view
-                    .numbers
-                    .held(id)
-                    .is_some_and(|node| self.view.scene.snapshot().modal_dialog(node))
-            {
-                return false;
-            }
-            if self.view.is_active_modal_slot(reader, id) {
-                return false;
-            }
-            #[cfg(not(exact_core_product))]
-            if self.owns_input(&row) {
-                return false;
-            }
-            cur = row.layout.and_then(|l| l.parent);
+        let mut inert = false;
+        let mut current = Some(slot);
+        while let Some(id) = current {
+            current = reader
+                .with_row(id, |row| {
+                    inert = row.properties.flag(PropId::Inert as u16) == Some(true)
+                        || self.view.sites.canvas_hidden(row);
+                    if inert {
+                        return None;
+                    }
+                    #[cfg(exact_native)]
+                    if self.view.sites.has_dialogs()
+                        && self
+                            .view
+                            .numbers
+                            .held(id)
+                            .is_some_and(|node| self.view.scene.snapshot().modal_dialog(node))
+                    {
+                        return None;
+                    }
+                    if self
+                        .view
+                        .active_modal(id, || row.properties.navigation_key())
+                    {
+                        return None;
+                    }
+                    #[cfg(not(exact_core_product))]
+                    if self.owns_input(row) {
+                        return None;
+                    }
+                    row.layout.and_then(|l| l.parent)
+                })
+                .flatten();
         }
-        false
+        inert
     }
 
     /// Whether this row is the open dialog that owns input.
@@ -427,10 +433,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         // What a row says: its key, where it has an outlet, and whether it is one itself.
         let says = |row: &TextNode| {
-            let key = row
-                .properties
-                .string(Sp::NavigationKey)
-                .and_then(|s| s.with_str(|s| s.parse::<u64>().ok()));
+            let key = row.properties.navigation_key();
             (key.filter(|_| outlet(row)), back(row).is_some())
         };
         let said = |number: u32| {
@@ -568,7 +571,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
                 let node = self.independent(id, None)?;
                 #[cfg(exact_native)]
                 if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
-                    let name = nav.nodes.get(&node)?.props.name.as_deref();
+                    let name = nav.nodes.get(&node)?.name.as_deref();
                     if name.is_some_and(|s| nav.watched_names.contains(s))
                         || self
                             .scene
@@ -618,7 +621,8 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             return None;
         }
         let carried = SELECT & exact_core_plan::CARRIED != 0;
-        let inert = carried && p.flag(PropId::Inert as u16) == Some(true);
+        let inert =
+            carried && (p.flag(PropId::Inert as u16) == Some(true) || sites.canvas_hidden(row));
         let parent = row.layout.and_then(|l| l.parent);
         if created {
             // The parent splice checks where the new subtree attaches.
@@ -684,8 +688,8 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             }
             if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                 let mut update =
-                    crate::native::Navigation::extract(node, row, site, &sites.plan, None).ok()?;
-                let held = &nav.nodes.get(&node)?.props;
+                    crate::native::Navigation::extract(node, row, site, &sites.plan).ok()?;
+                let held = nav.nodes.get(&node)?;
                 update.props.keep_disabled(held);
                 if update.route.is_some() || update.props != *held {
                     return None;

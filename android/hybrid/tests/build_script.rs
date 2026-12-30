@@ -325,6 +325,7 @@ fn a_build_that_compiles_the_host_again_says_why() {
         std::fs::write(dir.path().join("links.rs"), links).unwrap();
         let probe = format!(
             "set -eu; exec 3>&1; storage=$PWD stage=$PWD/stage links=links.rs installed=0 {hosts} \
+             plan_variables='has_accent_color sound_session' has_accent_color=${{accent:-0}} sound_session=0 \
              profile=host-dev cargo_feature_flags= rustflags='{flags}'; mkdir -p stage\n\
              {block}\n{done}\ncp \"$links\" core-links.rs"
         );
@@ -351,6 +352,15 @@ fn a_build_that_compiles_the_host_again_says_why() {
         links.starts_with("Compiling part of the Android host again"),
         "{links}"
     );
+    let accent = build_as(
+        "accent=1 all_features=0 dev_host=0 has_tier2=1",
+        "--cfg exact_native --cfg exact_scene_admission",
+        "b",
+    );
+    assert!(
+        accent.ends_with("the last one has: accent_color motion scene_admission\n"),
+        "{accent}"
+    );
     let own = "needs a host of its own";
     let shaped = build_as(
         "all_features=1 dev_host=0 has_tier2=1",
@@ -364,6 +374,8 @@ fn a_build_that_compiles_the_host_again_says_why() {
         "b",
     );
     assert!(shared.contains("for development") && !shared.contains(own));
+    // The first development host is not compared with the host of one app.
+    assert!(!shared.contains("last one"), "{shared}");
 }
 
 #[cfg(unix)]
@@ -507,15 +519,12 @@ fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
     let script = BUILD;
     let part = |from: &str, to: &str| {
         let part = &script[script.find(from).expect(from)..];
-        &part[..part.find(to).expect(to) + to.len()]
+        part.split_once(to).expect(to).0
     };
-    let host = part(
-        "if [ \"$has_native_views$has_local_calls\" = 00 ]; then\n    for",
-        "\nfi\n",
-    );
+    let host = part("module_inputs=", "\nprintf");
     let modules = part(
-        "    if [ \"$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file\" != \"00000\" ]; then",
-        "\n    fi\n",
+        "    if [ \"$module_inputs\" != \"00000\" ]; then",
+        "\n    set -- \"$stage/app-classes.jar\"",
     );
     let probe = format!(
         r#"set -eu
@@ -526,8 +535,15 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 nv_stage="$stage/nv"
 mkdir -p "$nv_stage/src"
-touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/LauncherIcons.kt" "$nv_stage/src/release.kt"
-compile_kotlin() {{ printf '%s\n' "$@" >> "$stage/compiled"; }}
+touch "$nv_stage/src/CarMessagingService.kt" "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/LauncherIcons.kt" "$nv_stage/src/release.kt"
+compile_kotlin() {{
+    printf '%s\n' "$@" >> "$stage/compiled"
+    # release.kt constructs the service, so both must compile together.
+    printf '%s\n' "$@" | grep -qxF "$nv_stage/src/CarMessagingService.kt" || {{
+        echo "release.kt needs CarMessagingService.kt for $choices, shown $has_show_file" >&2
+        exit 1
+    }}
+}}
 for has_show_file in 0 1; do
 for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 1101 1110 1111; do
     used=${{choices%?}}
@@ -548,6 +564,7 @@ for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 
     if [ "$(grep -cxF "$nv_stage/src/SharedPngs.kt" "$stage/compiled")" != "$has_share_pictures" ] ||
         [ "$(grep -cxF "$nv_stage/src/ShownFiles.kt" "$stage/compiled")" != "$has_show_file" ] ||
         [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
+        [ "$(grep -cxF "$nv_stage/src/CarMessagingService.kt" "$stage/compiled")" != 1 ] ||
         [ "$(grep -cxF "$nv_stage/src/LauncherIcons.kt" "$stage/compiled")" != 1 ] ||
         grep -q exact-native-api.jar "$stage/compiled"; then
         echo "views, calls, tabs, pictures $choices, shown $has_show_file:" >&2
@@ -991,7 +1008,7 @@ has_native_views=0
 has_native_slots=0
 has_local_calls=0
 has_quiet_push=0
-has_uniform=0
+world_game=
 installed=0
 export_kit=
 has_clipboard_html=0
@@ -1031,6 +1048,7 @@ has_hover_look=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
+has_field_toolbar=0
 has_markdown_field=0
 has_video_poster=0
 has_scene_admission=0

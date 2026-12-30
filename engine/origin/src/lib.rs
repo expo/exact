@@ -115,7 +115,9 @@ pub(crate) fn http(reply: Reply) -> Result<Outcome, String> {
             kind: kind(k),
             message,
         },
-        Reply::Called(_) => return Err("an app call's answer was delivered to HTTP work".into()),
+        Reply::Called(_) | Reply::CalledTable(_) => {
+            return Err("an app call's answer was delivered to HTTP work".into());
+        }
         Reply::Durable(_) => {
             return Err("a durable completion was delivered to HTTP work".into());
         }
@@ -202,6 +204,8 @@ struct Door {
 struct Pending {
     #[cfg(exact_page)]
     page: Option<fn(u64) -> (bool, bool)>,
+    #[cfg(exact_account_display)]
+    display: Option<fn(u64) -> u32>,
     declaration: Declaration,
     window: SlotsId,
     key_index: usize,
@@ -492,6 +496,8 @@ impl Collecting {
             pending: Some(Pending {
                 #[cfg(exact_page)]
                 page: None,
+                #[cfg(exact_account_display)]
+                display: None,
                 declaration,
                 window,
                 key_index,
@@ -533,15 +539,6 @@ impl Collecting {
     fn state_mut(&self) -> Option<RefMut<'_, OriginState>> {
         let hook = self.hook.as_ref()?;
         Some(RefMut::map(hook.borrow_mut(), |h| &mut h.state))
-    }
-
-    /// Sample this window when the partition finishes opening. The scene can change
-    /// while the collection writer is preparing its first answer.
-    #[cfg(exact_page)]
-    pub fn set_initial_page(&mut self, page: fn(u64) -> (bool, bool)) {
-        if let Some(pending) = &mut self.pending {
-            pending.page = Some(page);
-        }
     }
 
     #[cfg(exact_frame_counts)]
@@ -1047,6 +1044,10 @@ impl Collecting {
                         detail: "window visibility refused".into(),
                         fix: "supply the scene state before opening the collection",
                     })?;
+            }
+            #[cfg(exact_account_display)]
+            if let Some(display) = self.pending.as_ref().and_then(|pending| pending.display) {
+                self.sample_display(display(self.session))?;
             }
             self.engine.set_boot_clock(time::launch_clock());
             let wall = time::launch_time();

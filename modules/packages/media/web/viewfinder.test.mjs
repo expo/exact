@@ -139,10 +139,25 @@ component App:
       text (shot ?? "") testId="shot"
 `;
 
+const reporting = `use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
+
+component App:
+  state formats: CameraFormat[] = []
+  state report = ""
+  action describe(info: CameraReport):
+    formats = info.capabilities.formats
+    report = \`\${info.settings.width}/\${info.settings.height}/\${info.settings.frameRate ?? 0}/\${info.capabilities.frameRate?.min ?? 0}/\${info.capabilities.frameRate?.max ?? 0}/\${info.settings.facingMode ?? "unknown"}\`
+  view:
+    column:
+      camera-view settingschange=describe width=320 height=240
+      text report
+      text \`formats: \${formats.length}\`
+`;
+
 let work, site, server;
 beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), 'exact-finder-'));
-  for (const [name, text] of Object.entries({app: source, opening, timed, still})) publish(name, text);
+  for (const [name, text] of Object.entries({app: source, opening, timed, still, reporting})) publish(name, text);
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
@@ -226,6 +241,12 @@ function camera(settings) {
     if (camera.refuse) throw new DOMException('A name inside the browser', camera.refuse);
     const stream = canvas.captureStream(25), [track] = stream.getVideoTracks();
     track.getSettings = () => ({facingMode: camera.faces.includes(facingMode) ? facingMode : camera.faces[0]});
+    if (camera.report) {
+      track.getSettings = () => camera.report === 'invalid'
+        ? {width: -1, height: 2.5, facingMode: 'user', frameRate: NaN}
+        : {width: 0, height: 0, facingMode: 'user', frameRate: 25};
+      track.getCapabilities = camera.report === 'partial' ? () => ({frameRate: {max: 30}}) : undefined;
+    }
     camera.tracks.push(track);
     return stream;
   };
@@ -523,6 +544,8 @@ test.each(engines)('%s: a page without HTTPS says so in the view and in the phot
 
 test('takePhoto without the view opens a camera of its own and links nothing of the view', async () => {
   expect(scripts('app').map(path => path.split('/').pop())).toEqual(['camera.mjs', 'viewfinder.mjs']);
+  const plain = scripts('timed').find(path => path.endsWith('/viewfinder.mjs'));
+  expect(readFileSync(join(work, 'timed-site', plain), 'utf8')).not.toContain('getCapabilities');
   const [camera, ...others] = scripts('still');
   expect(others).toEqual([]);
   expect(readFileSync(join(work, 'still-site', camera), 'utf8')).not.toMatch(/finder/i);
@@ -533,3 +556,38 @@ test('takePhoto without the view opens a camera of its own and links nothing of 
     await live(0);
   } finally { await close(); }
 });
+
+test('the live camera reports the track settings and frame rate limits again after resize', async () => {
+  site = join(work, 'reporting-site');
+  const browser = await suiteBrowser('chromium', {args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']});
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.locator('video').click();
+    for (const width of [null, 320]) {
+      const expected = await page.evaluate(async width => {
+        const video = document.querySelector('video');
+        if (!video.videoWidth) await new Promise(resolve => video.addEventListener('playing', resolve, {once: true}));
+        const [track] = video.srcObject.getVideoTracks();
+        if (width) await track.applyConstraints({width: {exact: width}});
+        const settings = track.getSettings(), range = track.getCapabilities().frameRate;
+        return [settings.width, settings.height, settings.frameRate, range.min, range.max, settings.facingMode ?? 'unknown'].join('/');
+      }, width);
+      await page.getByText(expected, {exact: true}).waitFor({timeout: 3000});
+    }
+  } finally {
+    await browser.close();
+  }
+}, 60000);
+
+for (const report of ['partial', 'absent', 'invalid']) {
+  test.each(engines)(`%s reports the preview with ${report} track metadata`, async engine => {
+    const {page, close} = await open(engine, 'reporting', {report});
+    try {
+      await page.locator('video').click();
+      const rate = report === 'invalid' ? 0 : 25;
+      await page.getByText(`1280/720/${rate}/0/0/user`, {exact: true}).waitFor();
+      await page.getByText('formats: 0', {exact: true}).waitFor();
+    } finally { await close(); }
+  }, 60000);
+}

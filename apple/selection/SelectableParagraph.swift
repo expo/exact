@@ -164,7 +164,10 @@ private final class ParagraphContainer: NSTextContainer {
   let text = snapshot.text(id)
   let links = ParagraphLinks(snapshot, id)
   func display(_ attributes: [NSAttributedString.Key: Any]) {
-    let source = links.applying(.link, to: NSAttributedString(string: text, attributes: attributes))
+    let styled =
+      selectableMarkdown(host, id, text, attributes)
+      ?? NSAttributedString(string: text, attributes: attributes)
+    let source = links.applying(.link, to: styled)
     let content = paragraph.formatted(atomText(host, id, source, paragraph), host, id, white)
     paragraph.display(content)
     #if TYPOGRAPHY
@@ -178,10 +181,20 @@ private final class ParagraphContainer: NSTextContainer {
     let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
     let container = paragraph.textContainer
-    if container.maximumNumberOfLines != lines { container.maximumNumberOfLines = lines }
+    if container.maximumNumberOfLines != lines {
+      container.maximumNumberOfLines = lines
+      // TextKit can reuse the old breaks when only the clamp changes.
+      let storage = paragraph.textStorage
+      if storage.length > 0 {
+        storage.edited(.editedAttributes, range: NSRange(0..<storage.length), changeInLength: 0)
+      }
+    }
     if container.lineBreakMode != mode { container.lineBreakMode = mode }
+    // TextKit truncates the first line if the paragraph also requests a tail ellipsis.
+    let wrap =
+      lines > 1 && mode == .byTruncatingTail && white != SceneKernelWhiteSpace.pre.rawValue
     var attributes = lineAttributes(
-      font, height, alignment, mode, CGFloat(row?.spacing ?? 0),
+      font, height, alignment, wrap ? .byWordWrapping : mode, CGFloat(row?.spacing ?? 0),
       host.writingDirection(id), hyphenate: row?.hyphens == SceneKernelHyphens.auto.rawValue,
       tightening: tightens(row?.numeric ?? 0) ?? false)
     attributes.merge(textDecoration((row?.decoration ?? 0) & 3)) { _, new in new }
@@ -212,6 +225,10 @@ private final class ParagraphContainer: NSTextContainer {
 }
 
 @inline(__always) private func observeParagraph(_: some UIView, _: SessionView?, _: UInt32) {}
+
+@inline(__always) private func selectableMarkdown<T>(
+  _: some UIView, _: UInt32, _: String, _: T
+) -> NSAttributedString? { nil }
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func atomText<T>(_: some UIView, _: UInt32, _ source: T, _: UIView) -> T {

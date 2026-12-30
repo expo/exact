@@ -566,17 +566,22 @@ dependencies = [
  "dispatch2",
  "exact-apple-world",
  "exact-game-2d",
+ "exact-game-3d",
+ "exact-game-asset",
  "exact-game-audio",
  "exact-game-audio-player",
  "exact-game-core",
  "exact-game-drift",
+ "exact-game-glb",
  "exact-game-greybox",
  "exact-game-host",
  "exact-game-hosted",
  "exact-game-input",
+ "exact-game-model-preview",
  "exact-game-mount",
  "exact-game-os-text",
  "exact-game-plant-life",
+ "exact-game-post",
  "exact-game-render-core",
  "exact-game-session",
  "exact-game-sound",
@@ -622,8 +627,10 @@ dependencies = [
  "exact-game-clips-indexed",
  "exact-game-core",
  "exact-game-glb",
+ "exact-game-hosted",
  "exact-game-post",
  "exact-game-render-core",
+ "exact-game-session",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -1251,6 +1258,18 @@ version = "0.1.0"
 dependencies = [
  "exact-game-3d",
  "exact-game-core",
+]
+
+[[package]]
+name = "exact-game-model-preview"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-asset",
+ "exact-game-core",
+ "exact-game-glb",
+ "exact-game-post",
+ "exact-game-web",
 ]
 
 [[package]]

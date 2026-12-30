@@ -1,5 +1,4 @@
 use super::*;
-use exact_core::SmallSort;
 use exact_core_plan::{host_facts::NATIVE_SHARE, ListName};
 use HostCommand::*;
 
@@ -254,6 +253,8 @@ pub(super) struct CommandTarget {
     pub(super) node: u32,
     pub(super) slot: SlotId,
     pub(super) unique: bool,
+    // Only a duplicate needs coverage, and only the winner can be compared again.
+    covered: Option<bool>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -489,6 +490,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     #[cfg(exact_field_commands)]
                     Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => true,
                     #[cfg(exact_field_commands)]
+                    ReplaceText(..) => cfg!(exact_set_range_text),
+                    #[cfg(exact_field_commands)]
                     Format(..) => cfg!(exact_markdown_field),
                     _ => false,
                 }));
@@ -529,6 +532,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let native_share = NATIVE_SHARE && !self.admitted.links().silent_sequence();
         // The authored viewport settles element and keyed list reveals itself.
         let reveal_targets = Self::HOST_REVEALS && !authored;
+        let keyed = |s: &Session<DATA, SELECT>| {
+            let mut queued = s.commands().iter();
+            queued.any(|(name, args)| name == "scrollIntoView" && args.len() == 7)
+        };
+        let covered = if reveal_targets && self.session.as_ref().is_some_and(keyed) {
+            self.covered_lists()
+        } else {
+            Vec::new()
+        };
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -577,6 +589,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if exact_core_plan::frame_command(name, n) => true,
             #[cfg(all(exact_native, exact_document_commands))]
             name if exact_core_plan::document_command(name, n) => !authored,
+            // The Windows form reads these in order with its field edits from the session.
+            #[cfg(any(windows, not(exact_core_product)))]
+            "focus" | "blur" if self.admitted.links().windows_forms() => false,
             "setScheme" | "blur" => true,
             // The test viewport moves the focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
@@ -586,7 +601,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "selectText" => apple || authored || cfg!(exact_field_commands),
             #[cfg(any(exact_show_picker, not(exact_core_product)))]
             "showPicker" => n == 1,
-            "setRangeText" => apple && !authored,
+            "setRangeText" => (apple || cfg!(exact_set_range_text)) && !authored,
             "format" => (apple || cfg!(exact_markdown_field)) && !authored,
             "setSelectionRange" => {
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
@@ -807,7 +822,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let command = if Self::HOST_REVEALS && name == "scrollIntoView" {
                         // Revealing a row can move its window without a scene edit.
                         self.view.forget_frames();
-                        reveal(session, args, &scope, &[])
+                        reveal(session, args, &scope, &covered)
                     } else {
                         element_command(name, args, &scope)
                     };

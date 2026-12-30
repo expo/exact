@@ -79,6 +79,10 @@ pub(super) trait Backend {
     fn take_motions(&mut self) -> Vec<(u32, u32)> {
         Vec::new()
     }
+    /// The size that the window reports, with a sidebar beside the page.
+    fn window_size(&self) -> (u32, u32) {
+        self.surface().view.size
+    }
     /// Tell the app what its window reports. A game and a drawing cannot read it.
     fn follow_window(&mut self, _facts: WindowFacts) -> Result<(), String> {
         Ok(())
@@ -164,6 +168,16 @@ pub(super) trait Backend {
     #[cfg(feature = "transfers")]
     fn transfer(&mut self, _: &mut drag::Session, _: drag::Event) -> Result<(), String> {
         Ok(())
+    }
+    /// Whether the app has the files that were dropped on it. `None` reports a failed copy.
+    #[cfg(feature = "transfers")]
+    fn land(
+        &mut self,
+        _: &mut drag::Session,
+        _: &drag::Landing,
+        _: Option<&str>,
+    ) -> Result<bool, String> {
+        Ok(false)
     }
     fn blur(&mut self) -> Option<crate::host::Editor> {
         None
@@ -300,6 +314,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             presented: self.presented(),
         }
     }
+    fn window_size(&self) -> (u32, u32) {
+        self.size()
+    }
     fn provider(&self) -> &impl Http {
         self.provider()
     }
@@ -330,6 +347,17 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         } else {
             self.settle()
         }
+    }
+    #[cfg(feature = "transfers")]
+    fn land(
+        &mut self,
+        session: &mut drag::Session,
+        landing: &drag::Landing,
+        copies: Option<&str>,
+    ) -> Result<bool, String> {
+        let taken = session.land(&mut self.engine, landing, copies)?;
+        self.settle()?;
+        Ok(taken)
     }
     fn advance_height(&mut self, ms: f64) -> Result<(), String> {
         self.advance_height(ms)
@@ -405,9 +433,16 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "tray")]
             Action::Kept(kept, restores) => self.follow_kept(!kept, kept, restores),
             #[cfg(feature = "notifications")]
-            Action::Reminder(url) => {
+            Action::Reminder(reminders::Tap::Open(url)) => {
                 reminders::open(&mut self.engine, &url);
                 self.finish_link(url.split_once('#').map(|(_, part)| part.to_owned()))
+            }
+            #[cfg(feature = "notifications")]
+            Action::Reminder(reminders::Tap::Run(event)) => {
+                reminders::run(&event, |package, name, decode| {
+                    self.engine.module_activation(package, name, decode)
+                });
+                self.settle_from(true)
             }
             #[cfg(feature = "commands")]
             Action::Open(_, url) => {
@@ -429,6 +464,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             Action::Size(w, h) => self.resize(worker::dimensions(w, h)?),
+            #[cfg(feature = "custom-sidebar")]
+            Action::Sidebar(sb) => self.set_custom_sidebar(Some(sb)),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
             Action::Hint(opener) => {
                 self.show_hint(opener.map(|t| t.node));

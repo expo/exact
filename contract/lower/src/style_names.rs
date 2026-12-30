@@ -62,6 +62,17 @@ pub(crate) fn find(name: &str, names: &[&str], rows: &[u16]) -> Option<usize> {
     None
 }
 
+// Build one index per fixed vocabulary. A hit still compares the full spelling.
+macro_rules! contains {
+    ($names:path, $name:expr) => {{
+        use $crate::style_names::{find, index, slots};
+        const NAMES: &[&str] = &$names;
+        static ROWS: [u16; slots(NAMES.len())] = index(NAMES);
+        find($name, NAMES, &ROWS).is_some()
+    }};
+}
+pub(crate) use contains;
+
 pub(crate) fn position(name: &str) -> Option<usize> {
     static ROWS: [u16; slots(NAMES.len())] = index(NAMES);
     find(name, NAMES, &ROWS)

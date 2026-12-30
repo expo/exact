@@ -73,7 +73,7 @@ fn google_legacy_android_is_an_optional_build_setting() {
             r#""google.serverClientId""#,
             &format!(r#""google.androidLegacy": "{value}", "google.serverClientId""#),
         );
-        let (out, _) = run("exact check android --strict", &app(&manifest));
+        let (out, _) = run("exact check android", &app(&manifest));
         if value == "unknown" {
             assert_ne!(out.exit_code, 0);
             assert!(out
@@ -82,6 +82,9 @@ fn google_legacy_android_is_an_optional_build_setting() {
                 .any(|f| f.message.contains("google.androidLegacy")));
         } else {
             assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            // The computer that runs this test may lack Gradle, which the app needs.
+            let others = |f: &&exact_diag::Diagnostic| f.actual.as_deref() != Some("gradle");
+            assert_eq!(out.findings.iter().find(others), None);
         }
     }
 }

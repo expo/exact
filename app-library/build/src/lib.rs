@@ -4,6 +4,7 @@ mod c;
 pub mod capabilities;
 mod cargo_toml;
 pub mod codegen;
+pub mod desktop;
 pub mod direct;
 mod host_test;
 mod kotlin;
@@ -17,6 +18,9 @@ mod typed_tests;
 pub use c::c_headers;
 pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
+pub use desktop::{
+    build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
+};
 pub use host_test::{build_host_library, BuiltHostLibrary};
 pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
 
@@ -665,6 +669,22 @@ pub fn apple_target(target: &str) -> Result<AppleTarget, String> {
             default_min: "16.0",
             simulator: "",
         }),
+        t if t.ends_with("-watchos-sim") => Ok(AppleTarget {
+            sdk: "watchsimulator",
+            clang_system: "watchos",
+            swift_system: "watchos",
+            min_env: "WATCHOS_DEPLOYMENT_TARGET",
+            default_min: "26.0",
+            simulator: "-simulator",
+        }),
+        t if t.ends_with("-watchos") => Ok(AppleTarget {
+            sdk: "watchos",
+            clang_system: "watchos",
+            swift_system: "watchos",
+            min_env: "WATCHOS_DEPLOYMENT_TARGET",
+            default_min: "26.0",
+            simulator: "",
+        }),
         other => Err(format!("compiled app code does not target {other}")),
     }
 }
@@ -852,6 +872,7 @@ impl CrateType {
 
     fn artifact(self, target: &str) -> &'static str {
         match self {
+            Self::StaticLib if target.contains("windows-msvc") => "exact_app_code.lib",
             Self::StaticLib => "libexact_app_code.a",
             Self::Cdylib if target.starts_with("wasm32") => "exact_app_code.wasm",
             Self::Cdylib if target.contains("apple") => "libexact_app_code.dylib",
@@ -1113,5 +1134,43 @@ pub fn run(mut command: Command, what: &str) -> Result<(), String> {
     if out.status.success() {
         return Ok(());
     }
-    Err(format!("{what}:\n{}", String::from_utf8_lossy(&out.stderr)))
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let detail = match (stderr.trim().is_empty(), stdout.trim().is_empty()) {
+        (false, _) => stderr.into_owned(),
+        (true, false) => stdout.into_owned(),
+        (true, true) => format!("exited with {}", out.status),
+    };
+    Err(format!("{what}:\n{detail}"))
+}
+
+/// Whether `app/logic/src/lib.rs` declares only `exact_logic_abi::export_draw!` (Canvas 2D
+/// drawing without legacy `exact_logic_abi::export!` data queries), so it can coexist with
+/// compiled app code (`app.rs`, `app.c`, `app.swift`, `app.kt`).
+pub fn drawing_only_module(app: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(app.join("logic/src/lib.rs")) else {
+        return false;
+    };
+    let Ok(file) = syn::parse_file(&text) else {
+        return false;
+    };
+    if file.shebang.is_some() || !file.attrs.iter().all(|a| a.path().is_ident("doc")) {
+        return false;
+    }
+    let mut draws = 0usize;
+    for item in file.items {
+        let syn::Item::Macro(m) = item else {
+            return false;
+        };
+        if !m.attrs.is_empty()
+            || m.ident.is_some()
+            || m.mac.path.segments.len() != 2
+            || m.mac.path.segments[0].ident != "exact_logic_abi"
+            || m.mac.path.segments[1].ident != "export_draw"
+        {
+            return false;
+        }
+        draws += 1;
+    }
+    draws == 1
 }

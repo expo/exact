@@ -130,8 +130,8 @@ fn a_whole_module_import_is_refused_only_for_a_call_that_it_reads() {
         None
     );
     for body in [
-        "export const go = () => media.stopVideoRecording();",
-        "const { stopVideoRecording: go } = media;\nexport { go };",
+        "export const go = () => media.takeStillPhoto();",
+        "const { takeStillPhoto: go } = media;\nexport { go };",
         "export { media };",
     ] {
         let error = media(body).expect(body);
@@ -139,7 +139,7 @@ fn a_whole_module_import_is_refused_only_for_a_call_that_it_reads() {
             error.contains("contract-module-target-unsupported"),
             "{error}"
         );
-        assert!(error.contains("`video`"), "{error}");
+        assert!(error.contains("`still`"), "{error}");
     }
 }
 
@@ -179,7 +179,7 @@ fn an_apple_host_refuses_a_recording_started_from_typescript() {
 }
 
 #[test]
-fn a_linux_host_refuses_a_reminder_sent_from_typescript() {
+fn linux_and_windows_refuse_a_reminder_sent_from_typescript() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -195,8 +195,10 @@ fn a_linux_host_refuses_a_reminder_sent_from_typescript() {
         "import * as n from '@exact/notifications';\nexport const go = () => n.scheduleLocal({ id: 'a', title: 'b' });\n",
     ] {
         app.write("app.ts", source);
-        let error = refusal(&app, "linux").expect(source);
-        assert!(error.contains("runs only from Contract"), "{error}");
+        for host in ["linux", "windows"] {
+            let error = refusal(&app, host).expect(source);
+            assert!(error.contains("runs only from Contract"), "{error}");
+        }
     }
     app.write(
         "app.ts",

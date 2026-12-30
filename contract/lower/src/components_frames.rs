@@ -73,7 +73,8 @@ fn framed_placed(a: &Attr) -> bool {
         return !style_results(&a.value)
             .all(|v| matches!(v, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str())));
     }
-    FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
+    crate::style_names::contains!(FRAMED_PLACED_ATTRS, a.name.as_str())
+        || a.name.starts_with("navigation")
 }
 
 /// Whether an element of `c` has a role that keeps `c` out of a frame.
@@ -111,7 +112,8 @@ fn framed_element(
     if tag == "button" && attrs.iter().any(native) {
         return Err("native-button");
     }
-    if !(FRAMED_BODY_TAGS.contains(&tag) || (modules && crate::is_module_tag(tag)))
+    if !(crate::style_names::contains!(FRAMED_BODY_TAGS, tag)
+        || (modules && crate::is_module_tag(tag)))
         || (!in_svg && SVG_INNER_TAGS.contains(&tag))
         || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag))
     {
@@ -175,14 +177,15 @@ pub(crate) fn copyable(
 pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
 
 /// Return whether the body needs a frame, and what each retained use must bind its bare
-/// `action` props to. `draws` tells that the host can draw an `svg` that reads the call.
+/// `action` props to. `draws` tells that the host can draw an `svg` that reads the call, and
+/// `scrolled` that a scroller of the body can hold its `children`.
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     (types, ct): (&Types, &ComponentTypes),
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, draws): (bool, bool, bool),
+    (keyed, strict, draws, scrolled): (bool, bool, bool, bool),
     tied: &BTreeSet<&str>,
     views: &BTreeMap<String, crate::DeclaredView>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
@@ -261,15 +264,13 @@ pub(crate) fn framed_candidate<'a>(
                     return Err("styled-children");
                 }
                 // Call-sized boxes around `children` only affect `scroll` bounds; per-call-site
-                // admission (`Around::sized_children` in `components_admit.rs`) keeps any call
+                // admission (`Scrolled::in_sized_box`) keeps any call
                 // whose `children` hold a `scroll` inline while allowing scroll-free callers
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
                     framed_scroller(attrs)?;
-                    // The rows of a list lower by the list around them, and the caller lowers
-                    // `children`.
-                    if holds() {
+                    if holds() && !(scrolled && plain_scroller(attrs)) {
                         return Err("scrolled-children");
                     }
                     let plain = |a: &&Attr| a.name != "listStyle";
@@ -303,6 +304,8 @@ pub(crate) fn framed_candidate<'a>(
             Node::Use { children, .. } if Node::has_local_id_calls(children) => {
                 return Err("slot-local-id")
             }
+            // The caller lowers `children`, and shapes need the `svg` around them.
+            Node::Children { .. } if in_svg => return Err("svg-children"),
             Node::Use { .. } | Node::Children { .. } | Node::WithStyle { .. } => {
                 saw_framed_feature = true;
             }
@@ -340,6 +343,17 @@ fn framed_scroller(attrs: &[Attr]) -> Result<(), &'static str> {
     };
     let placed = attrs.iter().any(reads);
     (!placed).then_some(()).ok_or("placed-scroller")
+}
+
+/// Whether a scroller lowers alike whatever it holds. A zoom, a swipe and a clip margin read the
+/// elements directly inside it.
+fn plain_scroller(attrs: &[Attr]) -> bool {
+    !attrs.iter().any(|a| {
+        matches!(
+            a.name.as_str(),
+            "-exact-max-zoom" | "-exact-scroll-clip-margin"
+        ) || a.name.starts_with("swipe")
+    })
 }
 
 /// The calls that a shared body needs, where `nested` tells that another shared body calls it.
@@ -1107,42 +1121,34 @@ fn collect_expr_idents<'a>(e: &'a Expr, names: &mut BTreeSet<&'a str>) {
 
 fn collect_stmt_idents<'a>(stmts: &'a [Stmt], names: &mut BTreeSet<&'a str>) {
     for s in stmts {
+        for expr in s.exprs() {
+            collect_expr_idents(expr, names);
+        }
         match s {
-            Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => {
-                collect_expr_idents(expr, names);
-            }
-            Stmt::Command { args, .. } => {
-                for arg in args {
-                    collect_expr_idents(arg, names);
-                }
-            }
             Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
+                then, otherwise, ..
             } => {
-                collect_expr_idents(cond, names);
                 collect_stmt_idents(then, names);
                 collect_stmt_idents(otherwise, names);
             }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                collect_expr_idents(subject, names);
+            Stmt::Match { some, none, .. } => {
                 collect_stmt_idents(&some.1, names);
                 collect_stmt_idents(none, names);
             }
-            Stmt::MatchArms { subject, arms, .. } => {
-                collect_expr_idents(subject, names);
+            Stmt::MatchArms { arms, .. } => {
                 for arm in arms {
                     collect_stmt_idents(&arm.body, names);
                 }
             }
-            _ => {}
+            // Each action's own declaration accounts for its body.
+            Stmt::Call { .. }
+            | Stmt::Command { .. }
+            | Stmt::Send { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Let { .. }
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => {}
         }
     }
 }

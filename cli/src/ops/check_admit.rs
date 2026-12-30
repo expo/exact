@@ -107,11 +107,24 @@ pub(super) fn release_inputs(
     ))
 }
 
+pub(super) fn check_module(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    release: bool,
+    bundles: Option<&mut exact_apple_tool::build::extensions::Bundles>,
+) -> Result<(), String> {
+    match bundles {
+        Some(bundles) => bundles.check_module(plan, map, release),
+        None => exact_apple_tool::build::actor::check_module(plan, map, release),
+    }
+}
+
 /// Check grants before invoking the compiler so a refusal keeps its source
 /// range even on a machine without the TypeScript tools.
 pub(super) fn app_module(
     ctx: &AdmissionContext<'_>,
     request: &exact_op::Request,
+    bundles: Option<&mut exact_apple_tool::build::extensions::Bundles>,
 ) -> Option<Diagnostic> {
     if !matches!(ctx.host, "ios" | "android" | "preview")
         || !exact_core_plan::has_app_sources(ctx.plan)
@@ -158,23 +171,27 @@ pub(super) fn app_module(
         // `app_code::check_android` already reports the malformed export line.
         return None;
     }
-    let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
+    let message = check_module(ctx.plan, ctx.map, release, bundles).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 
-/// An Android build runs `exact-ts-build` for any `app.ts`, also one that no source names.
-pub(super) fn android_driver(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
-    let entry = ctx.map.compiled_app_root().join("app.ts");
-    // Windows builds no Android app with an app.ts.
-    if cfg!(windows) || ctx.host != "android" || verb != "check" || !entry.is_file() {
-        return None;
+/// The tools that an Android build of this app needs and this computer lacks. An Android build
+/// runs `exact-ts-build` for any `app.ts`, also one that no source names.
+pub(super) fn android_tools(ctx: &AdmissionContext<'_>, verb: &str) -> Vec<Diagnostic> {
+    // Windows builds an Android app in another way, and none with an app.ts.
+    if cfg!(windows) || ctx.host != "android" || verb != "check" {
+        return Vec::new();
     }
-    let missing = contract::ts_driver().err()?;
-    let message = format!(
-        "An Android build of this app will stop. {}",
-        missing.message
-    );
-    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(missing.id))
+    let root = ctx.map.compiled_app_root();
+    let entry = root.join("app.ts").is_file();
+    let driver = entry.then(contract::ts_driver).and_then(Result::err);
+    let gradle = exact_android_tool::missing_gradle(ctx.plan, root).map(|e| (e, "gradle".into()));
+    let missing = driver.map(|e| (e.message, e.id)).into_iter().chain(gradle);
+    let warning = |(why, id): (String, String)| {
+        let message = format!("An Android build of this app will stop. {why}");
+        Diagnostic::new(ids::CHECK_WARNING, message).actual(id)
+    };
+    missing.map(warning).collect()
 }
 
 pub(super) fn check_source_fix(host: &str) -> Fix {

@@ -21,6 +21,7 @@ const val KIND_FRAME = 11
 const val KIND_CHECKBOX = 12
 const val KIND_SWITCH = 13
 const val KIND_RANGE = 14
+const val KIND_SURFACE = 15
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -357,6 +358,7 @@ class SceneState : SlotOwner() {
         if (SCROLL_SNAP) clearSnap()
         if (DATE_PICKERS) clearPickers(hardReset)
         if (SELECT_MENUS) clearSelects(hardReset)
+        if (FILE_DROPS && hardReset) clearDrops()
         if (FILE_INPUTS && hardReset) clearFileInputs()
         imageNodesByUrl.clear()
         if (NATIVE_CONTROLS) forgetControls()
@@ -1089,6 +1091,7 @@ class SceneState : SlotOwner() {
         oldEntriesScratch[0] = null
         readAxValTail(buf, expectedValuedIds, valuedPrev, stateChanged)
         if (MATERIAL_BACKDROPS) readBackdrops(buf)
+        if (FILE_DROPS) readDrops(buf)
         tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
         videoTailHook?.invoke(buf)
         vectorTailHook?.invoke(buf) { nid -> markEnclosingRowDirty(nid) }

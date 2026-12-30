@@ -32,6 +32,7 @@ pub mod backdrops;
 pub mod baked;
 pub mod page_motion;
 pub mod slider_parts;
+pub mod update_lengths;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
     clipboard_writer_required, copy_image_required, deferred_evaluation_order,
@@ -119,11 +120,9 @@ pub fn appkit_command(name: &str) -> bool {
 #[cfg(not(exact_core_no_std))]
 mod queries;
 
-// An Android build without this link carries no player that can report.
-const AUDIO_REPORTS: bool = cfg!(any(
-    exact_audio_reports,
-    not(any(exact_core_product, target_os = "android"))
-));
+mod android_errors;
+use android_errors::AUDIO_REPORTS;
+pub use android_errors::SURFACES;
 const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
@@ -146,12 +145,6 @@ const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_resu
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
 /// Whether this build sends the fields of an event record that only some apps read.
 pub const EVENT_FACTS: bool = cfg!(any(not(exact_core_product), exact_event_facts));
-/// Whether an app's own Rust can draw a canvas here (LLP 1009). Such a canvas can fail.
-pub const SURFACES: bool = cfg!(any(
-    not(exact_core_product),
-    exact_apple_world,
-    exact_android_surfaces
-));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 /// Whether an action can ask which elements are under a point.
@@ -185,7 +178,7 @@ pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
-    closes_bound_dialog, delivery_check_key, dialog_commands_required,
+    closes_bound_dialog, confirms_leave, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
     frame_partition, frame_veto, haptic_commands_required, has_app_sources, has_focus_stops,
     hears_paste, list_seek_required, lossless_changes, lossless_stream, modal_back_required,
@@ -234,7 +227,8 @@ pub use sites::{
     needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
 pub use sites::{
-    color_alpha, needs_color_well, needs_file_picker, needs_slider, needs_stepper, pushes_select,
+    color_alpha, color_input, needs_color_well, needs_file_drops, needs_file_picker, needs_slider,
+    needs_stepper, pushes_select,
 };
 pub use sites::{editor_sizing, literal_text};
 pub mod visibility;
@@ -366,8 +360,8 @@ pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, scheme_colour,
-    surface_colour, surface_colour_value, takes_number as theme_takes_number, SurfaceColour,
-    FULL_THEME,
+    surface_colour, surface_colour_value, surface_colours, surface_role,
+    takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -733,7 +727,7 @@ impl Links {
             .is_some_and(|tables| tables.windows_display.is_some())
     }
 
-    fn windows_forms(self) -> bool {
+    pub fn windows_forms(self) -> bool {
         self.native
             .is_some_and(|tables| tables.windows_display == Some(true))
     }
@@ -892,11 +886,12 @@ impl Links {
             || desktop && cfg!(not(exact_core_product))
             || cfg!(any(not(exact_native), exact_key_routes));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
-        let image_errors = apple
-            || players
+        let error_events = apple
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
-                && (SURFACES || IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
+                && android_errors::linked(
+                    IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0,
+                ))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         #[cfg(all(exact_native, exact_core_product))]
         let authored = false;
@@ -939,12 +934,18 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
+            if host == AdmissionHost::Portable && self.windows_display() && key == "style.cursor" {
+                return Some(Lower::Paint(crate::vocab::StyleId::Cursor as u16));
+            }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable
                 && self.windows_display()
                 && matches!(
                     key,
-                    "command.scrollBy" | "command.scrollBy.page" | "stdlib.scrollMetrics"
+                    "command.motion.then"
+                        | "command.scrollBy"
+                        | "command.scrollBy.page"
+                        | "stdlib.scrollMetrics"
                 )
             {
                 return Some(Lower::Metadata);
@@ -959,7 +960,9 @@ impl Links {
             if windows_fields
                 && matches!(
                     key,
-                    "command.setSelectionRange" | "handlers.event.compositionstart"
+                    "command.setSelectionRange"
+                        | "command.setRangeText"
+                        | "handlers.event.compositionstart"
                 )
             {
                 return Some(Lower::Metadata);
@@ -1082,7 +1085,7 @@ impl Links {
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror" | "handlers.event.newwindow")))
                 .or_else(|| metadata(support::LOST_ROWS && appkit && key == "handlers.event.navigateerror"))
                 .or_else(|| metadata(capture && key == "handlers.event.capture"))
-                .or_else(|| metadata(image_errors && key == "handlers.event.error"))
+                .or_else(|| metadata(error_events && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
                         || apple && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
@@ -1109,12 +1112,12 @@ impl Links {
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
                     "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
-                    // A test answers it. `contract` refuses each one that a native host could run.
-                    "send.@requestPermission" | "completion.@requestPermission" => true,
+                    // Contract checks the target. A game host or an authored test answers.
+                    "send.@requestPermission" | "completion.@requestPermission" | "send.@loadModel" | "completion.@loadModel"
+                    | "send.@unloadModel" | "completion.@unloadModel" => true,
                     "send.@share" | "completion.@share" => apple && cfg!(any(not(exact_core_product), exact_share_results)) || authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.format" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.setRangeText" => apple,
+                    "command.format" | "command.setRangeText" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.scrollBy.page" => (apple && cfg!(any(exact_page_scroll, not(exact_core_product)))) || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),

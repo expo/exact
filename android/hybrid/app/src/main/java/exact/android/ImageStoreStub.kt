@@ -53,6 +53,8 @@ class ImageStore(
     fun looking(@Suppress("UNUSED_PARAMETER") block: () -> Unit) {}
     fun evicted(@Suppress("UNUSED_PARAMETER") free: (String) -> Boolean) {}
     fun give(@Suppress("UNUSED_PARAMETER") url: String) {}
+    fun stays(@Suppress("UNUSED_PARAMETER") url: String) = false
     fun takeBack(@Suppress("UNUSED_PARAMETER") url: String) {}
+    fun rest() {}
     fun shutdown() {}
 }

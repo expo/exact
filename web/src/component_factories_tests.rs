@@ -353,7 +353,7 @@ component Card:
     count = count + 1
   view:
     column:
-      for row in ["1", "2"] key=row:
+      for row in ["1", "2"] key=`["u",${row}]`:
         button `${row}:${count}` press=add
       text `${count}`
 "#;
@@ -1208,6 +1208,54 @@ component Rows(id: string, items: string[], end: bool, pick: action(string)):
         let events = format!("{STEPS}press(2, 3, 1, 4, 5, 0, 2, 4, 1, 0, 3);");
         runs_alike("Rows", &page(view), 4, &events);
     }
+}
+
+#[test]
+fn a_shared_list_draws_the_children_of_its_call() {
+    let source = r#"component App:
+  state end = false
+  state items = ["x", "y"]
+  state log = ""
+  action flip:
+    end = !end
+  action add:
+    items = items.concat(["z"])
+  action more(id: string):
+    log = `${log}${id} `
+  view:
+    column:
+      text log
+      button "Flip" press=flip
+      button "Add" press=add
+      Virtualizer(id="a", fromEnd=end, loadMore=more("a")):
+        for item in items key=item:
+          button press=more(item) appearance="none":
+            text item
+      for id in ["b", "c"] key=id:
+        Virtualizer(id=id, fromEnd=!end, loadMore=more(id)):
+          text id
+      Virtualizer(id="d", loadMore=more("d")):
+        button "D" press=more("in d") appearance="none"
+      Virtualizer(id="e", loadMore=more("e")):
+        text "last"
+component Virtualizer:
+  props:
+    id: string
+    fromEnd: bool = false
+    loadMore: action
+  slot
+  view:
+    if fromEnd:
+      list id=id height=120 position="relative":
+        button "More" press=loadMore appearance="none"
+        children
+    else:
+      list id=id height=120 position="relative":
+        children
+        button "More" press=loadMore appearance="none"
+"#;
+    let events = format!("{STEPS}press(2, 3, 1, 4, 0, 2, 5, 1, 0, 3);");
+    runs_alike("Virtualizer", source, 4, &events);
 }
 
 /// A reference to an `id` in a shared body finds no element, so such a call stays in the page.

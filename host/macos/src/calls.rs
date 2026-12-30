@@ -168,7 +168,7 @@ pub(crate) fn compile_mapped(
                 };
                 reject_if!(has_actor =>
                     "Remove dataActor for rust.module.package queries, or implement the actor in app.ts.");
-                let selected = queries::select(dir, package, plan, origin)?;
+                let selected = queries::select(dir, package, origin)?;
                 reject_if!(selected.drawing =>
                     "rust.module.package `{package}` exports a Canvas drawer, and a Mac window cannot show its canvas. Build the app for iOS, Android or Linux, or remove the canvas and `export_draw!`.");
                 return Ok(Provider {
@@ -233,7 +233,7 @@ pub(crate) fn compile_mapped(
     exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
         .map_err(|why| format!("app.ts: {why}"))?;
     if account_actor {
-        exact_apple_tool::build::admit_account_actor(dir, &bytes, &actor)?;
+        exact_apple_tool::build::admit_account_actor(dir, &bytes)?;
     }
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     Ok(Provider {
@@ -381,6 +381,9 @@ void exact_mac_calls_close(void *);
         return;
     }
     if !calls {
+        if archive.app_socket {
+            header.push_str(exact_apple_tool::build::APP_SOCKET_HEADER);
+        }
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
         swift_sources!(swift; archive.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]
             else "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n");
