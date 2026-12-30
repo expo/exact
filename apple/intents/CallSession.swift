@@ -2,13 +2,19 @@ import UIKit
 
 private func defersAppSession<T>(_: T.Type) -> Bool { false }
 
-@MainActor func openCallSession(_ host: AppModuleHost?) -> Bool {
+@MainActor private func openCollection<T>(_ app: T, failed: @escaping @MainActor () -> Void) -> Bool
+{
+  true
+}
+
+@MainActor func openCallSession(
+  _ host: AppModuleHost?, failed: @escaping @MainActor () -> Void = {}
+) -> Bool {
   guard let host, let app = UIApplication.shared.delegate as? AppDelegate else { return false }
   // A pending session or the first scene may already own the subscription.
   guard AppModuleHost.attached(to: app) === host else { return true }
-  // Canvas and collection sessions need the first scene to supply their engine.
   #if !CANVAS
-    if defersAppSession(SessionView.self) { return true }
+    if defersAppSession(SessionView.self) { return openCollection(app, failed: failed) }
     guard let view = app.windowlessSession() else { return false }
     finishWindowlessTurn(view)
   #endif

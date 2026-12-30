@@ -10,7 +10,7 @@ import PushKit
 }
 
 @MainActor public func configureCallReceiver(
-  _ module: ExactModule, open: @escaping @MainActor () -> Bool,
+  _ module: ExactModule, open: @escaping @MainActor (@escaping @MainActor () -> Void) -> Bool,
   audio: @escaping @MainActor (AVAudioSession, Bool) -> Void
 ) {
   let receiver = (module as? ExactCallsModule)?.receiver
@@ -48,7 +48,7 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
 {
   let registry = PKPushRegistry(queue: .main)
   let provider: CXProvider
-  fileprivate var open: (@MainActor () -> Bool)?
+  fileprivate var open: (@MainActor (@escaping @MainActor () -> Void) -> Bool)?
   fileprivate var audio: (@MainActor (AVAudioSession, Bool) -> Void)?
   private var live = true
   private var calls = [UUID: CallEvent]()
@@ -165,9 +165,13 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     let call = calls[id]
     // CallKit can complete on another queue. Decide the outcome on this actor before
     // the completion returns here, even if the provider calls back synchronously.
-    @MainActor final class Report { var delivered = false }
+    @MainActor final class Report {
+      var delivered = false
+      var accepted = false
+    }
     let report = Report()
     let finish: @MainActor @Sendable (Bool) -> Void = { [self] rejected in
+      report.accepted = !rejected
       if report.delivered {
         if rejected { end(id) }
       } else if !rejected {
@@ -179,7 +183,17 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
       Task { @MainActor in finish(error != nil) }
     }
     guard let call else { return }
-    guard open?() != false else {
+    // The collection writer can refuse the open on either side of CallKit's reply.
+    let failed: @MainActor () -> Void = { [weak self] in
+      guard let self, report.delivered else { return }
+      report.delivered = false
+      pending.removeAll { $0.id == call.id }
+      answered.remove(id)
+      if calls.removeValue(forKey: id) != nil && report.accepted {
+        provider.reportCall(with: id, endedAt: nil, reason: .failed)
+      }
+    }
+    guard open?(failed) != false else {
       NSLog("Cannot open the app session for an incoming call. Ending the call.")
       calls.removeValue(forKey: id)
       return

@@ -49,8 +49,32 @@ inside the PushKit callback. In a standalone app, the first valid call
 starts a session at `/` if no window has opened. The first window takes
 over that session and its subscription. If the session fails to open, the
 host logs the failure and ends the call as failed once CallKit accepts it.
-Apps with local or account collections and Canvas apps open their session
-with the first scene. Their events stay queued until then.
+
+With a local collection, the host opens the database after reporting the
+call. The first window uses the same database and reader. If file protection
+prevents the open, the call fails and the app receives no actions from it.
+An account collection cannot use `callEvents` on iOS. Canvas apps still
+need a scene.
+
+To keep a local call history, add this declaration above `component App`
+and write the event in `forward`. The [complete example](tests/ios/history.contract)
+shows the rows in a virtualized list.
+
+```contract
+type Entry = {
+  id: string,
+  kind: string,
+}
+
+collection history: Entry key id origin:
+  order (id)
+```
+
+```contract
+  action forward:
+    write history.add(Entry(kind=event.kind))
+    signalCall(id=event.id, kind=event.kind)
+```
 
 Before the first scene, use a Contract action that calls the Swift module
 directly, as above. Make any network request in that module. The carriers

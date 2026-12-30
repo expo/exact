@@ -1085,8 +1085,13 @@ pub(super) fn compile_and_link(
         }
     }
     if ctx.own.packages.calls {
-        bridge.push_str(native_views::calls::HEADER);
-        bridge.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
+        let mut calls = native_views::calls::HEADER.to_owned();
+        calls.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
+        if ctx.origin.is_some() {
+            // A collection view points at a Presentation. Never pass it to a Session entry.
+            calls = calls.replace("exact_app_module", "exact_origin_module");
+        }
+        bridge.push_str(&calls);
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));

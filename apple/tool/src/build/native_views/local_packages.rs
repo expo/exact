@@ -330,7 +330,7 @@ pub(super) fn resolve_packages(
         }
         #[cfg(test)]
         if schema.package_id == local::calls::PACKAGE_ID
-            && app == root().join("modules/packages/calls/tests/ios")
+            && app.starts_with(root().join("modules/packages/calls/tests/ios"))
         {
             let tests = root().join("modules/packages/calls/tests");
             provider.sources.push(tests.join("Doubles.swift"));
@@ -355,8 +355,8 @@ pub(super) fn resolve_packages(
         writeln!(
             result.call_launch,
             r#"  if let module = resolve(ExactCallsProvider()) {{
-    configureCallReceiver(module, open: {{ [weak host] in
-      openCallSession(host)
+    configureCallReceiver(module, open: {{ [weak host] failed in
+      openCallSession(host, failed: failed)
     }}, audio: {{ [weak host] session, active in
       let transport = host?.module({transport}Provider()) as? ExactCallAudio
       transport?.callAudio(session, active: active)
@@ -365,7 +365,7 @@ pub(super) fn resolve_packages(
         )
         .unwrap();
         #[cfg(test)]
-        if app == root().join("modules/packages/calls/tests/ios") {
+        if app.starts_with(root().join("modules/packages/calls/tests/ios")) {
             result
                 .call_launch
                 .push_str("  simulateCall(resolve(ExactCallsProvider())!)\n");

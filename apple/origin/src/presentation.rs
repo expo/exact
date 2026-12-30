@@ -26,6 +26,8 @@ pub(super) struct Presentation {
     started: exact_origin_start::Started<OriginEngine, EditDoor>,
     #[cfg(exact_native)]
     identity: ShownIdentity,
+    #[cfg(feature = "app-modules")]
+    modules: Box<ModuleCalls>,
     error: String,
     output: Vec<u8>,
     #[cfg(any(test, feature = "timer"))]
@@ -90,6 +92,8 @@ impl Presentation {
             #[cfg(exact_native)]
             identity: started.engine.0.shown_identity(),
             started,
+            #[cfg(feature = "app-modules")]
+            modules: Box::default(),
             error: String::new(),
             output: Vec::new(),
             #[cfg(any(test, feature = "timer"))]
@@ -352,6 +356,80 @@ macro_rules! entry {
             $body
         }
     };
+}
+
+#[cfg(feature = "app-modules")]
+type ModuleCalls = exact_apple_session::app_modules::Pending<
+    <exact_apple_session::CoreEngine as Engine>::Capability,
+>;
+
+#[cfg(feature = "app-modules")]
+mod modules {
+    use super::*;
+    use crate::OriginEngine;
+    use exact_apple_session::app_modules::{provider_reply, Cancel, ModuleEngine, Receive, Ticket};
+    use exact_engine_api::{Call, ContentOwnerId, Reply};
+    use exact_engine_origin::Capability;
+
+    impl ModuleEngine for OriginEngine {
+        fn core(&self) -> &exact_apple_session::CoreEngine {
+            self.0.engine()
+        }
+        fn take(&mut self, activated: bool) -> Vec<(Call<Ticket>, bool, Option<ContentOwnerId>)> {
+            self.0.take_module_calls(activated)
+        }
+        fn reply(&mut self, ticket: &Ticket, reply: Reply) -> Verdict {
+            self.0.deliver(&Capability::Engine(ticket.clone()), reply)
+        }
+        fn sample(&mut self, ticket: &Ticket, sequence: u64, value: exact_plan::Value) -> Verdict {
+            self.0
+                .publish_module_value(&Capability::Engine(ticket.clone()), sequence, value)
+        }
+        fn retire_call(&mut self, ticket: &Ticket) -> Verdict {
+            self.0.retire_module_call(ticket)
+        }
+    }
+
+    entry!(exact_origin_modules_take(s, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
+        let notices = s.modules.collect(&mut s.started.engine, activated);
+        s.post_released();
+        for notice in notices { notice.send(owner, receive, cancel); }
+    });
+
+    entry!(exact_origin_modules_live(s, ticket: u64) -> bool {
+        s.modules.accepts(s.started.engine.core(),ticket)
+    });
+
+    entry!(exact_origin_modules_issuer(s, ticket: u64, len: &mut usize) -> *const u8 {
+        let name = s.modules.issuer(s.started.engine.core(),ticket);
+        *len = name.map_or(0, str::len);
+        name.map_or(ptr::null(),str::as_ptr)
+    });
+
+    entry!(exact_origin_modules_retire(s, ticket: u64) -> bool {
+        let retired = s.modules.retire(&mut s.started.engine,ticket);
+        s.post_released();
+        retired
+    });
+
+    entry!(exact_origin_modules_publish(s, ticket: u64, bytes: *const u8, len: usize, take: &mut bool) -> bool {
+        let engine = &mut s.started.engine;
+        let before = engine.0.next_turn_index();
+        let accepted = !bytes.is_null() && s.modules.publish(engine,ticket,slice::from_raw_parts(bytes,len)) == Verdict::Accepted;
+        *take = accepted || before != engine.0.next_turn_index();
+        s.post_released();
+        accepted
+    });
+
+    entry!(exact_origin_modules_reply(s, ticket: u64, success: bool, bytes: *const u8, len: usize) -> bool {
+        let engine = &mut s.started.engine;
+        let before = engine.0.next_turn_index();
+        let body = if bytes.is_null() { &[] } else { slice::from_raw_parts(bytes,len) };
+        let _ = s.modules.complete(engine,ticket,provider_reply(success,body));
+        let changed = before != engine.0.next_turn_index();
+        s.post_released();
+        changed
+    });
 }
 
 include!("../../src/origin_view.rs");

@@ -462,7 +462,7 @@ impl Selected {
             }
         }
         let app_host = !resident && !origin && !has_canvas;
-        reject_if!(!app_host && self.uses_local_provider(plan) =>
+        reject_if!(!app_host && !(origin && self.packages.has_module("ExactCalls")) && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
         self.config.list_strip = exact_core_plan::lists::uses_strip(plan);

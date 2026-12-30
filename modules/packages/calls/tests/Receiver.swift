@@ -94,6 +94,44 @@ struct CallEvent: Sendable {
     precondition(final == nil && push.desiredPushTypes.isEmpty)
     try await checkCapacityAndCancellation()
     await checkWakeAndAudio()
+    try await checkDelayedRefusal()
+  }
+
+  @MainActor static func checkDelayedRefusal() async throws {
+    let module = ExactCallsModule()
+    module.launch()
+    let receiver = module.receiver!
+    let kit = receiver.provider
+    var refuse: (@MainActor () -> Void)?
+    configureCallReceiver(
+      module,
+      open: { failed in
+        refuse = failed
+        return true
+      }, audio: { _, _ in })
+    for rejected in [false, true] {
+      for early in [true, false] {
+        let id = UUID()
+        let count = kit.ended.count
+        await withCheckedContinuation { done in
+          receiver.registry.send(["id": id.uuidString, "displayName": "Caller", "video": false]) {
+            done.resume()
+          }
+          receiver.provider(kit, perform: CXAnswerCallAction(id))
+          if early { refuse!() }
+          precondition(kit.ended.count == count)
+          kit.reports.last!.2(rejected ? CancellationError() : nil)
+        }
+        if !early { refuse!() }
+        precondition(kit.ended.count == count + (rejected ? 0 : 1))
+        if !rejected { precondition(kit.ended.last == id) }
+      }
+    }
+    receiver.pushRegistry(receiver.registry, didInvalidatePushTokenFor: .voIP)
+    var stream = module.callEvents(context: CallContext()).makeAsyncIterator()
+    let token = try await stream.next()
+    precondition(token?.kind == "token", "A refused session left queued actions")
+    module.destroy()
   }
 
   @MainActor static func checkWakeAndAudio() async {
@@ -105,7 +143,7 @@ struct CallEvent: Sendable {
     var audio = [Bool]()
     configureCallReceiver(
       module,
-      open: {
+      open: { _ in
         order.append(kit.reports.count)
         return order.count > 2
       }, audio: { _, active in audio.append(active) })

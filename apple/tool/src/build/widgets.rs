@@ -98,6 +98,9 @@ pub(super) fn link(
             sources.push(folder.join("Windowless.swift"));
         }
         sources.push(folder.join("CallSession.swift"));
+        if ctx.origin.is_some() {
+            sources.push(folder.join("CollectionSession.swift"));
+        }
     } else if ctx.own.tools.is_some() {
         sources.push(root().join("apple/intents/NoCallSession.swift"));
     }

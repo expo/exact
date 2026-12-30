@@ -245,7 +245,10 @@ fn ios_calls_push_before_a_view_and_after_shutdown() {
         .collect::<Vec<_>>()
         .join("\n");
     run_provider(&fixture, &provider);
-    let fault = provider.replace("guard open?() != false", "guard open?() != false || live");
+    let fault = provider.replace(
+        "guard open?(failed) != false",
+        "guard open?(failed) != false || live",
+    );
     let (_dir, mut seeded) = build_provider(&fixture, &fault);
     let output = seeded.output().unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -256,16 +259,60 @@ fn ios_calls_push_before_a_view_and_after_shutdown() {
 #[test]
 #[ignore = "launches a standalone app in the iOS Simulator"]
 fn ios_answer_before_scene() -> crate::Result<()> {
+    run_incoming(
+        "calls",
+        &root().join("modules/packages/calls/tests/ios/app.contract"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "launches a collection app in the iOS Simulator"]
+fn ios_answer_before_scene_with_history() -> crate::Result<()> {
+    let app = root().join("modules/packages/calls/tests/ios");
+    let dir = tempfile::tempdir_in(&app)?;
+    let history = dir.path();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(app.join("app.json"))?)?;
+    manifest.as_object_mut().unwrap().remove("intents");
+    fs::write(history.join("app.json"), manifest.to_string())?;
+    fs::create_dir_all(history.join("modules/transport/ios"))?;
+    for file in [
+        "modules/transport/module.contract",
+        "modules/transport/ios/Transport.swift",
+    ] {
+        fs::copy(app.join(file), history.join(file))?;
+    }
+    let entry = history.join("app.contract");
+    fs::copy(app.join("history.contract"), &entry)?;
+    run_incoming("call-history", &entry)
+}
+
+#[cfg(target_os = "macos")]
+fn run_incoming(name: &str, entry: &std::path::Path) -> crate::Result<()> {
     use std::io::{BufRead, BufReader, Write};
     use std::time::{Duration, Instant};
-    let entry = root().join("modules/packages/calls/tests/ios/app.contract");
-    let product = crate::build::build_simulator_app("calls", &entry)?;
+    let product = crate::build::build_path(
+        crate::build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        entry,
+        true,
+    )?;
     let server = std::net::TcpListener::bind("127.0.0.1:0")?;
     server.set_nonblocking(true)?;
-    let mut device = crate::simulator::Simulator::fresh_named("f3-answer-call-without-window")?;
+    let mut device = crate::simulator::Simulator::fresh_named("f3-calls-collection-ios")?;
     let result = (|| -> crate::Result<()> {
         device.install(&product)?;
-        device.start(&product, &[&server.local_addr()?.port().to_string()])?;
+        device.start(
+            &product,
+            &[
+                &format!("--{name}"),
+                &server.local_addr()?.port().to_string(),
+            ],
+        )?;
         let deadline = Instant::now() + Duration::from_secs(20);
         for (kind, suffix, scenes) in [
             ("incoming", 29, 0),

@@ -456,7 +456,11 @@ fn unlinked_providers(
             ..Default::default()
         }
     };
-    let answered = session == Unlinked::AccountCollection;
+    let answered = session == Unlinked::AccountCollection
+        || session == Unlinked::Collection
+            && local::calls(plan).any(|m| {
+                modules::provider_interface(plan.str(m.package)) == modules::calls::PACKAGE_ID
+            });
     let calls = local::calls(plan).filter(|_| !answered);
     let calls = calls.map(|row| IosAdmissionRefusal {
         site: Some(AdmissionSite::ModuleSource(

@@ -485,6 +485,9 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
+    if hooks.app_modules {
+        args.extend(strings(&["--features", "app-modules"]));
+    }
     if hooks.clock {
         args.extend(strings(&["--features", "timer"]));
     }

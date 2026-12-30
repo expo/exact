@@ -150,7 +150,7 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
     ))
 }
 
-type Ticket = <CoreEngine as Engine>::Capability;
+pub type Ticket = <CoreEngine as Engine>::Capability;
 
 pub(crate) struct Completion {
     #[cfg(feature = "data-actor")]
@@ -218,7 +218,52 @@ pub struct Inbox {
     pub(crate) requests: Vec<Nested<Ticket>>,
 }
 
+/// Collection engines must settle edits and publish rows after every module turn.
+pub trait ModuleEngine {
+    fn core(&self) -> &CoreEngine;
+    fn take(&mut self, activated: bool) -> Vec<(Call<Ticket>, bool, Option<ContentOwnerId>)>;
+    fn reply(&mut self, ticket: &Ticket, reply: Reply) -> Verdict;
+    fn sample(&mut self, ticket: &Ticket, sequence: u64, value: Value) -> Verdict;
+    #[cfg(not(exact_host_appkit))]
+    fn retire_call(&mut self, ticket: &Ticket) -> Verdict;
+}
+
+impl ModuleEngine for CoreEngine {
+    fn core(&self) -> &CoreEngine {
+        self
+    }
+    fn take(&mut self, activated: bool) -> Vec<(Call<Ticket>, bool, Option<ContentOwnerId>)> {
+        self.take_module_calls(activated)
+    }
+    fn reply(&mut self, ticket: &Ticket, reply: Reply) -> Verdict {
+        self.deliver(ticket, reply)
+    }
+    fn sample(&mut self, ticket: &Ticket, sequence: u64, value: Value) -> Verdict {
+        self.publish_module_value(ticket, sequence, value)
+    }
+    #[cfg(not(exact_host_appkit))]
+    fn retire_call(&mut self, ticket: &Ticket) -> Verdict {
+        self.retire_module_call(ticket)
+    }
+}
+
 impl Pending<Ticket> {
+    pub fn accepts(&self, engine: &CoreEngine, ticket: u64) -> bool {
+        self.live
+            .get(&ticket)
+            .is_some_and(|request| live(engine, &request.capability, request.complete.as_ref()))
+    }
+
+    pub fn issuer<'a>(&self, engine: &'a CoreEngine, ticket: u64) -> Option<&'a str> {
+        engine.issuer(&self.live.get(&ticket)?.capability)
+    }
+
+    #[cfg(not(exact_host_appkit))]
+    pub fn retire(&mut self, engine: &mut impl ModuleEngine, ticket: u64) -> bool {
+        let_or_return!(Some(request) = self.live.remove(&ticket) => false);
+        engine.retire_call(&request.capability) == Verdict::Accepted
+    }
+
     pub fn append(&mut self, _inbox: &mut Inbox) {
         #[cfg(feature = "ibex-carrier")]
         self.inbox.append(&mut _inbox.requests);
@@ -228,12 +273,16 @@ impl Pending<Ticket> {
         std::mem::take(&mut self.ordinary)
     }
 
-    pub fn collect(&mut self, engine: &mut CoreEngine, activated: bool) -> Vec<Notice> {
+    pub fn collect(&mut self, engine: &mut impl ModuleEngine, activated: bool) -> Vec<Notice> {
         let mut changes = Vec::new();
         // Taking the calls can replace the call of a shared stream.
-        let calls = engine.take_module_calls(activated);
+        let calls = engine.take(activated);
         self.live.retain(|ticket, request| {
-            let live = live(engine, &request.capability, request.complete.as_ref());
+            let live = live(
+                engine.core(),
+                &request.capability,
+                request.complete.as_ref(),
+            );
             if !live {
                 changes.push(Notice::Cancel(*ticket));
             }
@@ -241,7 +290,7 @@ impl Pending<Ticket> {
         });
         let mut ready: Vec<(_, _, _, Option<Completion>, _, _)> = Vec::new();
         for (call, activated, origin) in calls {
-            let plan = engine.plan();
+            let plan = engine.core().plan();
             let Some(row) = plan
                 .module_named(&call.source)
                 .filter(|m| plan.str(m.package).starts_with("local/"))
@@ -258,7 +307,7 @@ impl Pending<Ticket> {
         }
         #[cfg(feature = "ibex-carrier")]
         for nested in self.inbox.drain(..) {
-            let plan = engine.plan();
+            let plan = engine.core().plan();
             let Some(row) = plan.modules.iter().find(|m| {
                 plan.str(m.package) == nested.request.package
                     && plan.str(m.declared) == nested.request.operation
@@ -285,13 +334,13 @@ impl Pending<Ticket> {
         }
         let mut rejections = vec![];
         for (capability, row, bytes, complete, gesture, origin) in ready {
-            if !live(engine, &capability, complete.as_ref()) {
+            if !live(engine.core(), &capability, complete.as_ref()) {
                 if let Some(finish) = complete {
                     (finish.send)(None);
                 }
                 continue;
             }
-            let plan = engine.plan();
+            let plan = engine.core().plan();
             let target = format!("{}.{}", plan.str(row.package), plan.str(row.declared));
             let (args, shape) = match wire(plan, row, &bytes) {
                 Ok(result) => result,
@@ -306,8 +355,8 @@ impl Pending<Ticket> {
                 }
             };
             #[cfg(exact_host_appkit)]
-            let origin =
-                named_element(&target, &args).map_or(origin, |id| Some(engine.named_origin(&id)));
+            let origin = named_element(&target, &args)
+                .map_or(origin, |id| Some(engine.core().named_origin(&id)));
             let stamp = CoreEngine::info(&capability);
             self.next += 1;
             let id = self.next;
@@ -332,20 +381,20 @@ impl Pending<Ticket> {
             });
         }
         for (capability, failure) in rejections {
-            let _ = engine.deliver(&capability, Reply::Called(Err(failure)));
+            let _ = engine.reply(&capability, Reply::Called(Err(failure)));
         }
 
         changes
     }
 
-    pub fn publish(&mut self, engine: &mut CoreEngine, ticket: u64, body: &[u8]) -> Verdict {
+    pub fn publish(&mut self, engine: &mut impl ModuleEngine, ticket: u64, body: &[u8]) -> Verdict {
         let_or_return!(Some(request) = self.live.get_mut(&ticket) => Verdict::Dropped);
         return_if!(request.complete.is_some() => Verdict::Dropped);
         let_or_return!(Ok(text) = std::str::from_utf8(body) => Verdict::Dropped);
         let decoded = exact_js_value::from_json_text(text, &request.shape);
         let_or_return!(Ok(value) = decoded => Verdict::Dropped);
         let_or_return!(Some(sequence) = request.sequence.checked_add(1) => Verdict::Dropped);
-        let verdict = engine.publish_module_value(&request.capability, sequence, value);
+        let verdict = engine.sample(&request.capability, sequence, value);
         if verdict == Verdict::Accepted {
             request.sequence = sequence;
         }
@@ -354,12 +403,12 @@ impl Pending<Ticket> {
 
     pub fn complete(
         &mut self,
-        engine: &mut CoreEngine,
+        engine: &mut impl ModuleEngine,
         ticket: u64,
         result: Result<impl AsRef<[u8]>, CallFailure>,
     ) -> Verdict {
         let_or_return!(Some(mut request) = self.live.remove(&ticket) => Verdict::Dropped);
-        return_if!(!live(engine, &request.capability, request.complete.as_ref()) => Verdict::Dropped);
+        return_if!(!live(engine.core(), &request.capability, request.complete.as_ref()) => Verdict::Dropped);
         let value = result.and_then(|body| {
             decode_value(&request.shape, body.as_ref())
                 .map_err(|(kind, message)| CallFailure::new(kind, message))
@@ -369,7 +418,7 @@ impl Pending<Ticket> {
             return Verdict::Idle;
         }
 
-        engine.deliver(&request.capability, Reply::Called(value))
+        engine.reply(&request.capability, Reply::Called(value))
     }
 }
 
@@ -408,14 +457,10 @@ pub unsafe extern "C" fn exact_app_modules_take(
 pub unsafe extern "C" fn exact_app_modules_live(raw: *mut c_void, ticket: u64) -> bool {
     let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => false);
     let_or_return!(Some(pending) = session.modules.as_ref() => false);
-    let_or_return!(Some(request) = pending.live.get(&ticket) => false);
-    session.engine.as_ref().is_some_and(|loaded| {
-        live(
-            &loaded.engine,
-            &request.capability,
-            request.complete.as_ref(),
-        )
-    })
+    session
+        .engine
+        .as_ref()
+        .is_some_and(|loaded| pending.accepts(&loaded.engine, ticket))
 }
 
 /// Whether every Swift call has its answer. A subscription stays open, so it does not count.
@@ -443,9 +488,10 @@ pub unsafe extern "C" fn exact_app_modules_issuer(
     length: &mut usize,
 ) -> *const u8 {
     let name = raw.cast::<Session>().as_ref().and_then(|session| {
-        let request = session.modules.as_ref()?.live.get(&ticket)?;
-        let loaded = session.engine.as_ref()?;
-        loaded.engine.issuer(&request.capability)
+        session
+            .modules
+            .as_ref()?
+            .issuer(&session.engine.as_ref()?.engine, ticket)
     });
     *length = name.map_or(0, str::len);
     name.map_or(std::ptr::null(), str::as_ptr)
@@ -469,10 +515,7 @@ unsafe fn update_modules(
 #[cfg(not(exact_host_appkit))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_app_modules_retire(raw: *mut c_void, ticket: u64) -> bool {
-    update_modules(raw, |pending, engine| {
-        let_or_return!(Some(request) = pending.live.remove(&ticket) => false);
-        engine.retire_module_call(&request.capability) == Verdict::Accepted
-    })
+    update_modules(raw, |pending, engine| pending.retire(engine, ticket))
 }
 
 /// # Safety

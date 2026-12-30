@@ -18,6 +18,10 @@ extension AppDelegate {
     let view = SessionView(
       frame: UIScreen.main.bounds, identity: allocateSessionId(), openAtCreation: false,
       exactApp: sharedExactApp())
+    return openPending(view)
+  }
+
+  func openPending(_ view: SessionView) -> SessionView? {
     guard let raw = view.session else {
       NSLog("Cannot open windowless session. %@", view.sessionError())
       view.dispose()
