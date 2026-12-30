@@ -21,7 +21,7 @@ use stream::Room;
 
 /// What the app asks of a video.
 pub(super) struct Packet {
-    facts: VideoFacts,
+    pub(super) facts: VideoFacts,
     fit: u32,
     /// The widths of the top, right, bottom and left border, which the picture leaves free.
     edges: [f32; 4],
@@ -48,14 +48,19 @@ impl Packet {
 
 /// What a player tells its app.
 pub(super) struct Event {
-    key: (u32, u32),
-    source: String,
-    kind: EventKind,
-    time: Option<f64>,
+    pub(super) key: (u32, u32),
+    pub(super) source: String,
+    pub(super) kind: EventKind,
+    pub(super) time: Option<f64>,
 }
 
 impl Event {
     pub fn apply(self, engine: &mut CoreEngine) -> Result<(), String> {
+        engine.video_event(self.key, &self.source, self.kind, self.time)
+    }
+
+    #[cfg(feature = "origin")]
+    pub fn collect(self, engine: &mut exact_engine_origin::Collecting) -> Result<(), String> {
         engine.video_event(self.key, &self.source, self.kind, self.time)
     }
 }

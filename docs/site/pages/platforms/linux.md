@@ -131,7 +131,7 @@ component App:
 - Write `src` as a literal or a choice of literals. Each is a file below `assets/` or an `https` address. For tests, `http://127.0.0.1` and `http://[::1]` work too. `exact build linux` copies the files beside `app`, so keep them together.
 - `exact check linux` refuses an address from data, `controls`, `poster` and `playbackRate`. Put Play and Pause on buttons that change `paused`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
-- An app with a collection, an account, native modules, live activities, signed updates, server regions or a game plays no video.
+- An app with live activities, signed updates, server regions, a game or `"renderer": "uniform"` plays no video.
 
 The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
 
@@ -140,7 +140,38 @@ sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,videos,wayland-desktop --bins
 ```
 
-Every app that you build with these presenters then needs the GStreamer libraries, and its `.deb` installs them. The `.deb` of an app with a video also installs what plays H.264 and VP9. `exact build linux --release --plan` does not run the presenters, so its `debian_depends` leaves out the libraries that only they link. The result of the build itself has the whole list. To run the app in another way, install these packages:
+For an app with [a collection](../data.md), add `origin` to the features, and for one with an account add `account`. This app keeps a row for each wave, and the video plays on while the row is saved:
+
+```contract
+type Move = { id: string, name: string }
+collection moves: Move key id origin:
+  order (id)
+
+component App:
+  state from = 0
+  state to = 2.5
+  state repeats = true
+  action idle:
+    from = 0
+    to = 2.5
+    repeats = true
+  action wave:
+    from = 2.5
+    to = 5
+    repeats = false
+    write moves.add(Move(name="Wave"))
+  view:
+    column:
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=240 height=320
+      button "Wave" press=wave
+      list virtualized=true height=200 estimated-item-height=24:
+        for move in moves:
+          text move.name height=24
+```
+
+An app with native modules or `copyText` needs no other presenter. `exact build linux` compiles its window and links GStreamer only if the app has a video, so the computer that builds it needs the development files above.
+
+Every app that you build with presenters that have `videos` needs the GStreamer libraries, and its `.deb` installs them. The `.deb` of an app with a video also installs what plays H.264 and VP9. `exact build linux --release --plan` does not run the presenters, so its `debian_depends` leaves out the libraries that only they link. The result of the build itself has the whole list. To run the app in another way, install these packages:
 
 ```sh
 sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
