@@ -239,6 +239,12 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     })
 }
 
+pub(super) fn vertical_sources(sources: &mut Vec<PathBuf>, enabled: bool) {
+    if enabled {
+        sources.group("vertical", &["VerticalText", "UIKitColumns"]);
+    }
+}
+
 /// `reload` is the host of a plan that can change. It has images and hover only if it links them.
 pub(super) fn text_sources(
     sources: &mut Vec<PathBuf>,
@@ -259,6 +265,7 @@ pub(super) fn text_sources(
     let rooms = reloadable || exact_core_plan::pads_runs(plan);
     let symbols = reload.is_some_and(|h| h.images) || exact_core_plan::symbol_runs(plan);
     if typography {
+        vertical_sources(sources, reloadable || selection::vertical_text(plan));
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
         sources.push(root().join("apple/swift/Typography.swift"));
