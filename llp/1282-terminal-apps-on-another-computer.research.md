@@ -47,9 +47,9 @@ An app that redraws only small changes does not fill the window. The load above 
 
 ## Typing can approve a command
 
-This needs no network. While `apps/harness` asks whether an agent may run a command, it disables the prompt. The host then moves focus to the first control, which is "1. Yes", and Enter or Space presses it.
+This needs no network. While `apps/harness` asks whether an agent may run a command, it disables the prompt. Without the guard in [1282.000 D1](1282.000-terminal-output-and-typed-keys.rfc.md#d1-typing-never-presses-a-control-that-replaced-the-field), the host then moves focus to the first control, which is "1. Yes", and Enter or Space presses it.
 
-In the real program on a local terminal, a person sends a prompt and goes on typing:
+In the real program on a local terminal, without the guard, a person sends a prompt and goes on typing:
 
 | Typed 80 ms after Enter | Result |
 |---|---|
@@ -61,7 +61,7 @@ LLP 1211 §1 drops a key typed before the question is written, and that works. T
 
 Distance makes it worse. With the output shown one second late, a `1` typed half a second after Enter approved a command that was not yet on the screen.
 
-The harness answers from fixed text and runs no commands. An app that copies its screen for a real agent inherits the fault.
+The harness answers from fixed text and runs no commands. An app that copies its screen for a real agent would inherit the fault.
 
 ## What a split would save
 
@@ -99,7 +99,7 @@ No issue in the tracker asks for this. Four apps in the tree have a terminal scr
 
 ## Finding
 
-Do B. The guard on typed keys fixes a fault that every terminal app can have today, near or far. Sending less when an answer grows is a small change that also saves work locally.
+Do B. The guard on typed keys fixes a fault that every terminal app can have, near or far. Sending less when an answer grows is a small change that also saves work locally.
 
 Leave C, D and E until a person uses an Exact app over `ssh` and says what is slow. D also needs an app to be built against.
 

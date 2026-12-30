@@ -80,6 +80,8 @@ func withListenerAddress<T>(
   }
 }
 
+@inline(__always) private func previewRequest(_: some UIView, _: Data) -> [String: Any]? { nil }
+
 final class HostListener {
   let host: SessionView
   /// A person opened this app with `exact dev`, and its listener also takes their saves.
@@ -203,6 +205,10 @@ final class HostListener {
     let receivedOn = connection
     settled { [self] in
       guard connection == receivedOn else { return }
+      if let answer = previewRequest(host, record) {
+        send(answer)
+        return disconnect()
+      }
       act(record)
     }
   }
