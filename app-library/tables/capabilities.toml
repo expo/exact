@@ -253,6 +253,13 @@ file = "app.zig"
 compiled = true
 
 [[language]]
+id = "laser"
+variant = "Laser"
+label = "Laser S"
+file = "app.lsr"
+compiled = true
+
+[[language]]
 id = "swift"
 variant = "Swift"
 label = "Swift"
@@ -352,6 +359,15 @@ web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.zig
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.zig is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.zig is in progress on the desktop lane." }
 
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.lsr is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.lsr is in progress on the desktop lane." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
@@ -430,6 +446,15 @@ web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.zig
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.zig is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.zig is in progress on the desktop lane." }
 
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.lsr is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.lsr is in progress on the desktop lane." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::many_calls_at_once_can_each_send_several_requests"] }
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
@@ -503,6 +528,15 @@ android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.zig works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.zig is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.zig is in progress on the desktop lane." }
+
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.lsr is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.lsr is in progress on the desktop lane." }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::many_calls_at_once_can_each_send_several_requests"] }
@@ -590,6 +624,15 @@ web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.zig
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.zig is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.zig is in progress on the desktop lane." }
 
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.lsr is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.lsr is in progress on the desktop lane." }
+
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
@@ -667,6 +710,15 @@ android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app
 web = { status = "works", tests = ["cli/tests/app_code_langs.rs::zig_guide_example_and_mixed_rust_zig_ts_pass_hostless_and_web"] }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.zig direct functions is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.zig direct functions is in progress on the desktop lane." }
+
+[capability.cells.laser]
+hostless = { status = "works", tests = ["app-library/build/src/typed_laser_tests.rs::laser_table_builder_matches_golden_bytes_json_paths_direct_and_trap_barrier", "app-library/build/src/typed_laser_tests.rs::laser_code_config_sibling_and_check_all"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["cli/tests/app_code_langs.rs::laser_guide_example_and_mixed_rust_laser_ts_pass_hostless_and_web"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.lsr direct functions is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.lsr direct functions is in progress on the desktop lane." }
 
 [capability.cells.swift]
 hostless = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
@@ -749,6 +801,15 @@ android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app
 web = { status = "works", tests = ["cli/tests/app_code_langs.rs::zig_guide_example_and_mixed_rust_zig_ts_pass_hostless_and_web"] }
 linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.zig is in progress on the desktop lane." }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.zig is in progress on the desktop lane." }
+
+[capability.cells.laser]
+hostless = { status = "works", tests = ["app-library/build/src/typed_laser_tests.rs::laser_table_builder_matches_golden_bytes_json_paths_direct_and_trap_barrier"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_laser_links_and_bundles_on_macos_and_ios"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["cli/tests/app_code_langs.rs::laser_guide_example_and_mixed_rust_laser_ts_pass_hostless_and_web"] }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux host carrier for app.lsr is in progress on the desktop lane." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows host carrier for app.lsr is in progress on the desktop lane." }
 
 [capability.cells.swift]
 hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::read_range_slices_in_place_on_swift"] }

@@ -1,5 +1,5 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.cpp`, `app.zig`,
-//! `app.swift`, `app.kt`) beside `app.contract` (LLP 1279 D2, D5, D6).
+//! `app.lsr`, `app.swift`, `app.kt`) beside `app.contract` (LLP 1279 D2, D5, D6).
 mod c;
 pub mod capabilities;
 mod cargo_toml;
@@ -7,15 +7,19 @@ pub mod code_config;
 pub mod codegen;
 pub mod codegen_c;
 pub mod codegen_cpp;
+pub mod codegen_laser;
+mod codegen_schema_c;
 pub mod codegen_zig;
 mod cpp;
 pub mod direct;
 mod direct_c;
 mod direct_cpp;
+mod direct_laser;
 mod direct_zig;
 mod host_test;
 pub mod ir;
 mod kotlin;
+mod laser;
 pub mod rust_naming;
 mod swift;
 #[cfg(test)]
@@ -24,6 +28,8 @@ mod tests;
 mod typed_c_tests;
 #[cfg(test)]
 mod typed_cpp_tests;
+#[cfg(test)]
+mod typed_laser_tests;
 #[cfg(test)]
 mod typed_tests;
 #[cfg(test)]
@@ -36,6 +42,7 @@ pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDe
 pub use cpp::{cpp_headers, cpp_types_source};
 pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
+pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use zig::{find_zig, zig_types_source, REQUIRED_ZIG_VERSION};
 
 use oxc_allocator::Allocator;
@@ -57,6 +64,7 @@ pub enum Language {
     C,
     Cpp,
     Zig,
+    Laser,
     Swift,
     Kotlin,
 }
@@ -71,11 +79,12 @@ struct ExportForm {
 }
 
 impl Language {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Rust,
         Self::C,
         Self::Cpp,
         Self::Zig,
+        Self::Laser,
         Self::Swift,
         Self::Kotlin,
     ];
@@ -86,6 +95,7 @@ impl Language {
             Self::C => "c",
             Self::Cpp => "cpp",
             Self::Zig => "zig",
+            Self::Laser => "laser",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
         }
@@ -97,6 +107,7 @@ impl Language {
             Self::C => "app.c",
             Self::Cpp => "app.cpp",
             Self::Zig => "app.zig",
+            Self::Laser => "app.lsr",
             Self::Swift => "app.swift",
             Self::Kotlin => "app.kt",
         }
@@ -108,17 +119,24 @@ impl Language {
             Self::C => "exact_library_c",
             Self::Cpp => "exact_library_cpp",
             Self::Zig => "exact_library_zig",
+            Self::Laser => "exact_library_laser",
             Self::Swift => "exact_library_swift",
             Self::Kotlin => "exact_library_kotlin",
         }
     }
 
     pub const fn supports_direct(self) -> bool {
-        matches!(self, Self::Rust | Self::C | Self::Cpp | Self::Zig)
+        matches!(
+            self,
+            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser
+        )
     }
 
     pub const fn needs_plans(self) -> bool {
-        matches!(self, Self::Rust | Self::C | Self::Cpp | Self::Zig)
+        matches!(
+            self,
+            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser
+        )
     }
 
     pub const fn work_subdir(self) -> &'static str {
@@ -127,6 +145,7 @@ impl Language {
             Self::C => "c",
             Self::Cpp => "cpp",
             Self::Zig => "zig",
+            Self::Laser => "laser",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
         }
@@ -137,6 +156,7 @@ impl Language {
             Self::Rust => "exact_app::export!",
             Self::C | Self::Cpp => "EXACT_EXPORT",
             Self::Zig => "pub const exact_sources",
+            Self::Laser => "const EXACT_SOURCES",
             Self::Swift | Self::Kotlin => "exactExport",
         }
     }
@@ -171,6 +191,14 @@ impl Language {
                 prefix: "pub const exact_sources = .{",
                 form: "pub const exact_sources",
                 example: "app.zig names its sources in a line starting with `pub const exact_sources = .{ \"notes\", \"addNote\" };`.",
+                after_colon: false,
+                skip_leading: 0,
+                quoted: true,
+            },
+            Self::Laser => ExportForm {
+                prefix: "const EXACT_SOURCES =",
+                form: "const EXACT_SOURCES",
+                example: "app.lsr names its sources in a line starting with `const EXACT_SOURCES = \"notes, addNote\"`.",
                 after_colon: false,
                 skip_leading: 0,
                 quoted: true,
@@ -214,6 +242,9 @@ impl Language {
         }
         if self == Self::Zig {
             return Ok(direct_zig::parse_zig_export_header(text)?.sources);
+        }
+        if self == Self::Laser {
+            return Ok(direct_laser::parse_laser_export_header(text)?.sources);
         }
         let form = self.export_form();
         let file = self.file_name();
@@ -1054,6 +1085,7 @@ impl Package<'_> {
             Language::C => self.build_c(release, &source),
             Language::Cpp => self.build_cpp(&source, release),
             Language::Zig => self.build_zig(&source, release),
+            Language::Laser => self.build_laser(&source, release),
             Language::Swift => self.build_swift(release, &source),
             Language::Kotlin => self.build_kotlin(release, &source),
         }
@@ -1122,6 +1154,9 @@ impl Package<'_> {
                 }
                 Language::Zig => {
                     self.check_zig(&source)?;
+                }
+                Language::Laser => {
+                    self.check_laser(&source)?;
                 }
                 Language::Swift | Language::Kotlin => {}
             }

@@ -405,6 +405,10 @@ fn inspect_file_with_shapes(
             let decl = crate::direct_zig::parse_zig_export_header(&text)?;
             crate::direct_zig::inspect_zig_direct(&text, &decl, shapes)
         }
+        crate::Language::Laser => {
+            let decl = crate::direct_laser::parse_laser_export_header(&text)?;
+            crate::direct_laser::inspect_laser_direct(&text, &decl, shapes)
+        }
         _ => Ok(AppDirectSurface {
             tables: shapes.tables.clone(),
             ..Default::default()

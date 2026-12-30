@@ -3,7 +3,7 @@
 
 use crate::{
     c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint, host_target,
-    lock_work, zig, ContractPlans, CrateType, Host, Language, Package,
+    laser, lock_work, zig, ContractPlans, CrateType, Host, Language, Package,
 };
 use std::{
     fs,
@@ -78,6 +78,12 @@ pub fn build_host_libraries(
                     "app.zig requires compiled Contract plans for exact_types.zig.".to_owned()
                 })?;
                 Some(zig::zig_types_source(&app_canon, plans)?)
+            }
+            Language::Laser => {
+                let plans = plans.ok_or_else(|| {
+                    "app.lsr requires compiled Contract plans for exact_types.lsr.".to_owned()
+                })?;
+                Some(laser::laser_types_source(&app_canon, plans)?)
             }
             _ => None,
         };
@@ -217,17 +223,32 @@ fn compute_stamp(
     } else if lang == Language::Zig {
         let cfg = code_config::load(app, "zig", target)?;
         content.extend(cfg.watch);
+    } else if lang == Language::Laser {
+        let cfg = code_config::load(app, "laser", target)?;
+        content.extend(cfg.watch);
     }
     let mut meta: Vec<PathBuf> = deps.to_vec();
     let abi_h = root.join("app-library/abi/include/exact_library.h");
     if abi_h.is_file() {
         meta.push(abi_h);
     }
-    if matches!(lang, Language::C | Language::Cpp) {
+    if matches!(lang, Language::C | Language::Cpp | Language::Laser) {
         for hdr in [
             "app-library/c/exact_app.h",
             "app-library/c/exact_slab.h",
             "app-library/c/exact_json.h",
+            "app-library/c/exact_schema_json.h",
+        ] {
+            let p = root.join(hdr);
+            if p.is_file() {
+                meta.push(p);
+            }
+        }
+    }
+    if lang == Language::Laser {
+        for hdr in [
+            "app-library/laser/exact_app.lsr",
+            "app-library/laser/exact_laser_bridge.h",
         ] {
             let p = root.join(hdr);
             if p.is_file() {

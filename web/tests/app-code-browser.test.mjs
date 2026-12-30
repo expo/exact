@@ -906,6 +906,48 @@ test('app.zig works on the web in dev, release, coexistence with app.ts, and liv
   );
 }, 120000);
 
+function notesAppLaser(apiOrigin, text = 'edit 0') {
+  return `use exact_app
+use exact_types
+
+const EXACT_SOURCES = "greeting, addNote, crash"
+
+const TAG_SHOWN: u64 = 1
+const TAG_ADDED: u64 = 2
+
+record App:
+\t_unused: u32
+
+fn greeting(edit app: App, call: u64):
+\thttp_post("${apiOrigin}/shown").body("${text}").send(call, TAG_SHOWN, 0)
+
+fn addNote(edit app: App, call: u64, title: u8[]):
+\thttp_post("${apiOrigin}/notes").body(title).send(call, TAG_ADDED, 0)
+
+fn crash(edit app: App, call: u64):
+\tassert false
+
+fn on_http(edit app: App, call: u64, tag: u64, ctx: u64, reply: HttpReply):
+\tif tag == TAG_SHOWN:
+\t\tanswer_greeting(call, "${text}")
+\t\treturn
+\tif not reply.ok:
+\t\texact_fail(call, "E_HTTP", reply_error(reply))
+\t\treturn
+\tanswer_addNote(call, Added(status: f64(reply.status), body: reply_body(reply)))
+`;
+}
+
+test('app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {
+  await runLanguageWebLifecycle(
+    'app.lsr',
+    notesAppLaser,
+    'use exact_app\nuse exact_types\nconst EXACT_SOURCES = "greeting, addNote, crash"\nrecord App:\n\t_unused: u32\nfn greeting(edit app: App, call: u64):\n\tanswer_greeting(call, missing)\n',
+    'compile app.lsr',
+    false,
+  );
+}, 120000);
+
 test('dropped calls cancel in-flight requests and several calls wait without blocking each other in Chrome', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-app-code-web-conc-'));
   const app = join(work, 'app');

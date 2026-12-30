@@ -267,3 +267,154 @@ export function combined(least: number): string {
     let web = exact(&["test", "web"], dir.path());
     assert_all_tests_passed(&web, "mixed Rust+Zig+TS web");
 }
+
+#[test]
+#[ignore = "compiles Laser S and Rust for hostless and web exact test; scheduled by app-library-suite"]
+fn laser_guide_example_and_mixed_rust_laser_ts_pass_hostless_and_web() {
+    // 1. Checked example from `docs/site/pages/laser-s.md` (Trips app with IBSL TripTable).
+    let guide = tempfile::tempdir().unwrap();
+    fs::write(
+        guide.path().join("app.json"),
+        r#"{"name":"Trips","app":{"id":"com.example.trips.laser","name":"Trips"}}"#,
+    )
+    .unwrap();
+    fs::write(guide.path().join("app.contract"), TRIPS_CONTRACT).unwrap();
+    fs::write(
+        guide.path().join("app.lsr"),
+        "use exact_app\nuse exact_types\nuse text\n\n\
+         const EXACT_SOURCES = \"trips, summarize, addTrip\"\n\n\
+         record App:\n\tadded: Trip[+]\n\n\
+         fn trips(edit app: App, call: u64):\n\
+         \tvar list: Trip[+]\n\
+         \tlist.add(Trip(name: str(\"Harbor\"), km: 4.0, minutes: 14.0))\n\
+         \tlist.add(Trip(name: str(\"Forest\"), km: 18.0, minutes: 52.0))\n\
+         \tfor t in app.added:\n\
+         \t\tlist.add(copy(t))\n\
+         \tanswer_trips(call, list)\n\n\
+         fn summarize(edit app: App, call: u64, table: TripTable, least: f64):\n\
+         \tlet rows = TripTable_open(table) else:\n\
+         \t\texact_fail(call, \"E_TABLE\", \"invalid table\")\n\
+         \t\treturn\n\
+         \tvar count: f64 = 0.0\n\
+         \tvar km: f64 = 0.0\n\
+         \tvar best: f64 = 0.0\n\
+         \tvar fastest = str(\"none\")\n\
+         \tfor i in 0..<TripRows_len(rows):\n\
+         \t\tlet d = TripRows_km(rows, i)\n\
+         \t\tif d < least: continue\n\
+         \t\tcount += 1.0\n\
+         \t\tkm += d\n\
+         \t\tlet speed = d / TripRows_minutes(rows, i)\n\
+         \t\tif speed > best:\n\
+         \t\t\tbest = speed\n\
+         \t\t\tfastest = TripRows_name(rows, i)\n\
+         \tanswer_summarize(call, Summary(count:, km:, fastest: take(edit fastest)))\n\n\
+         fn addTrip(edit app: App, call: u64, name: u8[], km: f64):\n\
+         \tlet p = trim(name)\n\
+         \tif p.from >= p.to:\n\
+         \t\texact_fail(call, \"E_EMPTY\", \"A name is required\")\n\
+         \t\treturn\n\
+         \tvar clean = str(name[p.from..<p.to])\n\
+         \tapp.added.add(Trip(name: copy(clean), km:, minutes: 30.0))\n\
+         \tanswer_addTrip(call, Saved(name: take(edit clean)))\n",
+    )
+    .unwrap();
+    fs::write(guide.path().join("app.test.contract"), TRIPS_TEST).unwrap();
+
+    let guide_hostless = exact(&["test"], guide.path());
+    assert_all_tests_passed(&guide_hostless, "Laser S guide example hostless");
+    let guide_web = exact(&["test", "web"], guide.path());
+    assert_all_tests_passed(&guide_web, "Laser S guide example web");
+
+    // 2. Mixed app.rs + app.lsr + app.ts with disjoint sources and shared table direct calls.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.mixed.laser","name":"MixedLaser"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Order = { price: number, quantity: number }
+type Total = { amount: number, orders: number }
+
+component App:
+  resource r = fromRust() as shape string
+  resource l = fromLaser() as shape string
+  resource s = combined(10) as shape string
+  view:
+    column:
+      text r testId="rust"
+      text l testId="laser"
+      text s testId="summary"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{Error, Rows};
+use exact_types::Order;
+
+#[derive(Default)]
+struct RustPart;
+exact_app::export!(RustPart: fromRust; rustCount);
+impl RustPart {
+    async fn from_rust(&self) -> Result<String, Error> { Ok("rust-ok".into()) }
+}
+fn rustCount(orders: Rows<'_, Order>) -> f64 { orders.len() as f64 }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.lsr"),
+        "use exact_app\nuse exact_types\n\n\
+         const EXACT_SOURCES = \"fromLaser\"\n\
+         const EXACT_DIRECT = \"laserTotal\"\n\n\
+         record App:\n\t_unused: u32\n\n\
+         fn fromLaser(edit app: App, call: u64):\n\
+         \tanswer_fromLaser(call, \"laser-ok\")\n\n\
+         fn laserTotal(orders: OrderRows, least: f64) -> Total:\n\
+         \tvar amount: f64 = 0.0\n\
+         \tvar count: f64 = 0.0\n\
+         \tfor i in 0..<OrderRows_len(orders):\n\
+         \t\tlet p = OrderRows_price(orders, i)\n\
+         \t\tif p >= least:\n\
+         \t\t\tamount += p * OrderRows_quantity(orders, i)\n\
+         \t\t\tcount += 1.0\n\
+         \treturn Total(amount:, orders: count)\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        r#"import { rustCount, laserTotal } from "exact:app";
+import { table } from "exact:table";
+
+const orders = table.Order([
+  { price: 4, quantity: 10 },
+  { price: 12.5, quantity: 2 },
+  { price: 30, quantity: 1 },
+]);
+
+export function combined(least: number): string {
+  const n = rustCount(orders);
+  const t = laserTotal(orders, least);
+  return `${n}:${t.orders}:${t.amount}`;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "mixed Rust + Laser S + TS sources and shared table direct calls":
+  expect text "rust" == "rust-ok"
+  expect text "laser" == "laser-ok"
+  expect text "summary" == "3:2:55"
+"#,
+    )
+    .unwrap();
+
+    let hostless = exact(&["test"], dir.path());
+    assert_all_tests_passed(&hostless, "mixed Rust+Laser+TS hostless");
+    let web = exact(&["test", "web"], dir.path());
+    assert_all_tests_passed(&web, "mixed Rust+Laser+TS web");
+}
