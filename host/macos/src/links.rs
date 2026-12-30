@@ -1481,7 +1481,11 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
   let server = MacControlServer(socketPath: args[idx + 1], host: host, attached: session != nil)
   server.start()
   host.controlServerStorage = server
-}"#];
+}"#], r#"
+  if CommandLine.arguments.contains("--exact-control-socket") {
+    fputs("exact-macos: a release app has no control socket. Build it without --release, or use --exact-probe with --exact-script.\n", stderr)
+  }
+"#;
         @MainActor "traceMacCommit(_ host: SessionView)" =>
             "(host.controlServerStorage as? MacControlServer)?.trace?.record(host)";
         @MainActor "stopMacControlServer(_ host: SessionView)" => [r#"{
