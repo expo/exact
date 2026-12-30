@@ -3,8 +3,7 @@
 //! of `apple/uniform/` against stand-ins for UIKit's types.
 #![cfg(target_os = "macos")]
 
-mod screen;
-use screen::compile_and_run;
+use crate::screen::compile_and_run;
 
 const PAGES: &str = include_str!("../uniform/Pages.swift");
 const UIKIT_PAGES: &str = include_str!("../uniform/UIKitPages.swift");
