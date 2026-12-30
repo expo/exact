@@ -132,19 +132,32 @@ fn seeded_published_page_has_no_counter() {
 }
 
 #[test]
-fn rollback_restores_the_step_count_with_the_cached_value() {
+fn rollback_restores_and_retirement_releases_the_cached_step_count() {
     let script = r#"
+let routeSeen=scopeNew();
 const read=n=>$derive(true,run=>derived(0,'',[n],()=>{$step(n);return 1},0,run));
 read(3);
 cacheUndo=[];
 read(8);
 cacheRefuse();
 $each([0],false,()=>{const before=$left;read(3);console.log(before-$left)});
+const held=maps.filter(m=>m.size);
+scopeRetire(null,routeSeen);
+if(!deriveCache.size)throw Error('missing cached row');
+scopeRetire(routeSeen,null);
+if(held.some(m=>m.size))throw Error('retired key still retained');
 "#;
     let journal = crate::tests::form(include_str!("binding-journal.js"), &["journal"]);
-    let runtime = cache_runtime(false, true, false, false, true);
+    let runtime = cache_runtime(true, true, false, false, true);
+    let scopes = crate::tests::form(include_str!("binding-scopes.js"), &[]);
+    let retire = crate::tests::form(include_str!("scope-retire.js"), &["derives"]);
+    // Count a separate step table too, if one outlives the derive entry.
+    let maps =
+        "const maps=[];class Map extends globalThis.Map{constructor(){super();maps.push(this)}}";
     let counter = crate::expr::Helper::ListSteps.source();
     let equality = crate::bindings::EQUALITY;
-    let output = crate::tests::run_js(&format!("{journal}{runtime}{counter}{equality}{script}"));
+    let output = crate::tests::run_js(&format!(
+        "{maps}{journal}{scopes}{retire}{runtime}{counter}{equality}{script}"
+    ));
     assert_eq!(output, b"3\n");
 }
