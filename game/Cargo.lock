@@ -1728,11 +1728,15 @@ dependencies = [
 name = "exact-game-surface"
 version = "0.1.0"
 dependencies = [
+ "exact-game-bake",
+ "exact-game-drift",
  "exact-game-host",
  "exact-game-mount",
  "exact-game-session",
  "exact-gpu-device",
+ "exact-gpu-metal",
  "exact-gpu-surface",
+ "objc2-metal 0.3.2",
 ]
 
 [[package]]

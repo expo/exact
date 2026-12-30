@@ -243,6 +243,9 @@ pub(crate) trait Kind2d: 'static {
     fn report(&self, _: &ViewMath, _: &mut Reported<'_>, _: Option<&dyn layers::Pictures>) -> bool {
         false
     }
+    fn pixel_placement(&self) -> Option<report::Placement> {
+        None
+    }
     fn activate_text(&mut self) {}
     fn custom_sets(&mut self) -> Option<&mut Option<Box<dyn text::CustomSets>>> {
         None
@@ -253,9 +256,13 @@ pub(crate) trait Kind2d: 'static {
     }
 }
 
+// Only kinds with file pictures supply an action. Apply it once after both
+// meshes and particles have accounted for the records they still draw.
+type ShelfAction = fn(&dyn layers::Pictures, &mut Records<'_>);
+
 trait Extras: 'static {
-    fn pixel_art(&self) -> bool {
-        false
+    fn pixel_placement(&self) -> Option<report::Placement> {
+        None
     }
     fn draw(&self, pass: &mut Pass<'_>, batch: Batch, _: Blend) {
         pass.draw(batch);
@@ -271,7 +278,12 @@ trait Extras: 'static {
     fn register(&mut self, r: &mut Registrar<'_>, parts: &mut shader::Parts, faults: u32);
     #[cfg(not(exact_baked_shaders))]
     fn patch_shader(&self, wgsl: String, faults: u32) -> String;
-    fn sync(&mut self, sprites: &mut SyncState<'_>, changes: &Changes<'_>, out: &mut Records<'_>);
+    fn sync(
+        &mut self,
+        sprites: &mut SyncState<'_>,
+        changes: &Changes<'_>,
+        out: &mut Records<'_>,
+    ) -> Option<ShelfAction>;
     fn parallax(&self, layer: i16, faults: u32) -> f32;
     fn report(
         &self,
@@ -289,8 +301,10 @@ trait Extras: 'static {
 struct KindList([Option<Box<dyn Kind2d>>; 4]);
 
 impl Extras for KindList {
-    fn pixel_art(&self) -> bool {
-        self.0[KindTag::Pixel as usize].is_some()
+    fn pixel_placement(&self) -> Option<report::Placement> {
+        self.0[KindTag::Pixel as usize]
+            .as_deref()?
+            .pixel_placement()
     }
     fn register(&mut self, r: &mut Registrar<'_>, parts: &mut shader::Parts, faults: u32) {
         let mut shared_atlas = false;
@@ -307,12 +321,18 @@ impl Extras for KindList {
         wgsl
     }
 
-    fn sync(&mut self, sprites: &mut SyncState<'_>, changes: &Changes<'_>, out: &mut Records<'_>) {
+    fn sync(
+        &mut self,
+        sprites: &mut SyncState<'_>,
+        changes: &Changes<'_>,
+        out: &mut Records<'_>,
+    ) -> Option<ShelfAction> {
         let (first, rest) = self.0.split_at_mut(1);
         let pixel = first[0].as_deref();
         for kind in rest.iter_mut().flatten() {
             kind.sync(sprites, pixel, changes, out);
         }
+        None
     }
 
     fn parallax(&self, layer: i16, faults: u32) -> f32 {

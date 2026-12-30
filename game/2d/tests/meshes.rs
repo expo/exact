@@ -37,7 +37,7 @@ enum Look {
     Mesh(Mesh2d),
     /// A mesh in the view's overlay.
     Overlay(Mesh2d),
-    Burst(i32),
+    Burst(Id, i32),
 }
 type Looks = Rc<RefCell<Vec<Option<Look>>>>;
 
@@ -69,7 +69,7 @@ impl Game for Stage {
             match look {
                 Some(Look::Sprite(s)) => drop(out.look(s)),
                 Some(Look::Mesh(m)) => drop(out.look(m)),
-                Some(Look::Burst(layer)) => drop(out.look(Emit::burst(Id(0)).layer(layer))),
+                Some(Look::Burst(id, layer)) => drop(out.look(Emit::burst(id).layer(layer))),
                 Some(Look::Overlay(_)) | None => {}
             }
         });
@@ -562,7 +562,7 @@ fn particles_and_meshes_share_the_blended_order() {
             let mut bench = Bench::new(
                 install(&effects),
                 vec![
-                    ([0.0; 2], Look::Burst(layer)),
+                    ([0.0; 2], Look::Burst(Id(0), layer)),
                     ([0.0; 2], Look::Mesh(Mesh2d::new([mesh]))),
                 ],
             );
@@ -642,15 +642,15 @@ fn picture(place: Place, sampling: Sampling, digest: u64, bytes: u32) -> Entry {
     }
 }
 
-/// A picture that arrives after the mesh is shown, in a layer or kept as the atlas: a
-/// part's own, or that of a mask which is not drawn.
-fn late(place: Place, arrives: bool, mask: bool) -> Check {
+const LATE_COLOUR: [u8; 4] = [12, 230, 60, 255];
+
+/// A producer that waits for a picture of one colour, and a part that shows it.
+fn waiting(place: Place, colour: [u8; 4]) -> (Sprites, Arrival, u64, Vec<u8>, MeshPart) {
     let kept = place == Place::Own;
     let sampling = match place {
         Place::Linear => Sampling::Linear,
         _ => Sampling::Nearest,
     };
-    let colour = [12, 230, 60, if mask { 100 } else { 255 }];
     let cut = record::Cut::Grid { cols: 1, rows: 1 };
     let data = record::write_picture([4, 4], sampling, 0, cut, &colour.repeat(16));
     let mut hash = data::Hasher::new();
@@ -660,7 +660,7 @@ fn late(place: Place, arrives: bool, mask: bool) -> Check {
     let shelf = Shelf::default();
     let layers = [Place::Nearest, Place::Linear].map(|p| u32::from(p == place));
     let catalogue = catalogue::write(4, layers, &[entry], &[]);
-    let mut arrival = Arrival::begin(&shelf, catalogue, 4096).unwrap();
+    let arrival = Arrival::begin(&shelf, catalogue, 4096).unwrap();
     let sprites = if kept {
         Sprites::kept(&shelf, exact_game_asset::Texture(42))
     } else {
@@ -671,11 +671,58 @@ fn late(place: Place, arrives: bool, mask: bool) -> Check {
         frame: 0,
     };
     let part = quad(region, [-2.0, -2.0, 2.0, 2.0]);
+    (sprites, arrival, digest, data, part)
+}
+
+#[test]
+fn only_the_last_mesh_or_particle_releases_the_shelf() {
+    use exact_game_fx::Frame;
+    const FRAMES: [Frame; 1] = [Frame::Picture {
+        picture: Picture(42),
+        frame: 0,
+    }];
+    let effects = [
+        Named::new(
+            "late",
+            Effect::burst(1).life(12).frames(&FRAMES).definition(),
+        ),
+        Named::new("dot", Effect::burst(1).life(12).definition()),
+    ];
+    for first in [0, 1] {
+        let (sprites, _arrival, _, _, part) = waiting(
+            if first == 0 {
+                Place::Own
+            } else {
+                Place::Nearest
+            },
+            LATE_COLOUR,
+        );
+        let mut bench = Bench::new(
+            sprites.meshes().particles(&effects),
+            vec![
+                ([0.0; 2], Look::Mesh(Mesh2d::new([part]))),
+                ([0.0; 2], Look::Burst(Id(0), 0)),
+                ([0.0; 2], Look::Burst(Id(1), 0)),
+            ],
+        );
+        assert_eq!(bench.renderer.pending_scopes(0), [None]);
+        bench.show(first, None);
+        assert_eq!(bench.renderer.pending_scopes(0), [None]);
+        bench.show(1 - first, None);
+        assert!(bench.renderer.pending_scopes(0).is_empty());
+    }
+}
+
+/// A picture that arrives after the mesh is shown, in a layer or kept as the atlas: a
+/// part's own, or that of a mask which is not drawn.
+fn late(place: Place, arrives: bool, mask: bool) -> Check {
+    let colour = [12, 230, 60, if mask { 100 } else { 255 }];
+    let (sprites, mut arrival, digest, data, part) = waiting(place, colour);
     let parts = match mask {
         // The clipped part has the same picture, so its own alpha counts too.
         true => vec![
             part.clone().tint([0; 4]),
-            quad(region, [-3.0, -3.0, 3.0, 3.0]).masks([0]),
+            quad(part.region, [-3.0, -3.0, 3.0, 3.0]).masks([0]),
         ],
         false => vec![part],
     };

@@ -538,9 +538,6 @@ impl Row {
 }
 
 impl Extras for Meshes {
-    fn pixel_art(&self) -> bool {
-        self.other.pixel_art()
-    }
     fn draw(&self, pass: &mut Pass<'_>, batch: Batch, blend: Blend) {
         let particles = self.other.particles();
         let pipelines = self.pipelines.expect("registered meshes");
@@ -600,13 +597,18 @@ impl Extras for Meshes {
         ])
     }
 
-    fn sync(&mut self, sprites: &mut SyncState<'_>, c: &Changes<'_>, out: &mut Records<'_>) {
-        self.other.sync(sprites, c, out);
+    fn sync(
+        &mut self,
+        sprites: &mut SyncState<'_>,
+        c: &Changes<'_>,
+        out: &mut Records<'_>,
+    ) -> Option<ShelfAction> {
+        let particles_wait = self.other.sync(sprites, c, out);
         let view = out.view();
         let held = self.scopes.iter().position(|s| s.view == view);
         let mut changes = c.of::<Mesh2d>().peekable();
         if held.is_none() && changes.peek().is_none() {
-            return;
+            return particles_wait;
         }
         let at = held.unwrap_or_else(|| {
             let rows = Vec::new();
@@ -677,8 +679,7 @@ impl Extras for Meshes {
             let parts = row.drawn.iter_mut().flatten().zip(row.look.parts.iter());
             for (held, part) in parts.filter(|(held, _)| held.pending) {
                 if !sprites.shelf_ready() {
-                    sprites.wait_for_shelf(out);
-                    break;
+                    return Some(pictures::wait);
                 }
                 let parallax = self.other.parallax(row.look.layer, sprites.faults());
                 (held.head, _, held.pending) = part.head(sprites, parallax.to_bits());
@@ -688,6 +689,7 @@ impl Extras for Meshes {
         if rows.is_empty() {
             self.scopes.remove(at);
         }
+        particles_wait.or(changed.then_some(pictures::cancel))
     }
 
     fn parallax(&self, layer: i16, faults: u32) -> f32 {
