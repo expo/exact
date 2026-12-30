@@ -2690,6 +2690,54 @@ fails, and the first recording goes on.
 `exact check android` refuses `setVideoRecordingMuted`. That call is available
 on iOS and macOS.
 
+**Analyze frames during a recording on Android**
+
+A Kotlin module can attach one analyzer before the countdown ends.
+Copy the [counter module](packages/media/tests/counter) into
+`modules/counter`, add `"local/counter"` to the packages in `app.json`,
+and import its calls alongside the media calls above.
+
+```contract
+use countFrames, endCount from "local/counter"
+```
+
+Add these declarations to `App`. Wire an Arm button to `arm` and a Detach
+button to `detach`. Press Arm before Record. Detach returns the number of
+images delivered so far and leaves the recording running.
+
+```contract
+  mutation count as shape number
+  action arm:
+    countFrames()
+  action detach:
+    send count = endCount()
+```
+
+The module uses the session's `ExactModuleContext` to subscribe.
+
+```kotlin
+import exact.modules.exact_media.attachVideoAnalyzer
+
+val frames = java.util.concurrent.atomic.AtomicInteger()
+val subscription = attachVideoAnalyzer(context) { frames.incrementAndGet() }
+```
+
+The callback borrows an Android `Image` in `YUV_420_888` format on a worker
+thread. Read its planes before returning. The camera closes the image and
+skips analysis frames while the callback is busy. Use the finished MP4 for
+the recorded frame rate. Call `subscription.close()` to detach. A callback
+already running can finish. A new attachment takes effect on the next take.
+
+The Android build requires both `Viewfinder` and `startVideoRecording` when
+a package uses `attachVideoAnalyzer`. Keep the viewfinder active or the take
+fails with `CameraUnavailable`. A second attachment fails with `AnalyzerBusy`.
+If the callback throws, Android detaches it and keeps recording.
+
+Android tries smaller analysis images and then a smaller recording if the
+camera refuses the three outputs together. If `failure(started)?.code` is
+`some("UnsupportedVideoAnalysis")`, no recording started. Detach and try
+Record again.
+
 #### Offer a recording control on iOS
 
 For a standalone, single-window development build from source, copy the

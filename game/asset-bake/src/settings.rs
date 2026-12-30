@@ -69,12 +69,24 @@ pub struct Settings {
     /// array of its own; one unless stated.
     pub keepers: Option<u32>,
     pub group: Option<String>,
+    /// `picture-side 2048`: a model's pictures, or this one that a model names,
+    /// keep the largest class.
+    pub large: bool,
     /// The line that requests packed samples, for a refusal beside a non-WAV.
     pub pack_pcm: Option<u32>,
 }
 
-pub const SETTINGS: [&str; 9] = [
-    "grid", "rect", "filter", "tiles", "glyphs", "keepers", "group", "aseprite", "pack-pcm",
+pub const SETTINGS: [&str; 10] = [
+    "grid",
+    "rect",
+    "filter",
+    "tiles",
+    "glyphs",
+    "keepers",
+    "group",
+    "aseprite",
+    "pack-pcm",
+    "picture-side",
 ];
 
 /// The game's manifest: a layer's size, the default sampling, the layers each
@@ -306,6 +318,15 @@ pub fn settings(text: &str) -> Result<Settings, Vec<(u32, Fault)>> {
                 "A-setting",
                 "duplicate or malformed `pack-pcm`".into(),
                 "write `pack-pcm` once on a line of its own",
+            )),
+            (Tok::Word(w), [Tok::Word(side)]) if w == "picture-side" && side == "2048" => {
+                s.large = true;
+                Ok(())
+            }
+            (Tok::Word(w), _) if w == "picture-side" => Err(Fault::new(
+                "A-setting",
+                "`picture-side` takes `2048`".into(),
+                "write `picture-side 2048`, or remove the line to keep at most 1024 pixels a side",
             )),
             (Tok::Word(w), rest) if w == "keepers" => args(rest, "keepers N", &[1]).and_then(|a| {
                 let most = exact_game_asset::KEPT.len() as i64;
