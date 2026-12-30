@@ -134,7 +134,9 @@ component App:
     let refused = name.trim() == ""
     lastFailed = refused
     if !refused:
-      items = items.concat([`${quantity} × ${name.trim()} (${aisle})`])
+      appendItem(`${quantity} × ${name.trim()} (${aisle})`)
+  action appendItem(label: string):
+    items = items.concat([label])
   action clearList:
     items = []
   view:
@@ -147,7 +149,7 @@ component App:
 - After the name, write `reads`, `writes` or `destroys`. Only `writes` takes `additive` (a write that never overwrites). Use `idempotent` if repeating the call changes nothing and `closed` if the tool touches only the app's data.
 - `returns` is the answer to the caller. `fails when` is true after the action if it failed. `available when` is false while the tool cannot be called. Write them in this order.
 
-Give each tool a title under `intents.tools` in `app.json`. Here is the complete file for the shopping list.
+Give each tool a title under `intents.tools` in `app.json`. The keys under `parameters` match the arguments of the action exposed as a tool. For example, an agent calls `addItem` with `{"name":"Milk","aisle":"dairy","quantity":2}`. Only `addItem` needs to know that `appendItem` takes a single `label`.
 
 ```json app.json
 {
@@ -159,7 +161,7 @@ Give each tool a title under `intents.tools` in `app.json`. Here is the complete
       "addItem": {
         "title": "Add Item",
         "parameters": {
-          "name": { "title": "Name", "description": "The item to buy." },
+          "name": { "title": "Name", "description": "The item to buy.", "prompt": "What should we buy?" },
           "aisle": { "title": "Aisle" },
           "quantity": { "title": "Quantity", "type": "integer" }
         }

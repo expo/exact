@@ -1,6 +1,6 @@
 use crate::{sources::name_error, CompileError};
 use contract_syntax::Span;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The folder that holds the TypeScript tools.
 fn directory() -> PathBuf {
