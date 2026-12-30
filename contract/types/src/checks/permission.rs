@@ -1,4 +1,5 @@
-//! `requestPermission(id, path, mode)` (LLP 1069.010.000 D7).
+//! `requestPermission(id, path, mode)` for a picked file (LLP 1069.010.000 D7), and
+//! `send answer = requestPermission("accelerometer", "world")` for a game (LLP 1183.000 F5).
 
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
@@ -27,4 +28,25 @@ pub(super) fn args(
         }
     }
     Ok(())
+}
+
+/// The parameter types of a `requestPermission` that a mutation sends: a permission by the name
+/// the [Permissions Registry](https://w3c.github.io/permissions-registry/) gives it, and the
+/// canvas whose game uses it.
+pub(crate) fn send(args: &[Expr], result: &Ty, span: Span) -> Result<Vec<Ty>, TypeError> {
+    if !matches!(args, [Expr::Str(..), Expr::Str(..)]) {
+        return err(
+            "type-permission-argument",
+            "write the permission and the name of the game's canvas as literals: `send answer = requestPermission(\"accelerometer\", \"world\")`",
+            span,
+        );
+    }
+    if *result != Ty::String {
+        return err(
+            "type-permission-argument",
+            "`requestPermission` answers `\"granted\"`, `\"denied\"` or `\"unavailable\"`: declare `mutation answer as shape string`",
+            span,
+        );
+    }
+    Ok(vec![Ty::String, Ty::String])
 }

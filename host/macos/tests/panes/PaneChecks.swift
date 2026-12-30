@@ -107,3 +107,55 @@
     menu.performActionForItem(at: menu.indexOfItem(withTarget: nil, andAction: action))
   }
 }
+
+extension PaneChecks {
+  var bar: NSToolbar? { window.toolbar }
+  var items: [NSToolbarItem] { bar?.items ?? [] }
+  var toggle: NSToolbarItem? { items.first { $0.itemIdentifier == .toggleSidebar } }
+  var detail: NSView? {
+    host.snapshot?.entries.last.flatMap { host.views[$0.node] }
+  }
+  var report: String {
+    let frames = items.map { item in
+      "\(item.label) \(item.isEnabled) \(String(describing: item.view.map { $0.convert($0.bounds, to: nil) }))"
+    }
+    return
+      "\(window.title), \(frames), page \(host.frame), detail \(String(describing: detail?.frame))"
+  }
+
+  func checkEdge(_ x: CGFloat, line: Int = #line) {
+    func aligned() -> Bool {
+      window.layoutIfNeeded()
+      guard let toggle, toggle.isEnabled, let button = toggle.view,
+        let divider = items.dropFirst().first as? NSTrackingSeparatorToolbarItem,
+        let detail, bar?.visibleItems?.contains(toggle) == true
+      else { return false }
+      let edge = detail.convert(detail.bounds, to: nil).minX
+      let control = button.convert(button.bounds, to: nil)
+      return divider.itemIdentifier == .sidebarTrackingSeparator && edge == x
+        && (x == 0 || control.maxX <= x) && control.width > 0
+    }
+    expect(aligned(), "at \(x) \(report)", line: line)
+  }
+
+  func toggleSidebar() {
+    _ = toggle?.view?.accessibilityPerformPress()
+  }
+
+  func drag(to x: CGFloat) {
+    var stops: [NSView] = []
+    host.routeDividers.appendStops(to: &stops, in: window)
+    expect(stops.count == 1, "expected one divider, got \(stops.count)")
+    let divider = stops[0]
+    let box = divider.convert(divider.bounds, to: nil)
+    func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: NSPoint(x: x, y: box.midY), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    divider.mouseDown(with: mouse(.leftMouseDown, box.midX))
+    divider.mouseDragged(with: mouse(.leftMouseDragged, x))
+    divider.mouseUp(with: mouse(.leftMouseUp, x))
+  }
+}

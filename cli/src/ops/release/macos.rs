@@ -219,7 +219,7 @@ pub(super) fn build_macos(
     let missing_store_signing = profile == DistributionProfile::AppStore
         && (sign_identity.is_none()
             || installer_identity.is_none()
-            || request.string("provisioning-profile").is_none());
+            || request.strings("provisioning-profile").is_empty());
     if !plan_only && missing_store_signing {
         return usage(build::STORE_SIGNING);
     }
@@ -232,9 +232,11 @@ pub(super) fn build_macos(
         version_override: request.string("version").map(str::to_owned),
         build_number_override: request.string("build-number").map(str::to_owned),
         signing_identity: sign_identity.map(str::to_owned),
-        provisioning_profile: request
-            .string("provisioning-profile")
-            .map(|file| request.cwd.join(file)),
+        provisioning_profiles: request
+            .strings("provisioning-profile")
+            .iter()
+            .map(|file| request.cwd.join(file))
+            .collect(),
     };
     let host_pack = request.string("host-pack").map(|dir| request.cwd.join(dir));
     let export_host_pack = request.flag("export-host-pack");
@@ -291,7 +293,7 @@ pub(super) fn build_macos(
                 Ok(step) => step,
                 Err(error) => return build_refusal(request, release, error),
             };
-        if missing_store_signing && options.provisioning_profile.is_some() {
+        if missing_store_signing && !options.provisioning_profiles.is_empty() {
             blockers.push(build::STORE_SIGNING.into());
         }
         let state = if blockers.is_empty() {

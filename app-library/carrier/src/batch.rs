@@ -1,12 +1,20 @@
 //! The records of a batch (LLP 1279.000 D3).
-use crate::{Reply, Request, Table};
-use exact_library_abi::{self as abi, event, limit, work};
+use crate::{Reply, Request, Table, Timeout};
+use exact_library_abi::{self as abi, event, work};
 use exact_plan::Value;
 
-/// The tag of a list in the plan's value encoding.
+/// Value tags in the plan's value encoding.
+const NUMBER: u8 = 0;
+const BOOL: u8 = 1;
+const TEXT: u8 = 2;
 const LIST: u8 = 6;
 
-/// A batch of events, encoded as they arrive.
+/// How many queued inbox messages the carrier drains into one event batch before yielding to
+/// `turn` so a steady stream of events does not starve the library. Native batches have no
+/// record-count or byte-size limit.
+const DRAIN_CHUNK: u32 = 4096;
+
+/// A batch of events, encoded in place as they arrive.
 #[derive(Default)]
 pub(crate) struct Events {
     count: u32,
@@ -16,22 +24,34 @@ pub(crate) struct Events {
 
 impl Events {
     fn begin(&mut self, kind: u8, fields: u32) {
+        if self.records.is_empty() {
+            self.records.extend_from_slice(&[LIST, 0, 0, 0, 0]);
+        }
         self.count += 1;
+        self.records[1..5].copy_from_slice(&self.count.to_le_bytes());
         self.list(fields + 1);
-        self.put(Value::Number(f64::from(kind)));
+        self.whole(u64::from(kind));
     }
 
     fn list(&mut self, length: u32) {
         self.records.push(LIST);
-        self.records.extend(length.to_le_bytes());
+        self.records.extend_from_slice(&length.to_le_bytes());
     }
 
-    fn put(&mut self, value: Value) {
-        self.records.extend(value.to_bytes());
+    fn bool(&mut self, value: bool) {
+        self.records.extend_from_slice(&[BOOL, u8::from(value)]);
+    }
+
+    fn text(&mut self, value: &str) {
+        let length = u32::try_from(value.len()).expect("a value of at most 4 GB");
+        self.records.push(TEXT);
+        self.records.extend_from_slice(&length.to_le_bytes());
+        self.records.extend_from_slice(value.as_bytes());
     }
 
     fn whole(&mut self, n: u64) {
-        self.put(Value::Number(n as f64));
+        self.records.push(NUMBER);
+        self.records.extend_from_slice(&(n as f64).to_le_bytes());
     }
 
     /// Writes the place of a view.
@@ -44,21 +64,21 @@ impl Events {
         self.count == 0
     }
 
-    pub fn is_full(&self) -> bool {
-        self.count as usize >= limit::RECORDS
+    pub fn is_chunk_ready(&self) -> bool {
+        self.count >= DRAIN_CHUNK
     }
 
     pub fn opened(&mut self, after_failure: bool) {
         self.begin(event::OPENED, 1);
-        self.put(Value::Bool(after_failure));
+        self.bool(after_failure);
     }
 
     /// `args` is one encoded list.
     pub fn call(&mut self, id: u64, source: &str, args: &[u8], tables: Vec<(u64, Table)>) {
         self.begin(event::CALL, 4);
         self.whole(id);
-        self.put(Value::str(source));
-        self.records.extend(args);
+        self.text(source);
+        self.records.extend_from_slice(args);
         self.list(tables.len() as u32);
         for (handle, table) in tables {
             self.view(handle, table);
@@ -83,15 +103,15 @@ impl Events {
                 self.list(headers.len() as u32);
                 for (name, value) in &headers {
                     self.list(2);
-                    self.put(Value::str(name));
-                    self.put(Value::str(value));
+                    self.text(name);
+                    self.text(value);
                 }
                 self.view(handle, body);
             }
             Err(reason) => {
                 self.begin(event::REPLY_FAILED, 2);
                 self.whole(request);
-                self.put(Value::str(&reason));
+                self.text(&reason);
             }
         }
     }
@@ -99,7 +119,7 @@ impl Events {
     pub fn kept(&mut self, handle: u64, kept: bool) {
         self.begin(event::KEPT, 2);
         self.whole(handle);
-        self.put(Value::Bool(kept));
+        self.bool(kept);
     }
 
     pub fn viewed(&self, handle: u64) -> Option<&Table> {
@@ -110,10 +130,11 @@ impl Events {
 
     /// Run `turn` with the batch, which is valid until it returns.
     pub fn with<T>(&self, turn: impl FnOnce(&abi::Batch) -> T) -> T {
-        let mut records = Vec::with_capacity(5 + self.records.len());
-        records.push(LIST);
-        records.extend(self.count.to_le_bytes());
-        records.extend(&self.records);
+        const EMPTY_LIST: [u8; 5] = [LIST, 0, 0, 0, 0];
+        let records = match self.records.is_empty() {
+            true => &EMPTY_LIST[..],
+            false => &self.records[..],
+        };
         let views: Vec<_> = (self.views.iter())
             .map(|(handle, table)| abi::View {
                 handle: *handle,
@@ -121,7 +142,7 @@ impl Events {
             })
             .collect();
         turn(&abi::Batch {
-            records: bytes(&records),
+            records: bytes(records),
             views: views.as_ptr(),
             view_count: views.len(),
         })
@@ -136,8 +157,12 @@ fn bytes(bytes: &[u8]) -> abi::Bytes {
 }
 
 pub(crate) enum Work {
-    /// The value is encoded.
+    /// The value is encoded in the plan's value encoding.
     Answer(u64, Vec<u8>),
+    /// A table answer from `work.views[place]` (borrowed without a copy when handle != 0).
+    AnswerView(u64, Table),
+    /// A table answer reusing a handle Exact already holds in this turn or `kept`.
+    AnswerHandle(u64, u64),
     Fail(u64, String, String),
     Send(u64, u64, Request),
     Keep(u64),
@@ -146,37 +171,89 @@ pub(crate) enum Work {
     Reopen,
 }
 
-/// Copies the batch of a turn, so that the library can take it back before anything is checked.
+/// Takes ownership of a turn's work batch before `release`: copies records and handle-0 views,
+/// and borrows nonzero-handle views without copying until `drop_view(handle)` runs.
+///
+/// Every nonzero-handle view in a valid `batch.views` array is wrapped in a `Table` even if a
+/// later field in the batch is invalid, so refusing a batch still calls `drop_view` once per
+/// nonzero handle and never leaks.
 ///
 /// # Safety
-/// Each address in `batch` holds as many bytes as it says, or is refused for its length.
-pub(crate) unsafe fn copied(batch: &abi::Batch) -> Result<(Vec<u8>, Vec<Table>), &'static str> {
-    let mut room = limit::BYTES;
-    let mut copy = |from: &abi::Bytes| -> Result<&[u8], &'static str> {
-        room = room.checked_sub(from.length).ok_or("too many bytes")?;
+/// Each non-null address in `batch` holds as many bytes as it says, and any nonzero view handle
+/// remains valid immutable memory until `drop_view(handle)` is called.
+pub(crate) unsafe fn copied(
+    batch: &abi::Batch,
+    drop_view: Option<unsafe extern "C" fn(u64)>,
+) -> Result<(Vec<u8>, Vec<Table>), &'static str> {
+    let check_bytes = |from: &abi::Bytes| -> Result<(*const u8, usize), &'static str> {
+        if from.length > isize::MAX as usize {
+            return Err("bytes length exceeds addressable memory");
+        }
         match (from.length, from.data.is_null()) {
-            (0, _) => Ok(&[]),
+            (0, _) => Ok((std::ptr::null(), 0)),
             (_, true) => Err("bytes without an address"),
-            // SAFETY: the caller's.
-            (length, false) => Ok(unsafe { std::slice::from_raw_parts(from.data, length) }),
+            (length, false) => Ok((from.data, length)),
         }
     };
-    let records = copy(&batch.records)?.to_vec();
-    if batch.view_count > limit::RECORDS {
-        return Err("too many views");
-    }
-    if batch.view_count > 0 && (batch.views.is_null() || !batch.views.is_aligned()) {
-        return Err("views without an address");
-    }
-    let mut views = Vec::with_capacity(batch.view_count);
-    for at in 0..batch.view_count {
-        // SAFETY: the caller's; the address is aligned.
-        let view = unsafe { &*batch.views.add(at) };
-        if view.handle != 0 {
-            return Err("a view in work with a handle");
+
+    let mut error: Option<&'static str> = None;
+    let max_views = (isize::MAX as usize) / size_of::<abi::View>();
+    let mut views = Vec::new();
+    if batch.view_count > max_views {
+        error = Some("views count exceeds addressable memory");
+    } else if batch.view_count > 0 && (batch.views.is_null() || !batch.views.is_aligned()) {
+        error = Some("views without an address");
+    } else if batch.view_count > 0 {
+        views.reserve(batch.view_count);
+        for at in 0..batch.view_count {
+            // SAFETY: caller's `views` array is aligned and in bounds.
+            let view = unsafe { &*batch.views.add(at) };
+            if view.handle != 0 {
+                let Some(drop_fn) = drop_view else {
+                    error.get_or_insert("a view in work with a handle without drop_view");
+                    continue;
+                };
+                match check_bytes(&view.bytes) {
+                    Ok((data, length)) => {
+                        // SAFETY: caller guarantees borrowed view memory until `drop_fn(handle)`.
+                        views.push(unsafe { Table::borrowed(data, length, view.handle, drop_fn) });
+                    }
+                    Err(why) => {
+                        error.get_or_insert(why);
+                        // Still register the handle so `drop_fn(handle)` runs when `views` drops.
+                        views.push(unsafe {
+                            Table::borrowed(std::ptr::null(), 0, view.handle, drop_fn)
+                        });
+                    }
+                }
+            } else if error.is_none() {
+                match check_bytes(&view.bytes) {
+                    Ok((_, 0)) => views.push(Table::new(&[])),
+                    Ok((data, length)) => {
+                        // SAFETY: non-null and length checked above.
+                        let slice = unsafe { std::slice::from_raw_parts(data, length) };
+                        views.push(Table::new(slice));
+                    }
+                    Err(why) => {
+                        error = Some(why);
+                    }
+                }
+            }
         }
-        views.push(Table::new(copy(&view.bytes)?));
     }
+
+    if let Some(why) = error {
+        // Dropping `views` here calls `drop_view` once for every nonzero handle seen above.
+        return Err(why);
+    }
+
+    let (rec_data, rec_len) = check_bytes(&batch.records)?;
+    let records = if rec_len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: non-null and length checked above.
+        unsafe { std::slice::from_raw_parts(rec_data, rec_len) }.to_vec()
+    };
     Ok((records, views))
 }
 
@@ -189,9 +266,6 @@ pub(crate) fn work(records: &[u8], views: &[Table]) -> Result<Vec<Work>, String>
     let Value::List(records) = batch else {
         return Err("the work is not a list".into());
     };
-    if records.len() > limit::RECORDS {
-        return Err("too many records".into());
-    }
     let read = |record| one(record, views).ok_or_else(|| format!("a record is wrong: {record:?}"));
     records.iter().map(read).collect()
 }
@@ -227,16 +301,29 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
     let text = |value: &Value| value.as_str().map(str::to_owned);
     Some(match (u8::try_from(whole(kind)?).ok()?, fields) {
         (work::ANSWER, [call, value]) => Work::Answer(whole(call)?, value.to_bytes()),
+        (work::ANSWER_VIEW, [call, place]) => {
+            let table = views.get(usize::try_from(whole(place)?).ok()?)?.clone();
+            Work::AnswerView(whole(call)?, table)
+        }
+        (work::ANSWER_HANDLE, [call, handle]) => Work::AnswerHandle(whole(call)?, whole(handle)?),
         (work::FAIL, [call, code, message]) => {
             Work::Fail(whole(call)?, text(code)?, text(message)?)
         }
-        (work::SEND, [call, request, method, url, headers, body]) => {
+        (work::SEND, [call, request, method, url, headers, body, timeout]) => {
             let headers = headers_of(headers)?;
             let body = match body {
                 Value::Option(None) => None,
                 Value::Option(Some(at)) => {
                     Some(views.get(usize::try_from(whole(at)?).ok()?)?.clone())
                 }
+                _ => return None,
+            };
+            let timeout = match timeout {
+                Value::Option(None) => Timeout::Idle,
+                Value::Option(Some(ms)) => match whole(ms)? {
+                    0 => Timeout::None,
+                    ms => Timeout::LimitMs(ms),
+                },
                 _ => return None,
             };
             let (method, url) = (text(method)?, text(url)?);
@@ -248,6 +335,7 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
                     url,
                     headers,
                     body,
+                    timeout,
                 },
             )
         }

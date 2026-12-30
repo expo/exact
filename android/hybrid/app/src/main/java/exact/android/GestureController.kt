@@ -109,7 +109,7 @@ class GestureController(
     internal val registrations = HashMap<Int, MotionBinding>(8)
     internal val transforms = HashMap<Int, TransformState>(8)
     private val handoffBounds = HashMap<Int, FloatArray>(4)
-    internal val sampled = DoubleArray(9)
+    internal val sampled = DoubleArray(if (LIST_TRANSITIONS || KEYFRAMES && BOX_LISTS) 15 else 9)
     private val tmp2 = DoubleArray(2)
     private val tmp3 = DoubleArray(3)
     private val tmpNodes4 = LongArray(4)
@@ -312,6 +312,23 @@ class GestureController(
         return out
     }
 
+    /** The page and its dialogs share a scene. Stop at the nearest canvas root. */
+    internal fun ownsMotion(node: SceneNode, requireVisible: Boolean = false): Boolean {
+        var at = node
+        repeat(MAX_SCENE_DEPTH) {
+            if (at.id == canvasRoot) return true
+            if (at.isDialogRoot || (requireVisible && at.isCovered)) return false
+            if (at.parentId == 0) return canvasRoot == 0
+            at = scene.nodes[at.parentId] ?: return false
+        }
+        return false
+    }
+
+    private fun clearListSample(id: Int) {
+        val node = scene.nodes[id] ?: return
+        if (ownsMotion(node)) scene.transforms.list(id)?.sample(null)
+    }
+
     fun syncFromScene() {
         if (handle == 0L && scene.motionIds.isEmpty() && scene.gestureNodeIds.isEmpty() &&
             scene.reorderLists.isEmpty()) return
@@ -320,7 +337,8 @@ class GestureController(
         for (id in scene.motionIds) {
             val node = scene.nodes[id] ?: continue
             if (node.hasGesture) ids.add(id)
-            if (node.motion?.hasTransform == true) styleIds.add(id)
+            val motion = node.motion ?: continue
+            if (motion.hasTransform && (!LIST_TRANSITIONS || motion.list == null || ownsMotion(node))) styleIds.add(id)
         }
         val wantHandle = ids.isNotEmpty() || styleIds.isNotEmpty() || scene.reorderLists.isNotEmpty()
         if (!wantHandle && registrations.isEmpty() && styles.isEmpty() &&
@@ -388,6 +406,7 @@ class GestureController(
             if (id !in styleIds || scene.nodes[id]?.generation != slot.generation) {
                 if (scene.nodes[id]?.generation == slot.generation) priorScales[id] = slot.sample.factors
                 Native.gestureUnregister(h, styleKey(id), false)
+                if (BOX_LISTS && (KEYFRAMES || LIST_TRANSITIONS) && slot.style.program != null) clearListSample(id)
                 slots.remove()
                 composedTransforms.remove(id)
                 onTransformsChanged()
@@ -444,13 +463,35 @@ class GestureController(
             if (old?.style == m && (!m.observesOpacity || old.opacity == node.opacity)) {
                 if (KEYFRAMES && old.still != null && !reducedMotion()) old.pending = true
                 // The resting fill can change after the last frame.
-                if (KEYFRAMES && m.keyframes != null) sampleFill(old, node)
+                if (KEYFRAMES && m.keyframes != null) {
+                    sampleFill(old, node)
+                    // A whole delta replaces the transform table while the player keeps its held pose.
+                    if (BOX_LISTS && !old.pending && !old.active && !old.follows) {
+                        val list = scene.transforms.list(id)
+                        if (list != null && !list.hasListSample) {
+                            Native.gestureSampleTransform(h, styleKey(id), now, sampled)
+                            list.sample(sampled)
+                        }
+                    }
+                }
                 continue
             }
             val start = priorScales[id] ?: if (old == null && node.mountedAt != scene.revision && m.timing != null) 1f to 1f else null
             start?.let { (x, y) -> setStyle(styleKey(id), 1, null, now, x, y) }
             if (MOTION_TRANSACTION && still) m.changes(node, old?.style, old?.opacity) { prop, x, y, z, w ->
                 setStyle(styleKey(id), prop, null, now, x, y, z, w, node)
+            }
+            if (BOX_LISTS && (KEYFRAMES || LIST_TRANSITIONS) && old?.style?.program != null && m.program == null) {
+                clearListSample(id)
+            }
+            if (LIST_TRANSITIONS) {
+                val previous = old?.style?.list
+                val list = m.list
+                if (previous != null && list == null) {
+                    setList(h, styleKey(id), null, now, false)
+                } else if (MOTION_TRANSACTION && still && list != null && list.functions != previous?.functions) {
+                    setList(h, styleKey(id), list, now, false)
+                }
             }
             val from = when {
                 old == null -> Float.NaN

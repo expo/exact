@@ -5,6 +5,7 @@
 use super::*;
 use exact_plan::bytecode::CheckedInputs;
 
+/// Calls, callbacks and record construction warrant a lookup on their own.
 /// A repeated input can be two adjacent loads or one load bound to a
 /// local. Follow lazy arguments too, as they can refuse navigation.
 fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
@@ -14,8 +15,9 @@ fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
         return false;
     };
     let code = plan.code_at(row.body);
-    let call = instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter)));
-    if !call {
+    let direct =
+        instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter | Record)));
+    if !direct {
         let mut head = instructions(&code).flatten();
         let repeated = head.next().is_some_and(|a| {
             a.op == LoadDerive
@@ -34,10 +36,10 @@ fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
         | CallActionProp => false,
         _ => true,
     };
-    if call {
+    if direct {
         return checked.check(plan, &code, allowed);
     }
-    // A call-free calculation must fit the same budget whichever reader runs first.
+    // A repeated input must fit the same budget whichever reader runs first.
     let mut steps = input_instructions(plan, &code).enumerate();
     steps.all(|(index, step)| index < 64 && step.is_ok_and(allowed))
 }
@@ -61,11 +63,9 @@ fn readers(plan: &Plan) -> Vec<Option<bool>> {
     let mut loads = alloc::vec![0u8; plan.derives.len()];
     let mut count = |body, sites| {
         let code = plan.code_at(body);
-        for step in instructions(&code).flatten() {
-            if step.op == Opcode::LoadDerive {
-                if let Some(n) = loads.get_mut(step.args[0] as usize) {
-                    *n = n.saturating_add(sites);
-                }
+        for derive in exact_plan::bytecode::loaded_derives(&code) {
+            if let Some(n) = loads.get_mut(derive.0 as usize) {
+                *n = n.saturating_add(sites);
             }
         }
     };

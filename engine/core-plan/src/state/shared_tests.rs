@@ -103,6 +103,21 @@ fn a_child_derive_runs_once_for_its_rows() {
 }
 
 #[test]
+fn a_child_record_is_built_once_per_turn() {
+    let source = child(
+        "component Child(n: number):\n  derive span = Span(start=n, end=n + 2)\n  view:\n    column:\n      for i in range(10) key=i:\n        text `${span.start + i}/${span.end}` testId=`t${i}`\n",
+        "      Child(n=n)",
+    );
+    let source = format!("type Span = {{ start: number, end: number }}\n{source}");
+    for tier in TIERS {
+        let mut pair = Pair::new(&source, tier);
+        assert_eq!(pair.text("t2"), "5/5");
+        assert_eq!(pair.action("more"), [1, 20], "{tier:?}");
+        assert_eq!(pair.text("t9"), "13/6");
+    }
+}
+
+#[test]
 fn a_hundred_readers_share_a_computed_prop() {
     for tier in TIERS {
         let source = child(
@@ -114,6 +129,21 @@ fn a_hundred_readers_share_a_computed_prop() {
         assert_eq!(pair.text("t99"), "102");
         assert_eq!(pair.action("more"), [1, 100], "{tier:?}");
         assert_eq!(pair.text("t99"), "103");
+    }
+}
+
+/// The only load is in a callback, so one binding reads it once for each item.
+#[test]
+fn a_lone_load_in_a_callback_runs_the_derive_once() {
+    for tier in TIERS {
+        let source = child(
+            &format!("component Child(n: number):\n  derive low = {LOW}\n  view:\n    text `${{sum(range(4).map(k => low + k))}}` testId=`total`\n"),
+            "      Child(n=n)",
+        );
+        let mut pair = Pair::new(&source, tier);
+        assert_eq!(pair.text("total"), "18");
+        assert_eq!(pair.action("more"), [1, 4], "{tier:?}");
+        assert_eq!(pair.text("total"), "22");
     }
 }
 

@@ -1,0 +1,5 @@
+check = "LIBGL_ALWAYS_SOFTWARE=1 cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-gles -- --include-ignored"
+gate = false
+platform = "linux"
+paths = ["gpu/gles", "gpu/bake", "gpu/manifest", "gpu/device"]
+reason = "The OpenGL ES executor on Mesa's software renderer refuses a buffer range below the shader's least, a compute stage and what it does not do, by name. It draws upright, from a base vertex and a first instance, and from storage buffers written in part."

@@ -134,7 +134,7 @@ impl MetalDevice {
                 .commandBuffer()
                 .ok_or("atlas command buffer unavailable")?;
             let blit = cmd.blitCommandEncoder().ok_or("atlas clear unavailable")?;
-            transfer::clear_texture_mip(&blit, &clear, &t, 0);
+            clear::clear_texture_mip(&blit, &clear, &t, 0);
             blit.endEncoding();
             Ok((t, Some(cmd)))
         })??;

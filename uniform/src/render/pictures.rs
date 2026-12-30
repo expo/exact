@@ -105,6 +105,21 @@ impl Renderer {
         }
     }
 
+    /// Lets go of what it has of a picture that no page shows again, in every size.
+    pub(crate) fn end_picture(&mut self, number: u32, frame: &mut Frame) {
+        let ended = self
+            .pictures
+            .extract_if(|key, kept| key.picture == number && !matches!(kept.new, Some(New::Lent)));
+        for (_, kept) in ended {
+            if kept.lent {
+                self.returned.push(kept.texture);
+            }
+            if !matches!(kept.new, Some(New::Bytes(_, 0))) {
+                destroy(frame, kept.texture);
+            }
+        }
+    }
+
     /// Whether it has every picture of the page, and [`Self::forget`] lets go of none.
     pub(crate) fn has_all(&self, spare: i64) -> bool {
         let mut pictures = self.chunks.iter().filter_map(Chunk::picture);
@@ -129,6 +144,10 @@ impl Renderer {
             return None;
         }
         let mut frame = self.memory();
+        if !self.ready {
+            self.create(&mut frame);
+            self.ready = true;
+        }
         self.write(&mut frame, PART);
         Some(frame)
     }

@@ -119,11 +119,14 @@ fn a_gradient_is_drawn_over_the_background_and_under_the_border() {
             scheme,
             1.,
         );
-        let [Item::Quad(_), Item::Gradient(gradient), Item::Quad(border)] =
-            &page.unwrap().items[..]
-        else {
+        let page = page.unwrap();
+        let [Item::Quad(_), Item::Gradient(gradient), Item::Quad(border)] = &page.items[..] else {
             panic!("a background, a gradient and a border");
         };
+        let (gradient, border) = (
+            &page.gradients[*gradient as usize],
+            &page.quads[*border as usize],
+        );
         assert_eq!(border.outer, gradient.shape);
         let ramp = gradient.ramp.mask();
         let entry = |row: u32| ramp.coverage[(row * ramp.width) as usize];

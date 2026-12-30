@@ -21,7 +21,7 @@ async function run(args, more = {}) {
   assert.equal(await p.exited, 0, args.join(' '));
 }
 await mkdir(`${dir}/shared`, { recursive: true });
-await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--test', 'particle_readback', 'shader_means_the_table_on_device'], { PARTICLE_RECORD: dir });
+await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--test', 'all', 'particle_readback::shader_means_the_table_on_device'], { PARTICLE_RECORD: dir });
 const ringTarget = resolve('gpu/target/ring-development');
 const ringModule = await cargoArtifact(['build', '--manifest-path', 'gpu/Cargo.toml', '-p', 'exact-gpu-ring-fixture', '--release', '--target', 'wasm32-unknown-unknown', '--locked'], { name: 'exact_gpu_ring_fixture', kind: 'cdylib', extension: 'wasm' }, { env: { ...env, CARGO_TARGET_DIR: ringTarget, CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: 'true' } });
 await copyFile(ringModule, `${dir}/fixture.wasm`);

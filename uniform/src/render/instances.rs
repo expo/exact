@@ -82,7 +82,7 @@ impl<'a> Instances<'a> {
             while let Some((fade, _)) = fades.next_if(|(_, fade)| fade.items.start <= nth) {
                 made.open(fade);
             }
-            let held = match MaskKey::of(item) {
+            let held = match MaskKey::of(page, item) {
                 Some(key) => Some(atlas.hold(key, masks)?),
                 None => None,
             };
@@ -146,9 +146,15 @@ impl<'a> Instances<'a> {
         let place = || place.expect("it has a mask");
         let quad = match item {
             // Clear until a state gives it a colour.
-            Item::Quad(quad) if quad.colour[3] == 0 => return,
-            Item::Quad(quad) => return self.add(*quad, NO_MASK, name, Shows::None),
-            Item::Image(image) => {
+            Item::Quad(index) => {
+                let quad = self.page.quads[*index as usize];
+                if quad.colour[3] == 0 {
+                    return;
+                }
+                return self.add(quad, NO_MASK, name, Shows::None);
+            }
+            Item::Image(index) => {
+                let image = &self.page.images[*index as usize];
                 let shows = Shows::Picture(image.key);
                 return self.add(image.quad(), PICTURE, Quick::of(image.key), shows);
             }
@@ -158,8 +164,8 @@ impl<'a> Instances<'a> {
                 return self.add(quad, mask, name, Shows::Atlas);
             }
             Item::Outlined(it) => masked(it.origin, it.group, it.colour, place()),
-            Item::Gradient(gradient) => gradient.quad(),
-            Item::Shadow(shadow) => shadow.quad(),
+            Item::Gradient(index) => self.page.gradients[*index as usize].quad(),
+            Item::Shadow(index) => self.page.shadows[*index as usize].quad(),
         };
         self.add(quad, mask, name, Shows::Atlas);
     }
@@ -211,6 +217,7 @@ impl<'a> Instances<'a> {
             });
         }
         let needs = Needs::of(&quad, mask);
+        let opaque = mask == NO_MASK && quad.colour[3] == 255;
         let joins = |last: &Chunk| {
             (last.group, last.fade, last.over) == (group, fade, self.over)
                 && last.needs == needs
@@ -224,6 +231,7 @@ impl<'a> Instances<'a> {
         match self.chunks.last_mut() {
             Some(last) if joins(last) => {
                 last.instances.end = at + 1;
+                last.opaque &= opaque;
                 last.around = None;
                 last.bounds = around(last.bounds, edges);
             }
@@ -236,6 +244,7 @@ impl<'a> Instances<'a> {
                     Needs::Box | Needs::All => Some(quad.hole).filter(|hole| !hole.is_empty()),
                 },
                 instances: at..at + 1,
+                opaque,
                 group,
                 mover: match self.open.first() {
                     Some((fade, ..)) => self.page.fades[*fade].group as usize,

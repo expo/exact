@@ -1017,7 +1017,7 @@ function makeRichEnv(extra = {}) {
   eq(p2Cols, cfg.proj2Cols, '2-pane projection at 700px matches exact_route');
 
   // W1 Seed 1: without the check for a descendant, a sibling opens a column of its own.
-  const seededSplit = cfg.splitProjFn.replace('&&routeRows[route]?.anc?.includes(below)', '');
+  const seededSplit = cfg.splitProjFn.replace('?.anc?.includes(routeRows.findIndex(r=>r.name===below))', '');
   if (seededSplit === cfg.splitProjFn) fail('W1 Seed 1 failed to mutate split projection');
   // Two visits to one list share a column where three columns would fit.
   const stSib2 = vm.runInContext(`(() => { const a = routeMove('open', nav, '/folders/1'); return routeMove('push', a, '/folders/2').stack; })()`, baseCtx);

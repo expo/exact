@@ -459,16 +459,14 @@ fn refused_press(session: &mut SelectedSession, target: Target, captured: bool) 
 fn refused_style_names_the_binding_without_its_value() {
     let (mut session, target) = mounted_press(
         r#"component App:
-  state shown = false
-  state size = -12345
-  action show:
-    shown = true
+  state size = 20
+  action shrink:
+    size = -12345
   view:
     column:
-      button "Open" press=show testId="press"
+      button "Shrink" press=shrink testId="press"
       text "Before" line-height="20px" testId="before"
-      if shown:
-        text "Today" line-height=`${size}px` testId="today"
+      text "Today" line-height=`${size}px` testId="today"
 "#,
     );
     for captured in [true, false] {

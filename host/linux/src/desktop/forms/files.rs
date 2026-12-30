@@ -1,5 +1,7 @@
 //! A provider grants a read. Only the owning worker can publish the resulting copies.
 use super::*;
+// A window may hold as many files as one folder.
+use crate::folder::{self, MAX_FILES};
 use exact_core_engine::forms::{FileInput, Picker};
 use gtk4::gio;
 use std::{
@@ -16,10 +18,7 @@ pub(in crate::desktop) mod tests;
 
 const MIB: usize = 1024 * 1024;
 const MAX_BYTES: usize = 512 * MIB;
-// One folder may hold as many, and it needs no more than its entries: the bytes have a limit of
-// their own.
-const MAX_FILES: usize = 10_000;
-const MAX_BATCH: usize = 64;
+pub(in crate::desktop) const MAX_BATCH: usize = 64;
 const FULL: &str = "File limit reached. Choose fewer or smaller files or reopen the window.";
 const UNREADABLE: &str = "Could not read the selection. Choose local files you can open.";
 const TOO_MANY: &str = "The folder holds more than 10,000 files. Choose a smaller one.";
@@ -33,7 +32,7 @@ pub(in crate::desktop) struct Budget {
 }
 
 // A cancelled read from a mounted provider can still block in the kernel.
-struct Reader {
+pub(in crate::desktop) struct Reader {
     budget: Arc<Budget>,
     cancel: gio::Cancellable,
 }
@@ -64,7 +63,7 @@ struct Usage {
     bytes: usize,
 }
 
-struct Reservation {
+pub(in crate::desktop) struct Reservation {
     group: Arc<Budget>,
     window: Usage,
     used: Usage,
@@ -128,10 +127,22 @@ impl Preview {
     }
 }
 
-struct Batch {
+pub(in crate::desktop) struct Batch {
     entries: Vec<(String, Preview)>,
-    wire: String,
+    pub wire: String,
     summary: String,
+}
+
+impl Batch {
+    /// Lets `app.ts` send the files. The action that gets their names can do so already.
+    #[cfg_attr(not(feature = "script-http"), allow(unused_variables))]
+    pub(in crate::desktop) fn announce(&self, host: &impl backend::Backend) {
+        #[cfg(feature = "script-http")]
+        for (id, preview) in &self.entries {
+            let (copy, bytes) = preview.place();
+            host.picked(id, copy, bytes);
+        }
+    }
 }
 
 fn regular(path: &Path) -> Result<File> {
@@ -146,7 +157,11 @@ fn regular(path: &Path) -> Result<File> {
     File::open(format!("/proc/self/fd/{}", pin.as_raw_fd())).map_err(|_| UNREADABLE)
 }
 
-fn copy(paths: Vec<PathBuf>, held: Reservation, cancel: &gio::Cancellable) -> Result<Batch> {
+pub(in crate::desktop) fn copy(
+    paths: Vec<PathBuf>,
+    held: Reservation,
+    cancel: &gio::Cancellable,
+) -> Result<Batch> {
     if paths.is_empty() || paths.len() > MAX_BATCH {
         return Err("Choose between one and 64 files.");
     }
@@ -172,7 +187,7 @@ fn kinds(accept: &str) -> Vec<&str> {
         .collect()
 }
 
-fn accepts(kinds: &[&str], name: &str) -> bool {
+pub(in crate::desktop) fn accepts(kinds: &[&str], name: &str) -> bool {
     if kinds.is_empty() {
         return true;
     }
@@ -185,53 +200,13 @@ fn accepts(kinds: &[&str], name: &str) -> bool {
     })
 }
 
-/// The files that `accept` takes at any depth, each with its path from the folder that the person
-/// chose, in the order of the paths. A link is no part of the folder. As in a browser, neither is a
-/// folder inside it that nobody may read, nor a name that is not text. `/` has no name to begin the
-/// paths with, so it is refused.
 fn folder(root: &Path, accept: &str, cancel: &gio::Cancellable) -> Result<Vec<(PathBuf, String)>> {
-    let name = root.file_name().and_then(|n| n.to_str());
     let kinds = kinds(accept);
-    let mut files = Vec::new();
-    let mut open = vec![(root.to_owned(), name.ok_or(UNREADABLE)?.to_owned())];
-    while let Some((folder, parent)) = open.pop() {
-        let entries = match std::fs::read_dir(&folder) {
-            Ok(entries) => entries,
-            Err(_) if folder == root => return Err(UNREADABLE),
-            Err(why) => {
-                eprintln!("A file input leaves out the folder `{parent}`: {why}");
-                continue;
-            }
-        };
-        for entry in entries {
-            if cancel.is_cancelled() {
-                return Err(UNREADABLE);
-            }
-            let (kind, entry) = match entry.and_then(|entry| Ok((entry.file_type()?, entry))) {
-                Ok(read) => read,
-                Err(why) => {
-                    eprintln!("A file input leaves out an entry of `{parent}`: {why}");
-                    continue;
-                }
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                eprintln!("A file input leaves out {name:?} in `{parent}`: its name is not UTF-8.");
-                continue;
-            };
-            let place = (entry.path(), format!("{parent}/{name}"));
-            if kind.is_dir() {
-                open.push(place);
-            } else if kind.is_file() && accepts(&kinds, name) {
-                files.push(place);
-                if files.len() > MAX_FILES {
-                    return Err(TOO_MANY);
-                }
-            }
-        }
-    }
-    files.sort_by(|a, b| a.1.cmp(&b.1));
-    Ok(files)
+    let files = folder::files(root, |name| accepts(&kinds, name), || cancel.is_cancelled());
+    files.map_err(|why| match why {
+        folder::Refused::TooMany => TOO_MANY,
+        folder::Refused::Unreadable => UNREADABLE,
+    })
 }
 
 fn copy_folder(
@@ -404,6 +379,44 @@ impl Store {
         }
     }
 
+    /// Reserves the one import that a window runs at a time.
+    pub(in crate::desktop) fn begin(
+        &mut self,
+        port: Option<&windows::Port>,
+        cancel: &gio::Cancellable,
+    ) -> Result<(Reservation, Arc<Reader>)> {
+        if self.reading.upgrade().is_some() {
+            return Err("Wait for the previous import to finish.");
+        }
+        let group = match port {
+            Some(port) => port.files.clone(),
+            None => self.private.get_or_insert_default().clone(),
+        };
+        let busy = Reader::start(&group, cancel)
+            .ok_or("Wait for an import to finish in another window.")?;
+        self.reading = Arc::downgrade(&busy);
+        let reservation = Reservation {
+            group,
+            window: self.used,
+            used: Usage::default(),
+        };
+        Ok((reservation, busy))
+    }
+
+    /// Whether `busy` is still the import of this window.
+    pub(in crate::desktop) fn reads(&self, busy: &Arc<Reader>) -> bool {
+        self.reading.ptr_eq(&Arc::downgrade(busy))
+    }
+
+    /// Keeps what the app has received until the window closes.
+    pub(in crate::desktop) fn keep(&mut self, batch: Batch) {
+        self.used.files += batch.entries.len();
+        for (id, preview) in batch.entries {
+            self.used.bytes += preview.size;
+            self.previews.insert(id, preview);
+        }
+    }
+
     pub(in crate::desktop) fn handle(
         &mut self,
         request: Request,
@@ -435,23 +448,12 @@ impl Store {
             }
             Step::Read(Err(why)) => return fail(host, target, reply, why),
             step @ (Step::Read(Ok(_)) | Step::Folder(..)) => {
-                if self.reading.upgrade().is_some() {
-                    let _ = reply.send(Err("Wait for the previous import to finish."));
-                    return Ok(false);
-                }
-                let group = match port {
-                    Some(port) => port.files.clone(),
-                    None => self.private.get_or_insert_default().clone(),
-                };
-                let Some(busy) = Reader::start(&group, &cancel) else {
-                    let _ = reply.send(Err("Wait for an import to finish in another window."));
-                    return Ok(false);
-                };
-                self.reading = Arc::downgrade(&busy);
-                let reservation = Reservation {
-                    group,
-                    window: self.used,
-                    used: Usage::default(),
+                let (reservation, busy) = match self.begin(port, &cancel) {
+                    Ok(begun) => begun,
+                    Err(why) => {
+                        let _ = reply.send(Err(why));
+                        return Ok(false);
+                    }
                 };
                 let tx = tx.clone();
                 let _ = thread::Builder::new().spawn(move || {
@@ -473,29 +475,21 @@ impl Store {
                 });
             }
             Step::Done(result, busy) => {
-                if !self.reading.ptr_eq(&Arc::downgrade(&busy)) {
+                if !self.reads(&busy) {
                     return Ok(false);
                 }
                 let batch = match result {
                     Ok(batch) => batch,
                     Err(why) => return fail(host, target, reply, why),
                 };
-                // The action that gets the names can already send the files.
-                #[cfg(feature = "script-http")]
-                for (id, preview) in &batch.entries {
-                    let (copy, bytes) = preview.place();
-                    host.picked(id, copy, bytes);
-                }
+                batch.announce(host);
                 if !host.pick_files(target, Some(&batch.wire))? {
                     let _ = reply.send(Err("This control cannot receive the selection."));
                     return Ok(false);
                 }
-                self.used.files += batch.entries.len();
-                for (id, preview) in batch.entries {
-                    self.used.bytes += preview.size;
-                    self.previews.insert(id, preview);
-                }
-                let _ = reply.send(Ok(Some(batch.summary)));
+                let summary = batch.summary.clone();
+                self.keep(batch);
+                let _ = reply.send(Ok(Some(summary)));
                 return Ok(true);
             }
         }

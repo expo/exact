@@ -1,6 +1,7 @@
 //! Root revalidation and delta emission (`flush_at`) for `CoreLayoutDriver` (split from `lib.rs`
 //! to stay under the 1,500-line source cap).
 use super::*;
+use alloc::borrow::Cow;
 
 /// UIKit draws the buttons. A test without a host has its rules.
 pub(super) const UIKIT: bool = cfg!(any(target_os = "ios", all(test, not(exact_host_appkit))));
@@ -166,7 +167,14 @@ impl CoreLayoutDriver {
             let mut titles = None;
             if self.looks_for_titles() {
                 let mut captions = button.captions.iter().flat_map(|c| c.iter());
-                titles = captions.find_map(|id| self.reservations.get(id).cloned());
+                titles = captions.find_map(|id| {
+                    let titles = self.reservations.get(id)?;
+                    let caption = self.nodes.find(&slot_key(*id))?;
+                    Some(match caption.cased(titles) {
+                        Cow::Borrowed(_) => titles.clone(),
+                        Cow::Owned(cased) => cased.into(),
+                    })
+                });
             }
             let effective_font =
                 caption_font.unwrap_or_else(|| font_size(LayoutKind::Button, style));

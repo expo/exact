@@ -258,9 +258,9 @@ component App
     main width="100%" height="100%"
       for e in stack(nav) key=e.id
         column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          column position="relative" top="var(--exact-safe-area-inset-top)" height=20 testId="moving"
           scroll width="100%" height=200 testId="port" padding-left="var(--exact-safe-area-inset-left, 0px)"
             column height=900
-          column position="absolute" top="var(--exact-safe-area-inset-top)" height=20 testId="moving"
 "#,
     );
     let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
@@ -1320,4 +1320,73 @@ component App
             );
         }
     }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn unreported_dialog_and_popover_ports_use_their_presentation_coordinates() {
+    let plan = compile(
+        r#"component App:
+  view:
+    main width="100%" height="100%" interactive-widget="resizes-visual":
+      scroll testId="page" height=400:
+        button "Sheet" commandfor="sheet" command="show-modal"
+        button "More" popovertarget="more"
+        button "List" popovertarget="list"
+        button "Banner" popovertarget="banner"
+        button "Cover" commandfor="cover" command="show-modal"
+      dialog id="sheet" width="100%" testId="sheet" aria-label="Numbers":
+        column -exact-safe-area-padding="12px 0 0":
+          scroll testId="sheet-port" margin-top=-12 height=874:
+            text "One"
+      scroll id="list" popover="auto" testId="list" height=300:
+        text "One"
+      dialog id="cover" position="absolute" inset=0 background-color="white" aria-label="Cover":
+        scroll testId="cover-port" height=874:
+          text "One"
+      column id="banner" popover="manual" position="absolute" top=0 width=240 background-color="white":
+        scroll testId="banner-port" height=300:
+          text "One"
+      column id="more" popover="auto" width=240:
+        scroll testId="popover-port" height=300:
+          text "One"
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    sample.safe_area.top = 86.;
+    sample.keyboard_height = 280.;
+    let mut engine = grouped::uikit(&plan, host(sample.viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    engine.resize_with_sample(sample);
+    sync_snapshot(&mut engine, &mut scene);
+    let terms = |engine: &mut CoreEngine, scene: &Snapshot, name| {
+        let id = node_id(engine, name);
+        let terms = engine.scroll_terms(scene.header.revision, id).unwrap();
+        (terms.overlap.top, terms.keyboard.bottom)
+    };
+    assert_eq!(terms(&mut engine, &scene, "page"), (86., 0.));
+    assert_eq!(terms(&mut engine, &scene, "cover-port"), (86., 280.));
+    assert_eq!(terms(&mut engine, &scene, "banner-port"), (86., 0.));
+    assert_eq!(terms(&mut engine, &scene, "popover-port"), (0., 0.));
+    assert_eq!(terms(&mut engine, &scene, "list"), (0., 0.));
+    // The negative margin puts the port inside the entire local reservation.
+    assert_eq!(terms(&mut engine, &scene, "sheet-port"), (12., 0.));
+
+    let sheet = mounted(&mut engine, &scene, "sheet");
+    let report = OwnerSample {
+        width: 402.,
+        height: 874.,
+        safe_area: SafeAreaInsets {
+            top: 24.,
+            ..Default::default()
+        },
+        cover: 1,
+    };
+    assert!(matches!(
+        engine.update_owner_with_keyboard(sheet, Some(report), 120.),
+        Verdict::Accepted | Verdict::Idle
+    ));
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(terms(&mut engine, &scene, "sheet-port"), (36., 120.));
 }

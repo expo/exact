@@ -581,8 +581,20 @@ impl Snapshot {
                     input_read(facts, || self.row::<crate::Chrome>(item.route))
                 {
                     let bar_visible = if item.flags & (1 << 6) != 0 {
+                        let parent = |node| input_read(facts, || self.parent(node));
+                        let page = parent(item.header);
+                        // A split owns the bar on its column. Only the page with the
+                        // projected header may also supply its bottom toolbar.
+                        let owns = page == Some(item.route)
+                            || cfg!(any(exact_split_detail_bar, not(exact_core_product)))
+                                && chrome.header != 0
+                                && chrome.header != item.header
+                                && page.is_some_and(|id| {
+                                    parent(id) == Some(item.route)
+                                        && parent(chrome.header) == Some(id)
+                                });
                         item.flags & (1 << 7) == 0
-                            && input_read(facts, || self.parent(item.header)) == Some(item.route)
+                            && owns
                             && input_read(facts, || self.role(item.header)) == Some(Role::Toolbar)
                     } else {
                         chrome.bar != 2 && chrome.header == item.header

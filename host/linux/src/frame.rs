@@ -200,12 +200,15 @@ fn blend(pixel: &mut u32, rgba: u32) {
         0 => return,
         255 => opaque(rgba),
         alpha => {
-            let channel = |shift: u32| {
-                let (over, under) = (rgba >> (shift + 8) & 0xff, *pixel >> shift & 0xff);
-                ((over * alpha + under * (255 - alpha) + 127) / 255) << shift
+            // Blend two channels in separate 16-bit lanes. Rounded division
+            // by 255 adds the high byte after biasing. Even 255² + 128 + 254 fits.
+            let pair = |over: u32, under: u32| {
+                let mask = 0x00ff_00ff;
+                let sum = (over & mask) * alpha + (under & mask) * (255 - alpha) + 0x0080_0080;
+                ((sum + ((sum >> 8) & mask)) >> 8) & mask
             };
-            let coverage = alpha + ((*pixel >> 24) * (255 - alpha) + 127) / 255;
-            coverage << 24 | channel(16) | channel(8) | channel(0)
+            let over = opaque(rgba);
+            pair(over, *pixel) | pair(over >> 8, *pixel >> 8) << 8
         }
     };
 }
@@ -390,15 +393,13 @@ pub struct Picture {
     pub pixels: Vec<u32>,
 }
 
-impl Picture {
-    /// The picture's shape filled with `ink`.
-    pub(crate) fn tinted(&self, ink: u32) -> Self {
-        let fill = |rgba| (ink & !255) | (((rgba & 255) * (ink & 255) + 127) / 255);
-        Self {
-            pixels: self.pixels.iter().copied().map(fill).collect(),
-            ..*self
-        }
-    }
+fn tinted(rgba: u32, ink: u32) -> u32 {
+    let coverage = rgba & 255;
+    let alpha = match ink & 255 {
+        255 => coverage,
+        a => (coverage * a + 127) / 255,
+    };
+    (ink & !255) | alpha
 }
 
 #[derive(Clone, Copy, Default)]
@@ -434,7 +435,19 @@ fn taps(size: u32, dest: i32, i: usize) -> [usize; 8] {
 }
 
 #[cfg(feature = "smooth-pictures")]
-fn filtered<const N: usize>(pixels: [u32; N], weights: [u32; N], scale: u32) -> u32 {
+fn filtered<const N: usize>(
+    pixels: [u32; N],
+    weights: [u32; N],
+    scale: u32,
+    tint: Option<u32>,
+) -> u32 {
+    if let Some(ink) = tint {
+        // All taps have the same ink. Round each masked alpha before averaging.
+        let coverage = (0..N)
+            .map(|i| weights[i] * (tinted(pixels[i], ink) & 255))
+            .sum::<u32>();
+        return (ink & !255) | ((coverage + scale / 2) / scale);
+    }
     if N == 4 && pixels == [pixels[0]; N] {
         return pixels[0];
     }
@@ -454,6 +467,27 @@ fn filtered<const N: usize>(pixels: [u32; N], weights: [u32; N], scale: u32) -> 
     channel(24) | channel(16) | channel(8) | ((coverage + scale / 2) / scale)
 }
 
+#[cfg(feature = "smooth-pictures")]
+fn thumbnail(samples: [u32; 64], tint: Option<u32>) -> u32 {
+    if tint.is_some() {
+        return filtered(samples, [1; 64], 64, tint);
+    }
+    // Two 16-bit lanes hold 64 * 255 + 32 each, including rounding.
+    // Only a fully opaque block can reach the maximum alpha sum.
+    let sum = |shift: u32| {
+        samples
+            .iter()
+            .map(|p| (p >> shift) & 0x00ff_00ff)
+            .sum::<u32>()
+    };
+    let green_alpha = sum(0);
+    if green_alpha & 0xffff == 255 * 64 {
+        let mean = |p: u32| ((p + 0x0020_0020) >> 6) & 0x00ff_00ff;
+        return (mean(sum(8)) << 8) | mean(green_alpha);
+    }
+    filtered(samples, [1; 64], 64, None)
+}
+
 /// Centre the fitted picture in its box, before snapping to display pixels.
 pub(crate) fn image_box(fit: u32, w: i32, h: i32, iw: f64, ih: f64) -> [f64; 4] {
     let (w, h) = (f64::from(w), f64::from(h));
@@ -467,6 +501,27 @@ pub(crate) fn image_box(fit: u32, w: i32, h: i32, iw: f64, ih: f64) -> [f64; 4] 
     };
     let (width, height) = (iw * scale, ih * scale);
     [(w - width) / 2., (h - height) / 2., width, height]
+}
+
+/// A picture's box: its layout size, its `object-fit`, and how dense the frame is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub size: (i32, i32),
+    pub fit: u32,
+    pub scale: (f32, f32),
+}
+
+impl Place {
+    /// The frame's pixels that a picture of this size takes here, at most all that it has. A box
+    /// that starts between two pixels can take one more or less.
+    pub fn needs(&self, natural: (u32, u32)) -> (u32, u32) {
+        let (w, h) = (natural.0.max(1), natural.1.max(1));
+        let (across, down) = self.size;
+        let [_, _, across, down] = image_box(self.fit, across, down, w.into(), h.into());
+        let side = |n: f64, scale: f32| (n.round() * f64::from(scale)).round() as u32;
+        let (across, down) = (side(across, self.scale.0), side(down, self.scale.1));
+        (across.clamp(1, w), down.clamp(1, h))
+    }
 }
 
 /// The pixels of one presented frame, row by row from the top left.
@@ -603,15 +658,14 @@ impl Frame {
                     // Where the inner curves cross, the row has no hole, and the sides meet halfway.
                     let split = from.min(from.midpoint(to));
                     let split = split.clamp(inner.x, inner.x + inner.w);
-                    for (x, pixel) in (x..).zip(row) {
-                        if !(from..to).contains(&x) {
-                            let mut inked = *pixel;
-                            blend(&mut inked, if x < split { left } else { right });
-                            // The rim blends later, so this is the border's share of the box alone.
-                            let whole = shape.share(x).max(1);
-                            let border = whole.saturating_sub(hole.share(x));
-                            rim::mix(pixel, inked, border * 255 / whole);
-                        }
+                    for column in rim::edges(x, x + row.len() as i32, (from, to)) {
+                        let pixel = &mut row[(column - x) as usize];
+                        let mut inked = *pixel;
+                        blend(&mut inked, if column < split { left } else { right });
+                        // The rim blends later, so this is the border's share of the box alone.
+                        let whole = shape.share(column).max(1);
+                        let border = whole.saturating_sub(hole.share(column));
+                        rim::mix(pixel, inked, border * 255 / whole);
                     }
                     return;
                 }
@@ -689,19 +743,14 @@ impl Frame {
         let mut under = Vec::new();
         for y in area.y..area.y + area.h {
             let rim = rim::Rim::new(shapes, y);
-            let ((from, to), (left, right)) = (rim.touched(), rim.filled());
+            let (from, to) = rim.touched();
             if from == to {
                 continue;
             }
             let row = &mut self.pixels[y as usize * self.width as usize..];
             let row = &mut row[from as usize..to as usize];
-            let edge = |x: &i32| !(left..right).contains(x);
             under.clear();
-            under.extend(
-                (from..to)
-                    .filter(edge)
-                    .map(|x| (x, row[(x - from) as usize])),
-            );
+            under.extend(rim::edges(from, to, rim.filled()).map(|x| (x, row[(x - from) as usize])));
             paint(from, y, row);
             for &(x, before) in &under {
                 let pixel = &mut row[(x - from) as usize];
@@ -714,24 +763,56 @@ impl Frame {
     /// Draw one line of `text` with its top left at `(x, y)`, each font pixel `scale`
     /// frame pixels across.
     pub fn text(&mut self, text: &str, x: i32, y: i32, scale: u32, clip: Clip, rgba: u32) {
+        self.text_on(Grid::ONE, text, (x, y), scale, clip, rgba);
+    }
+
+    pub(crate) fn text_on(
+        &mut self,
+        grid: Grid,
+        text: &str,
+        (x, y): (i32, i32),
+        scale: u32,
+        clip: Clip,
+        rgba: u32,
+    ) {
         self.materialize();
-        let visible = clip.rect.intersect(self.bounds());
+        let visible = if grid == Grid::ONE {
+            clip.rect.intersect(self.bounds())
+        } else {
+            clip.rect
+        };
+        let clip = grid.clip(clip).within(self.bounds());
         let bottom = i64::from(y) + i64::from(font::LINE) * i64::from(scale);
         if visible.is_empty() || y >= visible.y + visible.h || bottom <= i64::from(visible.y) {
             return;
         }
-        let direct = scale == 1
+        let direct = grid == Grid::ONE
+            && scale == 1
             && rgba & 0xff == 255
             && clip.round.is_none()
             && y >= visible.y
             && bottom <= i64::from(visible.y + visible.h);
+        // The clip crosses each row at the same columns for every glyph.
+        // Scaled dots, smooth corners and tracked tiles still need fill.
+        let clipped = grid == Grid::ONE
+            && scale == 1
+            && !direct
+            && !cfg!(feature = "drawn-tiles")
+            && !(cfg!(feature = "frames") && clip.round.is_some());
+        let spans: Option<[_; font::LINE as usize]> = clipped
+            .then(|| std::array::from_fn(|i| clip.columns(y + i as i32, 0, self.width as i32)));
         let cell_width = i64::from(u16::BITS) * i64::from(scale);
-        let (scale, mut pen) = (scale as i32, x);
+        let (scale, mut next) = (scale as i32, x);
         for character in text.chars() {
+            let pen = next;
             if pen >= visible.x + visible.w {
                 break;
             }
             let (advance, rows) = font::glyph(character);
+            next += advance as i32 * scale;
+            if i64::from(pen) + cell_width <= i64::from(visible.x) {
+                continue;
+            }
             // An opaque cell entirely inside a rectangular clip can write
             // its set bits directly. Each font row starts at the high bit.
             if direct && pen >= visible.x && visible.x + visible.w - pen >= 16 {
@@ -746,16 +827,37 @@ impl Frame {
                     }
                     base += self.width as usize;
                 }
-            } else if i64::from(pen) + cell_width > i64::from(visible.x) {
-                for (line, bits) in rows.iter().enumerate().filter(|(_, bits)| **bits != 0) {
-                    for column in (0..16).filter(|column| bits & 0x8000 >> column != 0) {
-                        let dot =
-                            Rect::new(pen + column * scale, y + line as i32 * scale, scale, scale);
-                        self.fill(dot, SQUARE, clip, rgba);
+            } else if let Some(spans) = &spans {
+                for (line, (&row, &(left, right))) in rows.iter().zip(spans).enumerate() {
+                    let mut bits = row;
+                    while bits != 0 {
+                        let x = pen + (15 - bits.trailing_zeros()) as i32;
+                        if (left..right).contains(&x) {
+                            let at = (y + line as i32) as usize * self.width as usize + x as usize;
+                            blend(&mut self.pixels[at], rgba);
+                        }
+                        bits &= bits - 1;
+                    }
+                }
+            } else {
+                // Adjacent dots of one row fill a single rectangle.
+                for (line, &row) in rows.iter().enumerate() {
+                    let mut bits = u32::from(row);
+                    while bits != 0 {
+                        let gap = bits.trailing_zeros();
+                        let count = (bits >> gap).trailing_ones();
+                        let x = pen + (16 - gap - count) as i32 * scale;
+                        let y = y + line as i32 * scale;
+                        self.fill(
+                            grid.rect(Rect::new(x, y, count as i32 * scale, scale)),
+                            SQUARE,
+                            clip,
+                            rgba,
+                        );
+                        bits &= u32::MAX << (gap + count);
                     }
                 }
             }
-            pen += advance as i32 * scale;
         }
     }
 
@@ -822,7 +924,7 @@ impl Frame {
             pixels,
         };
         let dest = Rect::new(left, top, width as i32 * dx, height as i32 * dy);
-        self.smooth(&source, dest, &[shape], clip, |pixel, rgba, _, _| {
+        self.smooth(&source, None, dest, &[shape], clip, |pixel, rgba, _, _| {
             *pixel = opaque(rgba)
         });
         true
@@ -831,7 +933,7 @@ impl Frame {
     /// Draw `picture` over `rect`, each of the rectangle's pixels taking the picture's
     /// pixel nearest it: a picture the size of its box is drawn pixel for pixel.
     pub fn picture(&mut self, picture: &Picture, rect: Rect, clip: Clip) {
-        self.blit(picture, rect, &[], clip, (255, 0), Sampling::Nearest);
+        self.blit(picture, rect, &[], clip, (255, 0, None), Sampling::Nearest);
     }
 
     pub(crate) fn blit(
@@ -840,15 +942,13 @@ impl Frame {
         dest: Rect,
         mask: &Mask,
         clip: Clip,
-        layer: (u32, u32),
+        (alpha, background, tint): (u32, u32, Option<u32>),
         sampling: Sampling,
     ) {
         let (w, h) = (src.width as usize, src.height as usize);
         let invalid = w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len());
-        let alpha = layer.0;
         #[cfg(feature = "smooth-pictures")]
-        let (mask, clip, draw) = {
-            let background = layer.1;
+        let (mask, clip, circular, draw) = {
             // A cover image can extend past its circular box.
             // Crop to that box, but keep sampling relative to the full picture.
             let bounds = match mask {
@@ -894,7 +994,7 @@ impl Frame {
                     let opacity = circle_alpha(bounds, dest.x + x as i32, dest.y + y as i32, alpha);
                     // Cover the background with the sample before applying the rim once.
                     let rgba = if background & 255 != 0 && rgba & 255 != 255 {
-                        filtered([rgba, background], [255, 255 - (rgba & 255)], 255)
+                        filtered([rgba, background], [255, 255 - (rgba & 255)], 255, None)
                     } else {
                         rgba
                     };
@@ -903,7 +1003,7 @@ impl Frame {
                     blend(pixel, faded(rgba, alpha));
                 }
             };
-            (mask, clip, draw)
+            (mask, clip, circular, draw)
         };
         if invalid {
             return;
@@ -915,19 +1015,43 @@ impl Frame {
                 if dest.is_empty() {
                     return;
                 }
-                return self.smooth(src, dest, mask, clip, draw);
+                return self.smooth(src, tint, dest, mask, clip, draw);
             }
             _ => {}
         }
         self.rows(mask, clip.within(dest), |x, y, row| {
-            let src_y = (y - dest.y) as usize * h / dest.h as usize;
+            let dy = (y - dest.y) as usize;
+            let src_y = dy * h / dest.h as usize;
             let samples = &src.pixels[src_y * w..][..w];
-            for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
+            let start = (x - dest.x) as usize;
+            #[cfg(feature = "smooth-pictures")]
+            if w == width && alpha == 255 && !circular && tint.is_none() {
+                let span = &samples[start..][..row.len()];
+                // An opaque span needs only a change of channel order.
+                if span.iter().fold(u32::MAX, |all, pixel| all & pixel) & 255 == 255 {
+                    for (pixel, rgba) in row.iter_mut().zip(span) {
+                        *pixel = opaque(*rgba);
+                    }
+                    return;
+                }
+            }
+            let pixels = (start..).zip(row).map(|(dx, pixel)| {
                 let src_x = if w == width { dx } else { dx * w / width };
-                #[cfg(feature = "smooth-pictures")]
-                draw(pixel, samples[src_x], dx, (y - dest.y) as usize);
-                #[cfg(not(feature = "smooth-pictures"))]
-                blend(pixel, faded(samples[src_x], alpha));
+                (pixel, samples[src_x], dx)
+            });
+            #[cfg(not(feature = "smooth-pictures"))]
+            let draw = |pixel: &mut u32, rgba, _, _| blend(pixel, faded(rgba, alpha));
+            if let Some(ink) = tint {
+                for (pixel, rgba, dx) in pixels {
+                    // A transparent tap can still show the circle's background.
+                    if (rgba | background) & 255 != 0 {
+                        draw(pixel, tinted(rgba, ink), dx, dy);
+                    }
+                }
+            } else {
+                for (pixel, rgba, dx) in pixels {
+                    draw(pixel, rgba, dx, dy);
+                }
             }
         });
     }
@@ -936,6 +1060,7 @@ impl Frame {
     fn smooth(
         &mut self,
         src: &Picture,
+        tint: Option<u32>,
         dest: Rect,
         mask: &Mask,
         clip: Clip,
@@ -951,8 +1076,11 @@ impl Frame {
                 let rows = taps(src.height, dest.h, j).map(|y| y * w);
                 for (i, pixel) in pixels {
                     let columns = taps(src.width, dest.w, i);
-                    let samples = std::array::from_fn(|n| src.pixels[rows[n / 8] + columns[n % 8]]);
-                    paint(pixel, filtered(samples, [1024; 64], 65536), i, j);
+                    let mut samples = [0; 64];
+                    for (row, base) in samples.chunks_exact_mut(8).zip(rows) {
+                        row.copy_from_slice(&columns.map(|x| src.pixels[base + x]));
+                    }
+                    paint(pixel, thumbnail(samples, tint), i, j);
                 }
             } else {
                 let (top, bottom, fy) = axis(dy, h, j);
@@ -964,7 +1092,7 @@ impl Frame {
                     let (x, y) = (256 - fx, 256 - fy);
                     paint(
                         pixel,
-                        filtered(colors, [x * y, fx * y, x * fy, fx * fy], 65536),
+                        filtered(colors, [x * y, fx * y, x * fy, fx * fy], 65536, tint),
                         i,
                         j,
                     );

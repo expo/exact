@@ -94,9 +94,12 @@ pub(super) fn compile_loaded_lowered_with_holes(
     let admitting = checked.is_some();
     cx.selected = sources.selected.take();
     if cx.selected.is_none() {
-        return compile_loaded_once(
+        let serving = serving_origin(&file, target.5).map_err(|e| vec![sources.resolve(e.into())]);
+        // Another error comes first, as it does when the whole program is compiled.
+        let compiled = compile_loaded_once(
             cx, path, app_root, file, sources, target, warned, holes_out, refused,
-        );
+        )?;
+        return serving.map(|()| compiled);
     }
     let checking = holes_out.is_some();
     let known = checked.filter(|checked| {
@@ -175,6 +178,8 @@ pub(super) fn compile_loaded_lowered_with_holes(
         whole?;
         selected
     };
+    // The whole program can still replace this one below, with the requests of the other arms.
+    serving_origin(&selected, target.5).map_err(|e| vec![sources.resolve(e.into())])?;
     let (refuse_whole, mut took_whole) = (cx.refuse_whole, false);
     let mut own = Vec::new();
     // A later try of the whole program can settle more types than the first.

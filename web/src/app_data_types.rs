@@ -2,7 +2,7 @@
 use super::{esm::Inputs, source_names};
 use crate::diagnostic::{input_error, tools_unavailable};
 use exact_diag::{Class, Diagnostic, Id, Range, Severity};
-use exact_js_ts_build::{check_collected, BuildError, Tools};
+use exact_js_ts_build::{check_collected_with_direct, direct::DirectSurface, BuildError, Tools};
 use std::path::Path;
 
 // Only a release without a pin may use the contributor's tools or skip a check.
@@ -46,27 +46,7 @@ pub(crate) fn signatures(
         .publication_declarations(plan, true, false)?
         .ok_or("Missing app.ts source declarations")?;
     let plan = declarations.widget_sources.as_ref().unwrap_or(plan);
-    let mut text = declarations.text;
-    if let Some((manifest, _)) = map.admitted_manifest() {
-        let names = manifest.data_actor();
-        let keys: Vec<_> = names
-            .iter()
-            .filter(|name| {
-                !plan
-                    .resource_pages
-                    .iter()
-                    .any(|page| plan.str(plan.resource(page.resource).source) == *name)
-            })
-            .map(|name| serde_json::json!(name).to_string())
-            .collect();
-        if !keys.is_empty() {
-            let names = keys.join(" | ");
-            text.push_str(&format!(
-                "\nexport interface __ActorReads extends Record<Exclude<ResourceSource & ({names}), MutationSource>, true> {{}}\n"
-            ));
-        }
-    }
-    Ok((text, source_names(plan)))
+    Ok((declarations.text, source_names(plan)))
 }
 
 pub(crate) fn check(
@@ -75,6 +55,7 @@ pub(crate) fn check(
     map: &contract::SourceMap,
     inputs: &Inputs,
     expected_sources: Option<&[String]>,
+    direct: Option<&DirectSurface>,
 ) -> Result<Option<Diagnostic>, Box<Diagnostic>> {
     let installed = pinned(app).map_err(tools_unavailable)?;
     let tools = match installed.map(Ok).unwrap_or_else(Tools::resolve) {
@@ -88,7 +69,7 @@ pub(crate) fn check(
     let (text, all_names) =
         signatures(plan, map).map_err(input_error("Check the Contract sources"))?;
     let names = expected_sources.unwrap_or(&all_names);
-    check_collected(&tools, inputs, &text, names).map_err(|error| {
+    check_collected_with_direct(&tools, inputs, &text, names, direct).map_err(|error| {
         if error.code.starts_with("toolchain.") {
             return tools_unavailable(error);
         }

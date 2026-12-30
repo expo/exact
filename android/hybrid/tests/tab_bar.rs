@@ -664,6 +664,23 @@ component App:
     }
 
     #[test]
+    fn appearance_none_leaves_the_selected_tab_without_the_material_line() {
+        let list = r#"row role="tablist""#;
+        let tab = r#"button role="tab" aria-controls="panel-workout""#;
+        let none = r#" appearance="none""#;
+        for (at, style, line) in [(tab, "", true), (list, none, false), (tab, none, false)] {
+            let app = NATIVE_TABS_APP.replace(at, &format!("{at}{style}"));
+            let bytes = contract::compile(&app).unwrap().encode();
+            let insets = SafeAreaInsets::default();
+            let mut session = Session::boot(&bytes, 1, viewport(), insets, FixedMeasure).unwrap();
+            let mut scene = crate::tab_bar::wire::Mirror::default();
+            scene.apply(&session.take_and_acknowledge_delta().unwrap());
+            let tab = &scene.nodes[&scene.by_test_id("tab-workout").unwrap()];
+            assert_eq!(tab.border_widths[2] > 0., line, "{at}{style}");
+        }
+    }
+
+    #[test]
     fn text_only_and_appearance_none_tablists_stay_unprojected() {
         // Text-only `role="tablist"` (like `apple/tool/tests/navigation/tabbed.contract`) must NOT project.
         let text_only = contract::compile(

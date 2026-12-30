@@ -158,8 +158,17 @@ impl<'a> Lowerer<'a> {
         components: &BTreeMap<&'a str, (usize, &'a Component)>,
         defs: &BTreeMap<(String, ContextKey), ()>,
         owners: &[Owner],
+        keyed: &BTreeSet<String>,
     ) -> Result<Option<BTreeMap<(String, ContextKey), ()>>, LowerError> {
         if !self.file.vnext().is_some_and(|v| v.keep_keyed_calls) {
+            // Reuse `Prepared::keyed` from admission (avoiding a second file traversal) so
+            // `check_style_inputs` still validates caller-supplied style strings for keyed
+            // calls whose bodies were never expanded into `expanded.root`.
+            self.components.styled.called = components
+                .iter()
+                .filter(|(name, _)| keyed.contains(**name))
+                .map(|(name, (_, c))| (*name, *c))
+                .collect();
             return Ok(None);
         }
         let states = self.root.states.iter().zip(owners).zip(0..);
@@ -476,8 +485,15 @@ impl<'a> Lowerer<'a> {
         )
     }
 
-    /// Check the styles in the body of `name`. Return the calls there that pass on a string or
-    /// a choice by the system's scheme.
+    /// Whether `value` calls a `fn` of the app, which can return a string.
+    fn calls_fn(&self, value: &Expr) -> bool {
+        value
+            .walk()
+            .any(|e| matches!(e, Expr::Call(name, ..) if self.fns.contains_key(name.as_str())))
+    }
+
+    /// Check the styles in the body of `name`. Return the calls there that pass on a string, a
+    /// `fn`'s result or a choice by the system's scheme.
     fn check_strings(
         &self,
         name: &str,
@@ -516,7 +532,8 @@ impl<'a> Lowerer<'a> {
                         let next = first(value);
                         supplied |= !new_strings(value, &next, strings).is_empty()
                             || !new_strings(value, &next, pieces).is_empty()
-                            || (reads_scheme(&next) && !reads_scheme(value));
+                            || (reads_scheme(&next) && !reads_scheme(value))
+                            || (next != *value && self.calls_fn(&next));
                         *value = next;
                     }
                     if supplied {
@@ -559,9 +576,12 @@ impl<'a> Lowerer<'a> {
                     self.check_tokens(&given)?;
                     check_style_value(&self.cx, &given, rows, &Ty::String, &[], scope, shapes)
                         .map_err(|e| LowerError { span, ..e })?;
+                }
+                let animation = matches!(name, "animation" | "-exact-exit-animation");
+                if animation && next != a.value {
                     let class = self.class_rows(attrs)?.map(|(_, rows)| rows);
                     let attrs = [attrs, class.unwrap_or_default().as_slice()].concat();
-                    self.check_animation(tag, &given, &attrs)?;
+                    self.check_animation(tag, &row(next), &attrs)?;
                 }
             }
         }

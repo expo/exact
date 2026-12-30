@@ -131,8 +131,9 @@ fn release(tools: &Tools, deps: &Path, name: &str, source: &str, entry: Option<&
         assert!(err.message.contains(&case.first), "{name}: {err}");
     }
     if matches!(name, "zod" | "viem" | "viem/utils") {
-        let (esm, _, bytes) = crate::stateless_product(&req, &Default::default())
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (esm, _, bytes) =
+            crate::stateless_product_with_direct(&req, &Default::default(), None, None)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(esm.is_none() && bytes.starts_with(b"XSC1"));
         if let Some(dir) = env::var_os("SDK_RELEASE_BUNDLES") {
             fs::write(
@@ -286,26 +287,139 @@ fn seeded_census_keeps_later_segments_and_repeated_sites() {
     assert!(census("seed", raw, map, &["node_modules/dep.js"], Bundle::new(raw)).is_empty());
 }
 
-#[test]
-#[ignore = "needs convex from SDK_MATRIX and writes the admitted module to CONVEX_ACTOR"]
-fn convex_actor_bytecode() {
-    let app = tempfile::tempdir().unwrap();
+/// Compile `app` with the packages of SDK_MATRIX and write the module to `out`.
+fn convex_product(app: &Path, dts: &str, sources: &[&str], out: &str) {
     let deps = env::var_os("SDK_MATRIX").unwrap();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ibex/sdk-matrix/convex-actor.ts");
-    fs::copy(source, app.path().join("app.ts")).unwrap();
     let req = BuildRequest {
-        app_dir: app.path(),
+        app_dir: app,
         entry_file: "app.ts",
-        contract_dts:
-            "export interface TypeScriptSources { watch(): string; send(): Promise<string> }",
-        expected_sources: &["watch".into(), "send".into()],
+        contract_dts: dts,
+        expected_sources: &sources.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
         dep_root: Some(Path::new(&deps)),
         grants: Default::default(),
         mode: BuildMode::Development {
             skip_typecheck: false,
         },
     };
-    let (esm, _, bytes) = crate::actor_product(&req, &Default::default()).unwrap();
-    assert!(esm.is_none());
-    fs::write(env::var_os("CONVEX_ACTOR").unwrap(), bytes).unwrap();
+    let url = Some("https://a.example.test".to_owned());
+    let settings = [("CONVEX_URL".to_owned(), url)].into();
+    let public = crate::PublicEnv::for_app(settings, []);
+    let kept = Some(&Default::default());
+    let actor = crate::native::Publication::Actor;
+    let (_, _, bytes) = crate::native::product(&req, &public, actor, None, kept, None)
+        .unwrap_or_else(|e| panic!("{out}: {e}"));
+    fs::write(env::var_os(out).unwrap(), bytes).unwrap();
+}
+
+#[test]
+#[ignore = "needs convex from SDK_MATRIX and writes the admitted module to CONVEX_ACTOR"]
+fn convex_actor_bytecode() {
+    let app = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ibex/sdk-matrix/convex-actor.ts");
+    fs::copy(source, app.path().join("app.ts")).unwrap();
+    let dts = "export interface TypeScriptSources { watch(): string; send(): Promise<string>; act(): Promise<string> }";
+    convex_product(app.path(), dts, &["watch", "send", "act"], "CONVEX_ACTOR");
+}
+
+/// Compile the Convex apps of the TypeScript guide with a typed API in place of the generated one.
+/// The types are those of `@convex-dev/auth` 2.1.
+#[test]
+#[ignore = "needs convex from SDK_MATRIX and writes the admitted modules to CONVEX_LIVE, CONVEX_ACCOUNT and CONVEX_HTTP"]
+fn convex_guide_bytecode() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let guide = &fs::read_to_string(root.join("docs/site/pages/typescript.md")).unwrap();
+    let block = |heading: &str, name: &str| {
+        let (_, text) = guide.split_once(&format!("\n### {heading}\n")).unwrap();
+        let (text, _) = text.split_once("\n### ").unwrap();
+        let (_, code) = text.split_once(&format!("```ts {name}\n")).unwrap();
+        code.split_once("```\n").unwrap().0.to_owned()
+    };
+    let origin = "wss://happy-animal-123.convex.cloud";
+    let entry = |heading: &str| {
+        let source = block(heading, "app.ts");
+        assert!(source.contains(origin));
+        source.replace(origin, "wss://a.example.test")
+    };
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
+    fs::create_dir_all(app.path().join("convex/_generated")).unwrap();
+    write(
+        "convex/_generated/api.ts",
+        r#"import { anyApi, type FunctionReference as F } from "convex/server"
+type Tokens = { accessToken: string; refreshToken: string; refreshTokenExpiresAt: number; userId: string }
+type SignIn =
+  | { status: "complete"; tokens: Tokens }
+  | { status: "error"; userError: { error: "USER_NOT_FOUND" | "INVALID_CREDENTIALS" } | { error: "RATE_LIMITED"; retryAfterMs: number } }
+type Refresh = { kind: "rotated"; tokens: Tokens } | { kind: "noSession" }
+export const api = anyApi as unknown as {
+  auth: {
+    signInWithUsernamePassword: F<"mutation", "public", { username: string; password: string }, SignIn>
+    refreshSession: F<"mutation", "public", { refreshToken: string }, Refresh>
+    signOut: F<"mutation", "public", { refreshToken: string }, null>
+  }
+  messages: {
+    list: F<"query", "public", { channel: string }, string[]>
+    send: F<"mutation", "public", { channel: string }, null>
+  }
+}
+"#,
+    );
+    let connection = "type Connection = { open: boolean; code: number; reason: string }
+type Account = { signedIn: boolean; refused: string }";
+
+    write("app.ts", &entry("Use Convex"));
+    let dts = format!(
+        "{connection}
+export interface TypeScriptSources {{
+  connection(): Connection; messages(channel: string): string[]; send(channel: string): Promise<string>
+}}
+export interface __ActorReads {{ connection: true; messages: true }}"
+    );
+    convex_product(
+        app.path(),
+        &dts,
+        &["connection", "messages", "send"],
+        "CONVEX_LIVE",
+    );
+
+    let dts = format!(
+        "{connection}
+export interface TypeScriptSources {{
+  account(): Account; connection(): Connection; messages(channel: string): string[]
+  resume(): Promise<boolean>; signIn(name: string, password: string): Promise<boolean>; signOut(): Promise<boolean>
+}}
+export interface __ActorReads {{ account: true; connection: true; messages: true }}"
+    );
+    let sources = [
+        "account",
+        "connection",
+        "messages",
+        "resume",
+        "signIn",
+        "signOut",
+    ];
+    let kept = entry("Keep the Convex sign-in on iOS and macOS");
+    write("app.ts", &kept);
+    convex_product(app.path(), &dts, &sources, "CONVEX_ACCOUNT");
+
+    write(
+        "better-auth.ts",
+        &block("Sign in to Convex with another service", "better-auth.ts"),
+    );
+    let http = kept
+        .replace("convexAuth(api.auth)", "betterAuth")
+        .replace(", convexAuth }", " }")
+        .replace("import { api } from \"./convex/_generated/api\"", "import { api } from \"./convex/_generated/api\"\nimport { betterAuth } from \"./better-auth\"")
+        .replace("secret.keep", "net.fetch https://happy-animal-123.convex.site\nsecret.keep");
+    let send = "export async function send(channel: string) {
+  await client.mutation(api.messages.send, { channel })
+  return \"ok\"
+}";
+    write("app.ts", &format!("{http}\n{send}\n"));
+    let dts = dts.replace(
+        "  account()",
+        "  send(channel: string): Promise<string>; account()",
+    );
+    let sources = [&sources[..], &["send"]].concat();
+    convex_product(app.path(), &dts, &sources, "CONVEX_HTTP");
 }

@@ -1883,6 +1883,7 @@
       ],
       "_comment": "@ref LLP 1161.001 D1: `current(x)`: once the resource settled, whether the value it shows answers its current call arguments: not its placeholder, and not an answer kept from other call arguments (`with` values aside)."
     },
+    { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "_comment": "Run an action with the given argument count in the current turn: the action itself, or the one that a component's action prop placeholder is bound to (LLP 1243.002 D1)." },
     { "name": "MoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "RetryResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "HasMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
@@ -1890,7 +1891,6 @@
     { "name": "PendingMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "FailedMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "FailureMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
-    { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "format_extension": "component_use_actions", "_comment": "Call the action prop placeholder with the given argument count in the current turn (LLP 1243.002 D1)." },
     { "name": "CallFn", "operands": ["idx:functions"], "format_extension": "functions" },
     { "name": "CountScalars", "operands": [], "format_extension": "scalar_counts" },
     { "name": "SendKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Consume one key immediately before the matching Send. Send counts only source arguments." },

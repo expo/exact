@@ -143,11 +143,20 @@ internal class CallState(val id: Long) {
     }
 }
 
+internal class OutView(
+    val bytes: ByteArray,
+    val ownedTable: Boolean,
+)
+
 private class WorkItem(
     val call: Long,
     val request: Long?,
     val fields: MutableList<Value>,
-    val body: ByteArray?,
+    val body: ByteArray? = null,
+    val timeout: Http.Timeout? = null,
+    val tableBytes: ByteArray? = null,
+    val answerHandle: Long? = null,
+    val keptTable: Kept? = null,
 )
 
 private class ReplyEntry(val call: Long, val waiter: Waiter<Http.Reply>)
@@ -250,6 +259,29 @@ internal class Runtime(val shared: SharedState) {
         return deferred
     }
 
+    internal fun startSpawned(block: suspend () -> Unit) {
+        val spawnedId = nextChildId--
+        val state = CallState(Abi.SESSION)
+        childCalls[spawnedId] = state
+        val completion = object : Continuation<Unit> {
+            override val context: CoroutineContext = dispatcher + CallContext(this@Runtime, spawnedId)
+            override fun resumeWith(result: Result<Unit>) {
+                childCalls.remove(spawnedId)
+                state.cancel()
+                result.onFailure { error ->
+                    if (error !is CallCancelledException) {
+                        turnFailed = true
+                    }
+                }
+            }
+        }
+        val wrapped: suspend () -> Unit = {
+            if (state.cancelled) throw CallCancelledException()
+            block()
+        }
+        wrapped.createCoroutine(completion).resume(Unit)
+    }
+
     private fun rootCallIdOf(callId: Long): Long =
         if (callId >= 0) callId else (childCalls[callId]?.id ?: callId)
 
@@ -259,10 +291,11 @@ internal class Runtime(val shared: SharedState) {
         url: String,
         headers: List<Http.Header>,
         body: ByteArray?,
+        timeout: Http.Timeout = Http.Timeout.Idle,
     ): Http.Reply {
         val rootId = rootCallIdOf(callId)
         val state = callState(callId)
-        if (state == null || state.cancelled || !calls.containsKey(rootId)) {
+        if (state == null || state.cancelled || (rootId != Abi.SESSION && !calls.containsKey(rootId))) {
             throw ExactError("E_NETWORK", "the call that sent it was dropped")
         }
         val number = ++nextRequest
@@ -284,6 +317,7 @@ internal class Runtime(val shared: SharedState) {
                     encodedHeaders,
                 ),
                 body = body,
+                timeout = timeout,
             )
         )
         return awaitWaiter(callId, waiter)
@@ -300,11 +334,11 @@ internal class Runtime(val shared: SharedState) {
         val existing = keeping[handle]
         if (existing != null) {
             existing.waiters.add(waiter)
-        } else if (keeps.size < Abi.LIMIT_RECORDS / 2) {
+        } else if (keeps.size < PlatformLimits.maxKeepsPerTurn) {
             keeps.add(handle)
             keeping[handle] = KeepEntry(length, raw, mutableListOf(waiter))
         } else {
-            throw ExactError("E_MEMORY", "Exact cannot keep another table")
+            throw ExactError("E_MEMORY", "WebAssembly memory limit: Exact cannot keep another table")
         }
         return awaitWaiter(callId, waiter)
     }
@@ -330,8 +364,38 @@ internal class Runtime(val shared: SharedState) {
                 removed.cancel()
                 result.fold(
                     onSuccess = { value ->
-                        work.addLast(
-                            WorkItem(
+                        val item = when (value) {
+                            is Value.Table -> WorkItem(
+                                call = id,
+                                request = null,
+                                fields = mutableListOf(
+                                    Value.Number(Abi.WORK_ANSWER_VIEW.toDouble()),
+                                    Value.Number(id.toDouble()),
+                                ),
+                                tableBytes = value.bytes,
+                            )
+                            is Value.TableHandle -> WorkItem(
+                                call = id,
+                                request = null,
+                                fields = mutableListOf(
+                                    Value.Number(Abi.WORK_ANSWER_HANDLE.toDouble()),
+                                    Value.Number(id.toDouble()),
+                                    Value.Number(value.handle.toDouble()),
+                                ),
+                                answerHandle = value.handle,
+                            )
+                            is Value.KeptTable -> WorkItem(
+                                call = id,
+                                request = null,
+                                fields = mutableListOf(
+                                    Value.Number(Abi.WORK_ANSWER_HANDLE.toDouble()),
+                                    Value.Number(id.toDouble()),
+                                    Value.Number(value.kept.handle.toDouble()),
+                                ),
+                                answerHandle = value.kept.handle,
+                                keptTable = value.kept,
+                            )
+                            else -> WorkItem(
                                 call = id,
                                 request = null,
                                 fields = mutableListOf(
@@ -339,9 +403,9 @@ internal class Runtime(val shared: SharedState) {
                                     Value.Number(id.toDouble()),
                                     value,
                                 ),
-                                body = null,
                             )
-                        )
+                        }
+                        work.addLast(item)
                     },
                     onFailure = { error ->
                         when (error) {
@@ -436,7 +500,7 @@ internal class Runtime(val shared: SharedState) {
         call: Long,
         request: Long?,
         code: String = "E_TOO_LARGE",
-        why: String = "it is larger than Exact takes from a library at once",
+        why: String = "WebAssembly memory limit: payload exceeds 16 MiB batch limit",
     ) {
         if (request != null) {
             deliverReply(request, Result.failure(ExactError("E_NETWORK", why)))
@@ -482,16 +546,20 @@ internal class Runtime(val shared: SharedState) {
         keeps.clear()
     }
 
-    /** Encodes as much work as one batch may hold, splitting overflow with `EXACT_AGAIN`. */
-    internal fun buildWork(recordsOut: ByteBuilder, bodiesOut: MutableList<ByteArray>) {
+    /**
+     * Encodes outgoing work, chunking large bursts with `EXACT_AGAIN`. Native runtimes impose no
+     * batch byte limit; WebAssembly enforces its 16 MiB linear-memory batch cap.
+     */
+    internal fun buildWork(recordsOut: ByteBuilder, viewsOut: MutableList<OutView>) {
         recordsOut.clear()
-        bodiesOut.clear()
+        viewsOut.clear()
         recordsOut.putByte(Abi.TAG_LIST)
         recordsOut.putIntLE(0)
 
         var count = 0
-        val room = Abi.LIMIT_RECORDS - 1
-        val maxBytes = Abi.LIMIT_BYTES
+        val room = PlatformLimits.maxRecordsPerBatch
+        val enforceBytes = PlatformLimits.enforceWasmByteLimit
+        val maxBytes = PlatformLimits.maxBatchBytes
         val spare = 64
 
         if (keeps.isNotEmpty()) {
@@ -502,49 +570,80 @@ internal class Runtime(val shared: SharedState) {
             keeps.clear()
         }
 
-        val freed = shared.drainFree(room - count)
-        for (handle in freed) {
-            appendControlRecord(Abi.WORK_RELEASE, handle, recordsOut)
-            count++
-        }
-
         var more = false
-        var bodyBytesTotal = 0
+        var viewBytesTotal = 0
+        var emittedWork = 0
         while (true) {
+            if (emittedWork >= room) {
+                if (work.isNotEmpty()) more = true
+                break
+            }
             val item = work.removeFirstOrNull() ?: break
             val start = recordsOut.size
             if (item.request != null) {
                 val place = if (item.body != null) {
-                    Value.some(Value.Number(bodiesOut.size.toDouble()))
+                    Value.some(Value.Number(viewsOut.size.toDouble()))
                 } else {
                     Value.none
                 }
                 item.fields.add(place)
+                val encodedTimeout = when (val t = item.timeout ?: Http.Timeout.Idle) {
+                    Http.Timeout.Idle -> Value.none
+                    Http.Timeout.None -> Value.some(Value.Number(0.0))
+                    is Http.Timeout.Milliseconds -> Value.some(Value.Number(t.ms.toDouble()))
+                }
+                item.fields.add(encodedTimeout)
+            } else if (item.tableBytes != null) {
+                item.fields.add(Value.Number(viewsOut.size.toDouble()))
             }
+
             if (!Value.List(item.fields).tryEncode(recordsOut, 1)) {
                 recordsOut.truncate(start)
                 refuse(item.call, item.request, "E_TOO_DEEP", "value exceeds maximum nesting depth")
                 continue
             }
-            val bodyLen = item.body?.size ?: 0
-            val itemBytes = (recordsOut.size - start) + bodyLen
+            val viewLen = item.body?.size ?: item.tableBytes?.size ?: 0
 
-            // Include the 5-byte outer list header so items near the limit fail instead of spinning.
-            if (5 + itemBytes + spare > maxBytes) {
-                recordsOut.truncate(start)
-                refuse(item.call, item.request)
-                continue
+            if (enforceBytes) {
+                val itemBytes = (recordsOut.size - start) + viewLen
+                if (5 + itemBytes + spare > maxBytes) {
+                    recordsOut.truncate(start)
+                    item.keptTable?.close()
+                    refuse(item.call, item.request)
+                    continue
+                }
+                if (count >= room || recordsOut.size + viewBytesTotal + viewLen + spare > maxBytes) {
+                    recordsOut.truncate(start)
+                    if (item.request != null) {
+                        item.fields.removeAt(item.fields.lastIndex)
+                        item.fields.removeAt(item.fields.lastIndex)
+                    } else if (item.tableBytes != null) {
+                        item.fields.removeAt(item.fields.lastIndex)
+                    }
+                    work.addFirst(item)
+                    more = true
+                    break
+                }
             }
-            if (count == room || recordsOut.size + bodyBytesTotal + bodyLen + spare > maxBytes) {
-                recordsOut.truncate(start)
-                if (item.request != null) item.fields.removeAt(item.fields.lastIndex)
-                work.addFirst(item)
-                more = true
-                break
-            }
+
             count++
-            bodyBytesTotal += bodyLen
-            if (item.body != null) bodiesOut.add(item.body)
+            emittedWork++
+            viewBytesTotal += viewLen
+            if (item.body != null) {
+                viewsOut.add(OutView(item.body, ownedTable = false))
+            } else if (item.tableBytes != null) {
+                viewsOut.add(OutView(item.tableBytes, ownedTable = true))
+            }
+            // Close any passed-through Kept after writing `WORK_ANSWER_HANDLE` so `WORK_RELEASE`
+            // follows it in this same batch without an extra turn.
+            item.keptTable?.close()
+        }
+
+        val freeLimit = if (enforceBytes) (room - count).coerceAtLeast(0) else Int.MAX_VALUE
+        val freed = shared.drainFree(freeLimit)
+        for (handle in freed) {
+            appendControlRecord(Abi.WORK_RELEASE, handle, recordsOut)
+            count++
         }
 
         val ready = shared.endTurn()
@@ -587,11 +686,11 @@ internal class OpenSession(
 ) {
     private var app: App? = null
     internal val recordsScratch = ByteBuilder(512)
-    internal val bodiesScratch = ArrayList<ByteArray>(4)
+    internal val viewsScratch = ArrayList<OutView>(4)
 
     /**
      * Executes one turn. Returns 0 on success (work encoded into [recordsScratch] and
-     * [bodiesScratch]), 1 on uncaught app exception, or 2 on malformed event batch.
+     * [viewsScratch]), 1 on uncaught app exception, or 2 on malformed event batch.
      */
     fun turn(eventsReader: ByteReader, views: List<IncomingView>): Int {
         runtime.shared.beginTurn()
@@ -619,7 +718,7 @@ internal class OpenSession(
                 return 1
             }
 
-            runtime.buildWork(recordsScratch, bodiesScratch)
+            runtime.buildWork(recordsScratch, viewsScratch)
             return 0
         } catch (_: Throwable) {
             runtime.shared.endTurn()

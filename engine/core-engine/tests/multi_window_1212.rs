@@ -12,7 +12,8 @@ use exact_plan::Plan;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-#[cfg(exact_confirm_leave)]
+// The Android canvas host refuses the question that a dirty editor asks.
+#[cfg(all(exact_confirm_leave, not(exact_android_canvas)))]
 mod departure;
 mod guards;
 mod restore;

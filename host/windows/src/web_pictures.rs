@@ -1,7 +1,7 @@
 //! Stills an app names by URL (LLP 1197 D1). Their workers are separate from the
 //! data reads, so a page of pictures cannot fill the queue a source needs.
 use crate::detail::Detail;
-use crate::picture::{shown, Codec, File, Shown};
+use crate::picture::{decodes, shown, Codec, File, Shown};
 use display::reads::{Reads, SourcePictures};
 use display::Pictures;
 use exact_linux_api::SOURCE_PICTURE;
@@ -9,10 +9,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-/// The bytes kept for sources that leave the display and can return, or can grow.
+/// The decoded bytes kept for sources that leave the display and can return.
 const KEPT: usize = 32 << 20;
-/// How many pictures of declared sources decode at once.
-const DECODES: usize = 4;
+/// The bytes of the files kept beside them, for pictures that wait for the view or can grow.
+const FILES: usize = 64 << 20;
 const RETRY: Duration = Duration::from_secs(10);
 /// What `error` gets for a picture that no decoder saw.
 const UNREAD: &str = "error";
@@ -46,58 +46,71 @@ impl Kept {
         }
     }
 
-    /// Make room for this result before inserting it. Discard older files first,
-    /// then older results. A request in flight keeps its place.
-    fn finish(&mut self, key: String, mut result: State) {
+    /// Keep this result, and make room for it: drop the oldest files, first of pictures that
+    /// are decoded, and then the oldest pictures. A request in flight keeps its place, and so
+    /// does a picture that waits with its file.
+    fn finish(&mut self, key: String, result: State) {
+        self.0.insert(key.clone(), (Instant::now(), result));
+        let file = |url: &str, state: &State| match state {
+            State::Ready(.., Some(file)) => 256 + url.len() + file.len(),
+            _ => 0,
+        };
+        let mut files = self
+            .0
+            .iter()
+            .map(|(url, (_, state))| file(url, state))
+            .sum::<usize>();
+        while files > FILES {
+            let held = self.0.iter_mut().filter_map(|(url, (at, state))| {
+                let cost = file(url, state);
+                match state {
+                    State::Ready(shown, _, file @ Some(_)) => {
+                        Some(((shown.picture.pixels.is_empty(), *at), cost, file))
+                    }
+                    _ => None,
+                }
+            });
+            let Some((_, cost, file)) = held.min_by_key(|(age, ..)| *age) else {
+                break;
+            };
+            *file = None;
+            files -= cost;
+        }
         let cost = |url: &str, state: &State| match state {
             State::Ready(shown, _, file) => {
-                let file = file.as_ref().map_or(0, |file| file.len());
+                let pixels = shown.picture.pixels.len() * 4;
                 #[cfg(all(windows, feature = "uniform"))]
-                let file = file + shown.file.as_ref().map_or(0, crate::uniform::File::len);
-                256 + url.len() + shown.picture.pixels.len() * 4 + file
+                let pixels = pixels + shown.file.as_ref().map_or(0, crate::uniform::File::len);
+                pixels + file.as_ref().map_or(256 + url.len(), |_| 0)
             }
             _ => 256 + url.len(),
         };
-        let mut reserved = cost(&key, &result);
-        let mut total = reserved;
-        for (url, (_, state)) in &self.0 {
-            let bytes = cost(url, state);
-            total += bytes;
-            if matches!(state, State::Loading(_)) {
-                reserved += bytes;
-            }
-        }
-        // Dropping older results cannot make a file this large fit.
-        if reserved > KEPT {
-            if let State::Ready(.., file) = &mut result {
-                total -= file.take().map_or(0, |file| file.len());
-            }
-        }
+        let mut total = self
+            .0
+            .iter()
+            .map(|(url, (_, state))| cost(url, state))
+            .sum::<usize>();
         while total > KEPT {
-            let files = self.0.values_mut().filter_map(|(at, state)| match state {
-                State::Ready(.., file) => file.is_some().then_some((*at, file)),
-                _ => None,
+            let others = self.0.iter().filter(|(url, (_, state))| match state {
+                State::Loading(_) => false,
+                State::Ready(shown, _, Some(_)) if shown.picture.pixels.is_empty() => false,
+                _ => **url != key,
             });
-            let Some((_, file)) = files.min_by_key(|(at, _)| *at) else {
-                break;
-            };
-            total -= file.take().map_or(0, |file| file.len());
-        }
-        while total > KEPT {
-            let settled = self
-                .0
-                .iter()
-                .filter(|(_, (_, state))| !matches!(state, State::Loading(_)));
-            let Some(url) = settled
+            let Some(url) = others
                 .min_by_key(|(_, (at, _))| *at)
-                .map(|(u, _)| u.clone())
+                .map(|(url, _)| url.clone())
             else {
                 break;
             };
-            let (_, state) = self.0.remove(&url).unwrap();
+            let (at, mut state) = self.0.remove(&url).unwrap();
             total -= cost(&url, &state);
+            // It can be made again from its file.
+            if let State::Ready(shown, new, Some(_)) = &mut state {
+                shown.picture = crate::picture::NONE;
+                *new = false;
+                self.0.insert(url, (at, state));
+            }
         }
-        self.0.insert(key, (Instant::now(), result));
     }
 }
 
@@ -135,6 +148,26 @@ pub(crate) fn open(
     let web = Web::default();
     let kept = web.0.clone();
     if let Some(sources) = &sources {
+        #[cfg(not(all(windows, feature = "uniform")))]
+        {
+            let kept = kept.clone();
+            sources.preview_with(
+                crate::picture::EDGE.into(),
+                Arc::new(move |source, raster| {
+                    let natural = (raster.width as f32, raster.height as f32);
+                    if let Ok(picture) = crate::picture::fit(raster, crate::picture::EDGE) {
+                        let shown = Shown {
+                            picture,
+                            natural,
+                            limit: None,
+                        };
+                        kept.lock()
+                            .unwrap()
+                            .finish(source.into(), State::Ready(shown, true, None));
+                    }
+                }),
+            );
+        }
         let (kept, detail) = (kept.clone(), detail.clone());
         sources.forget_with(Box::new(move |source| {
             kept.lock().unwrap().0.remove(source);
@@ -152,7 +185,10 @@ pub(crate) fn open(
         match held.0.get_mut(url) {
             Some((_, State::Loading(_))) => return None,
             Some((at, State::Failed(_))) if at.elapsed() < RETRY => return None,
-            Some((at, State::Ready(shown, new, _))) if *new || !detail.wants(url) => {
+            // Without the pixels that the page once took, start below. The page is back.
+            Some((at, State::Ready(shown, new, _)))
+                if *new || !(shown.picture.pixels.is_empty() || detail.wants(url)) =>
+            {
                 (*at, *new) = (Instant::now(), false);
                 detail.gives(url, shown);
                 return Some(shown.picture.clone());
@@ -162,8 +198,9 @@ pub(crate) fn open(
         let answered = url.starts_with(SOURCE_PICTURE);
         let source_file = sources.as_ref().filter(|_| answered);
         let source_file = source_file.and_then(|sources| sources.get(url));
-        // Above the limit it leaves no record, so the next finished picture asks again.
-        if answered && (source_file.is_none() || Arc::strong_count(&decoding) > DECODES) {
+        let here = answered || matches!(held.0.get(url), Some((_, State::Ready(.., Some(_)))));
+        // Above the limit nothing changes, so the next finished picture asks again.
+        if answered && source_file.is_none() || here && Arc::strong_count(&decoding) > decodes() {
             return None;
         }
         if !answered && !exact_linux_api::read_url(url) {
@@ -177,7 +214,7 @@ pub(crate) fn open(
         let (kept, wake, key) = (kept.clone(), wake.clone(), url.to_owned());
         let (codec, detail) = (codec.clone(), detail.clone());
         let holder = sources.clone().filter(|_| answered);
-        let turn = answered.then(|| decoding.clone());
+        let turn = here.then(|| decoding.clone());
         let kind = if answered {
             File::Answered
         } else {
@@ -185,9 +222,9 @@ pub(crate) fn open(
         };
         let done = move |bytes: Option<Arc<Vec<u8>>>| {
             let decoded = bytes.map(|file| {
-                let shown = shown(file.clone(), kind, &codec, detail.cover(&key))?;
+                let shown = shown(file.clone(), kind, &codec, &detail.cover(&key, false))?;
                 // The resource already holds the file that a source answered.
-                let file = (shown.held.is_some() && !answered).then_some(file);
+                let file = (shown.limit.is_some() && !answered).then_some(file);
                 Ok::<_, String>(State::Ready(shown, true, file))
             });
             let state = match decoded {
@@ -213,8 +250,10 @@ pub(crate) fn open(
                     }
                     let state = match (before, state) {
                         // The page keeps the picture that it has.
-                        (Some((_, State::Loading(Some(mut shown)))), State::Failed(_)) => {
-                            shown.held = None;
+                        (Some((_, State::Loading(Some(mut shown)))), State::Failed(_))
+                            if !shown.picture.pixels.is_empty() =>
+                        {
+                            shown.limit = None;
                             State::Ready(shown, false, None)
                         }
                         (_, state) => state,
@@ -252,41 +291,56 @@ pub(crate) fn open(
 mod tests {
     use super::*;
 
-    fn ready(height: u32, mib: usize) -> State {
-        let picture = display::Picture {
-            width: 1024,
-            height,
-            pixels: vec![0; 1024 * height as usize],
-        };
-        let held = (mib != 0).then_some((1024, height));
+    /// A picture of this many MiB, with its file if that has any.
+    fn ready(pixels: usize, file: usize) -> State {
+        let height = 256 * pixels as u32;
         let shown = Shown {
-            picture,
+            picture: display::Picture {
+                width: 1024,
+                height,
+                pixels: vec![0; 1024 * height as usize],
+            },
             natural: (4096., 4. * height as f32),
-            held,
+            limit: (file != 0).then_some(crate::detail::Limit::Pixels((4096, 4 * height))),
             #[cfg(all(windows, feature = "uniform"))]
             file: None,
         };
-        State::Ready(shown, true, held.map(|_| vec![0; mib << 20].into()))
+        State::Ready(shown, true, (file != 0).then(|| vec![0; file << 20].into()))
     }
 
     #[test]
-    fn a_reduced_photo_keeps_its_file_if_the_pair_fits() {
-        for (mib, fits) in [(30, false), (20, true)] {
-            let mut cache = Kept::default();
-            cache.finish("older".into(), ready(3584, 0));
-            cache.finish("photo".into(), ready(768, mib));
-            let State::Ready(_, _, file) = &cache.0["photo"].1 else {
-                panic!()
-            };
-            assert_eq!(file.is_some(), fits, "{mib} MiB file and 3 MiB of pixels");
-            assert_eq!(cache.0.contains_key("older"), !fits);
-        }
+    fn the_oldest_pictures_and_the_oldest_files_make_room() {
+        let mut cache = Kept::default();
+        let has = |cache: &Kept, name: &str| match &cache.0.get(name)?.1 {
+            State::Ready(shown, _, file) => {
+                Some((!shown.picture.pixels.is_empty(), file.is_some()))
+            }
+            _ => None,
+        };
+        cache.finish("plain".into(), ready(10, 0));
+        cache.finish("photo".into(), ready(10, 30));
+        cache.finish("waits".into(), ready(0, 28));
+        assert_eq!(has(&cache, "plain"), Some((true, false)));
+        // The one without a file goes, and the one with a file can be made again.
+        cache.finish("next".into(), ready(15, 1));
+        assert_eq!(has(&cache, "plain"), None);
+        assert_eq!(has(&cache, "photo"), Some((true, true)));
+        cache.finish("last".into(), ready(15, 1));
+        assert_eq!(has(&cache, "photo"), Some((false, true)));
+        // A file whose picture is there goes before one that a picture waits with.
+        cache.finish("files".into(), ready(0, 4));
+        assert_eq!(has(&cache, "next"), Some((true, false)));
+        assert_eq!(has(&cache, "waits"), Some((false, true)));
+        // The newest stays, however large it is.
+        cache.finish("whole".into(), ready(40, 0));
+        assert_eq!(has(&cache, "whole"), Some((true, false)));
+        assert_eq!(has(&cache, "last"), Some((false, true)));
     }
 
     #[test]
     fn a_worker_that_cannot_start_leaves_the_file_for_another_try() {
         let mut cache = Kept::default();
-        cache.finish("photo".into(), ready(768, 1));
+        cache.finish("photo".into(), ready(3, 1));
         for started in [false, true] {
             cache.start("photo", |file| {
                 assert_eq!(file.unwrap().len(), 1 << 20);

@@ -1,8 +1,18 @@
 import UIKit
 
 extension SessionView {
-  #if !APPEARANCE
+  #if APPEARANCE
+    private func finishMount(_ id: UInt32, ordering: Bool, framing: Bool) {
+      // Updates may precede their parent. At mount all view boundaries
+      // are known, including a wrapper that just changed tier or rank.
+      if ordering, let snapshot { applyPaintOrder(id, snapshot) }
+      mountBoxShadowHook(self, id)
+      if framing { mountLeafClip(self, id) }
+      if framing { syncTransformHook(self, id) }
+    }
+  #else
     func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
+    private func finishMount(_: UInt32, ordering: Bool, framing: Bool) {}
   #endif
   func remove(_ id: UInt32) {
     retireAccess(id)
@@ -111,6 +121,7 @@ extension SessionView {
     }
   }
   func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
+    if templateScale(snapshot, n.node) != nil { return .view }
     if boxEdges(snapshot, n.node) != 0 || zoomChild(snapshot, n.node) { return .view }
     if needsTitleView(snapshot, n.node) || pointerView(snapshot, n.node) { return .view }
     if hasHoverLook(snapshot, n.node) { return .view }
@@ -227,6 +238,7 @@ extension SessionView {
       registerStatusBarPort(self, view)
       applyBoxEdges(view, boxEdges(snapshot, id))
       applyViewMargins(self, view, id)
+      bindFocusEffect(self, view, id)
       updateHover(view, n)
       bindSpringLink(self, view, n)
       bindDragLink(self, view, n)
@@ -348,6 +360,10 @@ extension SessionView {
     _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
     lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
   ) -> UIView? {
+    if detachTemplate(self, id) {
+      finishMount(id, ordering: true, framing: framing)
+      return nil
+    }
     let wasJoining = joinsLayout
     defer { joinsLayout = wasJoining }
     guard !skipSidebarMount(self, id), var (target, frame) = placement(id) else { return nil }
@@ -363,6 +379,12 @@ extension SessionView {
     let key = ObjectIdentifier(target)
     var moved = false
     let view = views[id]
+    if let view, view.superview !== target,
+      target.isDescendant(of: view) || wouldCycle(view.layer, under: target.layer)
+    {
+      NSLog("Refusing to mount node \(id) inside itself")
+      return nil
+    }
     if framing { rememberPlacement(self, id, target.layer) }
     // Styling can precede placement on a new or recycled view.
     defer { if framing, let view { refreshGradient(view) } }
@@ -465,24 +487,35 @@ extension SessionView {
     }
     #if APPEARANCE
       if let layer = layers[id], !groupedPaint(self, id) {
-        if layer.superlayer !== target.layer { joinsLayout = false }
-        stackLayer(
-          layer, for: view, in: target, ordering: ordering, tail: tail,
-          previous: &lastLayer[key], moved: &moved)
-        frameLayer(layer, frame)
+        if wouldCycle(layer, under: target.layer) {
+          NSLog("Refusing to mount paint for node \(id) inside itself")
+          if view == nil { return nil }
+        } else {
+          if layer.superlayer !== target.layer { joinsLayout = false }
+          stackLayer(
+            layer, for: view, in: target, ordering: ordering, tail: tail,
+            previous: &lastLayer[key], moved: &moved)
+          frameLayer(layer, frame)
+        }
       }
-      // Updates may precede their parent. At mount all view boundaries
-      // are known, including a wrapper that just changed tier or rank.
-      if ordering || tail || moved, let snapshot { applyPaintOrder(id, snapshot) }
-      mountBoxShadowHook(self, id)
-      if framing { mountLeafClip(self, id) }
-      if framing { syncTransformHook(self, id) }
     #endif
+    finishMount(id, ordering: ordering || tail || moved, framing: framing)
     return target
   }
 
   private func previousView<T>(_ view: UIView?, in _: T) -> UIView? { view }
 }
+
+func wouldCycle(_ layer: CALayer, under parent: CALayer) -> Bool {
+  if layer.superlayer === parent { return false }
+  var ancestor: CALayer? = parent
+  while let current = ancestor {
+    if current === layer { return true }
+    ancestor = current.superlayer
+  }
+  return false
+}
+
 @inline(__always) private func needsTitleView<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func pointerView<T>(_: T, _: UInt32) -> Bool { false }
 /// `ContextClick` replaces this for an app that handles `contextmenu`.
@@ -585,3 +618,8 @@ private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func nativeSlot<T>(_: T, _: UInt32, _: UIView, _: inout CGRect) -> UIView?
 { nil }
+
+@inline(__always) private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
+@inline(__always) private func detachTemplate<T>(_: T, _: UInt32) -> Bool { false }
+
+@MainActor private func bindFocusEffect<T>(_: T, _: UIView, _: UInt32) {}

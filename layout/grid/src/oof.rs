@@ -66,7 +66,12 @@ impl GridFrame {
             }
         }
         let mut edges = [[None; 2]; 2];
-        if establishes && inherited.is_none_or(|entry| entry.containing_block.is_none()) {
+        // A table is no grid container, for which alone `grid-row` and `grid-column` give the
+        // containing block (CSS Position 3 §2.1.1).
+        if establishes
+            && ctx.tree.style(ctx.node).display != Display::Table
+            && inherited.is_none_or(|entry| entry.containing_block.is_none())
+        {
             edges = core::array::from_fn(|axis| {
                 if self.stack_axis() == Some(axis) {
                     return [None; 2];
@@ -203,10 +208,13 @@ impl GridFrame {
             }
         }
         let flow = physical_offset(writing, self.logical_size(), size, offset);
-        let mut relative = LayoutPoint::default();
-        if style.position == Position::Relative {
-            relative = relative_offset(style.inset, area, writing, ctx.tree.calc_table())?;
-        }
+        let relative = if self.placement.as_ref().unwrap().has_table_parts {
+            self.part_shift(ctx, item)?
+        } else if style.position == Position::Relative {
+            relative_offset(style.inset, area, writing, ctx.tree.calc_table())?
+        } else {
+            LayoutPoint::default()
+        };
         let offset = LayoutPoint {
             x: flow.x + relative.x,
             y: flow.y + relative.y,
@@ -270,10 +278,12 @@ impl GridFrame {
     #[inline(never)]
     pub(crate) fn publish(&mut self, ctx: &StepContext<'_>) {
         let geometry = self.geometry.as_ref().unwrap();
-        let fit = &self.axes[1].as_ref().unwrap().fit;
+        let rows = self.axes[1].as_ref().unwrap();
+        let fit = &rows.fit;
         let (inner, lanes) = (fit.inner, self.lanes.as_ref());
         let fill = lanes.is_none() && fit.fills();
-        let stands = lanes.is_none_or(|lanes| lanes.stand_in_height(geometry.basis[1], inner));
+        let stands = lanes.is_none_or(|lanes| lanes.stand_in_height(geometry.basis[1], inner))
+            && !rows.round_again();
         let proof = geometry.height_proof(inner, fill, self.measured_block && stands);
         let style = ctx.tree.style(ctx.node);
         let size = physical_size(geometry.writing, self.logical_size());

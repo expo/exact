@@ -316,7 +316,7 @@ func buttonMenuElements(_ host: SessionView?, _ button: UIControl?) -> [UIMenuEl
 }
 
 @MainActor
-private func menuItemLabels(_ snapshot: Snapshot, _ child: UInt32) -> (String, String?, String) {
+func menuItemLabels(_ snapshot: Snapshot, _ child: UInt32) -> (String, String?, String) {
   let name = menuTitle(snapshot, child)
   let labels = menuLabels(snapshot, child, fallback: name) { menuHidden(snapshot, $0) }
   return (labels.title, labels.subtitle, name)
@@ -340,7 +340,7 @@ func menuHidden(_ scene: Snapshot, _ id: UInt32) -> Bool {
 
 /// The rows of a menu. No row starts a section, which has a title in a `role="group"`.
 @MainActor
-private func menuRows(_ scene: Snapshot, _ parent: UInt32)
+func menuRows(_ scene: Snapshot, _ parent: UInt32)
   -> [(row: UInt32?, parent: UInt32, title: String)]
 {
   scene.children(parent).flatMap { child -> [(row: UInt32?, parent: UInt32, title: String)] in

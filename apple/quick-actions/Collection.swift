@@ -5,6 +5,8 @@ import UIKit
   static let key = unsafeBitCast(PendingShortcut.self, to: UnsafeRawPointer.self)
 }
 
+@MainActor private func takeOriginRecord(_: some UIViewController) -> NSUserActivity? { nil }
+
 @MainActor func connectShortcut(_ screen: IconScreen, _ options: UIScene.ConnectionOptions) {
   if let item = options.shortcutItem { screen.keepShortcut(item) }
 }
@@ -21,6 +23,7 @@ import UIKit
 
 extension IconScreen {
   fileprivate func keepShortcut(_ item: UIApplicationShortcutItem) {
+    _ = takeOriginRecord(self)
     objc_setAssociatedObject(self, PendingShortcut.key, item, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 

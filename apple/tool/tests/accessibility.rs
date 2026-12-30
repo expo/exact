@@ -489,14 +489,49 @@ fn rotor_follows_current_rows() -> Result<()> {
 }
 
 #[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_without_scroll_handlers() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-quiet")?,
+        serde_json::json!([{"overscan":true,"distant":true,"tail":true,"previous":true,"clamped":true}])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_unmounted_rows() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-window")?,
+        serde_json::json!([
+            {"next":"C","previous":"B","state":"Presses 0 picked none count 2000"},
+            {"previousWon":true,"superseded":true},
+            {"moved":true,"cancelled":true},
+            {"removed":true,"state":"Presses 0 picked none count 1999"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "searches from a pushed page and a presented sheet on a simulator"]
 fn rotor_follows_the_presentation() -> Result<()> {
     assert_eq!(
         accessibility_steps("a-rotor-pages")?,
         serde_json::json!([
-            {"name":"Page","next":true,"previous":true},
+            {"name":"\nPage %","next":true,"previous":true},
             {"name":"Sheet","next":true,"previous":true},
         ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "runs VoiceOver list actions and answers native alerts on a simulator"]
+fn list_actions_return_to_the_surviving_row() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("list-menu")?,
+        serde_json::json!([{"focus":"B"}, {"focus":"C"}, {"focus":"C"}, {"focus":"C"}])
     );
     Ok(())
 }
@@ -512,6 +547,8 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
         app,
         &root().join(if app == "a-rotor" {
             "apps/apple-list/a-rotor.contract".to_owned()
+        } else if app == "list-menu" {
+            "apple/tool/tests/gestures/list-menu/app.contract".to_owned()
         } else {
             format!("apple/tool/tests/accessibility/{app}.contract")
         }),
@@ -537,6 +574,16 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
 }
 
 #[test]
+#[ignore = "resizes a native radio picker on the simulator"]
+fn radio_picker_keeps_its_selection_and_control_when_resized() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("radio-size")?.as_array().unwrap().len(),
+        5
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "activates a list box option through UIKit on a simulator"]
 fn collection_items_expose_their_names_states_and_press() -> Result<()> {
     assert_eq!(
@@ -555,6 +602,7 @@ fn reading_turns_once_and_stops_at_the_last_page() -> Result<()> {
         serde_json::json!({
             "resumed": if n == 1 { vec![] } else { vec![resume] },
             "paragraphs": [format!("Page {n}"), format!("Last line of page {n}")],
+            "hidden": [n == 3, n == 3, n < 3, n < 3],
             "turns": [false, next], "accepted": next, "presses": u32::from(next),
         })
     };
@@ -1312,4 +1360,45 @@ fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
     let deleted = device.delete();
     result?;
     deleted
+}
+
+#[test]
+#[ignore = "reads UIKit keyboard focus on a dedicated iPad simulator"]
+fn keyboard_focus_on_ipad() -> Result<()> {
+    let app = "keyboard-focus";
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        app,
+        &root().join("apple/tool/tests/accessibility/keyboard-focus.contract"),
+    )?;
+    let mut device = Simulator::pad("f3-ipad-focus-visible")?;
+    device.install(&product)?;
+    let report = device.launch_once(
+        &product,
+        "accessibility.json",
+        &["--accessibility-suite", "--keyboard-focus"],
+    )?;
+    device.delete()?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]));
+    assert_eq!(report["steps"].as_array().unwrap().len(), 27);
+    assert_eq!(report["steps"][0]["focused"], "Code");
+    assert_eq!(report["announcements"], serde_json::json!([]));
+    Ok(())
+}
+
+// The simulator can report a nil cursor even after a direct screenChanged post.
+#[test]
+fn keyboard_recovery_does_not_post_to_voiceover() {
+    for source in [
+        include_str!("../../keyboard/ControlFocus.swift"),
+        include_str!("../../keyboard/GridKeys.swift"),
+    ] {
+        assert!(!source.contains("UIAccessibility"));
+        assert!(!source.contains("AccessibilityNotification"));
+    }
 }

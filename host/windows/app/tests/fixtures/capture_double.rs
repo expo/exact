@@ -1,7 +1,7 @@
 unsafe fn take(area: RECT) -> Result<(Pixels, POINT), String> {
     static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    if CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
-        return Err("The second call is refused.".into());
+    if CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 2 {
+        return Err("The third call is refused.".into());
     }
     // The displays of this computer, without a picture of them.
     let real = connected();

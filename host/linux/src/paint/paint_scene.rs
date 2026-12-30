@@ -1,5 +1,69 @@
 use super::*;
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Facts<'a> {
+    pub meta: Option<&'a TerminalNodeMeta>,
+    pub fill: Option<&'a Paint>,
+    pub clip: Option<&'a ClipRect>,
+    pub authored: bool,
+    pub ink: bool,
+}
+
+// Mount order and paint order can run in opposite directions.
+// Bound scratch space by the number of live nodes, even after a long session.
+pub(super) struct Index<'a>(u32, Vec<Facts<'a>>);
+
+impl<'a> Index<'a> {
+    pub(super) fn get(&self, key: u32) -> Option<&Facts<'a>> {
+        self.1.get(key.wrapping_sub(self.0) as usize)
+    }
+}
+
+fn facts<'a>(view: &View<'a>, id: u32) -> Index<'a> {
+    let scene = view.snapshot;
+    let count = scene.node_count();
+    if count < 256 || view.companion.nodes.len() < count / 4 {
+        return Index(0, Vec::new());
+    }
+    // Replacing a list can put the whole new batch above the live count.
+    // Slide the same bounded interval to the newest companion entries.
+    let base = if id as usize > count {
+        view.companion
+            .nodes
+            .last_key_value()
+            .map_or(0, |(&last, _)| last.saturating_sub(count as u32))
+    } else {
+        0
+    };
+    let mut rows = vec![Facts::default(); count + 1];
+    for (&key, value) in &view.companion.nodes {
+        if let Some(row) = rows.get_mut(key.wrapping_sub(base) as usize) {
+            row.meta = Some(value);
+        }
+    }
+    for (fill, _) in scene.rows::<Paint>().values() {
+        if let Some(row) = rows.get_mut(fill.node.wrapping_sub(base) as usize) {
+            row.fill = Some(fill);
+        }
+    }
+    for (clip, _) in scene.rows::<ClipRect>().values() {
+        if let Some(row) = rows.get_mut(clip.node.wrapping_sub(base) as usize) {
+            row.clip = Some(clip);
+        }
+    }
+    for (a, _) in scene.rows::<Authored>().values() {
+        if let Some(row) = rows.get_mut(a.node.wrapping_sub(base) as usize) {
+            row.authored = true;
+        }
+    }
+    for (ink, _) in scene.rows::<TextColour>().values() {
+        if let Some(row) = rows.get_mut(ink.node.wrapping_sub(base) as usize) {
+            row.ink = true;
+        }
+    }
+    Index(base, rows)
+}
+
 /// Tells a delegate that shows the boxes itself which come next.
 fn lift<const HARDWARE: bool>(
     frame: &mut Frame,
@@ -10,6 +74,37 @@ fn lift<const HARDWARE: bool>(
     if native.composes() {
         finish::<HARDWARE>(frame, batch, native);
         native.lift(frame, boxes);
+    }
+}
+
+impl Painted {
+    fn empty(frame: Frame) -> Self {
+        Self {
+            frame,
+            controls: Vec::new(),
+            #[cfg(feature = "toggles")]
+            labels: Vec::new(),
+            scrollers: Vec::new(),
+            #[cfg(feature = "poses")]
+            posed: Vec::new(),
+            #[cfg(feature = "pointing")]
+            hovers: Vec::new(),
+            #[cfg(feature = "pointer-events")]
+            pointers: Vec::new(),
+            #[cfg(feature = "places")]
+            places: Vec::new(),
+            anchors: Vec::new(),
+            #[cfg(feature = "native-fields")]
+            covers: None,
+            #[cfg(feature = "pages")]
+            pages: Vec::new(),
+            #[cfg(feature = "desktop-video")]
+            video: None,
+            #[cfg(feature = "dialogs")]
+            card: None,
+            visited: 0,
+            rows: None,
+        }
     }
 }
 
@@ -59,39 +154,18 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     let controls = spare.map(|run| std::mem::take(&mut *run.spare.lock().unwrap()));
     let menus = || view.menus.into_iter().flat_map(|m| m.layers());
     let named = menus().filter_map(|m| view.companion.anchor(m.root.node));
-    let mut out = Painted {
-        frame,
-        controls: controls.unwrap_or_default(),
-        #[cfg(feature = "toggles")]
-        labels: Vec::new(),
-        scrollers: Vec::new(),
-        #[cfg(feature = "poses")]
-        posed: Vec::new(),
-        #[cfg(feature = "pointing")]
-        hovers: Vec::new(),
-        #[cfg(feature = "pointer-events")]
-        pointers: Vec::new(),
-        #[cfg(feature = "places")]
-        places: Vec::new(),
-        anchors: named
-            .map(|b| (b, Rect::default(), Rect::default()))
-            .collect(),
-        #[cfg(feature = "native-fields")]
-        covers: None,
-        #[cfg(feature = "pages")]
-        pages: Vec::new(),
-        #[cfg(feature = "desktop-video")]
-        video: None,
-        #[cfg(feature = "dialogs")]
-        card: None,
-        visited: 0,
-        rows: None,
-    };
+    let mut out = Painted::empty(frame);
+    out.controls = controls.unwrap_or_default();
+    out.anchors = named
+        .map(|b| (b, Rect::default(), Rect::default()))
+        .collect();
     let whole = Inherited {
         sampling,
         palette,
         surface: presentation,
         moving: native.composes(),
+        #[cfg(feature = "poses")]
+        posed: false,
         origin: (0.0, 0.0),
         #[cfg(feature = "pointing")]
         edges: (None, 0.0),
@@ -99,22 +173,136 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         ink: None,
         alpha: 255,
     };
-    // Paint order often matches the side table. Leave a mismatched row
-    // for a later node and use the ordinary lookup for the current node.
     let scene = view.snapshot;
+    // A covered page or a retained scroll can leave almost the whole scene unvisited.
+    // Delay the index until the walk has reached enough nodes to pay for it.
+    let index = std::cell::OnceCell::new();
+    let after = (scene.node_count() / 8).max(128);
+    let mut visited = 0;
     let mut fills = scene.rows::<Paint>().iter().peekable();
-    let sample = &mut |id| {
+    let sample = &mut |id: u32| {
+        visited += 1;
+        if visited == after {
+            index.get_or_init(|| facts(view, id));
+        }
+        if let Some(row) = index.get().and_then(|rows| rows.get(id)) {
+            return (effect(id), row.fill);
+        }
+        // Leave a mismatched row for a later node in the walk.
         let paint = fills
             .next_if(|(&key, _)| key == u64::from(id))
             .map(|(_, row)| row)
             .or_else(|| scene.row::<Paint>(id));
         (effect(id), paint.map(|r| &r.0))
     };
+    #[cfg(feature = "custom-sidebar")]
+    let aside = view
+        .sidebar_host
+        .and_then(|_| view.companion.custom_sidebar());
+    #[cfg(feature = "custom-sidebar")]
+    let main_offset = match (view.sidebar_host, aside) {
+        (Some(sidebar), Some(_)) if !sidebar.separated => {
+            (sidebar.width as i32).min(view.size.0 as i32)
+        }
+        _ => 0,
+    };
+    #[cfg(feature = "custom-sidebar")]
+    let main_from = if main_offset > 0 {
+        Inherited {
+            origin: (main_offset as f32, 0.0),
+            clip: Clip::to(Rect::new(
+                main_offset,
+                0,
+                (view.size.0 as i32 - main_offset).max(0),
+                view.size.1 as i32,
+            )),
+            ..whole
+        }
+    } else {
+        whole
+    };
+    #[cfg(not(feature = "custom-sidebar"))]
+    let main_from = whole;
     lift::<HARDWARE>(&mut out.frame, &[], &mut batch, native);
     for &root in scene.roots() {
         node::<HARDWARE>(
-            view, &mut out, root, whole, false, navigation, native, &mut batch, sample, previous,
+            view, &mut out, root, main_from, false, navigation, native, &mut batch, &index, sample,
+            previous,
         );
+    }
+    #[cfg(feature = "custom-sidebar")]
+    if let (Some(sidebar), Some(aside_id)) = (view.sidebar_host, aside) {
+        if sidebar.width > 0 {
+            let sw = sidebar.width as i32;
+            let sh = if sidebar.height > 0 {
+                sidebar.height as i32
+            } else {
+                view.size.1 as i32
+            };
+            if !sidebar.separated {
+                let grid = native.grid();
+                let pane_w = (sw - 1).max(0);
+                let divider = if palette.dark {
+                    0x3838_3eff
+                } else {
+                    0xe0e0_e0ff
+                };
+                let pane_rect = grid.rect(Rect::new(0, 0, pane_w, sh));
+                let div_rect = grid.rect(Rect::new(pane_w, 0, 1, sh));
+                finish::<HARDWARE>(&mut out.frame, &mut batch, native);
+                if pane_w > 0 {
+                    // Clear to transparent black (0x00000000) so Windows 11 DWM Mica shows through.
+                    out.frame.clear(pane_rect, SQUARE, Clip::to(pane_rect));
+                }
+                out.frame
+                    .fill(div_rect, SQUARE, Clip::to(div_rect), divider);
+                let sidebar_from = Inherited {
+                    palette: palette.at(scene, view.companion, scene.parent(aside_id)),
+                    origin: (0.0, 0.0),
+                    clip: Clip::to(Rect::new(0, 0, pane_w, sh)),
+                    ..whole
+                };
+                node::<HARDWARE>(
+                    view,
+                    &mut out,
+                    aside_id,
+                    sidebar_from,
+                    true,
+                    navigation,
+                    native,
+                    &mut batch,
+                    &index,
+                    sample,
+                    None,
+                );
+            } else if native.separates_sidebar() {
+                // The host draws the pane, so its pixels go nowhere. Its controls and scrollers
+                // still take input with those of the page. Their boxes start at the pane's corner.
+                let page = std::mem::replace(&mut out.frame, Frame::new(0, 0, 0));
+                let sidebar_from = Inherited {
+                    palette: palette.at(scene, view.companion, scene.parent(aside_id)),
+                    origin: (0.0, 0.0),
+                    clip: Clip::to(Rect::new(0, 0, sw, sh)),
+                    ..whole
+                };
+                native.set_sidebar(true);
+                node::<HARDWARE>(
+                    view,
+                    &mut out,
+                    aside_id,
+                    sidebar_from,
+                    true,
+                    navigation,
+                    native,
+                    &mut None,
+                    &index,
+                    sample,
+                    None,
+                );
+                native.set_sidebar(false);
+                out.frame = page;
+            }
+        }
     }
     let dialogs = open_dialogs(view.companion).map(|id| (id, None));
     let menus = menus().map(|m| (m.root.node, Some(m)));
@@ -189,8 +377,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                         ..whole
                     };
                     node::<HARDWARE>(
-                        view, &mut out, id, from, true, navigation, native, &mut batch, sample,
-                        None,
+                        view, &mut out, id, from, true, navigation, native, &mut batch, &index,
+                        sample, None,
                     );
                 }
                 continue;
@@ -212,7 +400,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             ..whole
         };
         node::<HARDWARE>(
-            view, &mut out, id, from, true, navigation, native, &mut batch, sample, None,
+            view, &mut out, id, from, true, navigation, native, &mut batch, &index, sample, None,
         );
     }
     if native.records() {

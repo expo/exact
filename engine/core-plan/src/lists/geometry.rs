@@ -3,7 +3,9 @@ use super::*;
 use exact_core::SmallSort;
 
 fn fixed_height(p: &Plan, id: NodesId) -> bool {
-    style(p, id, StyleId::Height).is_some_and(|b| every_value(p, &b, |v| fixed(v).is_some()))
+    style(p, id, StyleId::Height).is_some_and(|b| {
+        every_value(p, &b, |v| fixed(v).is_some()) || !crate::may_return_unit(p, &b, "")
+    })
 }
 
 fn matching_height_limit(p: &Plan, id: NodesId, limit: StyleId) -> bool {
@@ -83,6 +85,11 @@ fn exact_block_heights<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> Option<
 
 fn absolute(v: &Value) -> bool {
     v.as_str().is_none_or(|s| !s.contains('%'))
+}
+
+/// Whether a value can be a percentage. A computed number cannot.
+fn may_share(p: &Plan, b: &BindingsRow) -> bool {
+    !every_value(p, b, absolute) && crate::may_return_unit(p, b, "")
 }
 
 fn eager_height_value(v: &Value, bases: &[i32]) -> bool {
@@ -622,21 +629,24 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
     count: &mut impl FnMut(String, AdmissionSite),
 ) {
     let across = window && runs_across(p, port);
-    // A child belongs to the same list as its parent. The plan may put the
-    // parent later, in which case follow the remaining ancestors directly.
-    let mut inside = Vec::with_capacity(p.nodes.len());
+    // A child belongs to this list if its parent is the list or belongs to it.
+    // Reuse only the previous 256 answers. Distant or later parents still walk
+    // the enclosing nodes, including parents reached through region arms.
+    let mut below = [false; 256];
     for (i, node) in p.nodes.iter().enumerate() {
         let parent = crate::sites::enclosing_row(p, &node);
         let root = parent == Some(port);
-        let member = root
+        let inside = root
             || parent.is_some_and(|n| {
-                inside
-                    .get(n.0 as usize)
-                    .copied()
-                    .unwrap_or_else(|| ancestors(p, n).any(|a| a == port))
+                let j = n.0 as usize;
+                if j < i && i - j <= below.len() {
+                    below[j % below.len()]
+                } else {
+                    ancestors(p, n).any(|a| a == port)
+                }
             });
-        inside.push(member);
-        if !member {
+        below[i % below.len()] = inside;
+        if !inside {
             continue;
         }
         let id = NodesId(i as u32);
@@ -665,7 +675,7 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
                 // automatic flex row before it gives the engines two answers.
                 Height | MinHeight | MaxHeight
                     if window
-                        && !every_value(p, &b, absolute)
+                        && may_share(p, &b)
                         && ancestors(p, id).take_while(|&n| n != port).find_map(|n| {
                             fixed_height(p, n)
                                 .then_some(false)
@@ -676,6 +686,7 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
                 }
                 Height | MinHeight | MaxHeight
                     if !window
+                        && may_share(p, &b)
                         && !every_value(p, &b, |v| {
                             absolute(v)
                                 || key == Height

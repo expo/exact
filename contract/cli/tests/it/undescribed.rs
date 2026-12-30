@@ -1,6 +1,7 @@
 //! An image without a text alternative and a dialog without a name, found by one rule for every
 //! target (LLP 1172.024 V11).
 
+use crate::folder::Folder;
 use contract::CompileError;
 
 const FORMS: &str = r#"component App:
@@ -52,11 +53,7 @@ const FORMS: &str = r#"component App:
 
 /// What a build for `target` finds, and whether that refuses the app.
 fn found(source: &str, target: Option<&str>) -> (bool, Vec<CompileError>) {
-    // Tests run on threads of one process.
-    let thread = std::thread::current().id();
-    let name = format!("exact-undescribed-{}-{thread:?}", std::process::id());
-    let dir = std::env::temp_dir().join(name);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let profile = contract_lower::Profile::Web;
@@ -64,7 +61,6 @@ fn found(source: &str, target: Option<&str>) -> (bool, Vec<CompileError>) {
         panic!("the app loads for {target:?}");
     };
     let (compiled, mut found) = advised.compiled;
-    std::fs::remove_dir_all(dir).unwrap();
     let refused = compiled.is_err();
     found.extend(compiled.err().unwrap_or_default());
     found.retain(|e| contract_lower::undescribed(&e.id).is_some());

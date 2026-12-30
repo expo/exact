@@ -32,10 +32,16 @@ fn pressed(request: &Request) -> Result<Outcome, Refusal> {
         let message = format!("{package} is not in front on the Android device. Install its development build and open it");
         return Err(refusal(ids::SESSION_NOT_RUNNING, message));
     };
-    let mut line = format!("dumpsys activity {activity} press {}", quoted(target));
+    let mut words = format!("press {}", quoted(target));
     if let Some(name) = name {
-        line.push(' ');
-        line.push_str(&quoted(name));
+        words.push(' ');
+        words.push_str(&quoted(name));
+    }
+    let mut line = format!("dumpsys activity {activity} {words}");
+    // `dumpsys` reads the record's id as hexadecimal, but Android 17 writes it in decimal. An
+    // older id can be all digits too, so ask for both. Only one of them names a record.
+    if let Ok(id) = activity.parse::<u32>() {
+        line.push_str(&format!("; dumpsys activity {id:x} {words}"));
     }
     answered(&shell(&line)?, target, name)?;
     let text = format!("pressed {target} in {package}\n");

@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn maps_selects_a_typed_view_and_refuses_hosts_without_a_provider() {
-    let app = App::new("maps");
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"]}"#,
@@ -121,7 +121,7 @@ component App:
 
 #[test]
 fn a_loop_and_its_conditions_give_a_map_their_children() {
-    let app = App::new("map-loop");
+    let app = App::new();
     let manifest = r#"{"app":{"id":"example.shops","name":"Shops"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#;
     app.write("app.json", manifest);
     fs::create_dir_all(app.0.join("assets")).unwrap();
@@ -204,7 +204,7 @@ component App:
 #[test]
 fn a_map_takes_points_from_a_file() {
     use exact_module_schema::local::maps::Level;
-    let app = App::new("map-points");
+    let app = App::new();
     app.write("app.json", r#"{"app":{"id":"example.shops","name":"Shops"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
     let point = |more: &str| {
         format!(
@@ -274,11 +274,10 @@ component App:
 
 /// The level of the map of an app that shows no points, and whether its plan names their records.
 fn map_without_points(
-    name: &str,
     child: &str,
     target: &str,
 ) -> (exact_module_schema::local::maps::Level, bool) {
-    let app = App::new(name);
+    let app = App::new();
     app.write("app.json", r#"{"app":{"id":"example.shops","name":"Shops"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
     app.write(
         "assets/shops.geojson",
@@ -311,7 +310,7 @@ component App:
 fn points_in_a_branch_that_never_shows_link_no_code() {
     let child = ":\n        if false:\n          map-points src=\"assets/shops.geojson\"";
     for target in ["ios", "macos", "android", "web"] {
-        let (level, _) = map_without_points("map-points-hidden", child, target);
+        let (level, _) = map_without_points(child, target);
         assert_eq!(
             level,
             exact_module_schema::local::maps::Level::Camera,
@@ -322,14 +321,14 @@ fn points_in_a_branch_that_never_shows_link_no_code() {
 
 #[test]
 fn the_word_points_brings_no_records_of_points() {
-    let (_, named) = map_without_points("map-points-word", "", "web");
+    let (_, named) = map_without_points("", "web");
     assert!(!named);
 }
 
 #[test]
 fn maps_draw_a_supplied_position_on_every_provider() {
     use exact_module_schema::local::maps::Level;
-    let app = App::new("map-user");
+    let app = App::new();
     app.write("app.json", r#"{"app":{"id":"example.position","name":"Position"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"https://example.com/style.json"}}}"#);
     let path = app.write(
         "app.contract",
@@ -392,7 +391,7 @@ component Places:
 
 #[test]
 fn a_fallback_to_the_whole_program_links_its_map_layers() {
-    let app = App::new("map-fallback");
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"example.fog","name":"Fog"},"packages":["@exact/maps","@exact/shader"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#,
@@ -424,8 +423,8 @@ component App:
     );
 }
 
-fn conditional_markers(name: &str, declarations: &str, members: &str) {
-    let app = App::new(name);
+fn conditional_markers(declarations: &str, members: &str) {
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"]}"#,
@@ -452,10 +451,10 @@ component App:
 
 #[test]
 fn conditional_markers_with_fn_flat() {
-    conditional_markers("markers-fn", "fn flat(n: number) -> number = n", "");
+    conditional_markers("fn flat(n: number) -> number = n", "");
 }
 
 #[test]
 fn conditional_markers_with_action_flat() {
-    conditional_markers("markers-action", "", "action flat:\n    show = false");
+    conditional_markers("", "action flat:\n    show = false");
 }

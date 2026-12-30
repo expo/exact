@@ -2,7 +2,7 @@
 //! harvest order, ordered with work in proportion to the fruit carried however
 //! many were harvested and sold before.
 
-mod support;
+use crate::support;
 
 use exact_game_core::{data, Game, Input, Present, Read, Registration, Settings};
 use exact_game_core::{Publish, Sim, ViewTick, World};

@@ -99,10 +99,7 @@ pub fn wait(request: &Request) -> Outcome {
             }
             (None, None, None, Some(expression), false) => {
                 return run(request, |r, client| {
-                    let session = match r.host {
-                        Some(_) => contract::CompileSession::new(),
-                        None => selection::compiler(r, client)?,
-                    };
+                    let session = selection::compiler(r, client)?;
                     let until = crate::condition::compile(session, &r.cwd, expression)
                         .map_err(|message| explained(ids::SESSION_REFUSED, message))?;
                     hold(r, client, until, within_ms)

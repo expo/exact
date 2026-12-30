@@ -142,8 +142,11 @@ impl Page<'_> {
         (self.snapshot.role(root) == Some(Role::Menu)).then_some(root)
     }
 
-    fn rows(&self, node: u32, into: &mut Vec<Option<Row>>) {
+    pub(super) fn rows(&self, node: u32, into: &mut Vec<Option<Row>>) {
         for &child in self.snapshot.item(node).map_or(&[][..], |i| &i.children) {
+            if self.hides(child) {
+                continue;
+            }
             let kind = self
                 .snapshot
                 .item(child)
@@ -152,7 +155,7 @@ impl Page<'_> {
             let tag = tag.and_then(|m| m.semantic_tag.as_deref());
             if tag == Some("hr") || self.snapshot.role(child) == Some(Role::Separator) {
                 into.push(None);
-            } else if kind == Some(Kind::Button) {
+            } else if matches!(kind, Some(Kind::Button | Kind::Pressable)) {
                 into.extend(self.row(child).map(Some));
             } else {
                 self.rows(child, into);
@@ -160,12 +163,20 @@ impl Page<'_> {
         }
     }
 
+    fn states(&self, node: u32) -> u32 {
+        let row = self.snapshot.row::<Authored>(node);
+        row.map_or(0, |(authored, _)| authored.state)
+    }
+
+    fn hides(&self, node: u32) -> bool {
+        self.states(node) & (state::HIDDEN | state::DISPLAYNONE) != 0
+    }
+
     fn row(&self, node: u32) -> Option<Row> {
-        let states = self.snapshot.row::<Authored>(node);
-        let states = states.map_or(0, |(authored, _)| authored.state);
-        if states & (state::HIDDEN | state::DISPLAYNONE) != 0 {
+        if self.hides(node) {
             return None;
         }
+        let states = self.states(node);
         let item = self.snapshot.item(node)?.node;
         let inert = self.companion.authored_inert(self.snapshot, node);
         Some(Row {
@@ -247,7 +258,10 @@ impl<
             let source = self.companion.nodes.get(id)?.image_source.as_deref()?;
             match source.strip_prefix("symbol:") {
                 Some(name) => draw(Subject::Symbol(name)),
-                None => self.picture(source).map(|_| Face::Given(source.into())),
+                None => {
+                    let picture = self.picture(source)?;
+                    (!picture.pixels.is_empty()).then(|| Face::Given(source.into()))
+                }
             }
         })
     }

@@ -34,8 +34,8 @@ const gated = resource.replace('tab start "/"', 'tab start "/" render=request')
 export const kinds = {plain, routed, split: request, deferred, resource};
 
 export function publications(shapes, referencePublisher) {
-  const work = mkdtempSync(join(tmpdir(), 'web-adoption-'));
   const publisher = referencePublisher ?? webPublisher();
+  const work = mkdtempSync(join(tmpdir(), 'web-adoption-'));
   const dirs = new Map();
   try {
     const members = readFileSync(join(import.meta.dir,'../fixtures/covered-request.contract'),'utf8');

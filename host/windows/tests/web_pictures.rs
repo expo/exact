@@ -230,3 +230,32 @@ fn signing_out_takes_the_pictures_of_a_source_away() {
     window.press("leave");
     assert_eq!((window.held(), window.drawn()), (0, 0));
 }
+
+#[cfg(not(all(windows, feature = "uniform")))]
+#[test]
+fn queued_thumbnails_share_a_frame_and_a_late_answer_gets_the_next() {
+    let (origin, go, _paths) = serve(still());
+    let source = GRID
+        .replace("ORIGIN", &origin)
+        .replace("range(10)", "range(11)")
+        .replace("width=20 height=20", "width=4 height=4");
+    let Window(mut display, ready) = Window::load(&source);
+    let answer = || {
+        go.send(()).unwrap();
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    };
+    for _ in 0..10 {
+        answer();
+    }
+    let mut frames = Vec::new();
+    display
+        .dispatch(Input::Tick, |frame, _| {
+            frames.push(frame.pixels.iter().filter(|p| **p == 0xffd02010).count());
+            if frames.len() == 1 {
+                answer();
+            }
+            Ok(frame)
+        })
+        .unwrap();
+    assert_eq!(frames, [160, 176]);
+}

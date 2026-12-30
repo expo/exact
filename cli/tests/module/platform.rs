@@ -248,7 +248,8 @@ fn reading_editor_links_only_when_selected() {
         selected.surface.entries.first().unwrap().symbol_name,
         "reading-editor"
     );
-    for host in ["macos", "android", "linux", "windows", "web"] {
+    assert_eq!(release(app, "macos").surface.entries.len(), 1);
+    for host in ["android", "linux", "windows", "web"] {
         let out = run(app, &format!("check {host}"));
         assert!(
             out.findings.iter().any(|finding| {
@@ -262,4 +263,53 @@ fn reading_editor_links_only_when_selected() {
             out.findings
         );
     }
+}
+
+#[test]
+fn screenshots_need_both_grants_and_a_windows_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let manifest = app.join("app.json");
+    let read = "fs.read app:/data/shot.png";
+    let create = "fs.write screenshots:/";
+    let mut config = json!({
+        "app":{"id":"dev.exact.shot","name":"Shot"}, "grants":[read, create]
+    });
+    fs::write(&manifest, config.to_string()).unwrap();
+    let out = run(app, "module install screenshots");
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let guide = include_str!("../../../docs/site/pages/platforms/windows.md");
+    let page = guide
+        .split("```contract\n")
+        .find(|block| block.starts_with("use saveScreenshot "))
+        .unwrap();
+    fs::write(app.join("app.contract"), page.split_once("```").unwrap().0).unwrap();
+    let out = run(app, "check windows");
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    let out = run(app, "check linux");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("screenshots")),
+        "{out:?}"
+    );
+    config["packages"] = json!(["local/screenshots"]);
+    for (grant, missing) in [(read, create), (create, "fs.read")] {
+        config["grants"] = json!([grant]);
+        fs::write(&manifest, config.to_string()).unwrap();
+        let out = run(app, "check windows");
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(missing)),
+            "{out:?}"
+        );
+    }
+
+    // A local module can have the same name and serve another purpose.
+    for file in ["app.contract", "modules/screenshots/module.contract"] {
+        let file = app.join(file);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(file, text.replace("saveScreenshot", "exportImage")).unwrap();
+    }
+    let out = run(app, "check windows");
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
 }

@@ -12,6 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "native_bar_identifiers/first_tab.rs"]
+mod first_tab;
 #[path = "native_bar_identifiers/holds.rs"]
 mod holds;
 #[path = "native_bar_identifiers/menus.rs"]
@@ -403,6 +405,7 @@ fn bar_identifiers() -> (Probe, Probe) {
         &root.join("apple/tabs/SeparateTab.swift"),
         &root.join("apple/title/BackTitle.swift"),
         &root.join("apple/swift/ContextClick.swift"),
+        &root.join("apple/pointer/TouchFacts.swift"),
         &root.join("apple/tool/tests/navigation/BarStandIns.swift"),
         &root.join("apple/tool/tests/navigation/BarIdentifiers.swift"),
     ];

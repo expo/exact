@@ -69,6 +69,8 @@ pub enum WindowEvent {
     Inspector(u64, ContentOwnerId, bool),
     #[cfg(exact_mac_split_resize)]
     SplitWidth(u32, u32),
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    AnswerDeparture(u64, DepartureAnswer),
     #[cfg(any(exact_host_appkit, test))]
     Column(
         ContentOwnerId,
@@ -77,6 +79,8 @@ pub enum WindowEvent {
     ),
     #[cfg(exact_host_appkit)]
     TextScale(f32),
+    #[cfg(any(exact_host_appkit, test))]
+    WindowCorners([f32; 4], [f32; 4]),
     /// The host applies list placement requests, at this many points per
     /// physical pixel (LLP 1172.002.001).
     #[cfg(exact_host_appkit)]
@@ -1020,6 +1024,14 @@ where
         self.window(event, Admission::ReserveOrWake)
     }
 
+    #[cfg(all(exact_host_appkit, exact_leave_reply))]
+    pub fn answer_departure(&self, ticket: u64, answer: DepartureAnswer) -> Enqueued {
+        self.window(
+            WindowEvent::AnswerDeparture(ticket, answer),
+            Admission::ReserveSettlement,
+        )
+    }
+
     #[cfg(exact_mac_split_resize)]
     pub fn set_split_width(&self, route: u32, width: u32) -> Enqueued {
         self.window(
@@ -1044,6 +1056,14 @@ where
     ) -> Enqueued {
         let event = WindowEvent::Column(owner, sample, Box::new((geometry, frames)));
         self.window(event, Admission::ReserveOrWake)
+    }
+
+    #[cfg(any(exact_host_appkit, test))]
+    pub fn set_window_corners(&self, frame: [f32; 4], radii: [f32; 4]) -> Enqueued {
+        self.window(
+            WindowEvent::WindowCorners(frame, radii),
+            Admission::ReserveSettlement,
+        )
     }
 
     pub fn resize_with_insets(&self, viewport: Viewport, insets: SafeAreaInsets) -> Enqueued {

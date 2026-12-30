@@ -71,7 +71,7 @@ pub(super) fn admit_hatches(
     .into_iter()
     .filter_map(|(used, name)| used.then_some(name))
     .collect();
-    if hatches.is_empty() {
+    if sdk.is_empty() || hatches.is_empty() {
         return Ok(());
     }
     let (major, minor) = sdk_version(sdk)?;
@@ -166,7 +166,7 @@ impl SwiftFiles for Vec<PathBuf> {
     fn sdk_swift(&mut self, enabled: bool, source: &str, sdk: &str) -> Result<()> {
         let since = SDK_SOURCES.iter().find(|(name, _)| *name == source);
         let (_, since) = since.ok_or("a source that needs an SDK is in SDK_SOURCES")?;
-        if enabled && sdk_version(sdk)? >= *since {
+        if enabled && !sdk.is_empty() && sdk_version(sdk)? >= *since {
             self.push(root().join(format!("apple/{source}.swift")));
         }
         Ok(())
@@ -180,6 +180,7 @@ impl SwiftFiles for Vec<PathBuf> {
     fn element_actions(&mut self) {
         let writers = [
             "AccessActions.swift",
+            "ListMenu.swift",
             "ReorderGesture.swift",
             "SwipeActions.swift",
         ];

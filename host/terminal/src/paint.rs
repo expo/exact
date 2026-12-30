@@ -154,17 +154,8 @@ pub fn paint(
     let dy = top as f32 * ROW;
 
     // Collect open modal node IDs in the exact opening order recorded by CoreEngine.
-    let mut modal_nodes: Vec<u32> = Vec::new();
-    for modal_id in &ctx.companion.open_modals {
-        if let Some((&node_id, _)) = ctx
-            .companion
-            .nodes
-            .iter()
-            .find(|(_, m)| m.id.as_deref() == Some(modal_id.as_str()))
-        {
-            modal_nodes.push(node_id);
-        }
-    }
+    let open = ctx.companion.open_modals.iter();
+    let modal_nodes: Vec<u32> = open.filter_map(|id| ctx.companion.dialog(id)).collect();
 
     for &root in roots {
         paint_node(
@@ -575,6 +566,7 @@ fn paint_text(
 
     let link_id = meta
         .and_then(|m| m.href.as_deref())
+        .filter(|_| !inert(ctx.snapshot, ctx.companion, node_id))
         .map(|url| out.grid.link(url))
         .unwrap_or(0);
 
@@ -590,19 +582,26 @@ fn paint_text(
         link: link_id,
     };
 
+    let limit = (!no_wrap).then(|| columns(rect.w as f32 * COLUMN).max(1));
+
     // The engine read the Markdown source. `text` is what it shows (LLP 1211 D4).
     #[cfg(feature = "markdown")]
     if let Some(markdown) = ctx.companion.markdown.get(&node_id) {
         let pieces = markdown.pieces();
-        paint_markdown_text(ctx, out, node_id, &pieces, rect, clip, base_style, no_wrap);
+        paint_markdown_text(
+            ctx,
+            out,
+            node_id,
+            &pieces,
+            rect,
+            clip,
+            base_style,
+            limit,
+            preserve_ws,
+        );
         return;
     }
 
-    let limit = if no_wrap {
-        None
-    } else {
-        Some(columns(rect.w as f32 * COLUMN).max(1))
-    };
     let lines = rows(text, limit, preserve_ws);
     for (cy, (start, row, cols)) in (rect.y..clip.y + clip.h).zip(lines) {
         if cy < clip.y {
@@ -642,7 +641,8 @@ fn paint_markdown_text(
     rect: CellRect,
     clip: CellRect,
     base: Style,
-    no_wrap: bool,
+    limit: Option<usize>,
+    preserve_ws: bool,
 ) {
     let code_rgb = if ctx.dark {
         Rgb(229, 192, 123)
@@ -654,6 +654,7 @@ fn paint_markdown_text(
     } else {
         Rgb(0, 95, 175)
     };
+    let inert = inert(ctx.snapshot, ctx.companion, node_id);
     // Flatten visible text and per-byte style table.
     let mut flat = String::new();
     let mut byte_styles: Vec<(usize, usize, Style, Option<&str>)> = Vec::new();
@@ -687,21 +688,18 @@ fn paint_markdown_text(
             }
             exact_markdown::Role::Ink => {}
         }
-        let href = (!piece.href.is_empty()).then_some(piece.href.as_str());
-        if let Some(url) = href {
+        let mut href = None;
+        if !piece.href.is_empty() {
             st.fg = Some(link_rgb);
             st.underline = true;
-            st.link = out.grid.link(url);
+            // The terminal itself also opens a link that a cell names.
+            href = (!inert).then_some(piece.href.as_str());
+            st.link = href.map_or(0, |url| out.grid.link(url));
         }
         byte_styles.push((start, end, st, href));
     }
 
-    let limit = if no_wrap {
-        None
-    } else {
-        Some(rect.w.max(1) as usize)
-    };
-    let lines = rows(&flat, limit, false);
+    let lines = rows(&flat, limit, preserve_ws);
     let mut style_idx = 0usize;
     for (cy, (start, row, _)) in (rect.y..clip.y + clip.h).zip(lines) {
         if cy < clip.y {

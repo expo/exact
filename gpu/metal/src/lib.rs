@@ -16,7 +16,9 @@ macro_rules! is_seeded {
 }
 mod archive;
 mod atlas;
+mod clear;
 mod compute;
+mod direct;
 mod feedback;
 mod ffi;
 pub use ffi::{LayerMemory, raise_frame_thread};
@@ -29,6 +31,8 @@ pub use indirect::CountedDrawPath;
 mod pipeline_cache;
 mod planner;
 mod prepared;
+mod shared;
+pub use shared::{SharedFrame, SharedTarget};
 mod submission;
 pub use submission::MetalSubmission;
 mod mesh;

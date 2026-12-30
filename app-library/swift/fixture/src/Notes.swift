@@ -17,6 +17,10 @@ private let sourceNames = [
   "addThenCrash",
   "signOut",
   "reading",
+  "fanOut",
+  "spawnWork",
+  "makeTable",
+  "echoTable",
 ]
 
 /// A Swift trap ends the process rather than failing only the library, so `crash` and
@@ -160,6 +164,54 @@ private final class Notes: App {
     case ("signOut", 0, 0):
       try ExactApp.reopen()
       return .unit
+
+    case ("fanOut", 1, 0):
+      guard case .number(let n) = args[0] else {
+        throw ExactError.code("E_ARGUMENTS", source)
+      }
+      let count = Int(n)
+      let ok = try await withThrowingTaskGroup(of: Int.self) { group in
+        for _ in 0..<count {
+          group.addTask {
+            let reply = try await HTTP.get(notesURL).timeout(milliseconds: 2500).send()
+            return reply.status == 200 ? 1 : 0
+          }
+        }
+        var sum = 0
+        for try await one in group {
+          sum += one
+        }
+        return sum
+      }
+      return .number(Double(ok))
+
+    case ("spawnWork", 0, 0):
+      try ExactApp.spawn {
+        _ = try? await HTTP.get("https://notes.test/bg").noTimeout().send()
+      }
+      return try answer(try await HTTP.get("https://notes.test/fg").send())
+
+    case ("makeTable", 1, 0):
+      guard case .number(let size) = args[0] else {
+        throw ExactError.code("E_ARGUMENTS", source)
+      }
+      let len = Int(size)
+      var bytes = [UInt8](repeating: 0, count: len)
+      for i in 0..<len {
+        bytes[i] = UInt8(i % 251)
+      }
+      return .table(bytes)
+
+    case ("echoTable", 1, 1):
+      guard case .number(let across) = args[0] else {
+        throw ExactError.code("E_ARGUMENTS", source)
+      }
+      if across == 0 {
+        return .passThrough(tables[0])
+      }
+      let kept = try await tables[0].keep()
+      _ = try await HTTP.get(notesURL).send()
+      return .passThrough(kept)
 
     default:
       throw ExactError.code("E_ARGUMENTS", source)

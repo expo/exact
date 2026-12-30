@@ -30,13 +30,14 @@ pub(super) fn embed(
     packages: &local::Packages,
     contents: &Path,
     config: &MacosAppConfig,
-    (groups, group): (&[&str], Option<&str>),
+    group: Option<&str>,
     sdk: &str,
     (work, stage): (&Path, &Path),
     options: &MacosBuildOptions,
-) -> Result<Option<PathBuf>, String> {
+    app_code: Option<&exact_apple_tool::build::app_code::Build<'_>>,
+) -> Result<(), String> {
     let Some(widgets) = packages.mac_widgets.as_deref() else {
-        return Ok(None);
+        return Ok(());
     };
     let triple = swift_target_triple(&config.minimum_os);
     let driver = swift_driver(&triple, sdk);
@@ -65,7 +66,7 @@ pub(super) fn embed(
     info.push_str("<key>NSExtension</key><dict><key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string></dict></dict></plist>");
     fs::write(root.join("Info.plist"), info).map_err(|e| e.to_string())?;
     let generated = work.join("widgets");
-    let (mut args, choices, groups) = match widgets {
+    let (mut args, choices) = match widgets {
         local::MacWidgets::Own(files) => {
             files
                 .copy_resources(&resources)
@@ -96,7 +97,7 @@ pub(super) fn embed(
                 "ExactWidgets",
             ]));
             args.extend(path_args(files.swift.clone()));
-            (args, false, groups)
+            (args, false)
         }
         local::MacWidgets::Declared(declared) => {
             let (mut args, choices) = declared.module(&generated, &resources, sdk, &triple)?;
@@ -118,7 +119,7 @@ pub(super) fn embed(
                 args.extend(path_args([
                     exact_apple_tool::root().join("apple/widget/WidgetRefresh.swift")
                 ]));
-            } else {
+            } else if !declared.has_library_refresh() {
                 swift.push_str("import Foundation\nfunc refreshWidget(_: String, at: Date) -> String? { nil }\n");
             }
             fs::write(&settings, swift).map_err(|e| e.to_string())?;
@@ -128,14 +129,21 @@ pub(super) fn embed(
                 options.release,
                 declared.has_refresh(),
                 declared.requires_secrets(),
+                declared.has_library_refresh(),
+                declared.library_http(),
             )
             .map_err(|e| e.to_string())?;
             args.extend(path_args([settings, archive]));
+            if declared.has_library_refresh() {
+                let code =
+                    app_code.ok_or("missing compiled app code build for Mac widget extension")?;
+                args.extend(path_args(code.objects(options.release)?));
+            }
             args.extend(strings(&["-Xlinker", "-dead_strip"]));
             if group.is_some() {
                 reload_library(contents, driver, work)?;
             }
-            (args, choices, group.as_slice())
+            (args, choices)
         }
     };
     args.push("-application-extension".into());
@@ -165,15 +173,49 @@ pub(super) fn embed(
         .map_err(|e| format!("collect widget symbols: {e}"))?;
         run_tool!("strip", "-S", "-x", bin.join("ExactWidgets") => "strip widget extension")?;
     }
+    Ok(())
+}
+
+pub(super) fn shared_groups<'a>(
+    packages: &local::Packages,
+    groups: &'a [&'a str],
+    generated: &'a Option<&'a str>,
+) -> &'a [&'a str] {
+    match packages.mac_widgets.as_deref() {
+        Some(local::MacWidgets::Own(_)) => groups,
+        Some(local::MacWidgets::Declared(_)) => generated.as_slice(),
+        None => &[],
+    }
+}
+
+pub(super) fn entitlements(
+    packages: &local::Packages,
+    contents: &Path,
+    config: &MacosAppConfig,
+    groups: &[&str],
+    group: Option<&str>,
+    stage: &Path,
+    options: &MacosBuildOptions,
+) -> Result<Option<PathBuf>, String> {
+    if packages.mac_widgets.is_none() {
+        return Ok(None);
+    }
+    let groups = shared_groups(packages, groups, &group);
+    let id = format!("{}.widgets", config.bundle_id);
     let mut grants = local::Packages::default();
     grants.entitlements.insert("com.apple.security.app-sandbox");
     let authenticated = packages
         .declared_widgets()
         .is_some_and(|w| w.requires_secrets());
-    if authenticated {
+    let library_http = packages
+        .declared_widgets()
+        .is_some_and(|w| w.library_http());
+    if authenticated || library_http {
         grants
             .entitlements
             .insert("com.apple.security.network.client");
+    }
+    if authenticated {
         // The Apple HTTP sender connects URLSession to a single-use loopback relay.
         grants
             .entitlements
@@ -187,10 +229,11 @@ pub(super) fn embed(
         authenticated.then_some(config.bundle_id.as_str()),
     );
     let path = if options.unsigned {
-        resources.join("ExactWidgets.entitlements")
+        contents.join("PlugIns/ExactWidgets.appex/Contents/Resources/ExactWidgets.entitlements")
     } else {
-        work.join("ExactWidgets.entitlements")
+        stage.join("ExactWidgets.entitlements")
     };
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     fs::write(&path, plist).map_err(|e| e.to_string())?;
     Ok((!options.unsigned).then_some(path))
 }

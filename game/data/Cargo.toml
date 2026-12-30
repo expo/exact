@@ -1,5 +1,7 @@
 [package]
 name = "exact-game-data"
+# Add new suites to tests/all.rs. Keep allocator and cfg-gated suites separate.
+autotests = false
 description = "The canonical binary form of a value: its encoding, its decoding and its description."
 edition.workspace = true
 version.workspace = true
@@ -7,3 +9,15 @@ license.workspace = true
 
 [dev-dependencies]
 exact-game-core.workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "nested"
+path = "tests/nested.rs"
+
+[[test]]
+name = "skip"
+path = "tests/skip.rs"

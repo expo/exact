@@ -335,10 +335,43 @@ fn a_late_background_reply_ends_before_the_next_alt_chord() {
         assert_eq!(
             Decoder::new().feed(input.as_bytes()),
             [
+                TermInput::Background { dark: true },
                 TermInput::Key(Key::Chord("Alt+\\".into())),
                 TermInput::Key(Key::Char('c')),
             ]
         );
+    }
+}
+
+#[test]
+fn a_background_reply_is_dark_or_light() {
+    for (reply, expected) in [
+        ("11;rgb:ffff/ffff/ffff", Some(false)),
+        ("11;rgb:fd/f6/e3", Some(false)),
+        ("11;rgb:0/0/0", Some(true)),
+        ("11;rgb:0000/0000/ffff", Some(true)),
+        ("11;rgb:ffff/ffff", None),
+        ("11;rgb:ffff/ffff/ffff/ffff", None),
+        ("11;rgb:/ff/ff", None),
+        ("11;?", None),
+        ("10;rgb:ffff/ffff/ffff", None),
+    ] {
+        let expected: Vec<_> = (expected.map(|dark| TermInput::Background { dark }))
+            .into_iter()
+            .collect();
+        let reply = format!("\x1b]{reply}\x07");
+        // The reply can come in two reads.
+        for split in 0..reply.len() {
+            let mut decoder = Decoder::new();
+            let mut events = decoder.feed(&reply.as_bytes()[..split]);
+            events.extend(decoder.feed(&reply.as_bytes()[split..]));
+            assert_eq!(events, expected, "{reply:?} split at byte {split}");
+        }
+        let pasted = format!("\x1b[200~{reply}\x1b[201~");
+        let events = Decoder::new().feed(pasted.as_bytes());
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, TermInput::Background { .. })));
     }
 }
 

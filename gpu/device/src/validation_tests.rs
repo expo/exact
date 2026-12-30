@@ -1071,14 +1071,7 @@ fn indexed_bind_group_layout_and_pass_reads_validate_large_inputs() {
     let mut v = Validator {
         table: TableView {
             base: &table_for_draw,
-            changes: ResourceChanges {
-                generation: 1,
-                entries: BTreeMap::new(),
-                #[cfg(debug_assertions)]
-                visited: std::cell::Cell::new(0),
-                #[cfg(debug_assertions)]
-                kept: std::cell::Cell::new(0),
-            },
+            changes: table_for_draw.unchanged(),
             skip_bounds: false,
         },
         frame: &empty_frame,

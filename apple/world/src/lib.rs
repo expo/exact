@@ -957,6 +957,10 @@ impl WorldSession {
 
     /// Updates visibility from `didMoveToWindow`.
     pub fn set_visible(&self, visible: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if !visible {
+            self.link.release_keys();
+        }
         if let Some(audio) = self.audio_output() {
             audio.set_pause_bit(exact_game_host::PAUSE_HIDDEN, !visible);
         }
@@ -967,6 +971,10 @@ impl WorldSession {
     /// Suspends or resumes simulation stepping on app lifecycle edges. A
     /// suspension saves (A14).
     pub fn set_suspended(&self, suspended: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if suspended {
+            self.link.release_keys();
+        }
         if let Some(audio) = self.audio_output() {
             audio.set_pause_bit(exact_game_host::PAUSE_INTERRUPTED, suspended);
         }
@@ -981,6 +989,10 @@ impl WorldSession {
 
     /// Posts a scene or window focus change in device input order.
     pub fn set_focus(&self, focused: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if !focused {
+            self.link.release_keys();
+        }
         let at = self.clocks.monotonic();
         let wall = self.clocks.wall();
         self.handle().focus(at, wall, focused).is_ok()

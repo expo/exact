@@ -1,6 +1,7 @@
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {foreignForms} from './support/foreign-forms.mjs';
 import {doubled, heading, press, prose, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
 const {publish, published, holdScripts, newPage} = publishedPages();
@@ -930,35 +931,28 @@ component Detail:
 
 const storefront = readFileSync(join(import.meta.dir, 'fixtures/storefront/app.contract'), 'utf8');
 for (const path of ['/', '/order']) {
-  published(`a form can post before the first action on ${path}`, 'post-form', storefront, path, async page => {
-    const posted = page.waitForRequest(request => request.method() === 'POST');
-    await page.evaluate(() => {
-      const form = document.createElement('form');
-      form.action = '/catering';
-      form.innerHTML = '<button formmethod="post" name="order" value="one">Send</button>';
-      document.body.append(form);
-    });
-    await page.getByRole('button', {name: 'Send', exact: true}).click();
-    expect((await posted).postData()).toBe('order=one');
-  });
-  published(`a label outside a form can post it before the first action on ${path}`, 'post-label-form',
+  published(`a press posts a form of another script before the first action on ${path}`, 'post-foreign-form',
     storefront, path, async page => {
       const address = page.url();
-      for (const markup of [
-        '<label for="send">Label</label><form action="/catering"><button id="send" formmethod="post" name="order" value="one">Send</button></form>',
-        '<form id="order" action="/catering" method="post"></form><label>Label <button form="order" name="order" value="one">Send</button></label>',
-        '<form id="order" action="/catering"></form><label>Label <button form="order" formmethod="post" name="order" value="one">Send</button></label>',
-      ]) {
+      for (const {press, markup} of foreignForms) {
         await page.goto(address);
         const posts = [], posted = page.waitForRequest(request => request.method() === 'POST');
         page.on('request', request => request.method() === 'POST' && posts.push(request.postData()));
         await page.evaluate(markup => document.body.insertAdjacentHTML('beforeend', markup), markup);
-        await page.getByText('Label').click({position: {x: 2, y: 2}});
+        await page.getByText(press, {exact: press === 'Send'}).click({position: {x: 2, y: 2}});
         await posted;
         await page.waitForLoadState();
         expect(posts, markup).toEqual(['order=one']);
         page.removeAllListeners('request');
       }
+    });
+  published(`a form that names the GET method opens its address before the first action on ${path}`, 'get-form',
+    storefront, path, async page => {
+      await page.evaluate(() => document.body.insertAdjacentHTML('beforeend',
+        '<form action="/catering" method="get"><button>Send</button></form>'));
+      await page.getByRole('button', {name: 'Send', exact: true}).click({noWaitAfter: true});
+      await page.getByText('Catering Packages', {exact: true}).waitFor();
+      expect(new URL(page.url()).pathname).toBe('/catering');
     });
   published(`Enter in a field can post through a button before the first action on ${path}`, 'post-field-form',
     storefront, path, async page => {
@@ -1460,3 +1454,29 @@ published('a password field shows its text and keeps its value and selection',
     await field.press('Enter');
     await page.getByText('Signed in').waitFor();
   });
+
+published('each call of a component draws its own shapes and redraws them alone', 'shared-drawing', `component App:
+  view:
+    column:
+      Dial(name="First", size=4)
+      Dial(name="Second", size=8)
+component Dial(name: string, size: number):
+  state n = 0
+  action more:
+    n = n + 1
+  view:
+    row:
+      button name press=more
+      svg width=20 height=20 viewBox="0 0 20 20" aria-hidden=true:
+        circle cx=10 cy=10 r=size + n
+        if n > 0:
+          rect x=0 y=0 width=size height=2
+`, '/', async page => {
+  const shapes = () => page.evaluate(() => [...document.querySelectorAll('svg')].map(drawing =>
+    [...drawing.children].map(shape => [shape.localName, shape.getBoundingClientRect().width])));
+  expect(await shapes()).toEqual([[['circle', 8]], [['circle', 16]]]);
+  await press(page, 'Second');
+  expect(await shapes()).toEqual([[['circle', 8]], [['circle', 18], ['rect', 8]]]);
+  await press(page, 'First');
+  expect(await shapes()).toEqual([[['circle', 10], ['rect', 4]], [['circle', 18], ['rect', 8]]]);
+});

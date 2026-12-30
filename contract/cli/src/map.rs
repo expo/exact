@@ -26,7 +26,9 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub use admission_sites::{binding_declarations, by_message, cache_only_image, unheeded_uses};
+pub use admission_sites::{
+    binding_declarations, by_message, cache_only_image, unheeded_uses, WRITING_MODE_REPAIR,
+};
 pub(crate) use admission_sites::{check_saved_host_support, reorder_refusals};
 pub use component_locations::ComponentLocations;
 pub use development_table::{DevelopmentLocation, DevelopmentTable};
@@ -212,6 +214,27 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 }
 
 impl SourceMap {
+    /// The selected example's environment stays out of the app plan.
+    pub fn preview_launch(&self) -> Option<&crate::previews::PreviewLaunch> {
+        self.sources.preview.as_deref()
+    }
+
+    /// Swift fixture selected for a native preview. Never encoded in the plan.
+    pub fn preview_setup(&self) -> Option<&str> {
+        self.preview_launch()?.setup()
+    }
+
+    /// Contract file, line and column of the selected setup option.
+    pub fn preview_setup_location(&self) -> Option<String> {
+        let (_, span) = self.preview_launch()?.setup.as_deref()?;
+        Some(format!(
+            "{}:{}:{}",
+            self.sources.path(*span).display(),
+            span.line,
+            span.col
+        ))
+    }
+
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
     }
@@ -412,11 +435,11 @@ impl SourceMap {
         if !needed_locally && !retain {
             return Ok(None);
         }
-        let text = crate::typescript_exporting(
-            widget_plan.as_ref().unwrap_or(plan),
-            exports.as_deref(),
-            rust_sources,
-        )?;
+        let plan = widget_plan.as_ref().unwrap_or(plan);
+        let mut text = crate::typescript_exporting(plan, exports.as_deref(), rust_sources)?;
+        if let Some((manifest, _)) = self.admitted_manifest() {
+            manifest.declare_actor_reads(plan, &mut text);
+        }
         Ok(Some(PublicationDeclarations {
             text,
             replay: retain,
@@ -438,15 +461,24 @@ impl SourceMap {
         }
     }
 
-    /// The app files that `plan` can share on `host`, once that host delivers files.
+    fn shares_files_on(&self, plan: &exact_plan::Plan, host: &str) -> bool {
+        self.sites
+            .share_files
+            .keys()
+            .any(|&call| !skips_share(plan, call, host, true))
+    }
+
+    /// The app files that `plan` can share or preview on `host`.
     /// Drag and upload grants are separate.
     pub fn share_reads(&self, plan: &exact_plan::Plan, host: &str) -> exact_grants::GrantSet {
-        let mut calls = self.sites.share_files.keys();
+        if matches!(host, "ios" | "macos") && self.collection.is_some() {
+            return Default::default();
+        }
         let manifest = self.sources.manifest.as_ref();
         manifest
             .filter(|_| {
                 matches!(host, "ios" | "windows") && !self.sites.shown_files.is_empty()
-                    || calls.any(|&call| !skips_share(plan, call, host, true))
+                    || self.shares_files_on(plan, host)
             })
             .map_or_else(Default::default, |m| crate::grants::share(m))
     }
@@ -711,6 +743,15 @@ impl SourceMap {
             out.push(b'}');
         }
         out.push(b'}');
+    }
+
+    pub(crate) fn motion_game(&self, action: exact_plan::ActionsId, pc: usize) -> bool {
+        let Some(canvas) = self.sites.motion_canvases.get(&(action, pc)) else {
+            return false;
+        };
+        self.admitted_manifest()
+            .and_then(|(manifest, _)| manifest.json["worlds"][canvas].as_str())
+            .is_some_and(|package| !package.trim().is_empty())
     }
 
     /// The authored command or send source at an offset in this action's bytecode.

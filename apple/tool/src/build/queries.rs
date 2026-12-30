@@ -1,4 +1,4 @@
-//! The same data source answers resource calls on the Apple session worker and in a carrier.
+//! The same data source answers resources and mutations on the Apple session worker and in a carrier.
 use super::*;
 use exact_engine_carrier::{live, Generated, Inputs};
 use std::process::Command;
@@ -7,10 +7,15 @@ pub use live::Selection;
 
 pub const MAC_STANDALONE: &str = "Live queries from rust.module.package need a standalone macOS build. Run `exact build macos` from source without a host pack.";
 
-pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release. Sign device bundles separately.";
+pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build with the direct profile. Build from source without a host pack. Add `--release` for an unsigned release.";
 
 /// The crate that answers live queries. One in `rust/` has fixed answers instead.
+/// A drawing-only crate (`export_draw!` without `export!`) beside compiled app code draws its
+/// canvas without answering data queries.
 pub fn package<'a>(app: &Path, manifest: &'a contract::Manifest) -> Option<&'a str> {
+    if app_code::file(app).is_some() && app_code::drawing_only_module(app) {
+        return None;
+    }
     let package = manifest.json.pointer("/rust/module/package")?.as_str()?;
     unanswered(app).then_some(package)
 }
@@ -33,16 +38,11 @@ pub fn ios(
                 .into(),
         );
     }
-    select(app, name, plan, origin).map(Box::new).map(Some)
+    select(app, name, origin).map(Box::new).map(Some)
 }
 
-pub fn select(
-    app: &Path,
-    package: &str,
-    plan: &exact_plan::Plan,
-    origin: bool,
-) -> std::result::Result<Selection, String> {
-    let mut selected = live::resource_queries(app, package, plan, origin)?;
+pub fn select(app: &Path, package: &str, origin: bool) -> std::result::Result<Selection, String> {
+    let mut selected = live::admit(app, package, origin)?;
     selected.grants = contract::data_grants(app)?;
     Ok(selected)
 }
@@ -192,7 +192,7 @@ mod tests {
                 "data/src/lib.rs",
                 &format!("fn grants(&self) -> &str {{\n    {grants}\n}}\n"),
             );
-            select(&app, "keeps-logic", &plan, false)
+            select(&app, "keeps-logic", false)
         };
         let keeps = select("\"secret.keep token\"").unwrap();
         assert!(open(&keeps).contains("KeptQueries::of_app(\"secret.keep token\", "));

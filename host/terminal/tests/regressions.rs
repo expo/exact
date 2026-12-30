@@ -1165,3 +1165,82 @@ fn a_markdown_text_draws_its_styles_and_reads_its_source_once() {
     host.handle_key(Key::Char('t')).unwrap();
     assert!(!bold(&mut host, 2));
 }
+
+#[test]
+fn a_markdown_link_in_an_inert_part_takes_no_click() {
+    let src = r##"component App
+  state off = true
+  action toggle
+    off = !off
+  view
+    column
+      button press=toggle aria-keyshortcuts="t"
+        text "t"
+      column inert=off
+        text "[Go](https://example.org/)" markup="markdown"
+"##;
+    let mut host = Host::boot(compile_terminal(src), "/", (), (), Mode::Fullscreen, 40, 4).unwrap();
+    let mut vt = Vt::new(&host);
+    // The terminal opens a link that a cell names without asking the host.
+    assert!(!vt.render(&mut host).contains("example.org"));
+    let click = MouseEvent {
+        kind: MouseKind::Down,
+        col: 0,
+        row: 1,
+    };
+    host.handle_mouse(click).unwrap();
+    assert!(host.opened_urls.is_empty());
+    host.handle_key(Key::Char('t')).unwrap();
+    assert!(vt.render(&mut host).contains("example.org"));
+    host.handle_mouse(click).unwrap();
+    assert_eq!(host.opened_urls, ["https://example.org/"]);
+}
+
+#[test]
+fn a_markdown_text_breaks_into_the_rows_of_the_same_plain_text() {
+    // The width is 8 columns, and "End" shows where layout ends the text.
+    let rows = |words: &str, space: &str, markup: &str| {
+        let src = format!(
+            r#"component App
+  view
+    column width="8ch"
+      text "{words}" {markup} white-space="{space}"
+      text "End"
+"#
+        );
+        let plan = compile_terminal(&src);
+        let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 6).unwrap();
+        host.frame().grid.text()
+    };
+    for (space, shown) in [
+        ("pre-wrap", ["aaaa", " bb", "End"]),
+        ("pre", ["aaaa", "End", ""]),
+        ("normal", ["aaaa", "bb", "End"]),
+    ] {
+        let plain = rows("aaaa     bb", space, "");
+        let markdown = rows("aaaa     bb", space, r#"markup="markdown""#);
+        let lines: Vec<_> = plain.lines().map(str::trim_end).take(3).collect();
+        assert_eq!(lines, shown, "{space}");
+        assert_eq!(markdown, plain, "{space}");
+    }
+}
+
+#[test]
+fn a_late_background_answer_changes_the_colors_on_the_screen() {
+    let source = r##"component App
+  view
+    column width="100%"
+      text "Colors" color="light-dark(#112233, #aabbcc)"
+"##;
+    let (light, dark) = ("38;2;17;34;51m", "38;2;170;187;204m");
+    for mode in [Mode::Fullscreen, Mode::Inline] {
+        let mut host = Host::boot(compile_terminal(source), "/", (), (), mode, 40, 4).unwrap();
+        let mut vt = Vt::new(&host);
+        assert!(vt.render(&mut host).contains(dark));
+        host.set_dark(false);
+        let answered = vt.render(&mut host);
+        assert!(answered.contains(light) && !answered.contains(dark));
+        host.set_dark(false);
+        assert_eq!(vt.render(&mut host), "");
+    }
+}

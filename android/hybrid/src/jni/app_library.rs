@@ -67,7 +67,7 @@ session_jni!(Java_exact_android_AppCodeNative_install(
             Ok(c) => c,
             Err(_) => {
                 delete_global_ref(env, global_loader);
-                throw_refusal(env, "invalid app.rs library path");
+                throw_refusal(env, "invalid compiled app library path");
                 return 0;
             }
         }
@@ -76,14 +76,17 @@ session_jni!(Java_exact_android_AppCodeNative_install(
     if handle.is_null() {
         let why = dlerror_message();
         delete_global_ref(env, global_loader);
-        throw_refusal(env, &format!("could not open app.rs library: {why}"));
+        throw_refusal(env, &format!("could not open compiled app library: {why}"));
         return 0;
     }
     let sym = libc::dlsym(handle, c"exact_app_libraries".as_ptr() as *const c_char);
     if sym.is_null() {
         let why = dlerror_message();
         delete_global_ref(env, global_loader);
-        throw_refusal(env, &format!("app.rs library lacks exact_app_libraries: {why}"));
+        throw_refusal(
+            env,
+            &format!("compiled app library lacks exact_app_libraries: {why}"),
+        );
         return 0;
     }
     let entry: AppEntry = std::mem::transmute(sym);
@@ -99,7 +102,7 @@ session_jni!(Java_exact_android_AppCodeNative_install(
         class_loader: global_loader,
     }));
     if let Err(why) = session.install_app_libraries(&*app, platform, wake, now_ms.max(0) as u64) {
-        throw_refusal(env, &format!("could not open app.rs library: {why}"));
+        throw_refusal(env, &format!("could not open compiled app library: {why}"));
         return 0;
     }
     1

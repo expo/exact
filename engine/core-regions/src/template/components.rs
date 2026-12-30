@@ -307,8 +307,7 @@ impl Forest {
         let path = address_tag(path, b'u', id);
         let call = self.ensure_call(p, id)?;
         let scope = call.scope;
-        let can_split =
-            !scope.captured || (call.args.is_empty() && self.arm_slots(def.arm.0).is_empty());
+        let can_split = !scope.captured || self.arm_slots(def.arm.0).is_empty();
         // Handlers and fills retain the props captured before slot initialization.
         let captured: Option<Rc<[Value]>> = if scope.captured {
             let mut eval = |arg: &ExecBody| arg.run_with(&mut run.scratch, p, caller.base);

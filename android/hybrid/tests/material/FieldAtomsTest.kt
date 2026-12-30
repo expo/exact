@@ -10,12 +10,14 @@ import android.text.Spanned
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.FrameLayout
 import android.widget.TextView
 import kotlin.math.ceil
+import exact.android.images.ImageStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -46,8 +48,19 @@ class FieldAtomsTest {
         editableIds.add(field.id)
     }
     private val sent = mutableListOf<String>()
+    private val events = mutableListOf<String>()
+    private val images = ImageStore(activity, activity.assets, HttpTransport({ error("No HTTP") }, false), { it }) {}
+    private val canvas = ExactCanvasView(
+        activity, scene, TextMeasurer(1f), images, ExactVectorRenderer(activity.assets), ExactThemeState(),
+        { _, _, _ -> }, { _, _ -> }, { _, id, generation, kind, payload ->
+            assertEquals(field.id, id)
+            assertEquals(field.generation, generation)
+            assertEquals(ATOM_PRESS, kind)
+            events.add(payload)
+        }, {},
+    )
     private val fields = ExactFieldHost(
-        activity, activity.packageName, page, scene, null,
+        activity, activity.packageName, page, scene, canvas,
         onDispatchText = { _, _, gen, text, _, settled ->
             sent.add(text)
             field.text = text
@@ -58,7 +71,8 @@ class FieldAtomsTest {
     private val edit get() = fields.bindings.getValue(field.id).view
 
     // The library that reads a field's text is not in this process. A face's token ends at a space.
-    private fun read(source: String, kinds: String, faces: String): String {
+    private fun read(source: String, kinds: String, faces: String, plain: Boolean): String {
+        assertEquals(field.fieldHints == null, plain)
         assertEquals("kinds" to "faces", kinds to faces)
         return Regex("(?<!\\S)@(ada|bo)(?=\\s)").findAll(source).joinToString(",", "[", "]") {
             val name = if (it.value == "@ada") "Ada Lovelace" else "Bo"
@@ -77,6 +91,21 @@ class FieldAtomsTest {
         fields.sync(darkMode = false)
         layout()
         assertTrue(edit.requestFocus())
+    }
+
+    @Test fun toolbarReplacesTheWholePill() {
+        open("hi @ada there")
+        edit.setSelection(0, 2)
+        assertEquals(0 to 2, edit.selectionStart to edit.selectionEnd)
+        fields.replaceRange(field.id, "x", 4, 5, 1)
+        assertEquals("hi x there", edit.text.toString())
+        assertEquals(3 to 4, edit.selectionStart to edit.selectionEnd)
+        assertTrue(edit.onTextContextMenuItem(android.R.id.undo))
+        assertEquals("hi @ada there", edit.text.toString())
+        assertEquals(0 to 2, edit.selectionStart to edit.selectionEnd)
+        fields.replaceRange(field.id, "!", 5, 5, 1)
+        assertEquals("hi @ada! there", edit.text.toString())
+        assertEquals(7 to 8, edit.selectionStart to edit.selectionEnd)
     }
 
     private fun layout() {
@@ -100,6 +129,163 @@ class FieldAtomsTest {
 
     private fun press(code: Int, meta: Int = 0) = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach {
         edit.dispatchKeyEvent(KeyEvent(0, 0, it, code, 0, meta))
+    }
+
+    private fun openPressable(text: String) = open(text, row("@ada").dropLast(1) + ",[1,0,0]]")
+
+    @Test fun actionsFollowDocumentOrderAfterAnInsertion() {
+        openPressable("@ada ")
+        edit.text!!.insert(0, "@ada ")
+        assertTrue(edit.performAccessibilityAction(AX_ATOM, null))
+        assertEquals(listOf("0 4 0\n@ada"), events)
+    }
+
+    @Test fun onlyTheCurrentEnabledFieldCanSendAPress() {
+        openPressable("@ada ")
+        field.generation++
+        assertFalse(edit.performAccessibilityAction(AX_ATOM, null))
+        field.generation--
+        field.inert = true
+        assertFalse(edit.performAccessibilityAction(AX_ATOM, null))
+        field.inert = false
+        field.flags = field.flags or FLAG_DISABLED
+        assertFalse(edit.performAccessibilityAction(AX_ATOM, null))
+        field.flags = field.flags and FLAG_DISABLED.inv()
+        field.fieldAtoms = null
+        fields.syncPills(fields.bindings.getValue(field.id))
+        assertTrue(edit.sendPill == null)
+        assertTrue(events.isEmpty())
+    }
+
+    private fun pillTouch(action: Int, x: Float, y: Float) {
+        val event = MotionEvent.obtain(0, 0, action, x, y, 0)
+        edit.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aDragStartingOnAPillScrollsTheField() {
+        openPressable("line\nline\n@ada " + "\nline".repeat(12))
+        edit.draw(Canvas(Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)))
+        val box = edit.text!!.getSpans(0, edit.length(), AtomSpan::class.java).single().box
+        val x = box.centerX() + edit.totalPaddingLeft
+        val y = box.centerY() + edit.totalPaddingTop
+        pillTouch(MotionEvent.ACTION_DOWN, x, y)
+        pillTouch(MotionEvent.ACTION_MOVE, x, y - 50)
+        pillTouch(MotionEvent.ACTION_UP, x, y - 50)
+        assertTrue(edit.scrollY > 0)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aPillMovingToAnotherLineLeavesNoTargetBehind() {
+        openPressable("hi @ada ")
+        edit.draw(Canvas(Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)))
+        val box = edit.text!!.getSpans(0, edit.length(), AtomSpan::class.java).single().box
+        val x = box.centerX() + edit.totalPaddingLeft
+        val y = box.centerY() + edit.totalPaddingTop
+        edit.text!!.replace(2, 3, "\n")
+        layout()
+        pillTouch(MotionEvent.ACTION_DOWN, x, y)
+        pillTouch(MotionEvent.ACTION_UP, x, y)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test fun batchEditsSuspendPillActions() {
+        openPressable("@ada ")
+        val input = edit.onCreateInputConnection(EditorInfo())!!
+        input.beginBatchEdit()
+        edit.text!!.insert(1, "x")
+        edit.performAccessibilityAction(AX_ATOM, null)
+        input.endBatchEdit()
+        assertTrue(events.isEmpty())
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun touchesInThePaddingMissScrolledPills() {
+        openPressable("@ada " + "\nline".repeat(12))
+        edit.setPadding(0, 40, 0, 0)
+        layout()
+        edit.draw(Canvas(Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)))
+        val box = edit.text!!.getSpans(0, 4, AtomSpan::class.java).single().box
+        assertFalse(box.isEmpty)
+        edit.scrollTo(0, box.centerY().toInt() + 10)
+        assertTrue(edit.scrollY > box.centerY())
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(0, 0, action, box.centerX(), 30f, 0)
+            edit.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        assertTrue(events.isEmpty())
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun touchAndAccessibilityPressTheLiveRangeWithoutMovingTheCaret() {
+        openPressable("hi @ada and @bo ")
+        edit.text!!.insert(0, "x")
+        edit.setSelection(1)
+        layout()
+        edit.draw(Canvas(Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)))
+        val box = edit.text!!.getSpans(0, edit.length(), AtomSpan::class.java).first { it.atom!!.pressable }.box
+        assertFalse(box.isEmpty)
+        fun touch(action: Int, dx: Float = 0f) {
+            val event = MotionEvent.obtain(0, 0, action, box.centerX() + edit.totalPaddingLeft + dx,
+                box.centerY() + edit.totalPaddingTop, KeyEvent.META_SHIFT_ON)
+            edit.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN)
+        touch(MotionEvent.ACTION_MOVE, 100f)
+        touch(MotionEvent.ACTION_UP)
+        assertTrue(events.isEmpty())
+        touch(MotionEvent.ACTION_DOWN)
+        touch(MotionEvent.ACTION_UP)
+        assertEquals(listOf("4 8 1\n@ada"), events)
+        val actions = edit.createAccessibilityNodeInfo().actionList.filter { it.id in AX_ATOM..AX_ATOM + 10 }
+        assertEquals("Mention of Ada Lovelace", actions.single().label)
+        assertTrue(edit.performAccessibilityAction(actions.single().id, null))
+        assertEquals(listOf("4 8 1\n@ada", "4 8 0\n@ada"), events)
+        assertEquals(1 to 1, edit.selectionStart to edit.selectionEnd)
+        val input = edit.onCreateInputConnection(EditorInfo())!!
+        input.setComposingRegion(0, 1)
+        assertFalse(edit.performAccessibilityAction(actions.single().id, null))
+        input.finishComposingText()
+        touch(MotionEvent.ACTION_DOWN)
+        edit.text!!.delete(4, 8)
+        touch(MotionEvent.ACTION_UP)
+        assertEquals(2, events.size)
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun undoRestoresTheBoldMention() {
+        field.fieldHints = FieldHints(MARKDOWN_BIT, 0)
+        fields.markdown = object : MarkdownEngine() {
+            override fun styleAtoms(source: String, start: Int, end: Int, tables: Pair<String, String>): IntArray {
+                assertEquals("kinds" to "faces", tables)
+                return intArrayOf(2, source.length - 2, 1)
+            }
+        }
+        open("**hi @ada there**")
+        fun checkBold() {
+            val pill = edit.text!!.getSpans(5, 9, AtomSpan::class.java).single()
+            val bold = edit.text!!.pillPaint(5..8, edit.paint)
+            assertEquals(android.graphics.Typeface.BOLD, bold.typeface.style)
+            val width = ceil(bold.measureText("Ada Lovelace") + 34).toInt()
+            assertEquals(width, pill.getSize(edit.paint, edit.text, 5, 9, null))
+        }
+        checkBold()
+        edit.clearFocus()
+        checkBold()
+        edit.requestFocus()
+        checkBold()
+        edit.setSelection(9)
+        press(KeyEvent.KEYCODE_DEL)
+        assertEquals("**hi [<@ada>] there**", shown())
+        press(KeyEvent.KEYCODE_DEL)
+        assertEquals("**hi  there**", edit.text.toString())
+        assertTrue(edit.onTextContextMenuItem(android.R.id.undo))
+        assertEquals("**hi @ada there**", edit.text.toString())
+        checkBold()
     }
 
     @Test fun aMentionShowsItsLabelOverItsSource() {

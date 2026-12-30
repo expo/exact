@@ -1,0 +1,27 @@
+type Item = { id: number, active: bool, label: string }
+
+component App:
+  state count = 3
+  state tag = "v1"
+  state tick = 0
+  resource built = makeItems(count, tag) as shape Item[] else empty()
+  mutation remembered as shape string
+  resource keptSummary = readKept(tick) as shape string else empty()
+  action bump:
+    count = 5
+    tag = "v2"
+  action store:
+    send remembered = rememberItems(built)
+  action readAgain:
+    tick = tick + 1
+  derive firstBuilt = match built.at(0) { case some(x) => x.label, case none => "" }
+  derive lastBuilt = match built.at(-1) { case some(x) => x.label, case none => "" }
+  derive builtSummary = built.length > 0 ? `${built.length}:${firstBuilt}:${lastBuilt}` : "loading"
+  view:
+    column:
+      text builtSummary testId="built"
+      text match remembered { case some(v) => v, case none => "none" } testId="remembered"
+      text keptSummary testId="kept"
+      button "Bump" press=bump testId="bump"
+      button "Store" press=store testId="store"
+      button "Read" press=readAgain testId="read"

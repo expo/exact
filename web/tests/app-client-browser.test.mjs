@@ -705,7 +705,163 @@ component App:
     'app.ts': 'export async function* batch() { yield { token: null } }',
   }));
   expect(out.ok).toBe(false);
-  expect(out.text).toContain('Check `batch`. Only a web dataActor resource without pages');
+  expect(out.text).toContain('Check `batch`. Only dataActor sources used exclusively for resources without pages');
+});
+
+test('each screen and each item of a list follows its own iterator', async () => {
+  site = published(app('iterator-screen', {
+    dataActor: { scope: 'session-reset', sources: ['list', 'add'] },
+  }, {
+    'app.contract': `routes nav:
+  home "/" Home
+  chat "/chat/:room" Chat
+
+component App:
+  state rooms = ["x"]
+  state user = ""
+  resource feeds = list(room + user) for room in rooms key=room as shape string
+  mutation saved as shape string
+  action save(text: string):
+    send saved = add(text)
+  action more:
+    rooms = ["y", "x", "quiet"]
+  action open(room: string):
+    nav = push(nav, path("chat", room))
+  action follow(url: string):
+    nav = go(nav, url)
+  action leave:
+    nav = reset(nav, path("chat", "c"))
+  action switch:
+    user = "z"
+    nav = reset(nav, path("chat", "c"))
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      text feeds.join(" ") testId="items"
+      text (match saved { case some(s) => s, case none => "" }) testId="saved"
+      button "Open" press=open("a")
+      button "Next" press=open("b")
+      button "Send" press=save("two")
+      button "Again" press=save("three")
+      button "More" press=more
+      button "Leave" press=leave
+      button "Switch" press=switch
+      outlet
+
+component Home:
+  view:
+    text "Home"
+
+component Chat:
+  props:
+    room: string
+  resource feed = list(room) as shape string else empty()
+  view:
+    text feed testId="feed"
+`,
+    'app.ts': `const open = new Map<string, (text: string) => void>()
+let starts = 0
+export function list(room: string): AsyncIterator<string> {
+  const id = room + ++starts, ready = room.startsWith("quiet") ? [] : [id]
+  let wake = () => {}
+  open.set(id, text => { ready.push(id + text); wake() })
+  return {
+    async next(): Promise<IteratorResult<string>> {
+      while (!ready.length) await new Promise<void>(resolve => { wake = resolve })
+      return { done: false, value: ready.shift()! }
+    },
+    async return() {
+      open.delete(id)
+      console.log("unsubscribe " + id)
+      return { done: true, value: undefined }
+    }
+  }
+}
+export function add(text: string) {
+  for (const push of open.values()) push(text)
+  return [...open.keys()].join(",") + " " + text
+}
+`,
+  }));
+  await open(async ({ page, press, items, errors }) => {
+    const stops = [];
+    page.on('console', line => {
+      if (line.text().startsWith('unsubscribe ')) stops.push(line.text().slice(12));
+    });
+    const feed = page.getByTestId('feed').filter({ visible: true });
+    const shows = text => feed.getByText(text, { exact: true }).waitFor();
+    const lists = text => until(text, async () => await items() === text);
+    await lists('x1');
+    await press('Open');
+    await shows('a2');
+    await press('Send');
+    await shows('a2two');
+    await press('Next');
+    await shows('b3');
+    await press('Again');
+    await shows('b3three');
+    await lists('x1three');
+    expect(stops).toEqual([]);
+    // The covered screen has taken the value too.
+    await page.goBack();
+    await shows('a2three');
+    await until('one unsubscribe', () => stops.length === 1);
+    await press('More');
+    await lists('y4 x1three ');
+    await press('Send');
+    await shows('a2two');
+    await lists('y4two x1two quiet5two');
+    await page.getByText('x1,a2,y4,quiet5 two', { exact: true }).waitFor();
+    await page.goBack();
+    await page.getByText('Home', { exact: true }).waitFor();
+    await until('two unsubscribes', () => stops.length === 2);
+    expect(stops).toEqual(['b3', 'a2']);
+    await press('Leave');
+    // The new client has no value for the last item yet, and the page shows none of the old one.
+    await until('a new client', async () => /^y\d x\d $/.test(await items()));
+    await press('Send');
+    await until('live again', async () => /^y\dtwo x\dtwo quiet\dtwo$/.test(await items()));
+    await feed.getByText(/^c\dtwo$/).waitFor();
+    // The new client has these four subscriptions alone.
+    await page.getByTestId('saved').getByText(/^\w+\d,\w+\d,\w+\d,\w+\d two$/).waitFor();
+    expect(stops.length).toBe(5);
+    // New arguments in the action of the reset do not keep the old values either.
+    await press('Switch');
+    await until('another user', async () => /^yz\d+ xz\d+ $/.test(await items()));
+    expect(errors).toEqual([]);
+  });
+}, 15000);
+
+test('a list does not start from the open iterator of another', async () => {
+  site = published(app('iterator-peer', {
+    dataActor: { scope: 'session-reset', sources: ['list'] },
+  }, {
+    'app.contract': `component App:
+  state rooms: string[] = []
+  resource first = list(room) for room in ["x"] key=room as shape string
+  resource second = list(room) for room in rooms key=room as shape string
+  action more:
+    rooms = ["x"]
+  view:
+    column:
+      text \`\${first.join(" ")}, \${second.join(" ")} \${pending(second)}\` testId="items"
+      button "More" press=more
+`,
+    // Only the first call has an answer.
+    'app.ts': `let starts = 0
+export async function* list(room: string) {
+  if (starts++) await new Promise<void>(() => {})
+  yield room + starts
+  await new Promise<void>(() => {})
+}
+`,
+  }));
+  await open(async ({ press, items, errors }) => {
+    await until('the first list', async () => await items() === 'x1,  false');
+    await press('More');
+    await until('the second list', async () => (await items()).endsWith('true'));
+    expect(await items()).toBe('x1,  true');
+    expect(errors).toEqual([]);
+  });
 });
 
 test('an iterator must answer an actor resource with its declared shape', () => {
@@ -753,3 +909,45 @@ test('a rejected read ends its subscription and a completed one keeps the last v
     expect(errors).toEqual([]);
   });
 });
+
+test('a mutation ends after the values that were ready before it', async () => {
+  site = published(app('iterator-order', { dataActor: { scope: 'session-reset', sources: ['list', 'add'] } }, {
+    'app.contract': `component App:
+  state saw = ""
+  resource items = list() as shape string else empty()
+  mutation saved as shape string then look
+  action save(kind: string):
+    send saved = add(kind)
+  action look:
+    saw = saw + items + ";"
+  view:
+    column:
+      text items testId="items"
+      text saw testId="saw"
+      button "Now" press=save("now")
+      button "Soon" press=save("soon")
+`,
+    'app.ts': `const ready: string[] = []
+let wake = () => {}, count = 0
+export async function* list(): AsyncGenerator<string> {
+  for (;;) {
+    while (!ready.length) await new Promise<void>(resolve => { wake = resolve })
+    yield ready.shift()!
+  }
+}
+function put() { for (let i = 0; i < 3; i++) ready.push("row" + ++count); wake() }
+export function add(kind: string): string | Promise<string> {
+  if (kind === "now") { put(); return kind }
+  return new Promise(resolve => setTimeout(() => { resolve(kind); put() }, 10))
+}
+`,
+  }));
+  await open(async ({ page, press }) => {
+    const saw = page.getByTestId('saw');
+    await press('Now');
+    await saw.filter({ hasText: ';' }).waitFor();
+    await press('Soon');
+    await saw.filter({ hasText: /;.*;/ }).waitFor();
+    expect(await saw.textContent()).toBe('row3;row6;');
+  });
+}, 15000);
