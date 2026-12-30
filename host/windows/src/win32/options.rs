@@ -1,6 +1,4 @@
-//! The system menu that lists a select's options (LLP 1271.002 D5).
-//!
-//! The engine posts the options it shows. The window's thread returns one.
+//! The system menu of a select and the Open dialog of a file input (LLP 1271.002 D5).
 use super::*;
 use crate::tree::{Action, Id};
 use display::host::choosing::{Choices, MenuRow};
@@ -8,7 +6,18 @@ use std::sync::atomic::Ordering;
 
 pub(super) const SHOW: u32 = WM_APP + 44;
 
-struct Request {
+pub(super) const FAILED: u32 = WM_APP + 55;
+
+enum Request {
+    Files(
+        u64,
+        Box<crate::files::Dialog>,
+        Option<std::sync::Weak<Sender<Message>>>,
+    ),
+    Select(Menu),
+}
+
+struct Menu {
     id: Id,
     list: Choices,
     /// The select's box in client pixels.
@@ -25,12 +34,29 @@ pub(crate) struct Pending {
     pub open: Option<Id>,
 }
 
-pub(super) fn queue<C: crate::Sources>(handle: usize, display: &mut Display<C>) {
+pub(super) fn queue<C: crate::Sources>(
+    handle: usize,
+    display: &mut Display<C>,
+    files: Option<&mut crate::files::Files>,
+    sender: &Option<std::sync::Weak<Sender<Message>>>,
+) {
+    let targets = &display.view.targets;
+    if let Some(dialog) = files.and_then(|f| f.take(&mut display.host)) {
+        let version = targets.version.load(Ordering::Acquire);
+        let Ok(dialog) = dialog else {
+            unsafe { PostMessageW(handle as HWND, FAILED, 1, 0) };
+            return;
+        };
+        return post(
+            handle,
+            targets,
+            Request::Files(version, Box::new(dialog), sender.clone()),
+        );
+    }
     let Some(node) = display.host.take_opened() else {
         return;
     };
     let host = &display.host;
-    let targets = &display.view.targets;
     let shown = host.presented().into_iter().flat_map(|p| &p.controls);
     let place = shown.filter(|c| c.node == node).next_back();
     let (Some(place), Some(list), Some(id)) = (place, host.choices(node), Id::of(host, node))
@@ -42,24 +68,29 @@ pub(super) fn queue<C: crate::Sources>(handle: usize, display: &mut Display<C>) 
     if under.is_empty() {
         return;
     }
-    let request = Request {
+    let request = Menu {
         id,
         list,
         under,
         rtl: host.reads_leftward(node),
         version: targets.version.load(Ordering::Acquire),
     };
+    post(handle, targets, Request::Select(request));
+}
+
+fn post(handle: usize, targets: &Targets, request: Request) {
     let mut pending = targets.options.lock().unwrap();
     if pending.open.is_none() {
         pending.request = Some(request);
-        // Without the message the list stays closed, and another press asks again.
-        unsafe { PostMessageW(handle as HWND, SHOW, 0, 0) };
+        if unsafe { PostMessageW(handle as HWND, SHOW, 0, 0) } == 0 {
+            pending.request = None;
+        }
     }
 }
 
 /// The menu with a command for each option, counted from 1, and a mark on the chosen one. A heading
 /// has no command, and Windows sends nothing for a grayed row.
-pub(crate) fn build(list: &Choices) -> Option<menu::Popup> {
+fn build(list: &Choices) -> Option<menu::Popup> {
     let menu = menu::Popup::new()?;
     for (at, row) in (0..).zip(list.rows()) {
         match row {
@@ -85,16 +116,37 @@ pub(crate) fn build(list: &Choices) -> Option<menu::Popup> {
 
 pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
     let request = targets.options.lock().unwrap().request.take()?;
-    let live = || targets.version.load(Ordering::Acquire) == request.version;
+    // A reader can open a picker while a field still holds the focus.
+    let focus = GetFocus();
+    if focus != hwnd && IsChild(hwnd, focus) == 0 {
+        return None;
+    }
+    let version = targets.version.load(Ordering::Acquire);
+    let request = match request {
+        Request::Files(at, dialog, sender) => {
+            if at == version && GetForegroundWindow() == hwnd {
+                let window = targets.clone();
+                dialog.show(
+                    |title, filters, multiple| {
+                        crate::choose::select(title, filters, multiple, |picker| {
+                            picker.Show(Some(windows::Win32::Foundation::HWND(hwnd)))
+                        })
+                        .map_err(std::io::Error::other)
+                    },
+                    move || engine::tick(&window, &sender),
+                );
+            }
+            return None;
+        }
+        Request::Select(menu) if menu.version == version => menu,
+        _ => return None,
+    };
     let under = request.under;
     let mut corner = POINT {
         x: under.x,
         y: under.y + under.h,
     };
-    // A reader can open the list while a field still holds the focus.
-    let focus = GetFocus();
-    let focused = focus == hwnd || IsChild(hwnd, focus) != 0;
-    if !focused || !live() || ClientToScreen(hwnd, &mut corner) == 0 {
+    if ClientToScreen(hwnd, &mut corner) == 0 {
         return None;
     }
     let menu = build(&request.list)?;

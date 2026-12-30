@@ -52,11 +52,9 @@ impl AppFiles {
             return Ok((copy, bytes.clone()));
         }
         if !name.starts_with("app:/data/") {
-            let picked = match cfg!(windows) {
-                true => "",
-                false => " or one that a person picked in this window",
-            };
-            return Err(format!("send a file below app:/data/{picked}"));
+            return Err(
+                "send a file below app:/data/ or one that a person picked in this window".into(),
+            );
         }
         whole(exact_fs::open_data_file(&self.folder()?, name).map_err(|e| e.to_string())?)
     }

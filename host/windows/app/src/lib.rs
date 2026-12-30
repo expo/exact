@@ -146,6 +146,18 @@ impl Standard {
 }
 
 impl Calls for Standard {
+    #[cfg(feature = "script")]
+    fn picked(
+        &self,
+        name: &str,
+        copy: &std::sync::Arc<std::fs::File>,
+        bytes: std::ops::Range<u64>,
+    ) {
+        if let Some(script) = &self.script {
+            script.picked(name, copy, bytes);
+        }
+    }
+
     #[cfg(any(feature = "modules", feature = "script"))]
     fn cancellable() -> bool {
         true

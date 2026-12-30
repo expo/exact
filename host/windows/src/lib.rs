@@ -64,6 +64,8 @@ pub mod field;
 mod fonts;
 #[cfg(feature = "forms")]
 pub use fonts::Fonts;
+#[cfg(feature = "controls")]
+pub mod files;
 #[cfg(feature = "forms")]
 pub mod forms;
 #[cfg(feature = "web")]
@@ -318,6 +320,19 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     }
 }
 
+#[cfg(any(feature = "controls", feature = "script-file", feature = "player"))]
+fn open_selection(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+    }
+    options.open(path)
+}
+
 /// Read the selected regular file once, including a bound on concurrent growth.
 #[cfg(any(feature = "script-file", feature = "player"))]
 pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
@@ -328,15 +343,7 @@ pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<V
 #[cfg(any(feature = "script-file", feature = "player"))]
 pub fn bounded_snapshot(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
-    let mut options = std::fs::File::options();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-    }
-    let file = options.open(path).map_err(|e| e.to_string())?;
+    let file = open_selection(path).map_err(|e| e.to_string())?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err("Choose a regular file.".into());
@@ -597,6 +604,13 @@ impl Program {
                 #[cfg(not(feature = "slider"))]
                 Some(Control) if exact_core_plan::range_input(&plan, &node) => {
                     return Err("Enable the slider feature for input type=range on Windows".into());
+                }
+                Some(Control) if exact_core_plan::takes_folder(&plan, &node) => {
+                    return Err("Replace `webkitdirectory` with `multiple` on Windows.".into());
+                }
+                #[cfg(not(feature = "controls"))]
+                Some(Control) if exact_core_plan::file_input(&plan, &node) => {
+                    return Err("Enable the controls feature for input type=file on Windows".into());
                 }
                 Some(View | Text | List | Pressable | Control) => (),
                 #[cfg(feature = "surfaces")]
