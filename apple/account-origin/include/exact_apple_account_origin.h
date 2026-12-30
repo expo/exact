@@ -14,7 +14,7 @@
 // request numbered `id` when it is still in flight, which then answers once, refused. Headers
 // cross both ways as pairs: each name and each value as its length, four bytes little-endian,
 // then its bytes. `release` is called once, after the origin and every wake it handed out
-// have gone.
+// have gone. A nonzero proxy_port selects the one-hop SOCKS relay on 127.0.0.1.
 typedef struct ExactAccountHost {
   void *context;
   void (*wake)(void *context);
@@ -22,7 +22,7 @@ typedef struct ExactAccountHost {
                     size_t callback_len, void *done);
   void (*send)(void *context, const uint8_t *method, size_t method_len, const uint8_t *url,
                size_t url_len, const uint8_t *headers, size_t headers_len, const uint8_t *body,
-               size_t body_len, uint64_t id, void *done);
+               size_t body_len, uint64_t id, uint16_t proxy_port, void *done);
   void (*cancel)(void *context, uint64_t id);
   void (*release)(void *context);
 } ExactAccountHost;

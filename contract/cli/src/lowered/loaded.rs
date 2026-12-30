@@ -132,7 +132,7 @@ pub(super) fn compile_loaded_once(
     if let Err(error) = manifest.check_sockets(&file, requested_host, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
-    let ios = requested_host == Some("ios");
+    let apple = matches!(requested_host, Some("ios" | "macos"));
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     let streams = manifest.json.get("event_streams").is_some();
     let native = matches!(
@@ -486,7 +486,7 @@ pub(super) fn compile_loaded_once(
             plan,
             manifest,
             &sources,
-            account && ios,
+            account && apple,
         )
     };
     let mut finalization_errors = None;

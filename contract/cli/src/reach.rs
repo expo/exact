@@ -20,7 +20,7 @@ pub(crate) fn from_manifest(
     plan: &mut Plan,
     manifest: &Manifest,
     sources: &crate::sources::Sources,
-    ios_account: bool,
+    apple_account: bool,
 ) -> Result<(), Vec<CompileError>> {
     let refused = |id: &str, message: String| {
         vec![CompileError {
@@ -54,7 +54,7 @@ pub(crate) fn from_manifest(
             errors
         };
         manifest
-            .admit_data_actor(file.collections().is_empty() || ios_account, true)
+            .admit_data_actor(file.collections().is_empty() || apple_account, true)
             .map_err(error)?;
         if plan
             .routes

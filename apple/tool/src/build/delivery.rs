@@ -1025,13 +1025,8 @@ fn archive_variant(
     if let Some(account) = account {
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
-        if let Some(sources) = actor {
-            args.extend([
-                "--config".into(),
-                format!("env.EXACT_DATA_ACTOR.value={sources:?}"),
-                "--config".into(),
-                "env.EXACT_DATA_ACTOR.force=true".into(),
-            ]);
+        if !app.account_actor.is_empty() {
+            origin_product::account_actor(&app.account_actor, &mut args);
         }
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
@@ -1106,7 +1101,6 @@ fn archive_variant(
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
-            (!app.account_actor.is_empty(), "account-actor"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
             (app.account_sources && !app.account_files, "app-sources"),

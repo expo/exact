@@ -73,7 +73,7 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
 
   struct Flight {
     var gone = false
-    var pending: [Int: Pending] = [:]
+    var pending: [ObjectIdentifier: Pending] = [:]
     var tasks: [UInt64: URLSessionTask] = [:]
   }
 
@@ -92,11 +92,12 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     _ id: UInt64, _ done: UnsafeMutableRawPointer?, picture: ((Data) -> Data?)? = nil,
     make: () -> URLSessionDataTask
   ) -> URLSessionDataTask? {
-    flight.withLock { flight in
+    let address = UInt(bitPattern: done)
+    return flight.withLock { flight in
       guard !flight.gone else { return nil }
       let task = make()
-      flight.pending[task.taskIdentifier] = Pending(
-        done: UInt(bitPattern: done), id: id, picture: picture)
+      flight.pending[ObjectIdentifier(task)] = Pending(
+        done: address, id: id, picture: picture)
       flight.tasks[id] = task
       return task
     }
@@ -130,14 +131,14 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
     flight.withLock {
-      $0.pending[dataTask.taskIdentifier]?.response = response as? HTTPURLResponse
+      $0.pending[ObjectIdentifier(dataTask)]?.response = response as? HTTPURLResponse
     }
     completionHandler(.allow)
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     let over = flight.withLock { flight -> Bool in
-      guard var task = flight.pending[dataTask.taskIdentifier], task.refusal == nil else {
+      guard var task = flight.pending[ObjectIdentifier(dataTask)], task.refusal == nil else {
         return false
       }
       let count = task.body.count + data.count
@@ -148,7 +149,7 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
       } else {
         task.body.append(data)
       }
-      flight.pending[dataTask.taskIdentifier] = task
+      flight.pending[ObjectIdentifier(dataTask)] = task
       return task.refusal != nil
     }
     if over { dataTask.cancel() }
@@ -156,7 +157,9 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     let ended = flight.withLock { flight -> Pending? in
-      guard let ended = flight.pending.removeValue(forKey: task.taskIdentifier) else { return nil }
+      guard let ended = flight.pending.removeValue(forKey: ObjectIdentifier(task)) else {
+        return nil
+      }
       flight.tasks[ended.id] = nil
       return ended
     }
@@ -251,7 +254,7 @@ final class AccountOriginCarrier: @unchecked Sendable {
   /// or its failure. Once the host has closed the session nothing is sent, and the request is
   /// refused.
   func send(
-    _ method: String, _ url: String, _ headers: Data, _ body: Data, _ id: UInt64,
+    _ method: String, _ url: String, _ headers: Data, _ body: Data, _ id: UInt64, _ proxy: UInt16,
     _ done: UnsafeMutableRawPointer?
   ) {
     guard let target = URL(string: url), let headers = AccountOriginHeaders.decode(headers) else {
@@ -264,8 +267,14 @@ final class AccountOriginCarrier: @unchecked Sendable {
     for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     if !body.isEmpty { request.httpBody = body }
     let picture = done.flatMap { entries.picture?($0) }
+    let relay = proxy == 0 ? nil : accountRelay(proxy, tasks)
+    guard proxy == 0 || relay != nil else {
+      return entries.answered(done, -3, Data(), Data("the account relay is unavailable".utf8))
+    }
+    defer { relay?.finishTasksAndInvalidate() }
     guard
-      let task = tasks.admit(id, done, picture: picture, make: { session.dataTask(with: request) })
+      let task = tasks.admit(
+        id, done, picture: picture, make: { (relay ?? session).dataTask(with: request) })
     else {
       return entries.answered(done, -3, Data(), Data("the session closed; send again".utf8))
     }
@@ -388,14 +397,14 @@ final class AccountOriginHost {
       },
       send: {
         context, method, methodLength, url, urlLength, headers, headersLength, body, length, id,
-        done in
+        proxy, done in
         let text = { String(decoding: UnsafeBufferPointer(start: $0, count: $1), as: UTF8.self) }
         let data = { (bytes: UnsafePointer<UInt8>?, count: Int) in
           bytes.map { Data(bytes: $0, count: count) } ?? Data()
         }
         Unmanaged<AccountOriginCarrier>.fromOpaque(context!).takeUnretainedValue().send(
           text(method, methodLength), text(url, urlLength), data(headers, headersLength),
-          data(body, length), id, done)
+          data(body, length), id, proxy, done)
       },
       cancel: { Unmanaged<AccountOriginCarrier>.fromOpaque($0!).takeUnretainedValue().cancel($1) },
       release: { Unmanaged<AccountOriginCarrier>.fromOpaque($0!).release() })
@@ -474,3 +483,6 @@ enum AccountOriginRemount {
     return shown
   }
 }
+
+// Account apps with a network actor link the UInt16 overload.
+private func accountRelay<T>(_ port: T, _ tasks: AccountOriginTasks) -> URLSession? { nil }

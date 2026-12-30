@@ -396,6 +396,19 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                 }
                 #[cfg(feature = "app-sources")]
                 Completion::Called(capability, reply) => door.deliver(&capability, reply),
+                #[cfg(feature = "account-actor")]
+                Completion::Fetch(capability, request, ip, answer) => {
+                    let answer = (std::net::SocketAddr::new(ip, request.origin.port), answer);
+                    door.actor_fetch(
+                        capability,
+                        request.method.to_string(),
+                        request.url,
+                        request.headers,
+                        request.body,
+                        answer,
+                    );
+                    continue;
+                }
                 Completion::Answered(id, capability, reply) => {
                     self.in_flight.remove(&id);
                     door.deliver(&capability, reply)
@@ -494,17 +507,32 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             // does, and nothing waits for the answer here.
             let owed = inbox.clone();
             let picture = work.picture().cloned();
+            #[cfg(feature = "account-actor")]
+            let peer = work.actor_address();
             let sent = door.dispatch(&work, move |out| {
                 owed.owe();
                 let request = crate::Request {
                     picture,
+                    #[cfg(feature = "account-actor")]
+                    peer,
                     id,
                     method: out.method.into(),
                     url: out.url.into(),
                     headers: out.headers.to_vec(),
                     body: out.body.to_vec(),
                 };
+                #[cfg(feature = "account-actor")]
+                let bearer = peer.and_then(|_| {
+                    request.headers.iter().find_map(|(name, value)| {
+                        (name == "Authorization")
+                            .then(|| value.strip_prefix("Bearer "))
+                            .flatten()
+                            .map(str::to_owned)
+                    })
+                });
                 let done = move |answer: Answer| {
+                    #[cfg(feature = "account-actor")]
+                    let answer = answer.without_bearer(bearer.as_deref());
                     inbox.push(Completion::Answered(id, capability, answer.reply()));
                 };
                 carrier.send(request, Box::new(done));

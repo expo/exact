@@ -19,6 +19,12 @@ pub fn imports_secrets(dir: &Path) -> bool {
             .is_ok_and(|staged| staged.work.keeps)
 }
 
+/// Whether a module in the bundle needs a streaming response reader.
+pub fn imports_reader(dir: &Path) -> bool {
+    snapshot::stage(dir, "app.ts", None, Some(&mut Default::default()), None)
+        .is_ok_and(|staged| staged.work.reader)
+}
+
 /// Whether `app.ts` imports direct functions (`exact:app`) or shared tables (`exact:table`).
 pub fn imports_direct(dir: &Path) -> bool {
     dir.join("app.ts").is_file()

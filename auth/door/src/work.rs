@@ -35,6 +35,10 @@ impl DoorWork {
             Capability::Source(_) => None,
         }
     }
+    #[cfg(feature = "account-actor")]
+    pub fn actor_address(&self) -> Option<std::net::SocketAddr> {
+        self.capability.fetch.as_ref().map(|(addr, _)| *addr)
+    }
     pub fn method(&self) -> &str {
         &self.work.method
     }
@@ -165,6 +169,57 @@ where
         });
     }
 
+    /// Queue one grant-checked hop under the calling actor's login. Its answer
+    /// resumes the promise. Only the eventual source result spends the engine ticket.
+    #[cfg(feature = "account-actor")]
+    pub fn actor_fetch(
+        &mut self,
+        mut capability: DoorCapability,
+        method: String,
+        url: String,
+        mut headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        answer: (std::net::SocketAddr, std::sync::mpsc::Sender<Reply>),
+    ) {
+        if !capability.is_actor() || !self.is_live(&capability) {
+            return;
+        }
+        if credentialed(&headers) {
+            let _ = answer.1.send(Reply::Failed {
+                kind: FailureKind::Refused,
+                message: "Leave Authorization and Cookie to the account host".into(),
+            });
+            return;
+        }
+        let Some(engine) = self.stage.asked(&capability.inner) else {
+            return;
+        };
+        let origin = |url: &str| exact_auth_oauth::parse_endpoint(url).map(|u| u.origin());
+        let authenticated = self.controller.snapshot().state
+            == exact_auth_oauth::AccountState::SignedIn
+            && origin(&self.config.auth.issuer).is_some_and(|issuer| Some(issuer) == origin(&url));
+        if authenticated {
+            let Some(handle) = engine.sealed_handle(&self.config.auth.access_secret) else {
+                return;
+            };
+            headers.push(("Authorization".into(), format!("Bearer {handle}")));
+        }
+        let work = Work {
+            capability: capability.inner.clone(),
+            target: capability.actor.clone().unwrap(),
+            method,
+            url,
+            headers,
+            body,
+            forced: true,
+            cacheable: false,
+        };
+        capability.fetch = Some(answer);
+        capability.credentialed = authenticated;
+        capability.resend = authenticated.then(|| Resend::new(work.clone()));
+        self.work.push(DoorWork { capability, work });
+    }
+
     /// Send `work` through `send`, its credentials filled now: the OAuth credential the
     /// login commits, read through the login, and any other granted name from the app's
     /// typed store. Nothing is sent, and the work is refused, when its login generation has
@@ -207,6 +262,12 @@ where
         let Some(engine) = self.stage.asked(&work.capability.inner) else {
             return Err(Verdict::StaleGeneration);
         };
+        #[cfg(feature = "account-actor")]
+        if work.capability.fetch.is_some()
+            && work.capability.epoch != Some(engine.navigation_epoch())
+        {
+            return Err(Verdict::StaleGeneration);
+        }
         let seal = engine.account_seal().unwrap_or_default().to_owned();
         let (turn, resend) = (self.controller.turn(), work.capability.resend.as_ref());
         match self.fill(work.work.headers.clone(), &seal, &work.work.url) {
@@ -237,6 +298,10 @@ where
             }
             Err(Unfilled::Expired(message) | Unfilled::Refused(message)) => {
                 let kind = FailureKind::Refused;
+                #[cfg(feature = "account-actor")]
+                if work.capability.fetch.is_some() {
+                    return Err(self.hand_reply(&work.capability, Reply::Failed { kind, message }));
+                }
                 let engine = self.stage.asked(&work.capability.inner);
                 let verdict = engine.map_or(Verdict::StaleGeneration, |engine| {
                     engine.deliver(&work.capability.inner, Reply::Failed { kind, message })

@@ -20,6 +20,8 @@ pub struct Request {
     /// What [`Carrier::cancel`] names it by: never 0, and never another request's.
     pub id: u64,
     pub picture: Option<exact_core_engine::Picture>,
+    #[cfg(feature = "account-actor")]
+    pub peer: Option<std::net::SocketAddr>,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
@@ -55,6 +57,27 @@ pub enum Answer {
 }
 
 impl Answer {
+    /// A server that echoes the request must not hand the login to the script.
+    #[cfg(feature = "account-actor")]
+    pub(crate) fn without_bearer(self, token: Option<&str>) -> Self {
+        if let (Self::Response { headers, body, .. }, Some(token)) = (&self, token) {
+            if token.is_empty()
+                || headers
+                    .iter()
+                    .any(|(k, v)| k.contains(token) || v.contains(token))
+                || body
+                    .windows(token.len())
+                    .any(|bytes| bytes == token.as_bytes())
+            {
+                return Self::Failed {
+                    kind: FailureKind::Refused,
+                    message: "The response contains a credential".into(),
+                };
+            }
+        }
+        self
+    }
+
     pub(crate) fn reply(self) -> Reply {
         match self {
             Answer::Response {
@@ -96,6 +119,13 @@ pub(crate) enum Completion {
     Answered(u64, DoorCapability, Reply),
     #[cfg(feature = "app-sources")]
     Called(DoorCapability, Reply),
+    #[cfg(feature = "account-actor")]
+    Fetch(
+        DoorCapability,
+        Box<exact_service_http::HttpRequest>,
+        std::net::IpAddr,
+        mpsc::Sender<Reply>,
+    ),
     /// A token exchange that sent nothing, the store's lease being held.
     Unsent(u64),
 }
@@ -254,6 +284,8 @@ impl TokenTransport for HostTransport {
         let body = self.send(Request {
             id: self.id,
             picture: None,
+            #[cfg(feature = "account-actor")]
+            peer: None,
             method: "POST".into(),
             url: url.into(),
             headers,
@@ -274,6 +306,8 @@ impl TokenTransport for HostTransport {
             self.send(Request {
                 id: self.id + 1,
                 picture: None,
+                #[cfg(feature = "account-actor")]
+                peer: None,
                 method: "GET".into(),
                 url: profile.to_string(),
                 headers: vec![

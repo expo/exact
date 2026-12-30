@@ -58,6 +58,7 @@ pub struct ExactAccountHost {
         *const u8,
         usize,
         u64,
+        u16,
         *mut c_void,
     ),
     cancel: extern "C" fn(*mut c_void, u64),
@@ -98,6 +99,13 @@ impl Carrier for Host {
     }
 
     fn send(&self, request: Request, done: SendDone) {
+        #[cfg(feature = "account-actor")]
+        let (request, done, proxy) = match crate::route::pin(request, done) {
+            Some(hop) => hop,
+            None => return,
+        };
+        #[cfg(not(feature = "account-actor"))]
+        let proxy = 0;
         let done = CarrierRequest(request.picture, done);
         let done = Box::into_raw(Box::new(done)).cast();
         let headers = encode_headers(&request.headers);
@@ -118,6 +126,7 @@ impl Carrier for Host {
             b.as_ptr(),
             b.len(),
             request.id,
+            proxy,
             done,
         );
     }

@@ -2,6 +2,10 @@ use super::*;
 use exact_plan::Value;
 
 fn signed_out() -> (World, Host) {
+    client("ios", "")
+}
+
+fn client(target: &str, fetch: &str) -> (World, Host) {
     let mut world = World::new();
     let dir = tempfile::tempdir().unwrap();
     let manifest = std::fs::read_to_string(root().join("apps/notes/release/app.json"))
@@ -27,6 +31,12 @@ export function change(): number {
 }
 export function plain(): number { return 7 }
 "#;
+    let script = if fetch.is_empty() {
+        script.to_owned()
+    } else {
+        let fetch = fetch.replace("PORT", &world.port.to_string());
+        format!("{fetch}\nexport function change(): number {{ return 42 }}\nexport function plain(): number {{ return 7 }}")
+    };
     std::fs::write(dir.path().join("app.ts"), script).unwrap();
     let source = source(world.port, false)
         .replace("  action signIn:", "  action restart:\n    nav = reset(nav, path(\"notes\"))\n    draftText = \"reset\"\n  action signIn:")
@@ -78,7 +88,7 @@ export function plain(): number { return 7 }
     let path = dir.path().join("app.contract");
     std::fs::write(&path, source).unwrap();
     let contract::PortCompiled::Collection(app) =
-        contract::compile_path_ported_for_target(&path, "ios").unwrap()
+        contract::compile_path_ported_for_target(&path, target).unwrap()
     else {
         panic!()
     };
@@ -105,7 +115,13 @@ export function plain(): number { return 7 }
 
 #[test]
 fn account_actor_survives_refresh_but_not_a_change_of_login() {
-    let (world, mut host) = signed_out();
+    for target in ["ios", "macos"] {
+        login_changes(target);
+    }
+}
+
+fn login_changes(target: &str) {
+    let (world, mut host) = client(target, "");
     let check = |host: &mut Host, expected| {
         assert_eq!(
             host.engine().resource("visits"),
@@ -239,7 +255,7 @@ fn account_actor_rejects_unfinished_calls_and_restarts() {
     let (_world, mut host) = signed_out();
     host.sign_in(ACCOUNTS[0]);
     let refusal =
-        "An account dataActor must return one result without waiting for a host operation or timer";
+        "An account dataActor must return one result. Await only fetch from exact:http and leave no timers running.";
     for draft in ["timer", "iterator", "promise"] {
         host.type_draft("before");
         assert_eq!(host.engine().resource("visits"), Some(&Value::Number(2.)));
@@ -257,5 +273,133 @@ fn account_actor_rejects_unfinished_calls_and_restarts() {
             Some(&Value::Number(1.)),
             "{draft}"
         );
+    }
+}
+
+#[test]
+fn account_actor_fetch_uses_the_login_without_exposing_it() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(
+            target,
+            r#"
+import { fetch } from "exact:http"
+export const grants = `net.fetch http://127.0.0.1:PORT
+net.fetch http://127.0.0.1:8081`
+let count = 0
+export async function visit(draft: string): Promise<number> {
+  if (!draft) return 0
+  if (draft === "other") return (await fetch("http://127.0.0.1:8081/", {})).status
+  const url = draft === "denied" ? "http://127.0.0.1:9" : "http://127.0.0.1:PORT/api/me"
+  if (draft === "manual") return (await fetch(url, {headers: { Authorization: "manual" }})).status
+  const first = fetch(url, {})
+  if (draft === "second" && (await fetch(url, {})).status !== 200) return -1
+  const response = await first
+  if (response.status !== 200 || !JSON.parse(new TextDecoder().decode(response.body)).subject) return -1
+  return ++count
+}
+"#,
+        );
+        host.sign_in(ACCOUNTS[0]);
+        let sent = host.carrier.handed();
+        host.type_draft("denied");
+        assert_eq!(host.carrier.handed(), sent);
+        let error = host
+            .engine()
+            .derive("refused")
+            .and_then(Value::as_str)
+            .unwrap();
+        assert!(error.contains("capability denied"), "{error}");
+        host.type_draft("manual");
+        assert_eq!(host.carrier.handed(), sent);
+        assert!(!host
+            .engine()
+            .derive("refused")
+            .and_then(Value::as_str)
+            .unwrap()
+            .is_empty());
+        host.type_draft("first");
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+        world.provider().expire_access();
+        hold_requests(&mut host, "second", 2);
+        host.carrier.release();
+        host.settle();
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(2.)));
+        assert_eq!(world.provider().refreshes(), 1);
+        let sent = host.carrier.bearers();
+        assert_eq!(sent.len(), 6);
+        assert!(sent[..4].iter().all(|s| s == &sent[0]));
+        assert!(sent[4] != sent[0] && sent[5] == sent[4]);
+
+        let (other, done) = hold(&mut host, "other");
+        assert!(other
+            .headers
+            .iter()
+            .all(|(name, _)| !name.eq_ignore_ascii_case("authorization")));
+        done(response(Vec::new(), Vec::new()));
+        host.settle();
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(200.)));
+
+        for draft in ["body", "header"] {
+            let (_, done) = hold(&mut host, draft);
+            let token = sent.last().unwrap();
+            done(if draft == "body" {
+                response(
+                    Vec::new(),
+                    format!(r#"{{"subject":"{token}"}}"#).into_bytes(),
+                )
+            } else {
+                response(
+                    vec![("X-Echo".into(), token.clone())],
+                    br#"{"subject":"echo"}"#.to_vec(),
+                )
+            });
+            host.settle();
+            let error = host
+                .engine()
+                .derive("refused")
+                .and_then(Value::as_str)
+                .unwrap();
+            assert!(!error.is_empty() && !error.contains(token));
+        }
+
+        let (request, done) = hold(&mut host, "late");
+        let stale = host.origin.stale();
+        post(host.engine(), "sign-out", None);
+        host.origin.pump();
+        assert!(host.carrier.cancels().contains(&request.id));
+        done(response(Vec::new(), br#"{"subject":"old"}"#.to_vec()));
+        host.settle();
+        assert!(host.origin.stale() > stale);
+        host.sign_in(ACCOUNTS[1]);
+        host.type_draft("new login");
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+    }
+}
+
+fn response(headers: Vec<(String, String)>, body: Vec<u8>) -> exact_apple_account_origin::Answer {
+    exact_apple_account_origin::Answer::Response {
+        status: 200,
+        headers,
+        body,
+    }
+}
+
+fn hold(host: &mut Host, draft: &str) -> (Request, exact_apple_account_origin::SendDone) {
+    hold_requests(host, draft, 1);
+    let held = host.carrier.held.lock().unwrap().pop().unwrap();
+    host.carrier.release();
+    held
+}
+
+fn hold_requests(host: &mut Host, draft: &str, count: usize) {
+    host.carrier.hold.store(true, SeqCst);
+    post(host.engine(), "draft", Some(draft));
+    loop {
+        let seen = host.signal.count();
+        host.origin.pump();
+        if host.carrier.held() == count {
+            return;
+        }
+        host.wait_after(seen);
     }
 }

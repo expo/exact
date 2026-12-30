@@ -42,6 +42,7 @@ extern "C" fn send(
     _: *const u8,
     _: usize,
     _: u64,
+    _: u16,
     _: *mut c_void,
 ) {
 }

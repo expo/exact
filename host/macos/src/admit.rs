@@ -112,11 +112,15 @@ pub(crate) fn collection_product(
         "The macOS account collection `{name}` supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
+    let actor = !manifest.data_actor().is_empty();
+    reject_if!(actor && selected.multi_window =>
+        "An account dataActor requires a single window. Remove dataActor or the links and actions that open other windows.");
+    reject_if!(!actor && (dir.join("app.ts").exists() || selected.archive_plan.ibex_carrier) =>
+        "Declare dataActor in app.json for a single-window macOS account development build or remove app.ts and its calls.");
     reject_if!(dir.join("delivery.json").exists()
-        || dir.join("app.ts").exists()
         || config.store
         || draws_with_gpu(&manifest, plan) =>
-        "Remove delivery.json, app.ts, worlds, surfaces, shader canvases and host.macos.store from the macOS account collection `{name}`.");
+        "Remove delivery.json, worlds, surfaces, shader canvases and host.macos.store from the macOS account collection `{name}`.");
     use exact_core_plan::{native_tables::literal_string, BindingKey};
     for binding in plan
         .bindings
@@ -137,7 +141,6 @@ pub(crate) fn collection_product(
     reject_if!(selected.native_events
         || selected.non_scroll_commands(plan)
         || selected.custom_fonts
-        || selected.archive_plan.ibex_carrier
         // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
         || selection::navigation_chrome(plan)
         || selected.webview
@@ -145,7 +148,7 @@ pub(crate) fn collection_product(
         || selected.audio
         || selected.menus
         || selected.viewport =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
+        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video, menus and viewport reads.");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
