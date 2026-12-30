@@ -550,7 +550,12 @@ impl Report<'_> {
         }
         if self.scales {
             if let Some(element) = self.misplaced(id, kind, node) {
-                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale` or `transform` to a box that does not contain it."), Some(site));
+                let where_to = if literal(self.plan, node, PropId::SemanticTag) == Some("dialog") {
+                    "inside the `dialog`"
+                } else {
+                    "that does not contain it"
+                };
+                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale` or `transform` to a box {where_to}."), Some(site));
             }
         }
         let tip = self.tips.contains(&id);

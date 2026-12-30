@@ -342,3 +342,95 @@ fn a_turned_label_toggles_only_inside_its_edges() {
     press(&mut display, 165, 130);
     assert_eq!(display.host.text("on").unwrap(), "true");
 }
+
+#[test]
+fn a_turn_bounds_only_the_visible_part_of_each_button() {
+    let mut display = open(
+        r#"component App:
+  view:
+    column width=400 height=400:
+      box position="absolute" left=100 top=100 width=100 height=100 overflow="hidden" rotate=45:
+        button aria-label="Half" position="absolute" left=60 top=0 width=80 height=40
+        button aria-label="Gone" position="absolute" left=105 top=0 width=80 height=40 testId="gone"
+"#,
+    );
+    let watch = display.targets().watch();
+    send(&mut display, Expose);
+    let tree = watch.tree();
+    let bounds = |name| tree.items.iter().find(|e| e.name == name).unwrap().bounds;
+    let r = bounds("Half");
+    assert_eq!([r.x, r.y, r.w, r.h], [164, 121, 57, 58]);
+    let r = bounds("Gone");
+    assert!(r.w == 0 || r.h == 0, "{r:?}");
+    let id = display.host.find("gone").unwrap();
+    let c = display
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|c| c.node == id)
+        .unwrap();
+    assert!(c.rect.intersect(c.clip).is_empty());
+}
+
+#[test]
+fn reversing_a_turn_retires_queued_presses_in_the_same_bounds() {
+    let mut display = open(&page("rotate=(n == 2 ? 45 : -45)"));
+    let down = display.targets().capture(MouseDown(120, 60, NONE));
+    click(&mut display, "set-1");
+    display.deliver(down, |frame, _| Ok(frame)).unwrap();
+    send(&mut display, MouseUp(120, 60, NONE));
+    assert!(!heard(&mut display).contains("press"));
+}
+
+#[test]
+fn a_choice_of_origins_moves_the_hinge() {
+    let mut display = open(&page(
+        r#"rotate=90 transform-origin=(n == 2 ? "50% 0" : "50% 50%")"#,
+    ));
+    assert_eq!(red(&display), Some([100, 30, 120, 70]));
+    click(&mut display, "set-1");
+    assert_eq!(red(&display), Some([110, 40, 130, 80]));
+}
+
+#[test]
+fn a_turned_link_reports_offsets_from_the_line_pressed() {
+    let source = |angle| {
+        format!(
+            r#"component App:
+  state log = ""
+  action go(e: MouseEvent):
+    log = `${{e.offsetY}}`
+  view:
+    column width=400 height=400:
+      box position="absolute" left=150 top=50 width=110 height=200 rotate={angle} transform-origin="0 0":
+        text width=110:
+          text "one two three four five six seven eight" press=go role="button" testId="link"
+      text log testId="log" position="absolute" top=300
+"#
+        )
+    };
+    let flat = open(&source(0));
+    let id = flat.host.find("link").unwrap();
+    let lines: Vec<_> = flat
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .filter(|c| c.node == id)
+        .map(|c| c.rect)
+        .collect();
+    let line = lines[1];
+    let mut display = open(&source(45));
+    let x = (line.x + line.w / 2 - 150) as f32;
+    let y = (line.y + line.h / 2 - 50) as f32;
+    let turn = |n: f32| (n * std::f32::consts::FRAC_1_SQRT_2).round() as i32;
+    press(&mut display, 150 + turn(x - y), 50 + turn(x + y));
+    let offset: f32 = display.host.text("log").unwrap().parse().unwrap();
+    assert!(
+        (offset - (line.h / 2) as f32).abs() < 1.,
+        "{offset} {lines:?}"
+    );
+}

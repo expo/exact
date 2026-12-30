@@ -236,8 +236,20 @@ impl Report<'_> {
             }
             _ => (),
         }
-        if style == StyleId::Rotate && !exact_core_plan::presentation::turns_flat(self.plan, b) {
-            return self.refuse("Windows turns a box only about the z axis. Remove `rotate` or give it a planar angle such as `5deg`.".into(), Some(site));
+        if style == StyleId::TransformOrigin && result_literals(self.plan, b.expr).is_none() {
+            return self.refuse("Windows needs a fixed `transform-origin` or a choice of fixed points. Use a value such as `50% 0`.".into(), Some(site));
+        }
+        if style == StyleId::Rotate {
+            use exact_core_plan::presentation::{rotation_on_node, turns_flat};
+            let readable = match site {
+                AdmissionSite::NodeBinding(id, _) => {
+                    rotation_on_node::<true>(self.plan, &self.plan.node(id))
+                }
+                _ => true,
+            };
+            if !readable || !turns_flat(self.plan, b) {
+                return self.refuse("Windows turns a box only about the z axis. Remove `rotate` or give it a number of degrees or a planar angle such as `5deg`.".into(), Some(site));
+            }
         }
         if style == StyleId::TranslateZ {
             let depth = |text: &str| {

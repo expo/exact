@@ -198,8 +198,8 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
     let drawn = std::mem::replace(&mut out.frame, layer.around);
     native.set_grid(layer.grid);
     let port = |r: Rect| match layer.back {
-        Some(_) => layer.turned.around(r).intersect(layer.clip.rect),
-        None => Rect::default(),
+        Some(_) if !r.is_empty() => layer.turned.around(r).intersect(layer.clip.rect),
+        _ => Rect::default(),
     };
     if let Some((back, _)) = layer.back {
         for (_, inner) in &mut out.posed[layer.posed..] {
@@ -246,8 +246,9 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
     #[cfg(feature = "places")]
     let boxes = boxes.chain(&mut out.places[layer.places..]);
     for target in boxes {
+        // Two disjoint rectangles can have overlapping bounds after a turn.
+        target.clip = port(target.rect.intersect(target.clip));
         target.rect = layer.turned.around(target.rect);
-        target.clip = port(target.clip);
     }
     for scroller in &mut out.scrollers[layer.scrollers..] {
         scroller.port = port(scroller.port);

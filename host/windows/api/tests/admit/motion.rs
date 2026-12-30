@@ -145,3 +145,42 @@ fn a_saved_percentage_translation_also_moves_its_children() {
     let why = refused(&page);
     assert!(why.contains("text field"), "{why}");
 }
+
+#[test]
+fn windows_explains_unreadable_transform_values_at_the_binding() {
+    let check = |style| {
+        let page = plan(&format!(
+            r#"component App:
+  state angle = "x 45deg"
+  state point = "50% 0"
+  state degrees = 45
+  view:
+    box {style}
+"#
+        ));
+        admit(&page, &App::default()).err().unwrap_or_default()
+    };
+    assert!(check("rotate=degrees").is_empty());
+    let failures = [
+        ("rotate=angle", "5deg"),
+        ("rotate=`x ${degrees}deg`", "5deg"),
+        ("transform-origin=point", "50% 0"),
+    ]
+    .map(|(style, fix)| (check(style), fix));
+    assert!(
+        failures.iter().all(
+            |(errors, fix)| errors.iter().any(|e| e.message.contains(fix)
+                && matches!(
+                    e.sites.as_slice(),
+                    [exact_core_plan::AdmissionSite::NodeBinding(..)]
+                ))
+        ),
+        "{failures:?}"
+    );
+}
+
+#[test]
+fn move_a_dialog_transform_inside() {
+    let why = refused(&view("dialog id=\"d\" rotate=5:\n        text \"a\""));
+    assert!(why.contains("inside the `dialog`"), "{why}");
+}

@@ -271,6 +271,16 @@ struct RowRun {
 }
 
 impl Painted {
+    /// Opposite turns can have the same bounds and different hit areas.
+    #[cfg(feature = "poses")]
+    pub fn same_target_poses(&self, other: &Self) -> bool {
+        self.posed == other.posed
+    }
+
+    pub(crate) fn control_covers(&self, at: usize, x: i32, y: i32) -> bool {
+        self.controls[at].covers(x, y) && self.shows(Target::Control(at), x, y)
+    }
+
     /// This frame's input rows were verified to contain no editors.
     pub fn has_only_readonly_rows(&self) -> bool {
         self.rows.is_some()

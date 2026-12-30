@@ -1065,10 +1065,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             #[cfg(not(exact_core_no_std))]
             if b.is_style(StyleId::TransformOrigin)
                 && !match host {
-                    // The window moves a box around any one point.
-                    _ if host == AdmissionHost::Gtk || links.windows_forms() => {
-                        b.direct_text(p).is_some()
-                    }
+                    _ if links.windows_forms() => crate::result_literals(p, b.expr).is_some(),
+                    AdmissionHost::Gtk => b.direct_text(p).is_some(),
                     _ if apple || host == AndroidCanvas => styles
                         .and_then(|unit| unit.paint?.scale_origin)
                         .is_some_and(|check| check(p, &n, &b)),
