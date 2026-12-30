@@ -653,3 +653,110 @@ fn an_item_over_more_columns_than_the_style_has_widens_the_grid() {
     let edits = [Edit::Style(8, content(120.)), Edit::Style(4, content(10.))];
     assert_fresh(page, &edits);
 }
+
+/// Items in three `1fr` columns, each around content of these widths in units, two boxes deep. The
+/// box between clips it, so that content wider than an item shows in no overflow of the item.
+/// `change` gives an item its style.
+fn cards(widths: &[i32], change: impl Fn(usize, &mut BoxStyle)) -> Node {
+    let mut s = style(Display::Grid);
+    s.grid.columns = vec![GridTrackSize::Fr(1.); 3];
+    let items = widths.iter().enumerate().map(|(i, &width)| {
+        let mut item = style(Display::Block);
+        change(i, &mut item);
+        let mut around = style(Display::Block);
+        around.overflow = [Overflow::Hidden; 2];
+        let inner = node(card_content(width), vec![]);
+        node(item, vec![node(around, vec![inner])])
+    });
+    node(s, items.collect())
+}
+
+fn card_content(width: i32) -> BoxStyle {
+    sized(px(width as f32 / 64.), px(10.))
+}
+
+/// The columns share 320 as 6,826 or 6,827 units each. An edit that keeps the content within that
+/// asks the item alone, however many others there are. An item that clips has no such limit, and one
+/// over two flexible columns neither.
+#[test]
+fn content_that_leaves_its_flexible_column_as_wide_asks_no_other_item() {
+    let clips = |_: usize, s: &mut BoxStyle| s.overflow = [Overflow::Hidden; 2];
+    let over_two = |i: usize, s: &mut BoxStyle| {
+        if i == 0 {
+            s.grid_item.placement[0][0] = GridLine::Span(2);
+        }
+    };
+    let changes: [(&dyn Fn(usize, &mut BoxStyle), _); 3] = [
+        (&|_, _| (), [3_200, 6_400, 640]),
+        (&clips, [3_200, 9_000, 640]),
+        (&over_two, [3_200, 15_000, 640]),
+    ];
+    for (change, widths) in changes {
+        let edits = widths.map(|width| Edit::Style(3, card_content(width)));
+        let [few, many] = [6, 60].map(|count| {
+            let [work, _] = assert_fresh(cards(&vec![1_280; count], change), &edits);
+            work[1..].to_vec()
+        });
+        assert_eq!(few, many);
+    }
+}
+
+/// Each width is laid out after a narrower and a wider one.
+#[test]
+fn content_wider_than_its_share_widens_a_flexible_column_after_edits_within_it() {
+    let widths = [
+        6000, 6825, 6826, 6827, 6828, 640, 6827, 9000, 6826, 640, 9000,
+    ];
+    let plain = |_: usize, _: &mut BoxStyle| ();
+    let margins = |_: usize, s: &mut BoxStyle| s.margin[1] = px(2.);
+    let padding = |_: usize, s: &mut BoxStyle| s.padding[3] = px(3.);
+    let fitted = |_: usize, s: &mut BoxStyle| {
+        s.grid_item.justify_self = GridAlignment::Standard(AlignSelf::FlexStart);
+    };
+    let least = |_: usize, s: &mut BoxStyle| s.min_size[0] = px(20.);
+    let over_two = |i: usize, s: &mut BoxStyle| {
+        if i == 1 {
+            s.grid_item.placement[0][0] = GridLine::Span(2);
+        }
+    };
+    let changes: [&dyn Fn(usize, &mut BoxStyle); 6] =
+        [&plain, &margins, &padding, &fitted, &least, &over_two];
+    for change in changes {
+        for item in 0..3 {
+            for less in [0, 128, 192] {
+                let content = |&width| Edit::Style(3 * item + 3, card_content(width - less));
+                let edits: Vec<_> = widths.iter().map(content).collect();
+                assert_fresh(cards(&[1280; 6], change), &edits);
+            }
+        }
+    }
+}
+
+/// A flexible column can be wider than its exact share by the unit that the ones before it carry on.
+/// Content of that width holds it there, and moves the columns after it.
+#[test]
+fn content_as_wide_as_a_carried_unit_holds_its_column_after_an_edit_within_it() {
+    let mut page = cards(&[640; 4], |_, _| ());
+    page.0.size[0] = px(6_689. / 64.);
+    page.0.grid.columns = [1., 1., 1., 2.].map(GridTrackSize::Fr).into();
+    for item in 0..4 {
+        for width in [1_336, 1_337, 1_338, 1_339, 2_674, 2_675, 2_676] {
+            let edits =
+                [700, width, 640].map(|width| Edit::Style(3 * item + 3, card_content(width)));
+            assert_fresh(page.clone(), &edits);
+        }
+    }
+}
+
+/// Not stretched, it is as wide as its words, which stay far within its share. The height of the row
+/// hides that they would wrap at the width before.
+#[test]
+fn a_text_at_the_start_of_a_flexible_column_gets_the_width_of_its_words() {
+    let mut start = style(Display::Block);
+    start.grid_item.justify_self = GridAlignment::Standard(AlignSelf::FlexStart);
+    let mut page = cards(&[], |_, _| ());
+    page.0.grid_container.auto_tracks[1] = vec![GridTrackSize::Length(px(40.))];
+    page.2 = vec![text(start, 1); 6];
+    let edits = [2, 1, 2].map(|words| Edit::Text(2, words));
+    assert_fresh(page, &edits);
+}

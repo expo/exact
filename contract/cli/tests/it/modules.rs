@@ -559,6 +559,32 @@ component App:
 }
 
 #[test]
+fn write_image_answers_unit_on_windows() {
+    let app = crate::diagnostics::App::new("copy-image");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#,
+    );
+    let source = r#"use writeImage from "@exact/clipboard"
+component App:
+  mutation copied as shape unit
+  action copy:
+    send copied = writeImage(source="assets/sample.png")
+  view:
+    button "Copy" press=copy
+"#;
+    let path = app.write("app.contract", source);
+    contract::compile_path_ported_for_target(&path, "windows").unwrap();
+    app.write("app.contract", &source.replace("shape unit", "shape bool"));
+    let errors = contract::compile_path_ported_for_target(&path, "windows")
+        .err()
+        .expect("writeImage must reject a bool mutation");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].id, "contract-module-answers");
+    assert!(errors[0].message.contains("as shape unit"));
+}
+
+#[test]
 fn a_recording_start_can_report_failure_to_a_unit_mutation() {
     let app = crate::diagnostics::App::new("recording-start");
     app.write(
