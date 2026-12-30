@@ -23,7 +23,7 @@ socket-streams = ["event-streams"]
 surfaces = []
 # Keep the original pictures below `assets/`, for the calls that hand them to other apps.
 photos = []
-# Show the pictures that a person pastes.
+# Admit an app that pastes pictures, and show them.
 pasted = []
 transfers = ["commands", "photos", "dep:exact-grants"]
 activities = ["query-clock", "dep:exact-plan-analysis"]

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { modules } from "../../../../web/src/modules.js";
 import * as clipboardModule from "./clipboard.mjs";
 
 const { createClipboardSession, crc32Ieee, implementation, sanitizeHtml, sanitizePng } = clipboardModule;
@@ -170,13 +171,17 @@ function pictures({ mod = clipboardModule, body = vectorPng(METADATA_VECTOR), st
   return seen;
 }
 
-/** An app whose clipboard holds `items`, each a map from a type to its bytes, in a browser that draws `bitmap`. */
+/** An app whose clipboard holds `items`, each a map from a type to its bytes or to the error of their read, in a browser that draws `bitmap`. */
 function pasting(items, { mod = clipboardModule, bitmap = { width: 2, height: 1 }, grants = "clipboard.read", active = true, secure = true, decoding } = {}) {
   const seen = { reads: 0, live: new Map(), drawn: 0 };
   const read = async () => {
     seen.reads += 1;
     if (items instanceof Error) throw items;
-    return items.map((item) => ({ types: Object.keys(item), getType: async (type) => new Blob([item[type]], { type }) }));
+    const getType = async (item, type) => {
+      if (item[type] instanceof Error) throw item[type];
+      return new Blob([item[type]], { type });
+    };
+    return items.map((item) => ({ types: Object.keys(item), getType: (type) => getType(item, type) }));
   };
   const host = {
     navigator: { clipboard: secure ? { read } : undefined, userActivation: { isActive: active } },
@@ -202,6 +207,7 @@ function pasting(items, { mod = clipboardModule, bitmap = { width: 2, height: 1 
     },
   };
   seen.app = mod.implementation({ grants, foreground: () => true }, host);
+  seen.host = host;
   seen.file = async (address) => Buffer.from(await seen.live.get(address).arrayBuffer());
   return seen;
 }
@@ -522,6 +528,24 @@ describe("@exact/clipboard web pasted pictures", () => {
     expect((await spare.app.readImage()).type).toBe("image/png");
   });
 
+  test("a picture that the browser cannot give leaves the next one to try", async () => {
+    const gone = new DOMException("no data", "NotFoundError");
+    for (const items of [[{ "image/png": gone, "image/jpeg": "a photo" }], [{ "image/png": gone }, { "image/png": BADGE }]]) {
+      expect((await pasting(items).app.readImage()).type).toBe("image/png");
+    }
+    expect(await pasting([{ "image/png": gone }]).app.readImage()).toEqual({ error: "UNAVAILABLE" });
+    const denied = new DOMException("denied", "NotAllowedError");
+    expect(await pasting([{ "image/png": denied, "image/jpeg": "a photo" }]).app.readImage()).toEqual({ error: "PermissionDenied" });
+  });
+
+  test("a session over the globals of a page pastes a picture", async () => {
+    const page = pasting([{ "image/png": BADGE }]);
+    const session = createClipboardSession(page.host);
+    expect((await session.readImage(GRANTED)).path).toBe("blob:0");
+    session.destroy();
+    expect(page.live.size).toBe(0);
+  });
+
   test("a clipboard without a picture answers empty fields", async () => {
     for (const items of [[], [{ "text/plain": "Tea", "text/html": "<b>Tea</b>" }], [{ "image/svg+xml": "<svg/>" }]]) {
       const page = pasting(items);
@@ -559,6 +583,23 @@ describe("@exact/clipboard web pasted pictures", () => {
     expect(await calls(clipboardModule)).toBe(1);
     const late = await mutated("late read", [["await firstPicture(await clipboard.read(), env, maxBytes)", "await firstPicture(await Promise.resolve().then(() => clipboard.read()), env, maxBytes)"]]);
     expect(await calls(late)).toBe(0);
+  });
+
+  test("a paste does not wait for an earlier copy", async () => {
+    const page = pasting([{ "image/png": BADGE }]);
+    const copying = Promise.withResolvers();
+    page.host.navigator.clipboard.writeText = () => copying.promise;
+    const host = modules({}, { clipboard: async () => ({ implementation: (context) => implementation(context, page.host) }) }, {}, {}, { grants: GRANTED.grants });
+    await host.call("clipboard", "readImage");
+    const copied = host.call("clipboard", "writeText", [{ text: "Tea" }]);
+    const reading = host.call("clipboard", "readImage");
+    // The task of the press ends here.
+    await new Promise((done) => setTimeout(done));
+    const { reads } = page;
+    copying.resolve();
+    expect((await reading).path).toBe("blob:1");
+    expect(await copied).toBe(null);
+    expect(reads).toBe(2);
   });
 
   test("the session revokes its pictures, and a paste that ends later leaves none", async () => {

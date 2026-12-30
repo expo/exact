@@ -139,6 +139,9 @@ fn only_a_page_that_pastes_pictures_links_their_reader() {
         for part in ["writeImage", "writeHtml"] {
             assert!(!module.contains(part), "{sample}: {part}");
         }
+        let runtime = addressed(&out, "exact-modules.*.mjs").unwrap();
+        let runtime = std::fs::read_to_string(runtime).unwrap();
+        assert_eq!(runtime.contains("readImage"), pastes, "{sample}");
     }
 }
 

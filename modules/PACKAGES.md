@@ -984,13 +984,16 @@ save it. On the web it is a `blob:` address, and on the other hosts it is below
 
 A picture can have at most 64 MiB and 64 million pixels. On Linux, `image`
 [shows smaller pictures](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved), and a window keeps at most 512
-pasted pictures and 512 MiB of them. A refused paste reports one of these
-values in the failure's `code`.
+pasted pictures and 512 MiB of them.
+
+On the web, `readImage` reads at once, as Safari requires. It does not wait for
+a copy that has not finished, even one that the same action started. A refused
+paste reports one of these values in the failure's `code`.
 
 | Code | Reason |
 |---|---|
 | `PermissionDenied` | The person or the browser refused the read. Linux does not ask |
-| `UNAVAILABLE` | On the web, the page has no clipboard to read, as without HTTPS |
+| `UNAVAILABLE` | The clipboard does not give the picture. A web page without HTTPS has no clipboard to read |
 | `INVALID_IMAGE` | The host cannot decode the picture |
 | `PAYLOAD_TOO_LARGE` | The picture is over a limit |
 | `SAVE_FAILED` | The app cannot store the picture |

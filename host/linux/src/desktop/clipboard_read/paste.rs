@@ -11,6 +11,7 @@ use std::{future::Future, time::Duration};
 const KINDS: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
 const INVALID: &str = "INVALID_IMAGE";
 const LARGE: &str = "PAYLOAD_TOO_LARGE";
+const UNREAD: &str = "UNAVAILABLE";
 
 pub(super) async fn read(
     parent: &Window,
@@ -34,10 +35,11 @@ pub(super) async fn picture(
     clipboard: &gdk::Clipboard,
     wait: Duration,
 ) -> Result<Option<(Picture, u32, u32)>, String> {
+    let copied = clipboard.formats();
     // What this app copied can be a value, which GDK gives as a file too.
     let offered = match clipboard.content() {
         Some(own) => own.formats().union_serialize_mime_types(),
-        None => clipboard.formats(),
+        None => copied.clone(),
     };
     let mimes = offered.mime_types();
     let others = mimes.iter().map(|kind| kind.as_str()).filter(|kind| {
@@ -49,10 +51,15 @@ pub(super) async fn picture(
         .filter(|kind| offered.contain_mime_type(kind));
     let mut failure = None;
     for kind in own.chain(others) {
+        // Another copy brings formats of its own. The person did not ask to paste that one.
+        if failure.is_some() && clipboard.formats().as_ptr() != copied.as_ptr() {
+            break;
+        }
         let file = match bytes(clipboard, kind, wait).await? {
             Ok(file) => file,
             Err(e) => {
-                failure.get_or_insert(format!("Cannot read the clipboard: {e}"));
+                eprintln!("Linux cannot read the copied picture: {e}");
+                failure.get_or_insert(UNREAD.into());
                 continue;
             }
         };
@@ -99,7 +106,10 @@ async fn bytes(
 async fn within<T>(wait: Duration, read: impl Future<Output = T>) -> Result<T, String> {
     match select(Box::pin(read), glib::timeout_future(wait)).await {
         Either::Left((read, _)) => Ok(read),
-        Either::Right(_) => Err("The app that copied the picture does not answer".into()),
+        Either::Right(_) => {
+            eprintln!("The app that copied the picture does not answer");
+            Err(UNREAD.into())
+        }
     }
 }
 

@@ -740,8 +740,39 @@ mod tests {
         clipboard.set_content(Some(&owner)).unwrap();
         let read = paste::picture(&clipboard, Duration::from_millis(100));
         let read = glib::MainContext::default().block_on(read);
-        assert!(read.unwrap_err().contains("does not answer"));
+        assert_eq!(read.unwrap_err(), "UNAVAILABLE");
         assert_eq!(owner.imp().0.get(), 1);
+    }
+
+    #[gtk4::test]
+    #[ignore = "requires a GTK display"]
+    #[cfg(feature = "clipboard-paste")]
+    fn a_paste_never_takes_what_was_copied_after_the_press() {
+        let texture = |width: i32| -> Texture {
+            let pixels = glib::Bytes::from_owned(vec![255; width as usize * 4]);
+            let format = gdk::MemoryFormat::R8g8b8a8;
+            gdk::MemoryTexture::new(width, 1, format, &pixels, width as usize * 4).upcast()
+        };
+        let clipboard = gdk::Display::default().unwrap().clipboard();
+        let copy = |png: &glib::Bytes, width| {
+            let png = ContentProvider::for_bytes("image/png", png);
+            let tiff = texture(width).save_to_tiff_bytes();
+            let tiff = ContentProvider::for_bytes("image/tiff", &tiff);
+            let both = ContentProvider::new_union(&[png, tiff]);
+            clipboard.set_content(Some(&both)).unwrap();
+        };
+        let damaged = glib::Bytes::from_static(b"no picture");
+        for (later, pasted) in [(false, Ok(2)), (true, Err("INVALID_IMAGE".to_owned()))] {
+            copy(&damaged, 2);
+            // The PNG is read first, and the later copy comes while it is.
+            let read = futures_util::future::join(paste::picture(&clipboard, WAIT), async {
+                if later {
+                    copy(&texture(3).save_to_png_bytes(), 3);
+                }
+            });
+            let (read, ()) = glib::MainContext::default().block_on(read);
+            assert_eq!(read.map(|picture| picture.unwrap().1), pasted);
+        }
     }
 
     #[gtk4::test]

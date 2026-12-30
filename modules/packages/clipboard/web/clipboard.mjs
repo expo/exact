@@ -359,8 +359,8 @@ function chunksOf(png, type) {
   return found;
 }
 
-/** The PNG of a picture, upright as the page shows it, with its metadata. */
-async function pngOf(blob, env) {
+/** The sanitized PNG of a picture, upright as the page shows it. */
+async function pngOf(blob, env, maxBytes) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const isPng = bytes.length >= 24 && PNG_SIGNATURE.every((b, i) => bytes[i] === b);
   if (isPng) {
@@ -368,7 +368,7 @@ async function pngOf(blob, env) {
     const header = new DataView(bytes.buffer);
     checkPixels(header.getUint32(16), header.getUint32(20));
   }
-  let bitmap;
+  let bitmap, png = bytes;
   try {
     bitmap = await env.createImageBitmap(blob);
   } catch {
@@ -383,25 +383,20 @@ async function pngOf(blob, env) {
       await data.pipeThrough(new DecompressionStream("deflate")).pipeTo(new WritableStream()).catch(() => {
         throw makeError("INVALID_IMAGE", "the pixels of the picture are damaged");
       });
-      return bytes;
+    } else {
+      const canvas = env.document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      context?.drawImage(bitmap, 0, 0);
+      // A canvas above the browser's own limit has no context or gives no PNG.
+      const drawn = context && await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!drawn) throw makeError("PAYLOAD_TOO_LARGE", "the browser has no canvas for a picture of this size");
+      png = new Uint8Array(await drawn.arrayBuffer());
     }
-    const canvas = env.document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const context = canvas.getContext("2d");
-    context?.drawImage(bitmap, 0, 0);
-    // A canvas above the browser's own limit has no context or gives no PNG.
-    const png = context && await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!png) throw makeError("PAYLOAD_TOO_LARGE", "the browser has no canvas for a picture of this size");
-    return new Uint8Array(await png.arrayBuffer());
   } finally {
     bitmap.close();
   }
-}
-
-/** The sanitized PNG of a picture. */
-async function cleanPng(blob, env, maxBytes) {
-  const png = await pngOf(blob, env);
   try {
     return sanitizePng(png, maxBytes);
   } catch (err) {
@@ -438,7 +433,7 @@ async function pictureAt(source, env, maxBytes, BlobCtor) {
   // A published picture has another address. `image src` takes the same spellings.
   const [, name, rest] = /^\/?(?:\.\/)*([^?#]*)(.*)$/s.exec(source);
   const address = Object.hasOwn(env.images ?? {}, name) ? env.images[name] + rest : source;
-  return cleanPng(await load(address, env, maxBytes, BlobCtor), env, maxBytes);
+  return pngOf(await load(address, env, maxBytes, BlobCtor), env, maxBytes);
 }
 /*}else{*//*}image*//*paste{*/
 /** The sanitized PNG of the first picture in `items`, or null without one (`swift/ReadImage.swift` states the rule). */
@@ -448,12 +443,13 @@ async function firstPicture(items, env, maxBytes) {
     const types = item.types.filter((type) => type.startsWith("image/") && type !== "image/svg+xml");
     types.sort((a, b) => (b === "image/png") - (a === "image/png"));
     for (const type of types) {
-      const blob = await item.getType(type);
-      if (blob.size > maxBytes) throw makeError("PAYLOAD_TOO_LARGE", `the picture exceeds ${maxBytes} byte cap`);
       try {
-        return await cleanPng(blob, env, maxBytes);
+        const blob = await item.getType(type);
+        if (blob.size > maxBytes) throw makeError("PAYLOAD_TOO_LARGE", `the picture exceeds ${maxBytes} byte cap`);
+        return await pngOf(blob, env, maxBytes);
       } catch (err) {
-        if (err.code !== "INVALID_IMAGE") throw err;
+        // A picture that the browser cannot give or decode leaves the next one to try.
+        if (err.name === "NotAllowedError" || err.code === "PAYLOAD_TOO_LARGE") throw err;
         failure ??= err;
       }
     }
@@ -554,7 +550,7 @@ export function createClipboardSession(env = globalThis) {
       signal?.throwIfAborted();
       if (destroyed) throw makeError("SESSION_DESTROYED", `${PACKAGE_ID} session is destroyed`);
       const type = "image/png";
-      const path = env.createObjectURL(new BlobCtor([png], { type }));
+      const path = env.URL.createObjectURL(new BlobCtor([png], { type }));
       pasted.add(path);
       const header = new DataView(png.buffer);
       return { path, type, width: header.getUint32(16), height: header.getUint32(20) };
@@ -622,7 +618,7 @@ export function createClipboardSession(env = globalThis) {
 
 /*}else{*//*}image*/    destroy() {
       destroyed = true;/*paste{*/
-      for (const path of pasted) env.revokeObjectURL(path);
+      for (const path of pasted) env.URL.revokeObjectURL(path);
       pasted.clear();/*}else{*//*}paste*/
     },
 
@@ -658,8 +654,7 @@ export function implementation(context, host = globalThis) {
     fetch: (address) => host.fetch(address),/*}else{*//*}image*//*picture{*/
     document: host.document,
     createImageBitmap: (blob) => host.createImageBitmap(blob),/*}else{*//*}picture*//*paste{*/
-    createObjectURL: (blob) => host.URL.createObjectURL(blob),
-    revokeObjectURL: (path) => host.URL.revokeObjectURL(path),/*}else{*//*}paste*/
+    URL: host.URL,/*}else{*//*}paste*/
   });
   const callContext = () => ({
     grants: context?.grants ?? "",

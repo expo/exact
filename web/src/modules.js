@@ -280,7 +280,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       queueOwner = login.signal;
       callQueue = Promise.resolve();
     }
-    /*}else{*//*}write-queue*/const turn = callQueue, run = turn.then(async () => {
+    /*}else{*//*}write-queue*/const turn = /*pastes{*/
+      // Safari reads a picture only in the task of the press, so this call takes no turn.
+      extension === "clipboard" && op === "readImage" ? Promise.resolve() : /*}else{*//*}pastes*/callQueue, run = turn.then(async () => {
       // app.ts can give up on this call while it is queued, or while its package loads.
       signal?.throwIfAborted();
       /*login{*/if (login) login.signal.throwIfAborted();

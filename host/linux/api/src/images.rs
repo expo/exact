@@ -205,12 +205,17 @@ fn saves_files(_plan: &Plan) -> bool {
 }
 
 /// Whether the app calls `readImage`, whose answer names a picture of the window.
-pub(super) fn pastes(plan: &Plan) -> bool {
-    use exact_core_plan::clipboard_identity::{PACKAGE_ID, READ_IMAGE};
-    plan.modules.iter().any(|m| {
-        plan.str(m.package).strip_prefix("local/") == Some(PACKAGE_ID)
-            && plan.str(m.declared) == READ_IMAGE
-    })
+pub(super) fn pastes(_plan: &Plan) -> bool {
+    #[cfg(feature = "pasted")]
+    {
+        use exact_core_plan::clipboard_identity::{PACKAGE_ID, READ_IMAGE};
+        _plan.modules.iter().any(|m| {
+            _plan.str(m.package).strip_prefix("local/") == Some(PACKAGE_ID)
+                && _plan.str(m.declared) == READ_IMAGE
+        })
+    }
+    #[cfg(not(feature = "pasted"))]
+    false
 }
 
 fn charge(remaining: &mut usize, name: &str, len: usize) -> Result<(), String> {

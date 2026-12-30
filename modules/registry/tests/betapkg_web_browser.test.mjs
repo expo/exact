@@ -217,7 +217,7 @@ const SEEDS = [
   { tag: "oauth-state", file: "oauth/web/oauth.mjs", edits: [["if (!constantTimeEqual(returnedState, state)) {", "if (false) {"]], fails: "oauth: a callback with another state is refused before the token exchange" },
   { tag: "oauth-s256", file: "oauth/web/oauth.mjs", edits: [["return base64UrlEncode(new Uint8Array(digest));", "return base64UrlEncode(new Uint8Array(digest).reverse());"]], fails: "oauth: WebCrypto S256 challenge matches RFC 7636" },
   { tag: "auth-session-destroy", file: "auth-session/web/auth-session.mjs", edits: [['activeCleanup(makeError("SESSION_DESTROYED"', 'void (makeError("SESSION_DESTROYED"']], fails: "auth-session: destroy ends an open sheet" },
-  { tag: "clipboard-photo", file: "clipboard/web/clipboard.mjs", edits: [["return new Uint8Array(await png.arrayBuffer());", "return PNG_SIGNATURE;"]], fails: "clipboard: a photo of the app reaches the clipboard" },
+  { tag: "clipboard-photo", file: "clipboard/web/clipboard.mjs", edits: [["png = new Uint8Array(await drawn.arrayBuffer());", "png = PNG_SIGNATURE;"]], fails: "clipboard: a photo of the app reaches the clipboard" },
   { tag: "clipboard-turned", file: "clipboard/web/clipboard.mjs", edits: [["if (isPng && !chunksOf(bytes, 0x65584966).length)", "if (isPng)"]], fails: "clipboard: a copied PNG is upright" },
   { tag: "clipboard-damaged", engine: "firefox", file: "clipboard/web/clipboard.mjs", edits: [['throw makeError("INVALID_IMAGE", "the pixels of the picture are damaged");', ""]], fails: "clipboard: a damaged PNG names its reason" },
   { tag: "clipboard-activation", file: "clipboard/web/clipboard.mjs", edits: [["if (needsActivation && call.userActivation !== true) {", "if (false) {"]], fails: "clipboard: a read without user activation is refused" },
