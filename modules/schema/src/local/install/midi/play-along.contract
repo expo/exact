@@ -1,5 +1,5 @@
 use SoundCue, TransportPosition, scheduleSounds, transportTime from "local/audio"
-use MidiInput, MidiNote, MidiRead, openMidi, connectInput, disconnectInput, readMidi from "local/midi"
+use MidiInput, MidiNote, MidiControl, MidiRead, openMidi, connectInput, disconnectInput, readMidi from "local/midi"
 
 data samples: string[] from "./samples.json"
 
@@ -13,6 +13,7 @@ component PlayAlong:
   state status = "Closed"
   state inputs: MidiInput[16] = []
   state notes: MidiNote[8] = []
+  state pedals: MidiControl[4] = []
   state start: number? = none
   task listen when open:
     every(50, read)
@@ -40,8 +41,9 @@ component PlayAlong:
       some(read):
         inputs = read.inputs.slice(0, 16)
         notes = notes.concat(read.notes.slice(0, 512).filter(n => n.down)).slice(-8)
+        pedals = pedals.concat(read.controls.slice(0, 512).filter(c => c.controller == 64)).slice(-4)
         if read.missed > 0:
-          status = `Notes missed: ${read.missed}`
+          status = `Messages missed: ${read.missed}`
       none:
         status = "Cannot read"
   action toggle(input: MidiInput):
@@ -54,21 +56,25 @@ component PlayAlong:
   action play:
     start = none
     notes = []
+    pedals = []
     send take = scheduleSounds(durationMs=2000, samples=samples, cues=[
       SoundCue(sample=0, atMs=500, gain=1),
       SoundCue(sample=0, atMs=1000, gain=1),
       SoundCue(sample=0, atMs=1500, gain=1)
     ])
   view:
-    column padding=48 gap=20:
-      button "Open MIDI" press=connect
-      text (failed(access) || failed(heard) ? "MIDI failed" : failed(take) ? "Cannot play" : status)
-      for input in inputs key=input.id:
-        button `${input.connected ? "Disconnect" : "Connect"} ${input.name}` press=toggle(input)
-      button "Play" press=play
-      match start:
-        some(from):
-          for n, i in notes key=i:
-            text `Note ${n.note} at ${round(n.clockMs - from)} ms` testId=`note-${i}`
-        none:
-          text "Press Play"
+    scroll width="100%" height="100%":
+      column padding=48 gap=20:
+        button "Open MIDI" press=connect
+        text (failed(access) || failed(heard) ? "MIDI failed" : failed(take) ? "Cannot play" : status)
+        for input in inputs key=input.id:
+          button `${input.connected ? "Disconnect" : "Connect"} ${input.name}` press=toggle(input)
+        button "Play" press=play
+        match start:
+          some(from):
+            for c, i in pedals key=i:
+              text `Sustain ${c.value >= 64 ? "down" : "up"} at ${round(c.clockMs - from)} ms` testId=`pedal-${i}`
+            for n, i in notes key=i:
+              text `Note ${n.note} at ${round(n.clockMs - from)} ms` testId=`note-${i}`
+          none:
+            text "Press Play"

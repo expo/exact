@@ -1,5 +1,5 @@
 //! Share repeated derive bodies only when the emitted page shrinks.
-use super::{BTreeMap, BTreeSet, Plan, VecDeque};
+use super::{BTreeMap, BTreeSet, Plan};
 use std::collections::{HashMap, HashSet};
 
 pub(super) const CALLEE_MARK: char = '\0';
@@ -682,109 +682,128 @@ fn dt_helper_len(param_arity: usize, extra_arity: usize) -> usize {
     s.len()
 }
 
-// Generated calls use d<number>(...). A longer name or a property with
-// the same suffix does not refer to the page's derive.
-pub(super) fn derive_refs(script: &str) -> impl Iterator<Item = (u32, bool)> + '_ {
-    let identifier = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$');
-    let bytes = script.as_bytes();
-    script.match_indices('d').filter_map(move |(at, _)| {
-        if at > 0 && (identifier(bytes[at - 1]) || bytes[at - 1] == b'.') {
-            return None;
-        }
-        let start = at + 1;
-        let mut end = start;
-        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-        if start == end || bytes.get(end).is_some_and(|&b| identifier(b)) {
-            return None;
-        }
-        Some((
-            script[start..end].parse().ok()?,
-            bytes.get(end) == Some(&b'('),
-        ))
-    })
+pub(crate) fn derive_id(name: &str) -> Option<u32> {
+    let digits = name.strip_prefix('d')?;
+    if digits.len() > 1 && digits.starts_with('0') {
+        return None;
+    }
+    digits.parse().ok()
 }
 
-fn scan_derive_refs(script: &str, entries: &BTreeMap<u32, DeriveEntry>, out: &mut BTreeSet<u32>) {
-    out.extend(
-        derive_refs(script)
-            .map(|(id, _)| id)
-            .filter(|id| entries.contains_key(id)),
-    );
+// Test hooks and filtered rows read the cache with a numeric root key or a scoped 'id|' key.
+fn cached_id(call: &str) -> Option<u32> {
+    let (key, _) = call.strip_prefix("deriveCache.get(")?.split_once(')')?;
+    let digits = match key.as_bytes().first()? {
+        b'\'' => key[1..].strip_suffix("|'")?,
+        b'"' => key[1..].strip_suffix("|\"")?,
+        _ => key,
+    };
+    digits.parse().ok()
+}
+
+/// Generated JavaScript reserves standalone dN identifiers for derives. A property or
+/// an object key can have the same spelling. Comments can separate either from punctuation.
+pub(super) fn collect_derive_ident_refs(
+    script: &str,
+    out: &mut BTreeSet<u32>,
+    cache: Option<&BTreeMap<u32, DeriveEntry>>,
+) {
     let bytes = script.as_bytes();
-    let needle = "deriveCache.get(";
-    let mut pos = 0;
-    while let Some(rel) = script[pos..].find(needle) {
-        let mut k = pos + rel + needle.len();
-        if matches!(bytes.get(k), Some(b'\'' | b'"')) {
-            k += 1;
-        }
-        let start = k;
-        while k < bytes.len() && bytes[k].is_ascii_digit() {
-            k += 1;
-        }
-        if k > start {
-            if let Ok(id) = script[start..k].parse::<u32>() {
-                if entries.contains_key(&id) {
+    let ident = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$') || !b.is_ascii();
+    let mut previous = 0;
+    let mut possible_key = None;
+    crate::expr::fns::scan_js_code(script, |start, end| {
+        let mut i = start;
+        while i < end {
+            let at = i;
+            let b = bytes[i];
+            i += 1;
+            if b.is_ascii_whitespace() {
+                continue;
+            }
+            if let Some(id) = possible_key.take() {
+                if b != b':' {
                     out.insert(id);
                 }
             }
-        }
-        pos = k;
-    }
-}
-
-fn reachable_derives(entries: &BTreeMap<u32, DeriveEntry>, root_scripts: &[&str]) -> BTreeSet<u32> {
-    let mut live = BTreeSet::new();
-    for &s in root_scripts {
-        scan_derive_refs(s, entries, &mut live);
-    }
-    let mut queue: VecDeque<u32> = live.iter().copied().collect();
-    while let Some(id) = queue.pop_front() {
-        let Some(entry) = entries.get(&id) else {
-            continue;
-        };
-        match entry {
-            DeriveEntry::Structured(t) => {
-                for &c in t.callees.iter() {
-                    if entries.contains_key(&c) && live.insert(c) {
-                        queue.push_back(c);
-                    }
-                }
-                let mut found = BTreeSet::new();
-                scan_derive_refs(&t.body_template, entries, &mut found);
-                scan_derive_refs(&t.deps_template, entries, &mut found);
-                for c in found {
-                    if c != id && live.insert(c) {
-                        queue.push_back(c);
-                    }
-                }
+            if b == b'.' && bytes[i..end].starts_with(b"..") {
+                i += 2;
+                previous = 0;
+                continue;
             }
-            DeriveEntry::Raw(s) => {
-                let mut found = BTreeSet::new();
-                scan_derive_refs(s, entries, &mut found);
-                for c in found {
-                    if c != id && live.insert(c) {
-                        queue.push_back(c);
+            let before = previous;
+            previous = b;
+            if b != b'd' || before == b'.' || (at > start && ident(bytes[at - 1])) {
+                continue;
+            }
+            while i < end && ident(bytes[i]) {
+                i += 1;
+            }
+            let name = &script[at..i];
+            if let Some(id) = derive_id(name) {
+                if matches!(before, b'{' | b',') {
+                    possible_key = Some(id);
+                } else {
+                    out.insert(id);
+                }
+            } else if name == "deriveCache" {
+                if let Some(id) = cached_id(&script[at..]) {
+                    if cache.is_some_and(|entries| entries.contains_key(&id)) {
+                        out.insert(id);
                     }
                 }
             }
         }
-    }
-    live
+    });
+    out.extend(possible_key);
 }
 
 pub(crate) fn emit_definitions(plan: &Plan) -> String {
     emit_definitions_filtered(plan, None)
 }
 
-pub(crate) fn emit_reachable_definitions(plan: &Plan, root_scripts: &[&str]) -> String {
-    if root_scripts.is_empty() || plan.facts.tx_split {
-        return emit_definitions_filtered(plan, None);
+pub(crate) fn emit_reachable_definitions_checked(
+    plan: &Plan,
+    root_scripts: &[&str],
+    split_regions: bool,
+) -> Result<String, String> {
+    let entries = plan.facts.derive_functions.borrow();
+    let mut pending = BTreeSet::new();
+    for script in root_scripts {
+        collect_derive_ident_refs(script, &mut pending, Some(&entries));
     }
-    let live = reachable_derives(&plan.facts.derive_functions.borrow(), root_scripts);
-    emit_definitions_filtered(plan, Some(&live))
+    // A sibling template can call any definition the opening script supplies.
+    let keep_all = split_regions || plan.facts.tx_split;
+    if keep_all {
+        pending.extend(entries.keys().copied());
+    }
+    let mut live = BTreeSet::new();
+    let mut missing = Vec::new();
+    while let Some(id) = pending.pop_first() {
+        if !live.insert(id) {
+            continue;
+        }
+        match entries.get(&id) {
+            Some(DeriveEntry::Structured(t)) => {
+                pending.extend(t.callees.iter().copied());
+                collect_derive_ident_refs(&t.body_template, &mut pending, Some(&entries));
+                collect_derive_ident_refs(&t.deps_template, &mut pending, Some(&entries));
+            }
+            Some(DeriveEntry::Raw(s)) => collect_derive_ident_refs(s, &mut pending, Some(&entries)),
+            None if (id as usize) < plan.derives.len() => missing.push(format!("d{id}")),
+            None => {}
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "Web script refers to missing derive functions {}. Include their definitions before publishing.",
+            missing.join(", ")
+        ));
+    }
+    Ok(emit_definitions_filtered(
+        plan,
+        (!keep_all).then_some(&live),
+    ))
 }
 
 fn wrappers_len(rows: usize, count: usize, tpl_idx: usize, params: &str) -> usize {

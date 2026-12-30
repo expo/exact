@@ -6,7 +6,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 const model = 'game/3d/src/models.rs', bake = 'game/glb/src/gltf.rs';
 const lifecycle = ['exact-game-3d', 'suite', 'model_lifecycle::replacing_models_and_removing_restoring_overrides_keeps_each_part'];
-const normal = ['exact-game-asset-bake', 'gltf', 'mirrored_nodes_reverse_winding_and_use_the_inverse_normal_transform'];
+const normal = ['exact-game-asset-bake', 'all', 'gltf::mirrored_nodes_reverse_winding_and_use_the_inverse_normal_transform'];
 const payload = 'let payload = overrides.then(';
 const resolve = 'let next = look.map(';
 const late = 'game/3d/src/model_late.rs';
@@ -29,7 +29,7 @@ const cases = [
   ['refusal after removal', model, resolve, 'if look.is_some_and(|look| look.material == 1) { out.remove(owner, 3); }\n        ' + resolve, lifecycle, 'invalid override must refuse before changing any part'],
   ['forward normal', bake, 'inverse[j * 4] * n[0] + inverse[j * 4 + 1] * n[1] + inverse[j * 4 + 2] * n[2]', 'world[j] * n[0] + world[j + 4] * n[1] + world[j + 8] * n[2]', normal, 'assertion `left == right` failed'],
   ['untransformed normal', bake, 'inverse[j * 4] * n[0] + inverse[j * 4 + 1] * n[1] + inverse[j * 4 + 2] * n[2]', 'n[j]', normal, 'assertion `left == right` failed'],
-  ['model path omitted', 'game/asset-bake/src/bake.rs', 'h.bytes(p.as_bytes());', '', ['exact-game-asset-bake', 'gltf', 'identical_models_in_different_folders_keep_their_own_picture_when_warm'], 'assertion `left == right` failed'],
+  ['model path omitted', 'game/asset-bake/src/bake.rs', 'h.bytes(p.as_bytes());', '', ['exact-game-asset-bake', 'all', 'gltf::identical_models_in_different_folders_keep_their_own_picture_when_warm'], 'assertion `left == right` failed'],
   ['late room unchecked', late, 'match needs <= holds {', 'match true {', refused, 'left: None'],
   ['late model refused after the old one left', late, opened, 's.vacate(at);\n    ' + opened, refused, 'another frame'],
   ['late layer kept', late, '                *held = None;', '                let _ = held;', reserved, 'colour layers of 256 pixels'],
