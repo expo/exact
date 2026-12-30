@@ -225,6 +225,42 @@ fn emit_vectors(swift: &mut String, delivery: bool) {
     }
 }
 
+pub(super) fn emit_checks(
+    selected: &super::SelectedPlan,
+    delivery: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if delivery && selected.archive_plan.update_refusals {
+        selected
+            .archive_plan
+            .link_checks(selected.session_prefix(), header, swift);
+        swift.push_str(
+            r#"
+extension SessionView {
+  func refuse(_ message: String) { presentRefusal(message) }
+}
+@MainActor func observeMacUpdates(_ view: SessionView) {
+  guard let app = NSApp.delegate as? ExactMacAppDelegate,
+    let host = DeliveryHost.attached(to: app) else { return }
+  DeliveryHost.attach(host, to: view)
+  observeDeliveryChecks(view, host)
+}
+@MainActor func stopMacUpdates(_ view: SessionView) {
+  DeliveryHost.attach(nil, to: view)
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            r#"
+@inline(__always) func observeMacUpdates(_: SessionView) {}
+@inline(__always) func stopMacUpdates(_: SessionView) {}
+"#,
+        );
+    }
+}
+
 pub(super) fn emit(swift: &mut String, delivery: bool, ibex: bool, framed: bool, vectors: bool) {
     if vectors {
         emit_vectors(swift, delivery);
@@ -641,4 +677,33 @@ fn a_large_fixed_evaluator_records_one_digest_for_the_set() {
     );
     let changed = source.replace("n + 350", "n + 351");
     assert!(stage(&installed, recorded(&changed, false)).contains(prefix));
+}
+
+#[test]
+fn only_a_mac_app_reading_refusals_links_and_admits_the_reader() {
+    let config = crate::MacosAppConfig::defaults_for("reader");
+    for field in ["seq: number", "refusedReason: string", "refusedSeq: number"] {
+        let source = format!(
+            "type Release = {{ {field} }}\ncomponent App:\n  resource release = exactDelivery() as shape Release\n  view:\n    text \"Reader\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let reads = field.starts_with("refused");
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_update_refusals")),
+            reads
+        );
+        let (header, swift) = super::emit_with_updates(&selected, true, false, false);
+        assert_eq!(header.contains("ExactDeliveryStatus"), reads);
+        assert_eq!(swift.contains("observeChecks"), reads);
+        let update = recorded(&source, false);
+        let mut installed = update.clone();
+        assert_eq!(
+            installed.remove("host.macos.v1.core.update_refusals"),
+            reads
+        );
+        if reads {
+            assert!(stage(&installed, update).contains("update_refusals"));
+        }
+    }
 }
