@@ -70,6 +70,73 @@ import ExactAppModules
     precondition(text.accessibilityHelp() == "東京 とうきょう")
     precondition(lines() == hidden && text.selectedRange() == tokyo)
     let store = text.textStorage!
+    props["lang"] = "ja"
+    props["fontFamily"] = "Hiragino Sans"
+    props["fontSize"] = "-exact-scaled(21px, -exact-headline)"
+    props["color"] = "-exact-secondary-label"
+    try instance.setProps(props)
+    page.layoutSubtreeIfNeeded()
+    func face() -> NSFont { store.attribute(.font, at: 3, effectiveRange: nil) as! NSFont }
+    precondition(face().pointSize == 21 && face().familyName == "Hiragino Sans")
+    precondition(
+      store.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor
+        == .secondaryLabelColor)
+    let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+    precondition(store.attribute(language, at: 3, effectiveRange: nil) as? String == "ja")
+    precondition(text.selectedRange() == tokyo && sizes.last!.height > wide.height)
+    props["fontFamily"] = "Missing Reading Face"
+    try instance.setProps(props)
+    precondition(face() == NSFont.systemFont(ofSize: 21))
+    for key in ["lang", "fontFamily", "fontSize", "color"] { props[key] = nil }
+    let table = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent(
+        "../../../modules/schema/src/local/install/reading-text/ReadingStyles.json")
+    let cases = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: table))
+    var failures: [String] = []
+    for row in cases {
+      let key = row[0]
+      let value = row[1]
+      let expected = row[2]
+      var sample = props
+      sample[key] = value
+      do {
+        try instance.setProps(sample)
+      } catch {
+        let field = ["fontSize": "font-size", "fontFamily": "font-family"][key] ?? key
+        if !expected.isEmpty || !String(describing: error).contains(field) {
+          failures.append("\(value) threw \(error)")
+        }
+        continue
+      }
+      let ink = store.attribute(.foregroundColor, at: 3, effectiveRange: nil) as! NSColor
+      func rgba(_ appearance: NSAppearance.Name) -> String {
+        var result = ""
+        NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+          let c = ink.usingColorSpace(.sRGB)!
+          result = [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent]
+            .map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
+        }
+        return result
+      }
+      let matches: Bool
+      switch key {
+      case "fontSize": matches = Double(expected) == face().pointSize
+      case "fontFamily": matches = face().familyName == expected
+      default:
+        switch expected {
+        case "label": matches = ink == .labelColor
+        case "secondary": matches = ink == .secondaryLabelColor
+        default:
+          let pair = expected.components(separatedBy: ",")
+          matches = rgba(.aqua) == pair.first && rgba(.darkAqua) == pair.last
+        }
+      }
+      if expected.isEmpty || !matches { failures.append(value) }
+    }
+    precondition(failures.isEmpty, "\(failures)")
+    try instance.setProps(props)
+    fit(75)
+    precondition(face() == page.bodyFont && text.selectedRange() == tokyo)
     var range = NSRange()
     let ruby =
       store.attribute(

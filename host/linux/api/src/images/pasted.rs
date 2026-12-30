@@ -108,6 +108,8 @@ mod tests {
         assert!(!pasted.holds("app:/tmp/picked/two/image.png"));
     }
 
+    // macOS gives a process 256 open files.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_window_keeps_open_at_most_512_pasted_pictures() {
         let folder = tempfile::tempdir().unwrap();

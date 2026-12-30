@@ -26,11 +26,15 @@ import UIKit
     ]
     page.frame = scroll.bounds
     var fill = "light-dark(#ffe08a, #6b5200)"
+    var styled = false
     func show(_ visible: Bool) throws -> [CGRect] {
       try instance.update(
         .init(
           runs: runs, revealed: visible ? ["tokyo"] : [],
-          highlighted: visible ? ["capital"] : [], highlightColor: fill, scale: 0.45,
+          highlighted: visible ? ["capital"] : [], highlightColor: fill,
+          lang: styled ? "ja" : nil, fontFamily: styled ? "Missing Reading Face" : nil,
+          fontSize: styled ? "-exact-scaled(21px, -exact-headline)" : nil,
+          color: styled ? "-exact-secondary-label" : nil, scale: 0.45,
           singleLine: false))
       page.layoutIfNeeded()
       page.frame.size = size
@@ -73,12 +77,24 @@ import UIKit
       precondition(actual == solid && actual != clear)
     }
     text.isHidden = false
+    styled = true
+    _ = try show(true)
+    func checkFont() {
+      let font = text.textStorage.attribute(.font, at: 3, effectiveRange: nil) as! UIFont
+      let expected = UIFontMetrics(forTextStyle: .headline).scaledFont(
+        for: .systemFont(ofSize: 21), compatibleWith: page.traitCollection)
+      precondition(font == expected && text.selectedRange == word)
+    }
+    checkFont()
     text.selectAll(nil)
     text.copy(nil)
+    text.selectedRange = word
     let font = page.bodyFont.pointSize
     root.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
     root.view.updateTraitsIfNeeded()
     page.updateTraitsIfNeeded()
+    page.layoutIfNeeded()
+    checkFont()
     let larger = try show(true)
     precondition(
       page.bodyFont.pointSize > font && larger.count > hidden.count && size.height > initial.height)
@@ -89,9 +105,13 @@ import UIKit
       .map { ReadingRun(id: $0.0, base: $0.0, reading: $0.1, spans: []) }
     try instance.update(
       .init(
-        runs: runs, revealed: ["東京", "新宿"], highlighted: nil, highlightColor: nil, scale: 0.5,
+        runs: runs, revealed: ["東京", "新宿"], highlighted: nil, highlightColor: nil,
+        lang: "ja", fontFamily: "Hiragino Sans", fontSize: "-exact-scaled(21px, -exact-headline)",
+        color: "-exact-secondary-label", scale: 0.5,
         singleLine: true))
-    page.frame.size.width = page.bodyFont.pointSize * 6.5
+    let largeFont = text.textStorage.attribute(.font, at: 0, effectiveRange: nil) as! UIFont
+    precondition(largeFont.familyName == "Hiragino Sans")
+    page.frame.size.width = largeFont.pointSize * 6.5
     page.layoutIfNeeded()
     let narrow = size
     precondition(text.text.hasPrefix("東京") && text.text.hasSuffix("…") && !text.text.contains("新"))
@@ -99,12 +119,34 @@ import UIKit
       !text.isSelectable && page.accessibilityElementsHidden
         && page.hitTest(.zero, with: nil) == nil)
     precondition(text.accessibilityHint == nil)
+    root.traitOverrides.preferredContentSizeCategory = .large
+    root.view.updateTraitsIfNeeded()
+    page.updateTraitsIfNeeded()
+    page.layoutIfNeeded()
+    precondition(text.text == "東京駅から新宿駅まで" && size.height < narrow.height)
+    root.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+    root.view.updateTraitsIfNeeded()
+    page.updateTraitsIfNeeded()
+    page.layoutIfNeeded()
+    precondition(text.text.hasSuffix("…"))
     page.frame.size.width = 1
     page.layoutIfNeeded()
     precondition(size.height == narrow.height && !text.text.contains("…"))
     page.frame.size.width = narrow.width * 3
     page.layoutIfNeeded()
     precondition(text.text == "東京駅から新宿駅まで" && size.height == narrow.height)
+    try instance.update(
+      .init(
+        runs: runs, revealed: [], highlighted: nil, highlightColor: nil, lang: "ja",
+        fontFamily: nil, fontSize: "21px", color: nil, scale: 0.5, singleLine: true))
+    page.layoutIfNeeded()
+    let marker = NSAttributedString.Key("fixed")
+    text.textStorage.addAttribute(marker, value: true, range: NSRange(0..<1))
+    root.traitOverrides.preferredContentSizeCategory = .large
+    root.view.updateTraitsIfNeeded()
+    page.updateTraitsIfNeeded()
+    page.layoutIfNeeded()
+    precondition(text.textStorage.attribute(marker, at: 0, effectiveRange: nil) != nil)
     print("passed")
   }
 }
