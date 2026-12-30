@@ -188,6 +188,19 @@ fn flip_transitions() {
 }
 
 #[test]
+#[ignore = "unfolds a row in the list of an AppKit window"]
+fn unfolded_row() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "UnfoldedRow",
+            include_str!("unfolded-row.contract"),
+            include_str!("UnfoldedRowWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "holds buttons in an AppKit window and records their look and cues"]
 fn press_look() {
     for worker in [false, true] {

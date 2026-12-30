@@ -100,7 +100,7 @@ fn a_measured_host_band_does_not_skip_measurement_of_a_short_landing() {
     let mut lab = Lab::from_source(
         r#"component App
   state changed = false
-  derive rows = changed ? range(41).map(i => i - 15).concat(range(50).map(i => i + 400)).concat(range(174).map(i => i + 26)) : range(200)
+  derive rows = changed ? range(40).map(i => i - 15).concat(range(50).map(i => i + 400)).concat(range(175).map(i => i + 25)) : range(200)
   action page
     changed = true
   view
@@ -119,7 +119,7 @@ fn a_measured_host_band_does_not_skip_measurement_of_a_short_landing() {
     lab.press("page");
     let row = lab.row().unwrap();
     assert!(lab.mounted("item-10"), "physical clip");
-    // Four of the five visible rows follow the insertion. Row 26
+    // The visible rows, from 25 on, follow the insertion. Row 26
     // stays 40 points below the clip even while some estimates remain.
     let key = lab.find("item-26");
     let wrapper = lab.snapshot.parent(key).unwrap();
