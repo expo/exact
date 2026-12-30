@@ -7,17 +7,18 @@ import UIKit
   _ region: @autoclosure () -> CGRect?,
   _ box: String
 ) -> String {
-  guard sample.state != .cancelled, let owner = sample.view else { return box }
+  guard sample.state != .cancelled, let owner = sample.view, let id = UInt32(exactly: view.tag)
+  else { return box }
   let point = sample.location(in: owner)
   let client = sample.location(in: owner.window === host.window ? host : nil)
   guard point.x.isFinite, point.y.isFinite, client.x.isFinite, client.y.isFinite else { return box }
-  let edge: ExactScenePaint? = host.snapshot?.row(UInt32(view.tag), .paint)
+  let edge: ExactScenePaint? = host.snapshot?.row(id, .paint)
   let part = region()
-  let origin = part?.origin ?? .zero
+  let origin = part?.origin ?? owner.bounds.origin
   let paragraph = hoverParagraph(owner)
   var left = CGFloat(edge?.left ?? 0)
   if left > 0, let part, let label = paragraph as? UILabel,
-    !inlineLeftBorder(label, UInt32(view.tag), owner.convert(part, to: label))
+    !inlineLeftBorder(label, id, owner.convert(part, to: label))
   {
     left = 0
   }

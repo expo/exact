@@ -17,8 +17,10 @@ func inlineTextType(_ host: SessionView, _ node: ExactSceneNode, _ type: UIView.
 @MainActor func inlineBox(
   _ host: SessionView, _ view: UIView, _ pointer: UIGestureRecognizer
 ) -> CGRect? {
-  guard let control = view as? InlineControl else { return nil }
-  return lineBox(control.fragments, pointer.location(in: view), host.snapshot, UInt32(control.tag))
+  guard let control = view as? InlineControl, let id = UInt32(exactly: control.tag) else {
+    return nil
+  }
+  return lineBox(control.fragments, pointer.location(in: view), host.snapshot, id)
 }
 
 @MainActor func hoverParagraph(_ owner: UIView) -> UIView {

@@ -84,9 +84,11 @@ private typealias InlineFragment = (pill: InlinePill, rect: CGRect, rtl: Bool)
 @MainActor func inlineLeftBorder(_ label: UILabel, _ id: UInt32, _ box: CGRect) -> Bool {
   var found = false
   inlineParts(label) { part, left, _ in
-    if left && part.pill.id == id && part.rect.contains(CGPoint(x: box.minX, y: box.midY)) {
-      found = true
-    }
+    guard left, part.pill.id == id else { return }
+    // A thick border can overlap the next line. Match only the area between the borders.
+    let widths = part.pill.widths
+    let edges = UIEdgeInsets(top: widths[0], left: 0, bottom: widths[2], right: 0)
+    if part.rect.intersects(box.inset(by: edges)) { found = true }
   }
   return found
 }

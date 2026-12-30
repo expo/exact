@@ -494,6 +494,22 @@ fn ios_sends_pointer_fields_only_to_hover_readers() {
   view:
     box id="row" height=60 hover=over pointerdown=touch
 "#;
+    let forwarded = r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = e.target
+  action read(e: PointerEvent):
+    log = e.target
+  view:
+    column hover=over:
+      Pad(onTouch=read)
+      Pad(onTouch=read)
+component Pad(onTouch: action(PointerEvent)):
+  action touch(e: PointerEvent):
+    onTouch(e)
+  view:
+    column height=60 pointerdown=touch
+"#;
     let saved = r#"component App:
   state saved: PointerEvent? = none
   state log = ""
@@ -512,6 +528,8 @@ fn ios_sends_pointer_fields_only_to_hover_readers() {
         .replace("log = e.target\n  action show:\n    ", "")
         .replace("      button \"Show\" press=show\n", "");
     for (app, admitted) in [
+        (forwarded.to_owned(), false),
+        (forwarded.replace("pointerdown", "contextmenu"), false),
         (saved.to_owned(), false),
         (saved.replace("saved?.target", "saved?.pointerType"), true),
         (

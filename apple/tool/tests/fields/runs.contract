@@ -39,7 +39,7 @@ component App:
         text testId="grouped":
           text "Run "
           Command(press=tap)
-          text " now" id="word" hover=point
+          text " now" id="word" hover=point background-color="#0000ff" border="3px solid black" border-top-width=24
       text testId="selected" width=150 user-select="text":
         text "Run "
         for word in words key=word:
@@ -67,6 +67,9 @@ component App:
       text presses testId="presses"
       box id="pad" testId="pad" hover=point width=100 height=40 border="4px solid black"
       text pointer testId="pointer"
+      list id="rows" testId="rows" width=120 height=48 hover=point:
+        for word in words key=word:
+          text word height=40
 component Command(press: action()):
   view:
     text "npm run check" font-family="monospace" font-size=13 background-color="#ff0000" border-radius=4 padding-left=6 padding-right=10 role="button" press=press

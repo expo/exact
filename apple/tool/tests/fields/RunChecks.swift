@@ -230,7 +230,10 @@ private final class HoverSample: UIEvent {
         self.wait(self.label("pointer").text?.hasPrefix("true word ") == true) {
           let fields = self.crossing().split(separator: " ")
           let x = fields.count == 12 ? Double(fields[4]) ?? -1 : -1
-          self.check(x > 0 && x < word.x && fields[10] != "-1", "inline character \(fields)")
+          let fill = self.red("grouped", blue: true).first ?? .null
+          self.check(
+            self.near(x, word.x - fill.minX) && fields.count == 12 && fields[10] != "-1",
+            "inline character at \(word) in \(fill) gave \(fields)")
           move(.zero, .changed)
           self.wait(self.label("pointer").text?.hasPrefix("false word ") == true) {
             let exit = self.crossing().split(separator: " ")
@@ -284,6 +287,25 @@ private final class HoverSample: UIEvent {
         next()
       }
     }
+    func scrolled() {
+      guard let list = view("rows") as? UIScrollView,
+        let sample = list.gestureRecognizers?.first(where: { $0 is SceneHover })
+      else {
+        check(false, "no list with a hover recognizer")
+        return finish()
+      }
+      list.contentOffset.y = 30
+      owner = list
+      at = CGPoint(x: 12, y: list.bounds.minY + 8)
+      check(list.bounds.minY == 30, "list did not scroll")
+      state = .began
+      host.perform(NSSelectorFromString("hoverChanged:"), with: sample)
+      self.wait(self.label("pointer").text?.hasPrefix("true rows ") == true) {
+        let log = self.crossing()
+        self.check(log.hasPrefix("true rows pen true 12 8 "), "scrolled list gave \(log)")
+        self.finish()
+      }
+    }
     // A control covers both lines. The pointer measures from the fill in its own line.
     func command() {
       let text = label("link")
@@ -311,13 +333,16 @@ private final class HoverSample: UIEvent {
           next()
         }
       }
-      cross(0, true) { cross(0, false) { cross(1, true) { cross(1, false) { self.finish() } } } }
+      cross(0, true) { cross(0, false) { cross(1, true) { cross(1, false, scrolled) } } }
     }
     func report(_ inside: Bool) -> String {
       let client = pad.convert(at, to: host)
       return
         "\(inside) pad pen true \(Int(at.x) - 4) \(Int(at.y) - 4) \(Int(client.x)) \(Int(client.y)) 1 0.5 -1 0"
     }
+    let invalid = UIView()
+    invalid.tag = -1
+    check(hoverPointer(host, invalid, pointer, nil, "box") == "box", "invalid hover target")
     at.x = .nan
     for box in ["", "4,5,80,40,1"] {
       check(
