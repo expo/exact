@@ -165,7 +165,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 ## Share TypeScript state across calls
 
-For an app with a collection, only a [single-window iOS account app](sign-in.md#keep-records-per-account) in development can share module state. A login change clears the actor automatically. Use declared HTTP sources for authenticated requests. The network, timer and iterator examples below require an app without a collection.
+For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets, streaming reads and iterators below require an app without a collection.
 
 The web, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -672,7 +672,7 @@ In a standalone development app, return an [async iterator](#keep-a-client-on-th
 
 On macOS, two windows can [share a Swift store](platforms/macos.md#share-a-swift-store-across-mac-windows). Open one SQLiteData database per login and keep each window’s subscription on its own module.
 
-A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. It starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
+A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. On macOS, an account app can run TypeScript with a single-window development actor. It starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
 
 Try it with a counter. Put these five files in a new app directory.
 
@@ -853,7 +853,7 @@ On Linux, an app that imports `exact:http` can also have a [device collection](d
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In standalone iOS and macOS development builds, the sources that `dataActor` names can send one on any one-shot call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In standalone iOS and macOS development builds, the sources that `dataActor` names can send one on any one-shot call. In an app without a collection, any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
 
 With `exact:http`, use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form of `exact:http`, and every function in its `app.ts` must `await` the result.
 

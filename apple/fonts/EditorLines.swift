@@ -43,33 +43,10 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
   }
 }
 
-@MainActor func editorFallback(_ manager: NSTextLayoutManager?, _ enabled: Bool) {
-  guard let content = manager?.textContentManager as? NSTextContentStorage,
-    content.delegate == nil || content.delegate is EditorLines,
-    enabled != (content.delegate != nil)
-  else { return }
-  let delegate = enabled ? EditorLines() : nil
-  let key = Unmanaged.passUnretained(EditorLines.self as AnyObject).toOpaque()
-  objc_setAssociatedObject(content, key, delegate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-  content.delegate = delegate
-  delegate?.width = manager?.textContainer?.size.width
-  refreshParagraphs(content)
+@MainActor @inline(__always) func editorFallback(_ manager: NSTextLayoutManager?, _ enabled: Bool) {
+  installLines(manager, enabled, EditorLines(), width: \.width)
 }
 
-// TextKit caches the delegate's paragraph even after its container changes width.
-@MainActor func resizeEditorLines(_ manager: NSTextLayoutManager?) {
-  guard let content = manager?.textContentManager as? NSTextContentStorage,
-    let delegate = content.delegate as? EditorLines,
-    let width = manager?.textContainer?.size.width, delegate.width != width
-  else { return }
-  delegate.width = width
-  refreshParagraphs(content)
-}
-
-@MainActor private func refreshParagraphs(_ content: NSTextContentStorage) {
-  if let storage = content.textStorage {
-    storage.beginEditing()
-    storage.edited(.editedAttributes, range: NSRange(0..<storage.length), changeInLength: 0)
-    storage.endEditing()
-  }
+@MainActor @inline(__always) func resizeEditorLines(_ manager: NSTextLayoutManager?) {
+  resizeLines(manager, \EditorLines.width)
 }
