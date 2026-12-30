@@ -1,15 +1,13 @@
 import Foundation
 import os  // https://developer.apple.com/documentation/os/osallocatedunfairlock
 
-/// The account origin's C entries as the host calls them: the linked origin's, or a harness's.
+/// The host uses the same callbacks with the linked account origin and its test double.
 struct AccountOriginEntries {
-  /// Begins an origin of the plan at `plan` with the app active; its own thread prepares it
-  /// and wakes the host.
+  /// The origin prepares the plan on its own thread and wakes the host.
   var begin: (_ host: ExactAccountHost, _ plan: String) -> UnsafeMutableRawPointer
   var pump: (UnsafeMutableRawPointer) -> Bool
   var mount: (UnsafeMutableRawPointer) -> UInt64
   var view: (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer?
-  /// Why the origin could not begin, or nil while it began.
   var refused: (UnsafeMutableRawPointer) -> String?
   var protectedData: (UnsafeMutableRawPointer) -> Void
   var deadline: (UnsafeMutableRawPointer) -> UInt64
@@ -17,7 +15,6 @@ struct AccountOriginEntries {
   var authorized: (UnsafeMutableRawPointer?, Int32, UnsafePointer<UInt8>?, Int) -> Void
   /// A request's status, its headers as the origin encodes them, and its body.
   var answered: (UnsafeMutableRawPointer?, Int32, Data, Data) -> Void
-  /// The most bytes of a response body a request buffers before it is cancelled.
   var bodyCeiling: Int
   var picture: ((UnsafeMutableRawPointer) -> ((Data) -> Data?)?)?
   var showPictures: ((AnyObject) -> Void)?
@@ -55,11 +52,9 @@ enum AccountOriginHeaders {
   }
 }
 
-/// The URL session's delegate, which the session owns until it is invalidated: it follows no
-/// redirect, so every 3xx reaches the origin as an answer, and cancels a request whose body
-/// passes the ceiling. It admits each task under the lock that closing takes, so no task is
-/// made once the session is closed, and keeps each in flight by the origin's id until it
-/// answers, so the origin can cancel it. It holds no reference to the carrier or the host.
+/// Each session retains this delegate until invalidation. Never retain the carrier or host here.
+/// Task identifiers repeat across relay sessions, so key replies by task identity.
+/// Return redirects to the caller so each hop gets its own grant and credential checks.
 final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   struct Pending {
     /// The request's `done`, by address: the origin owns what it points to.
@@ -86,8 +81,7 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     self.ceiling = ceiling
   }
 
-  /// Makes the task with `make` and keeps it in flight, unless the session is closed: then
-  /// nothing is made and nil comes back.
+  /// Create tasks under the lock that closes the session to prevent sends after shutdown.
   func admit(
     _ id: UInt64, _ done: UnsafeMutableRawPointer?, picture: ((Data) -> Data?)? = nil,
     make: () -> URLSessionDataTask
@@ -103,13 +97,10 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
   }
 
-  /// Cancels the task in flight for `id`, which then answers once as cancelled; one already
-  /// answered is left as it is.
   func cancel(_ id: UInt64) {
     flight.withLock { $0.tasks[id] }?.cancel()
   }
 
-  /// Admits no task from now on, and answers every one in flight's cancellation.
   func close() -> [URLSessionTask] {
     flight.withLock { flight in
       flight.gone = true
@@ -187,17 +178,13 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
   }
 }
 
-/// What the origin's callbacks reach, from any thread: the wake, the sheet and the session's
-/// URL session. A wake asks the main thread for one pump however many arrive before it runs.
+/// Wakes can arrive on any thread. Coalesce them into one pump on the host thread.
 final class AccountOriginCarrier: @unchecked Sendable {
-  /// Runs work on the host's thread.
   typealias Hop = (@escaping () -> Void) -> Void
 
-  /// The main thread's hop.
   static let onMain: Hop = { work in DispatchQueue.main.async(execute: work) }
 
-  /// An ephemeral configuration that keeps no cookie, credential or cached answer, so no
-  /// authenticated response outlives the request that carried it (LLP 1172.009 E5).
+  /// Authenticated responses must not outlive their requests (LLP 1172.009 E5).
   static func configuration() -> URLSessionConfiguration {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.urlCache = nil
@@ -250,9 +237,6 @@ final class AccountOriginCarrier: @unchecked Sendable {
     }
   }
 
-  /// Sends a request off the main thread; its delegate answers its status, headers and body,
-  /// or its failure. Once the host has closed the session nothing is sent, and the request is
-  /// refused.
   func send(
     _ method: String, _ url: String, _ headers: Data, _ body: Data, _ id: UInt64,
     _ done: UnsafeMutableRawPointer?
@@ -283,13 +267,10 @@ final class AccountOriginCarrier: @unchecked Sendable {
     task.resume()
   }
 
-  /// Cancels the request the origin numbered `id`, when it is still in flight.
   func cancel(_ id: UInt64) {
     tasks.cancel(id)
   }
 
-  /// Sends nothing from now on, cancels every request in flight, each answering once, and
-  /// invalidates the session.
   func close() {
     tasks.close().forEach { $0.cancel() }
     // https://developer.apple.com/documentation/foundation/urlsession/invalidateandcancel()
@@ -297,17 +278,9 @@ final class AccountOriginCarrier: @unchecked Sendable {
   }
 }
 
-/// The account origin of one session controller (LLP 1172.026.006 §8; P12). It begins the
-/// origin once the app is active: while the system prewarms the app (`ActivePrewarm=1`) and
-/// the app is not yet active, nothing is begun or read until it becomes active. It observes
-/// protected data becoming available, so a launch before first unlock opens the account once
-/// the person unlocks, and every activation, so a login another handle changed is followed when
-/// the scene returns; pumps the origin on the host's thread after each wake; and tells its
-/// controller when another engine is shown, with a fresh view for it, and when the shown one has
-/// more to present. Everything it observes or owns hangs off this value and goes with it: its
-/// URL session is closed, so a token thread's late send is refused, and its requests are
-/// cancelled. The plan's path is asked for only as the origin begins, so a prewarmed launch
-/// reads no delivery manifest. Call it from the main thread.
+/// One controller per session, called on the main thread (LLP 1172.026.006 §8).
+/// Delay even the delivery manifest read until activation. A launch before
+/// first unlock must retry when protected data becomes available.
 final class AccountOriginHost {
   /// How a sheet ended: `0` with the callback URL, `1` closed by the person, `2` otherwise.
   typealias SheetDone = (Int32, String?) -> Void
@@ -315,26 +288,21 @@ final class AccountOriginHost {
   let carrier: AccountOriginCarrier
   let prewarming: Bool
   let entries: AccountOriginEntries
-  /// The path of the plan the origin begins with, asked for once, as it begins.
   private let planPath: () -> String
   private let notifications: NotificationCenter
   private let isActive: () -> Bool
   private var observers: [NSObjectProtocol] = []
   private var origin: UnsafeMutableRawPointer?
-  /// Whether the controller asked to begin.
+  /// A request to begin can arrive before activation.
   private var wanted = false
   private var deadline: DispatchWorkItem?
   /// The mount shown now; 0 while none is.
   private(set) var mounted: UInt64 = 0
-  /// Why the origin did not begin.
   private(set) var refusal: String?
   /// Shows a new mount's view, or none: the old view is freed before the new one is shown.
   var onMount: (UnsafeMutableRawPointer?) -> Void = { _ in }
-  /// Presents what the mounted view's engine has new.
   var onUpdate: () -> Void = {}
-  /// Shows why the origin did not begin.
   var onRefusal: (String) -> Void = { _ in }
-  /// Shows the sign-in sheet over the view now mounted.
   var onAuthorize: (String, String, @escaping SheetDone) -> Void = { _, _, done in done(2, nil) }
 
   init(
@@ -374,8 +342,6 @@ final class AccountOriginHost {
     if let origin { entries.free(origin) }
   }
 
-  /// Begins the origin once the app is active: a prewarmed launch that is not active yet
-  /// begins at its activation, and nothing is read before.
   func begin() {
     wanted = true
     guard !prewarming || isActive() else { return }
@@ -410,9 +376,7 @@ final class AccountOriginHost {
     pump()
   }
 
-  /// Pumps the origin; mounts again when it shows another engine than the one mounted (an
-  /// activation or an unlock may have shown it before this pump), or presents what the
-  /// mounted one has new; and pumps again at its deadline when it waits on one.
+  /// An activation or unlock can change the mounted engine before this pump.
   func pump() {
     guard let origin else { return }
     _ = entries.pump(origin)
@@ -445,8 +409,7 @@ final class AccountOriginHost {
     onAuthorize(url, callback, done)
   }
 
-  /// Every activation begins a deferred origin, or pumps a begun one so it reads the store
-  /// again.
+  /// Another handle may have changed the login while this scene was inactive.
   private func becameActive() {
     guard origin != nil else {
       if wanted { start() }
@@ -455,19 +418,16 @@ final class AccountOriginHost {
     pump()
   }
 
-  /// The origin reads the store again on a thread of its own and wakes the host once it has.
   private func protectedDataAvailable() {
     guard let origin else { return }
     entries.protectedData(origin)
   }
 }
 
-/// A change of the mounted view, for a scene that keeps its delivery host (LLP 1172.014 E5):
-/// the scene lends the host to each mounted view for its first pixel and update check, and the
-/// old view hands it back before it is disposed, so a change of login never closes it and its
-/// health mark runs out its 30 seconds. The host closes only with the scene.
+/// The scene lends the delivery host to each view for its first pixel and update check.
+/// Return it before disposal so the 30-second health check survives a login change
+/// and only closing the scene closes the host (LLP 1172.014 E5).
 enum AccountOriginRemount {
-  /// The view shown after `old`: `make` makes it, or none, and `lend` lends it the host.
   static func swap<View>(
     _ old: View?, keep: (View) -> Void, dispose: (View) -> Void, make: () -> View?,
     lend: (View) -> Void
