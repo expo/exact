@@ -492,12 +492,12 @@ impl Parser<'_> {
                     self.next();
                 }
                 (TokenKind::Ident(w), k2)
-                    if PRESENTATIONS.contains(&w.as_str()) && k2 != &TokenKind::Punct("=") =>
+                    if PRESENTATIONS.contains(&w.as_ref()) && k2 != &TokenKind::Punct("=") =>
                 {
                     let word = if w == "modalOnCompact" {
                         "modal-on-compact".to_owned()
                     } else {
-                        w.clone()
+                        w.to_string()
                     };
                     if let Some(prev) = &presentation {
                         return Err(syntax_err(
@@ -687,7 +687,7 @@ impl Parser<'_> {
             }
             TokenKind::Ident(w) => {
                 self.next();
-                Ok(w)
+                Ok(w.into_owned())
             }
             _ => Err(syntax_err(
                 "syntax-route-query",

@@ -1,6 +1,7 @@
-const refNames=['aria-actions','aria-details','aria-controls','aria-describedby','aria-labelledby','aria-activedescendant','popovertarget','commandfor','data-transformdragfor'/*interest{*/,'data-exact-interestfor'/*}else{*//*}interest*/];
+const refKinds=REFERENCE_RULES;
+const refNames=Object.keys(refKinds);
 const refAttrs=refNames.map(name=>'data-exact-ref-'+name);
-const refSelector=refAttrs.map(name=>'['+name+']').join(',');
+const refSelector=refAttrs.map(name=>'['+name+']').join(',')||':not(*)';
 
 function mountedTarget(id,key,command/*copies{*/,copy/*}else{*//*}copies*//*covered{*/,fallback/*}else{*//*}covered*/){
   const group=focusTargets.get(id);
@@ -65,13 +66,13 @@ function mountedReferences(records){
       if(raw===null)continue;
       const ids=raw.match(/[^\t\n\f\r ]+/g)??[];
       const names=[]/*copies{*/,copies=refNames[i]==='commandfor'?JSON.parse(node.dataset.exactCopy??'[]'):[]/*}else{*//*}copies*/;
+      const name=refNames[i],kind=refKinds[name];
       for(const id of ids){
         const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,''),false/*copies{*/,copies.find(([name])=>name===id)?.[1]/*}else{*//*}copies*//*covered{*/,fallback/*}else{*//*}covered*/);
-        if(!target){if(i>1)break;continue;}
+        if(!target){if(kind!=='partial')break;continue;}
         names.push(target.id);
       }
-      const name=refNames[i];
-      if(!names.length||i>1&&(names.length!==ids.length||i>=5&&ids.length>1))node.removeAttribute(name);
+      if(!names.length||kind!=='partial'&&names.length!==ids.length||kind==='single'&&ids.length>1)node.removeAttribute(name);
       else if(node.getAttribute(name)!==names.join(' '))node.setAttribute(name,names.join(' '));
     }
   }
