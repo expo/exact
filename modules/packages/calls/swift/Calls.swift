@@ -1,8 +1,22 @@
+import AVFAudio
 import CallKit
 import ExactAppModules
 import ExactModules
 import Foundation
 import PushKit
+
+@MainActor public protocol ExactCallAudio: AnyObject {
+  func callAudio(_ session: AVAudioSession, active: Bool)
+}
+
+@MainActor public func configureCallReceiver(
+  _ module: ExactModule, open: @escaping @MainActor () -> Bool,
+  audio: @escaping @MainActor (AVAudioSession, Bool) -> Void
+) {
+  let receiver = (module as? ExactCallsModule)?.receiver
+  receiver?.open = open
+  receiver?.audio = audio
+}
 
 final class ExactCallsModule: ExactModule {
   private(set) var receiver: CallReceiver?
@@ -34,6 +48,8 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
 {
   let registry = PKPushRegistry(queue: .main)
   let provider: CXProvider
+  fileprivate var open: (@MainActor () -> Bool)?
+  fileprivate var audio: (@MainActor (AVAudioSession, Bool) -> Void)?
   private var live = true
   private var calls = [UUID: CallEvent]()
   private var answered = Set<UUID>()
@@ -53,6 +69,8 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
 
   func stop() {
     live = false
+    open = nil
+    audio = nil
     registry.desiredPushTypes = []
     provider.invalidate()
     wake()
@@ -136,8 +154,6 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
       let call = CallEvent(
         kind: "incoming", id: id, displayName: name, video: video.boolValue, token: "")
       calls[key] = call
-      pending.append(call)
-      wake()
     }
     if calls[uuid] == nil {
       update.remoteHandle = CXHandle(type: .generic, value: "Unknown")
@@ -146,7 +162,8 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
   }
 
   private func report(_ id: UUID, _ update: CXCallUpdate, _ completion: @escaping () -> Void) {
-    let failed = calls[id] == nil
+    let call = calls[id]
+    let failed = call == nil
     let finish: @MainActor @Sendable (Bool) -> Void = { [self] rejected in
       if failed && !rejected {
         provider.reportCall(with: id, endedAt: nil, reason: .failed)
@@ -158,6 +175,23 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     provider.reportNewIncomingCall(with: id, update: update) { error in
       Task { @MainActor in finish(error != nil) }
     }
+    guard let call else { return }
+    guard open?() != false else {
+      NSLog("Cannot open the app session for an incoming call. Ending the call.")
+      calls.removeValue(forKey: id)
+      provider.reportCall(with: id, endedAt: nil, reason: .failed)
+      return
+    }
+    pending.append(call)
+    wake()
+  }
+
+  func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+    audio?(audioSession, true)
+  }
+
+  func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+    audio?(audioSession, false)
   }
 
   private func emit(_ kind: String, _ call: CallEvent) {

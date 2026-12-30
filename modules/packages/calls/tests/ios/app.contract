@@ -1,0 +1,11 @@
+use callEvents, CallEvent from "@exact/calls"
+use signalCall from "local/transport"
+
+component App:
+  resource event = callEvents() as shape CallEvent
+  task follow when event.id != "" key=`${event.id}/${event.kind}`:
+    change(forward)
+  action forward:
+    signalCall(id=event.id, kind=event.kind)
+  view:
+    text event.kind

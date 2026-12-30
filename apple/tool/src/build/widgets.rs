@@ -91,6 +91,13 @@ pub(super) fn link(
     sources: &mut Vec<PathBuf>,
     args: &mut Vec<String>,
 ) -> Result<()> {
+    if ctx.own.packages.has_module("ExactCalls") {
+        let folder = root().join("apple/intents");
+        if ctx.own.tools.is_none() {
+            sources.push(folder.join("Windowless.swift"));
+        }
+        sources.push(folder.join("CallSession.swift"));
+    }
     let files = app_sources(ctx);
     if !files.is_empty() || ctx.manifest.json.get("controls").is_some() {
         if let Some((module, _)) = shortcut_provider(ctx.out, ctx.own.packages.local_swift())? {

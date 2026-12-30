@@ -1,0 +1,6 @@
+{
+  "app": {"id":"org.example.calls", "name":"Calls"},
+  "packages":["@exact/calls", "local/transport"],
+  "grants":["media.microphone", "device.calls", "app.launch", "device.calls-push"],
+  "apple":{"permissions":{"NSMicrophoneUsageDescription":"Talk during calls."}}
+}
