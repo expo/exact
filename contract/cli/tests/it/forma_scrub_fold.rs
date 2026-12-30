@@ -6,6 +6,7 @@
 //! length and a type token. The server runs on macOS and Linux only.
 #![cfg(unix)]
 
+use crate::folder::Folder;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -38,10 +39,8 @@ const CONTRACT: &str = "component App
       text \"c\" color=\"accent.faded\"
 ";
 
-fn app() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-scrub-fold-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn app() -> Folder {
+    let dir = Folder::new();
     std::fs::write(dir.join("app.contract"), CONTRACT).unwrap();
     std::fs::write(dir.join("app.forma"), exact_forma::format(DESIGN).unwrap()).unwrap();
     dir
@@ -225,7 +224,6 @@ fn a_frame_patched_from_its_fold_is_its_full_compile() {
         live > 30 && synthetic > 0 && role > 0,
         "{live} live frames, {synthetic} synthetic rows, {role} role rows"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A token a colour keyframe names is folded into the plan's `@keyframes`:
@@ -234,9 +232,7 @@ fn a_frame_patched_from_its_fold_is_its_full_compile() {
 /// old keyframe. A token only a row names stays live.
 #[test]
 fn a_keyframes_token_folds_as_a_rebuild() {
-    let dir = std::env::temp_dir().join(format!("exact3-scrub-keyframe-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.contract"),
         "keyframes relight\n  from background-color=\"chip\"\n  to background-color=\"transparent\"\ncomponent App\n  view\n    column background-color=\"chip\"\n      text \"a\" color=\"ink\" animation=\"relight 1s\"\n",
@@ -256,16 +252,13 @@ fn a_keyframes_token_folds_as_a_rebuild() {
         assert_eq!(fold["ok"]["class"], class, "{name}: {fold}");
         assert_eq!(proposed["ok"]["class"], class, "{name}: {proposed}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Two formulas over a run-time dial can have one colour at its default. An edit from one to
 /// the other is a new value, and one that sets the modes apart is a new shape.
 #[test]
 fn an_edit_to_a_formula_alone_reaches_the_design_that_runs() {
-    let dir = std::env::temp_dir().join(format!("exact3-scrub-formula-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    column background-color=\"page\"\n      text \"a\" color=\"light-dark(ink, #ffffff)\"\n",
@@ -324,5 +317,4 @@ fn an_edit_to_a_formula_alone_reaches_the_design_that_runs() {
             "{same}"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
