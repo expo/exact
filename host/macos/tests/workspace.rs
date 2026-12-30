@@ -920,6 +920,7 @@ fn route_divider_tracks_mouse_keyboard_and_accessibility() {
         &[
             "swift/WorkspaceRules.swift",
             "swift/Dividers.swift",
+            "swift/SplitStore.swift",
             "swift/RouteDivider.swift",
             "tests/RouteDividerTests.swift",
         ],

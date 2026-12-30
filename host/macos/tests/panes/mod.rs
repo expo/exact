@@ -14,6 +14,20 @@ fn exercise(app: &str, name: &str, checks: &str) -> tempfile::TempDir {
 #[ignore = "hides the library of one Mac window with the menu, its shortcut and the app"]
 fn each_window_hides_its_own_pane() {
     let home = exercise("tests/panes", "Panes", include_str!("PaneWindows.swift"));
+    for (directory, relaunch) in [("first", false), ("second", false), ("first", true)] {
+        let args = [
+            "--exact-background",
+            "--exact-probe",
+            "probe.json",
+            "--exact-settings-dir",
+            directory,
+        ];
+        run_window(
+            &home,
+            "Panes",
+            args.into_iter().chain(relaunch.then_some("--relaunch")),
+        );
+    }
     run_window(&home, "Panes", ["--relaunch"]);
 }
 

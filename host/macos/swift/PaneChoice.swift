@@ -27,7 +27,7 @@ func macPaneSuccessor(
 
   func restore(_ host: SessionView) {
     for (route, split) in macSplits where split.choice {
-      if let key = host.splitKey(route), UserDefaults.standard.bool(forKey: key + ".hidden") {
+      if let key = host.splitKey(route), MacSplitSetting(key: key + ".hidden").hidden {
         waiting[route] = true
       }
     }
@@ -41,7 +41,7 @@ func macPaneSuccessor(
     let hidden = !hides(pane)
     waiting[pane.route] = hidden
     if let key = host.splitKey(pane.route) {
-      UserDefaults.standard.set(hidden, forKey: key + ".hidden")
+      MacSplitSetting(key: key + ".hidden").hidden = hidden
     }
     if send(host) { host.take() }
   }
