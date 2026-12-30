@@ -70,7 +70,7 @@ pub fn lifted(name: &str, n: u32) -> String {
 
 /// The sources a child may read itself: the device's facts, which hold no
 /// app data and open no request, the same for every instance.
-pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage"];
+pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage", "exactTime"];
 
 /// Whether `r` reads a device fact, gated or not, as a child may declare.
 pub fn device_fact(r: &ResourceDecl) -> bool {

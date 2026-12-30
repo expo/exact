@@ -200,6 +200,7 @@ mod row_estimate;
 mod row_lookup;
 mod rust_shapes;
 mod scope_review;
+mod screen_clock;
 mod scroll_clip_margin;
 mod scroll_grows;
 mod scroll_zoom;
