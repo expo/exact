@@ -565,11 +565,11 @@ pub fn decode_utf16_strict(units: &[u16]) -> Option<String> {
     String::from_utf16(units).ok()
 }
 
-/// The atoms of a plain field's text. An editor can hold half a surrogate pair, which is read as
+/// The atoms of a field's text. An editor can hold half a surrogate pair, which is read as
 /// another character of one unit, so that the atoms keep their offsets.
 #[cfg(all(exact_native, exact_inline_atoms))]
-pub fn atoms(source: &[u16], kinds: &str, faces: &str) -> String {
-    exact_markdown::wire::atoms(&String::from_utf16_lossy(source), kinds, faces, true)
+pub fn atoms(source: &[u16], kinds: &str, faces: &str, plain: bool) -> String {
+    exact_markdown::wire::atoms(&String::from_utf16_lossy(source), kinds, faces, plain)
 }
 
 /// Hostless model of a field with both a value and an input action (LLP 1246.000 D4).
