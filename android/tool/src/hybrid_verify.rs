@@ -880,13 +880,26 @@ fn verify_folder(
             tools.exported(entry, library)?,
         ])
     })?;
-    let recorded = native_views::push::recorded(&decoded_plan);
+    let mut recorded = native_views::push::recorded(&decoded_plan);
+    // Without app.json the APK's release record identifies the optional provider.
+    let google = local::uses_sign_in(&decoded_plan, "google");
+    if let Some(app) = options.app_dir.as_deref() {
+        if google && local::legacy_google(&app_config(app)?)? {
+            recorded.insert(local::SIGN_IN);
+        }
+    }
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;
     if let Some(bytes) = modules {
         let release = module_release(bytes)?;
         check_launch(&dex_classes, Some(&release))?;
+        if google
+            && options.app_dir.is_none()
+            && release.implementations.contains_key(local::SIGN_IN)
+        {
+            recorded.insert(local::SIGN_IN);
+        }
         let ids = release.implementations.keys().map(String::as_str);
         for entry in &release.surface.entries {
             match entry.symbol_kind.as_str() {
@@ -945,8 +958,14 @@ fn verify_folder(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
-        let app_code_sources =
-            app_code::check(options, &entries, &dex_classes, &android_exports, tools)?;
+        let app_code_sources = app_code::check(
+            options,
+            plan,
+            &entries,
+            &dex_classes,
+            &android_exports,
+            tools,
+        )?;
         let needs_ibc = match &app_code_sources {
             Some(sources) if options.app_dir.is_some() => exact_core_plan::app_source_names(plan)
                 .any(|name| !sources.iter().any(|own| own == name)),
@@ -1125,6 +1144,7 @@ fn verify_folder(
                 | NATIVE_VIEW_EVENTS_CLASS
                 | "exact.android.ExactModuleEntry"
                 | "exact.android.ExactModuleContext"
+                | "exact.android.ExactMicrophone"
                 | "exact.android.ExactTicket"
                 | "exact.android.ExactFrameTick"
                 | "exact.android.ExactCallFailure"

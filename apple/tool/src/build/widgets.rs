@@ -5,12 +5,13 @@ use exact_module_schema::local::{self, media};
 use serde_json::{json, Value};
 use swift_link::SwiftLinkInputs;
 
+pub(crate) mod alarms;
 pub(super) mod choices;
 pub(crate) mod declared;
 pub(crate) mod own;
 pub mod tools;
 
-pub(super) const EXTENSION: &str = "PlugIns/ExactWidgets.appex";
+pub(super) use exact_apple_stamp::stamp::WIDGET_EXTENSION as EXTENSION;
 const NAME: &str = "ExactWidgets";
 
 pub(crate) fn check(

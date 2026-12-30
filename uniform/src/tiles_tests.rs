@@ -10,12 +10,17 @@ struct Textures<'a> {
     next: &'a mut u32,
     aside: &'a mut HashSet<u32>,
     takes: bool,
+    keeps: i64,
     made: Vec<Command>,
     /// Each new one, and its height.
     sides: Vec<(u32, u32)>,
 }
 
 impl Memory for Textures<'_> {
+    fn keeps(&self) -> i64 {
+        self.keeps
+    }
+
     fn target(&mut self, [width, height]: [u32; 2]) -> Handle<TextureView> {
         *self.next += 1;
         let handle = Handle::new(*self.next, 1);
@@ -57,6 +62,8 @@ struct Window {
     /// Those that the system may take, and whether it does.
     aside: HashSet<u32>,
     takes: bool,
+    /// How many pixels of them are kept.
+    keeps: i64,
     layers: Vec<Layer>,
     parts: Vec<Place>,
     wanted: Vec<RasterKey>,
@@ -78,6 +85,7 @@ impl Window {
             textures: 0,
             aside: HashSet::new(),
             takes: false,
+            keeps: 12 << 20,
             layers: vec![],
             parts: vec![],
             wanted: vec![],
@@ -92,6 +100,7 @@ impl Window {
             next: &mut self.next,
             aside: &mut self.aside,
             takes: self.takes,
+            keeps: self.keeps,
             made: vec![],
             sides: vec![],
         });
@@ -106,6 +115,7 @@ impl Window {
             next: &mut self.next,
             aside: &mut self.aside,
             takes: self.takes,
+            keeps: self.keeps,
             made: vec![],
             sides: vec![],
         };
@@ -973,8 +983,8 @@ fn textures_come_free_when_a_page_goes() {
 #[test]
 fn a_scroll_back_draws_only_what_is_no_longer_kept() {
     let mut window = Window::new(&rows(1200, &[]));
-    // Four tiles show, two are ahead and one is behind. A screen this small keeps 12 Mi pixels.
-    let most = 4 + 1 + 2 + 1 + (12 << 20) / (256 * TILE as usize);
+    // Four tiles show, two are ahead and one is behind. The system has room for more than 12 screens.
+    let most = 4 + 1 + 2 + 1 + window.keeps as usize / (256 * TILE as usize);
     window.rest(0);
     let mut go = |to: i32| {
         let mut drawn = 0;

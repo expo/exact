@@ -312,7 +312,8 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         has_exact_modules: exact_apple_stamp::clipboard_writer(plan, &manifest.json)?,
     };
     let executable = bundle.join(&plist.executable_name);
-    let reuse = reuse.filter(|_| simulator);
+    let alarm = exact_module_schema::local::alarm_countdown(app, plan)?;
+    let reuse = reuse.filter(|_| simulator && !alarm);
     let mut pending = None;
     if let Some(cache) = reuse {
         let inputs = packages.simulator_inputs(app, &work)?;
@@ -361,6 +362,9 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         "--sdk", sdk_name, "swiftc", "-sdk", &sdk, "-target", &triple,
     ]);
     args.extend(packages.attach_installed(&ctx, &dir)?);
+    if alarm {
+        args.extend(strings(widgets::alarms::WEAK_LINK));
+    }
     for name in FILES
         .iter()
         .filter(|file| file.ends_with(".a") || file.ends_with(".o"))
@@ -385,6 +389,9 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     native_views::link_with_runtime(&mut args, &executable, |args| run_in(app, "xcrun", args))?;
     sections.remove()?;
     widgets::shortcuts(&packages, &ctx, &plist.minimum_os, &executable)?;
+    if alarm {
+        widgets::alarms::package(&ctx, plist, manifest, entitlements, simulator)?;
+    }
     if !simulator && !exact_apple_stamp::icons::has_alternates(&manifest.json) {
         compile_icon(manifest, app, sdk_name, bundle, plist, false)?;
     }
