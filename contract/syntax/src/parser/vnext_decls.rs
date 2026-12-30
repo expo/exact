@@ -266,7 +266,7 @@ impl Parser<'_> {
         if !matches!(self.peek_kind(), TokenKind::Dedent) {
             return self.err(
                 "syntax-expected-expression",
-                "a `fn`'s body is `let` bindings followed by one result expression",
+                "an indented value is `let` bindings followed by one result expression",
             );
         }
         self.next(); // Dedent

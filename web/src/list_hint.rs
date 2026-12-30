@@ -52,7 +52,7 @@ pub(crate) fn collect_cached(
             if !reachable_on_route(plan, region_id, &selected) {
                 continue;
             }
-            if !may_be_long(plan, region_id, LONG_LIST_THRESHOLD) {
+            if !may_be_long(plan, region_id) {
                 continue;
             }
             if has_scroll_ancestor(plan, region_id) {
@@ -114,35 +114,36 @@ fn reachable_on_route(plan: &Plan, region_id: RegionsId, selected: &Plan) -> boo
     })
 }
 
-/// Literal lists and ranges supply their length. A resource supplies a
-/// possible length through its declared maximum. Unknown state lists don't.
-pub(crate) fn may_be_long(plan: &Plan, id: RegionsId, minimum: usize) -> bool {
+/// True only when the repeat's collection is a literal list or `range(<literal>)`
+/// of 200 or more, or a resource/collection whose declared maximum is absent or
+/// 200 or more. State lists of unknown length return false.
+fn may_be_long(plan: &Plan, id: RegionsId) -> bool {
     let region = plan.region(id);
     if let Some(Value::List(items)) = constant_value(plan, region.subject) {
-        return items.len() >= minimum;
+        return items.len() >= LONG_LIST_THRESHOLD;
     }
     if let Some(count) = literal_range_count(plan, region.subject) {
-        return count >= minimum;
+        return count >= LONG_LIST_THRESHOLD;
     }
     if let Some(count) = literal_list_count(plan, region.subject) {
-        return count >= minimum;
+        return count >= LONG_LIST_THRESHOLD;
     }
-    reads_resource(plan, region.subject, Some(minimum), &mut BTreeSet::new())
+    reads_resource(plan, region.subject, true, &mut BTreeSet::new())
 }
 
-fn type_may_be_long_list(plan: &Plan, ty: TypesId, minimum: usize) -> bool {
+fn type_may_be_long_list(plan: &Plan, ty: TypesId) -> bool {
     plan.types
         .get(ty.0 as usize)
         .is_some_and(|row| row.kind == TypeKind::List)
         && plan
             .list_maximum(ty)
-            .is_none_or(|max| max.get() as usize >= minimum)
+            .is_none_or(|max| max.get() as usize >= LONG_LIST_THRESHOLD)
 }
 
 fn reads_resource(
     plan: &Plan,
     code: Code,
-    minimum: Option<usize>,
+    require_long_list: bool,
     visited: &mut BTreeSet<u32>,
 ) -> bool {
     let Ok(ops) = crate::plan::decode(plan, code) else {
@@ -152,7 +153,7 @@ fn reads_resource(
     while let Some(op) = ops.next() {
         let id = op.args[0] as usize;
         let (mut ty, body) = match op.op {
-            Opcode::LoadResource if minimum.is_none() => return true,
+            Opcode::LoadResource if !require_long_list => return true,
             Opcode::LoadResource => {
                 let Some(resource) = plan.resources.get(id) else {
                     continue;
@@ -168,7 +169,7 @@ fn reads_resource(
             _ => continue,
         };
         let mut projected = false;
-        if let Some(minimum) = minimum {
+        if require_long_list {
             while let Some(field) = ops.next_if(|op| op.op == Opcode::Field) {
                 projected = true;
                 let Some(next) = plan.field_type(ty, field.args[0] as usize) else {
@@ -176,7 +177,7 @@ fn reads_resource(
                 };
                 ty = next;
             }
-            if !type_may_be_long_list(plan, ty, minimum) {
+            if !type_may_be_long_list(plan, ty) {
                 continue;
             }
         }
@@ -187,9 +188,9 @@ fn reads_resource(
         // A projected field supplies the list bound. The record's body need
         // only read a resource, even through a previously visited derive.
         let found = if projected {
-            reads_resource(plan, body, None, &mut BTreeSet::new())
+            reads_resource(plan, body, false, &mut BTreeSet::new())
         } else {
-            reads_resource(plan, body, minimum, visited)
+            reads_resource(plan, body, require_long_list, visited)
         };
         if found {
             return true;
