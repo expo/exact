@@ -512,6 +512,11 @@ fn classify_compiled(
         }
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
+        } else if plan.modules.iter().any(|row| {
+            local::provider_interface(plan.str(row.package)) == local::NOTIFICATIONS
+                && plan.str(row.declared) == local::PUSH_SUBSCRIPTION
+        }) {
+            standalone("push_unsupported", "support for `pushSubscription`");
         }
         if local::hears_reminders(&plan).is_some() {
             standalone(
@@ -949,10 +954,10 @@ fn scan_dir(
             }
         } else if meta.is_file() {
             if s == "app.kt" {
-                refuse(
-                    "kotlin_app_code_unsupported",
-                    "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS.".into(),
-                );
+                let refusal = exact_library_build::Language::Kotlin
+                    .check_host(exact_library_build::Host::Ios)
+                    .expect_err("app.kt refused on iOS in capabilities.toml");
+                refuse("kotlin_app_code_unsupported", refusal);
                 continue;
             }
             if matches!(s, "app.rs" | "app.c" | "app.swift") {

@@ -5753,8 +5753,8 @@ grow = [
 
 [[piece]]
 path = "layout"
-check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule inline_edges_atomic_baseline_and_async_advances missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle line_break bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset inverted_shaping_range_is_provisional_and_never_cached unordered_clusters_are_provisional_and_never_cached direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints no_process_state_and_interleaved_sessions"
-seeded = "cargo test -p exact-layout-block -p exact-layout-grid --tests -- --exact receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout non_finite_fractional_tracks_refuse_before_layout"
+check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule block_and_ifc::inline_edges_atomic_baseline_and_async_advances block_and_ifc::missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle unicode_conformance::line_break unicode_conformance::bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset jobs::inverted_shaping_range_is_provisional_and_never_cached jobs::unordered_clusters_are_provisional_and_never_cached css_text_and_shaping::direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints end_to_end_reuse_and_receipts::no_process_state_and_interleaved_sessions"
+seeded = "cargo test -p exact-layout-block -p exact-layout-grid --tests -- --exact end_to_end_reuse_and_receipts::receipt_edits_moves_removals_and_cached_return block_and_ifc::non_finite_aspect_ratio_refuses_before_layout non_finite_fractional_tracks_refuse_before_layout"
 interface = "layout/api/src/lib.rs"
 ceiling = 59000
 grow = [
@@ -5937,8 +5937,8 @@ grow = [
 
 [[piece]]
 path = "text"
-check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule inline_edges_atomic_baseline_and_async_advances missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle line_break bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset inverted_shaping_range_is_provisional_and_never_cached unordered_clusters_are_provisional_and_never_cached direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints no_process_state_and_interleaved_sessions"
-seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end direct_paragraph_input_resolves_indent_and_refuses_unmapped_source_text lines::tests::paint_progress_refuses_a_deferred_traversal seeded_grapheme_restart seeded_retry_accounts_for_the_inserted_text seeded_numbered_labels_keep_the_unmoved_rows edit::tests::seeded_numbered_restarts_require_a_resolved_prefix"
+check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule block_and_ifc::inline_edges_atomic_baseline_and_async_advances block_and_ifc::missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle unicode_conformance::line_break unicode_conformance::bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset jobs::inverted_shaping_range_is_provisional_and_never_cached jobs::unordered_clusters_are_provisional_and_never_cached css_text_and_shaping::direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints end_to_end_reuse_and_receipts::no_process_state_and_interleaved_sessions"
+seeded = "cargo test -p exact-text -- --exact unicode_conformance::bracket_stack_overflow_discards_preceding_pairs unicode_conformance::harness_rejects_seeded_rule_failures streaming_edits::law_refuses_a_full_preparation_window css_text_and_shaping::direct_preparation_refuses_a_cluster_at_paragraph_end css_text_and_shaping::direct_paragraph_input_resolves_indent_and_refuses_unmapped_source_text lines::tests::paint_progress_refuses_a_deferred_traversal unicode_conformance::seeded_grapheme_restart streaming_edits::seeded_retry_accounts_for_the_inserted_text streaming_edits::seeded_numbered_labels_keep_the_unmoved_rows edit::tests::seeded_numbered_restarts_require_a_resolved_prefix"
 interface = "text/engine/src/lib.rs"
 ceiling = 13250
 grow = [
@@ -6393,22 +6393,22 @@ grow = [
 
 [[piece]]
 path = "contract/certify"
-check = "cargo test -p exact-session-verify --test footprints_and_certify"
-seeded = "cargo test -p exact-session-verify --test footprints_and_certify binary64"
+check = "cargo test -p exact-session-verify --test all footprints_and_certify::"
+seeded = "cargo test -p exact-session-verify --test all footprints_and_certify::binary64"
 interface = "contract/certify/src/lib.rs"
 ceiling = 1000
 
 [[piece]]
 path = "contract/certify-validator"
-check = "cargo test -p exact-session-verify --test footprints_and_certify"
-seeded = "cargo test -p exact-session-verify --test footprints_and_certify binary64_certifier_step_counter_and_negative_controls"
+check = "cargo test -p exact-session-verify --test all footprints_and_certify::"
+seeded = "cargo test -p exact-session-verify --test all footprints_and_certify::binary64_certifier_step_counter_and_negative_controls"
 interface = "contract/certify-validator/src/lib.rs"
 ceiling = 300
 
 [[piece]]
 path = "contract/validate"
-check = "cargo test -p exact-session-verify --test s4_protocol_validate_scene"
-seeded = "cargo test -p exact-session-verify --test s4_protocol_validate_scene d5a_"
+check = "cargo test -p exact-session-verify --test all s4_protocol_validate_scene::"
+seeded = "cargo test -p exact-session-verify --test all s4_protocol_validate_scene::d5a_"
 interface = "contract/validate/src/lib.rs"
 ceiling = 900
 grow = [

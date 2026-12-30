@@ -142,7 +142,9 @@ On iPad with a keyboard, a `role="grid"` also gets one Tab stop, arrow keys and 
 
 On the web, macOS, Linux and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop.
 
-To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. If the focused button disappears or becomes disabled, an available button you mark with `tabindex=0` takes precedence over a neighbour.
+On Android, each control in a toolbar or grid keeps its own Tab stop. Exact supplies no arrow keys. A focused button, link, checkbox or switch sends no `keydown` to itself or the group. If that control disappears or becomes disabled, keyboard focus moves to a nearby available control in the group.
+
+To handle a web toolbar’s keys yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. If the focused button disappears or becomes disabled, an available button you mark with `tabindex=0` takes precedence over a neighbour.
 
 ## Show selected words
 

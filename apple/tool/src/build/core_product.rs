@@ -427,8 +427,11 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_rect(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.uikit.hover_pointer =
+            resident || self.is_dynamic_core() || hover_look::pointer(plan);
         self.config.hover_look =
             resident || self.is_dynamic_core() || exact_core_plan::hover_looks(plan);
+        self.config.focus_look = self.links_every_reader(resident) || selection::focus_look(plan);
         self.config.scroll_zoom =
             resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =

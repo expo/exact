@@ -1143,7 +1143,7 @@ fn only_a_linux_markdown_field_reports_the_formats_of_its_selection() {
 }
 
 #[test]
-fn appkit_and_gtk_admit_the_pointer_on_native_hover() {
+fn apple_and_gtk_admit_the_pointer_on_native_hover() {
     let plan = contract::compile(
         r#"component App:
   state x = 0
@@ -1167,7 +1167,10 @@ component Pad(hear: action(bool, PointerEvent)):
         let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
         assert_eq!(
             missing.contains_key("handlers.hover-pointer"),
-            !matches!(host, AdmissionHost::AppKit | AdmissionHost::Gtk),
+            !matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Gtk
+            ),
             "{missing:?}"
         );
     }

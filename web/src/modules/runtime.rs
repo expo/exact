@@ -177,6 +177,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
             ("folder", folder),
             ("kinds", folder || warn),
             ("input", m.file_input),
+            ("shown", shows_picked(plan)),
         ] {
             picker = select_template(&picker, name, on);
         }

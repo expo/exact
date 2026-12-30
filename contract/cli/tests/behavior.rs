@@ -304,6 +304,42 @@ component App:
 }
 
 #[test]
+fn notification_reads_and_requests_require_a_provider_on_the_target() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    for (imports, body, hosts) in [
+        (
+            "notificationStatus, NotificationStatus, requestNotificationPermission",
+            r#"  resource current = notificationStatus() as shape NotificationStatus
+  mutation answer as shape NotificationStatus
+  action ask:
+    send answer = requestNotificationPermission()
+  view:
+    button current.state press=ask"#,
+            &["ios", "macos", "android", "web"][..],
+        ),
+        (
+            "pushSubscription, PushSubscription",
+            r#"  resource current = pushSubscription() as shape PushSubscription?
+  view:
+    text current?.token ?? "none""#,
+            &["ios", "android", "web"][..],
+        ),
+    ] {
+        let source = format!(
+            r#"use {imports} from "@exact/notifications"
+component App:
+{body}
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        for host in ["ios", "macos", "android", "linux", "web", "windows"] {
+            let result = contract::check_plan_target(&plan, host, Some(&map), path);
+            assert_eq!(result.is_ok(), hosts.contains(&host), "{host}: {result:?}");
+        }
+    }
+}
+
+#[test]
 fn routed_reminders_require_a_host_that_delivers_clicks() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     let source = r#"use scheduleLocal as post from "@exact/notifications"
@@ -314,13 +350,11 @@ component App:
     button "Remind" press=remind("/notes/1")
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["ios", "macos", "android", "linux"] {
+    for host in ["ios", "macos", "android", "linux", "web"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for host in ["windows", "web"] {
-        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-        assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
-    }
+    let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
+    assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
 }
 
 #[test]
