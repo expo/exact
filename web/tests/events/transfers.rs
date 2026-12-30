@@ -224,6 +224,10 @@ fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
             "{field}: {findings:?}"
         );
     }
+    let refused = findings("textarea", r#"e.items.map(i => i.data).join(",")"#);
+    assert!(refused
+        .iter()
+        .any(|d| d.message.contains("ClipboardEvent.items") && d.message.contains("e.text")));
     let html = published_html(&source("textarea", "e.text"));
     assert!(html.contains("attachPaste("));
     // The document listens for a paste only when an element that is no field takes one.

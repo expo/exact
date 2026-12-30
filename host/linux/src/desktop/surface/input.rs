@@ -1,10 +1,15 @@
 //! The mouse, the fingers, the wheel and the keys of a canvas that a surface draws.
 use super::{
-    thread::{Input, Point, HOVER},
+    thread::{Inbox, Input, Key, Point, HOVER},
     Live, View,
 };
+use crate::keymap::Value;
 use gtk4::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 
 const DOWN: u8 = 0;
 const MOVE: u8 = 1;
@@ -13,6 +18,9 @@ const CANCEL: u8 = 3;
 const LEAVE: u8 = 5;
 /// A wheel with steps has no phase.
 const STEP: u8 = 255;
+/// What points, in the flags of a [`Point`]. The mouse has neither.
+const FINGER: u8 = 1 << 4;
+const PEN: u8 = 2 << 4;
 
 /// What stays down between two events.
 #[derive(Default)]
@@ -20,7 +28,10 @@ pub(super) struct Held {
     /// A second button is not heard until the release of this one.
     button: Option<u32>,
     fingers: Vec<Option<gdk::EventSequence>>,
-    keys: Vec<&'static str>,
+    /// Each key with the flag that it holds as a modifier.
+    keys: Vec<(&'static str, u8)>,
+    /// [`PEN`] while a pen moves the pointer.
+    tool: u8,
     at: [f32; 2],
     hovers: bool,
     /// Whether the surface takes the scroll that goes on. None until its first step.
@@ -38,6 +49,202 @@ fn flags(state: gdk::ModifierType) -> u8 {
     ];
     let down = held.iter().filter(|(mask, _)| state.intersects(*mask));
     down.map(|(_, bit)| bit).sum()
+}
+
+/// The flag of a modifier key.
+fn own(code: &str) -> u8 {
+    match code {
+        "ShiftLeft" | "ShiftRight" => 1,
+        "ControlLeft" | "ControlRight" => 2,
+        "AltLeft" | "AltRight" => 4,
+        "MetaLeft" | "MetaRight" => 8,
+        _ => 0,
+    }
+}
+
+/// Joins an accent, or a sequence of the Compose key, with the character that ends it.
+pub(super) struct Composer {
+    context: gtk4::IMContextSimple,
+    typed: Rc<Cell<Option<char>>>,
+}
+impl Default for Composer {
+    fn default() -> Self {
+        let context = gtk4::IMContextSimple::new();
+        let typed = Rc::new(Cell::new(None));
+        let to = typed.clone();
+        // An accent and a character that do not join come together. The character is the last.
+        context.connect_commit(move |_, text| to.set(text.chars().last()));
+        Self { context, typed }
+    }
+}
+impl Composer {
+    /// The `KeyboardEvent.key` of a press. `name` is the one of its place on a US keyboard.
+    fn value(
+        &self,
+        (code, name): (&str, &'static str),
+        key: gdk::Key,
+        chord: bool,
+        event: Option<&gdk::Event>,
+    ) -> Value {
+        let composes = key == gdk::Key::Multi_key;
+        if key == gdk::Key::ISO_Level3_Shift {
+            return Value::Name("AltGraph");
+        }
+        let dead = key.name().is_some_and(|name| name.starts_with("dead_"));
+        let typed = key.to_unicode().filter(|typed| !typed.is_control());
+        let named = if crate::keymap::is_name(name) {
+            Some(name)
+        } else {
+            let types = dead || typed.is_some();
+            crate::keymap::unlocked(code).filter(|_| !types)
+        };
+        if let Some(name) = named.filter(|_| !composes) {
+            if own(code) == 0 && !chord {
+                self.context.reset();
+            }
+            return Value::Name(name);
+        }
+        // A chord leaves an accent to the next character that is typed.
+        if let Some(event) = event.filter(|_| !chord) {
+            self.typed.set(None);
+            let took = self.context.filter_keypress(event);
+            if let Some(typed) = self.typed.take() {
+                return Value::Character(typed);
+            }
+            if took {
+                return if composes {
+                    Value::Name("Compose")
+                } else {
+                    Value::DEAD
+                };
+            }
+        }
+        if dead {
+            return Value::DEAD;
+        }
+        typed.map_or(Value::Name(""), Value::Character)
+    }
+}
+
+/// What becomes of a key that an input method hears first.
+enum Heard {
+    Taken,
+    Character(char),
+    Passed,
+}
+
+/// Writes the text of an input method into a canvas with `inputmode="text"`.
+pub(super) struct Typing {
+    pub(super) context: gtk4::IMMulticontext,
+    inbox: Arc<Inbox>,
+    /// The draft that the surface has.
+    draft: RefCell<String>,
+    /// Whether the input method took the draft back. Its text can still follow.
+    ends: Cell<bool>,
+    /// What a key alone committed while it is heard.
+    pressed: RefCell<Option<String>>,
+    focused: Cell<bool>,
+}
+
+impl Typing {
+    pub(super) fn new(inbox: Arc<Inbox>) -> Rc<Self> {
+        let typing = Rc::new(Self {
+            context: gtk4::IMMulticontext::new(),
+            inbox,
+            draft: RefCell::default(),
+            ends: Cell::default(),
+            pressed: RefCell::default(),
+            focused: Cell::default(),
+        });
+        let to = Rc::downgrade(&typing);
+        typing.context.connect_commit(move |_, text| {
+            if let Some(typing) = to.upgrade().filter(|typing| typing.focused.get()) {
+                typing.commit(text);
+            }
+        });
+        let to = Rc::downgrade(&typing);
+        typing.context.connect_preedit_changed(move |context| {
+            if let Some(typing) = to.upgrade().filter(|typing| typing.focused.get()) {
+                typing.compose(&context.preedit_string().0);
+            }
+        });
+        typing
+    }
+
+    fn commit(&self, text: &str) {
+        self.ends.set(false);
+        if self.draft.take().is_empty() {
+            if let Some(pressed) = &mut *self.pressed.borrow_mut() {
+                pressed.push_str(text);
+                return;
+            }
+        }
+        self.inbox.push(Input::Commit(text.into()));
+    }
+
+    fn compose(self: &Rc<Self>, text: &str) {
+        if *self.draft.borrow() == text {
+            self.ends.set(false);
+        } else if text.is_empty() {
+            self.ends.set(true);
+            let typing = self.clone();
+            glib::idle_add_local_once(move || typing.settle());
+        } else {
+            self.ends.set(false);
+            if let Some(pressed) = &mut *self.pressed.borrow_mut() {
+                if !pressed.is_empty() {
+                    self.inbox.push(Input::Commit(std::mem::take(pressed)));
+                }
+            }
+            self.draft.replace(text.into());
+            self.inbox.push(Input::Draft(text.into()));
+        }
+    }
+
+    /// Cancels a draft that no text followed.
+    fn settle(&self) {
+        if self.ends.take() {
+            self.draft.take();
+            self.inbox.push(Input::Commit(String::new()));
+        }
+    }
+
+    /// A character that a key types alone stays a key, as without an input method.
+    fn hear(&self, event: &gdk::Event) -> Heard {
+        if !self.focused.get() {
+            return Heard::Passed;
+        }
+        self.settle();
+        self.pressed.replace(Some(String::new()));
+        let took = self.context.filter_keypress(event);
+        let text = self.pressed.take().unwrap_or_default();
+        let mut letters = text.chars();
+        match (letters.next(), letters.next()) {
+            (Some(letter), None) => return Heard::Character(letter),
+            (Some(_), Some(_)) => self.inbox.push(Input::Commit(text)),
+            _ if !took => return Heard::Passed,
+            _ => {}
+        }
+        Heard::Taken
+    }
+
+    fn attend(&self, view: &View) {
+        if !self.focused.replace(true) {
+            self.context.set_client_widget(Some(view));
+            self.context.focus_in();
+        }
+    }
+
+    fn leave(&self) {
+        // The input method can commit its draft here, which the surface is to lose.
+        if self.focused.replace(false) {
+            self.context.reset();
+            self.context.focus_out();
+            self.context.set_client_widget(None::<&gtk4::Widget>);
+            self.ends.set(!self.draft.borrow().is_empty());
+            self.settle();
+        }
+    }
 }
 
 // The numbers of `MouseEvent.button`. GDK counts from 1 and keeps 4 to 7 for wheels.
@@ -78,24 +285,68 @@ impl Live {
 
     /// Cancels each contact.
     fn cancel(&self) {
-        let (button, fingers, at) = {
+        let (button, tool, fingers, at) = {
             let mut held = self.held.borrow_mut();
             let fingers = std::mem::take(&mut held.fingers);
-            (held.button.take(), fingers, held.at)
+            (held.button.take(), held.tool, fingers, held.at)
         };
         if let Some(button) = button {
-            self.point(CANCEL, 0, number(button), 0, at);
+            self.point(CANCEL, 0, number(button), tool, at);
         }
         for contact in (0..fingers.len()).filter(|&i| fingers[i].is_some()) {
-            self.point(CANCEL, contact, 0, 0, at);
+            self.point(CANCEL, contact, 0, FINGER, at);
         }
     }
 
     fn release_keys(&self) {
         let keys = std::mem::take(&mut self.held.borrow_mut().keys);
-        for code in keys {
-            self.inbox.push(Input::Key { code, down: false });
+        for (code, _) in keys {
+            self.inbox.push(Input::Key(Key::up(code, 0)));
         }
+        self.composer.context.reset();
+        if let Some(typing) = self.typing() {
+            typing.leave();
+        }
+    }
+
+    fn typing(&self) -> Option<Rc<Typing>> {
+        self.typing.borrow().clone()
+    }
+
+    /// Starts or ends the input method of the canvas.
+    pub(super) fn types(&self, view: &View, types: bool) {
+        if types == self.typing.borrow().is_some() {
+            return;
+        }
+        if let Some(typing) = self.typing.take() {
+            typing.leave();
+        }
+        if types {
+            self.typing.replace(Some(Typing::new(self.inbox.clone())));
+            if view.has_focus() {
+                self.attend(view);
+            }
+        }
+    }
+
+    fn attend(&self, view: &View) {
+        if let Some(typing) = self.typing() {
+            typing.attend(view);
+            self.place_caret();
+        }
+    }
+
+    /// Shows the input method where its list goes: at the text cursor, or below a canvas that names
+    /// none.
+    pub(super) fn place_caret(&self) {
+        let (Some(typing), Some(view)) = (self.typing(), self.view.upgrade()) else {
+            return;
+        };
+        let [left, top, _, below] = view.imp().placed.get();
+        let [x, y, height] = self.caret.get().unwrap_or([0., below, 0.]);
+        let [x, y, height] = [x + left, y + top, height].map(|side| side.round() as i32);
+        let place = gdk::Rectangle::new(x, y, 1, height);
+        typing.context.set_cursor_location(&place);
     }
 
     pub(super) fn let_go(&self) {
@@ -114,7 +365,10 @@ impl Live {
         let Some(at) = place(view, event) else {
             return Proceed;
         };
-        let flags = flags(event.modifier_state());
+        let pen = event.device().map(|device| device.source()) == Some(gdk::InputSource::Pen);
+        let tool = if pen { PEN } else { 0 };
+        self.held.borrow_mut().tool = tool;
+        let flags = flags(event.modifier_state()) | tool;
         let button = event.downcast_ref::<gdk::ButtonEvent>().map(|e| e.button());
         let before = std::mem::replace(&mut self.held.borrow_mut().at, at);
         let held = self.held.borrow().button;
@@ -156,13 +410,13 @@ impl Live {
     }
 
     fn leave(&self) {
-        let (at, over) = {
+        let (at, tool, over) = {
             let mut held = self.held.borrow_mut();
             let over = held.button.is_none() && std::mem::take(&mut held.hovers);
-            (held.at, over)
+            (held.at, held.tool, over)
         };
         if over {
-            self.point(LEAVE, 0, 0, 0, at);
+            self.point(LEAVE, 0, 0, tool, at);
         }
     }
 
@@ -203,7 +457,8 @@ impl Live {
         if phase == DOWN {
             view.grab_focus();
         }
-        self.point(phase, contact, 0, flags(event.modifier_state()), at);
+        let flags = flags(event.modifier_state()) | FINGER;
+        self.point(phase, contact, 0, flags, at);
     }
 
     /// Whether `touch-action` leaves a scroll in this direction to the page.
@@ -211,26 +466,36 @@ impl Live {
         self.pans.get() & if dx.abs() > dy.abs() { 1 } else { 2 } != 0
     }
 
-    fn wheel(&self, phase: u8, precise: bool, delta: [f32; 2]) {
+    fn wheel(&self, phase: u8, precise: bool, delta: [f32; 2], state: gdk::ModifierType) {
         let at = self.held.borrow().at;
         self.push(Point {
             kind: 1,
             phase,
-            flags: u8::from(precise) << 4,
+            flags: flags(state) | u8::from(precise) << 4,
             at,
             delta,
             ..Default::default()
         });
     }
 
-    fn scroll(&self, view: &View, unit: gdk::ScrollUnit, dx: f64, dy: f64) -> glib::Propagation {
+    fn scroll(
+        &self,
+        view: &View,
+        unit: gdk::ScrollUnit,
+        [dx, dy]: [f64; 2],
+        state: gdk::ModifierType,
+    ) -> glib::Propagation {
         if unit == gdk::ScrollUnit::Wheel {
+            // Shift turns a wheel sideways, as in GTK's own scrollers.
+            let turns = state.contains(gdk::ModifierType::SHIFT_MASK) && dx == 0.;
+            let (dx, dy) = if turns { (dy, dx) } else { (dx, dy) };
             if self.leaves(dx, dy) {
                 return glib::Propagation::Proceed;
             }
             // GTK's own scrollers turn a step into this many points.
             let step = f64::from(view.height().max(1)).powf(2. / 3.);
-            self.wheel(STEP, false, [(dx * step) as f32, (dy * step) as f32]);
+            let delta = [(dx * step) as f32, (dy * step) as f32];
+            self.wheel(STEP, false, delta, state);
             return glib::Propagation::Stop;
         }
         let delta = [dx as f32, dy as f32];
@@ -240,7 +505,7 @@ impl Live {
         if !takes {
             return glib::Propagation::Proceed;
         }
-        self.wheel(if first { DOWN } else { MOVE }, true, delta);
+        self.wheel(if first { DOWN } else { MOVE }, true, delta, state);
         glib::Propagation::Stop
     }
 
@@ -268,39 +533,82 @@ impl Live {
         });
     }
 
-    fn press_key(&self, keycode: u32, state: gdk::ModifierType) -> glib::Propagation {
+    fn press_key(
+        &self,
+        key: gdk::Key,
+        keycode: u32,
+        state: gdk::ModifierType,
+        event: Option<&gdk::Event>,
+    ) -> glib::Propagation {
         use gdk::ModifierType as M;
+        let typing = self.typing();
+        let heard = match (&typing, event) {
+            (Some(typing), Some(event)) => typing.hear(event),
+            _ => Heard::Passed,
+        };
+        if matches!(heard, Heard::Taken) {
+            return glib::Propagation::Stop;
+        }
         // X11 and Wayland number a key 8 above Linux.
-        let key = keycode.checked_sub(8);
-        let Some((code, name)) = key.and_then(|key| crate::keymap::key(key, false)) else {
+        let place = keycode.checked_sub(8);
+        let Some((code, name)) = place.and_then(|key| crate::keymap::key(key, false)) else {
+            if let Heard::Character(letter) = heard {
+                self.inbox.push(Input::Commit(letter.into()));
+                return glib::Propagation::Stop;
+            }
             return glib::Propagation::Proceed;
         };
+        // The app's shortcuts and the desktop's stay in reach, and Ctrl+Tab moves the focus on.
+        let chord = state.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK);
+        let key = match heard {
+            Heard::Character(letter) => Value::Character(letter),
+            _ => {
+                let event = event.filter(|_| typing.is_none());
+                self.composer.value((code, name), key, chord, event)
+            }
+        };
+        let own = if key == Value::Name(name) {
+            own(code)
+        } else {
+            0
+        };
         let mut held = self.held.borrow_mut();
-        if !held.keys.contains(&code) {
-            held.keys.push(code);
+        if !held.keys.iter().any(|(held, _)| *held == code) {
+            held.keys.push((code, own));
         }
         drop(held);
-        self.inbox.push(Input::Key { code, down: true });
-        // The app's shortcuts and the desktop's stay in reach, and Ctrl+Tab moves the focus on.
+        self.inbox.push(Input::Key(Key {
+            code,
+            key,
+            // GDK tells of a modifier key only from the next event on.
+            flags: flags(state) | own,
+            down: true,
+        }));
         let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
-        if modifier || state.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK) {
+        if modifier || chord {
             return glib::Propagation::Proceed;
         }
         glib::Propagation::Stop
     }
 
-    fn release_key(&self, keycode: u32) {
+    fn release_key(&self, keycode: u32, state: gdk::ModifierType, event: Option<&gdk::Event>) {
+        if let (Some(typing), Some(event)) = (self.typing(), event) {
+            typing.context.filter_keypress(event);
+        }
         let key = keycode.checked_sub(8);
         let Some((code, _)) = key.and_then(|key| crate::keymap::key(key, false)) else {
             return;
         };
         let mut held = self.held.borrow_mut();
-        let Some(place) = held.keys.iter().position(|held| *held == code) else {
+        let Some(place) = held.keys.iter().position(|(held, _)| *held == code) else {
             return;
         };
-        held.keys.remove(place);
+        let (_, own) = held.keys.remove(place);
+        // The other key of a pair can still be down.
+        let left = held.keys.iter().fold(0, |flags, (_, own)| flags | own);
         drop(held);
-        self.inbox.push(Input::Key { code, down: false });
+        let flags = flags(state) & (!own | left);
+        self.inbox.push(Input::Key(Key::up(code, flags)));
     }
 }
 
@@ -343,17 +651,18 @@ pub(super) fn listen(view: &View, live: &Rc<Live>) {
             if let Some(at) = scroll.current_event().and_then(|e| place(&view, &e)) {
                 to.held.borrow_mut().at = at;
             }
-            to.scroll(&view, scroll.unit(), dx, dy)
+            let state = scroll.current_event_state();
+            to.scroll(&view, scroll.unit(), [dx, dy], state)
         }
         None => glib::Propagation::Proceed,
     });
     let to = live.clone();
     scroll.connect_scroll_begin(move |_| to.held.borrow_mut().scrolls = None);
     let to = live.clone();
-    scroll.connect_scroll_end(move |_| {
+    scroll.connect_scroll_end(move |scroll| {
         let took = to.held.borrow_mut().scrolls.take();
         if took == Some(true) {
-            to.wheel(UP, true, [0.; 2]);
+            to.wheel(UP, true, [0.; 2], scroll.current_event_state());
         }
     });
     view.add_controller(scroll);
@@ -387,12 +696,22 @@ pub(super) fn listen(view: &View, live: &Rc<Live>) {
 
     let keys = gtk4::EventControllerKey::new();
     let to = live.clone();
-    keys.connect_key_pressed(move |_, _, code, state| to.press_key(code, state));
+    keys.connect_key_pressed(move |keys, key, code, state| {
+        to.press_key(key, code, state, keys.current_event().as_ref())
+    });
     let to = live.clone();
-    keys.connect_key_released(move |_, _, code, _| to.release_key(code));
+    keys.connect_key_released(move |keys, _, code, state| {
+        to.release_key(code, state, keys.current_event().as_ref());
+    });
     let focus = gtk4::EventControllerFocus::new();
     let to = live.clone();
     focus.connect_leave(move |_| to.release_keys());
+    let (weak, to) = (view.downgrade(), live.clone());
+    focus.connect_enter(move |_| {
+        if let Some(view) = weak.upgrade() {
+            to.attend(&view);
+        }
+    });
     view.add_controller(keys);
     view.add_controller(focus);
 }

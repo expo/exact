@@ -629,6 +629,18 @@ impl AxisSizing {
                 || self.tracks.iter().any(shrinks))
     }
 
+    /// Whether several flexible tracks can get other shares once the container is given the size
+    /// that they add up to. Equal shares, at a factor of 1, 2, 4 and so on, stay unless they lost a
+    /// part of that size.
+    pub fn round_again(&self) -> bool {
+        let mut flexible = self.tracks.iter().filter(|t| t.weight() > 0);
+        let Some(first) = flexible.next() else {
+            return false;
+        };
+        let rounds = first.weight().count_ones() > 1 || unit(self.fit.total()) != self.fit.inner;
+        flexible.any(|t| rounds || t.base != first.base)
+    }
+
     /// Whether these rows tell the columns nothing new: browsers size the columns first as if rows
     /// had their fixed maximum (CSS Grid 2 §12.1).
     pub fn assumed_by_columns(&self, rows: &Range<usize>) -> bool {
@@ -861,7 +873,7 @@ impl AxisSizing {
                     .table
                     .as_mut()
                     .unwrap()
-                    .step(&self.fit, &mut self.tracks)
+                    .step(&mut self.fit, &mut self.tracks)
                 {
                     self.index = 0;
                     self.phase = Phase::Fit;
@@ -1037,6 +1049,14 @@ impl TrackFit {
         }
     }
 
+    /// Leaves the container's own height free below tracks of `extent`, which are captions
+    /// (CSS Tables 3 §3.2).
+    pub fn keep_below(&mut self, extent: LayoutUnit) {
+        self.align = ContentAlign::Start;
+        self.basis = self.basis.map(|basis| basis + extent);
+        self.min = self.min + extent;
+    }
+
     fn gap_sum(&self) -> i64 {
         i64::from(self.gap.raw()) * self.active_count.saturating_sub(1) as i64
     }
@@ -1073,7 +1093,8 @@ impl TrackFit {
             self.base_sum = self.base_sum.add_unit(t.base);
             self.growth_count += usize::from(t.limit() > t.base);
             self.auto_count += usize::from(t.max == Breadth::Auto);
-            if t.weight() > 0 {
+            // A factor of 0 counts as 1 here, as every factor below 1 does (CSS Grid 2 §12.7.1).
+            if matches!(t.max, Breadth::Flex(_)) {
                 // Only the full sizing pass collects intrinsic flex contributions.
                 self.flexible |= self.basis.is_some();
                 let (mut base, mut weight) = (i64::from(t.base.raw()), t.weight().max(ONE_FR));

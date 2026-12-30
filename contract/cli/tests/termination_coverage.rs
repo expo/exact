@@ -1,6 +1,7 @@
 //! Paired source programs for the compiler facts used by verification (LLP 1172.024 V4).
 #[path = "support/core_runner.rs"]
 pub(crate) mod exact_runner;
+use crate::folder::Folder;
 use exact_plan::{Plan, Value};
 use exact_runner::{DataError, DataSource};
 
@@ -108,11 +109,11 @@ fn admitted_list_maxima_cover_each_body_input_and_operation() {
                         ));
                     }
                     if expected {
-                        let findings = render_findings("coverage", &text);
+                        let findings = render_findings(&text);
                         assert!(!findings.is_empty(), "{name}: {text}");
                         let fixed = cap_case(name, &text);
                         applied += findings.len();
-                        let remaining = render_findings("coverage-fixed", &fixed);
+                        let remaining = render_findings(&fixed);
                         assert!(remaining.is_empty(), "{name}: {remaining:?}\n{fixed}");
                     }
                 }
@@ -213,8 +214,7 @@ fn maxima_apply_to_host_observations_and_published_baked_answers() {
 
 #[test]
 fn row_cardinality_is_a_separate_verification_finding() {
-    let dir = std::env::temp_dir().join(format!("exact-rows-warning-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let text = render(
         "  state items: number[] = [1, 2]",
@@ -236,7 +236,6 @@ fn row_cardinality_is_a_separate_verification_finding() {
     assert_eq!(walked.page_platform(), Some("web"));
     let read = contract::check_termination(&walked, &path).unwrap();
     assert_eq!(read.warnings.len(), 1);
-    std::fs::remove_dir_all(dir).unwrap();
     assert!(
         !ordinary.iter().any(|w| w.id == "lower-termination-bound"),
         "{ordinary:?}"
@@ -247,13 +246,12 @@ fn row_cardinality_is_a_separate_verification_finding() {
     assert_eq!(warning.span.line, 5);
     assert!(warning.message.contains("`items`"), "{warning:?}");
     let capped = text.replace("in items", "in items.slice(0, 1)");
-    assert!(render_findings("separate-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
 fn expanded_copies_share_one_row_finding() {
-    let dir = std::env::temp_dir().join(format!("exact-expanded-rows-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let source = r#"component App
   state items: number[] = [1]
@@ -272,12 +270,11 @@ component Rows
     std::fs::write(&path, source).unwrap();
     let plan = contract::compile_path(&path).unwrap();
     let checked = contract::check_termination(&plan, &path).unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(checked.render_loops, 1);
     assert_eq!(checked.warnings.len(), 1);
     assert_eq!(checked.warnings[0].error.span.line, 12);
     let capped = source.replace("in values", "in values.slice(0, 1)");
-    assert!(render_findings("expanded-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
@@ -319,7 +316,7 @@ fn replacement_growth_names_both_action_inputs() {
         "{warning:?}"
     );
     let capped = source.replace(".split(", ".slice(0, 1).split(");
-    assert!(render_findings("replacement-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
@@ -348,14 +345,12 @@ fn analysis_snapshot_limit_names_a_liftable_conditional() {
     );
 }
 
-fn render_findings(label: &str, source: &str) -> Vec<contract::CompileError> {
-    let dir = std::env::temp_dir().join(format!("exact-rows-{label}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn render_findings(source: &str) -> Vec<contract::CompileError> {
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let plan = contract::compile_path(&path).unwrap();
     let checked = contract::check_termination(&plan, &path).unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
     checked.warnings.into_iter().map(|f| f.error).collect()
 }
 
@@ -366,7 +361,7 @@ fn scalar_math_preserves_range_warnings() {
             "  state n = 2",
             &format!("    column\n      for i in range({count}) key=i\n        text i.toString()"),
         );
-        render_findings("math", &source)
+        render_findings(&source)
             .into_iter()
             .map(|w| (w.id, w.message))
             .collect::<Vec<_>>()
@@ -407,7 +402,7 @@ fn range_and_route_row_remedies_clear_their_findings() {
             "route parameter `id`",
         ),
     ] {
-        let warnings = render_findings(label, source);
+        let warnings = render_findings(source);
         let rows = warnings
             .iter()
             .find(|w| w.id == "unbounded-render-rows")
@@ -419,10 +414,7 @@ fn range_and_route_row_remedies_clear_their_findings() {
         assert!(!rows.message.contains("Declare a list maximum"), "{rows:?}");
         let fixed = source.replacen(target, edit, 1);
         assert_ne!(fixed, source);
-        assert!(
-            render_findings(label, &fixed).is_empty(),
-            "{label}: {fixed}"
-        );
+        assert!(render_findings(&fixed).is_empty(), "{label}: {fixed}");
     }
 }
 
@@ -440,7 +432,7 @@ component Home:
       for item, i in [4, 7] key=i:
         text item.toString()
 "#;
-    let warnings = render_findings("outlet-stack", source);
+    let warnings = render_findings(source);
     for line in [6, 10] {
         let finding = warnings
             .iter()
@@ -462,7 +454,7 @@ component App:
         for part, i in visit.url.split("/") key=i:
           text part
 "#;
-    let warnings = render_findings("capped-visits", capped);
+    let warnings = render_findings(capped);
     let rows: Vec<_> = warnings
         .iter()
         .filter(|w| w.id == "unbounded-render-rows")
@@ -473,40 +465,37 @@ component App:
     assert_eq!(url.span.line, 7);
     assert!(url.message.contains("URL or navigation state"), "{url:?}");
     let bounded_url = capped.replace("visit.url.split", "visit.url.slice(0, 8).split");
-    assert!(render_findings("capped-visits-and-urls", &bounded_url).is_empty());
+    assert!(render_findings(&bounded_url).is_empty());
 }
 
 #[test]
 fn length_guard_covers_only_its_true_arm() {
     let source = "component App\n  state items: number[] = [1]\n  view\n    column\n      if items.length <= 8\n        for item, i in items key=i\n          text item.toString()\n      else\n        for item, j in items key=j\n          text item.toString()\n";
-    let warnings = render_findings("guard", source);
+    let warnings = render_findings(source);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].id, "unbounded-render-rows");
     assert_eq!(warnings[0].span.line, 9);
     let capped = source.replace("j in items", "j in items.slice(0, 1)");
-    assert!(render_findings("guard-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
 fn constant_outer_loop_keeps_the_inner_region_obligation() {
     let source = "component App\n  state items: number[] = [1]\n  view\n    column\n      for item, i in [1] key=i\n        column\n          for other, j in items key=j\n            text (item + other).toString()\n";
-    let warnings = render_findings("inner", source);
+    let warnings = render_findings(source);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].id, "unbounded-render-rows");
     assert_eq!(warnings[0].span.line, 7);
     assert!(warnings[0].message.contains("Carried state `items`"));
     let capped = source.replace("in items", "in items.slice(0, 1)");
-    assert!(render_findings("inner-fixed", &capped).is_empty());
+    assert!(render_findings(&capped).is_empty());
 }
 
 #[test]
 fn entry_build_collapses_repeated_render_warnings_at_the_authored_loop() {
     use std::{fs, process::Command};
 
-    let directory = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("exact-entry-warning-site-{}", std::process::id()));
+    let directory = Folder::new();
     let app = directory.join("app");
     fs::create_dir_all(&app).unwrap();
     let fixture = r#"type Props = {
@@ -598,7 +587,6 @@ component Rows:
             assert_eq!(fs::read(&output).unwrap(), entry);
         }
     }
-    fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
@@ -661,13 +649,11 @@ component Home:
       text `${counted.map(word => word.length).length}`
       button "Add" press=add
 "#;
-    let dir = std::env::temp_dir().join(format!("exact-causes-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let plan = contract::compile_path(&path).unwrap();
     let checked = contract::check_termination(&plan, &path).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(checked.warnings.len() > 10, "{}", checked.warnings.len());
     let causes = checked.causes("app.contract", &dir);
     let limits = checked.limits("app.contract", &dir);
@@ -741,13 +727,11 @@ component Tools(fill: action, name: string):
 /// What `exact verify` gets for `source`: the causes the author can settle, and the limits of
 /// the analysis.
 fn causes_and_limits(label: &str, source: &str) -> (Vec<String>, Vec<String>) {
-    let dir = std::env::temp_dir().join(format!("exact-{label}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{label}: {e}"));
     let checked = contract::check_termination(&plan, &path).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     let of = |list: fn(&contract::Termination, &str, &std::path::Path) -> Vec<String>| {
         list(&checked, "app.contract", &dir)
     };

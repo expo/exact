@@ -289,7 +289,7 @@ pub(super) struct SimpleLine {
     pub(super) grow_total: f64,
     /// How many growing items a limit can hold, an item that its content widened counted again.
     pub(super) grow_clamped: u32,
-    pub(super) any_shrink: bool,
+    pub(super) shrinking: u32,
     /// Whether an item has `tried`.
     pub(super) unmeasured: bool,
     /// Whether a height that the line gets later can give an image another width.
@@ -820,9 +820,10 @@ impl SimpleItem {
 /// Whether a container laid out at its content size on `axis` is laid out the same once
 /// that size is given. The cold solvers' own layouts are, unless one holds a grid at its
 /// maximum height, whose rows then share that height, or it [`stretches_a_ratio`]. One that
-/// holds an answer of the general solver needs that solver's natural-size proof, for a height
-/// [`any_answer_stands`] in its place, or to be a wrapping column in a column of indefinite
-/// height: its own is then indefinite too, and it keeps its single line. `id` is its layout.
+/// holds an answer of the general solver needs that solver's natural-size proof, or for a height
+/// [`any_answer_stands`] in its place. A column or a block whose height [`stays_indefinite`] needs
+/// neither, but only a resize or an edit goes without: a first layout skips them for a wrapping
+/// column alone, as later runs use what they keep. `id` is the container's layout.
 #[inline(always)]
 pub(super) fn stands_at_its_size(
     it: &SimpleItem,
@@ -834,24 +835,38 @@ pub(super) fn stands_at_its_size(
 ) -> bool {
     if axis == 1 {
         if it.prebuilt_proof == HeightProof::Unproved {
-            // In a column of indefinite height, its own stays indefinite.
-            return m.a == 1
-                && !m.c_definite[1]
-                && !it.basis_definite()
-                && id.is_some_and(|id| only_stretches_ratios(ctx, id));
+            return stays_indefinite(it, m) && id.is_some_and(|id| only_stretches_ratios(ctx, id));
         }
         debug_assert!(
             m.a == 0 || it.cross_known.is_some() || it.child_display != Display::Grid,
             "a column lays out a grid at the width it gives it"
         );
         if !cold.answers_generally() {
-            return any_answer_stands(it, m.a, ctx, cold);
+            // A block passes no height on that is not definite, and a column asks each of its items
+            // the same again. A row does not stand: it stretches an item with a ratio, whose
+            // percentages take that height only once the row is laid out again. Grids are left out
+            // on purpose, as their columns can follow a height that is not definite.
+            let passes_on_none = || match it.child_display {
+                Display::Block => true,
+                Display::Flex => ctx.tree.style(it.node).flex_direction.is_column(),
+                _ => false,
+            };
+            return stays_indefinite(it, m) && passes_on_none()
+                || any_answer_stands(it, m.a, ctx, cold);
         }
         if m.reads_height && widens_at_height(ctx.tree, ctx.arena, it.node, m.a == 1) {
             return false;
         }
     }
     !it.holds_taken_answer() || read_stands(it, id, axis, m, ctx, cold)
+}
+
+/// Whether the height that an item gets from flexing stays indefinite (CSS Flexbox 1 §9.8). It is
+/// definite in a container of definite height, which is also one that a row or a grid stretches,
+/// and where the item has a definite flex basis.
+#[inline]
+fn stays_indefinite(it: &SimpleItem, m: &ContainerMetrics) -> bool {
+    m.a == 1 && !m.c_definite[1] && !it.basis_definite()
 }
 
 /// Whether the row laid out as `id` is unproved for the widths of its own items alone. The general
@@ -910,7 +925,7 @@ fn read_stands(
     } else {
         // This proof looks at 64 boxes at most, and keeps what it finds for the larger items around
         // this one. It is asked first, or a later resize has to do without it there.
-        if m.a == 1 && !m.c_definite[1] && wraps_as_column(s)
+        if stays_indefinite(it, m) && wraps_as_column(s)
             || natural_height_item(ctx.tree, ctx.arena, node, s)
         {
             return true;
@@ -994,23 +1009,6 @@ pub(super) fn block_has_only_abs_children(tree: &dyn LayoutTree, kids: &[NodeKey
         })
 }
 
-#[inline(always)]
-fn nested_child_unsolvable(
-    tree: &dyn LayoutTree,
-    a: usize,
-    cs: &BoxStyle,
-    kids: &[NodeKey],
-) -> bool {
-    // A column item's automatic minimum is its content height, its flex base size: a
-    // growing line keeps it, and a shrinking one declines.
-    a == 0
-        && cs.flex_grow > 0.
-        && cs.size[a].is_auto_or_intrinsic()
-        && cs.flex_basis.is_auto()
-        && cs.automatic_content_minimum(a)
-        && !(cs.display == Display::Block && block_has_only_abs_children(tree, kids))
-}
-
 /// Whether the fast path can lay out a child, which can be out of flow.
 #[inline(always)]
 fn item_is_simple(
@@ -1076,8 +1074,7 @@ fn child_is_simple(
             && cs.min_size[1].is_auto()
             && cs.max_size[1].is_auto()
             && block_has_only_abs_children(tree, cinfo.children);
-        if nested_child_unsolvable(tree, a, cs, cinfo.children)
-            || cinfo.has_leaf
+        if cinfo.has_leaf
             || (cs.uses_ratio() && !abs_ratio_ok)
             || !(if matches!(cs.display, Display::Flex | Display::Block) {
                 cs.has_no_gutter()
@@ -1110,9 +1107,7 @@ fn child_is_simple(
                     || !cs.size[0].is_auto()
                     || !cs.flex_basis.is_auto()
                     || (cs.flex_grow >= 1. && cs.flex_shrink >= 1. && known_min)
-                    || (cs.display != Display::GridLanes
-                        && cs.flex_grow == 0.
-                        && cinfo.deps.calc[0] == 0)
+                    || (cs.display != Display::GridLanes && cinfo.deps.calc[0] == 0)
                     || (cs.display == Display::Block
                         && block_has_only_abs_children(tree, cinfo.children))
             }

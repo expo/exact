@@ -106,7 +106,15 @@ extension ExactMacAppDelegate {
     tab("one")
     tab("low", back: true)
     tab("one")
-    walk([("left", "two"), ("left", "one"), ("right", "two"), ("home", "one"), ("end", "two")])
+    func x(_ name: String) -> CGFloat {
+      let view = host.views[find(name)!]!
+      return view.convert(view.bounds, to: nil).midX
+    }
+    if !(x("three") < x("two") && x("two") < x("one")) {
+      failures.append("the toolbar did not lay out right to left")
+    }
+    walk([("left", "two"), ("left", "three"), ("left", "one"), ("right", "three")])
+    walk([("home", "one"), ("end", "three")])
 
     // A grid keeps the column, passes a gap and stops at its edges.
     tab("day-4")
@@ -130,9 +138,10 @@ extension ExactMacAppDelegate {
     tab("day-6", back: true)
     tab("open-1")
 
+    if x("cut-1") >= x("open-1") { failures.append("Cut must be left of Open") }
     // Two controls of one cell. The nearest one takes the focus of a control that goes.
     walk([
-      ("right", "cut-1"), ("down", "cut-2"), ("up", "cut-1"), ("left", "open-1"), ("end", "cut-1"),
+      ("left", "cut-1"), ("down", "cut-2"), ("up", "cut-1"), ("right", "open-1"), ("end", "cut-1"),
     ])
     key(" ", 49)
     settle { find("cut-1") == nil }
@@ -145,11 +154,25 @@ extension ExactMacAppDelegate {
     key(" ", 49)
     settle { host.snapshot?.node(find("lock")!).map { $0.flags & SceneFlag.disabled != 0 } == true }
     check("help", "a disabled control")
-    focus("italic")
+    func showsFocus(_ name: String) -> Bool {
+      let layer = find(name).flatMap { host.views[$0]?.layer }
+      return layer?.animation(forKey: "exact.hover.opacity") != nil
+    }
+    focus("code")
+    walk([("left", "italic")])
     key(" ", 49)
     settle { find("italic") == nil }
     check("code", "a removed control")
+    if !showsFocus("code") { failures.append("recovery lost keyboard focus") }
     walk([("left", "bold")])
+    if !showsFocus("bold") { failures.append("the arrow missed the focus style") }
+    focus("code")
+    focus("bold")
+    if showsFocus("bold") { failures.append("direct focus showed the keyboard style") }
+    if !host.performAccessiblePress(find("bold")!) { failures.append("bold refuses a press") }
+    settle { find("bold") == nil }
+    check("code", "a removed button after direct focus")
+    if showsFocus("code") { failures.append("recovery invented keyboard focus") }
 
     focus("first")
     walk([("right", "first")])

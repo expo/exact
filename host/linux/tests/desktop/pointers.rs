@@ -91,7 +91,7 @@ fn seeded_pointer_events_require_a_presenter_that_sends_them() {
     let root = tempfile::tempdir().unwrap();
     let app = |attributes: &str| {
         let source = format!(
-            "component App\n  state held = false\n  action hold\n    held = true\n  view\n    box width=40 height=40 {attributes}\n      text \"Hold\"\n"
+            "component App\n  state held = false\n  action hold\n    held = true\n  action over(inside: bool)\n    held = inside\n  action cross(inside: bool, e: PointerEvent)\n    held = inside && e.shiftKey\n  view\n    box width=40 height=40 {attributes}\n      text \"Hold\"\n"
         );
         let plan = contract::compile(&source).unwrap();
         let app = describe(root.path(), &plan, false)?;
@@ -99,7 +99,11 @@ fn seeded_pointer_events_require_a_presenter_that_sends_them() {
         let marked = bytes.windows(9).any(|w| w == b"-pointers");
         Ok::<_, String>((app.provider(&plan), marked))
     };
-    assert_eq!(app("").unwrap(), (Provider::Plain, false));
+    for attributes in ["", "hover=over"] {
+        let heard = app(attributes).unwrap();
+        assert_eq!(heard, (Provider::Plain, false), "{attributes}");
+    }
+    assert_eq!(app("hover=cross").unwrap(), (Provider::Commands, true));
     for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
         let heard = app(&format!("{event}=hold touch-action=\"none\"")).unwrap();
         assert_eq!(heard, (Provider::Commands, true), "{event}");
@@ -264,4 +268,33 @@ fn seeded_a_pointer_event_names_its_target_and_a_contact_of_one_pixel() {
         log.unwrap().title,
         "log: inner 1x1, outer 1x1, after 1x1, page 1x1, 1x1, outer 1x1, inner 1x1,"
     );
+}
+
+#[test]
+fn a_fixed_box_names_the_elements_around_it_that_hear_hover() {
+    let plan = contract::compile(
+        r#"component App:
+  state over = false
+  action hover(on: bool):
+    over = on
+  view:
+    column width=300 height=200:
+      box width=100 height=40 hover=hover testId="outer":
+        box width=100 height=40:
+          box width=100 height=40 hover=hover testId="inner":
+            text "Page"
+            box hover=hover pointer-events="none":
+              box position="fixed" left=200 top=0 width=60 height=60 pointer-events="auto" testId="fixed":
+                text "Fixed"
+"#,
+    )
+    .unwrap();
+    let host: Host =
+        Host::boot_product(plan, "/", (), (), (320, 200), api::desktop_links()).unwrap();
+    let [outer, inner, fixed] = ["outer", "inner", "fixed"].map(|id| target(&host, id));
+    let frames = replies(host, [Action::Presented(1), Action::End]);
+    let controls = &frames[0].controls;
+    let shown = controls.iter().find(|c| c.target == fixed).unwrap();
+    let around = shown.around.as_ref().unwrap();
+    assert_eq!(around.hovers, [(inner, false), (outer, false)]);
 }

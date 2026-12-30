@@ -6,6 +6,7 @@
 #include <jni.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -317,6 +318,8 @@ static const struct {
     size_t count;
     const uint8_t *grants;
     size_t length;
-} libraries = {entries, 1, grants, 0};
+    const uint8_t *sources;
+    size_t sources_length;
+} libraries = {entries, 1, grants, 0, NULL, 0};
 
 const void *exact_app_libraries(void) { return &libraries; }

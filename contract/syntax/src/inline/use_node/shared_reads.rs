@@ -29,9 +29,17 @@ pub(super) fn share_instance_props(
     charged: &BTreeSet<&str>,
     derives: &[(&Binding, Expr)],
     shared: &BTreeSet<String>,
+    placed: bool,
     ctx: &Ctx<'_>,
 ) -> Result<(), SyntaxError> {
-    if shared.is_empty() {
+    // Without derives, placement sees each expression as written. Keep the
+    // view borrowed when placement would copy every expression unchanged.
+    if shared.is_empty()
+        || (derives.is_empty()
+            && Node::walk(view)
+                .flat_map(Node::exprs)
+                .all(|e| derives::share_props_trivial(e, shared)))
+    {
         return Ok(());
     }
     let derive_map = derives
@@ -43,8 +51,24 @@ pub(super) fn share_instance_props(
         .filter_map(|(d, e)| expr_mentions_free(e, charged).then_some(d.name.as_str()));
     let readers: BTreeSet<_> = readers.chain(charged.iter().copied()).collect();
     let shared_refs = shared.iter().map(String::as_str).collect();
-    let place = |e: &Expr| {
-        let expanded = subst_values(e, &derive_map);
+    // A binder needs the names free in all replacements. Compute them once
+    // for the view, leaving each binder before the next expression.
+    let mut subst = Subst::values(&derive_map, ctx.records);
+    let mut place = |e: &Expr| {
+        // A single name keeps its derive by name. Its placement limits were
+        // checked with the derive unless that attempt failed.
+        if matches!(
+            e,
+            Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(_)
+        ) || placed && matches!(e, Expr::Ident(..))
+        {
+            return Ok(e.clone());
+        }
+        let expanded = if derives.is_empty() {
+            Cow::Borrowed(e)
+        } else {
+            Cow::Owned(subst_expr(e, &mut subst))
+        };
         if !expr_mentions_free(&expanded, &shared_refs) {
             return Ok(e.clone());
         }
@@ -81,7 +105,7 @@ pub(super) fn share_instance_props(
                 .map(|p| p.name.clone()),
         )
         .collect();
-    share_view_props(view.to_mut(), &place, &actions, ctx)
+    share_view_props(view.to_mut(), &mut place, &actions, ctx)
 }
 
 pub(super) fn computed(mut e: &Expr) -> bool {
@@ -113,9 +137,17 @@ fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
     use Reader::{Call, Derive};
     let fns = file.fns.iter().map(|f| (Call(&f.name), &f.body));
     let derives = &file.components[0].derives;
+    let declarations = fns.chain(derives.iter().map(|d| (Derive(&d.name), &d.expr)));
+    let clock = Call("performanceNow");
+    if !declarations
+        .clone()
+        .any(|(_, e)| reads(e).any(|r| r == clock))
+    {
+        return BTreeSet::from([clock]);
+    }
     let mut declared = BTreeSet::new();
     let mut users: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for (name, expr) in fns.chain(derives.iter().map(|d| (Derive(&d.name), &d.expr))) {
+    for (name, expr) in declarations {
         if declared.insert(name) {
             for read in reads(expr) {
                 users.entry(read).or_default().push(name);
@@ -123,7 +155,7 @@ fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
         }
     }
     let mut readers = BTreeSet::new();
-    let mut pending = vec![Call("performanceNow")];
+    let mut pending = vec![clock];
     while let Some(name) = pending.pop() {
         readers.insert(name);
         pending.extend(users.remove(&name).unwrap_or_default());
@@ -135,7 +167,7 @@ fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
 /// reads, and an action reference keeps the shape its callee calls.
 fn share_view_props(
     nodes: &mut [Node],
-    place: &impl Fn(&Expr) -> Result<Expr, SyntaxError>,
+    place: &mut impl FnMut(&Expr) -> Result<Expr, SyntaxError>,
     actions: &BTreeSet<String>,
     ctx: &Ctx<'_>,
 ) -> Result<(), SyntaxError> {

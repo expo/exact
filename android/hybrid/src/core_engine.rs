@@ -10,7 +10,10 @@ use exact_plan::input::{PlanInput, PlanRef};
 use exact_plan::Plan;
 
 // The linked keyframes name `alloc::borrow::Cow`.
-#[cfg(all(exact_core_product, any(exact_android_keyframes, exact_exit_motion)))]
+#[cfg(all(
+    exact_core_product,
+    any(exact_android_keyframes, exact_exit_motion, exact_box_transforms)
+))]
 extern crate alloc;
 
 #[cfg(exact_core_product)]
@@ -130,6 +133,13 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native_tables, needs_date_picker, open_url_required, presentation, share_required,
         show_file_required, vocab::StyleId,
     };
+    if exact_core_plan::visibility::declared(plan) {
+        if let Some(issue) = link::android_presenter_refusals(plan)
+            .find(|r| r.key.starts_with("host.android.visibility"))
+        {
+            return Err(format!("{} {}", issue.message, issue.repair));
+        }
+    }
     let native = cfg!(exact_native);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
         "Android openURL requires --cfg exact_android_open_url"
@@ -158,6 +168,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
     } else if !cfg!(exact_video_alpha) && native_tables::stacked_video(plan) {
         "alpha on a video requires --cfg exact_video_alpha"
+    } else if !cfg!(exact_video_start) && native_tables::video_start(plan) {
+        "-exact-video-start requires --cfg exact_video_start"
     } else if !cfg!(exact_video_part) && native_tables::video_parts(plan).next().is_some() {
         "startTime and endTime require --cfg exact_video_part"
     } else if !cfg!(all(exact_canvas_images, exact_video_poster))
@@ -166,7 +178,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "poster requires --cfg exact_canvas_images --cfg exact_video_poster"
     } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
         "fastSeek and currentTime on an audio require --cfg exact_media_seek"
-    } else if !cfg!(exact_video_picture) && native_tables::drives_picture(plan) {
+    } else if !cfg!(exact_video_picture) && native_tables::android_picture(plan) {
         "picture in picture requires --cfg exact_video_picture"
     } else if cfg!(target_os = "android") && !cfg!(exact_source_pictures) && plan.has_pictures() {
         "a source that answers an Image requires --cfg exact_source_pictures"
@@ -213,7 +225,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "contextmenu and contextPopover require --cfg exact_context_events"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_pointer_events))
-        && exact_core_plan::pointer_events(plan)
+        && link::android_pointer_events(plan)
     {
         "pointer events require --cfg exact_native --cfg exact_pointer_events"
     } else if cfg!(target_os = "android")
@@ -261,8 +273,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native && cfg!(exact_canvas_capture),
     ) {
         error
-    } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
-        "keydown, keyup or keycapture for a field, canvas or box requires --cfg exact_native --cfg exact_key_routes"
+    } else if !(native && cfg!(exact_key_routes)) && link::android_key_routes(plan) {
+        "keydown, keyup or keycapture for a field, canvas, box or keyboard group requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {
@@ -277,8 +289,15 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && link::plan_uses_exits(plan)
     {
         "Android -exact-exit-animation requires --cfg exact_native --cfg exact_exit_motion"
+    } else if !cfg!(exact_list_transitions)
+        && link::plan_uses_box_lists(plan)
+        && exact_core_plan::presentation::uses_list_transition(plan)
+    {
+        "Android transform transitions require --cfg exact_list_transitions"
     } else if !(native && cfg!(exact_transforms)) && link::plan_uses_android_transforms(plan) {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
+    } else if !cfg!(exact_box_transforms) && link::plan_uses_box_lists(plan) {
+        "Android box transform lists require --cfg exact_box_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
     } else if !cfg!(exact_background_layers) && link::plan_uses_background_layers(plan) {
@@ -409,7 +428,10 @@ fn from_plan(
         any(exact_native_views, exact_own_spinbutton, exact_key_routes)
     ))]
     engine.install_key_receiver();
-    #[cfg(all(exact_native, exact_native_views))]
+    #[cfg(all(
+        exact_native,
+        any(exact_native_views, exact_pointer_events, not(target_os = "android"))
+    ))]
     engine.install_hover_receiver();
     Ok(engine)
 }

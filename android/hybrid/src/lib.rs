@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(exact_activities)]
 mod activities;
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
 pub mod app_http;
 #[cfg(exact_app_library)]
 pub mod app_library;
@@ -56,6 +56,8 @@ mod exit_player;
 mod field_decorations;
 pub mod fields;
 pub mod flight;
+#[cfg(any(test, exact_focus_groups))]
+mod focus;
 #[cfg(all(exact_native, exact_android_frames))]
 mod frames;
 pub mod gestures;
@@ -69,6 +71,10 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_app_secrets))]
 mod kept_secrets;
+#[cfg(all(exact_app_library, exact_app_http))]
+pub mod library_http;
+#[cfg(all(exact_app_secrets, exact_rust_sources))]
+pub use kept_secrets::query_secrets;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion, exact_page_keyframes))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
@@ -134,6 +140,8 @@ pub use delta::{wire_role, POSN_MAGIC};
 pub use jni::source_jni;
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
+#[cfg(exact_query_files)]
+pub use sources::query_files;
 #[cfg(exact_rust_sources)]
 pub use sources::{
     query_worker, SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession,
@@ -570,6 +578,8 @@ impl Session {
             wall_clock,
             #[cfg(any(test, exact_android_diagnostics))]
             next_report: 0,
+            #[cfg(any(test, exact_android_diagnostics))]
+            next_line: 0,
             error: errors.join("; "),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),
@@ -1289,10 +1299,15 @@ fn last_layout_error(engine: &ActiveEngine, index: u64) -> Option<String> {
     last.then(|| engine.layout_error()).flatten()
 }
 
-/// Why the engine refused the action of a turn. One that it runs again later is not refused.
+/// Why the engine refused the action of a turn. One that it runs again later is not refused, and
+/// an event that nothing listens to has no action, such as the press of a switch after its `change`.
 #[cfg(any(test, exact_android_diagnostics))]
 fn turn_refusal(engine: &ActiveEngine, index: u64) -> Option<String> {
+    use exact_core_plan::{ActionError, EventError::MissingHandler};
     let refused = engine.action_refusal(index).filter(|r| !r.retry)?;
+    if matches!(refused.error, ActionError::Event(MissingHandler(_))) {
+        return None;
+    }
     last_layout_error(engine, index).or_else(|| Some(refused.message(engine.plan())))
 }
 
@@ -1312,6 +1327,32 @@ fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
 
 #[cfg(any(test, exact_android_diagnostics))]
 fn style_warning(action: &str, reason: &str) -> Option<String> {
+    let repair = style_repair(reason)?;
+    let action = action.replace(['\0', '\r', '\n'], " ");
+    Some(format!("{action} refused. {repair}"))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
+impl Session {
+    /// The warnings for the styles left unset since the last call.
+    fn unset_warnings(&mut self) -> impl Iterator<Item = String> {
+        let lines = core(&mut self.engine).journal_since(&mut self.next_line);
+        lines.into_iter().filter_map(|line| unset_warning(&line))
+    }
+}
+
+/// The warning for a journal line about a style whose value the engine left out. It omits the value.
+#[cfg(any(test, exact_android_diagnostics))]
+fn unset_warning(line: &str) -> Option<String> {
+    let (_, invalid) = line.strip_suffix("; unset")?.split_once(": invalid ")?;
+    let (name, _) = invalid.split_once(" value")?;
+    let repair = style_repair(&format!("Invalid `{name}` binding "));
+    let repair = repair.unwrap_or("Check the computed value and its units.");
+    Some(format!("`{name}` left unset. {repair}"))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
+fn style_repair(reason: &str) -> Option<&'static str> {
     let repair = if let Some(key) = exact_core::layout_seam::LayoutRefusalKey::named(reason) {
         key.fix()
     } else if reason.starts_with("Invalid `animation` binding ")
@@ -1329,8 +1370,7 @@ fn style_warning(action: &str, reason: &str) -> Option<String> {
     } else {
         return None;
     };
-    let action = action.replace(['\0', '\r', '\n'], " ");
-    Some(format!("{action} refused. {repair}"))
+    Some(repair)
 }
 
 /// Bit 6 is field-only on inputs. Images use it to request the file dimensions.

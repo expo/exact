@@ -9,6 +9,7 @@ use crate::{
 };
 use backend::{Backend, Surface};
 use exact_core_engine::{
+    terminal_menus::{Binding, Menus},
     CanvasBinding, CoreDrawing, CoreEngine, DrawingCapability, HostInputs, TerminalCompanion,
 };
 use exact_engine_api::{
@@ -106,6 +107,9 @@ struct Session<P> {
     display: TerminalCompanion,
     media: Option<Box<crate::host::Media>>,
     nav: Navigation,
+    menus: Menus,
+    /// The menu to open or close once the scene that its button's action leaves is applied.
+    asked: Option<Binding>,
     fields: FieldEvents,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -271,6 +275,7 @@ fn launch<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         dev: false,
         name,
         plan,
+        hint_delays: Default::default(),
         file,
         drawers: roster,
         providers,
@@ -310,6 +315,7 @@ struct Ready {
     dev: bool,
     name: String,
     plan: exact_plan::Plan,
+    hint_delays: [Option<u16>; 2],
     file: PathBuf,
     drawers: Vec<(String, usize)>,
     providers: BTreeSet<String>,
@@ -566,6 +572,7 @@ fn installed_ready(
         commands: Some(commands::Policy::read(&local.plan)),
         name: local.name,
         plan: local.plan,
+        hint_delays: local.hint_delays,
         file,
         drawers: drawing.drawers,
         providers: drawing
@@ -841,9 +848,15 @@ impl<P: Into<Motion> + 'static> Session<P> {
         };
         let Some(frame) = frame else {
             self.dirty |= crate::host::Media::follow(&mut self.media, &self.engine)?;
+            if !self.engine.image_scene_pending() {
+                self.show_asked();
+            }
             return Ok(());
         };
         self.scene.apply(&frame.scene)?;
+        let nodes = &self.display.nodes;
+        self.typed
+            .retain(|node, _| nodes.get(node).is_some_and(|m| m.value.is_none()));
         if let Some(media) = self.media.as_deref_mut() {
             media.read(&self.engine)?;
         }
@@ -876,10 +889,60 @@ impl<P: Into<Motion> + 'static> Session<P> {
         if let Some(attempt) = &mut self.attempt {
             attempt.drawn |= !frame.drawings.is_empty();
         }
-        self.nav = Navigation::read(&self.scene, &self.display, Default::default());
+        let nav = Navigation::read(&self.scene, &self.display, Default::default());
+        if (nav.visit, &nav.panels) != (self.nav.visit, &self.nav.panels) {
+            self.menus.dismiss(0);
+            self.menus.hint = None;
+        }
+        self.nav = nav;
+        self.menus.refresh(&self.scene, &self.display, |n| {
+            self.nav.covered(&self.scene, n)
+        });
+        self.show_asked();
         self.ack = Some(frame.acknowledgement);
         self.dirty = true;
         Ok(())
+    }
+
+    /// Press a button. A menu that it names waits for the scene that the button's action leaves.
+    fn press(&mut self, t: Target, event: Event) {
+        let meta = self.display.nodes.get(&t.node);
+        let Some(meta) = meta.filter(|m| m.popover.is_some()) else {
+            return self.post(t, event);
+        };
+        let acts = meta.has_press;
+        let open = &self.menus.stack;
+        let menu = self.display.menu_binding(&self.scene, t.node, open, |n| {
+            self.nav.covered(&self.scene, n)
+        });
+        let Some(menu) = menu else {
+            return;
+        };
+        if !acts {
+            self.menus.activate(menu);
+            self.dirty = true;
+            return;
+        }
+        let _ = self.engine.take_prevented();
+        self.post(t, event);
+        if self.engine.run() == Verdict::Accepted && !self.engine.take_prevented() {
+            self.asked = Some(menu);
+        }
+    }
+
+    /// Open or close the menu asked for, if its button still names it.
+    fn show_asked(&mut self) {
+        let Some(asked) = self.asked.take() else {
+            return;
+        };
+        let open = &self.menus.stack;
+        let next = self.display.rebind(&self.scene, &asked, open, |n| {
+            self.nav.covered(&self.scene, n)
+        });
+        if let Some(menu) = next.filter(|next| next.same_menu(&asked)) {
+            self.menus.activate(menu);
+            self.dirty = true;
+        }
     }
 }
 
@@ -904,7 +967,7 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
                 plan: self.engine.plan(),
                 snapshot: &self.scene,
                 companion: &self.display,
-                menus: None,
+                menus: Some(&self.menus),
                 scroll: &self.scroll,
                 focus: None,
                 caret: None,
@@ -1099,8 +1162,24 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
             }
             #[cfg(feature = "guest-trial")]
             Action::Message(value) => value.apply(&mut self.engine)?,
-            Action::Click(t, release) => self.post(t, release.press(t.node)),
-            Action::Press(t) => self.post(t, Event::Press { node: t.node }),
+            Action::Click(t, release) | Action::Menu(t, _, Some(release)) => {
+                self.press(t, release.press(t.node));
+            }
+            Action::Press(t) | Action::Menu(t, _, None) => {
+                self.press(t, Event::Press { node: t.node });
+            }
+            Action::Dismiss(_, _, depth) => {
+                self.menus.dismiss(depth);
+                self.dirty = true;
+            }
+            Action::Hint(opener) => {
+                let hint = opener.and_then(|t| {
+                    self.display
+                        .hint_binding(&self.scene, t.node, |n| self.nav.covered(&self.scene, n))
+                });
+                self.menus.hint = hint.map(Box::new);
+                self.dirty = true;
+            }
             Action::Scroll(t, position) => {
                 self.engine.post(Event::Scroll {
                     node: t.node,
@@ -1109,12 +1188,21 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
                 });
             }
             Action::Edit(t, _, text) => {
+                self.fields.edited(t, &text);
+                self.typed.insert(t.node, text.clone());
                 self.post(t, Event::Text { node: t.node, text });
             }
             Action::Back(_) => {
                 self.engine.post(Event::Back);
             }
-            other => self.fields.apply(&mut self.engine, &self.display, other)?,
+            other => {
+                let (scene, typed) = (&self.scene, &self.typed);
+                let said = |display: &_, node| {
+                    crate::paint::field_value(scene, display, typed, node).to_owned()
+                };
+                self.fields
+                    .apply(&mut self.engine, &self.display, said, other)?;
+            }
         }
         self.settle()?;
         // The next element hears its size when the frame with this change is on screen.
@@ -1157,37 +1245,62 @@ use projection::Buttons;
 pub(super) use projection::{Display, Layer};
 pub use projection::{Motion, Placement, Projector};
 
+struct Editing {
+    field: Target,
+    serial: u64,
+    /// What the field said before the edits, if its `change` waits for the focus to leave.
+    initial: Option<String>,
+    text: Option<String>,
+}
+
 #[derive(Default)]
 struct FieldEvents {
-    active: Option<(Target, u64)>,
+    active: Option<Editing>,
 }
 
 impl FieldEvents {
+    fn edited(&mut self, field: Target, text: &str) {
+        let edit = self.active.as_mut().filter(|e| e.field == field);
+        if let Some(edit) = edit.filter(|e| e.initial.is_some()) {
+            edit.text = Some(text.to_owned());
+        }
+    }
+
     fn apply(
         &mut self,
         engine: &mut CoreEngine,
         display: &TerminalCompanion,
+        said: impl FnOnce(&TerminalCompanion, u32) -> String,
         action: Action,
     ) -> Result<(), String> {
         let current = |t: Target| engine.node_generation(t.node) == Some(t.generation);
         match action {
             Action::Editor(t, serial, entered, other) if current(t) => {
                 if entered {
-                    if self.active.is_some_and(|(_, n)| n >= serial) {
+                    if self.active.as_ref().is_some_and(|e| e.serial >= serial) {
                         return Ok(());
                     }
-                    self.active = Some((t, serial));
+                    let commits = engine.terminal_needs_commit(t.node);
+                    self.active = Some(Editing {
+                        field: t,
+                        serial,
+                        initial: commits.then(|| said(display, t.node)),
+                        text: None,
+                    });
                 } else {
-                    if self.active != Some((t, serial)) {
+                    let ends = |e: &mut Editing| (e.field, e.serial) == (t, serial);
+                    let Some(edit) = self.active.take_if(ends) else {
                         return Ok(());
+                    };
+                    if let Some(text) = edit.text.filter(|v| Some(v) != edit.initial.as_ref()) {
+                        engine.terminal_change(t.node, &text)?;
                     }
-                    self.active = None;
                 }
                 engine.terminal_focus(t.node, entered, other)?;
             }
             Action::FieldKey(t, key, locks)
                 if current(t)
-                    && self.active.is_some_and(|(active, _)| active == t)
+                    && self.active.as_ref().is_some_and(|e| e.field == t)
                     && display
                         .nodes
                         .get(&t.node)
@@ -1195,14 +1308,17 @@ impl FieldEvents {
             {
                 engine.dispatch_display_key(Some(t.node), None, &key, None, locks)?;
             }
-            Action::Hover(t, over)
+            Action::Hover(t, over, mouse)
                 if current(t)
                     && display
                         .nodes
                         .get(&t.node)
                         .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
             {
-                engine.terminal_hover(t.node, over)?;
+                engine.terminal_hover(t.node, over, mouse.as_deref())?;
+            }
+            Action::Intersect(t, seen) if current(t) => {
+                engine.terminal_intersect(t.node, seen.inside, seen.ratio)?;
             }
             Action::Submit(t, _) if current(t) => engine.terminal_submit(t.node)?,
             Action::Resize(t) if current(t) => engine.terminal_resize(t.node)?,
@@ -1225,7 +1341,7 @@ impl Display {
             if let Some(name) = field_key(key, mods) {
                 let locks = keys
                     .current_event()
-                    .map_or(0, |event| native::aim::locks(&event));
+                    .map_or(0, |event| native::aim::locks(event.seat()));
                 let _ = tx.send(Action::FieldKey(target, name, locks));
             }
             glib::Propagation::Proceed

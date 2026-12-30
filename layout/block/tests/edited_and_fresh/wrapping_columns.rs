@@ -743,12 +743,18 @@ fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() 
         s.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
         Node(s, images::loaded(4, 2), vec![])
     };
+    // At its own height narrower than the box beside it, which then gives the column its width.
+    let narrow = |image: Node| Node(image.0, images::loaded(2, 4), vec![]);
     let start = |mut node: Node| {
         node.0.align_self = AlignSelf::FlexStart;
         node
     };
     let half = LengthValue::Percent(0.5);
     let flex = || style(Display::Flex);
+    let grown = BoxStyle {
+        flex_grow: 1.,
+        ..sized(auto(), px(40.))
+    };
     for (item, width) in [
         (start(ratio(2., item(0., 20., auto()))), 40.),
         (ratio(2., item(1., 0., auto())), 140.),
@@ -756,6 +762,8 @@ fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() 
         (start(ratio(0.5, item(0., 0., px(40.)))), 0.),
         (image(item(0., 30., auto())), 60.),
         (start(image(item(1., 0., auto()))), 140.),
+        (start(narrow(image(item(1., 30., px(40.))))), 35.),
+        (start(narrow(image(grown))), 35.),
     ] {
         let wide = BoxStyle {
             size: [px(40.), item.0.size[1].clone()],
@@ -766,15 +774,71 @@ fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() 
             size: [auto(), px(80.)],
             ..as_wide_as_its_content(FlexWrap::Wrap)
         };
-        let column = node(wraps, vec![rigid(44., 10.), item]);
         for rows in [1, 2] {
             let around = |inside, _| node(flex(), vec![inside]);
-            let row = (0..rows).fold(column.clone(), around);
-            let page = node(sized(px(300.), auto()), vec![row]);
+            let page = |item: Node| {
+                let column = node(wraps.clone(), vec![rigid(44., 10.), item]);
+                node(
+                    sized(px(300.), auto()),
+                    vec![(0..rows).fold(column, around)],
+                )
+            };
             let at = 3 + rows;
             let edits = [&wide, &own, &wide, &own].map(|s| Edit::Style(at, s.clone()));
-            assert_widths(&page, &edits, at, &[width, 40., width, 40., width]);
+            let widths = [width, 40., width, 40., width];
+            assert_widths(&page(item.clone()), &edits, at, &widths);
+            // The fast path can lay out the column of the first page, before it has a width.
+            let given = Node(wide.clone(), item.1, vec![]);
+            assert_widths(&page(given), &edits[1..], at, &widths[1..]);
         }
+    }
+}
+
+/// A drawing with a ratio and no size takes its height from its width. A wrapping column that looks
+/// for its own width breaks its lines with that height (CSS Flexbox 1 §9.9.2), whether or not the
+/// box around the drawing has an inset. The widths are Chromium's. Firefox has 25 for each.
+#[test]
+fn a_wrapping_column_is_as_wide_as_its_lines_with_the_height_of_a_drawing() {
+    let auto = || LengthValue::Auto;
+    let drawing = |shape| {
+        let mut s = style(Display::Block);
+        let ratio_from_host = true;
+        s.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
+        Node(s, shape, vec![])
+    };
+    let around = [
+        as_wide_as_its_content(FlexWrap::Wrap),
+        column(),
+        style(Display::Flex),
+        style(Display::Block),
+        style(Display::Grid),
+    ];
+    for around in around {
+        let wide = BoxStyle {
+            min_size: [px(25.), auto()],
+            padding: [px(0.), px(0.), px(6.), px(0.)],
+            position: Position::Relative,
+            ..around
+        };
+        let moved = |inset| BoxStyle {
+            inset: [auto(), inset, auto(), auto()],
+            ..wide.clone()
+        };
+        let wraps = BoxStyle {
+            gap: [px(5.); 2],
+            size: [auto(), px(60.)],
+            ..as_wide_as_its_content(FlexWrap::Wrap)
+        };
+        let holder = node(wide.clone(), vec![drawing(images::drawing(1, 1))]);
+        let lines = node(wraps, vec![holder, node(sized(auto(), px(30.)), vec![])]);
+        let page = node(style(Display::Flex), vec![lines]);
+        let edits = [
+            Edit::Style(2, moved(LengthValue::Percent(0.1))),
+            Edit::Style(2, moved(px(3.))),
+            Edit::Text(3, images::drawing(1, 2)),
+            Edit::Style(2, wide.clone()),
+        ];
+        assert_widths(&page, &edits, 1, &[30.; 5]);
     }
 }
 

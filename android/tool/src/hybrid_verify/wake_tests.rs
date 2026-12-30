@@ -53,6 +53,11 @@ fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
     let window: &[_] = &["capture", "brightness"];
     for (request, class, methods) in [
         (
+            r#"transform="skewX(10deg)" transition="transform 1s""#,
+            "ListNative",
+            &["observe"][..],
+        ),
+        (
             "wakelock=\"screen\"",
             "power.WakeNative",
             &["takeDelta"][..],
@@ -182,25 +187,47 @@ fn only_apps_with_a_drawn_control_ship_its_drawing() {
     }
 }
 
-/// The verifier finds a control by its class name, which R8 would otherwise merge into another.
+/// R8 can merge a class whose name the APK verifier needs.
 #[test]
 fn a_release_build_keeps_the_class_of_each_drawn_control() {
     let rules = include_str!("../../../hybrid/app/proguard-rules.pro");
-    for class in [
-        "ProgressKt",
-        "TogglesKt",
-        "SliderKt",
-        "SpinbuttonKt",
-        "StateWordsKt",
-        "DescriptionKt",
-        "TimePickerKt",
-        "FileInputHost",
-        "ShowPickerKt",
-        "SurfaceKeyboard",
-    ] {
-        let rule = format!("-keep class exact.android.{class}");
-        assert!(rules.lines().any(|line| line == rule), "{class}");
+    // Only the sanitizers the app calls may survive shrinking.
+    assert!(rules.contains(
+        "-keepclasseswithmembernames class exact.modules.exact_clipboard.ExactClipboardSanitizer {"
+    ));
+    let delivery = include_str!("../../../hybrid/app/proguard-delivery.pro");
+    let widgets = include_str!("../../../hybrid/app/proguard-widgets.pro");
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let bridges = super::bridge_classes(&plan, &[], false, &Default::default())
+        .into_iter()
+        .map(|(class, _, _)| class)
+        .filter(|class| !class.ends_with("StubKt"))
+        .map(|class| format!("exact.android.{class}"));
+    let others = [
+        "exact.android.GestureController$StyleSlot",
+        super::super::APP_SURFACE_CLASS,
+        "exact.android.SurfaceNative",
+        "dev.exact.shell.ExactSurfaceText",
+        "exact.android.SurfaceKeyboard",
+        "exact.android.StreamNative",
+        "exact.android.SocketStream",
+    ];
+    let mut missing = Vec::new();
+    for class in bridges.chain(others.map(String::from)) {
+        let source = match class.as_str() {
+            "exact.android.ExactDelivery" | "exact.android.RefusalNative" => delivery,
+            "exact.android.WidgetValuesNative" => widgets,
+            _ => rules,
+        };
+        if !source.lines().any(|line| {
+            line.strip_prefix("-keep class ")
+                .and_then(|rest| rest.split_whitespace().next())
+                == Some(&class)
+        }) {
+            missing.push(class);
+        }
     }
+    assert!(missing.is_empty(), "missing keep rules for {missing:?}");
 }
 
 #[test]
@@ -713,4 +740,11 @@ fn only_an_app_that_shows_a_file_has_the_viewer_and_its_provider() {
             );
         }
     }
+}
+
+#[test]
+fn the_list_transition_stub_never_ships() {
+    let plan = contract::compile("component App:\n  view:\n    box\n").unwrap();
+    let dex = ["exact.android.ListTransitionsStubKt".to_owned()].into();
+    assert!(verify(&plan, false, &dex, "").is_err());
 }

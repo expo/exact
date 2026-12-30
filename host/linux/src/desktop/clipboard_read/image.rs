@@ -1,7 +1,7 @@
-//! Copy a picture of the app by its address (LLP 1172.008 E3).
+//! Copy a picture of the app by its address, or the PNG that app.ts made (LLP 1172.008 E3).
 use crate::providers::{Json, Presentation};
 use exact_linux_api::photos::Photos;
-use exact_pkg_clipboard::sanitize_png;
+use exact_pkg_clipboard::{sanitize_png, SanitizeError, WRITE_PNG};
 use gtk4::{
     gdk::{Clipboard, ContentProvider},
     gio,
@@ -26,6 +26,7 @@ pub struct Pictures {
 enum Source {
     Asset(Arc<[u8]>),
     File(PathBuf, String),
+    Made(Vec<u8>),
 }
 
 impl Pictures {
@@ -47,26 +48,31 @@ impl Pictures {
         self.copied.set(self.take());
     }
 
-    pub async fn write(&self, parent: &Window, request: &Presentation) -> Result<Json, String> {
+    pub async fn write(&self, parent: &Window, request: &mut Presentation) -> Result<Json, String> {
         let turn = self.take();
-        let name = request.arguments.get("source").and_then(Json::as_str);
-        let source = self.source(name.unwrap_or_default())?;
-        let png = gio::spawn_blocking(move || png(source)).await;
-        let png = png.map_err(|_| "INVALID_IMAGE")??;
+        let (source, code) = if request.operation == WRITE_PNG {
+            let png = request.bytes.remove("png").unwrap_or_default();
+            (Source::Made(png), "INVALID_PNG")
+        } else {
+            let name = request.arguments.get("source").and_then(Json::as_str);
+            (self.source(name.unwrap_or_default())?, "INVALID_IMAGE")
+        };
+        let png = off_thread(code, move || png(source)).await?;
         if !request.live() || !parent.is_mapped() || !parent.is_active() {
-            return Err("writeImage requires the active window".into());
+            return Err(format!("{} requires the active window", request.operation));
         }
         self.copy(turn, png, &parent.clipboard())?;
         Ok(Json::Null)
     }
 
     fn copy(&self, turn: u64, png: Vec<u8>, clipboard: &Clipboard) -> Result<(), String> {
-        if self.copied.get() < turn {
-            let content = ContentProvider::for_bytes("image/png", &Bytes::from_owned(png));
-            let written = clipboard.set_content(Some(&content));
-            written.map_err(|e| format!("Cannot write the clipboard: {e}"))?;
-            self.copied.set(turn);
+        if self.copied.get() >= turn {
+            return Err("A newer copy replaced this picture".into());
         }
+        let content = ContentProvider::for_bytes("image/png", &Bytes::from_owned(png));
+        let written = clipboard.set_content(Some(&content));
+        written.map_err(|e| format!("Cannot write the clipboard: {e}"))?;
+        self.copied.set(turn);
         Ok(())
     }
 
@@ -83,8 +89,17 @@ impl Pictures {
     }
 }
 
+/// A decoder that panics refuses its picture with `code`.
+async fn off_thread(
+    code: &str,
+    work: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+) -> Result<Vec<u8>, String> {
+    gio::spawn_blocking(work).await.map_err(|_| code)?
+}
+
 fn png(source: Source) -> Result<Vec<u8>, String> {
     let bytes = match source {
+        Source::Made(bytes) => return made(&bytes),
         Source::Asset(bytes) => bytes,
         Source::File(folder, name) => {
             let file = exact_fs::open_data_file(&folder, &name);
@@ -105,6 +120,19 @@ fn png(source: Source) -> Result<Vec<u8>, String> {
     sanitize_png(&png).map_err(|_| "INVALID_IMAGE".into())
 }
 
+/// The sanitizer checks the chunks of a PNG. Check that they hold a picture too.
+fn made(png: &[u8]) -> Result<Vec<u8>, String> {
+    let clean = sanitize_png(png).map_err(|e| match e {
+        SanitizeError::PayloadTooLarge { .. } => "PAYLOAD_TOO_LARGE",
+        _ => "INVALID_PNG",
+    })?;
+    exact_linux_api::copied_png(&clean).map_err(|e| match e {
+        "PAYLOAD_TOO_LARGE" => e,
+        _ => "INVALID_PNG",
+    })?;
+    Ok(clean)
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -113,11 +141,7 @@ pub(super) mod tests {
     pub fn pictures(plan: &exact_plan::Plan) -> Pictures {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../modules/packages/clipboard/tests/image");
-        let linked = exact_linux_api::providers::Linked {
-            input: [0; 32],
-            collection: None,
-            module: None,
-        };
+        let linked = exact_linux_api::providers::Linked::default();
         let app = linked.describe(&root, plan, false).unwrap();
         Pictures::new(app.images.photos.clone(), Some(root.join("assets")))
     }
@@ -134,7 +158,7 @@ pub(super) mod tests {
         clipboard.set_text("Tea");
         pictures.supersede();
         for turn in [first, second] {
-            pictures.copy(turn, vec![1], &clipboard).unwrap();
+            assert!(pictures.copy(turn, vec![1], &clipboard).is_err());
             assert!(!holds("image/png"));
         }
         pictures.copy(pictures.take(), vec![3], &clipboard).unwrap();
@@ -165,6 +189,29 @@ pub(super) mod tests {
         ] {
             let refused = pictures.source(name).and_then(png);
             assert_eq!(refused, Err(code.into()), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_png_with_too_many_pixels_is_too_large_and_a_damaged_one_is_invalid() {
+        let png = |width| {
+            let mut png = Vec::new();
+            let writer = png::Encoder::new(&mut png, width, 8000).write_header();
+            let mut writer = writer.unwrap();
+            writer.write_chunk(png::chunk::IDAT, &[0]).unwrap();
+            writer.finish().unwrap();
+            png
+        };
+        assert_eq!(made(&png(8001)), Err("PAYLOAD_TOO_LARGE".into()));
+        assert_eq!(made(&png(8000)), Err("INVALID_PNG".into()));
+    }
+
+    #[test]
+    fn a_decoder_that_panics_gives_the_code_of_its_call() {
+        for code in ["INVALID_PNG", "INVALID_IMAGE"] {
+            let refused = gtk4::glib::MainContext::new()
+                .block_on(off_thread(code, || panic!("a seeded decoder fault")));
+            assert_eq!(refused, Err(code.into()));
         }
     }
 

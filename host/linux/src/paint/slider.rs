@@ -2,7 +2,7 @@
 use super::*;
 use exact_core_engine::{forms::FormState, CoreEngine, TerminalCompanion};
 
-/// The engine that holds a slider's `list`.
+/// The engine, for what the scene does not hold: a slider's `list` and a file input's kind.
 pub trait Suggestions {
     fn track_marks(
         &self,
@@ -10,6 +10,9 @@ pub trait Suggestions {
         companion: &TerminalCompanion,
         node: u32,
     ) -> Option<(FormState, Vec<f64>)>;
+
+    #[cfg(feature = "toggles")]
+    fn takes_folder(&self, node: u32) -> bool;
 }
 
 impl<const D: bool, const E: bool, const R: bool, const S: u32> Suggestions
@@ -22,6 +25,11 @@ impl<const D: bool, const E: bool, const R: bool, const S: u32> Suggestions
         node: u32,
     ) -> Option<(FormState, Vec<f64>)> {
         self.track_marks(scene, companion, node)
+    }
+
+    #[cfg(feature = "toggles")]
+    fn takes_folder(&self, node: u32) -> bool {
+        self.file_input(node).is_some_and(|input| input.folder)
     }
 }
 

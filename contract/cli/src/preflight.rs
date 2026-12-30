@@ -926,7 +926,7 @@ impl ModuleRequirements {
                                 pointer: pointer.into(),
                                 remedy: if browser && slice_name == local::webview::BROWSER {
                                     crate::module_targets::browser_refusal(target) + &kept
-                                } else if matches!((name, slice_name), (local::NOTIFICATIONS, "badge" | "push" | "show") | ("local/documents", "android")) {
+                                } else if matches!((name, slice_name), (local::NOTIFICATIONS, "badge" | "push" | "show" | "status" | "permission") | ("local/documents", "android")) {
                                     format!("Remove `{op}` from `{name}` on `{target}`. {reason}{kept}")
                                 } else {
                                     format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}{kept}")
@@ -999,12 +999,25 @@ impl ModuleRequirements {
                 );
             }
         }
+        if name == local::SIGN_IN {
+            if let Err(message) = local::legacy_google(manifest) {
+                let key = local::GOOGLE_ANDROID_LEGACY;
+                issues.named(
+                    "manifest-value",
+                    format!("{config_path}/{}", segment(key)),
+                    key,
+                    message,
+                );
+            }
+        }
         if let Some(config) = manifest["config"][name].as_object() {
             let known: BTreeSet<_> = self
                 .slices
                 .values()
                 .chain(self.target_requirements.values())
                 .flat_map(|row| row.required_config_keys.iter().map(String::as_str))
+                .chain((name == local::SIGN_IN).then_some(local::GOOGLE_IOS_CLIENT))
+                .chain((name == local::SIGN_IN).then_some(local::GOOGLE_ANDROID_LEGACY))
                 .collect();
             for key in config.keys().filter(|key| !known.contains(key.as_str())) {
                 issues.unknown(key, known.iter().copied(), &config_path);
@@ -1143,6 +1156,9 @@ fn check_grant(
                     local::PROCESS_RUN => format!(
                         "Add `{name}` and the programs that the app runs to grants in app.json, as in `{name} git node`."
                     ),
+                    "fs.read" | "fs.write" => {
+                        format!("Add `{name} app:/tmp` to grants in app.json.")
+                    }
                     _ => format!("Add `{name}` to grants in app.json."),
                 };
                 issues.grant("manifest-grant-missing", call, name, remedy);

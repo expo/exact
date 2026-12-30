@@ -658,14 +658,16 @@ impl Item {
         self.metrics.size[0].unwrap_or_else(|| self.inline_preference(offer, sizes))
     }
     /// Whether a wrapping column that finds its max-content width lays this item out at
-    /// the item's own (CSS Flexbox 1 §9.9.2): its height reads its width through a maximum
-    /// or a percentage.
+    /// the item's own (CSS Flexbox 1 §9.9.2): its height reads its width through a maximum, a
+    /// percentage or a box with a ratio in it.
     fn widens_before_line(&self, c: &Container, tree: &dyn LayoutTree) -> bool {
         c.main == 1
             && !self.single_line
             && c.inner[0].is_none()
             && self.metrics.size[0].is_none()
-            && (self.metrics.max[0].is_some() || tree.deps(self.node).reads_basis(0, false))
+            && (self.metrics.max[0].is_some()
+                || tree.deps(self.node).reads_basis(0, false)
+                || tree.hints(self.node).intrinsic_depends_on_block != 0)
     }
     fn orthogonal_main_keyword(&self, s: &BoxStyle, c: &Container) -> bool {
         self.axis == 1
@@ -1212,9 +1214,9 @@ impl Item {
                 false,
             );
             Some((width.min(max).max(min), definite))
-        } else if cross.is_some() || ratio_content_floor || b == 1 && self.table_height(s).is_some()
-        {
-            // A ratio-dependent auto size can grow to its content floor.
+        } else if cross.is_some() || ratio_content_floor || b == 1 && s.display == Display::Table {
+            // A ratio-dependent auto size can grow to its content floor, and that of a table to its
+            // caption.
             cross
         } else {
             self.metrics
@@ -1370,7 +1372,7 @@ fn compute_natural_width_item(
         || !s.max_size[0].is_auto()
         || !non_scrolling_overflow(s)
         || s.block.is_some()
-        || !matches!(s.position, Position::Static | Position::Relative)
+        || !in_flow(s)
         || s.float != FloatSide::None
     {
         return false;
@@ -1438,7 +1440,7 @@ fn natural_width_flex(
             continue;
         }
         if cs.display == Display::Contents
-            || !matches!(cs.position, Position::Static | Position::Relative)
+            || !in_flow(cs)
             || cs.float != FloatSide::None
             || cs.writing.mode != WritingMode::HorizontalTb
             || cs.uses_ratio()

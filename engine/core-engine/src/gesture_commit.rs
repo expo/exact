@@ -146,8 +146,21 @@ fn parse_commit(
         {
             Vec::new()
         }
-        #[cfg(any(exact_host_appkit, exact_context_events, exact_pointer_events))]
-        PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu => {
+        #[cfg(any(
+            exact_host_appkit,
+            exact_context_events,
+            exact_pointer_events,
+            exact_hover_pointer,
+            test
+        ))]
+        PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu | HoverEnter
+        | HoverLeave => {
+            let hover = cfg!(any(exact_hover_pointer, exact_android_canvas, test))
+                && matches!(kind, HoverEnter | HoverLeave);
+            let android_hover = cfg!(exact_android_canvas) && hover;
+            if hover && value.contains(';') || android_hover && value.matches(',').count() != 6 {
+                return None;
+            }
             let mut moved = [0.; 2];
             let mut holder = None;
             let mut value = value;
@@ -180,11 +193,15 @@ fn parse_commit(
             // A host that measures text ends the value with the character's offsets, or -1 twice.
             // The development host always does, also for a plan whose record has no such field.
             let contact = cfg!(exact_pointer_events)
+                && !hover
                 && kind != Contextmenu
                 && value.matches(',').count() == 7;
             let (nums, character) = match parse_n(value, if contact { 8 } else { 7 }) {
-                Some(nums) => (nums, (contact && names_character).then_some(Value::NONE)),
-                None if !cfg!(any(test, exact_mac_characters, exact_context_events)) => {
+                Some(nums) => (
+                    nums,
+                    ((contact || hover) && names_character).then_some(Value::NONE),
+                ),
+                None if !hover && !cfg!(any(test, exact_mac_characters, exact_context_events)) => {
                     return None
                 }
                 None => {
@@ -211,7 +228,7 @@ fn parse_commit(
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
             };
-            let at = if cfg!(exact_pointer_samples) && contact {
+            let at = if android_hover || cfg!(exact_pointer_samples) && contact {
                 [x - edge[0], y - edge[1]]
             } else {
                 [x, y]
@@ -223,14 +240,18 @@ fn parse_commit(
             {
                 return None;
             }
-            // The modifiers take four bits, and the next two name a finger or a pen.
+            // Four modifier bits, then the device, then Caps Lock and Num Lock.
             let flags = flags as u8;
-            if !cfg!(exact_host_appkit) && flags > 47 {
+            let max_flags = if hover && !android_hover { 111 } else { 47 };
+            if !cfg!(exact_host_appkit) && flags > max_flags {
                 return None;
             }
             let device = (flags >> 4) & 3;
             let pointer = *["mouse", "touch", "pen"].get(usize::from(device))?;
             let button = match (kind, buttons) {
+                (HoverEnter | HoverLeave, mask) if device != 1 && mask == mask as u16 as f64 => {
+                    -1.0
+                }
                 (Contextmenu, 0.0) if device != 0 => -1.0,
                 _ if device != 0
                     && !(cfg!(exact_host_appkit) && device == 2)
@@ -239,7 +260,7 @@ fn parse_commit(
                     return None
                 }
                 (PointerDown | Contextmenu, 1.0) | (PointerUp | PointerCancel, 0.0) => 0.0,
-                (PointerMove, 0.0 | 1.0) => -1.0,
+                (PointerMove, mask) if mask == mask as u16 as f64 => -1.0,
                 (Contextmenu, 2.0) => 2.0,
                 _ => return None,
             };
@@ -396,7 +417,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.view.scene.snapshot().padding_edge(target.node),
             self.pointer_names(),
             cancelled,
-            |_, _, _, _| Vec::new(),
+            |_, _, _, flags| self.uikit_pointer_fields(None, flags),
         );
         #[cfg(not(exact_pointer_samples))]
         let parsed = self.gesture_args(target, kind, value, [0.; 2]);
@@ -520,11 +541,46 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         )) && self.plan.names_primary();
         let measures = cfg!(any(
             exact_mac_characters,
+            exact_hover_pointer,
             exact_context_events,
             exact_pointer_samples
         ));
         let samples = cfg!(exact_pointer_samples) && self.plan.names_samples();
         [sends, measures && self.plan.names_character(), samples]
+    }
+
+    #[cfg(all(not(exact_host_appkit), any(exact_hover_pointer, test)))]
+    pub(super) fn hover_pointer_args(
+        &self,
+        id: SlotId,
+        kind: NativeEvent,
+        sample: &str,
+    ) -> Option<Vec<Value>> {
+        let names = [
+            self.plan.names_primary(),
+            self.plan.names_character(),
+            false,
+        ];
+        parse_commit(kind, sample, [0.; 2], names, false, |_, _, _, flags| {
+            self.uikit_pointer_fields(Some(id), flags)
+        })
+    }
+
+    // All handlers use one record type. A touch or menu must fill even the fields
+    // that only hover can read. Its sample list already came from the touch parser.
+    fn uikit_pointer_fields(&self, hover: Option<SlotId>, flags: u8) -> Vec<Value> {
+        if !cfg!(any(exact_hover_pointer, test)) || cfg!(exact_host_appkit) {
+            return Vec::new();
+        }
+        let session = self.session.as_ref().expect("mounted target");
+        self.plan
+            .optional_fields("PointerEvent")
+            .filter_map(|name| match name {
+                "isPrimary" | "characterRange" => None,
+                "samples" => hover.map(|_| Value::list(Vec::new())),
+                _ => Some(session.pointer_field(name, || hover, [0.; 2], flags)),
+            })
+            .collect()
     }
 
     pub(super) fn gesture_args(
@@ -558,7 +614,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             );
         }
         let _ = target;
-        parse_core_gesture_commit(kind, value, edge, names)
+        parse_commit(kind, value, edge, names, false, |_, _, _, flags| {
+            self.uikit_pointer_fields(None, flags)
+        })
     }
 
     pub(super) fn dispatch_gesture(

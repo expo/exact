@@ -67,6 +67,15 @@ pub(super) fn is_header(plan: &Plan, node: &NodesRow) -> bool {
         .any(|b| b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("header"))
 }
 
+pub(crate) fn split_detail_bar(plan: &Plan) -> bool {
+    if plan.route_splits.is_empty() {
+        return false;
+    }
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    !exact_core_plan::uikit_bars(plan, &mounts, true).is_empty()
+}
+
 fn in_header(plan: &Plan, mut nodes: impl Iterator<Item = NodesRow>, bar: bool) -> bool {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
@@ -243,7 +252,7 @@ pub fn hidden_bars(plan: &Plan) -> bool {
 }
 
 /// Whether a bar can keep no background over a scrolled page.
-pub(crate) fn clear_bars(plan: &Plan) -> bool {
+pub fn clear_bars(plan: &Plan) -> bool {
     bar_look(plan, "clear")
 }
 

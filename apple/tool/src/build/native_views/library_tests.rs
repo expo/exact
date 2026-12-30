@@ -491,7 +491,15 @@ rustflags = [\"-Cpanic=abort\"]
         let library = library_with_streams(app, name, &source, name == "first");
         let (archive, libraries) = library.archive(module, app, target, "13.0").unwrap();
         let object = app.join(name).with_extension("o");
-        isolate(&archive, target, "13.0", &library.calls(module), &object).unwrap();
+        isolate(
+            &archive,
+            target,
+            "13.0",
+            &library.calls(module),
+            true,
+            &object,
+        )
+        .unwrap();
         // The app's own Rust core brings a third standard library.
         let core = ["-u", UNWINDER, "-exported_symbol", UNWINDER];
         world::prelink(&archive, target, Some("13.0"), &core, &app.join("core.o")).unwrap();
@@ -1324,6 +1332,7 @@ static OPEN: extern \"C\" fn() = open;
         target,
         "13.0",
         &library.calls("LocalNotes"),
+        true,
         &app.join("notes.o"),
     )
     .unwrap();
@@ -1369,7 +1378,7 @@ fn a_rust_provider_cannot_handle_launch_or_spotlight() {
 }
 
 #[test]
-fn a_reader_takes_pictures_from_a_swift_provider_on_the_mac() {
+fn a_reader_requires_a_swift_picture_provider_on_both_apple_hosts() {
     let app = tempfile::tempdir().unwrap();
     write(
         app.path(),
@@ -1393,9 +1402,5 @@ fn a_reader_takes_pictures_from_a_swift_provider_on_the_mac() {
     let error = super::super::local::macos(&plan, app.path()).err().unwrap();
     assert_eq!(error, "Use a Swift provider for `fetch=` in local/notes.");
     let refusals = crate::admit_ios_plan(&plan, app.path(), false).unwrap_err();
-    let remedy = "Put the pictures into the page as data: addresses on this host";
-    assert!(
-        refusals.iter().any(|r| r.message.contains(remedy)),
-        "{refusals:?}"
-    );
+    assert!(refusals.iter().any(|r| r.message == error), "{refusals:?}");
 }

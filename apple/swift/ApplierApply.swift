@@ -373,6 +373,7 @@ extension SessionView {
     captureListPlacementsHook(self, revision)
     let rowMoves = captureRowMoves(self, revision, whole: whole)
     let displayChanges = nativeDisplayChanges(self, snapshot, revision, movedRoots)
+    let oldGrid = retiringGridMembers(self, revision)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -429,6 +430,7 @@ extension SessionView {
         gates.insert(id)
       }
     #endif
+    retireKeyboardLook(self, snapshot)
     let recycled = detachRecycledViews(recycle)
     holdLeavingField(self, whole, replaced, removed)
     generations.forEach { remove($0) }
@@ -830,6 +832,7 @@ extension SessionView {
       }
     #endif
     applyInputGates(gates, snapshot, effectiveInert, inputInert, projectHidden)
+    bindGrids(self, touched, ancestors, oldGrid)
     #if NAV_CHROME
       let paneBarChanged = joining(joins) {
         syncArrangements(self, revision, moved: navChanged) {
@@ -965,6 +968,7 @@ extension SessionView {
     #endif
     refreshButtonMenus(self)
     settleRoundedClips(self, touched, ancestors, frameSet, revision)
+    refreshKeyboardLook(self, frameSet)
     return autofocus
   }
 
@@ -1098,3 +1102,8 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
+@inline(__always) private func retiringGridMembers<T>(_: T, _: Revision) -> Set<UInt32>? { nil }
+@inline(__always) private func bindGrids<T, U>(_: T, _: U, _: U, _: Set<UInt32>?) {}
+
+@MainActor private func retireKeyboardLook<T>(_: T, _: Snapshot) {}
+@MainActor private func refreshKeyboardLook<T>(_: T, _: Set<UInt32>) {}

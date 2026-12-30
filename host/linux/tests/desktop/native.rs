@@ -253,6 +253,9 @@ fn seeded_sticky_glass_replaces_sharp_ink_inside_the_corner_clip() {
     header.set_visible(false);
     assert_eq!(capture(white, glass), sharp);
     header.set_visible(true);
+    header.imp().hollow.set(true);
+    assert_eq!(capture(white, glass), sharp);
+    header.imp().hollow.set(false);
     owner.move_(&header, 16., 56.);
     let moved = capture(white, glass);
     assert_eq!(&moved[..4], &sharp[..4]);
@@ -307,12 +310,18 @@ fn seeded_dialog_widgets_wait_for_a_modal_frame() {
     assert!(dialog.is_open());
     assert!(!page.is_sensitive());
     assert_eq!(first.card.accessible_role(), Ar::Dialog);
-    assert_eq!(page.next_sibling(), Some(first.card.clone().upcast()));
+    assert_eq!(first.backdrop.accessible_role(), Ar::Presentation);
+    assert_eq!(page.next_sibling(), Some(first.backdrop.clone().upcast()));
+    assert_eq!(
+        first.backdrop.next_sibling(),
+        Some(first.card.clone().upcast())
+    );
     assert_eq!(first.card.next_sibling(), Some(marker.upcast()));
     assert_eq!(dialog.popup(), &first.popup);
     assert_eq!(dialog.display(&page, true).unwrap().card, first.card);
 
     assert!(dialog.display(&page, false).is_none());
+    assert!(!first.backdrop.get_visible());
     assert!(page.is_sensitive());
     assert!(!dialog.is_open());
     assert_eq!(dialog.display(&page, true).unwrap().popup, first.popup);
@@ -323,26 +332,6 @@ fn seeded_dialog_widgets_wait_for_a_modal_frame() {
     root.set_visible(true);
     assert!(!dialog.is_open());
     assert!(page.is_sensitive());
-}
-
-#[gtk4::test]
-#[ignore = "requires a GTK display"]
-fn seeded_a_backdrop_lies_between_the_page_and_the_dialog() {
-    let root = gtk4::Overlay::new();
-    let page = ScrolledWindow::new();
-    root.set_child(Some(&page));
-    let dialog = DialogSlot::new(&root);
-    let card = dialog.display(&page, true).unwrap().card.clone();
-    let mut veil = veil::Veil::default();
-    veil.set(&root, &page, Some(0x0000_0066));
-    let layer = page.next_sibling().unwrap();
-    assert_eq!(layer.next_sibling(), Some(card.clone().upcast()));
-    assert_eq!(layer.accessible_role(), Ar::Presentation);
-    assert!(!layer.can_target());
-    veil.set(&root, &page, Some(0x0000_0099));
-    assert_eq!(page.next_sibling(), Some(layer));
-    veil.set(&root, &page, None);
-    assert_eq!(page.next_sibling(), Some(card.upcast()));
 }
 
 #[gtk4::test]

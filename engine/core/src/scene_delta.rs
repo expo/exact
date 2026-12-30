@@ -67,7 +67,7 @@ impl fmt::Debug for Text {
 pub mod columns;
 #[path = "scene_delta_properties.rs"]
 mod properties;
-pub use properties::{DisplayFields, Field, Operand, Properties, StringProperty};
+pub use properties::{DisplayFields, Field, Operand, Properties, StringProperty, Typography};
 pub(crate) use properties::{PropertyStorage, PropertyWrite, RecentProperties};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -984,13 +984,14 @@ impl crate::CoreSession {
             self.layout.rows.rows.trim();
         }
     }
-    /// Read one frame from the committed scene without retaining the row or its fields.
+    /// Borrow one committed row without retaining the projection or its fields.
+    /// Keep snapshots alive while reading the shared pages.
+    pub fn with_row<R>(&self, id: SlotId, read: impl FnOnce(&TextNode) -> R) -> Option<R> {
+        self.scene.reader.prior_row(id, read)
+    }
+
     pub fn reader_frame(&self, id: SlotId) -> Option<[f32; 4]> {
-        let nodes = &self.scene.reader.nodes;
-        nodes.at(id.slot, |handle| {
-            let row = nodes.read_row(handle);
-            (row.id == id).then(|| row.frame())
-        })?
+        self.with_row(id, TextNode::frame)
     }
 
     /// Compare frames across all edits since the last publication. A new

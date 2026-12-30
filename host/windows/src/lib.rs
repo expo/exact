@@ -1,4 +1,14 @@
 //! Windows presentation trial (LLP 1197 D1 and D4). One engine per window.
+#[cfg(feature = "login-item")]
+pub const LOGIN_ARGUMENT: &str = "--exact-login";
+
+#[cfg(feature = "login-item")]
+pub fn launched_at_login() -> bool {
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == LOGIN_ARGUMENT)
+}
+
 #[cfg(feature = "pointers")]
 pub use display::host::Button;
 use display::host::ExactApp;
@@ -22,6 +32,10 @@ pub use display::{
 pub use display::{Answer, Calls, Frame, Held};
 #[cfg(feature = "player")]
 pub use display::{AudioEvent, AudioTrack};
+#[cfg(feature = "forms")]
+pub use display::{EditorCommand, ReplacementSelection, TextReplacement};
+#[cfg(all(windows, feature = "own-pictures"))]
+pub use exact_fs::copy_screenshot;
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script<S = ()> = display::worker::Worker<false, S>;
@@ -44,6 +58,8 @@ mod artwork;
 mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
+#[cfg(all(feature = "clipboard-read-image", any(windows, test)))]
+mod paste;
 #[cfg(feature = "artwork")]
 pub use artwork::Artwork;
 #[cfg(feature = "fields")]
@@ -52,12 +68,16 @@ pub mod field;
 mod fonts;
 #[cfg(feature = "forms")]
 pub use fonts::Fonts;
+#[cfg(feature = "controls")]
+pub mod files;
 #[cfg(feature = "forms")]
 pub mod forms;
 #[cfg(feature = "web")]
 pub mod frames;
 #[cfg(feature = "hints")]
 pub mod hints;
+#[cfg(all(feature = "controls", any(windows, test)))]
+mod options;
 #[cfg(feature = "picture-preview")]
 mod picture;
 #[cfg(feature = "picture-preview")]
@@ -70,10 +90,14 @@ mod playlist;
 pub use playlist::PlaylistNames;
 #[cfg(feature = "dialog-blur")]
 mod backdrop;
+#[cfg(feature = "canvas-capture")]
+mod canvas_capture;
 #[cfg(feature = "modules")]
 pub mod shape;
 #[cfg(feature = "surfaces")]
 mod surfaces;
+#[cfg(feature = "canvas-capture")]
+pub use canvas_capture::CanvasRead;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -139,6 +163,8 @@ mod reads;
 mod sources;
 pub use reads::Host;
 pub use sources::Sources;
+#[cfg(feature = "surfaces")]
+pub use sources::SurfaceLibrary;
 #[cfg(feature = "web-pictures")]
 mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
@@ -300,6 +326,41 @@ const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     }
 }
 
+#[cfg(any(feature = "controls", feature = "script-file", feature = "player"))]
+fn open_selection(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(not(windows))]
+    return std::fs::File::open(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::*, io::*};
+        use windows::Win32::{
+            Foundation::{GENERIC_READ, HANDLE},
+            Storage::FileSystem::*,
+        };
+        let mut options = std::fs::File::options();
+        options.read(true);
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+        let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        let elsewhere = FILE_ATTRIBUTE_REPARSE_POINT
+            | FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+        if !metadata.is_file() || metadata.file_attributes() & elsewhere.0 == 0 {
+            return Ok(file);
+        }
+        // This is a file, not a link. The flag above also turns off the filter that downloads its
+        // contents, so open the same file again without the flag.
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        let flags = FILE_FLAGS_AND_ATTRIBUTES(0);
+        let again =
+            unsafe { ReOpenFile(HANDLE(file.as_raw_handle()), GENERIC_READ.0, share, flags) };
+        let again =
+            again.map_err(|why| std::io::Error::from_raw_os_error(why.code().0 & 0xffff))?;
+        Ok(unsafe { std::fs::File::from_raw_handle(again.0) })
+    }
+}
+
 /// Read the selected regular file once, including a bound on concurrent growth.
 #[cfg(any(feature = "script-file", feature = "player"))]
 pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
@@ -310,15 +371,7 @@ pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<V
 #[cfg(any(feature = "script-file", feature = "player"))]
 pub fn bounded_snapshot(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
-    let mut options = std::fs::File::options();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-    }
-    let file = options.open(path).map_err(|e| e.to_string())?;
+    let file = open_selection(path).map_err(|e| e.to_string())?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err("Choose a regular file.".into());
@@ -566,6 +619,9 @@ impl Program {
         if C::INPUTS != 0 {
             field::admit::inputs(&plan, C::INPUTS, C::FIND_KEYS)?;
         }
+        if !cfg!(feature = "shell") && exact_core_plan::lists::uses_strip(&plan) {
+            return Err("This display does not scroll sideways. Build exact-windows with --features shell, or omit virtualized=true from the list with display=\"flex\".".into());
+        }
         let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;
@@ -579,6 +635,10 @@ impl Program {
                 #[cfg(not(feature = "slider"))]
                 Some(Control) if exact_core_plan::range_input(&plan, &node) => {
                     return Err("Enable the slider feature for input type=range on Windows".into());
+                }
+                #[cfg(not(feature = "controls"))]
+                Some(Control) if exact_core_plan::file_input(&plan, &node) => {
+                    return Err("Enable the controls feature for input type=file on Windows".into());
                 }
                 Some(View | Text | List | Pressable | Control) => (),
                 #[cfg(feature = "surfaces")]
@@ -649,7 +709,7 @@ impl Program {
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
             #[cfg(feature = "forms")]
-            ("setSelectionRange", 3 | 4) if C::FORMS => false,
+            ("setSelectionRange", 3 | 4) | ("setRangeText", 2 | 4 | 5) if C::FORMS => false,
             ("copyText", 1) if writer => false,
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
@@ -663,6 +723,8 @@ impl Program {
             ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
             #[cfg(feature = "surfaces")]
             ("postMessage", 2) if !plan.surfaces.is_empty() => false,
+            #[cfg(feature = "canvas-capture")]
+            ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
@@ -752,7 +814,10 @@ pub enum Input {
     Wheel(i32, i32, f32),
     Stroke(&'static str, Held, bool),
     #[cfg(feature = "surfaces")]
-    Physical(&'static str, bool),
+    Physical(display::surface_worker::Key),
+    /// What points from now on and the modifiers with it, in the flags of a surface's point.
+    #[cfg(feature = "surfaces")]
+    Pointing(u8),
     #[cfg(feature = "surfaces")]
     BlurCanvas,
     /// A key that types a character, outside a field.
@@ -840,6 +905,9 @@ pub struct Message {
     /// The node and generation that a person picked in a menu of the system.
     #[cfg(all(windows, feature = "tray"))]
     status: Option<(u32, u32)>,
+    /// The number of a test driver's request to keep the window still.
+    #[cfg(all(windows, feature = "authored-tests"))]
+    hold: Option<usize>,
     window: Targets,
     version: u64,
 }
@@ -859,6 +927,9 @@ struct Viewport {
     #[cfg(feature = "hints")]
     hints: hints::Hints,
     targets: Targets,
+    /// How often the window was told to install, move or remove an editor.
+    #[cfg(all(windows, feature = "authored-tests"))]
+    installs: u64,
     text: TextLayer,
     wheel_since: u64,
     /// The first version whose controls are where they are now.
@@ -867,7 +938,7 @@ struct Viewport {
     #[cfg(feature = "shell")]
     generations: Vec<u32>,
     sampled: bool,
-    /// The page has a `scale`, so each frame asks for the poses of its boxes.
+    /// The page has a transform, so each frame asks for the poses of its boxes.
     #[cfg(feature = "scales")]
     scales: bool,
     pending: Vec<Quad>,
@@ -995,6 +1066,17 @@ impl<C: Sources> Display<C> {
         let prepare = uniform::measure;
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
+        // The first requests of the page can depend on the turn of the display.
+        #[cfg(all(windows, feature = "appearance"))]
+        let prepare = {
+            let turn = targets.look.turn();
+            move |engine: &mut _| {
+                prepare(engine);
+                if let Some(turn) = turn {
+                    display::host::turn(engine, turn);
+                }
+            }
+        };
         #[cfg(all(windows, feature = "directwrite"))]
         let platform = match &labels {
             Some(labels) => labels.platform(),
@@ -1003,18 +1085,16 @@ impl<C: Sources> Display<C> {
         #[cfg(not(all(windows, feature = "directwrite")))]
         let platform = display::font::platform(program.app.plan())?;
         #[cfg(feature = "scales")]
-        let scales = {
-            use exact_core_plan::{vocab::StyleId, BindingKey};
-            let mut bindings = program.app.plan().bindings.iter();
-            bindings.any(|b| b.is_style(StyleId::Scale))
-        };
+        let scales = program
+            .app
+            .plan()
+            .bindings
+            .iter()
+            .any(|b| exact_core_plan::presentation::transform_binding(&b));
         #[cfg(feature = "surfaces")]
         let wake = Arc::new(wake);
         #[cfg(feature = "surfaces")]
-        let surfaces = Box::new(surfaces::Canvases::new(
-            wake.clone(),
-            calls.surface_library(),
-        ));
+        let surfaces = Box::new(surfaces::Canvases::new(wake.clone(), &calls));
         #[cfg(feature = "surfaces")]
         let wake = move || wake();
         let host = if !program.needs_wake {
@@ -1091,6 +1171,8 @@ impl<C: Sources> Display<C> {
                 #[cfg(feature = "hints")]
                 hints: Default::default(),
                 targets,
+                #[cfg(all(windows, feature = "authored-tests"))]
+                installs: 0,
                 text: TextLayer::default(),
                 wheel_since: 1,
                 #[cfg(feature = "shell")]
@@ -1117,6 +1199,12 @@ impl<C: Sources> Display<C> {
     #[cfg(feature = "forms")]
     pub fn forms(&self) -> forms::Shown {
         self.view.forms.publish(&self.host, self.view.shown)
+    }
+
+    /// What the app asked of that editor since the last call, in order.
+    #[cfg(feature = "forms")]
+    pub fn field_commands(&mut self) -> Vec<display::EditorCommand> {
+        forms::commands(&mut self.host)
     }
 
     /// The web views that the shown frame needs.

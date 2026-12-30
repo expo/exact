@@ -87,6 +87,16 @@ impl Session {
         {
             wire_flags = crate::material::tab_flags(&self.engine, &self.snapshot, id, wire_flags);
         }
+        // The bare-field bit carries the axis on groups and release-only on their members.
+        #[cfg(exact_focus_groups)]
+        if (ax & state::VERTICAL != 0 || n.flags & flag::KEYCAPTURE != 0)
+            && match self.snapshot.role(id) {
+                Some(Role::Toolbar | Role::Tablist) => ax & state::VERTICAL != 0,
+                _ => n.flags & flag::KEYCAPTURE != 0,
+            }
+        {
+            wire_flags |= FLAG_FIELD_BARE;
+        }
         for &(src_bit, dst_bit) in &[
             (state::SELECTED, FLAG_AX_SELECTED),
             (state::CHECKED, FLAG_AX_CHECKED),
@@ -207,7 +217,9 @@ impl Session {
         let across = feedback.is_some_and(|(_, _, across)| across);
         let windowed =
             cfg!(exact_list_reveals) && feedback.is_some() && self.engine.list_rows(id).is_some();
-        let geometry = u8::from(covered || authored_inert)
+        // `showPicker` opens a file input with `display: none`, which only its flags mark.
+        let hidden_input = n.kind == Kind::File as u32 && !self.cover_roots.contains(&id);
+        let geometry = u8::from(covered && !hidden_input || authored_inert)
             | (u8::from(windowed) << 7)
             | (u8::from(across) << 1)
             // The bit asks a field for focus and a scroller for `scrollend`.

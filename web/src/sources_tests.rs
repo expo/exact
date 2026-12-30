@@ -256,9 +256,9 @@ component App:
     crate::tests::run_js(&format!(
         r#"{}{}
         const fields = new Set();
-        const count = read => (value, table, app) => {{
-          fields.add(table);
-          return read(value, table, app);
+        const count = read => (value, table, app, ...rest) => {{
+          fields.add(rest[0] ?? table);
+          return read(value, table, app, ...rest);
         }};
         $fields = count($fields);
         $record = count($record);
@@ -288,6 +288,8 @@ component App:
     let plan = crate::plan::Plan::new(&compiled);
     let ty = plan.resources[0].ty;
     let decoder = super::decode_app(&plan, ty, "item", Some("app")).unwrap();
+    // Required scalars share the validator even beside an optional field and a default.
+    assert!(!decoder.contains("v=>$scalar("), "{decoder}");
     let json = super::decode(&plan, ty, "v", None).unwrap();
     let script = format!(
         r#"{}{}

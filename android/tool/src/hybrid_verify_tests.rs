@@ -99,6 +99,8 @@ impl HybridTools for MockTools {
     fn resource_table(&self) -> Result<String> {
         Ok("    resource 0x7f010000 xml/exact_locales
       () (file) res/xml/exact_locales.xml type=XML
+    resource 0x7f010001 xml/automotive_app_desc
+      () (file) res/xml/automotive_app_desc.xml type=XML
 "
         .into())
     }
@@ -108,6 +110,13 @@ impl HybridTools for MockTools {
             if let Some(xml) = &self.languages {
                 return Ok(xml.clone());
             }
+        }
+        if file == crate::native_views::car::FILE {
+            return Ok(r#"E: automotiveApp (line=1)
+    E: uses (line=1)
+      A: name="notification" (Raw: "notification")
+"#
+            .into());
         }
         Err(format!("no test reads {file}"))
     }
@@ -214,6 +223,61 @@ pub(crate) fn valid_shader_bundle() -> Vec<u8> {
 }
 
 #[test]
+fn car_messaging_matches_dex_without_a_module() {
+    let exp = HybridExpectation {
+        manifest: None,
+        package: "com.exact.hello".into(),
+        world: None,
+        surfaces: false,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+    let verify = |declared: bool, class| {
+        let mut tools = MockTools::plain(&exp.package, false);
+        let dex = minimal_dex(class);
+        let so = elf(PAGE);
+        let mut entries = vec![
+            ("AndroidManifest.xml", b"manifest".as_slice(), 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ];
+        if declared {
+            tools.tree.push_str(r#"          E: service (line=26)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="dev.exact.car.CarMessagingService" (Raw: "dev.exact.car.CarMessagingService")
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=true
+              E: intent-filter (line=26)
+                  E: action (line=26)
+                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="androidx.car.app.messaging.action.HANDLE_CAR_MESSAGING" (Raw: "androidx.car.app.messaging.action.HANDLE_CAR_MESSAGING")
+          E: meta-data (line=26)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.google.android.gms.car.application" (Raw: "com.google.android.gms.car.application")
+            A: http://schemas.android.com/apk/res/android:resource(0x01010025)=@0x7f010001
+"#);
+            entries.push((crate::native_views::car::FILE, b"xml", 0));
+        }
+        verify_hybrid_with(
+            &build_zip(&entries, true),
+            &HybridVerifyOptions::default(),
+            &exp,
+            &tools,
+        )
+    };
+    let service = "Ldev/exact/car/CarMessagingService;";
+    verify(true, service).unwrap();
+    for result in [
+        verify(true, "Lexact/android/ExactActivity;"),
+        verify(false, service),
+    ] {
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("messaging service must match the DEX"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
     let so = elf(PAGE);
     let opts = HybridVerifyOptions {
@@ -286,34 +350,40 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
 
     let dex_world = minimal_dex("Ldev/exact/shell/ExactWorldSurface;");
     let bundle = valid_shader_bundle();
-    let world_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex_world, 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
-            ("assets/world.name", b"plant-life", 0),
-            ("assets/plant-life.shaders", &bundle, 0),
-            ("assets/plant-life.assets", PLANT_ASSETS, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-            ("lib/arm64-v8a/libexact_surface.so", &so, 0),
-        ],
-        true,
-    );
+    let arm = arm_elf32();
+    let package = |surface: &[u8]| {
+        build_zip(
+            &[
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                ("classes.dex", &dex_world, 0),
+                ("assets/app.plan", minimal_plan_bytes(), 0),
+                ("assets/world.name", b"plant-life", 0),
+                ("assets/plant-life.shaders", &bundle, 0),
+                ("assets/plant-life.assets", PLANT_ASSETS, 0),
+                ("lib/arm64-v8a/libexact_android.so", &so, 0),
+                ("lib/arm64-v8a/libexact_surface.so", &so, 0),
+                ("lib/armeabi-v7a/libexact_android.so", &arm, 0),
+                ("lib/armeabi-v7a/libexact_surface.so", surface, 0),
+            ],
+            true,
+        )
+    };
+    let world_apk = package(&arm);
     let opts_world = HybridVerifyOptions {
         unstripped_android: Some("android.so".into()),
         unstripped_surface: Some("surface.so".into()),
         ..Default::default()
     };
     let exp_world = plant_life_expectation();
-    let sizes_w = verify_hybrid_with(
-        &world_apk,
-        &opts_world,
-        &exp_world,
-        &MockTools::world("org.exact3.plant_life", false),
-    )
-    .expect("valid 9-entry plant-life APK must pass");
-    assert_eq!(sizes_w.surface_library, so.len() as u64);
+    let tools = MockTools::world("org.exact3.plant_life", false);
+    let wrong = verify_hybrid_with(&package(&so), &opts_world, &exp_world, &tools).unwrap_err();
+    assert!(wrong.contains("ELF32 ARM"), "{wrong}");
+    let sizes_w = verify_hybrid_with(&world_apk, &opts_world, &exp_world, &tools)
+        .expect("Plant Life with both Arm ABIs");
+    let library_bytes = (so.len() + arm.len()) as u64;
+    assert_eq!(sizes_w.android_library, library_bytes);
+    assert_eq!(sizes_w.surface_library, library_bytes);
     assert_eq!(sizes_w.shaders, (bundle.len() + PLANT_ASSETS.len()) as u64);
 
     let mut silent = MockTools::world("org.exact3.plant_life", false);
@@ -900,8 +970,7 @@ mod television_tests;
 #[path = "hybrid_verify/widgets_tests.rs"]
 mod widgets_tests;
 
-#[test]
-fn hybrid_verify_arm_folders() {
+fn arm_elf32() -> Vec<u8> {
     let mut arm = vec![0; 84];
     arm[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
     for (at, value) in [
@@ -915,6 +984,12 @@ fn hybrid_verify_arm_folders() {
     ] {
         arm[at..at + 2].copy_from_slice(&value.to_le_bytes());
     }
+    arm
+}
+
+#[test]
+fn hybrid_verify_arm_folders() {
+    let arm = arm_elf32();
     let so = elf(PAGE);
     let exp = HybridExpectation {
         manifest: None,

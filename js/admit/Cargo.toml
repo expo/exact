@@ -1,5 +1,7 @@
 [package]
 name = "exact-js-admit"
+# Add new suites to tests/all.rs.
+autotests = false
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -13,3 +15,7 @@ oxc_ast.workspace = true
 oxc_parser.workspace = true
 oxc_semantic.workspace = true
 oxc_span.workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

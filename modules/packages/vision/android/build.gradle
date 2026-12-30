@@ -1,0 +1,41 @@
+plugins {
+    id 'base'
+    id 'jvm-ecosystem'
+}
+dependencyLocking { lockAllConfigurations() }
+
+abstract class AcceptJvm implements AttributeCompatibilityRule<String> {
+    void execute(CompatibilityCheckDetails<String> details) {
+        if (details.producerValue == 'jvm') details.compatible()
+    }
+}
+def platform = Attribute.of('org.jetbrains.kotlin.platform.type', String)
+dependencies.attributesSchema.attribute(platform) { compatibilityRules.add(AcceptJvm) }
+
+configurations {
+    runtimeClasspath {
+        canBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+            attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                objects.named(TargetJvmEnvironment, TargetJvmEnvironment.ANDROID))
+            attribute(platform, 'androidJvm')
+        }
+        // The compiler supplies the standard library.
+        exclude group: 'org.jetbrains.kotlin'
+        // Face detection uses no compatibility activities.
+        exclude group: 'androidx.appcompat'
+        exclude group: 'androidx.profileinstaller'
+    }
+}
+
+dependencies {
+    constraints {
+        runtimeClasspath 'com.google.android.gms:play-services-base:18.9.0'
+        runtimeClasspath 'com.google.guava:guava:33.5.0-android'
+        runtimeClasspath 'androidx.concurrent:concurrent-futures:1.1.0'
+    }
+    runtimeClasspath 'com.google.mlkit:face-detection:16.1.7!!'
+}
+tasks.register('jar', Jar)

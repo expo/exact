@@ -2,7 +2,7 @@
 //! nothing, root motion moves its entity by the channel's total, and presentation
 //! moves no hash.
 
-mod common;
+use crate::common;
 
 use common::{heard, id, playing, sim, Args, Scene, Seeded, Shown};
 use exact_game_clips::{Clip, Cursor, Library, Mode, Playing, ONE};

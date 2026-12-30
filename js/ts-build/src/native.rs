@@ -23,22 +23,18 @@ impl Publication {
 
 /// A session actor and the other sources of its app share one native artifact.
 pub fn actor_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Product, BuildError> {
-    product(req, env, Publication::Actor, None, None)
+    product(req, env, Publication::Actor, None, None, None)
 }
 
-/// Omit ESM when admission relies on the native carrier.
-pub fn stateless_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Product, BuildError> {
-    product(req, env, Publication::Stateless, None, None)
-}
-
-/// As [`stateless_product`], for a host with a secret store: the bytecode carries the
-/// `secret.keep` lines that no name in `reserved` takes.
-pub fn stateless_product_keeping_secrets(
+/// Omit ESM when admission relies on the native carrier, with optional secret store and `app.rs`
+/// direct functions and Contract tables exposed to `app.ts`.
+pub fn stateless_product_with_direct(
     req: &BuildRequest<'_>,
     env: &PublicEnv,
-    reserved: &exact_js_admit::secrets::Reservations,
+    reserved: Option<&exact_js_admit::secrets::Reservations>,
+    direct: Option<&direct::DirectSurface>,
 ) -> Result<Product, BuildError> {
-    product(req, env, Publication::Stateless, None, Some(reserved))
+    product(req, env, Publication::Stateless, None, reserved, direct)
 }
 
 type Product = (Option<String>, String, Vec<u8>);
@@ -48,7 +44,7 @@ pub fn native_product(
     env: &PublicEnv,
     actor: bool,
 ) -> Result<Product, BuildError> {
-    product(req, env, raw_publication(actor), None, None)
+    product(req, env, raw_publication(actor), None, None, None)
 }
 
 fn raw_publication(actor: bool) -> Publication {
@@ -66,7 +62,7 @@ pub fn native_product_with_map(
     actor: bool,
 ) -> Result<(Product, String), BuildError> {
     let mut map = String::new();
-    let product = product(req, env, raw_publication(actor), Some(&mut map), None)?;
+    let product = product(req, env, raw_publication(actor), Some(&mut map), None, None)?;
     Ok((product, map))
 }
 
@@ -76,6 +72,7 @@ pub(super) fn product(
     publication: Publication,
     map: Option<&mut String>,
     kept: Option<&exact_js_admit::secrets::Reservations>,
+    direct: Option<&direct::DirectSurface>,
 ) -> Result<Product, BuildError> {
     let tools = Tools::resolve()?;
     let mut roots = req.dep_root.is_none().then(snapshot::PackageRoots::default);
@@ -92,6 +89,7 @@ pub(super) fn product(
             roots.as_ref(),
             &snapshot,
             publication,
+            direct,
         )?;
         let actor = publication.actor();
         if b.fetch.as_ref().is_some_and(|lines| {
@@ -100,7 +98,9 @@ pub(super) fn product(
             let who = if actor { "dataActor" } else { "app.ts" };
             return Err(BuildError::new(
                 "contract-ts-admission",
-                format!("{who} needs valid `net.fetch` grants for `exact:http`. Use `export const grants = \"net.fetch https://api.example.test\"` in app.ts with your server’s origin and no path."),
+                format!(
+                    "{who} needs valid `net.fetch` grants for `exact:http`. Use `export const grants = \"net.fetch https://api.example.test\"` in app.ts with your server’s origin and no path."
+                ),
             ));
         }
         if let Some(why) = (b.sockets.as_ref())
@@ -112,22 +112,13 @@ pub(super) fn product(
             ));
         }
         if actor {
-            if b.secrets.is_some() {
-                return Err(BuildError::new(
-                    "contract-ts-admission",
-                    "dataActor cannot load `exact:secrets`. Remove the import from the actor entry.",
-                ));
-            }
             exact_js_admit::check_actor_globals(&b.bundle_mjs)
                 .map_err(|why| BuildError::new("contract-ts-admission", why))?;
         }
-        let bytes = if actor {
-            compile_ibc(&b, &Default::default(), true)?
-        } else if let Some(reserved) = kept {
-            compile_with_reservations(&b, reserved)?
-        } else {
-            compile_to_ibc(&b)?
-        };
+        if kept.is_none() {
+            refuse_secrets(&b)?;
+        }
+        let bytes = compile_ibc(&b, kept.unwrap_or(&Default::default()), actor)?;
         let manifest = if let Some(map) = map {
             let stage = snapshot.path();
             let raw = fs::read_to_string(stage.join(BUNDLE_FILENAME))?;
@@ -151,7 +142,7 @@ pub(super) fn product(
     let Some(cache) = Cache::local() else {
         return build();
     };
-    let Ok(key) = key(&tools, req, &snapshot, env, publication, kept) else {
+    let Ok(key) = key(&tools, req, &snapshot, env, publication, kept, direct) else {
         return build();
     };
     let data = cache.product(key, || {
@@ -190,6 +181,7 @@ fn key(
     env: &PublicEnv,
     publication: Publication,
     kept: Option<&exact_js_admit::secrets::Reservations>,
+    direct: Option<&direct::DirectSurface>,
 ) -> io::Result<[u8; 32]> {
     let mut h = Sha256::new();
     h.update(b"native-typescript-v3");
@@ -197,6 +189,7 @@ fn key(
         env,
         publication,
         kept.map(|reserved| (&reserved.auth, &reserved.headers)),
+        direct.map(direct::DirectSurface::cache_fingerprint),
         req.entry_file,
         req.contract_dts,
         req.expected_sources,

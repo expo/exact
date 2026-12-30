@@ -39,12 +39,30 @@ fn exact_platform_finds_app_class_from_library_native_thread() {
         .find_map(|(k, v)| (k == "JAVA_HOME").then_some(v)?.map(PathBuf::from))
         .or_else(|| std::env::var_os("JAVA_HOME").map(PathBuf::from))
         .expect("JAVA_HOME");
-    let jni_include = java_home.join("include");
+    let mut jni_include = java_home.join("include");
     let jni_os_include = jni_include.join(if cfg!(target_os = "macos") {
         "darwin"
     } else {
         "linux"
     });
+    // The Java in Android Studio has no headers. The NDK's jni.h declares the same interface; the
+    // other headers beside it would hide the system's.
+    if !jni_include.join("jni.h").is_file() {
+        let newest = |dir: PathBuf| {
+            let folders = fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+            folders.map(|folder| folder.unwrap().path()).max().unwrap()
+        };
+        let sdk = tools::android_jar(29, true);
+        let ndk = newest(sdk.ancestors().nth(3).unwrap().join("ndk"));
+        let host = newest(ndk.join("toolchains/llvm/prebuilt"));
+        jni_include = dir.join("include");
+        fs::create_dir(&jni_include).unwrap();
+        fs::copy(
+            host.join("sysroot/usr/include/jni.h"),
+            jni_include.join("jni.h"),
+        )
+        .unwrap();
+    }
     let probe_so = dir.join(if cfg!(target_os = "macos") {
         "libplatform_probe.dylib"
     } else {
@@ -88,6 +106,7 @@ open class Context(root: File) {
     let sources = [
         context_stub,
         hybrid.join("app/src/main/java/exact/android/appcode/AppCodeDev.kt"),
+        hybrid.join("app/src/main/java/exact/android/appcode/AppCodeKotlinStub.kt"),
         hybrid.join("app/src/main/java/exact/android/appcode/AppCodeNative.kt"),
         hybrid.join("tests/jvm/url/Native.kt"),
         hybrid.join("tests/jvm/app_library/AppLibraryTest.kt"),

@@ -8,7 +8,7 @@ which uses `gpu/bake`, and `web/`, which uses `gpu/ring`. `game/` depends on `gp
 The design is LLP 1183 D0 to D2 and D14. The lifecycle follows the slice contract;
 LLP 1172.018 has no public lifecycle definition in this checkout. For the
 canonical shipping vs. dev/reference vs. deferred GPU pillar map (`gpu/device`,
-`gpu/manifest`, `gpu/bake`, `gpu/metal`, `gpu/vulkan`, `gpu/ring`, `gpu/web`
+`gpu/manifest`, `gpu/bake`, `gpu/metal`, `gpu/vulkan`, `gpu/gles`, `gpu/ring`, `gpu/web`
 versus dev/reference `gpu/wgpu` and deferred `gpu/painter`), see
 [LLP 1233 §1.3](../llp/1233-text-2d-gpu-and-game-graphics-architecture.research.md#13-canonical-pillar-map-shipping-vs-legacy-copied-vs-deferred).
 
@@ -337,6 +337,52 @@ operations and makes no promise about the number of lanes.
 Rebake Metal shaders that use compute subgroups before deploying the grant
 check. The bake records the requirement in the sealed manifest. Older
 manifests lack that information and decode as portable shaders.
+
+### Drawing with OpenGL ES 3.1
+
+`exact-gpu-gles` draws the same frames on an Android or Linux device with no
+usable Vulkan driver. Bake each module for `Gles`, then register the bundle:
+
+```rust
+use exact_gpu_bake::{Gles, bake_platform};
+use exact_gpu_gles::GlesDevice;
+use exact_gpu_manifest::{encode_platform_manifest, gles::ABI};
+
+let shader = bake_platform(wgsl, &[&vertices], &Gles)?;
+let bundle = encode_platform_manifest(ABI, &[shader])?;
+let mut device = GlesDevice::open()?;
+device.register_shaders(&bundle)?;
+```
+
+Name a module with `CreateBakedShaderModule`, because the device compiles no
+WGSL. It draws into textures and reads RGBA8 back. On Android a native host
+can present an `Rgba8Unorm` render attachment to one window. Keep the
+`ANativeWindow` alive until detach. On the thread that opened the device,
+submit a frame ending in `PresentTarget::Surface { surface, texture }`:
+
+```rust
+let surface = exact_gpu_device::SurfaceId(7);
+// SAFETY: the host holds this window exclusively through detach.
+unsafe { device.attach_android_surface(surface, window)? };
+device.submit(exact_gpu_device::SubmissionId(1), &frame);
+device.detach_android_surface(surface)?;
+```
+
+Attach the replacement window to the same device to reuse its textures.
+Presentation scales the picture to fill the window. If either dimension is
+zero, the device reports `Presentation::PresentSkipped` and queues no buffer.
+A failed swap reports both a fault and a skipped presentation. For a frame
+with multiple presents, the last one determines the presentation reply.
+Detaching the active window releases it even if binding the pbuffer fails.
+The Android [window test](gles/src/ffi/window_tests.rs) reads both windows through
+`AImageReader`. The app builder still requires Vulkan.
+
+[LLP 1225.000 D5](../llp/1225.000-unified-shader-bundle-contract-and-gpu-verification-repair.rfc.md)
+lists what it refuses. Its tests need Mesa's EGL and OpenGL ES libraries:
+
+```sh
+LIBGL_ALWAYS_SOFTWARE=1 cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-gles -- --include-ignored
+```
 
 ### Selecting Vulkan resources
 

@@ -152,11 +152,16 @@ impl Hand {
 
     /// Click `widget` at a part of its width.
     pub async fn click_in(&self, button: &str, widget: &Widget, across: f32) {
+        self.over(widget, across, &["click", button]).await;
+    }
+
+    /// Move the pointer to a part of the width of `widget`, and then do the rest.
+    pub async fn over(&self, widget: &Widget, across: f32, then: &[&str]) {
         let [x, y, w, h] = bounds(widget, &self.0).unwrap();
         let (dx, dy) = self.0.surface_transform();
         let x = (x + (w as f32 * across) as i32 + dx as i32).to_string();
         let y = (y + h / 2 + dy as i32).to_string();
-        self.run(&["mousemove", "--window", "%1", &x, &y, "click", button])
+        self.run(&[&["mousemove", "--window", "%1", &x, &y], then].concat())
             .await;
     }
 
@@ -191,8 +196,18 @@ impl Hand {
         panic!("the window does not show {text}");
     }
 
+    pub async fn eventually(&self, holds: impl Fn(&Window) -> bool) {
+        for _ in 0..250 {
+            if holds(&self.0) {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("the window does not change");
+    }
+
     /// Wait until the clipboard holds what `key` should have copied.
-    async fn copied(&self, key: &str, text: &str) {
+    pub async fn copied(&self, key: &str, text: &str) {
         let clipboard = self.0.clipboard();
         for _ in 0..250 {
             if clipboard.read_text_future().await.ok().flatten().as_deref() == Some(text) {
@@ -549,6 +564,59 @@ fn seeded_a_renamed_button_stays_and_takes_a_second_press() {
     );
 }
 
+const TALL: &str = r#"component App:
+  state chosen = "nothing"
+  action pick(name: string):
+    chosen = name
+  view:
+    column width=300 height=300:
+      button "Options" popovertarget="tools" width=100
+      text `Chose ${chosen}`
+      column id="tools" popover="auto" role="menu" position="absolute" width=160 max-height=100:
+        for name in ["First", "Second", "Third", "Fourth"] key=name:
+          button name role="menuitem" press=pick(name) height=40 flex-shrink=0 popovertarget="tools" popovertargetaction="hide"
+"#;
+
+async fn reach_the_last_row_of_a_tall_menu() {
+    let hand = Hand::opened("Options").await;
+    hand.click("1", "Options").await;
+    hand.focused("First").await;
+    let first = labelled(hand.0.upcast_ref(), "First").unwrap();
+    let port = first.ancestor(gtk4::ScrolledWindow::static_type()).unwrap();
+    let port = port.downcast::<gtk4::ScrolledWindow>().unwrap();
+    let axis = port.vadjustment();
+    assert_eq!((axis.upper(), axis.page_size()), (160., 100.));
+    // The focus brings its row into view, and a click reaches the row there.
+    hand.key("End").await;
+    hand.focused("Fourth").await;
+    for _ in 0..250 {
+        if axis.value() == 60. {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    assert_eq!(axis.value(), 60.);
+    hand.click("1", "Fourth").await;
+    hand.shows("Chose Fourth").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_menu_with_a_limited_height_scrolls() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.contract");
+    let (mut plan, map) = contract::compile_path_source_mapped(&path, TALL).unwrap();
+    map.select_scroll_views(&mut plan, |p| {
+        api::describe(root.path(), p, false).err().map(String::from)
+    });
+    in_window(
+        "layers::tests::a_menu_with_a_limited_height_scrolls",
+        plan,
+        reach_the_last_row_of_a_tall_menu(),
+    );
+}
+
 async fn use_named_anchors() {
     let hand = Hand::opened("Row A").await;
     let place = |text: &str| {
@@ -634,15 +702,19 @@ pub(in crate::desktop) fn in_app(
     hand: impl std::future::Future<Output = ()> + 'static,
     run: impl FnOnce(api::App, exact_plan::Plan) -> Result<(), String>,
 ) {
-    let describe = |root: &std::path::Path| api::describe(root, &plan, false).unwrap();
-    alone(name, hand, describe, |app| run(app, plan.clone()));
+    alone(name, hand, |name| {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = api::describe(root.path(), &plan, false).unwrap();
+        app.name = name;
+        run(app, plan)
+    });
 }
 
-fn alone(
+/// `run` gets the name of the window.
+pub(in crate::desktop) fn alone(
     name: &str,
     hand: impl std::future::Future<Output = ()> + 'static,
-    describe: impl FnOnce(&std::path::Path) -> api::App,
-    run: impl FnOnce(api::App) -> Result<(), String>,
+    run: impl FnOnce(String) -> Result<(), String>,
 ) {
     // GTK belongs to one thread, and the window runs the main loop of its process.
     if std::env::var_os("EXACT_TEST_LAUNCH").is_none() {
@@ -660,11 +732,14 @@ fn alone(
         report(info);
         std::process::exit(1);
     }));
-    let root = tempfile::tempdir().unwrap();
-    let mut app = describe(root.path());
-    app.name = format!("Menus-{}", std::process::id());
-    glib::MainContext::default().spawn_local(hand);
-    run(app).unwrap();
+    let finished = Rc::new(Cell::new(false));
+    let end = finished.clone();
+    glib::MainContext::default().spawn_local(async move {
+        hand.await;
+        end.set(true);
+    });
+    run(format!("Menus-{}", std::process::id())).unwrap();
+    assert!(finished.get(), "the window closed before the test ended");
 }
 
 /// Notes that the app's Rust crate returns. The answer for the second page waits for the test.
@@ -762,12 +837,10 @@ component App:
         write("app.contract", NOTES);
         let plan = contract::compile_path(&root.path().join("app.contract")).unwrap();
         let pages = Pages::default();
-        let describe = |_: &std::path::Path| {
-            let app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
+        alone(name, use_returned_rows(pages.clone()), |name| {
+            let mut app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
             assert_eq!(app.provider(&plan), api::Provider::Queries);
-            app
-        };
-        alone(name, use_returned_rows(pages.clone()), describe, |app| {
+            app.name = name;
             let catalogue = vector::decode(&app).unwrap();
             let entry = LaunchUrl::default();
             facts::resource_window(app, plan.clone(), entry, false, catalogue, pages)

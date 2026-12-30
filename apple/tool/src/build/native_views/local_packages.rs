@@ -32,6 +32,7 @@ pub(super) fn resolve_packages(
     let mut seen = BTreeMap::new();
     check_unbound_calls(plan)?;
     let mut calls = vec![];
+    let mut transport = None;
     // App targets can import linked packages. Keep sibling imports in plan order.
     let mut ids: Vec<_> = local::provider_ids(plan).collect();
     ids.sort_by_key(|id| local::app_owned(id));
@@ -87,6 +88,26 @@ pub(super) fn resolve_packages(
             return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
         }
         let access = provider.access;
+        if schema.package_id == local::SIGN_IN {
+            let base = if schema.slice("google").is_some() {
+                let manifest = contract::Manifest::read(app)?;
+                let (server, ios) = local::google_clients(&manifest.json)?;
+                writeln!(
+                    bindings,
+                    "let googleServerClient = {server:?}\nlet googleIosClient = {ios:?}"
+                )
+                .unwrap();
+                "GoogleSignInModule"
+            } else {
+                "ExactModule"
+            };
+            let name = if schema.slice("apple").is_some() {
+                "SignInBase"
+            } else {
+                &provider_type
+            };
+            writeln!(bindings, "typealias {name} = {base}").unwrap();
+        }
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
         for name in &access.names {
             if target == Target::Ios
@@ -104,6 +125,9 @@ pub(super) fn resolve_packages(
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.optional_purposes);
         result.purposes.extend(access.purposes);
+        if access.background_modes.iter().any(|mode| mode == "voip") {
+            transport = Some(module.clone());
+        }
         result.background_modes.extend(access.background_modes);
         result.flags.extend(access.flags);
         result.entitlements.extend(access.entitlements);
@@ -304,6 +328,14 @@ pub(super) fn resolve_packages(
                 reads_picks: provider.picked_files && access.names.iter().any(|g| g == "fs.read"),
             });
         }
+        #[cfg(test)]
+        if schema.package_id == local::calls::PACKAGE_ID
+            && app == root().join("modules/packages/calls/tests/ios")
+        {
+            let tests = root().join("modules/packages/calls/tests");
+            provider.sources.push(tests.join("Doubles.swift"));
+            provider.sources.push(tests.join("Simulator.swift"));
+        }
         result.graph.select(&provider.directory)?;
         result.providers.push(Provider {
             package: schema.package_id.clone(),
@@ -315,6 +347,28 @@ pub(super) fn resolve_packages(
         });
         if !provider.implementations.is_empty() {
             calls.push((schema, provider.implementations));
+        }
+    }
+    if result.has_module("ExactCalls") {
+        let transport =
+            transport.ok_or_else(|| "Keep device.calls on the iOS transport.".to_owned())?;
+        writeln!(
+            result.call_launch,
+            r#"  if let module = resolve(ExactCallsProvider()) {{
+    configureCallReceiver(module, open: {{ [weak host] in
+      openCallSession(host)
+    }}, audio: {{ [weak host] session, active in
+      let transport = host?.module({transport}Provider()) as? ExactCallAudio
+      transport?.callAudio(session, active: active)
+    }})
+  }}"#
+        )
+        .unwrap();
+        #[cfg(test)]
+        if app == root().join("modules/packages/calls/tests/ios") {
+            result
+                .call_launch
+                .push_str("  simulateCall(resolve(ExactCallsProvider())!)\n");
         }
     }
     result.calls |= !result.operations.is_empty() || !result.commands.is_empty();

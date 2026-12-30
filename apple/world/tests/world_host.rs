@@ -1341,6 +1341,33 @@ fn panicking_tick_ends_world_reports_refusal_and_notifies_fault_sink() {
 }
 
 #[test]
+fn a_world_that_ended_after_mount_is_no_longer_ready_for_input() {
+    let row = WorldRow {
+        surface: "panic-frame",
+        make: panicking_frame_make,
+        saves: false,
+    };
+    // SAFETY: The headless mount retains no callbacks and we close its handle once.
+    unsafe {
+        let handle = mount_in(
+            &[row],
+            Some("panic-frame"),
+            None,
+            std::ptr::null_mut(),
+            [64; 2],
+            1.,
+            0,
+            None,
+            None,
+        );
+        until(|| exact_world_ended(handle).then_some(())).expect("frame panic");
+        let ready = exact_apple_world::ffi::exact_world_gamepad_ready(handle, &mut false);
+        exact_world_close(handle);
+        assert!(!ready);
+    }
+}
+
+#[test]
 fn panicking_frame_retires_mount_and_keeps_host_alive() {
     let wake_count = Arc::new(AtomicUsize::new(0));
     let w = Arc::clone(&wake_count);

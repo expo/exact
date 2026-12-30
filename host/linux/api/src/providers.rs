@@ -30,6 +30,9 @@ pub struct Linked {
     pub input: [u8; 32],
     pub collection: Option<Vec<u8>>,
     pub module: Option<Vec<u8>>,
+    /// The worker that answers the other sources of the app.
+    #[cfg(feature = "queries")]
+    pub queries: Option<live::Receipt>,
 }
 
 impl Linked {
@@ -44,19 +47,38 @@ impl Linked {
             .transpose()
     }
 
-    pub(super) fn encode(&self, body: &mut Vec<u8>, plan: &Plan) {
+    /// Whether a worker answers the sources that no package does.
+    pub(super) fn has_queries(&self) -> bool {
+        #[cfg(feature = "queries")]
+        return self.queries.is_some();
+        #[cfg(not(feature = "queries"))]
+        false
+    }
+
+    pub(super) fn encode(&self, body: &mut Vec<u8>, plan: &Plan) -> Result<(), String> {
         body.extend_from_slice(&self.input);
-        body.push(self.collection.is_some() as u8);
+        body.push(match self.has_queries() {
+            true => QUERIES,
+            false => self.collection.is_some() as u8,
+        });
         let module = self.module.as_deref().unwrap_or_default();
         body.extend_from_slice(&(module.len() as u64).to_le_bytes());
         body.extend_from_slice(module);
+        #[cfg(feature = "queries")]
+        if let Some(receipt) = &self.queries {
+            return live::encode(body, receipt, plan);
+        }
         if let Some(bytes) = &self.collection {
             body.extend_from_slice(bytes);
         } else {
             body.extend_from_slice(&plan.encode());
         }
+        Ok(())
     }
 }
+
+/// Says that the receipt of a query worker precedes the plan.
+const QUERIES: u8 = 2;
 
 /// The digest of the sources that the presenter of `app` links.
 pub fn input(app: &App) -> Option<[u8; 32]> {
@@ -177,6 +199,8 @@ impl WindowServices {
             && (presenter::commands(plan).open_window || origin::commands(plan))
         {
             "commands such as openWindow, checkbox, select, title and aria-keyshortcuts"
+        } else if self.features.contains(&"account") && images::pastes(plan) {
+            "readImage"
         } else if presenter::commands(plan).open_window {
             "openWindow"
         } else if !plan.views.is_empty()
@@ -199,6 +223,16 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         Some(Payload::Account(_)) => return Ok(()),
         _ => return Err("Missing Linux module binding".into()),
     };
+    if data.has_queries() {
+        if data.collection.is_some() || data.module.is_some() || reminders(plan) {
+            return Err(
+                "Linux Rust queries need an app without a collection, app.ts and reminders.".into(),
+            );
+        }
+        if !exact_core_plan::has_app_sources(plan) {
+            return Err("Linux live Rust expects declared resource queries".into());
+        }
+    }
     if data.collection.is_some() || data.module.is_some() {
         if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
             return Err(
@@ -310,7 +344,7 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
         .ok_or("missing Linux module identity")?;
     let (&collection, rest) = rest
         .split_first()
-        .filter(|(flag, _)| **flag <= 1)
+        .filter(|(flag, _)| **flag <= 1 || cfg!(feature = "queries") && **flag == QUERIES)
         .ok_or("invalid Linux provider payload")?;
     let (size, rest) = rest
         .split_first_chunk::<8>()
@@ -318,7 +352,16 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
     let (code, bytes) = rest
         .split_at_checked(u64::from_le_bytes(*size) as usize)
         .ok_or("truncated Linux module")?;
+    #[cfg(feature = "queries")]
+    let (queries, bytes) = if collection == QUERIES {
+        let (receipt, bytes) = live::Receipt::parse(bytes, Provider::Providers)?;
+        (Some(receipt), bytes)
+    } else {
+        (None, bytes)
+    };
     let linked = Linked {
+        #[cfg(feature = "queries")]
+        queries,
         input: *input,
         module: (!code.is_empty()).then(|| code.to_vec()),
         collection: (collection == 1).then(|| bytes.to_vec()),
@@ -329,4 +372,37 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
     };
     header.app.payload = Some(Payload::Providers(linked));
     Ok((validate_header::<false, true>(header, &plan)?, plan))
+}
+
+/// Files the app can show, and the decoder of each module that owns them.
+#[derive(Clone)]
+pub struct Saved {
+    pub root: std::path::PathBuf,
+    pub decoders: std::collections::BTreeMap<String, Decoder>,
+}
+
+pub type Decoder = std::sync::Arc<
+    dyn Fn(&[u8], (u32, u32)) -> Option<Result<(Raster, (u32, u32)), String>> + Send + Sync,
+>;
+
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Saved").field(&self.root).finish()
+    }
+}
+
+impl Saved {
+    pub fn decoder(&self, source: &str) -> Option<Decoder> {
+        let (slug, _) = source.strip_prefix("app:/data/modules/")?.split_once('/')?;
+        self.decoders.get(slug).cloned()
+    }
+
+    /// A recognized file stays with its decoder even if damaged or over budget.
+    pub fn accepts(bytes: &[u8]) -> bool {
+        use image::ImageFormat::*;
+        if heif(bytes) {
+            return heif_fits(bytes).is_ok() && heif_size(bytes).is_ok();
+        }
+        bytes.len() <= STILL_BYTES && !matches!(image::guess_format(bytes), Ok(Png | Jpeg | WebP))
+    }
 }

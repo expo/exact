@@ -114,6 +114,25 @@ impl Asked {
 }
 
 impl<'a> ResourceRows<'a> {
+    pub fn active_ticket(&self, index: usize) -> Option<u64> {
+        self.rows.get(index)?.held.active.map(|cap| cap.ticket())
+    }
+
+    /// Whether an iterator of the actor is open for this resource or for one of its members.
+    pub fn is_actor_read(&self, index: usize) -> bool {
+        let row = &self.rows[index];
+        matches!(row.sample.get(), SampleKind::Actor(_))
+            || row.family().is_some_and(|family| family.live.streams())
+    }
+
+    pub fn is_family(&self, index: usize) -> bool {
+        self.rows[index].family().is_some()
+    }
+
+    pub fn actor_reads(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.rows.len()).filter(|&i| self.is_actor_read(i))
+    }
+
     #[cfg(exact_rereads)]
     pub fn follow_up(&self, index: usize) -> Option<Question> {
         let held = &self.rows[index].held;
@@ -169,18 +188,50 @@ impl dyn Book {
             })
     }
 
+    /// Only the actor knows at call time whether the result is an iterator.
+    pub fn open_actor_read(&mut self, cap: Capability) -> bool {
+        let index = match self.target(cap) {
+            Some(Target::Resource(index)) => index,
+            Some(Target::Member { family, id }) => return self.open_member_read(family, id, cap),
+            _ => return false,
+        };
+        let row = &self.resources().rows[index];
+        if row.held.active != Some(cap)
+            || row.family.is_some()
+            || row.sample.get() != SampleKind::None
+        {
+            return false;
+        }
+        row.sample.set(SampleKind::Actor(0));
+        true
+    }
+
     /// Zero until the current lease has committed its first sample.
     pub fn stream_sequence(&self, index: usize) -> Option<u64> {
-        Some(self.resources().rows.get(index)?.stream::<true>()?.get())
+        self.resources().rows.get(index)?.stream::<true>()
+    }
+
+    /// [`Self::stream_sequence`] of the resource or the member that `cap` belongs to.
+    pub fn sample_sequence(&self, cap: Capability) -> Option<u64> {
+        match self.target(cap)? {
+            Target::Resource(index) => self.stream_sequence(index),
+            Target::Member { family, id } => {
+                let family = self.resources().rows.get(family)?.family()?;
+                family.live.stream(id, cap)
+            }
+            Target::Mutation { .. } => None,
+        }
     }
 
     /// A sample can close its own gate or replace its own arguments during settlement.
     pub fn confirm_sample(&mut self, index: usize, cap: Capability, sequence: u64) {
         let row = &self.resources().rows[index];
         if row.held.active == Some(cap) {
-            if let Some(position) = row.stream::<true>() {
-                position.set(sequence);
-            }
+            row.sample.set(match row.sample.get() {
+                SampleKind::Actor(_) => SampleKind::Actor(sequence),
+                SampleKind::Stream(_) => SampleKind::Stream(sequence),
+                _ => return,
+            });
         }
     }
 
@@ -408,7 +459,7 @@ book! {
     /// Send the messages of later actions to connection `id` of this resource.
     #[cfg(any(not(exact_core_product), exact_socket_streams))]
     fn connected(&mut self, index: usize, id: u64) {
-        self.resources[index].sample = SampleKind::Socket(id);
+        self.resources[index].sample.set(SampleKind::Socket(id));
     }
 
     /// Whether the value on screen is an answer, perhaps to earlier arguments.
@@ -455,11 +506,16 @@ book! {
     }
 
     #[cfg(not(exact_core_no_std))]
-    fn enable_accounts(&mut self) -> String {
-        let acc = self
-            .account
-            .get_or_insert_with(|| Box::new(AccountState::fresh()));
-        acc.seal.clone()
+    fn enable_accounts(&mut self, activity: bool) -> String {
+        // A partition owns its cache. An activity reopens on every login change.
+        if let Some(acc) = self.account.as_deref_mut() {
+            if acc.activity {
+                *acc = AccountState::fresh(true);
+            }
+            return acc.seal.clone();
+        }
+        let account = self.account.insert(Box::new(AccountState::fresh(activity)));
+        account.seal.clone()
     }
 
     #[cfg(not(exact_core_no_std))]
@@ -470,13 +526,18 @@ book! {
     #[cfg(not(exact_core_no_std))]
     fn note_account_answer(&mut self, resource: usize, value: &Value) {
         if let Some(acc) = self.account.as_deref_mut() {
-            if self
-                .resources
-                .get(resource)
-                .is_some_and(|r| r.sample == SampleKind::Account)
+            if !acc.activity
+                && self.resources.get(resource).is_some_and(|r| r.sample.get() == SampleKind::Account)
             {
                 acc.cached = Some(value.clone());
             }
+        }
+    }
+
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    fn forget_account_answer(&mut self) {
+        if let Some(acc) = self.account.as_deref_mut() {
+            acc.cached = None;
         }
     }
 
@@ -713,7 +774,7 @@ book! {
         }
         if let Some(sequence) = row.stream::<CALLS>() {
             if row.held.active.is_some() {
-                return sequence.get() != 0;
+                return sequence != 0;
             }
         }
         row.held.is_current_asked(row.context)
@@ -767,8 +828,8 @@ book! {
         layout: Option<Value>,
     ) -> Result<Option<Question>, Trap> {
         let res = &self.resources[index];
-        let sample = layout.or_else(|| match res.sample {
-            SampleKind::None | SampleKind::Stream(_) => None,
+        let sample = layout.or_else(|| match res.sample.get() {
+            SampleKind::None | SampleKind::Stream(_) | SampleKind::Actor(_) => None,
             #[cfg(any(not(exact_core_product), exact_socket_streams))]
             SampleKind::Socket(_) => None,
             SampleKind::Viewport => self
@@ -865,6 +926,13 @@ book! {
             }
         };
         value.ok_or_else(|| self.body_failure(plan, target, body))
+    }
+
+    fn open_member_read(&mut self, family: usize, id: usize, cap: Capability) -> bool {
+        MEMBERS
+            && self.resources[family]
+                .family_mut()
+                .is_some_and(|family| family.live.open_stream(id, cap))
     }
 
     fn member_answer(
@@ -1016,14 +1084,17 @@ book! {
                     }
                 }
                 let row = &mut self.resources[index];
-                if let Some(sequence) = row.stream::<CALLS>() {
-                    sequence.set(0);
-                }
+                if CALLS { row.reset_stream(); }
                 row.held.active = None;
             }
-            Target::Member { .. } => {
+            Target::Member { family, id } => {
                 if let Some(cause) = refused {
                     self.pending_failures.push((target, 0, cause));
+                } else if outcome.is_ok() {
+                    // A failed read ends its iterator as its reply lands.
+                    if let Some(family) = self.resources[family].family_mut() {
+                        family.live.end_stream(id, cap);
+                    }
                 }
             }
             Target::Mutation { index, .. } => {
@@ -1150,7 +1221,7 @@ book! {
                 set.live.canonical_encode(omit_cached, &mut ticket_map, out);
             } else if let Some(sequence) = row.stream::<CALLS>() {
                 out.push(3);
-                out.extend_from_slice(&sequence.get().to_le_bytes());
+                out.extend_from_slice(&sequence.to_le_bytes());
             } else {
                 out.push(0);
             }

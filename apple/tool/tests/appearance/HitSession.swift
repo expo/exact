@@ -47,7 +47,8 @@ final class SessionView: UIView {
 
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
-    exactApp: UnsafeMutableRawPointer?, isPrimary: Bool, rooted: Bool
+    exactApp: UnsafeMutableRawPointer?, isPrimary: Bool, rooted: Bool,
+    screen: UIViewController? = nil
   ) {
     self.identity = identity
     super.init(frame: frame)

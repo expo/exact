@@ -13,9 +13,11 @@ pub fn visibility_sources() -> [PathBuf; 2] {
     ]
 }
 
-pub(super) fn reject_unlinked_orientation(plan: &exact_plan::Plan) -> Result<(), String> {
+pub(super) fn reject_unlinked_screen_readers(plan: &exact_plan::Plan) -> Result<(), String> {
+    reject_if!(crate::selection::glass_availability(plan) =>
+        "On iOS and macOS, `liquidGlassAvailable` requires a standalone app. Remove it from the `exactViewport()` type for this target.");
     reject_if!(crate::selection::screen_turn(plan) =>
-        "On iOS and macOS, `orientationType` and `orientationAngle` require a standalone app without collections. Remove them from the `exactViewport()` type. Use `width > height` to tell whether the window is wide.");
+        "On iOS and macOS, `orientationType` and `orientationAngle` require a standalone app. Remove them from the `exactViewport()` type. Use `width > height` to tell whether the window is wide.");
     Ok(())
 }
 
@@ -27,9 +29,40 @@ impl Selected {
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
+        if self.config.glass_availability {
+            sources.push(crate::root().join("apple/glass/Availability.swift"));
+        }
+        if prefix == "exact_account_view_"
+            && (self.config.screen_turn || self.config.glass_availability)
+        {
+            registry.push_str("@MainActor @_cdecl(\"exact_account_display\") func accountDisplay(_ id: UInt64) -> UInt32 {\n");
+            if self.config.screen_turn {
+                registry.push_str(
+                    r#"  let scene = UIApplication.shared.connectedScenes.first {
+    ($0.delegate as? AccountOriginStartup)?.pageID == id
+  } as? UIWindowScene
+  let bits = screenBits(
+    scene?.effectiveGeometry.interfaceOrientation ?? .unknown,
+    pad: UIDevice.current.userInterfaceIdiom == .pad)
+"#,
+                );
+            } else {
+                registry.push_str("  let bits: UInt32 = 0\n");
+            }
+            registry.push_str(if self.config.glass_availability {
+                "  return withGlassAvailability(bits)\n}\n"
+            } else {
+                "  return bits\n}\n"
+            });
+        }
         if self.config.screen_turn || self.config.uikit.orientationlock {
             let dir = crate::root().join("apple/screen-turn");
             sources.push(dir.join("SceneGeometry.swift"));
+            registry.push_str(match prefix {
+                "exact_origin_view_" => "typealias GeometryScene = OriginStartup\nextension OriginStartup { func resampleOrientation() { if let mounted { resampleScreen(mounted) } } }\n",
+                "exact_account_view_" => "typealias GeometryScene = AccountOriginStartup\nextension AccountOriginStartup { func resampleOrientation() { sessions.forEach(resampleScreen) } }\n",
+                _ => "typealias GeometryScene = SceneDelegate\n",
+            });
             registry.push_str("@MainActor func resampleScreen(_ view: SessionView) {\n");
             if self.config.screen_turn {
                 sources.push(dir.join("ScreenOrientation.swift"));

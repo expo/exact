@@ -54,9 +54,12 @@ pub(super) fn record_flex_child_obs(
             child_id,
         )
     };
-    let record = |obs: ColdObs, cold: &mut ColdContext<'_>| {
-        if !keeps_run || !it.obs_reused_prev() || !cold.observed(&obs) {
-            cold.record_obs(obs);
+    // New records replace all that the item had, so they are written together.
+    let record = |obs: &[ColdObs], cold: &mut ColdContext<'_>| {
+        if !keeps_run || !it.obs_reused_prev() || !obs.iter().all(|obs| cold.observed(obs)) {
+            for &obs in obs {
+                cold.record_obs(obs);
+            }
         }
     };
     // The layout of most items shows all that the line read of them. What follows adds nothing
@@ -77,7 +80,7 @@ pub(super) fn record_flex_child_obs(
                 }
         };
     if shown && !cfg!(debug_assertions) {
-        return record(layout, cold);
+        return record(&[layout], cold);
     }
     // Each item of a column as wide as its content is measured at its own width, whether the column
     // wraps or not.
@@ -229,6 +232,48 @@ pub(super) fn record_flex_child_obs(
             });
         }
     }
+    // A shrinking line read an automatic minimum, and the content's width if that is the base size.
+    let mut limits = None;
+    // A resize that records at once leaves these out, too.
+    let shrank = !main_ok && a == 0 && cross_ok && reads_minimum && given[0] && !it.has_ratio();
+    if shrank && !cold.resizes_at_once() {
+        cold_path();
+        let by_content = it.is_container() && !it.basis_definite();
+        let content = if it.takes_widest() { it.nat_w } else { it.base };
+        // The base size is the width of the content, which no limit and no keyword hides.
+        let shows =
+            by_content && !base_hidden() && !ctx.tree.style(it.node).uses_intrinsic_keyword(0);
+        debug_assert!(!shows || !it.base_clamped() && !it.base_held_at_minimum(0));
+        // The only item that shrinks gets the room that is left, whatever its base size is.
+        let alone = line.shrinking == 1 && single_line && it.shrink >= 1.;
+        let sizes = |min_content, max_content| MinMaxSizes {
+            min_content,
+            max_content,
+        };
+        let held = it.min_content_main >= it.target;
+        let tried = it.tried.get().or(alone.then_some(it.target));
+        if let Some(tried) = tried.filter(|_| !held && (by_content || it.basis_definite())) {
+            let least = outer(tried.min(it.target));
+            // Its size or maximum can hold the minimum there, whatever the content is.
+            let held_below = it.minimum_within(0, |most| most <= least);
+            // The box answers with a width of its own, which a limit for its content does not allow.
+            let own_answers = |own| by_content || own > least;
+            let own_answers = it.size[0].get().is_some_and(own_answers);
+            let least = if held_below { U::MAX } else { least };
+            if (alone || !by_content) && !own_answers {
+                allows = true;
+                let most = if by_content { outer(it.target) } else { U::MIN };
+                intrinsic_sizes = Some(sizes(least, most));
+            } else if shows {
+                (main_ok, widest) = (true, true);
+                intrinsic_sizes = Some(sizes(ZERO, outer(content)));
+                limits = Some(sizes(least, U::MIN));
+            }
+        } else if shows {
+            main_ok = true;
+            intrinsic_sizes = Some(sizes(outer(it.min_content_main), outer(content)));
+        }
+    }
     let ineligible = !(main_ok && cross_ok) && !allows;
     if widest && !ineligible && intrinsic_sizes.is_none() {
         intrinsic_sizes = Some(MinMaxSizes {
@@ -242,6 +287,7 @@ pub(super) fn record_flex_child_obs(
             true => ContentHeight::Asked,
             false => ContentHeight::Unread,
         },
+        content_before_height: a == 1 && it.is_container() && it.basis_definite(),
         intrinsic_sizes,
         max_content_only: !allows && (it.min_deferred() || widest),
         allows,
@@ -264,5 +310,16 @@ pub(super) fn record_flex_child_obs(
         }
         cold.note_content_height();
     }
-    record(obs, cold);
+    match limits {
+        None => record(&[obs], cold),
+        Some(_) => {
+            let limits = ColdObs {
+                max_content_only: false,
+                allows: true,
+                intrinsic_sizes: limits,
+                ..layout
+            };
+            record(&[obs, limits], cold);
+        }
+    }
 }

@@ -33,7 +33,7 @@ pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
     guard_sources, guards_read, guards_wait, omit_unread_viewport, platform, platforms,
-    renumber_guards, steps_in_use, subscription_only, viewport_placeholder,
+    renumber_routes, steps_in_use, subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -134,7 +134,7 @@ pub(crate) fn decode_app(
 /// `$fields` reads the records of app.ts as a native app does, in the order of their type. Only a
 /// field with a default must be the record's own. JSON has no other fields: a name that every
 /// object inherits, such as `constructor`, is missing from it.
-pub(crate) const APP_FIELDS: &str = "function $fields(value,fields,app){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return fields.map(([n,decode,kind])=>{const v=app&&kind<2||Object.hasOwn(value,n)?value[n]:undefined;if(!app&&v===undefined&&!kind)throw Error('field `'+n+'` is missing');try{return decode(v)}catch(error){throw Error('field `'+n+'`: '+error.message)}})}";
+pub(crate) const APP_FIELDS: &str = "function $fields(value,names,app,reads,kinds,scalar){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return names.map((n,i)=>{const decode=reads[i],kind=kinds[i],v=app&&kind<2||Object.hasOwn(value,n)?value[n]:undefined;if(!app&&v===undefined&&!kind)throw Error('field `'+n+'` is missing');try{return typeof decode==='string'?scalar(v,decode):decode(v)}catch(error){throw Error('field `'+n+'`: '+error.message)}})}";
 
 /// The test for a resource that app.ts answers. A package operation answers with JSON.
 pub(crate) fn app_reply(plan: &Plan, row: &exact_plan::ResourcesRow) -> Option<&'static str> {
@@ -256,6 +256,11 @@ fn decode_reply(
                     app.is_none() && row.fields.iter().any(|id| plan.default_for(id).is_some());
                 let value = if has_defaults { "v" } else { input };
                 let mut defaults = String::new();
+                // Keep app record metadata in columns. A scalar needs just its type name,
+                // so a list can read each row without making a closure per scalar field.
+                let mut names = Vec::new();
+                let mut kinds = Vec::new();
+                let mut scalar = "";
                 let fields = row
                     .fields
                     .iter()
@@ -272,13 +277,23 @@ fn decode_reply(
                         } else {
                             "v".into()
                         };
-                        Ok(if app.is_some() || strict {
-                            let kind = if app.is_some() && default.is_some() {
-                                2
-                            } else {
-                                (plan.type_(f.ty).kind == TypeKind::Option) as u8
-                            };
-                            format!("[{name},{param}=>{decode},{kind}]")
+                        Ok(if app.is_some() {
+                            let ty = plan.type_(f.ty);
+                            let optional = ty.kind == TypeKind::Option;
+                            let kind = if default.is_some() { 2 } else { optional as u8 };
+                            names.push(name);
+                            kinds.push(kind.to_string());
+                            let plain = !page && ty.fields.is_empty() && default.is_none();
+                            match form(ty.kind) {
+                                Form::Scalar(t) if plain => {
+                                    scalar = if strict { ",$scalar" } else { ",scalar" };
+                                    quote(t)
+                                }
+                                _ => format!("{param}=>{decode}"),
+                            }
+                        } else if strict {
+                            let optional = plan.type_(f.ty).kind == TypeKind::Option;
+                            format!("[{name},{param}=>{decode},{}]", optional as u8)
                         } else if structured {
                             format!("field({value},{name},{param}=>{decode})")
                         } else {
@@ -290,15 +305,20 @@ fn decode_reply(
                 // Share field decoders within an answer to keep the page budget and mutation
                 // source in scope. A list limit can put its field path in the decoder, so
                 // use the emitted fields as the key.
-                let fields = if repeated && (app.is_some() || strict) {
-                    let next = reply.tables.len();
-                    let index = reply.tables.entry(fields).or_insert(next);
-                    format!("$f{index}")
-                } else {
-                    format!("[{fields}]")
+                let mut table = |fields: String| {
+                    if repeated && (app.is_some() || strict) {
+                        let next = reply.tables.len();
+                        let index = reply.tables.entry(fields).or_insert(next);
+                        format!("$f{index}")
+                    } else {
+                        format!("[{fields}]")
+                    }
                 };
+                let fields = table(fields);
                 let record = if let Some(app) = app {
-                    format!("$fields({value},{fields},{app})")
+                    let names = table(names.join(","));
+                    let kinds = table(kinds.join(","));
+                    format!("$fields({value},{names},{app},{fields},{kinds}{scalar})")
                 } else if strict {
                     format!("$record({value},{fields})")
                 } else if structured {
@@ -972,6 +992,7 @@ fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<Str
     let source = select_template(&source, "fixed", !fixed.is_empty());
     let source = select_template(&source, "keyed", keyed(plan));
     let source = select_template(&source, "stream", crate::live_replies::reads_current(plan));
+    let source = select_template(&source, "client", plan.facts.app_module.client.is_some());
     let source = select_template(&source, "drops", drops_answers(plan));
     let source = source
         .replace("/*peers*/", &peers)

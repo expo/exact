@@ -61,14 +61,23 @@ bench = false
 test = false
 
 [features]
+queries = ["modules", "dep:exact-linux", "exact-linux/linked-queries"]
+query-files = ["queries", "exact-engine-carrier/files"]
+query-secrets = ["queries", "dep:exact-engine-carrier", "dep:exact-secrets"]
+authored-tests = ["exact-windows/authored-tests"]
 picture-cache = ["standard", "exact-windows/picture-cache", "exact-windows-api/picture-cache"]
+clipboard-rgba = ["modules", "exact-windows/clipboard-rgba"]
+clipboard-read-image = ["modules", "exact-windows/clipboard-read-image"]
 clipboard-image = ["modules", "exact-windows/clipboard-image"]
+portable = ["modules", "dep:tempfile"]
+canvas-capture = ["surfaces", "exact-windows/canvas-capture"]
 surfaces = ["modules", "exact-windows/surfaces", "exact-windows-api/surfaces"]
 # Link an app's native modules into a program of its own (LLP 1271.008).
+login-item = ["modules", "exact-windows/login-item"]
 modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules", "dep:windows-sys"]
 # Draw the page with the uniform renderer (LLP 1172.023.007 D19).
 uniform = ["standard", "exact-windows/uniform"]
-script = ["standard", "exact-windows-api/script", "exact-windows/script-http", "exact-windows/own-pictures"]
+script = ["standard", "dep:exact-js-ibex", "exact-windows-api/script", "exact-windows/script-http", "exact-windows/own-pictures"]
 # Show each `iframe` in a WebView2 (LLP 1271.009).
 web = ["script", "exact-windows/web"]
 # Read the streams that `event_streams` declares (LLP 1016.000 D11).
@@ -78,7 +87,12 @@ sockets = ["streams", "exact-windows/socket-streams"]
 standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/scales", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
 [dependencies]
+exact-engine-carrier = { path = "../../../engine/carrier", optional = true }
+exact-secrets = { path = "../../../secrets", optional = true }
+exact-linux = { path = "../../linux", optional = true }
+tempfile = { version = "3", optional = true }
 exact-core-plan = { path = "../../../engine/core-plan", optional = true }
+exact-js-ibex = { path = "../../../js/ibex", optional = true }
 exact-plan = { path = "../../../plan" }
 exact-plan-observe = { path = "../../../plan/observe", optional = true }
 exact-windows = { path = "..", features = ["appearance", "directwrite", "semantics", "shell"] }
@@ -98,6 +112,8 @@ exact-linux-api = { path = "../../linux/api" }
 exact-grants = { path = "../../../grants" }
 exact-js-ibex = { path = "../../../js/ibex" }
 exact-js-ibex-compile = { path = "../../../js/ibex-compile" }
+exact-service-authority = { path = "../../../services/authority" }
+exact-service-http = { path = "../../../services/http" }
 exact-module-schema = { path = "../../../modules/schema" }
 exact-scene = { path = "../../../scene" }
 exact-windows-editor = { path = "../editor" }

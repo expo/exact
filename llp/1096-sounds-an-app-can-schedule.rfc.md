@@ -188,7 +188,15 @@ later one. A hit for now is never late.
 The files are read and the library is loaded with the first hit. The
 stream closes 5 s after the last voice.
 
-A changed output device, a lost or refused audio focus, a stream that
+Request exclusive low-latency output for declared sounds. Accept a shared
+stream or retry in shared mode if opening fails. Ask for two bursts before
+starting. Every 250 ms the sound thread checks the underrun count. If it
+increased, ask for one burst more than the current size. Android may
+limit the size. On disconnect the same thread closes the old stream and
+tries once to replace it, keeping the mixer and resetting the speaker
+clock and buffer for the new device.
+
+A failed replacement, a lost or refused audio focus, a stream that
 does not start and the background all have one effect: the stream closes,
 and every voice ends, playing, waiting or looping. The engine hears of it before
 the commands of its next turn. Only a new hit opens the stream again,
@@ -208,6 +216,18 @@ An app whose own `audio` plays in the background asks for the focus
 that lets other sound continue at a lower volume, because its `audio`
 holds the focus too. Android itself lowers the volume when another app
 allows that.
+
+## D10. Tests
+
+`expect sound has|missing "src"` reads a record of the sounds since launch or the last `reload`,
+which a test session keeps without a player. The record takes the operations that a player would
+take, from the same voice table and at the end of each turn, so limits, groups and glides need no
+second rule and a timer's sound gets the time of its timer.
+
+The end of a sound is known when it is scheduled, and a later command moves it. The step refuses
+a path that the app does not declare, because `missing` would always hold for it. A sound beyond
+the limits is dropped as a player drops it. Beside a `sequence` it fails the turn, since the
+sequence would then lose a beat unnoticed.
 
 ## D11. Commit
 

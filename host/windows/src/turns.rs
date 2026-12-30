@@ -162,6 +162,22 @@ pub(super) fn position<C: Sources>(
     )
 }
 
+/// Hit the painted cell, but report the position within it to event handlers.
+fn pointer_positions<C: Sources>(
+    host: &Host<C>,
+    view: Option<&Viewport>,
+    x: i32,
+    y: i32,
+) -> ((f32, f32), (f32, f32)) {
+    let hit = position(host, view, x, y);
+    #[cfg(all(windows, feature = "directwrite"))]
+    if let Some(labels) = view.and_then(|v| v.labels.as_ref()) {
+        let (sx, sy) = labels.shown.scale();
+        return (hit, (x as f32 / sx, y as f32 / sy));
+    }
+    (hit, hit)
+}
+
 pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
     host: &mut Host<C>,
     input: Input,
@@ -252,16 +268,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             host.wheel_turn(x, y, display::bars::Axis::Across, dx)?;
         }
         Input::Up(px, py) | Input::MouseUp(px, py, _) => {
-            let hit = position(host, view.as_deref(), px, py);
-            let at = hit;
-            #[cfg(all(windows, feature = "directwrite"))]
-            let at = view
-                .as_ref()
-                .and_then(|v| v.labels.as_ref())
-                .map_or(at, |labels| {
-                    let (sx, sy) = labels.shown.scale();
-                    (px as f32 / sx, py as f32 / sy)
-                });
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
             let held = match input {
                 Input::MouseUp(_, _, keys) => Some(keys),
                 _ => None,
@@ -274,18 +281,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         #[cfg(feature = "pointers")]
         Input::MouseDown(px, py, held) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_down_with(x, y, held)?;
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.pointer_down_with(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
         Input::MouseMove(px, py, held, button) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_move_with(x, y, held, button)?;
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.pointer_move_with(hit, at, held, button)?;
         }
         #[cfg(feature = "pointers")]
         Input::Lift(px, py, held) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_lift(x, y, held)?;
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.pointer_lift(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
         Input::Cancel => host.pointer_cancel()?,
@@ -333,7 +340,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Close if !host.request_close()? => (),
         Input::Close => return Ok(false),
         #[cfg(feature = "surfaces")]
-        Input::Physical(..) | Input::BlurCanvas => (),
+        Input::Physical(..) | Input::Pointing(..) | Input::BlurCanvas => (),
         #[cfg(feature = "dialog-blur")]
         Input::EffectsChanged => (),
         Input::Expose | Input::Tick => (),
@@ -413,6 +420,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             // each input, so a hover that moves it away cannot repeat.
             still = true;
             host.settle_hover()?;
+            #[cfg(all(windows, feature = "uniform"))]
+            if let Some(labels) = view.as_ref().and_then(|v| v.labels.as_ref()) {
+                let uniform = labels.uniform.as_ref();
+                due = uniform.is_some_and(|uniform| uniform.turns(host));
+            }
             continue;
         }
         if !host.stale() && !due {
@@ -590,17 +602,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             );
         }
         let (frame, quads) = show(painted.frame, commands, dest, text.clone())?;
+        painted.frame = frame;
         if let Some(v) = view.as_mut() {
             let revision = host.snapshot().header.revision;
             // Focus ink alone must not cancel a button-up already in the queue.
             let moved = host.presented().is_none_or(|old| {
-                old.controls != painted.controls || old.scrollers != painted.scrollers
+                let moved = old.controls != painted.controls || old.scrollers != painted.scrollers;
+                #[cfg(feature = "pointers")]
+                let moved = moved || old.pointers != painted.pointers;
+                #[cfg(feature = "scales")]
+                let moved = moved || (scales && !old.same_target_poses(&painted));
+                moved
             });
-            #[cfg(feature = "pointers")]
-            let moved = moved
-                || host
-                    .presented()
-                    .is_some_and(|old| old.pointers != painted.pointers);
             let changed = moved || v.revision != revision;
             #[cfg(feature = "shell")]
             let moved = {
@@ -646,7 +659,6 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 v.pending = previous;
             }
         }
-        painted.frame = frame;
         let retired = host.present_recycling(painted)?;
         #[cfg(all(windows, feature = "directwrite"))]
         if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
@@ -662,6 +674,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         let pixels = if native { dest } else { host.size() };
         v.surfaces.sync(host, pixels)?;
         v.surfaces.post(host);
+        #[cfg(feature = "canvas-capture")]
+        v.surfaces.capture(host);
     }
     if let Some((a, _)) = animation {
         a.projected = revision;

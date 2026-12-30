@@ -23,6 +23,7 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("wrong session owner")
     }
+    window.colorSpace = .sRGB
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
@@ -58,6 +59,115 @@ extension ExactMacAppDelegate {
       host.sharing.sharingServicePicker(picker, didChoose: nil)
       return picker
     }
+    let size = window.contentView!.bounds.size
+    let appearance = window.appearance
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.setContentSize(NSSize(width: 240, height: size.height))
+    until("narrow window") { host.bounds.width == 240 }
+    func checkReportTree() {
+      var names = [String]()
+      func visit(_ elements: [Any]) {
+        for case let element as NSAccessibilityProtocol in elements {
+          names += [
+            element.accessibilityLabel(), element.accessibilityTitle(),
+            element.accessibilityValue() as? String,
+          ].compactMap { $0 }
+          visit(element.accessibilityChildren() ?? [])
+        }
+      }
+      visit(host.accessibilityChildren() ?? [])
+      precondition(names.contains("Share report"), "\(names)")
+      precondition(!names.contains("Last row") && !names.contains { $0.contains("completed") })
+      precondition(host.views[find("total")!]!.window == nil)
+      let actions = host.views[find("actions")!] as! NSScrollView
+      let document = actions.documentView!.frame.size
+      precondition(document.width <= 180 && document.height == 320, "\(document)")
+    }
+    checkReportTree()
+    window.colorSpace = .displayP3
+    let report = press("reportButton").items
+    precondition(report.count == 1)
+    let picture = report[0] as! NSImage
+    let rep = picture.representations.first as! NSBitmapImageRep
+    let png = NSBitmapImageRep(data: rep.representation(using: .png, properties: [:])!)!
+    precondition(png.pixelsWide == 720 && png.pixelsHigh == 2060)
+    let background = png.colorAt(x: 710, y: 20)!
+    precondition(background.alphaComponent == 1 && background.redComponent < 0.05)
+    let middle = png.colorAt(x: 710, y: 200)!
+    let lastRow = png.colorAt(x: 710, y: 2050)!
+    precondition(middle.blueComponent > 0.95 && middle.redComponent < 0.05)
+    precondition(lastRow.redComponent > 0.95 && lastRow.blueComponent < 0.05)
+    precondition(
+      (0..<60).contains { y in
+        (0..<720).contains { x in png.colorAt(x: x, y: y)!.redComponent > 0.9 }
+      })
+    precondition(host.snapshot!.text(find("total")!) == "12 completed")
+    checkReportTree()
+    func samples(_ name: String) -> [NSBitmapImageRep] {
+      press(name).items.map { ($0 as! NSImage).representations.first as! NSBitmapImageRep }
+    }
+    let artwork = host.views.values.compactMap { $0 as? SceneImageView }.filter {
+      $0.window == nil && $0.frame.size == CGSize(width: 40, height: 20)
+    }
+    precondition(artwork.count == 2)
+    until("report images") { artwork.allSatisfy { $0.currentImage != nil } }
+    let darkSamples = samples("samples")
+    window.appearance = NSAppearance(named: .aqua)
+    let lightSamples = samples("samples")
+    let fresh = samples("fresh")[0]
+    precondition(lightSamples[2].tiffRepresentation! == fresh.tiffRepresentation!)
+    for scale in 1...3 {
+      let dark = darkSamples[scale - 1]
+      let light = lightSamples[scale - 1]
+      precondition(
+        dark.pixelsWide == 60 * scale && dark.pixelsHigh == (scale == 3 ? 76 : 54) * scale)
+      precondition(dark.colorSpace == .sRGB)
+      func ink(_ x: Int, _ y: Int) -> CGFloat {
+        dark.colorAt(x: x, y: y)!.redComponent
+      }
+      // A quarter-point border covers exactly one pixel at each scale.
+      precondition(ink(0, 5 * scale) > 0.98 && ink(1, 5 * scale) < 0.02)
+      // The left edge of the H should reach solid ink within one antialiased pixel.
+      let edge = (0..<6 * scale).map { ink($0, 18 * scale) }
+      let first = edge.firstIndex { $0 > 0.02 }!
+      precondition(first > 0 && edge[first + 1] > 0.95, "\(scale)× H edge \(edge)")
+      precondition(ink(10 * scale, 44 * scale) > 0.95)
+      precondition(light.colorAt(x: 10 * scale, y: 44 * scale)!.redComponent < 0.05)
+    }
+    let icons = host.views.values.compactMap { $0 as? SceneVectorView }
+    precondition(icons.count == 2)
+    func checkSpace(_ view: NSView) {
+      let image = view.layer!.contents as! CGImage
+      precondition(image.colorSpace?.name == CGColorSpace.sRGB)
+    }
+    checkSpace(host.views[find("total")!]!)
+    icons.forEach(checkSpace)
+    for (sample, dark) in [(darkSamples[2], true), (lightSamples[2], false)] {
+      let circle = sample.colorAt(x: 30, y: 192)!
+      precondition(circle.alphaComponent == 1 && circle.greenComponent < 0.05)
+      precondition(dark ? circle.redComponent > 0.95 : circle.blueComponent > 0.95)
+      let photo = sample.colorAt(x: 120, y: 192)!
+      precondition(
+        photo.alphaComponent == 1 && photo.redComponent > 0.95 && photo.blueComponent < 0.05)
+      // At 3× the 0.2-point inset leaves one pixel clear, even under an offset parent.
+      precondition(sample.colorAt(x: 0, y: 225)!.alphaComponent == 0)
+      precondition(sample.colorAt(x: 1, y: 225)!.greenComponent > 0.45)
+    }
+    window.colorSpace = .sRGB
+    let item = press("previewReport").items.first as! NSPreviewRepresentingActivityItem
+    var reportPreview: Data?
+    _ = item.imageProvider?.loadObject(ofClass: NSImage.self) { object, _ in
+      let data = (object as? NSImage)?.tiffRepresentation
+      DispatchQueue.main.async { reportPreview = data }
+    }
+    until("report preview") { reportPreview != nil }
+    let previewPixels = NSBitmapImageRep(data: reportPreview!)!
+    precondition(previewPixels.pixelsWide == 720 && previewPixels.pixelsHigh == 2060)
+    let bottom = previewPixels.colorAt(x: 710, y: 2050)!
+    precondition(bottom.redComponent > 0.95 && bottom.blueComponent < 0.05)
+    window.appearance = appearance
+    window.setContentSize(size)
+    until("original size") { host.bounds.width == size.width }
     let first = press("send").items
     precondition(first.count == 3 && first[0] as? String == "Look 🏔")
     precondition((first[1] as? URL)?.absoluteString == "https://example.org/")
@@ -100,9 +210,38 @@ extension ExactMacAppDelegate {
     checkExcerpt(
       press("excerpt").items, ["<meta charset=\"utf-8\"><meta charset=UTF-8><b>次</b>", "次"])
     // No bitmap stands in for a picture that is still loading.
-    let broken = host.views[find("broken")!] as! SceneImageView
-    broken.resetForRecycle(newId: broken.nodeId)
-    guard !broken.hasPicture else { fatalError("the picture stayed") }
+    for name in ["broken", "loading"] {
+      let broken = host.views[find(name)!] as! SceneImageView
+      broken.resetForRecycle(newId: broken.nodeId)
+      guard !broken.hasPicture else { fatalError("the picture stayed") }
+    }
+    let csv = Data("word,count\r\ncafé,3\r\n海,1\r\n".utf8)
+    let data = URL(fileURLWithPath: NSHomeDirectory())
+      .appendingPathComponent("Library/Application Support")
+      .appendingPathComponent(Bundle.main.bundleIdentifier!)
+      .appendingPathComponent("data")
+    try! FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+    let original = data.appendingPathComponent("words.csv")
+    try! csv.write(to: original)
+    let cache = URL(fileURLWithPath: NSHomeDirectory())
+      .appendingPathComponent("Library/Caches")
+      .appendingPathComponent(Bundle.main.bundleIdentifier!)
+      .appendingPathComponent("cache")
+    try! FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+    try! csv.write(to: cache.appendingPathComponent("words.csv"))
+    precondition(host.performAccessiblePress(find("export")!))
+    until("CSV") { host.sharing.picker != nil }
+    let exported = host.sharing.picker!
+    guard let snapshotURL = exported.items.first as? URL,
+      snapshotURL.lastPathComponent == "words.csv"
+    else {
+      fatalError("the granted share must offer words.csv")
+    }
+    try! Data("edited".utf8).write(to: original)
+    precondition(try! Data(contentsOf: snapshotURL) == csv)
+    exported.delegate!.sharingServicePicker?(exported, didChoose: nil)
+    precondition(!FileManager.default.fileExists(atPath: snapshotURL.path))
+    try! csv.write(to: data.appendingPathComponent("unseen.csv"))
     let last = press("invalid").items
     precondition(last as? [String] == ["After"])
 
@@ -128,6 +267,21 @@ extension ExactMacAppDelegate {
     result("1 failed")
 
     let service = NSSharingService(title: "Copy", image: image, alternateImage: nil) {}
+    try! csv.write(to: original)
+    ask("pair")
+    until("two files") { host.sharing.picker != nil }
+    let pair = host.sharing.picker!
+    let urls = pair.items.compactMap { $0 as? URL }
+    precondition(pair.items.count == 3 && pair.items[1] is NSImage)
+    precondition(urls.count == 2 && urls[0] != urls[1])
+    pair.delegate!.sharingServicePicker?(pair, didChoose: service)
+    try! Data("replaced".utf8).write(to: original, options: .atomic)
+    for url in urls {
+      precondition(url.lastPathComponent == "words.csv")
+      precondition(try! Data(contentsOf: url) == csv)
+    }
+    service.delegate!.sharingService?(service, didShareItems: pair.items)
+    precondition(urls.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
     func choose(_ answers: Int) -> NSSharingServiceDelegate {
       let picker = open(answers)
       let observer = picker.delegate!
@@ -156,6 +310,26 @@ extension ExactMacAppDelegate {
     error.sharingService?(service, didShareItems: [])
     result("3 failed")
 
+    // A service may already have a delegate, or disappear without calling back.
+    try! csv.write(to: original)
+    func transfer(to receiver: NSSharingService) -> URL {
+      ask("export")
+      until("file transfer") { host.sharing.picker != nil }
+      let picker = host.sharing.picker!
+      picker.delegate!.sharingServicePicker?(picker, didChoose: receiver)
+      let url = picker.items[0] as! URL
+      precondition(try! Data(contentsOf: url) == csv)
+      return url
+    }
+    for owner in [copy, nil] {
+      let file = autoreleasepool {
+        let silent = NSSharingService(title: "Silent", image: image, alternateImage: nil) {}
+        silent.delegate = owner
+        return withExtendedLifetime(silent) { transfer(to: silent) }
+      }
+      if FileManager.default.fileExists(atPath: file.path) { fatalError("service left a copy") }
+    }
+
     let actions = host.views[find("actions")!] as! NSScrollView
     let send = host.views[find("send")!]!
     let hero = host.views[find("hero")!]!
@@ -181,9 +355,15 @@ extension ExactMacAppDelegate {
     precondition(!exposed.isEmpty && exposed.height < frame.height)
     _ = press("send", rect: send.convert(exposed, from: nil))
     _ = choose(3)
+    let receiver = NSSharingService(title: "Compose", image: image, alternateImage: nil) {}
+    let file = transfer(to: receiver)
     precondition(host.sharing.results.pending.count == 1)
     host.retireWindow()
     precondition(host.sharing.results.pending.isEmpty, "retired window kept the share delegate")
+    precondition(try! Data(contentsOf: file) == csv)
+    receiver.delegate!.sharingService?(
+      receiver, didFailToShareItems: [file], error: CocoaError(.userCancelled))
+    precondition(!FileManager.default.fileExists(atPath: file.path))
   }
 }
 
@@ -203,7 +383,10 @@ extension ExactMacAppDelegate {
   expect(host.fieldMaterials[field]?.superview === document, "the field has a sibling backdrop")
   // The control is scrolled away, so the picker points at the card.
   let card = NSRect(x: 0, y: 26 + document.bounds.minY, width: 100, height: 20)
-  let item = share(document, card)[0] as! NSPreviewRepresentingActivityItem
+  // A legacy scroll bar can clip the anchor. The picture still includes the whole card.
+  let anchor = card.intersection(deck.documentVisibleRect)
+  expect(!anchor.isEmpty, "the card is visible")
+  let item = share(document, anchor)[0] as! NSPreviewRepresentingActivityItem
   var preview: NSImage?
   _ = item.imageProvider?.loadObject(ofClass: NSImage.self) { image, _ in
     let image = image as? NSImage
@@ -258,4 +441,10 @@ extension ExactMacAppDelegate {
     return version
   }
   precondition(versions == expected, "\(versions)")
+}
+
+// Intercept the file operation in this executable. An unavailable preview must stop the capture.
+func fclonefileat(_ fd: Int32, _ folder: Int32, _ path: String, _ flags: UInt32) -> Int32 {
+  if path.hasSuffix("/unseen.csv") { fatalError("cloned before checking the preview") }
+  return Darwin.fclonefileat(fd, folder, path, flags)
 }

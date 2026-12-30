@@ -7,7 +7,87 @@ pub(crate) fn texture(
     d: &TextureDesc,
     levels: u32,
 ) -> Option<Obj<dyn MTLTexture>> {
-    device.newTextureWithDescriptor(&*describe(d, levels)?)
+    let desc = describe(d, levels)?;
+    if direct::is_shared(device, d, levels) {
+        desc.setStorageMode(MTLStorageMode::Shared);
+    }
+    device.newTextureWithDescriptor(&desc)
+}
+
+/// Writes a buffer that the GPU does not use.
+pub(crate) fn write(
+    buffer: &ProtocolObject<dyn MTLBuffer>,
+    offset: usize,
+    bytes: &[u8],
+) -> Result<(), &'static str> {
+    let end = offset.checked_add(bytes.len());
+    assert!(end.is_some_and(|end| end <= buffer.length()));
+    // SAFETY: The assertion bounds the write, and nothing reads the buffer meanwhile.
+    unsafe {
+        let to = contents(buffer)?.as_ptr().add(offset);
+        to.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+    }
+    Ok(())
+}
+
+/// Writes the first mip of a shared texture that the GPU does not use.
+pub(crate) fn write_texture(
+    texture: &ProtocolObject<dyn MTLTexture>,
+    rect: &Rect,
+    bytes: &[u8],
+    pitch: usize,
+) {
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = *rect;
+    assert!(height == 0 || bytes.len() >= pitch * (height as usize - 1));
+    let region = MTLRegion {
+        origin: MTLOrigin {
+            x: x as usize,
+            y: y as usize,
+            z: 0,
+        },
+        size: MTLSize {
+            width: width as usize,
+            height: height as usize,
+            depth: 1,
+        },
+    };
+    // SAFETY: D2 validation bounds the region, and the rows that `bytes` has of it.
+    unsafe {
+        texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+            region,
+            0,
+            NonNull::from(bytes).cast(),
+            pitch,
+        );
+    }
+}
+
+/// Zeroes the only mip of a new shared texture with a buffer of zeros that nothing writes.
+pub(crate) fn zero_texture(
+    texture: &ProtocolObject<dyn MTLTexture>,
+    d: &TextureDesc,
+    zeros: &ProtocolObject<dyn MTLBuffer>,
+) -> Result<(), &'static str> {
+    // SAFETY: The buffer has so many bytes for as long as it is borrowed.
+    let zeros = unsafe { std::slice::from_raw_parts(contents(zeros)?.as_ptr(), zeros.length()) };
+    let Size { width, height } = d.size;
+    let pitch = d.format.row_bytes(width) as usize;
+    let rows = (zeros.len() / pitch) as u32;
+    for y in (0..height).step_by(rows as usize) {
+        let rect = Rect {
+            x: 0,
+            y,
+            width,
+            height: rows.min(height - y),
+        };
+        write_texture(texture, &rect, zeros, pitch);
+    }
+    Ok(())
 }
 
 pub(crate) fn placed_texture(

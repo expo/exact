@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod copied;
 #[cfg(feature = "photos")]
 pub use copied::{copied_png, copied_raster};
+#[cfg(feature = "pasted")]
+pub mod pasted;
 
 const MIB: usize = 1024 * 1024;
 
@@ -24,10 +26,14 @@ pub struct Images {
     #[cfg(feature = "photos")]
     #[serde(skip)]
     pub photos: photos::Photos,
+    /// Present if the app calls `readImage`.
+    #[cfg(feature = "pasted")]
+    #[serde(skip)]
+    pub pasted: Option<pasted::Pasted>,
     /// The app's folder, once a presenter with the app's own modules opens the package.
     #[cfg(feature = "providers")]
     #[serde(skip)]
-    pub folder: Option<std::path::PathBuf>,
+    pub folder: Option<Box<providers::Saved>>,
     /// Installed from the binary section before checking the plan.
     #[serde(skip)]
     pub files: BTreeMap<String, Vec<u8>>,
@@ -198,6 +204,20 @@ fn saves_files(_plan: &Plan) -> bool {
     false
 }
 
+/// Whether the app calls `readImage`, whose answer names a picture of the window.
+pub(super) fn pastes(_plan: &Plan) -> bool {
+    #[cfg(feature = "pasted")]
+    {
+        use exact_core_plan::clipboard_identity::{PACKAGE_ID, READ_IMAGE};
+        _plan.modules.iter().any(|m| {
+            _plan.str(m.package).strip_prefix("local/") == Some(PACKAGE_ID)
+                && _plan.str(m.declared) == READ_IMAGE
+        })
+    }
+    #[cfg(not(feature = "pasted"))]
+    false
+}
+
 fn charge(remaining: &mut usize, name: &str, len: usize) -> Result<(), String> {
     if len > 8 * MIB {
         return Err(format!("{name} exceeds 8 MiB"));
@@ -287,7 +307,12 @@ impl Images {
     /// Let an app with a module of its own show what the module saves in `folder`.
     #[cfg(feature = "providers")]
     pub fn open_saved(&mut self, plan: &Plan, folder: Option<std::path::PathBuf>) {
-        self.folder = folder.filter(|_| saves_files(plan));
+        self.folder = folder.filter(|_| saves_files(plan)).map(|root| {
+            Box::new(providers::Saved {
+                root,
+                decoders: Default::default(),
+            })
+        });
     }
 
     pub fn remote(&self) -> bool {
@@ -309,12 +334,21 @@ impl Images {
         if self.cache.is_some() {
             return false;
         }
+        #[cfg(feature = "pasted")]
+        if self.pasted.is_some() {
+            return false;
+        }
         self.files.is_empty() && self.documents.is_empty() && !self.remote()
     }
 
     fn required(plan: &Plan, mut first: Option<&mut FirstFrame>) -> Result<Self, String> {
         let mut images = Self::default();
         let saves = saves_files(plan);
+        let pastes = pastes(plan);
+        #[cfg(feature = "pasted")]
+        {
+            images.pasted = pastes.then(Default::default);
+        }
         let inline = exact_core_plan::run_images(plan);
         for (index, node) in plan.nodes.iter().enumerate() {
             for item in node.bindings.iter().map(|id| plan.binding(id)) {
@@ -348,8 +382,8 @@ impl Images {
                     for url in urls.filter(|url| read_url(url)) {
                         images.origins.insert(origin(url).unwrap().to_owned());
                     }
-                    // A module can answer the address of a picture that it saved.
-                    if images.origins.is_empty() && !(saves && domain.is_none()) {
+                    // A module can answer the address of a picture that it saved or read.
+                    if images.origins.is_empty() && !((saves || pastes) && domain.is_none()) {
                         let reason = "Linux needs a declared data origin for dynamic image URLs";
                         return Err(reason.into());
                     }
@@ -491,6 +525,10 @@ impl Images {
         if !same_keys || self.urls != required.urls || self.origins != required.origins {
             return Err("image catalogue does not match the Linux plan".into());
         }
+        #[cfg(feature = "pasted")]
+        {
+            self.pasted = required.pasted;
+        }
         let size = |(name, &(w, h)): (&String, &(u32, u32))| {
             w > 0 && h > 0 && w.max(h) <= 65535 && self.files.contains_key(name)
         };
@@ -602,6 +640,68 @@ impl Raster {
     pub fn opaque_pixel([r, g, b]: [u8; 3]) -> [u8; 4] {
         u32::from_be_bytes([255, r, g, b]).to_ne_bytes()
     }
+
+    /// Each square of `side` pixels, at most 128, as its average. A color counts by its alpha,
+    /// so what a clear pixel hides stays hidden. The last column and row average what they have.
+    fn averaged(&self, side: usize) -> Self {
+        let line = self.width as usize * 4;
+        let [width, height] = [self.width, self.height].map(|n| n.div_ceil(side as u32));
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        // The sums down each column. A row of squares that is opaque fits in small ones, which
+        // take half the time.
+        let mut plain = vec![0u16; line];
+        let mut weighted = vec![0u32; line];
+        for rows in self.rgba.chunks(line * side) {
+            let lines = rows.len() / line;
+            if rows.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255) {
+                plain.fill(0);
+                for row in rows.chunks_exact(line) {
+                    for (sum, &byte) in plain.iter_mut().zip(row) {
+                        *sum += u16::from(byte);
+                    }
+                }
+                for square in plain.as_chunks::<4>().0.chunks(side) {
+                    let share = (1 << 24) / (square.len() * lines) as u32;
+                    let average = |sum| ((sum * share + (1 << 23)) >> 24) as u8;
+                    rgba.extend(across(square).map(average));
+                }
+                continue;
+            }
+            weighted.fill(0);
+            for row in rows.chunks_exact(line) {
+                let sums = weighted.as_chunks_mut::<4>().0.iter_mut();
+                for (sum, &[r, g, b, a]) in sums.zip(row.as_chunks::<4>().0) {
+                    let a = u32::from(a);
+                    let colors = [r, g, b].map(|color| u32::from(color) * a);
+                    for (sum, part) in sum.iter_mut().zip([colors[0], colors[1], colors[2], a]) {
+                        *sum += part;
+                    }
+                }
+            }
+            for square in weighted.as_chunks::<4>().0.chunks(side) {
+                let [r, g, b, a] = across(square);
+                let count = (square.len() * lines) as u32;
+                let [r, g, b] = [r, g, b].map(|sum| ((sum + a / 2) / a.max(1)) as u8);
+                rgba.extend([r, g, b, ((a + count / 2) / count) as u8]);
+            }
+        }
+        Self {
+            width,
+            height,
+            rgba,
+        }
+    }
+}
+
+/// The sum of each channel.
+fn across<T: Copy + Into<u32>>(pixels: &[[T; 4]]) -> [u32; 4] {
+    let mut sums = [0; 4];
+    for pixel in pixels {
+        for (sum, &part) in sums.iter_mut().zip(pixel) {
+            *sum += part.into();
+        }
+    }
+    sums
 }
 
 impl Checked {
@@ -674,6 +774,13 @@ fn upright_png(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
     pack(&photo, png::ColorType::Rgba, &photo.rgba).map(Some)
 }
 
+impl Raster {
+    /// The picture as a file, for a renderer that keeps files.
+    pub fn png(&self) -> Result<Vec<u8>, String> {
+        pack(self, png::ColorType::Rgba, &self.rgba)
+    }
+}
+
 fn pack(photo: &Raster, color: png::ColorType, pixels: &[u8]) -> Result<Vec<u8>, String> {
     let mut data = vec![];
     let mut encoder = png::Encoder::new(&mut data, photo.width, photo.height);
@@ -703,6 +810,32 @@ impl Still {
             more: false,
             large: false,
         }
+    }
+
+    /// The picture with each square of pixels averaged to one, which still covers a box of
+    /// `cover` device pixels. A side of 0 is one that the layout does not know yet.
+    pub fn fitted(mut self, cover: (u32, u32)) -> Self {
+        let sides = [(self.raster.width, cover.0), (self.raster.height, cover.1)];
+        let known = sides.into_iter().filter(|side| side.1 > 0);
+        let most = known
+            .map(|(has, needs)| has / needs)
+            .min()
+            .unwrap_or(1)
+            .min(128);
+        if most > 1 {
+            // 2, 3, 4, 6, 8, 12 and so on, so a box that grows slowly asks for more only
+            // after a third.
+            let step = 1 << most.ilog2();
+            let half = step / 2;
+            let side = if most >= step + half {
+                step + half
+            } else {
+                step
+            };
+            self.raster = self.raster.averaged(side as usize);
+            self.more = true;
+        }
+        self
     }
 }
 
@@ -877,6 +1010,9 @@ fn raster_of<const OWN: bool>(bytes: &[u8]) -> Result<Raster, String> {
         Some(ImageFormat::Png) => png_of::<OWN>(bytes),
         Some(ImageFormat::Jpeg) => {
             let picture = jpeg_picture(bytes).ok_or("the JPEG is incomplete")?;
+            if let Some(raster) = coloured::<OWN>(picture) {
+                return Ok(raster);
+            }
             let input = std::io::Cursor::new(picture);
             photograph::<OWN>(
                 image::codecs::jpeg::JpegDecoder::new(input).map_err(|e| e.to_string())?,
@@ -916,6 +1052,39 @@ fn jpeg_picture(bytes: &[u8]) -> Option<&[u8]> {
             }
         }
     }
+}
+
+/// A JPEG of luma and chroma, as a camera writes one, decoded straight to the channels of a
+/// raster. `photograph` decodes to RGB, which it then converts. `None` leaves it any other
+/// JPEG, and a damaged one, whose error it names.
+fn coloured<const OWN: bool>(bytes: &[u8]) -> Option<Raster> {
+    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+
+    let options = DecoderOptions::default()
+        .set_strict_mode(false)
+        .set_max_width(8192)
+        .set_max_height(8192)
+        .jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    decoder.decode_headers().ok()?;
+    if decoder.input_colorspace() != Some(ColorSpace::YCbCr) {
+        return None;
+    }
+    let (w, h) = decoder.dimensions()?;
+    let (w, h) = (w as u32, h as u32);
+    let fits = match OWN {
+        true => own_dimensions(w, h).is_ok(),
+        false => valid_dimensions(w, h),
+    };
+    if !fits {
+        return None;
+    }
+    let turn = decoder
+        .exif()
+        .and_then(|exif| Orientation::from_exif_chunk(exif));
+    let pixels = image::RgbaImage::from_raw(w, h, decoder.decode().ok()?)?;
+    let turn = turn.unwrap_or(Orientation::NoTransforms);
+    Some(upright(pixels.into(), turn))
 }
 
 fn photograph<const OWN: bool>(mut decoder: impl ImageDecoder) -> Result<Raster, String> {

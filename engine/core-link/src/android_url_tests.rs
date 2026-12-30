@@ -81,7 +81,7 @@ fn android_canvas_links_select_commands_and_refuse_open_url_and_share_without_th
 }
 
 #[test]
-fn android_canvas_links_the_faces_of_a_text_and_of_a_plain_field() {
+fn android_canvas_links_the_faces_of_text_and_fields() {
     let canvas = Some(super::NativeTarget {
         host: exact_core_plan::AdmissionHost::AndroidCanvas,
         scene_admission: None,
@@ -100,11 +100,14 @@ fn android_canvas_links_the_faces_of_a_text_and_of_a_plain_field() {
     let nested = emit(inner, false).unwrap();
     assert!(nested.contains("atoms: "), "{nested}");
     let field = "textarea value=\"@sam\" aria-label=\"To\"";
-    let links = emit(field, false).unwrap();
-    assert!(links.contains("atoms: "), "{links}");
-    for more in ["markup=\"markdown\"", "atompress=pressed"] {
-        let refused = emit(&format!("{field} {more}"), false).unwrap_err();
-        assert!(refused.contains("a plain `textarea`"), "{refused}");
+    for more in [
+        "",
+        "markup=\"markdown\"",
+        "atompress=pressed",
+        "markup=\"markdown\" atompress=pressed",
+    ] {
+        let links = emit(&format!("{field} {more}"), false).unwrap();
+        assert!(links.contains("atoms: "), "{more}: {links}");
     }
     let tier2 = emit(
         "text \"Ask [Sam](who:1)\" text-align=\"justify\" markup=\"markdown\"",

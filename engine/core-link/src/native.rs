@@ -188,6 +188,7 @@ pub const ANDROID_STYLES: super::Links = {
     use super::{dynamic, Links, BOUND_ROWS};
     const BASE: Links = dynamic(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<BOUND_ROWS, true>(*BASE.styles.unwrap()) }),
         ..BASE
     }
@@ -198,6 +199,7 @@ pub const fn android_target() -> super::Links {
     use super::{dynamic_images, links::IMAGE_ROWS, Links};
     const BASE: Links = dynamic_images(StyleColumn::Web);
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_canvas_visibility() }),
         styles: Some(&const { android_unit::<IMAGE_ROWS, false>(*BASE.styles.unwrap()) }),
         ..BASE
     }
@@ -237,8 +239,16 @@ pub(super) fn math_sources(d: &super::Declaration) -> Vec<super::style::math::So
         .collect()
 }
 
-pub(super) fn named_reader(named: bool, lengths: bool, body: bool, scalar: bool) -> &'static str {
+pub(super) fn named_reader(
+    named: bool,
+    scaled: bool,
+    lengths: bool,
+    body: bool,
+    scalar: bool,
+) -> &'static str {
     match (named, lengths, body) {
+        (_, true, _) if scaled => "named: Some(exact_core::style_ir::named::SCALED_WITH_LENGTHS), ",
+        (_, false, _) if scaled => "named: Some(exact_core::style_ir::named::SCALED_STYLES), ",
         (true, true, _) => "named: Some(exact_core::style_ir::named::WITH_LENGTHS), ",
         (false, true, _) => "named: Some(exact_core::style_ir::named::LENGTHS_ONLY), ",
         (true, false, _) => "named: Some(exact_core_plan::NAMED_STYLES), ",
@@ -334,6 +344,7 @@ pub fn enable_plan_updates(links: &mut String) {
     }
     for marker in [
         FAMILY_HEADINGS,
+        SWIPE_GROUPS,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
@@ -662,7 +673,8 @@ pub fn app_clipboard_writer(plan: &Plan, manifest: &std::path::Path) -> Result<b
     clipboard_writer(plan, &app_manifest(manifest)?)
 }
 
-pub(super) fn app_manifest(path: &std::path::Path) -> Result<serde_json::Value, String> {
+/// The app's `app.json`, or null for an app without one.
+pub fn app_manifest(path: &std::path::Path) -> Result<serde_json::Value, String> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
@@ -747,6 +759,19 @@ pub(super) fn admit_product(
         sites.calculations.extend(length_refusals(plan, links));
     }
     let host = target.presenter();
+    if !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && plan.bindings.iter().any(exact_core_plan::scales_font(plan))
+    {
+        return Err(
+            "Only iOS and macOS support `-exact-scaled()`. Use `font-size=20` for a fixed size."
+                .into(),
+        );
+    }
+    if host == AdmissionHost::UIKit {
+        sites
+            .calculations
+            .extend(crate::appkit::uikit_vertical_refusals(plan));
+    }
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
     if with_images {
@@ -1196,9 +1221,11 @@ pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android
 // A list owns the complete layer transform. A separate keyframe track cannot
 // scale or turn it about the same pivot, even when both use the same clock.
 fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
+    use exact_core_plan::presentation::{may_have_gesture, transition_properties, LIST_TRANSITION};
     use exact_core_plan::{node_bindings, vocab::NodeType};
     use exact_motion::Property::{Rotate, Scale, Translate};
-    if !crate::plan_uses_box_lists(p) {
+    if !crate::plan_uses_box_lists(p) && !p.bindings.iter().any(|b| b.is_style(StyleId::Transition))
+    {
         return Ok(());
     }
     for node in p.nodes.iter() {
@@ -1209,8 +1236,39 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
             continue;
         }
         let rest = node_bindings(p, &node).any(|b| b.is_style(StyleId::Transform));
+        let properties =
+            node_bindings(p, &node).fold(0, |bits, b| bits | transition_properties(p, &b));
+        let moving = properties & LIST_TRANSITION != 0;
+        if moving {
+            // The Apple layer player pairs functions by position.
+            for b in node_bindings(p, &node).filter(|b| b.is_style(StyleId::Transform)) {
+                use exact_motion::transform::TransformList;
+                let mut first: Option<TransformList> = None;
+                let mut mismatch = false;
+                let _ = exact_core_plan::binding_closed_values(p, &b, |v| {
+                    if let Some(list) = v
+                        .as_str()
+                        .and_then(TransformList::parse)
+                        .filter(|l| !l.0.is_empty())
+                    {
+                        mismatch |= !first.get_or_insert_with(|| list.clone()).matches(&list);
+                    }
+                    Some(())
+                });
+                if mismatch {
+                    return Err("For a `transform` transition on iOS and macOS give both ends the same functions in the same order, or use `none` at one end.".into());
+                }
+            }
+            if may_have_gesture(p, &node) {
+                return Err("A gesture owns the layer transform. Move the `transform` transition to a box inside the gesture.".into());
+            }
+            if properties & (1 | 4 | 128) != 0 {
+                return Err("A `transform` transition owns the layer transform. Transition `translate`, `rotate` or `scale` on a surrounding `box`.".into());
+            }
+        }
         let mut listed = rest;
         let mut conflict = false;
+        let mut list_frames = false;
         for b in node_bindings(p, &node)
             .filter(|b| b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
         {
@@ -1222,7 +1280,9 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
                     return Some(());
                 };
                 let frames = animations.0.iter().flat_map(|a| a.keyframes.0.iter());
-                let list = rest || frames.clone().any(|f| f.transform.is_some());
+                let animated = frames.clone().any(|f| f.transform.is_some());
+                let list = rest || animated;
+                list_frames |= animated;
                 listed |= list;
                 conflict |= list
                     && frames
@@ -1230,6 +1290,9 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
                         .any(|(property, _)| matches!(property, Rotate | Scale | Translate));
                 Some(())
             });
+        }
+        if moving && list_frames {
+            return Err("Choose either a transition or keyframes for `transform` on this box. Move the other motion to a surrounding `box`.".into());
         }
         if conflict {
             return Err("On iOS and macOS a `transform` list cannot share a layer with `translate`, `rotate` or `scale` keyframes. Animate those properties on a surrounding `box`.".into());
@@ -1257,12 +1320,11 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         host,
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
     );
-    if matches!(
-        host,
-        Some(AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)
-    ) && crate::animates_list(p)
-    {
-        return Err("A transform list in native keyframes needs the Apple presenter. Use translate, rotate and scale.".into());
+    if host == Some(AdmissionHost::Gtk) && crate::animates_list(p) {
+        return Err(
+            "This presenter cannot animate a transform list. Use translate, rotate and scale."
+                .into(),
+        );
     }
     if let Some(apple @ (AdmissionHost::UIKit | AdmissionHost::AppKit)) = host {
         check_apple_lists(p, apple == AdmissionHost::AppKit)?;

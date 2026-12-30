@@ -109,6 +109,8 @@ internal class ImageSizes(
     private val pending = ConcurrentHashMap<ImageCacheKey, Pending>()
     private val waiting = HashMap<Int, ImageCacheKey>()
     private val sent = HashMap<Int, ImageMeasurement>()
+    // The size of each source that the scene shows, which outlives its pixels.
+    private val known = ConcurrentHashMap<String, Size>()
     private val thumbnails = HashMap<String, ImageCacheKey>()
     private var generation = scene.generation
     private var posting = false
@@ -117,6 +119,7 @@ internal class ImageSizes(
         waiting.clear()
         if (LOAD_SIZES) retain(scene.imageNodesByUrl.keys)
         thumbnails.keys.retainAll(live)
+        known.keys.retainAll(live)
         if (generation != scene.generation) {
             generation = scene.generation
             sent.clear()
@@ -148,9 +151,17 @@ internal class ImageSizes(
         pending.keys.retainAll(waiting.values.toHashSet())
     }
 
-    fun decoded(key: ImageCacheKey, image: Decoded) {
-        if (LOAD_SIZES) measured(key, image.natural)
-        pending[key]?.natural = image.natural
+    fun decoded(key: ImageCacheKey, image: Decoded) = found(key, image.natural)
+
+    fun found(key: ImageCacheKey, natural: Size) {
+        if (LOAD_SIZES) measured(key, natural)
+        known[key.url] = natural
+        pending[key]?.natural = natural
+    }
+
+    /** Answers for a source that was read before and is not decoded now. */
+    fun again(key: ImageCacheKey) {
+        known[key.url]?.let { found(key, it) }
     }
 
     fun reuse(

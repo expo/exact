@@ -161,6 +161,9 @@ macro_rules! appkit_inset_entry {
             );
         );
 
+        $crate::appkit_inset_entry!(@window $prefix, $session);
+    };
+    (@window $prefix:literal, $session:ty) => {
         $crate::appkit_window_entries!(
             $prefix,
             exact_session_resize_with_window_insets,
@@ -170,7 +173,7 @@ macro_rules! appkit_inset_entry {
 
         unsafe fn resize_appkit_window(
             raw: *mut c_void,
-            viewport: Viewport,
+            viewport: exact_engine_api::Viewport,
             insets: SafeAreaInsets,
             window: exact_engine_api::WindowInsets,
         ) -> i32 {
@@ -178,6 +181,23 @@ macro_rules! appkit_inset_entry {
             s.report_layout(|engine| engine.resize_with_window_insets(viewport, insets, window))
         }
     };
+}
+
+/// Read the system spacing on the main thread before handing the sample to a worker.
+#[doc(hidden)]
+pub fn appkit_margins() -> exact_engine_api::WindowInsets {
+    let window = exact_engine_api::WindowInsets::default();
+    #[cfg(exact_mac_margins)]
+    let window = {
+        unsafe extern "C" {
+            fn exact_mac_container_margins(left: *mut f32, right: *mut f32);
+        }
+        let mut window = window;
+        let [left, right] = &mut window.margins;
+        unsafe { exact_mac_container_margins(left, right) };
+        window
+    };
+    window
 }
 
 #[doc(hidden)]
@@ -223,6 +243,7 @@ macro_rules! appkit_window_entries {
                 screen_reader,
                 fullscreen,
                 display,
+                ..$crate::appkit_margins()
             };
             let viewport = $crate::host_viewport(width, height, font);
             $submit(raw, viewport, insets, window)
@@ -608,6 +629,13 @@ macro_rules! viewport_entries {
         $crate::viewport_entries!(@update $session,
             cfg_attr($export, export_name = concat!($prefix, "display_corner")),
             exact_session_display_corner(radius: f32) => set_display_corner(Some(radius))
+        );
+
+        $crate::viewport_entries!(@update $session,
+            cfg_attr($export, export_name = concat!($prefix, "window_corners")),
+            exact_session_window_corners(x: f32, y: f32, width: f32, height: f32,
+                tl: f32, tr: f32, br: f32, bl: f32)
+                => set_window_corners([x, y, width, height], [tl, tr, br, bl])
         );
 
         $crate::viewport_entries!(@update $session,

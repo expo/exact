@@ -9,6 +9,8 @@ import android.widget.FrameLayout
  * Zero-cost world host stub linked into apps without embedded worlds (P9).
  */
 internal class ExactWorldHost {
+    fun answerMotion(session: Long): Boolean = false
+
     companion object {
         const val POST_ACCEPTED: Int = 0
         const val POST_FULL: Int = 1

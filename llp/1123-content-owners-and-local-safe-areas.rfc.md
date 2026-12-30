@@ -15,6 +15,7 @@
 | `1123/edge` | D4 lets a descendant take an adjacent edge without displacing its siblings. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::descendants_take_only_adjacent_edges_without_displacing_siblings` | holds |
 | `1123/keyboard` | D7 accounts for host placement once while preserving the reported keyboard height. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::host_placement_clears_the_keyboard_once_without_changing_its_reported_height` | holds |
 | `1123/stationary-reader` | D9 keeps map badges clear while the hero reads the window. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::landmarks_badges_clear_the_controller_while_the_hero_reads_the_window` | holds |
+| `1123/placed-reader` | D9 places an absolute box from the overlap of its containing block. | `cargo test -p exact-core-engine --test all layout_env_1245::floating::an_absolute_box_clears_the_bars_from_its_containing_block` | holds |
 | `1123/feedback` | D6 refuses a self-moving inset reader without publishing intermediate positions. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::self_moving_local_inset_refuses_without_publishing_intermediate_positions` | holds |
 | `1123/header` | D12 moves fixed rows without measuring text when only top clearance changes. | `cargo test -p exact-core-engine --test all layout_env_1245::scroll_resize::safe_area_padding_translates_fixed_rows_without_measuring_text` | holds |
 | `1123/panes` | D16 holds the hinge fixed when the keyboard covers either segment. | `cargo test -p exact-core-engine --test all layout_env_1245::local_regions::duo_panes_keep_the_hinge_fixed_as_the_keyboard_covers_each_segment` | holds |
@@ -123,6 +124,17 @@ or clip above it cannot consume the document band. If a native sheet
 or anchored popover supplies an allocation there, use that allocation
 instead. Use the same rule for descendants of the box.
 
+UIKit reports an allocation for a native sheet or anchored popover.
+Until that report arrives, its scroll ports have no window safe-area
+or keyboard overlap. Their local coordinates do not locate them in
+the window. Apply local safe-area reservations in either case. Keep
+document readings for `env()` and `exactGeometry` until the report.
+
+Document dialogs and banners keep the window bands. With an 86-point
+top band, a scroll port at the document origin gets 86 points on the
+page, in a document dialog or in a banner. A port at the origin of
+an unreported sheet or anchored popover gets zero.
+
 In UIKit, a nontransparent background color on the dialog itself at
 mount gives the author its surface. Present it over the document and
 keep modal focus and dismissal. Place it where the document starts.
@@ -135,14 +147,20 @@ insets. To center a box, set
 and no light dismissal can draw a banner. Set `top=0 left=0 right=0`
 on the absolute box. Leave controls outside the banner reachable.
 A banner belongs to the page, route sheet or dialog that contains it.
+On a page, add the logical ancestors’ offsets back to the banner’s
+parent-relative position before placing it in the document. A banner
+inside a dialog or under a `display: none` ancestor already has
+document coordinates.
 UIKit scales and clips a partial sheet, so place a dialog’s banner
 above the sheet. Convert the document’s content rectangle into the
 presentation container’s coordinates when the banner opens and when
 the viewport moves. A tap on the banner counts as a tap inside the
 dialog. Closing the dialog closes its banners and cancels pending
 requests to show them.
-VoiceOver reaches a banner after the controls of its owner. A modal
-dialog above hides both. A covering sheet silences banner updates.
+VoiceOver reaches a banner after the controls of its owner. An inline
+modal lists the banners it contains and excludes its siblings’ banners.
+A covering dialog hides the owner and its banners. A covering sheet
+silences banner updates.
 Opening a banner leaves focus in place and announces each live region
 once. A banner with `role="status"` or `role="alert"` groups its texts
 into one announcement. Its children remain separate VoiceOver stops.
@@ -225,7 +243,11 @@ result above and below. An edge may need no additional clearance.
 `var(--exact-safe-area-inset-top, 0px)` reads local overlap. For a bar
 106 points deep, a stationary overlay reaching the top reads 106 and
 a child already below it reads zero. Put padding on that overlay and
-leave the map under it. Use `env(safe-area-inset-top)` for a photo
+leave the map under it. The insets and margins of an absolute box read
+the overlap of its containing block, because its own overlap changes as
+they move it. So `bottom="calc(12px + var(--exact-safe-area-inset-bottom, 0px))"`
+keeps a floating button 12 points above the home indicator.
+Use `env(safe-area-inset-top)` for a photo
 whose height should follow the window while the title collapses.
 Use the mounted native chain for raw ancestor measurements. A missing
 target takes the fallback. A measured zero wins over the fallback.

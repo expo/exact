@@ -227,14 +227,14 @@ fn stmts(
                     ));
                     continue;
                 }
-                // Recording starts need a press. A unit mutation lets the action
-                // observe a permission refusal without moving the call to TypeScript.
                 let recording = m.package == local::media::PACKAGE_ID
                     && matches!(
                         m.declared.as_str(),
                         local::media::START | local::media::START_VIDEO
                     );
-                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording {
+                let image = m.package == local::clipboard::PACKAGE_ID
+                    && m.declared == local::clipboard::WRITE_IMAGE;
+                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording && !image {
                     errors.push(error(
                         "contract-module-answers",
                         format!(
@@ -793,38 +793,64 @@ pub(crate) fn service_types(
     }
 }
 
+pub(crate) struct HostOption {
+    pub package: &'static str,
+    pub operation: &'static str,
+    pub field: &'static str,
+    pub refusal: fn(&str, bool) -> Option<String>,
+}
+
+pub(crate) const HOST_OPTIONS: &[HostOption] = &[
+    HostOption {
+        package: local::passkeys::PACKAGE_ID,
+        operation: local::passkeys::SIGNAL,
+        field: "displayName",
+        refusal: local::passkeys::name_refusal,
+    },
+    HostOption {
+        package: "local/speech-synthesis",
+        operation: "speak",
+        field: "audioSession",
+        refusal: |host, present| {
+            (present && host != "ios").then(|| {
+                format!(
+                    "On `{host}`, `speak` uses the default audio session. Omit `audioSession` in Contract or pass `null` in TypeScript."
+                )
+            })
+        },
+    },
+];
+
 /// Check each surviving call before lowering fills absent options with `none`.
-pub(crate) fn passkey_names(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
-    use local::passkeys::{PACKAGE_ID, SIGNAL};
-    let updates = |m: &&ModuleDecl| m.package == PACKAGE_ID && m.declared == SIGNAL;
-    let names: Vec<_> = file
+pub(crate) fn host_options(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
+    let options: Vec<_> = file
         .modules
         .iter()
-        .filter(updates)
-        .map(|m| &m.name)
+        .filter_map(|m| {
+            let rule = HOST_OPTIONS
+                .iter()
+                .find(|r| r.package == m.package && r.operation == m.declared)?;
+            Some((m.name.as_str(), rule))
+        })
         .collect();
-    if names.is_empty() {
+    if options.is_empty() {
         return Ok(());
     }
     let mut errors = Vec::new();
     calls(file, &mut |name, args, span| {
-        if !names.iter().any(|n| n.as_str() == name) {
+        let Some((_, rule)) = options.iter().find(|(n, _)| *n == name) else {
             return;
-        }
-        let display = args.iter().find_map(|arg| match arg {
-            Expr::NamedArg(key, value, at) if key == "displayName" => Some((&**value, *at)),
+        };
+        let option = args.iter().find_map(|arg| match arg {
+            Expr::NamedArg(key, value, at) if key == rule.field => Some((&**value, *at)),
             _ => None,
         });
-        let present = match display {
-            None | Some((Expr::None(_), _)) => false,
-            // The types refuse an option here, so any other value is text.
-            Some(_) => true,
-        };
-        if let Some(message) = local::passkeys::name_refusal(host, present) {
+        let present = !matches!(option, None | Some((Expr::None(_), _)));
+        if let Some(message) = (rule.refusal)(host, present) {
             errors.push(error(
                 "contract-module-target-unsupported",
                 message,
-                display.map_or(span, |(_, at)| at),
+                option.map_or(span, |(_, at)| at),
             ));
         }
     });
@@ -938,10 +964,10 @@ pub(crate) fn background_tasks(
 /// A value written out as JSON: a literal, `some` of one or `none`, a
 /// record of them (`Shape(field=…)`), or a list of these; `None` for one
 /// that computes anything.
-fn written_out(value: &Expr) -> Option<serde_json::Value> {
+pub(super) fn written_out(value: &Expr) -> Option<serde_json::Value> {
     use serde_json::Value as J;
     Some(match value {
-        Expr::Str(s, _) => J::String(s.clone()),
+        Expr::Str(..) | Expr::Template(..) => J::String(crate::reminders::literal(value)?.0.into()),
         Expr::Number(n, _) => serde_json::json!(n),
         Expr::Bool(b, _) => J::Bool(*b),
         Expr::None(_) => J::Null,
@@ -999,12 +1025,9 @@ pub(crate) fn calls(file: &File, visit: &mut dyn FnMut(&str, &[Expr], Span)) {
     }
 }
 
-/// The app's declarations (LLP 1133.004 stage 2): every value written for
-/// an option that `declares`, kept on the name's row as `"declared":
-/// {option: [value, …]}`, each value once, in the order first written. A
-/// record is named by its `declares` field, and one name means one record
-/// across the app: two records of one name that differ are refused, since
-/// the platform keeps one definition of each.
+/// Keep each declared value once, in source order (LLP 1133.004 stage 2).
+/// A platform keeps one definition per name, so refuse records that disagree
+/// on the definition for the same `declares` key.
 fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut Vec<CompileError>) {
     let mut found: BTreeMap<String, Vec<(String, serde_json::Value, Span)>> = BTreeMap::new();
     calls(file, &mut |name, args, _| {
@@ -1018,6 +1041,9 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                 continue;
             };
             if local::records_presence(&m.package, option) {
+                if option == local::REMINDER_ACTIONS && crate::reminders::no_buttons(value) {
+                    continue;
+                }
                 if m.package == local::passkeys::PACKAGE_ID
                     && option == local::passkeys::IMMEDIATE
                     && matches!(value.as_ref(), Expr::Bool(false, _) | Expr::None(_))
@@ -1178,8 +1204,8 @@ fn member(name: &str, ty: &TypeExpr, value: &Expr) -> Option<CompileError> {
     })
 }
 
-/// A resource's or a mutation's `as shape` against what the module answers. Only a recording
-/// start gets here without an answer, and it reads as `unit`.
+/// A resource's or a mutation's `as shape` against what the module answers. A call with
+/// no payload reports completion as `unit`.
 fn check_answers(
     m: &ModuleDecl,
     args: &[Expr],
@@ -1191,7 +1217,7 @@ fn check_answers(
     let answers = typed_answer(m, args)
         .or_else(|| m.answers.clone())
         .unwrap_or_else(|| TypeExpr::Named("unit".into(), m.span));
-    if !shape.is_some_and(|shape| same(shape, &answers)) {
+    if !shape.is_some_and(|shape| accepts(shape, &answers)) {
         errors.push(error(
             "contract-module-answers",
             format!(
@@ -1321,14 +1347,19 @@ fn event_kind(m: &ModuleDecl, span: Span) -> CompileError {
     )
 }
 
-/// Two written types alike, wherever each was written.
-pub(crate) fn same(a: &TypeExpr, b: &TypeExpr) -> bool {
-    match (a, b) {
+/// A resource, mutation or event parameter must hold every value the module sends.
+pub(crate) fn accepts(receiver: &TypeExpr, sent: &TypeExpr) -> bool {
+    match (receiver, sent) {
         (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
         (TypeExpr::Id(a, ca, _), TypeExpr::Id(b, cb, _)) => a == b && ca == cb,
         (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
         (TypeExpr::Option(a, _), TypeExpr::Option(b, _))
-        | (TypeExpr::List(a, _), TypeExpr::List(b, _)) => same(a, b),
+        | (TypeExpr::List(a, _), TypeExpr::List(b, _) | TypeExpr::BoundedList(b, _, _)) => {
+            accepts(a, b)
+        }
+        (TypeExpr::BoundedList(a, max, _), TypeExpr::BoundedList(b, actual, _)) => {
+            actual <= max && accepts(a, b)
+        }
         _ => false,
     }
 }

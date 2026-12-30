@@ -1,5 +1,7 @@
 [package]
 name = "exact-session-verify"
+# Add new suites to tests/all.rs. Keep allocator, process-state and self-re-executing suites separate.
+autotests = false
 description = "The hostless `exact verify`: a bounded walk over a session's own inputs, and a receipt whose every claim states its evidence (LLP 1172.025 A8, LLP 1172.024 V4, V13)."
 version.workspace = true
 edition.workspace = true
@@ -47,3 +49,23 @@ exact-static-web = { path = "../../web" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 tempfile = "3"
 caltrain-data = { path = "../../apps/caltrain/data" }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "cli"
+path = "tests/cli.rs"
+
+[[test]]
+name = "device"
+path = "tests/device.rs"
+
+[[test]]
+name = "exact_state"
+path = "tests/exact_state.rs"
+
+[[test]]
+name = "release"
+path = "tests/release.rs"

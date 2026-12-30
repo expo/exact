@@ -67,8 +67,8 @@ pub fn bubbling_keys(
         .collect()
 }
 
-/// Distinct action bodies that native hosts can invoke. Contract inlines calls
-/// between actions. Component action arguments retain their target row.
+/// Distinct action bodies that native hosts can invoke. An action that only another action
+/// calls has no commands or requests. Component action arguments retain their target row.
 pub fn native_action_entries(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = exact_plan::ActionsId> + '_ {
@@ -459,7 +459,7 @@ mod domain {
 
     /// Select the option match only for a product whose display binding uses it.
     pub fn optional_displays(p: &Plan) -> u32 {
-        if p.bindings.iter().any(|b| {
+        if p.bindings.unique_iter().any(|b| {
             display(&b)
                 && decode(&p.code_at(b.expr))
                     .and_then(|(steps, ret)| optional_display(p, &b, &steps, ret))
@@ -544,20 +544,26 @@ mod domain {
     /// The literals that can be the result, whatever the conditions between them compute.
     /// A result of any other kind has no such list.
     pub fn result_literals(p: &Plan, result: exact_plan::Code) -> Option<Vec<Value>> {
-        results(p, result).into_iter().collect()
+        results::<true>(p, result).into_iter().collect()
+    }
+
+    /// The literals that the expression itself can answer, also beside a computed answer. The
+    /// initial value of a state slot is not among them.
+    pub fn written_results(p: &Plan, result: exact_plan::Code) -> impl Iterator<Item = Value> {
+        results::<false>(p, result).into_iter().flatten()
     }
 
     /// Whether some text literal that can be the result passes the test.
     pub fn result_has(p: &Plan, result: exact_plan::Code, test: impl Fn(&str) -> bool) -> bool {
-        results(p, result)
+        results::<true>(p, result)
             .iter()
             .flatten()
             .any(|v| v.as_str().is_some_and(&test))
     }
 
     /// Each literal that can be the result, and `None` for a result of any other kind.
-    /// The initial value of a state slot stands beside its `None`.
-    fn results(p: &Plan, result: exact_plan::Code) -> Vec<Option<Value>> {
+    /// With `INITIAL`, the initial value of a state slot stands beside its `None`.
+    fn results<const INITIAL: bool>(p: &Plan, result: exact_plan::Code) -> Vec<Option<Value>> {
         use Opcode::{
             DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, LoadSlot, Map, Return,
         };
@@ -592,7 +598,7 @@ mod domain {
                         }
                         LoadSlot if last => {
                             values.push(None);
-                            if slots.insert(arg) {
+                            if INITIAL && slots.insert(arg) {
                                 codes.push(p.slot(SlotsId(arg as u32)).init);
                             }
                         }
@@ -750,6 +756,27 @@ mod domain {
     }
 
     #[test]
+    fn a_choice_can_end_with_a_negated_number_before_local_cleanup() {
+        let p = contract::compile(
+            "fn shift(on: bool) -> number = on ? 3 : -2\n\
+             component App:\n  state on = true\n  view:\n    view margin-left=shift(on)\n",
+        )
+        .unwrap();
+        let b = p
+            .bindings
+            .iter()
+            .find(|b| b.is_style(StyleId::MarginLeft))
+            .unwrap();
+        let mut values = Vec::new();
+        super::binding_closed_values(&p, &b, |v| {
+            values.push(v);
+            Some(())
+        })
+        .unwrap();
+        assert_eq!(values, [Value::Number(3.), Value::Number(-2.)]);
+    }
+
+    #[test]
     fn shared_derive_is_expanded_once_per_depth() {
         let p =
             contract::compile("component App:\n  derive label = \"a\"\n  view:\n    text label\n")
@@ -788,6 +815,24 @@ mod domain {
         Some(expr)
     }
 
+    fn decode_choice(b: &BindingsRow, code: &[u8]) -> Option<(Vec<Step>, u64)> {
+        // Even a nested choice jumps over its last arm. Before local cleanup
+        // the longest ending is Jump (5 bytes), Number (9) and Neg (1).
+        // Position can wrap the result in another binding. An operand that
+        // resembles a jump merely keeps the full check.
+        const END: usize = 5 + 9 + 1;
+        if code.len() > END + 1 && !b.is_style(StyleId::PositionType) {
+            let mut body = &code[..code.len() - 1];
+            while let Some(rest) = body.strip_suffix(&[Opcode::DropLocal as u8]) {
+                body = rest;
+            }
+            if body.len() > END && !body[body.len() - END..].contains(&(Opcode::Jump as u8)) {
+                return None;
+            }
+        }
+        decode(code)
+    }
+
     pub(crate) fn values<const SELECT: u32>(
         p: &Plan,
         b: &BindingsRow,
@@ -799,7 +844,7 @@ mod domain {
         let expr = value_expr(p, b)?;
         let slot = nested_slot.or_else(|| direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId));
         let Some(slot) = slot else {
-            let (steps, ret) = decode(&p.code_at(expr))?;
+            let (steps, ret) = decode_choice(b, &p.code_at(expr))?;
             if const { SELECT & crate::OPTIONAL_DISPLAY != 0 } && expr == b.expr && display(b) {
                 if let Some(pair) = optional_display(p, b, &steps, ret) {
                     return pair.into_iter().try_for_each(add);
@@ -895,7 +940,7 @@ mod domain {
 
     /// Select the conditional store proof only where a display slot needs it.
     pub fn display_toggles(p: &Plan) -> u32 {
-        if p.bindings.iter().any(|b| {
+        if p.bindings.unique_iter().any(|b| {
             display(&b)
                 && direct(&p.code_at(b.expr), Opcode::LoadSlot).is_some()
                 && super::closed_values(p, &b, |_| Some(())).is_none()
@@ -942,7 +987,7 @@ mod domain {
 
 pub use domain::{
     display_toggles, external_slot, literal_numbers, literal_values, optional_displays,
-    plain_list_border, result_has, result_literals,
+    plain_list_border, result_has, result_literals, written_results,
 };
 pub(crate) use domain::{local_display_guard, scheme_match, value_expr, values as binding_values};
 

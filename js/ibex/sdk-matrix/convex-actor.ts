@@ -20,5 +20,6 @@ export function watch(): string {
 export async function send(): Promise<string> {
   if (!client) throw Error("Call watch first")
   await client.mutation(api.widgets.add, { body: "9" })
+  await client.query(api.widgets.list, {}).catch(() => {})
   return seen
 }

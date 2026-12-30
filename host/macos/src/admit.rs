@@ -82,25 +82,29 @@ pub(crate) fn collection_product(
     compiled: &contract::CompiledCollection,
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
+    if let Some((lang, _)) = exact_apple_tool::build::app_code::detect_for(
+        dir,
+        exact_apple_tool::build::app_code::Host::Macos,
+    )? {
+        return Err(format!(
+            "Use {} in a standalone app without collections.",
+            lang.file_name()
+        ));
+    }
     let collection = &compiled.plan;
-    reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
-        "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
+    let plan = collection.plan();
     let Some(account) = account_origin::select(dir, collection)? else {
+        reject_if!(exact_core_plan::native_tables::plan_uses_window_links(plan)
+            || exact_core_link::plan_uses_open_window(plan)
+            || !plan.route_windows.is_empty() =>
+            r#"A local macOS collection supports one window. Remove `target="_blank"`, named window targets and `openWindow`. Use a link in the current window."#);
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
             .map_err(|failure| format!("On macOS, {}", failure.message()));
     };
     let config = MacosAppConfig::load(dir)?;
-    let plan = collection.plan();
-    let selected = crate::select::select_with_modules(
-        plan,
-        &config,
-        false,
-        local::has_views(plan),
-        local::has_calls(plan),
-        true,
-        false,
-    );
+    let selected =
+        crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
@@ -112,11 +116,15 @@ pub(crate) fn collection_product(
         "The macOS account collection `{name}` supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
+    let actor = !manifest.data_actor().is_empty();
+    reject_if!(actor && selected.multi_window =>
+        "An account dataActor requires a single window. Remove dataActor or the links and actions that open other windows.");
+    reject_if!(!actor && (dir.join("app.ts").exists() || selected.archive_plan.ibex_carrier) =>
+        "Declare dataActor in app.json for a single-window macOS account development build or remove app.ts and its calls.");
     reject_if!(dir.join("delivery.json").exists()
-        || dir.join("app.ts").exists()
         || config.store
         || draws_with_gpu(&manifest, plan) =>
-        "Remove delivery.json, app.ts, worlds, surfaces, shader canvases and host.macos.store from the macOS account collection `{name}`.");
+        "Remove delivery.json, worlds, surfaces, shader canvases and host.macos.store from the macOS account collection `{name}`.");
     use exact_core_plan::{native_tables::literal_string, BindingKey};
     for binding in plan
         .bindings
@@ -135,17 +143,17 @@ pub(crate) fn collection_product(
     reject_if!(selected.hrefs =>
         "In the macOS account collection `{name}`, use an internal link with target=\"_blank\" and no press handler, or a button with openWindow.");
     reject_if!(selected.native_events
-        || selected.host_commands
+        || selected.non_scroll_commands(plan)
         || selected.custom_fonts
-        || selected.archive_plan.ibex_carrier
         // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
         || selection::navigation_chrome(plan)
         || selected.webview
         || selected.video
         || selected.audio
         || selected.menus
-        || selected.viewport =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
+        || selected.needs_window_geometry(plan)
+        || selected.reads_window_preferences() =>
+        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video, menus and viewport reads other than size, orientation and Liquid Glass availability.");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
@@ -161,11 +169,19 @@ pub fn admit_plan(plan: &Plan, app_dir: &Path, is_origin: bool) -> AdmissionResu
     check_macos_plan(plan, app_dir, None, is_origin, true)
 }
 
-/// Opening a list at its end needs the scene consumer of placement requests, which only a
-/// standalone product with a captured session links (LLP 1172.002.001). Following later
-/// appends needs no consumer.
+/// Only standalone products with captured sessions can apply a strip's anchor
+/// corrections or open a list at its end (LLP 1070 H6, LLP 1172.002.001).
 pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), MacosAdmissionRefusal> {
-    if linked || !exact_core_plan::lists::starts_at_end(plan) {
+    if linked {
+        return Ok(());
+    }
+    if exact_core_plan::lists::uses_strip(plan) {
+        return Err(keyed(
+            "list.window-axis",
+            "Build a standalone Mac app without an origin to window a horizontal list, or omit `virtualized=true` and `estimated-item-width` to build every card.",
+        ));
+    }
+    if !exact_core_plan::lists::starts_at_end(plan) {
         return Ok(());
     }
     Err(keyed(
@@ -481,6 +497,18 @@ pub(super) fn plan_refusals(
                 "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),
                 SPINBUTTON_REPAIR,
             ),
+            Ok(Some(Role::Image))
+                if !matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::View | NodeType::Pressable | NodeType::Image | NodeType::Svg)
+                ) =>
+            {
+                refuse(
+                    "host.macos.unpresented-role.image".into(),
+                    "AppKit cannot present role=\"image\" on this element.".into(),
+                    "Put the image role and its aria-label on a box around the content.",
+                )
+            }
             Ok(Some(r)) if !r.presented(Host::Appkit) && role != Some(r) => refuse(
                 format!("host.macos.unpresented-role.{}", r.name()),
                 format!("AppKit cannot present role={:?}", r.name()),
@@ -536,6 +564,25 @@ pub(super) fn plan_refusals(
         out.push(keyed(
             "command.showPicker",
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
+        ));
+    }
+    if is_origin {
+        for (used, key) in [
+            (
+                exact_core_plan::calls_command(plan, "canOpenURL"),
+                "command.canOpenURL",
+            ),
+            (crate::select::url_replies(plan), "command.openURL.reply"),
+        ] {
+            if used {
+                out.push(keyed(key, format_refusal_guidance(key).1.unwrap()));
+            }
+        }
+    }
+    if is_origin && exact_core_plan::confirms_leave(plan) {
+        out.push(keyed(
+            "prop.confirmLeave",
+            "`-exact-confirm-leave` needs a standalone Mac app. Keep the pending move in root state and apply it on Discard.",
         ));
     }
     if is_origin && crate::select::uses_page_zoom(plan) {
@@ -619,6 +666,17 @@ pub(super) fn plan_refusals(
     out.extend(picture.map(|(key, message)| keyed(key, message)));
     let manifest = crate::build::mapped_manifest(app_dir, map);
     let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
+    if (is_origin
+        || manifest
+            .as_ref()
+            .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json)))
+        && exact_apple_stamp::classify::unlinked_template(plan).is_some()
+    {
+        out.push(keyed(
+            "node.template",
+            "For a share `template`, build a standalone Mac app with the default AppKit renderer. Remove `renderer` from app.json and build without a collection.",
+        ));
+    }
     if exact_core_plan::show_file_required(plan) {
         let grants = manifest.as_ref().map_err(Clone::clone).and_then(|m| {
             if is_origin || gpu == Ok(true) {
@@ -959,7 +1017,7 @@ pub fn refusal_guidance<'a>(
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
     if key == "value.style.animation_timeline" {
-        return Some("On macOS, name a horizontal swipe with `-exact-drag-timeline` and use that name in `animation-timeline`, or remove the timeline to play by time.".into());
+        return Some("On macOS, use `view()` or `view(x)` to follow the element. For insets, name a `view-timeline`. To follow a scroller or horizontal swipe, use the name from `scroll-timeline` or `-exact-drag-timeline`.".into());
     }
     exact_apple_tool::admit::refusal_guidance(plan, key, sites)
 }
@@ -993,6 +1051,7 @@ pub fn declaration_range(map: &contract::SourceMap, key: &str) -> Option<exact_d
         "host.macos.collection" => exact_apple_tool::build::collection_declaration_range(map),
         "file_handlers"
         | "host.macos.workspace"
+        | "host.macos.workspace.saveButton"
         | "host.macos.workspace.rows"
         | "host.macos.manifest" => {
             let (_, bytes) = map.admitted_manifest()?;

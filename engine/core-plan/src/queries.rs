@@ -32,6 +32,24 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
     calls_command(plan, "fastSeek") || crate::native_tables::moves_audio(plan)
 }
 
+pub fn music_without_host(plan: &Plan) -> impl Iterator<Item = &'static str> + '_ {
+    let host =
+        move |name: &str| plan.module_named(name).is_none() && plan.fetch_named(name).is_none();
+    let sources = ["exactTransport", "exactMIDI"]
+        .into_iter()
+        .filter(move |&name| {
+            host(name) && plan.resources.iter().any(|r| plan.str(r.source) == name)
+        });
+    let commands = ["requestMIDIAccess", "sendMIDI"]
+        .into_iter()
+        .filter(move |&name| host(name) && any_command(plan, |c, _| c == name));
+    (!plan.sequences.is_empty())
+        .then_some("sequence")
+        .into_iter()
+        .chain(sources)
+        .chain(commands)
+}
+
 /// Whether an action writes a file of what a canvas shows with `captureScreenshot`.
 pub fn uses_canvas_capture(plan: &Plan) -> bool {
     calls_command(plan, "captureScreenshot")
@@ -177,9 +195,17 @@ pub fn hears_paste(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 
 /// Whether a handler reads the HTML of a paste. The compiler leaves the field out otherwise.
 pub fn paste_html_required(plan: &Plan) -> bool {
+    clipboard_field(plan, "html")
+}
+
+pub fn paste_items_required(plan: &Plan) -> bool {
+    clipboard_field(plan, "items")
+}
+
+fn clipboard_field(plan: &Plan, field: &str) -> bool {
     plan.types.iter().any(|t| {
         plan.str(t.name) == "ClipboardEvent"
-            && (t.fields.iter()).any(|f| plan.str(plan.field(f).name) == "html")
+            && (t.fields.iter()).any(|f| plan.str(plan.field(f).name) == field)
     })
 }
 
@@ -406,12 +432,18 @@ pub fn list_seek_required(plan: &Plan) -> bool {
     command_with(plan, "scrollIntoView", |argc| argc == 7)
 }
 
+pub fn confirms_leave(plan: &Plan) -> bool {
+    crate::binds_column(plan, PropId::ConfirmLeave as u16)
+}
+
 /// Select the Back reader from the route plan's authored bindings.
 pub fn back_guards_required(plan: &Plan) -> bool {
     plan.router.is_some()
         && plan.bindings.iter().any(|b| {
-            b.is_prop(PropId::NavigationBack)
-                && crate::native_tables::literal_string(plan, b.expr).is_none_or(|s| !s.is_empty())
+            b.is_prop(PropId::ConfirmLeave)
+                || (b.is_prop(PropId::NavigationBack)
+                    && crate::native_tables::literal_string(plan, b.expr)
+                        .is_none_or(|s| !s.is_empty()))
         })
 }
 
@@ -423,6 +455,45 @@ pub fn app_source_names(plan: &Plan) -> impl Iterator<Item = &str> {
             && plan.module_named(n).is_none()
             && !exact_plan::host_owned_source(n)
     })
+}
+
+/// The mutation and app source that a workspace Save press can request (LLP 1115.002).
+/// Staged plans must still bind the same two literal IDs to a single observable write.
+pub fn workspace_save<'a>(plan: &'a Plan, button: &str, indicator: &str) -> Option<[&'a str; 2]> {
+    let unique = |id: &str| {
+        let mut nodes = plan.nodes.iter().filter(|node| {
+            crate::node_bindings(plan, node)
+                .find(|b| b.is_prop(PropId::TestId))
+                .and_then(|b| b.direct_text(plan))
+                == Some(id)
+        });
+        let node = nodes.next()?;
+        nodes.next().is_none().then_some(node)
+    };
+    if button == indicator {
+        return None;
+    }
+    unique(indicator)?;
+    let node = unique(button)?;
+    if !crate::sites::button(plan, &node)
+        && (node.node_type != NodeType::Pressable as u8
+            || crate::node_bindings(plan, &node).any(|b| b.is_prop(PropId::Href)))
+    {
+        return None;
+    }
+    let press = node
+        .handlers
+        .iter()
+        .map(|id| plan.handler(id))
+        .find(|h| h.event == EventKind::Press)?;
+    let code = plan.read_code_at(plan.action(press.action).body);
+    let mut writes = Scan::instructions(&code.0)
+        .filter(|i| matches!(i.op, Opcode::Send | Opcode::CallActionProp));
+    let send = writes.next().filter(|i| i.op == Opcode::Send)?;
+    let mutation = plan.mutations.get(send.args[0] as usize)?;
+    let source = plan.str(StrId(send.args[1] as u32));
+    (writes.next().is_none() && app_source_names(plan).any(|name| name == source))
+        .then(|| [plan.str(mutation.name), source])
 }
 
 /// Owned list of [`app_source_names`].

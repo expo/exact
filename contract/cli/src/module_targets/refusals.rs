@@ -14,10 +14,13 @@ const APPLE_WEB_LINUX: Hosts = (
     &["ios", "macos", "web", "linux"],
     "an iOS, macOS, Linux or web",
 );
+const ALL_BUT_ANDROID: Hosts = (
+    &["ios", "macos", "web", "linux", "windows"],
+    "an iOS, macOS, Linux, Windows or web",
+);
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
-/// The hosts that know which pages are on screen.
-const PAGES: Hosts = (
+const APP_HOSTS: Hosts = (
     &["ios", "macos", "android", "linux", "windows", "web"],
     "an iOS, macOS, Android, Linux, Windows or web",
 );
@@ -33,9 +36,8 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
-        // Enable APPLE when the issuing window can answer a pending departure.
-        hosts: (&[], ""),
-        used: |plan| exact_core_plan::binds_column(plan, PropId::ConfirmLeave as u16),
+        hosts: APPLE,
+        used: exact_core_plan::confirms_leave,
         site: |sites| sites.confirm_leave,
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
     },
@@ -60,19 +62,19 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
     },
     AppleOnly {
-        hosts: APPLE_WEB_LINUX,
+        hosts: ALL_BUT_ANDROID,
         used: exact_core_plan::folder_input,
         site: |sites| sites.folder_input,
-        message: "cannot choose a folder in a file input. On Android, replace `webkitdirectory` with `multiple` so that a person can choose the files",
+        message: "cannot choose a folder in a file input. Replace `webkitdirectory` with `multiple` to choose individual files",
     },
     AppleOnly {
-        hosts: APPLE_WEB_LINUX,
+        hosts: APP_HOSTS,
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
-        message: "cannot read a computed `accept` in a file input. On Android, write one list, or put a file input with its own list in each branch of an `if`",
+        message: "cannot read a computed `accept` in a file input. Remove the file input",
     },
     AppleOnly {
-        hosts: IOS,
+        hosts: APPLE,
         used: |plan| exact_core_plan::bar_groups(plan, true),
         site: |sites| sites.compact_group,
         message: r#"cannot use toolbarPlacement="menu". Use a button with a popovertarget that opens a menu"#,
@@ -276,14 +278,14 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode` and call `blur()` from a Done button",
     },
     AppleOnly {
-        hosts: PAGES,
+        hosts: APP_HOSTS,
         used: |plan| plan.covered_slot().is_some(),
         site: |sites| sites.visit_visible,
         message: "cannot tell with `visitVisible()` whether a page is on screen. Move the task or request to the root component and compare `top(nav).name` in its `when`",
     },
     // For a child on the page, only the source map identifies its placement.
     AppleOnly {
-        hosts: PAGES,
+        hosts: APP_HOSTS,
         used: |plan| plan.component_def_timers.iter().any(|row| plan.visit_timers(row.def)),
         site: |sites| sites.page_task,
         message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`)",
@@ -382,8 +384,13 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
     let clicks = local::notification_clicks(plan);
-    let message = if clicks && !matches!(target, "ios" | "macos") {
-        format!("Remove notificationclick on {target}. Only iOS and macOS deliver reminder clicks.")
+    let actions = local::reminds_with(plan, local::REMINDER_ACTIONS);
+    let message = if actions && !matches!(target, "ios" | "macos") {
+        format!("Remove actions from scheduleLocal on {target}. Only iOS and macOS support local reminder buttons.")
+    } else if actions && !clicks {
+        "Bind notificationclick on the root to receive scheduleLocal actions.".into()
+    } else if clicks && !matches!(target, "ios" | "macos" | "web") {
+        format!("Remove notificationclick on {target}. Use tapUrl on Android and Linux. iOS, macOS and the web deliver reminder clicks.")
     } else if (clicks
         || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())
         && !plan.modules.iter().any(|m| {
@@ -397,10 +404,10 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
             local::NOTIFICATION_SHOW
         };
         format!("Use {name} with scheduleLocal in the same app.")
-    } else if !matches!(target, "ios" | "macos" | "android" | "linux")
+    } else if !matches!(target, "ios" | "macos" | "android" | "linux" | "web")
         && local::routed_reminders(plan)
     {
-        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, macOS, Android and Linux open reminder paths.")
+        format!("Remove tapUrl from scheduleLocal on {target}. Use iOS, macOS, Android, Linux or the web to open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
         let shows_at_once = matches!(target, "linux" | "web");
@@ -425,7 +432,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
             "android",
         )
     {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS and macOS. On `android`, `startVideoRecording` records with sound from start to end."));
+        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS, macOS and the web. On `android`, `startVideoRecording` records with sound from start to end."));
     }
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)
@@ -435,9 +442,6 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     if package != CLIPBOARD {
         return None;
-    }
-    if operation == local::clipboard::READ_IMAGE && !matches!(target, "ios" | "macos") {
-        return Some(local::clipboard_image_refusal(target));
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
         return Some(local::clipboard_items_refusal(target));

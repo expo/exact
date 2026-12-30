@@ -9,7 +9,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 
 data class SoundCue(val sample: Long, val atMs: Double, val gain: Double)
-data class TransportPosition(val take: Double, val timeMs: Double, val startClockMs: Double?)
+data class TransportPosition(val take: Double, val timeMs: Double, val startClockMs: Double?, val clockMs: Double)
 
 private fun <T> call(body: suspend () -> T): Result<T> {
     var reply: Result<T>? = null
@@ -32,15 +32,20 @@ fun main() {
             listOf(cue, cue.copy(gain = 1.0), half, half.copy(gain = 0.1)))
     }
     fun expect(take: Double, ms: Double, start: Double? = null) {
+        val before = System.nanoTime() / 1e6
         val position = call { transportTime(lease()) }.getOrThrow()
-        check(position == TransportPosition(take, ms, start)) { "Expected $take at $ms, got $position" }
+        check(position.clockMs in before..(System.nanoTime() / 1e6))
+        check(position == TransportPosition(take, ms, start, position.clockMs)) { "Expected $take at $ms, got $position" }
     }
 
     // Interleave a rejected replacement with a valid take still being prepared.
     AudioTrack.onWrite = { check(start(99.999).exceptionOrNull() is IllegalArgumentException) }
     val take = start().getOrThrow()
     val first = AudioTrack.latest
-    check(first.playing)
+    check(first.playing && first.frames.size == 4800)
+    val data = first.frames
+    check(data[0] == 0f && data[1] == 0.119027704f)
+    check(data[59] == 0f && data[60] == 0.75f && data[61] == -0.75f)
     first.playbackHeadPosition = -1
     expect(take, 0.0)
     first.playbackHeadPosition = 3000
@@ -66,6 +71,27 @@ fun main() {
     second.listener.onMarkerReached(second)
     expect(next, 100.0, 9000.0)
     check(second.released)
+
+    fun repeatCue(duration: Long) = call {
+        loopSounds(lease(), duration, listOf("AEA="), listOf(SoundCue(0, 0.0, 1.0)))
+    }
+    repeatCue(60000).getOrThrow()
+    val minute = AudioTrack.latest
+    check(minute.frames.size == 2880000)
+    val loop = repeatCue(100).getOrThrow()
+    check(minute.released)
+    val bar = AudioTrack.latest
+    check(bar.playing && bar.frame(4799) == 0f && bar.frame(4800) == 0.5f)
+    bar.playbackHeadPosition = 6000
+    bar.output = 10_125_000_000L to 6000L
+    expect(loop, 125.0, 10000.0)
+    check(repeatCue(60001).exceptionOrNull() is IllegalArgumentException)
+    bar.playbackHeadPosition = 12000
+    bar.output = 10_251_000_000L to 12000L
+    expect(loop, 250.0, 10000.0)
+    call { stopTransport(lease()) }.getOrThrow()
+    check(bar.released)
+    expect(0.0, 0.0)
 
     val current = start().getOrThrow()
     val old = AudioTrack.latest

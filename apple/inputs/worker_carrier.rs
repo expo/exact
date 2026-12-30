@@ -288,7 +288,12 @@ worker_ffi! {
     /// The caller exclusively owns this worker handle during the post.
     #[cfg(any(exact_page, test))]
     unsafe fn exact_worker_window_visibility(&mut session, focused: bool, hidden: bool) -> i32 {
-        match session.queue_signal(WorkerSignal::Page { focused, hidden }) {
+        match session.queue_signal(WorkerSignal::Page {
+            focused,
+            hidden,
+            #[cfg(not(exact_core_product))]
+            stop_sequence: exact_apple_session::sounds::stop_sequence(hidden),
+        }) {
             Ok(_) => 0,
             Err(error) => {
                 session.error = format!("window visibility refused ({error:?})");
@@ -391,4 +396,24 @@ pub unsafe extern "C" fn exact_worker_image_sizes_try(
             0
         }
     }
+}
+
+/// # Safety
+/// The session handle is exclusive. The immutable snapshot transfers even on queue refusal.
+#[cfg(exact_button_metrics)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_button_metrics(
+    raw: *mut c_void,
+    generation: u64,
+    context: *mut c_void,
+    measure: exact_apple_session::button_metrics::Measure,
+    symbol: Option<exact_apple_session::button_metrics::Symbol>,
+    release: unsafe extern "C" fn(*mut c_void),
+) -> bool {
+    let snapshot = exact_apple_session::button_metrics::Snapshot::take(
+        generation, context, measure, symbol, release,
+    );
+    (*raw.cast::<WorkerSession>())
+        .queue_signal(WorkerSignal::Buttons(snapshot))
+        .is_ok()
 }

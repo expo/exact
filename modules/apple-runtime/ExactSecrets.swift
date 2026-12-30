@@ -10,18 +10,25 @@ public typealias ExactSecretPrompt = (
 
 @MainActor
 public protocol ExactSecretHost: AnyObject {
-  func beginSecret(_ name: String) -> ExactSecretPrompt?
+  /// With `hold`, the prompt's context serves the name's reads until it is set to nil, and
+  /// only a name whose grant declares `hold=` accepts it.
+  func beginSecret(_ name: String, hold: Bool) -> ExactSecretPrompt?
 }
 
 extension ExactModuleContext {
-  public func beginSecret(_ name: String, for call: CallContext) throws
+  public func beginSecret(_ name: String, hold: Bool = false, for call: CallContext) throws
     -> ExactSecretPrompt
   {
-    guard let host = try sdk(call, grant: "local-auth").anchor as? any ExactSecretHost,
-      let prompt = host.beginSecret(name)
-    else {
+    guard let host = try sdk(call, grant: "local-auth").anchor as? any ExactSecretHost else {
       throw ModuleCallError.invalidArgument(
         field: "secret", detail: "Name a protected secret.keep grant of this iOS app.")
+    }
+    guard let prompt = host.beginSecret(name, hold: hold) else {
+      throw ModuleCallError.invalidArgument(
+        field: hold ? "hold" : "secret",
+        detail: hold
+          ? "Declare hold= in the secret.keep grant of this name to hold it."
+          : "Name a protected secret.keep grant of this iOS app.")
     }
     return prompt
   }

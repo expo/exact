@@ -20,6 +20,14 @@ suspend fun stopTransport(context: ExactModuleContext) = context.transport().sto
 
 suspend fun scheduleSounds(
     context: ExactModuleContext, durationMs: Long, samples: List<String>, cues: List<SoundCue>
+): Double = schedule(context, durationMs, samples, cues, loop = false)
+
+suspend fun loopSounds(
+    context: ExactModuleContext, durationMs: Long, samples: List<String>, cues: List<SoundCue>
+): Double = schedule(context, durationMs, samples, cues, loop = true)
+
+private fun schedule(
+    context: ExactModuleContext, durationMs: Long, samples: List<String>, cues: List<SoundCue>, loop: Boolean
 ): Double {
     val player = context.transport()
     val ticket = player.reserve()
@@ -35,7 +43,7 @@ suspend fun scheduleSounds(
     try {
         check(track.write(frames, 0, frames.size, AudioTrack.WRITE_BLOCKING) == frames.size)
         checkNotNull(context.androidContext)
-        return player.start(ticket, track, frames.size)
+        return player.start(ticket, track, frames.size, loop)
     } catch (error: Throwable) {
         track.release()
         throw error
@@ -43,7 +51,7 @@ suspend fun scheduleSounds(
 }
 
 private fun mix(duration: Long, samples: List<String>, cues: List<SoundCue>): FloatArray {
-    require(duration in 1..10000 && samples.size in 1..16 && cues.size in 1..128)
+    require(duration in 1..60000 && samples.size in 1..16 && cues.size in 1..128)
     require(samples.sumOf { it.length.toLong() } <= 128000)
     val bank = samples.map {
         val bytes = Base64.getDecoder().decode(it)
@@ -70,43 +78,52 @@ private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateList
     private var closed = false
     private var active: AudioTrack? = null
     private var take = 0.0
+    private var looping = false
     private var duration = 0.0
     private var startClockMs: Double? = null
 
     @Synchronized fun reserve() = ++issued
 
-    @Synchronized fun start(ticket: Long, track: AudioTrack, frames: Int): Double {
+    @Synchronized fun start(ticket: Long, track: AudioTrack, frames: Int, loop: Boolean): Double {
         check(!closed && ticket > retiredThrough)
         val main = Handler(Looper.getMainLooper())
-        track.setPlaybackPositionUpdateListener(this, main)
-        check(track.setNotificationMarkerPosition(frames) == AudioTrack.SUCCESS)
+        if (loop) {
+            check(track.setLoopPoints(0, frames, -1) == AudioTrack.SUCCESS)
+        } else {
+            track.setPlaybackPositionUpdateListener(this, main)
+            check(track.setNotificationMarkerPosition(frames) == AudioTrack.SUCCESS)
+        }
         track.play()
         retiredThrough = ticket
         active?.release()
         active = track
         take = ticket.toDouble()
+        looping = loop
         duration = frames / 48.0
         startClockMs = null
         // Look once during the take, for an app that first asks after its end.
-        main.postDelayed({ measureStart(track) }, frames / 96L)
+        if (!loop) main.postDelayed({ measureStart(track) }, frames / 96L)
         return take
     }
 
     /** When the first frame reached the output, on the clock of System.nanoTime(). */
     @Synchronized private fun measureStart(track: AudioTrack) {
-        if (active !== track) return
+        if (active !== track || (looping && startClockMs != null)) return
         val stamp = AudioTimestamp()
         // After the last frame the position stays where it is and the time runs on.
-        if (track.getTimestamp(stamp) && stamp.framePosition < duration * 48)
+        if (track.getTimestamp(stamp) && (looping || stamp.framePosition < duration * 48))
             startClockMs = stamp.nanoTime / 1e6 - stamp.framePosition / 48.0
     }
 
     @Synchronized fun position(): TransportPosition {
         val ms = active?.let {
             measureStart(it)
-            (it.playbackHeadPosition / 48.0).coerceIn(0.0, duration)
+            val head = it.playbackHeadPosition
+            if (looping) head.toUInt().toDouble() / 48.0 else (head / 48.0).coerceIn(0.0, duration)
         }
-        return TransportPosition(take = take, timeMs = ms ?: duration, startClockMs = startClockMs)
+        return TransportPosition(
+            take = take, timeMs = ms ?: duration, startClockMs = startClockMs, clockMs = System.nanoTime() / 1e6
+        )
     }
 
     override fun onPeriodicNotification(track: AudioTrack) {}
