@@ -81,12 +81,11 @@ impl Turns {
         let now: Vec<_> = look
             .0
             .iter()
-            .enumerate()
-            .map(|(i, turn)| Turn {
+            .map(|turn| Turn {
                 look: turn.clone(),
                 node: old
-                    .get(i)
-                    .filter(|old| old.look.joint == turn.joint)
+                    .iter()
+                    .find(|old| old.look.joint == turn.joint)
                     .and_then(|old| old.node),
             })
             .collect();
@@ -218,10 +217,11 @@ impl AnimationState {
 }
 
 impl Palettes {
-    /// Turns the rest pose of an instance whose clips give it none.
-    pub(super) fn turn_rest(&mut self, i: usize, phase: f32, turning: bool) {
+    /// Turns the rest pose of an instance whose clips give it none. `phase_key`
+    /// tells the phases of its interval apart, as the evaluator's does.
+    pub(super) fn turn_rest(&mut self, i: usize, phase: f32, phase_key: u32) {
         let instance = self.instances[i].as_mut().expect("live instance");
-        let key = (instance.revision, if turning { phase.to_bits() } else { 0 });
+        let key = (instance.revision, phase_key);
         let Some(record) = &self.models[instance.model].record else {
             return;
         };
@@ -248,5 +248,33 @@ impl Palettes {
             self.work.nodes += u64::from(model.node_count());
         }
         self.dirty(i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_listed_name_keeps_its_node_when_an_earlier_one_leaves() {
+        let look = |names: &[&'static str]| {
+            JointTurns(
+                names
+                    .iter()
+                    .map(|&n| JointTurn::add(n, Quat::IDENTITY))
+                    .collect(),
+            )
+        };
+        let mut turns = Turns::default();
+        let arm = exact_game_core::Entity {
+            index: 0,
+            generation: 0,
+        };
+        let key = (None, Owner::Entity(arm));
+        turns.set(key.clone(), &look(&["neck", "head"]), Tick(1), false);
+        turns.rows[0].now[1].node = Some(Some(4));
+        turns.set(key, &look(&["head", "jaw"]), Tick(2), false);
+        let nodes = turns.rows[0].now.iter().map(|turn| turn.node);
+        assert!(nodes.eq([Some(Some(4)), None]));
     }
 }

@@ -384,7 +384,7 @@ impl Palettes {
         let instance = self.instances[i].as_mut().expect("live instance");
         let Some(clips) = instance.clips else {
             if turned.is_some() {
-                self.turn_rest(i, phase, turning);
+                self.turn_rest(i, phase, if turning { phase.to_bits() } else { 0 });
             }
             return;
         };
@@ -392,14 +392,12 @@ impl Palettes {
         if instance.error[side].is_some() {
             (clocks, fraction, side) = clips.at(1.0);
         }
-        let key = (
-            instance.revision,
-            if turning {
-                phase.to_bits()
-            } else {
-                clips.phase_key(if side == 1 { 1.0 } else { phase })
-            },
-        );
+        let phase_key = if turning {
+            phase.to_bits()
+        } else {
+            clips.phase_key(if side == 1 { 1.0 } else { phase })
+        };
+        let key = (instance.revision, phase_key);
         if instance.sampled == Some(key) {
             return;
         }
@@ -409,7 +407,7 @@ impl Palettes {
         let model = record.view();
         if instance.error[side].is_some() {
             if turned.is_some() {
-                self.turn_rest(i, phase, turning);
+                self.turn_rest(i, phase, phase_key);
                 return;
             }
             instance.rows.clone_from(&self.models[instance.model].rest);

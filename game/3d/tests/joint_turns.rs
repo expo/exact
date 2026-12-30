@@ -5,6 +5,7 @@ use exact_game_asset::{skeleton::Matrix, Model};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing, ONE};
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
+use exact_game_post::ViewPost;
 use exact_game_render_core::Renderer;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
@@ -21,7 +22,10 @@ struct Control {
     absent: bool,
     clip: bool,
     held: bool,
+    /// The clip's place is taken by one the model has no motion for.
+    unknown: bool,
     second: bool,
+    shadows: bool,
 }
 components! { resources: [Control] }
 struct Scene;
@@ -39,7 +43,13 @@ impl Game for Scene {
     fn setup(w: &mut World, args: &Control) {
         w.insert_resource(*args);
         w.insert_resource(
-            Library::new(vec![Clip::build("turn", 1).finish().unwrap()], vec![]).unwrap(),
+            Library::new(
+                ["turn", "unknown"]
+                    .map(|name| Clip::build(name, 1).finish().unwrap())
+                    .into(),
+                vec![],
+            )
+            .unwrap(),
         );
         let arm = w.spawn(Transform::default());
         let mut playing = Playing::new(ClipId::of("turn"), Mode::Once);
@@ -51,14 +61,26 @@ impl Game for Scene {
         w.spawn(Transform::default());
     }
     fn tick(w: &mut World, _: &Input, _: &Control) {
+        if w.resource::<Control>().unknown {
+            let mut playing = Playing::new(ClipId::of("unknown"), Mode::Once);
+            playing.set_rate(0);
+            w.insert(arm(), playing);
+        }
         exact_game_clips::advance_into(w, &mut Vec::new());
     }
     fn present(w: &Read, p: &mut Present, _: &Settings) {
         let c = *w.resource::<Control>();
         let library = w.resource::<Library>();
         p.global(|out| {
-            out.instance("sun")
-                .look(exact_game_3d::Sun::new(Vec3::new(-0.7, -0.3, -1.0), 1000.0));
+            out.instance("sun").look(
+                exact_game_3d::Sun::new(Vec3::new(-0.7, -0.3, -1.0), 1000.0).shadows(c.shadows),
+            );
+            if c.shadows {
+                out.instance("receiver").look(exact_game_3d::Solid::new(
+                    exact_game_3d::ShapeId(0),
+                    exact_game_3d::MaterialId(0),
+                ));
+            }
         });
         p.each::<Transform>(w, |e, _, out| {
             out.look(ModelLook::of(Model(1 + u64::from(c.second))));
@@ -105,6 +127,11 @@ impl Game for Scene {
             },
             Lens::orthographic(3.0),
         ));
+        // Brings the sun into range, so a shadow shows on what it lights.
+        v.post(exact_game_post::Grade {
+            exposure: -8.0,
+            ..Default::default()
+        });
     }
 }
 fn arm() -> Entity {
@@ -126,7 +153,10 @@ impl Run {
         Self::with(control, vec![(1, animation_scene::record())], true)
     }
     fn with(control: Control, records: Vec<(u64, Vec<u8>)>, enabled: bool) -> Self {
-        let args = animation_scene::Args::default();
+        let args = animation_scene::Args {
+            shadows: control.shadows,
+            ..Default::default()
+        };
         let (renderer, state, refused) = animation_scene::renderer_prepared::<false, true>(
             args,
             records,
@@ -273,6 +303,44 @@ fn turns_of_one_joint_apply_in_order_and_mix_once() {
     run.change(|c| (c.shoulder, c.again) = (0.4, 0.4));
     run.is(0.5, [0.4; 2]);
     run.is(1.0, [0.8; 2]);
+}
+
+#[test]
+fn turns_of_one_joint_about_different_axes_keep_their_order() {
+    let mut run = Run::new(Control {
+        tilt: FRAC_PI_2,
+        again: FRAC_PI_2,
+        ..listed()
+    });
+    // The second turn is about the axes the first one leaves: it takes the arm to
+    // the joint's own +Y, which the tilt has lifted to the model's Z.
+    let lifted = |run: &Run, phase| {
+        let shoulder = run.node(phase, 0);
+        let along = [0, 1, 2].map(|row| shoulder.0[row][0]);
+        assert!(
+            along[0].abs() < 1e-3 && along[1].abs() < 1e-3 && (along[2] - 1.0).abs() < 1e-3,
+            "phase {phase}: {along:?}"
+        );
+    };
+    lifted(&run, 1.0);
+    run.change(|c| (c.tilt, c.again) = (0.0, 0.0));
+    lifted(&run, 0.0);
+}
+
+#[test]
+fn a_held_turn_over_a_clip_the_model_lacks_starts_from_rest() {
+    for phases in [[0.0, 1.0], [1.0, 0.0]] {
+        let mut run = Run::new(Control {
+            shoulder: 0.3,
+            ..held()
+        });
+        run.change(|c| c.unknown = true);
+        for phase in phases {
+            let clip = if phase < 1.0 { FRAC_PI_2 } else { 0.0 };
+            run.is(phase, [clip + 0.3; 2]);
+        }
+        assert_eq!(run.rejected(), ["A-animate-clip"]);
+    }
 }
 
 #[test]
@@ -426,22 +494,36 @@ fn joint_turns_are_refused_after_registration() {
     Run::new(listed()).state.joint_turns();
 }
 
+/// The arm as drawn at the end of its first tick.
+fn picture(control: Control) -> Vec<u8> {
+    let mut gpu = device::device().expect("animation needs an adapter");
+    let frame = Run::new(control).draw(1.0);
+    device::draw(&mut gpu, &[frame]).remove(0)
+}
+fn differs(a: &[u8], b: &[u8], at: usize) -> bool {
+    a[at].abs_diff(b[at]) > 2
+}
+
 #[test]
 #[ignore = "animation device laws run hourly"]
-fn a_turned_arm_draws_as_the_clip_that_ends_there() {
-    let picture = |control| {
-        let mut gpu = device::device().expect("animation needs an adapter");
-        let mut run = Run::new(control);
-        let frame = run.draw(1.0);
-        device::draw(&mut gpu, &[frame]).remove(0)
-    };
-    let rest = picture(listed());
-    let clip = picture(held());
-    let turned = picture(Control {
+fn a_turned_arm_and_its_shadow_draw_as_the_clip_that_ends_there() {
+    let turned = Control {
         shoulder: FRAC_PI_2,
         ..listed()
+    };
+    let [plain, shadowed] = [false, true].map(|shadows| {
+        [listed(), held(), turned].map(|control| picture(Control { shadows, ..control }))
     });
-    let apart = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 2).count();
-    assert!(apart(&rest, &clip) > 100);
-    assert_eq!(apart(&turned, &clip), 0);
+    for [rest, clip, turned] in [&plain, &shadowed] {
+        let bytes = 0..rest.len();
+        assert!(bytes.clone().filter(|&at| differs(rest, clip, at)).count() > 100);
+        assert_eq!(bytes.filter(|&at| differs(turned, clip, at)).count(), 0);
+    }
+    // Of the receiver that neither pose covers, the turn lights what the arm
+    // shadowed at rest.
+    let lit = (0..shadowed[0].len())
+        .filter(|&at| plain[0][at] == 0 && plain[2][at] == 0)
+        .filter(|&at| shadowed[0][at] + 2 < shadowed[2][at])
+        .count();
+    assert!(lit > 100, "the shadow kept the rest pose: {lit}");
 }
