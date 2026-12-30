@@ -44,7 +44,8 @@ public func inspectProbeFields() -> String {
 
 @MainActor public final class ProbeModule: ExactModule {
   public func describe(context: CallContext, args: LocalProbe_DescribeArgs) async throws -> String {
-    self.context.developmentDataDirectory?.path ?? inspectProbeFields()
+    precondition(self.context.previewDatabase == nil)
+    return self.context.developmentDataDirectory?.path ?? inspectProbeFields()
   }
 }
 "#;
@@ -66,7 +67,7 @@ component App:
   view:
     button "Go" press=run
 
-preview "Sample"(setup="probe/seed"):
+preview "Sample"(setup="probe/seed:memory"):
   App()
 "#,
     )

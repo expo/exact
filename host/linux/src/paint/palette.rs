@@ -75,7 +75,7 @@ impl Palette {
         companion: &TerminalCompanion,
         node: Option<u32>,
     ) -> Self {
-        if companion.scopes.is_none() {
+        if !companion.has_colour_scopes() {
             return self;
         }
         let path: Vec<_> = std::iter::successors(node, |&id| scene.parent(id)).collect();

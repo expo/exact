@@ -119,6 +119,9 @@ base64 = "0.23"
 [target.'cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_core_dynamic, exact_restoration_state)))'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }
 
+[target.'cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_app_calls)))'.dependencies]
+exact-slab = { path = "../../app-library/slab", features = ["plan"] }
+
 [target.'cfg(not(exact_core_no_std))'.dependencies]
 exact-engine-api = { path = "../api" }
 exact-scene = { path = "../../scene" }

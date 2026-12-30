@@ -1274,16 +1274,31 @@ fn page_menu() {
     .unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"name":"Repro","app":{"id":"com.example.repro","name":"Repro"}}"#,
+        r#"{"name":"PageMenu","app":{"id":"com.example.repro","name":"PageMenu"}}"#,
     )
     .unwrap();
     let home = build_window_fixture(
         app.path(),
         &workspace_root().join("target/macos-page-menu"),
-        "Repro",
+        "PageMenu",
         include_str!("PageMenuWindow.swift"),
         WindowMode::Visible,
     );
-    run_window(&home, "Repro", ["--exact-background"]);
-    run_window(&home, "Repro", []);
+    run_window(&home, "PageMenu", ["--exact-background"]);
+    let result = super::launch_window(home.path(), "PageMenu", []);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{stderr}");
+    let warnings: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("exact-macos: using a popover because "))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            r#"Card Options → Autoplay has multiple images. Use role="menuitemcheckbox" and aria-checked for the checkmark."#,
+            "Blocked → Closed cannot open its menu.",
+            "Details → Keep this explanation is custom content. Use a button for a menu item.",
+        ],
+        "{stderr}"
+    );
 }
