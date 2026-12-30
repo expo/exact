@@ -696,14 +696,7 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
-/// Whether `b` can say no more than that root tabs may be a sidebar. A host without one draws the
-/// row where it is written.
-pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
-    b.is_prop(PropId::ToolbarPlacement)
-        && crate::literal_values(plan, b).is_some_and(|all| {
-            (all.iter()).all(|v| matches!(v.as_str(), Some("" | "sidebar-adaptable")))
-        })
-}
+pub use literals::optional_sidebar;
 
 fn generated_delete(plan: &Plan, b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::SwipeTrailing) && swipe_group(plan, b).is_none()

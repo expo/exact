@@ -282,8 +282,6 @@ impl Value {
             .any(|f| plan.str(plan.field(f).name).as_bytes() == bytes)
     }
 
-    const BATCH: usize = 16;
-
     fn conforms_finite(&self, plan: &Plan, ty: TypesId, finite: bool) -> bool {
         let row = plan.type_(ty);
         match (row.kind, self) {
@@ -302,6 +300,9 @@ impl Value {
                     return false;
                 }
                 let elem_row = plan.type_(e);
+                if items.is_empty() {
+                    return true;
+                }
                 match elem_row.kind {
                     TypeKind::Number => items
                         .iter()
@@ -310,9 +311,9 @@ impl Value {
                     TypeKind::String if elem_row.fields.is_empty() => {
                         items.iter().all(Value::is_str)
                     }
-                    TypeKind::Record if items.len() >= 4 => items
-                        .chunks(Self::BATCH)
-                        .all(|batch| Self::records(plan, elem_row.fields, finite, batch.iter())),
+                    TypeKind::Record if items.len() >= 2 => {
+                        Self::record_list(plan, elem_row.fields, finite, items)
+                    }
                     _ => items.iter().all(|v| v.conforms_finite(plan, e, finite)),
                 }
             }),
@@ -326,76 +327,6 @@ impl Value {
             }
             _ => false,
         }
-    }
-
-    // Check a column at a time so nested records share the same field lookups
-    // as their parents. Blocking by row count bounds scratch space at any width.
-    fn records<'a>(
-        plan: &Plan,
-        fields: FieldsRange,
-        finite: bool,
-        batch: impl Iterator<Item = &'a Value>,
-    ) -> bool {
-        let mut rows: [&[Value]; Self::BATCH] = [&[]; Self::BATCH];
-        let mut len = 0;
-        for v in batch {
-            let Value::Record(row) = v else { return false };
-            if row.len() != fields.len as usize {
-                return false;
-            }
-            rows[len] = row;
-            len += 1;
-        }
-        Self::columns(plan, fields, finite, &rows[..len])
-    }
-
-    fn columns(plan: &Plan, fields: FieldsRange, finite: bool, rows: &[&[Value]]) -> bool {
-        fields.iter().enumerate().all(|(i, f)| {
-            let id = plan.field(f).ty;
-            let ty = plan.type_(id);
-            let mut column = rows.iter().map(|row| &row[i]);
-            match ty.kind {
-                TypeKind::Number => {
-                    column.all(|v| matches!(v, Value::Number(n) if !finite || n.is_finite()))
-                }
-                TypeKind::Bool => column.all(|v| matches!(v, Value::Bool(_))),
-                TypeKind::String => {
-                    column.all(|v| v.is_str() && v.conforms_string(plan, ty.fields))
-                }
-                TypeKind::Record => Self::records(plan, ty.fields, finite, column),
-                TypeKind::List => {
-                    // Consecutive rows can share a whole list. The column fixes the
-                    // type, including the bound, and the batch keeps each list live.
-                    let mut last = None;
-                    column.all(|v| {
-                        let Value::List(items) = v else { return false };
-                        if last.is_some_and(|prior| Items::ptr_eq(prior, items)) {
-                            return true;
-                        }
-                        last = Some(items);
-                        v.conforms_finite(plan, id, finite)
-                    })
-                }
-                TypeKind::Option => {
-                    let elem = ty.elem.map(|e| plan.type_(e));
-                    column.all(|v| match v {
-                        Value::Option(None) => true,
-                        Value::Option(Some(v)) => match &elem {
-                            Some(t) if t.kind == TypeKind::Number => {
-                                matches!(&**v, Value::Number(n) if !finite || n.is_finite())
-                            }
-                            Some(t) if t.kind == TypeKind::Bool => matches!(&**v, Value::Bool(_)),
-                            Some(t) if t.kind == TypeKind::String => {
-                                v.is_str() && v.conforms_string(plan, t.fields)
-                            }
-                            _ => ty.elem.is_some_and(|e| v.conforms_finite(plan, e, finite)),
-                        },
-                        _ => false,
-                    })
-                }
-                _ => column.all(|v| v.conforms_finite(plan, id, finite)),
-            }
-        })
     }
 
     /// Bump when the canonical bytes or their interpretation change.
@@ -654,6 +585,7 @@ impl Value {
     }
 }
 
+mod records;
 mod replies;
 pub use replies::ReplyDecoder;
 

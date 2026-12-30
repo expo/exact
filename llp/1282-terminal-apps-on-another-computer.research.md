@@ -23,10 +23,10 @@ The full-screen writer sends the cells that changed. Measured at 120 by 40 cells
 
 Single updates are medians. The harness has no live agent, so its real screen was given a test session that streams four words at a time from a list of twenty.
 
-Two habits of the writer cause most of the bytes:
+Two habits of the writer caused most of the bytes:
 
 - **Scrolling rewrites the pane.** The writer compares each cell with the one that was in the same place. After a scroll, nearly every cell differs.
-- **An inline region that grows is erased and redrawn.** This happened in 33 of the 200 batches, once for each new line, and made up 68% of the bytes. The cost rises with the length of the answer.
+- **An inline region that grows is erased and redrawn.** This happened in 33 of the 200 batches, once for each new line, and made up 68% of the bytes. The cost rises with the length of the answer. [1282.000 D2](1282.000-terminal-output-and-typed-keys.rfc.md#d2-keep-the-rows-of-an-inline-region-that-grows) ends this.
 
 `ssh -C` removes about a third. OpenSSH 10.6 stopped matching repeated text and only shortens common bytes, so a row that is sent again costs nearly as much as the first time. With 10.6 on both ends, the scrolling frames shrank by 36% and the streamed text by 37%.
 

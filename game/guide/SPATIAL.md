@@ -880,6 +880,16 @@ assert!(!animation.assets().ready(STAGE));
 
 The loop that calls `step` needs the `Renderer`, so this is for a host that owns one. A host that keeps a `Session` calls `Session::reserve`, `load_model`, `step_model` and `unload_model` instead. The web host does this for a game, and an app [loads a model with one call](WEB.md#load-a-model-into-a-running-world).
 
+If you mount a native Rust `HostedWorld`, give it the `Uploads` returned by `session.reserve` before mounting it. Use the mount’s `notices.wake()` so a request can wake a resting world. Hand the returned handle to your upload worker. For example, call `let models = world.models(uploads, notices.wake())?;` once, then `let shown = models.load_model("stage", fox.bundle()?)?;` on the worker. To clear the preview, call `models.unload_model("stage")`.
+
+The worker can call `shown.recv()` for the result. Never wait on the frame or UI thread. One request can wait for the next frame. Once the frame thread takes it, another can replace it. The receiver reports a refusal or a boolean when the world encodes the picture, before the mount presents it. Closing the world disconnects outstanding receivers. The model survives hiding and device loss while the world lives. Native Contract apps cannot yet send these requests.
+
+Run the [native preview check](../3d/tests/late_models/places.rs) on a machine with a GPU.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-game-3d --test suite native_world_steps_uploads_and_restores_before_drawing
+```
+
 ## Pack static meshes for delivery
 
 If a game embeds many rigid models, try packing each bake separately. Lantern Isle's crate has 1,008 vertices but only 15 distinct values on each position axis. The [runnable example](../asset-bake/tests/models/packing.rs) reduces its 42,600-byte bake to 10,132 bytes before compression. Run it from the repository root to compare every restored byte with the glTF bake.

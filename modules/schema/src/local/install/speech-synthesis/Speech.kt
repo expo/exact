@@ -327,7 +327,11 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
     }
 
     fun stop(id: String? = null) {
-        if (id != null && (state.utterance != id || id !in pending)) return
+        if (id != null) {
+            val active = state.utterance.takeIf { it in pending }
+            val head = active ?: pending.entries.firstOrNull { !it.value.began }?.key
+            if (id != head) return
+        }
         if (initializing.isNotEmpty()) ready(TextToSpeech.ERROR)
         if (pending.isNotEmpty()) {
             for ((id, request) in pending.toList()) {

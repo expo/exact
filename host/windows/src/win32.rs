@@ -73,8 +73,12 @@ pub mod resident;
 mod shape;
 #[cfg(feature = "modules")]
 pub use shape::{app_window, hold_shape, shaped};
+#[cfg(feature = "tray")]
+pub(crate) mod popover;
 #[cfg(feature = "shell")]
 pub mod shell;
+#[cfg(feature = "custom-sidebar")]
+pub(super) mod sidebar;
 #[cfg(feature = "system-theme")]
 mod theme;
 #[cfg(feature = "tray")]
@@ -105,6 +109,17 @@ mod transport;
 #[cfg(feature = "semantics")]
 pub(crate) mod tree;
 const INITIAL: (i32, i32) = (640, 480);
+
+#[cfg(any(feature = "custom-sidebar", feature = "titlebar"))]
+pub(crate) unsafe fn extend_frame(hwnd: HWND, (left, top): (i32, i32)) -> bool {
+    use windows_sys::Win32::{Graphics::Dwm::DwmExtendFrameIntoClientArea, UI::Controls::MARGINS};
+    let margins = MARGINS {
+        cxLeftWidth: left,
+        cyTopHeight: top,
+        ..Default::default()
+    };
+    DwmExtendFrameIntoClientArea(hwnd, &margins) >= 0
+}
 
 #[cfg(any(feature = "appearance", feature = "titlebar"))]
 pub(crate) fn high_contrast() -> bool {
@@ -347,6 +362,8 @@ struct Port {
     frames: frames::Frames,
     #[cfg(feature = "hints")]
     hint: hints::Tooltip,
+    #[cfg(feature = "custom-sidebar")]
+    sidebar: Box<sidebar::Sidebar>,
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -481,11 +498,13 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     }
     .then(crate::titlebar::Cutout::default);
     #[cfg(all(feature = "titlebar", not(feature = "warp")))]
-    if let Some(cutout) = cutout.clone() {
+    let _titlebar = if let Some(cutout) = cutout.clone() {
         let shown = targets.watch_buttons();
         let draggable = move |x, y| !shown.covers(x, y);
-        crate::titlebar::TitleBar::install(hwnd, cutout, draggable)?;
-    }
+        Some(crate::titlebar::TitleBar::install(hwnd, cutout, draggable)?)
+    } else {
+        None
+    };
     let size = client_size(hwnd)?;
     #[cfg(feature = "player")]
     if C::TEXT_EXPORT {
@@ -548,6 +567,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         frames: frames::Frames::new(app.calls.web().cloned(), tx.clone(), targets.clone()),
         #[cfg(feature = "hints")]
         hint: Default::default(),
+        #[cfg(feature = "custom-sidebar")]
+        sidebar: Box::new(sidebar::Sidebar::new(
+            hwnd,
+            #[cfg(all(feature = "titlebar", not(feature = "warp")))]
+            _titlebar,
+        )),
         hwnd,
         targets: targets.clone(),
         tx,
@@ -734,6 +759,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if hwnd == (*sender).hwnd {
         (*sender).points(message);
     }
+    #[cfg(feature = "custom-sidebar")]
+    if hwnd == (*sender).hwnd {
+        if let Some(result) = (*sender).sidebar.handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
+    }
     #[cfg(feature = "shell")]
     if hwnd == (*sender).hwnd {
         if let Some(result) = shell::handle(&*sender, message, wparam, lparam) {
@@ -858,6 +889,15 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             if foreground() {
                 event.press = Some(targets.copies.lock().unwrap().interval());
             }
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }
+        return 0;
+    }
+    #[cfg(feature = "tray")]
+    if message == popover::CHANGED {
+        if let Some(event) = popover::show(hwnd, &targets, foreground) {
             if let Err(TrySendError::Full(_)) = tx.try_send(event) {
                 PostQuitMessage(2);
             }
