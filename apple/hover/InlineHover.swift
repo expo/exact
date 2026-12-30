@@ -88,24 +88,21 @@ extension SessionView {
     let regions = over ? parts(label) : []
     let hit = regions.first { $0.0.contains(point) }
     let next = hit.map { hovered(snapshot, $0.1, in: paragraph) } ?? []
-    func box(_ id: UInt32, _ line: CGRect?) -> CGRect? {
+    func box(_ id: UInt32) -> CGRect? {
       let all = over ? regions : parts(label)
       let own = all.filter { hovered(snapshot, $0.1, in: paragraph).contains(id) }.map(\.0)
-      // At exit the pointer can be on the next word or outside the paragraph.
-      guard let line = line ?? own.min(by: { abs($0.midY - point.y) < abs($1.midY - point.y) })
-      else { return nil }
-      return lineBox(own, line, snapshot, id)
+      return lineBox(own, point, snapshot, id)
     }
     for id in sample.shown.reversed() where !next.contains(id) {
       if let view = views[id] {
-        let value = hoverPointer(self, view, sample, box(id, nil), "")
+        let value = hoverPointer(self, view, sample, box(id), "")
         deliverHover(view, entered: false, value)
       }
     }
     sample.shown = next.filter { id in
       if sample.shown.contains(id) { return true }
       guard let view = views[id] else { return false }
-      let value = hoverEntry(view, label, sample, box(id, hit?.0))
+      let value = hoverEntry(view, label, sample, box(id))
       return deliverHover(view, entered: true, value)
     }
   }

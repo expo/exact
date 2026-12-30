@@ -2575,6 +2575,8 @@ component App:
 
 The offsets start just inside the row's border. The target is the row's ID, even over its label. A leave without a position gives zero for both offsets and both client coordinates. The [pointer fields](contract-grammar.md#pointer) describe what each host sends.
 
+On iPadOS, when an inline `text` wraps, the offsets start inside the border on the line under the pointer. Where the border stops at a line break, the next line starts at offset zero. Over a letter, `e.characterRange` counts from the start of the paragraph, even when the word has its own `press` action.
+
 On the web, iOS, macOS and Linux, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
 
 ```contract

@@ -252,13 +252,16 @@ private final class HoverSample: UIEvent {
 
   private func point() {
     let pad = view("pad")
-    guard let host, let pointer = pad.gestureRecognizers?.first(where: { $0 is SceneHover }) else {
+    guard let host,
+      let pointer = pad.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover
+    else {
       check(false, "no hover recognizer on the pad")
       return finish()
     }
+    var owner = pad
     var at = CGPoint(x: 30, y: 25)
     var state = UIGestureRecognizer.State.began
-    let place: @convention(block) (AnyObject, UIView?) -> CGPoint = { pad.convert(at, to: $1) }
+    let place: @convention(block) (AnyObject, UIView?) -> CGPoint = { owner.convert(at, to: $1) }
     let phase: @convention(block) (AnyObject) -> Int = { _ in state.rawValue }
     let keys: @convention(block) (AnyObject) -> Int = { _ in UIKeyModifierFlags.shift.rawValue }
     let buttons: @convention(block) (AnyObject) -> UInt = { _ in 1 }
@@ -281,17 +284,59 @@ private final class HoverSample: UIEvent {
         next()
       }
     }
+    // A control covers both lines. The pointer measures from the fill in its own line.
+    func command() {
+      let text = label("link")
+      let fills = red("link")
+      guard fills.count == 2, let control = text.subviews.first(where: { $0 is InlineControl }),
+        let sample = control.gestureRecognizers?.first(where: { $0 is SceneHover })
+      else {
+        check(false, "no wrapped control with a hover recognizer")
+        return finish()
+      }
+      owner = text
+      func cross(_ line: Int, _ inside: Bool, _ next: @escaping () -> Void) {
+        let fill = fills[line]
+        at = CGPoint(x: inside ? fill.minX + 10 : fill.maxX + 8, y: fill.midY)
+        state = inside ? .began : .ended
+        host.perform(NSSelectorFromString("hoverChanged:"), with: sample)
+        self.wait(self.label("pointer").text?.hasPrefix("\(inside) command ") == true) {
+          let fields = self.crossing().split(separator: " ")
+          self.check(
+            fields.count == 12 && fields[1] == "command"
+              && self.near(Double(fields[4]) ?? -1, at.x - fill.minX)
+              && self.near(Double(fields[5]) ?? -1, at.y - fill.minY)
+              && fields[10] == (inside ? (line == 0 ? "4" : "17") : "-1"),
+            "line \(line) at \(at) in \(fill) gave \(fields)")
+          next()
+        }
+      }
+      cross(0, true) { cross(0, false) { cross(1, true) { cross(1, false) { self.finish() } } } }
+    }
     func report(_ inside: Bool) -> String {
       let client = pad.convert(at, to: host)
       return
         "\(inside) pad pen true \(Int(at.x) - 4) \(Int(at.y) - 4) \(Int(client.x)) \(Int(client.y)) 1 0.5 -1 0"
     }
+    at.x = .nan
+    for box in ["", "4,5,80,40,1"] {
+      check(
+        hoverPointer(host, pad, pointer, nil, box) == box,
+        "a nonfinite point produced a pointer sample")
+    }
+    at.x = 30
     send(.began, report(true)) {
       at.x = 105
       send(.ended, report(false)) {
         at.x = 20
         send(.began, report(true)) {
-          send(.cancelled, "false pad mouse false 0 0 0 0 0 0 -1 0") { self.finish() }
+          send(.cancelled, "false pad mouse false 0 0 0 0 0 0 -1 0") {
+            at.x = 30
+            send(.began, report(true)) {
+              at.x = .nan
+              send(.ended, "false pad mouse false 0 0 0 0 0 0 -1 0", command)
+            }
+          }
         }
       }
     }

@@ -17,11 +17,12 @@ func inlineTextType(_ host: SessionView, _ node: ExactSceneNode, _ type: UIView.
 @MainActor func inlineBox(
   _ host: SessionView, _ view: UIView, _ pointer: UIGestureRecognizer
 ) -> CGRect? {
-  let point = pointer.location(in: view)
-  guard let control = view as? InlineControl,
-    let line = control.fragments.first(where: { $0.contains(point) })
-  else { return nil }
-  return lineBox(control.fragments, line, host.snapshot, UInt32(control.tag))
+  guard let control = view as? InlineControl else { return nil }
+  return lineBox(control.fragments, pointer.location(in: view), host.snapshot, UInt32(control.tag))
+}
+
+@MainActor func hoverParagraph(_ owner: UIView) -> UIView {
+  (owner as? InlineControl)?.paragraph ?? owner
 }
 
 /// Keeps the touch point of a control in a paragraph. Its frame also spans words between the lines
@@ -33,9 +34,14 @@ func inlineTextType(_ host: SessionView, _ node: ExactSceneNode, _ type: UIView.
 }
 
 /// The box of an inline element in one line, from its parts, with its border above and below.
-@MainActor func lineBox(_ parts: [CGRect], _ line: CGRect, _ scene: Snapshot?, _ id: UInt32)
-  -> CGRect
+@MainActor func lineBox(_ parts: [CGRect], _ point: CGPoint, _ scene: Snapshot?, _ id: UInt32)
+  -> CGRect?
 {
+  // On exit the point can be outside the paragraph or on the next word.
+  guard
+    let line = parts.first(where: { $0.contains(point) })
+      ?? parts.min(by: { abs($0.midY - point.y) < abs($1.midY - point.y) })
+  else { return nil }
   let near = parts.filter { $0.minY < line.maxY && $0.maxY > line.minY }
   var box = near.reduce(CGRect.null) { $0.union($1) }
   if let edges: ExactScenePaint = scene?.row(id, .paint) {

@@ -14,7 +14,14 @@ import UIKit
   let edge: ExactScenePaint? = host.snapshot?.row(UInt32(view.tag), .paint)
   let part = region()
   let origin = part?.origin ?? .zero
-  let x = point.x - origin.x - CGFloat(edge?.left ?? 0)
+  let paragraph = hoverParagraph(owner)
+  var left = CGFloat(edge?.left ?? 0)
+  if left > 0, let part, let label = paragraph as? UILabel,
+    !inlineLeftBorder(label, UInt32(view.tag), owner.convert(part, to: label))
+  {
+    left = 0
+  }
+  let x = point.x - origin.x - left
   let y = point.y - origin.y - CGFloat(edge?.top ?? 0)
   var flags = 0
   for (bit, key) in [UIKeyModifierFlags.shift, .control, .alternate, .command].enumerated()
@@ -24,8 +31,12 @@ import UIKit
   let buttons = sample.buttonMask.rawValue & 0xffff
   let pressure = buttons == 0 ? 0 : 0.5
   let position = "\(x),\(y),\(client.x),\(client.y)"
-  let character = part?.contains(point) == false ? "" : characterRange(owner, point)
+  let character =
+    part?.contains(point) == false
+    ? "" : characterRange(paragraph, owner.convert(point, to: paragraph))
   return "\(box)|\(position),\(pressure),\(buttons),\(flags)" + character
 }
 
 @MainActor private func characterRange(_: some UIView, _: CGPoint) -> String { "" }
+@MainActor private func hoverParagraph<T: UIView>(_ view: T) -> UIView { view }
+@MainActor private func inlineLeftBorder(_: some UIView, _: UInt32, _: CGRect) -> Bool { true }

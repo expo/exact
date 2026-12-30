@@ -40,14 +40,15 @@ final class InlinePill: NSObject {
   }
 #endif
 
-/// Fills each pill around its font's ascent and descent, as CSS sizes the content area of an inline
-/// box. Leading, an ellipsis and the white space at the end of a wrapped line stay clear. `offset`
-/// moves the text to the pixel grid.
-@MainActor func drawInlinePills(_ label: PlainTypographyLabel, _ offset: CGFloat) {
-  guard let text = label.attributedText, let context = UIGraphicsGetCurrentContext()
-  else { return }
+private typealias InlineFragment = (pill: InlinePill, rect: CGRect, rtl: Bool)
+
+/// A break or an ellipsis slices the box. Only its two ends have a side border.
+@MainActor private func inlineParts(
+  _ label: UILabel, _ visit: (InlineFragment, Bool, Bool) -> Void
+) {
+  guard let text = label.attributedText else { return }
   var layout: SelectionLayout?
-  var parts: [(pill: InlinePill, rect: CGRect, rtl: Bool)] = []
+  var parts: [InlineFragment] = []
   var ends: [UInt32: (first: Int, last: Int?)] = [:]
   text.enumerateAttribute(inlinePillKey, in: NSRange(location: 0, length: text.length)) {
     value, range, _ in
@@ -73,14 +74,33 @@ final class InlinePill: NSObject {
     // An element that goes on after the visible text has no end to show.
     if !held.shows(NSMaxRange(range) - 1) { ends[pill.id]?.last = nil }
   }
-  let scale = max(1, label.traitCollection.displayScale)
   for (i, part) in parts.enumerated() {
+    let (first, last) = (ends[part.pill.id]?.first == i, ends[part.pill.id]?.last == i)
+    let (left, right) = part.rtl ? (last, first) : (first, last)
+    visit(part, left, right)
+  }
+}
+
+@MainActor func inlineLeftBorder(_ label: UILabel, _ id: UInt32, _ box: CGRect) -> Bool {
+  var found = false
+  inlineParts(label) { part, left, _ in
+    if left && part.pill.id == id && part.rect.contains(CGPoint(x: box.minX, y: box.midY)) {
+      found = true
+    }
+  }
+  return found
+}
+
+/// Fills each pill around its font's ascent and descent, as CSS sizes the content area of an inline
+/// box. Leading, an ellipsis and the white space at the end of a wrapped line stay clear. `offset`
+/// moves the text to the pixel grid.
+@MainActor func drawInlinePills(_ label: PlainTypographyLabel, _ offset: CGFloat) {
+  guard let context = UIGraphicsGetCurrentContext() else { return }
+  let scale = max(1, label.traitCollection.displayScale)
+  inlineParts(label) { part, left, right in
     // Whole pixels keep the edges sharp.
     let x = (part.rect.minX * scale).rounded()
     let y = ((part.rect.minY + offset) * scale).rounded()
-    // A break or an ellipsis slices the box, so only its two ends are round and have an edge.
-    let (first, last) = (ends[part.pill.id]?.first == i, ends[part.pill.id]?.last == i)
-    let (left, right) = part.rtl ? (last, first) : (first, last)
     var widths = part.pill.widths
     if !left { widths[3] = 0 }
     if !right { widths[1] = 0 }

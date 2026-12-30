@@ -53,6 +53,10 @@ component App:
         text "Run "
         text "exact check and build" font-family="monospace" font-size=13 background-color="#ff0000" border="2px solid #0000ff" border-radius=4 padding-left=6 padding-right=10 hover=hear
         text " now"
+      text testId="link" width=150:
+        text "Run "
+        text "exact check and build" font-family="monospace" font-size=13 background-color="#ff0000" border="2px solid #0000ff" border-radius=4 padding-left=6 padding-right=10 id="command" role="button" press=tap hover=point
+        text " now"
       text testId="icon":
         text "Uses "
         text background-color="#ff0000" padding="0 4px":
