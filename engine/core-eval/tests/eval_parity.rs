@@ -534,6 +534,29 @@ fn a_filter_copies_the_kept_prefix_only_at_the_first_rejection() {
     assert_eq!(many, one);
 }
 
+/// The list is the only allocation: short pieces stand in their values, and a text without the
+/// separator is the piece itself. An empty text has no pieces under an empty separator.
+#[test]
+fn a_split_allocates_only_its_list() {
+    let (plan, s0, s1) = test_plan();
+    let mut a = Asm::new();
+    a.load_slot(s0).load_slot(s1).call(Stdlib::Split);
+    let steps = lower(&a.finish()).unwrap();
+    let split = |text: &str, separator: &str| {
+        let mut scope = TestScope::new(vec![Value::str(text), Value::str(separator)]);
+        allocations::measure(|| run(&steps, &plan, &mut scope).unwrap())
+    };
+    let whole = "a text too long to stand in its value";
+    let (value, one, _, _) = split(whole, "\n");
+    assert_eq!(value, Value::list(vec![Value::str(whole)]));
+    let (value, many, _, _) = split(&"line\n".repeat(63), "\n");
+    let mut lines = vec![Value::str("line"); 63];
+    lines.push(Value::str(""));
+    assert_eq!(value, Value::list(lines));
+    assert_eq!(many, one);
+    assert_eq!(split("", "").0, Value::list(vec![]));
+}
+
 #[test]
 fn field_callbacks_share_the_native_loop_and_preserve_traps() {
     let plan = contract::compile(

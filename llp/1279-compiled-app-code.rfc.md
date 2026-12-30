@@ -111,6 +111,7 @@ typedef struct {
 
 **A function is called directly.** The build generates its C declaration and a typed import for `app.ts`. It takes records and
 views. It returns a value of fixed size, a borrowed `exact_view` for a `Table<T>` (released once through `drop_view` when the JavaScript handle is collected), or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
+Its time does not count towards the two seconds after which Ibex stops an endless loop of `app.ts`.
 Two threads can call it at once, so it keeps nothing between calls. A number other than 0 as its result code becomes an exception in TypeScript.
 On macOS, iOS, Android, Linux, Windows, and the web, direct functions come from `app.rs` only (`app.c`, `app.swift`, and `app.kt` beside an `app.ts` that imports `"exact:app"` or `"exact:table"` are refused): record types are declared once in `app.contract` (or a file it `use`s), `app.rs` exports direct functions through `exact_app::export!(App: ...; fn_name)` (or `exact_app::export!(direct: fn_name)`) taking `Rows<'_, R>` (borrowed for the call) or owned `Table<R>` (reusing the reference count in O(1) when passed back from the same library) and returning scalars, fixed-size records, or `Table<R>`, and `app.ts` imports them from `"exact:app"` alongside `"exact:table"` (re-entering the same table constructor from a row getter on native hosts throws an error). Direct entry validates the IBSL v1 header, schema hash, stride, and length in O(1) while encoders enforce finiteness, bounds, and UTF-8; panics are caught before C (and on the web trap and reopen the Wasm instance on the next call, refusing handles from before the trap); and the SHA-256 digest of each function's canonical types is checked at build time and again when the library opens.
 The limit of 1 µs holds for a native library that is called without JNI. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
@@ -284,9 +285,20 @@ a finished table of 4,096 messages and reading 15 took 12.9 µs with Kotlin and 
 | 10,000,000 rows (1.25 GB) | IBSL v1 `Table<Message>` → TS 15 rows | 973.43 ms | 34.83 µs | 973.47 ms | 0 B (+915 B 15-row strings) | 15 (2,870 B JS heap) |
 | 10,000,000 rows | Plain Rust `Arc<[Message]>` across threads | 929.25 ms | 22.46 µs | 929.27 ms | 0 B | — |
 
+**D4 readings on phones** (the same record in a release app; median of 7 runs, 3 at 1,000,000 rows). The total builds the table in Rust, hands it to TypeScript and reads 15 rows. The handoff also reads 15 rows:
+
+| Phone | Size | Table: total | Its handoff | Rust `Arc<[Message]>`: total | Its handoff | Plan encoding, in Rust alone |
+|---|---|---|---|---|---|---|
+| iPhone SE (3rd generation) | 4,096 rows | 0.64 ms | 7 µs | 0.81 ms | 7 µs | 0.78 ms |
+| | 100,000 rows | 14.8 ms | 7 µs | 14.0 ms | 10 µs | 17.8 ms |
+| | 1,000,000 rows | 135 ms | 7 µs | 146 ms | 15 µs | 168 ms |
+| Galaxy Note 9 | 4,096 rows | 1.4 to 1.8 ms | 26 to 35 µs | 1.9 to 4.2 ms | 68 to 84 µs | 2.1 to 3.8 ms |
+| | 100,000 rows | 33.4 ms | 25 µs | 46.0 ms | 56 µs | 45.5 ms |
+| | 1,000,000 rows | 322 ms | 37 µs | 479 ms | 55 µs | 488 ms |
+
 **Resource answer decode and 15-of-100,000 screen cost** (same Mac, `--release`, load 16.70, `table_decode::tests::bench_goal4_decode_and_100k_screen`): one-pass IBSL decoding into `exact_plan::Value` takes 0.181 ms for 4,096 rows (against 0.286 ms for `Value::from_bytes` + `conforms`, and 0.573 ms with intermediate plan encoding) and 4.456 ms for 100,000 rows (against 6.770 ms and 14.190 ms). Delivering a 100,000-row table to a virtualized Contract screen showing 15 rows takes 11.26 ms total (3.93 ms decode, 7.27 ms keying and `SizeIndex`, 0.06 ms frame) for ordered numeric keys and 13.81 ms total for shuffled keys, without adding a second list representation to `exact_plan::Value`.
 
-*Settled by:* the readings above on Mac and the same release app on both phones. Plan encoding is 5.2× to 6.5× slower and allocates up to 91,000× more JS heap than IBSL v1 tables, so IBSL v1 stays.
+*Settled by:* the readings above. A handoff takes the same time at every size, and no total is more than 6 % above plain Rust. On the Mac, plan encoding is 5.2× to 6.5× slower and allocates up to 91,000× more JS heap than IBSL v1 tables, so IBSL v1 stays.
 
 ### D5. An edit compiles the app's code, and disk use has a limit
 
