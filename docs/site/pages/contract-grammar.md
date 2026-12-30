@@ -1754,7 +1754,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | State | Hosts |
 | --- | --- |
 | `:hover` | Web, iOS, macOS, Android and Linux. iOS and macOS draw `opacity`, `scale` and `background-color`, with [limits on colour roles](styles.md#states). Android and Linux draw every row but `box-shadow` and `outline`. |
-| `:focus-visible` | Web, Linux. Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
+| `:focus-visible` | Web, macOS and Linux. macOS draws the same rows as `:hover` on a keyboard stop. Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
 | `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |
@@ -2126,7 +2126,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with `sandbox=""` |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
 | `download` | `iframe` | | `FrameDownload` | None yet |
-| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android, iOS and macOS on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
+| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android, iOS, macOS and Windows on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
@@ -2356,7 +2356,9 @@ Give the frame a `height`. The document scrolls to each match and stays there wh
 
 `captureScreenshot` saves a PNG in the app's own files. The `capture` event says when the file is there.
 
-On iOS and macOS, use a standalone app without a `collection`. Name a mounted canvas that a Rust surface draws. For example, if `surfaces` in `app.json` lists `board` and the drawer takes a number called `marks`, use `canvas surface=board(marks=strokes) id="ink" capture=saved width=200 height=100` in place of the canvas and its children below. The PNG holds the surface's pixels after it receives the new value of `strokes`. Clear to `[0.0; 4]` to leave unpainted pixels transparent.
+On iOS and macOS, use a standalone app without a `collection`. On these hosts and Windows, name a mounted canvas that a Rust surface draws. For example, if `surfaces` in `app.json` lists `board` and the drawer takes a number called `marks`, use `canvas surface=board(marks=strokes) id="ink" capture=saved width=200 height=100` in place of the canvas and its children below. The PNG holds the surface's pixels after it receives the new value of `strokes`. Clear to `[0.0; 4]` to leave unpainted pixels transparent.
+
+On Windows, the app creates the `app:/tmp` and `app:/cache` folders when it saves. To save in a subfolder, use one that already exists. If the canvas goes away before the write finishes, its replacement receives no event.
 
 On Android, draw with elements inside the canvas.
 
@@ -2407,7 +2409,7 @@ On Android, the picture holds only the elements inside the canvas. `exact check 
 
 When the app computes the `id` and it names a canvas with `surface`, Android saves nothing and leaves an earlier file as it is. No action hears about it, because that canvas cannot have `capture`.
 
-Linux, Windows and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
+Linux and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
 
 #### Open a document where the person left it
 
@@ -2820,7 +2822,7 @@ one press opens one picker:
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows and Linux move only an `iframe` whose `src` is a web page. | Android, Windows, Linux |
 | `clearStorageData(id)` | Deletes the cookies and storage of the [`partition`](#give-a-tab-its-own-storage) of an `iframe`, and then loads its page again. | Android |
 | `openFind(id)` | Opens the system's [Find bar](#search-in-a-document) over the document of an `iframe`. | iOS and macOS, with a local HTML file or `data:text/html` |
-| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, iOS and macOS for a `canvas` |
+| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, iOS, macOS and Windows for a `canvas` |
 | `openDevTools(id)` | Opens the inspector of an `iframe`. | None yet |
 
 ### Media and MIDI

@@ -18,6 +18,7 @@ extension NSControl {
   }
 }
 
+@MainActor private func forgetKeyboardLook<T>(_: T) {}
 @MainActor private func resetHoverPaint<T>(_: T) {}
 @MainActor private func moveHoverFill<T>(_: T, _: CALayer?, _: CALayer?) {}
 private func clearMacMeter<T>(_: T) {}
@@ -167,6 +168,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    forgetKeyboardLook(self)
     resetHoverPaint(self)
     clearMacCollection()
     applyBoxEdges(self, 0)

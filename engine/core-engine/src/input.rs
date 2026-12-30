@@ -15,20 +15,41 @@ pub(crate) mod fields;
 pub(crate) mod frames;
 mod host_commands;
 #[cfg(exact_native)]
+mod keys;
+#[cfg(exact_native)]
 mod kinds;
 #[cfg(all(
     exact_native,
     any(not(exact_core_product), exact_audio_reports, exact_video_picture)
 ))]
 mod media;
+#[cfg(exact_native)]
+mod native_control;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
+#[cfg(any(
+    exact_native,
+    exact_engine_development,
+    feature = "pointer-events",
+    feature = "contact-input"
+))]
+mod pointers;
 mod secure;
 #[cfg(not(exact_core_no_std))]
 mod values;
 mod windows;
 #[cfg(exact_native)]
 pub(crate) use kinds::native_kind;
+#[cfg(any(
+    exact_engine_development,
+    feature = "pointer-events",
+    feature = "contact-input",
+    all(
+        exact_native,
+        any(exact_host_appkit, exact_context_events, exact_pointer_events)
+    )
+))]
+pub(crate) use pointers::pointer_record;
 pub(crate) use secure::MASKED;
 #[cfg(any(exact_native, exact_engine_development))]
 pub(crate) use secure::{mask, SecureEdit};
@@ -184,26 +205,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let session = self.session.as_ref().expect("mounted target");
                 session.handler(id, EventKind::Compositionstart).is_some()
             })
-    }
-
-    /// The owner of a held key hears its release also when a sheet covers it or it is disabled.
-    #[cfg(exact_native)]
-    pub(super) fn key_slot(&self, target: Target, up: bool) -> Option<SlotId> {
-        if !up {
-            return self.live_native_slot(target, true);
-        }
-        let session = self.session.as_ref()?;
-        session.shown_target(&self.view.numbers, target.node, target.generation)
-    }
-
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub(super) fn admits_release(&self, target: Target, value: &str) -> bool {
-        let mounted = |scene: &Snapshot, t: &Target| Self::mounted_item(scene, t).is_some();
-        crate::carried::released_key(value).is_some()
-            && self
-                .unshown_end(target)
-                .or_else(|| self.displayed(target, mounted))
-                .is_some()
     }
 
     /// A navigation's target: as a shown input's, but a link need not take input.
@@ -1265,46 +1266,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.deliver_action(id, event_kind, Some(Value::str(value)), writes)
             }
             NativeEvent::Contextmenu | NativeEvent::ControlInput | NativeEvent::ControlChange => {
-                let Some(id) = self.live_native_slot(target, true) else {
-                    return Verdict::Dropped;
-                };
-                if kind != NativeEvent::Contextmenu && self.locked_control(id) {
-                    return Verdict::Dropped;
-                }
-                #[cfg(all(exact_list_selection, not(exact_core_no_std)))]
-                if let (true, NativeEvent::ControlChange, Ok(key)) =
-                    (cfg!(exact_host_appkit), kind, value.parse())
-                {
-                    if let Some(verdict) = self.move_list_selection(id, key, writes) {
-                        return verdict;
-                    }
-                }
-                let session = self.session.as_ref().expect("mounted target");
-                if session.handler(id, event_kind).is_none() {
-                    #[cfg(exact_list_selection)]
-                    if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
-                        let sample = self.prepare_input(Some(id));
-                        let session = self.session.as_mut().expect("mounted target");
-                        if let Some(result) = session.set_row_selected(id, selected, sample) {
-                            return self.finish_input(id, event_kind, None, result, writes);
-                        }
-                    }
-                    return Verdict::Accepted;
-                }
-                if kind == NativeEvent::Contextmenu {
-                    #[cfg(any(exact_host_appkit, exact_context_events))]
-                    return match self.gesture_args(target, kind, value, [0.; 2]) {
-                        Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
-                        None => Verdict::AppRefused,
-                    };
-                    #[cfg(not(any(exact_host_appkit, exact_context_events)))]
-                    return self.deliver_action(id, event_kind, None, writes);
-                }
-                let (payload, input_record) = match self.control_value(id, value) {
-                    Ok(args) => args,
-                    Err(verdict) => return verdict,
-                };
-                self.deliver_action_args(id, event_kind, &[payload, input_record], writes)
+                self.dispatch_native_control(target, kind, event_kind, value, writes)
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
@@ -1329,115 +1291,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     None => Verdict::Dropped,
                 }
             }
-            NativeEvent::Key => {
-                #[cfg(any(exact_host_appkit, exact_key_routes))]
-                let released = crate::carried::released_key(value);
-                #[cfg(not(any(exact_host_appkit, exact_key_routes)))]
-                let released: Option<&str> = None;
-                let up = released.is_some();
-                let Some(id) = self.key_slot(target, up) else {
-                    return Verdict::Dropped;
-                };
-                let record = released.unwrap_or(value);
-                // The listener can be a page or an ancestor of the focused control.
-                let mut focus = Some(target.node);
-                let mut record = record;
-                if exact_core_plan::EVENT_FACTS {
-                    if let Some(rest) = record.strip_prefix("\n@") {
-                        let Some((node, chord)) = rest.split_once('\n') else {
-                            return Verdict::AppRefused;
-                        };
-                        focus = match node {
-                            "" => None,
-                            _ => match node.parse::<u32>() {
-                                Ok(id) => Some(id),
-                                Err(_) => return Verdict::AppRefused,
-                            },
-                        };
-                        record = chord;
-                    }
-                }
-                let (locks, record) = crate::carried::split_locks(record);
-                let Some(mut event) = crate::carried::parse_keyboard_event(record) else {
-                    return Verdict::AppRefused;
-                };
-                value.clear();
-                // A veto belongs to the entire key route, including capture handlers.
-                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
-                let prior = self.session.as_mut().unwrap().drain_commands();
-                if exact_core_plan::EVENT_FACTS {
-                    let session = self.session.as_mut().unwrap();
-                    // The answer to an earlier event says nothing about this key.
-                    session.drain_named_commands("preventDefault");
-                    let focused =
-                        focus.and_then(|n| self.view.numbers.resolve(&session.reader(), n));
-                    event.1 =
-                        exact_core_plan::with_facts(event.1, session.key_facts(focused, locks));
-                }
-                let deliver = |engine: &mut Self| {
-                    #[cfg(any(exact_host_appkit, exact_key_routes))]
-                    if engine.view.sites.key_capture
-                        || engine.view.sites.key_release
-                        || !engine.view.sites.bubbling_keys.is_empty()
-                    {
-                        return engine.dispatch_routed_key(target, id, up, event, writes);
-                    }
-                    engine.deliver_key(id, EventKind::Key, event, writes)
-                };
-                let verdict = deliver(self);
-                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
-                {
-                    let session = self.session.as_mut().unwrap();
-                    let allowed = session.drain_named_commands("preventDefault").is_empty();
-                    if request == 0 {
-                        // The host reads the decision before it does what the platform does with the key.
-                        self.view.native_decision = NativeDecision::new(
-                            request,
-                            target.node,
-                            target.generation,
-                            u32::from(allowed),
-                        );
-                    }
-                    #[cfg(exact_host_appkit)]
-                    if request != 0 && !allowed {
-                        self.window.prevented_key = Some(request);
-                    }
-                    session.restore_commands(prior);
-                }
-                verdict
-            }
+            NativeEvent::Key => self.dispatch_native_key(target, request, value, writes),
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => {
                 let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
-                let entered = kind == NativeEvent::HoverEnter;
-                #[cfg(exact_host_appkit)]
-                let value = if exact_core_plan::EVENT_FACTS {
-                    let (bounds, pointer) = value
-                        .split_once('|')
-                        .map_or((value.as_str(), None), |(bounds, pointer)| {
-                            (bounds, Some(pointer))
-                        });
-                    if session
-                        .handler_row(id, event_kind)
-                        .is_some_and(|h| self.plan.hover_pointer(&h))
-                    {
-                        let Some(mut args) = pointer.and_then(|sample| {
-                            self.gesture_args(target, NativeEvent::PointerMove, sample, [0.; 2])
-                        }) else {
-                            return Verdict::AppRefused;
-                        };
-                        args.insert(0, Value::Bool(entered));
-                        return self.deliver_action_args(id, event_kind, &args, writes);
-                    }
-                    bounds
-                } else {
-                    value
-                };
-                match gesture_commit::hover_args(entered, value) {
-                    Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
-                    None => Verdict::AppRefused,
-                }
+                self.dispatch_hover(target, id, kind, value, writes)
             }
             NativeEvent::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
             // Only the gesture parser admits the remaining native records.
@@ -1482,34 +1341,5 @@ mod selection;
 
 #[cfg(feature = "contact-input")]
 mod contact;
-
-#[cfg(any(
-    exact_engine_development,
-    feature = "pointer-events",
-    feature = "contact-input",
-    all(
-        exact_native,
-        any(exact_host_appkit, exact_context_events, exact_pointer_events)
-    )
-))]
-pub(super) fn pointer_record(
-    (pointer, id): (&str, f64),
-    [x, y]: [f64; 2],
-    [client_x, client_y]: [f64; 2],
-    button: f64,
-    buttons: f64,
-    pressure: f64,
-    flags: u8,
-    optional: impl IntoIterator<Item = Value>,
-) -> Value {
-    // PointerEvent fields follow the Contract declaration order.
-    let mut fields = Vec::with_capacity(13);
-    fields.extend([x, y, button, buttons, pressure].map(Value::Number));
-    fields.push(Value::str(pointer));
-    fields.extend([id, client_x, client_y].map(Value::Number));
-    fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    fields.extend(optional);
-    Value::record(fields)
-}
 
 mod native_dialog;
