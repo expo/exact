@@ -146,12 +146,19 @@ pub(super) fn ratio_column_sizes(
     };
     let sizes = fit.apply(content);
     let preferred = indefinite.border_size(style, 0, style.size[0], edges[0], calc)?;
-    let bounds = indefinite.border_limits(style, 0, edges[0], calc)?;
-    let mut bounds = sizes.inline_limits(style, bounds, None, false);
+    let mut bounds = indefinite.border_limits(style, 0, edges[0], calc)?;
     if style.display == Display::Table {
         bounds[0] = bounds[0].max(content.min_content);
     }
-    Ok(sizes.constrained(bounds, style.size[0].intrinsic_keyword(), preferred))
+    // A `fit-content` minimum is the content width that is asked. As a maximum it is the widest,
+    // as in browsers.
+    let [widest, max] = sizes.inline_limits(style, bounds, None, false);
+    let [least, _] = sizes.inline_limits(style, bounds, Some(sizes.min_content), false);
+    let within = |min| sizes.constrained([min, max], style.size[0].intrinsic_keyword(), preferred);
+    Ok(MinMaxSizes {
+        min_content: within(least).min_content,
+        max_content: within(widest).max_content,
+    })
 }
 
 fn fitted_inline_size(
