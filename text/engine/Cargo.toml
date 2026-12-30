@@ -1,5 +1,8 @@
 [package]
 name = "exact-text"
+# Add new suites to tests/all.rs. Tests with a global allocator need their own process.
+# LLP 1233 and LLP 1233.000 select collapse_normal as its own target.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +14,22 @@ exact-text-tables = { path = "../tables" }
 
 [target.'cfg(exact_core_no_std)'.dependencies]
 libm = "=0.2.16"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "collapse_normal"
+path = "tests/collapse_normal.rs"
+
+[[test]]
+name = "prepare_alloc"
+path = "tests/prepare_alloc.rs"
+
+[[test]]
+name = "prepared_footprint"
+path = "tests/prepared_footprint.rs"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }

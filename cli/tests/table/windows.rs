@@ -144,9 +144,9 @@ fn the_desktops_open_only_a_web_address_with_a_blank_target() {
     }
 }
 
-/// Every such call would fail.
+/// The worker that answers module calls has no HTTP client.
 #[test]
-fn seeded_windows_refuses_a_module_call_from_typescript() {
+fn seeded_windows_refuses_module_calls_beside_http_in_typescript() {
     let check = |source: &[u8]| {
         let files: Files = &[
             (
@@ -170,6 +170,15 @@ fn seeded_windows_refuses_a_module_call_from_typescript() {
         br#"import { read } from "local/meter";
 export async function title(): Promise<string> { return await read(); }"#,
     );
+    let both = check(
+        br#"import { fetch } from "exact:http";
+export const grants = "net.fetch https://example.com";
+import { read } from "local/meter";
+export async function title(): Promise<string> {
+  await fetch("https://example.com/title");
+  return await read();
+}"#,
+    );
     // The bundle leaves out a call that no function of the page reaches.
     let unused = check(
         br#"import { read } from "local/meter";
@@ -182,9 +191,13 @@ export async function title(): Promise<string> { return "Meter"; }"#,
     }
     assert_eq!(own, (0, String::new()));
     assert_eq!(unused, own);
+    assert_eq!(module, own);
     assert!(
-        module.0 == 1 && module.1.contains("a native module from app.ts"),
-        "{module:?}"
+        both.0 == 1
+            && both
+                .1
+                .contains("both call a native module and import `exact:http`"),
+        "{both:?}"
     );
 }
 

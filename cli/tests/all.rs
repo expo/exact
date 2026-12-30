@@ -1,4 +1,6 @@
 // Explicit paths let each suite resolve sibling modules and #[path] helpers identically to standalone targets.
+#[path = "app_code_suite.rs"]
+mod app_code_suite;
 #[path = "build_ios.rs"]
 mod build_ios;
 #[path = "dev_preflight.rs"]

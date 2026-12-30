@@ -1,4 +1,4 @@
-# test: --test hitscan box_faces_interiors_edges_and_corners
+# test: --test all hitscan::box_faces_interiors_edges_and_corners
 --- a/game/fixtures/arena-shooter/src/weapons.rs
 +++ b/game/fixtures/arena-shooter/src/weapons.rs
 @@ -93,2 +93,10 @@
