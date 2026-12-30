@@ -283,8 +283,9 @@ fn a_fixed_box_names_the_elements_around_it_that_hear_hover() {
         box width=100 height=40:
           box width=100 height=40 hover=hover testId="inner":
             text "Page"
-            box position="fixed" left=200 top=0 width=60 height=60 testId="fixed":
-              text "Fixed"
+            box hover=hover pointer-events="none":
+              box position="fixed" left=200 top=0 width=60 height=60 pointer-events="auto" testId="fixed":
+                text "Fixed"
 "#,
     )
     .unwrap();

@@ -454,53 +454,101 @@ fn seeded_a_dialog_ends_a_press_on_its_text_when_another_opens_in_a_real_window(
     in_window(name, contract::compile(REPLACED).unwrap(), use_replaced());
 }
 
-const NESTED: &str = r#"component App:
+const CLICKED: &str = r#"component App:
   state log = ""
+  state open = false
   action hear(what: string):
     log = `${log}${what}; `
   action move(e: PointerEvent):
     if e.buttons == 1:
       log = `${log}move; `
+  action unfold(e: ToggleEvent):
+    open = e.newState == "open"
+    log = `${log}toggle; `
   view:
     column width=400 height=300:
-      box width=300 height=60 pointerdown=hear("down") pointerup=hear("up") pointercancel=hear("cancel"):
-        button press=hear("row") width=300 height=60:
-          text "Row"
-          button "Star" press=hear("star") width=60 height=30
-      box width=300 height=60 pointerdown=hear("down") pointermove=move pointerup=hear("up") pointercancel=hear("cancel"):
-        button press=hear("row") width=300 height=60:
-          text "Line"
-          button "Mark" press=hear("star") width=60 height=30
+      box width=300 height=40 pointerup=hear("up") pointercancel=hear("cancel"):
+        button press=hear("row") width=300 height=40:
+          column width=300 height=40 gesture="swipe(both, knee=40, commit=110)" swipeleft=hear("swiped") swiperight=hear("swiped"):
+            text "Row"
+      box width=300 height=40 pointerdown=hear("down") pointermove=move pointerup=hear("up") pointercancel=hear("cancel"):
+        details open=open toggle=unfold width=300:
+          summary width=300 height=40:
+            text "Notes"
+            input type="checkbox" aria-label="Agree"
       text `Log ${log}.`
 "#;
 
-/// The click of a button with a control in it acts in the bubble phase.
-async fn use_nested() {
+/// The click of a button with a gesture or a control in it acts in the bubble phase, as the
+/// selection of text does.
+async fn use_clicked() {
     let hand = Hand::opened("Row").await;
     let mut log = String::new();
-    for (words, heard) in [
-        ("Row", "down; up; row; "),
-        ("Star", "down; up; star; "),
-        ("Line", "down; up; row; "),
-        ("Mark", "down; up; star; "),
-    ] {
+    for (words, heard) in [("Row", "up; row; "), ("Notes", "down; up; toggle; ")] {
         hand.click("1", words).await;
         log += heard;
         logs(&hand, &log).await;
     }
-    for (top, heard) in [(50., "down; up; row; "), (110., "down; move; up; ")] {
-        at(&hand, top, [200., 0.], &["mousedown", "1"]).await;
-        at(&hand, top, [240., 0.], &["mouseup", "1"]).await;
-        log += heard;
-        logs(&hand, &log).await;
-    }
+    // The box takes a drag from the button.
+    at(&hand, 40., [150., 20.], &["mousedown", "1"]).await;
+    at(&hand, 40., [170., 20.], &["mouseup", "1"]).await;
+    logs(&hand, &format!("{log}down; move; up; ")).await;
     hand.0.close();
 }
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
-fn seeded_a_box_hears_the_whole_press_of_a_button_with_a_control_in_a_real_window() {
+fn seeded_a_box_hears_the_whole_press_of_a_button_with_a_gesture_in_a_real_window() {
     let name =
-        "contacts::tests::areas::seeded_a_box_hears_the_whole_press_of_a_button_with_a_control_in_a_real_window";
-    in_window(name, contract::compile(NESTED).unwrap(), use_nested());
+        "contacts::tests::areas::seeded_a_box_hears_the_whole_press_of_a_button_with_a_gesture_in_a_real_window";
+    let plan = contract::compile(CLICKED).unwrap();
+    in_app(name, plan, use_clicked(), |app, plan| {
+        start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
+}
+
+const IGNORED: &str = r#"component App:
+  state log = ""
+  action hear(what: string):
+    log = `${log}${what}; `
+  view:
+    column width=400 height=400:
+      text "Page"
+      button "Open" commandfor="card" command="show-modal" width=100 height=30
+      text `Log ${log}.`
+      dialog id="card" aria-label="Card" pointer-events="none" pointerdown=hear("down") pointerup=hear("up"):
+        button "Close" pointer-events="auto" commandfor="card" command="close" width=200 height=40
+"#;
+
+async fn use_ignored() {
+    let hand = Hand::opened("Page").await;
+    let open = labelled(hand.0.upcast_ref(), "Open").unwrap();
+    assert!(open.parent().unwrap().activate());
+    hand.shows("Close").await;
+    let close = labelled(hand.0.upcast_ref(), "Close").unwrap();
+    let close = close.ancestor(Button::static_type()).unwrap();
+    while close.width() == 0 {
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    let corner = native::aim::bounds(&close).unwrap();
+    // Neither the backdrop nor the edge of the card tells the dialog, and its button does.
+    at(&hand, 0., [5., 5.], &["click", "1"]).await;
+    at(
+        &hand,
+        0.,
+        [corner.x() - 6., corner.y() + 5.],
+        &["click", "1"],
+    )
+    .await;
+    hand.click("1", "Close").await;
+    logs(&hand, "down; up; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_dialog_that_ignores_the_pointer_hears_only_its_button_in_a_real_window() {
+    let name =
+        "contacts::tests::areas::seeded_a_dialog_that_ignores_the_pointer_hears_only_its_button_in_a_real_window";
+    in_window(name, contract::compile(IGNORED).unwrap(), use_ignored());
 }

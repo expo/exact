@@ -43,22 +43,21 @@ pub(super) struct DialogWidgets {
 /// The dialog whose events the widgets report.
 struct Heard {
     target: Target,
-    unmaps: [Option<glib::SignalHandlerId>; 2],
+    ignored: bool,
+    widgets: Vec<(Widget, Option<glib::SignalHandlerId>)>,
 }
 
 impl DialogWidgets {
     /// Report what the dialog itself hears. All dialogs share these widgets.
     pub(super) fn listen(&self, modal: &worker::Modal, tx: &Sender<Action>) {
         let (target, meta) = (modal.target, &modal.meta);
+        let ignored = meta.pointer_ignored;
         let last = self.heard.take();
-        if last.as_ref().is_some_and(|last| last.target == target) {
+        let same = |last: &Heard| last.target == target && last.ignored == ignored;
+        if last.as_ref().is_some_and(same) {
             return self.heard.set(last);
         }
-        let widgets: [&Widget; 2] = [self.card.upcast_ref(), self.backdrop.upcast_ref()];
-        for (widget, unmap) in widgets
-            .into_iter()
-            .zip(last.into_iter().flat_map(|l| l.unmaps))
-        {
+        for (widget, unmap) in last.into_iter().flat_map(|last| last.widgets) {
             let old = widget.observe_controllers();
             let old: Vec<_> = old.iter::<glib::Object>().flatten().collect();
             for controller in old {
@@ -72,7 +71,12 @@ impl DialogWidgets {
         let hovered = Rc::<crossing::Crossing>::default();
         #[cfg(feature = "commands")]
         let trail = Rc::<contacts::Trail>::default();
-        let unmaps = widgets.map(|widget| {
+        // With `pointer-events="none"`, the pointer is only over what the dialog holds.
+        let widgets: Vec<Widget> = match ignored {
+            true => vec![self.content.clone().upcast()],
+            false => vec![self.card.clone().upcast(), self.backdrop.clone().upcast()],
+        };
+        let attach = |widget: &Widget| {
             if meta.has_hover {
                 let content = self.content.downgrade();
                 let shown = move |_: &Widget, _| Some(content.upgrade()?.upcast());
@@ -96,8 +100,16 @@ impl DialogWidgets {
                 );
             }
             None
+        };
+        let attached = widgets.into_iter().map(|widget| {
+            let unmap = attach(&widget);
+            (widget, unmap)
         });
-        self.heard.set(Some(Heard { target, unmaps }));
+        self.heard.set(Some(Heard {
+            target,
+            ignored,
+            widgets: attached.collect(),
+        }));
     }
 }
 
