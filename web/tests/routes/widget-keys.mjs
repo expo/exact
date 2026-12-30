@@ -43,6 +43,13 @@ export const widgetKeys = ({node, focus, key, canceled, settle, walk}) => {
       await key(p, 'Enter', 'wrap');
       await walk(p, 'before', 'wrap', 'fruit');
     },
+    async 'a toolbar can become a grid before the next observer callback'(p) {
+      await p.evaluate(`${node('month')}.role='toolbar'`);
+      await focus(p, 'day-4');
+      await p.evaluate(`${node('month')}.role='grid';
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`);
+      assert.equal(await p.evaluate('document.activeElement.dataset.testid'), 'day-7');
+    },
     async 'a grid moves by cell and stops at its edges'(p) {
       await focus(p, 'before');
       await focus(p, 'day-4');
