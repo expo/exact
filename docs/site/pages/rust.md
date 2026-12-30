@@ -355,7 +355,7 @@ secrets::delete_with("api.token", &opts).await?;
 ```
 
 - **Accessibility (`Accessible`):** `AfterFirstUnlockThisDeviceOnly` (default), `AfterFirstUnlock`, `WhenUnlockedThisDeviceOnly`, `WhenUnlocked`, `WhenPasscodeSetThisDeviceOnly`.
-- **Unlock policy (`UnlockPolicy`):** `None`, `UserPresence`, `BiometryAny`, `BiometryCurrentSet`, `DevicePasscode`, paired with custom `prompt` words (`LAContext.localizedReason` on Apple, `BiometricPrompt` on Android).
+- **Unlock policy (`UnlockPolicy`):** `None`, `UserPresence`, `BiometryAny`, `BiometryCurrentSet`, `DevicePasscode`, paired with custom `prompt` words (`LAContext.localizedReason` on Apple, `BiometricPrompt` on Android). On iOS, biometric unlock policies require `apple.permissions.NSFaceIDUsageDescription` in `app.json`, and `.access_group(...)` requires `host.ios.keychainGroups`; `exact check` names any missing grant or setting before a build starts.
 - **Hardware keys (`secrets::keys`):** `make`, `public_key`, `sign` (ECDSA-SHA256), `decrypt` (ECIES on Apple Secure Enclave), `agree` (ECDH P-256), and `delete`. Keys stay inside Secure Enclave on Apple and Android Keystore (StrongBox when present, otherwise TEE; ECDH requires Android 12 / API 31+) on Android.
 - **Web:** Refused at build time because browsers have no OS keychain or secure hardware key API.
 - **Tests:** `exact test` uses an isolated per-test store bridged with `stored secret`, `expect stored secret ... none`, and `fail secret`, plus in-memory P-256 hardware keys that persist across `reload`.
@@ -379,7 +379,7 @@ while let Some(change) = watcher.next().await {
 }
 ```
 
-- **`files::dirs()`** returns `data`, `caches`, `temp`, optional App Group `shared` (for extensions and widgets), and bundled read-only `assets`. In `exact test`, each test gets its own isolated temporary folder that survives `reload` and is removed when the test ends.
+- **`files::dirs()`** returns `data`, `caches`, `temp`, optional App Group `shared` (for extensions and widgets; requires `host.ios.appGroups` on iOS or `host.macos.appGroups` on macOS, checked by `exact check`), and bundled read-only `assets`. In `exact test`, each test gets its own isolated temporary folder that survives `reload` and is removed when the test ends.
 - **`files::pick` and `files::open_picked`** open user-chosen files or folders through security-scoped URL bookmarks on Apple and Storage Access Framework (`takePersistableUriPermission` + detached POSIX file descriptor) on Android, returning a `PickedHandle` whose `path` or `fd` native code opens with standard file functions.
 - **`files::asset` and `files::asset_string`** read bundled files under `assets/`.
 - **`files::watch(path, recursive)`** delivers OS file-change events (`FSEvents`/`kqueue` on Apple, `inotify` on Linux and Android).
@@ -417,9 +417,10 @@ background::request("sync", &RequestSpec::default()).await?;
 
 - When the system grants a wake, Exact opens the library headlessly without a screen or JavaScript engine, runs the declared source, and cancels it if the system's budget expires.
 - **iOS:** uses `BGTaskScheduler` (`BGAppRefreshTask` and `BGProcessingTask`).
-- **Android:** uses `WorkManager`, which enforces a 15-minute minimum recurring interval.
-- **Desktop:** runs while the app process is running (`availability().lifetime == "while-running"`); closed-app relaunch is not yet wired.
+- **Android:** uses `JobScheduler` (`JobService`), enforcing a 15-minute minimum recurring interval.
+- **Desktop:** runs while the app process is running (`availability().lifetime == "while-running"` on macOS via `NSBackgroundActivityScheduler`); closed-app relaunch is not yet wired.
 - **Web:** refused at build time because browsers do not relaunch closed pages for background code.
+- **Checks:** `exact check` refuses missing `"background.sync"` grants and missing `background_tasks` declarations on iOS and Android before a build starts.
 - **Tests:** `exact test` opens a fresh headless library instance and invokes the declared source whenever `clock +N` crosses a scheduled task's due time.
 
 ## Report a failure
