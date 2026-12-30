@@ -4913,7 +4913,6 @@ dependencies = [
  "skrifa 0.44.0",
  "windows",
  "windows-core",
- "windows-numerics",
 ]
 
 [[package]]
@@ -4949,7 +4948,12 @@ dependencies = [
 name = "exact-web-bake"
 version = "0.1.0"
 dependencies = [
+ "caltrain",
  "contract",
+ "exact-core-engine",
+ "exact-core-plan",
+ "exact-data-seam",
+ "exact-engine-api",
  "exact-plan",
  "exact-static-web",
  "quote",
