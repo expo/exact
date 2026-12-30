@@ -57,8 +57,8 @@ pub(crate) struct Notes {
     pub(crate) impacts: Vec<(u64, &'static str)>,
     /// Voices that an edit of the sequence retracted.
     pub(crate) edited: Vec<u64>,
-    /// Voices that a later one of their group cut.
-    pub(crate) cut: Vec<u64>,
+    /// Voices that a later one of their group cut, and when.
+    pub(crate) cut: Vec<(u64, f64)>,
 }
 
 #[derive(Clone)]
@@ -322,7 +322,7 @@ impl Voices {
                 ops.push(Op::End { id: w.id, at });
                 #[cfg(exact_engine_development)]
                 if let Some(notes) = &mut self.notes {
-                    notes.cut.push(w.id);
+                    notes.cut.push((w.id, at));
                 }
                 return w.start < at;
             }
@@ -343,7 +343,7 @@ impl Voices {
             ops.push(Op::End { id, at: cut });
             #[cfg(exact_engine_development)]
             if let Some(notes) = &mut self.notes {
-                notes.cut.push(id);
+                notes.cut.push((id, cut));
             }
         }
         self.voices.push(v);
