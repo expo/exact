@@ -621,6 +621,13 @@ impl<'a> Rewriter<'a> {
             self.ty(&mut res.shape)?;
             if let Some(p) = &mut res.placeholder {
                 self.source(&p.source, p.span);
+                // The `fn` or shape that this file sees by the name, for the checker to refuse.
+                let visible = self.scope.get(Kind::Call, &p.source);
+                if let Some(to) = visible.filter(|to| !self.scope.modules.contains(*to)) {
+                    if p.source != "empty" {
+                        p.source = to.to_owned();
+                    }
+                }
                 self.exprs(&mut p.args)?;
             }
         }

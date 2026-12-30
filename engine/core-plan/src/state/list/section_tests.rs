@@ -1016,3 +1016,31 @@ fn a_change_of_every_row_builds_no_more_of_a_tall_section() {
     show(&mut s, &data);
     assert!(!known(&s));
 }
+
+#[test]
+fn the_window_follows_rows_that_replace_a_tall_intro() {
+    let rows = r#"      if open
+        column
+          for i in g.rows key=i
+            view height=44 testId=`r${i}`
+      for i in (open ? [] : g.rows) key=i
+        view height=44 testId=`r${i}`
+"#;
+    let (mut s, id) = boot_in(rows, "plain", false, PORT);
+    show(&mut s, &vec![(1, (0..300).collect(), false)]);
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 7300.);
+    assert!(!reading(&s, id).is_empty());
+    s.action(ActionsId(4), &[]).unwrap();
+    for _ in 0..8 {
+        let Some((at, target)) = s.window_preparation(id) else {
+            break;
+        };
+        s.measure_window(id, at, target).unwrap();
+    }
+    let shown = reading(&s, id);
+    // A later scroll report at the same offset must not uncover missing rows.
+    settle(&mut s, id, 7300.);
+    assert!(!reading(&s, id).is_empty());
+    assert_eq!(shown, reading(&s, id));
+}
