@@ -1325,6 +1325,12 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
+#[cfg(any(
+    feature = "actor-sockets",
+    all(feature = "data-actor", any(exact_app_socket, test))
+))]
+#[path = "mac_calls/sockets.rs"]
+pub mod actor_sockets;
 #[cfg(all(target_vendor = "apple", any(exact_app_secrets, exact_live_queries)))]
 pub mod app_bundle;
 #[cfg(feature = "gestures")]

@@ -226,6 +226,8 @@ pub struct Sites {
     pub sheet_placement: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
+    /// The literal canvas argument of each motion request, independent of its mutation key.
+    pub motion_canvases: std::collections::BTreeMap<(exact_plan::ActionsId, usize), String>,
     /// Calls that can share app files. A computed list has no literal entries.
     pub share_files:
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,

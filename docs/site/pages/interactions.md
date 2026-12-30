@@ -295,12 +295,12 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 
 A page listening for `keydown` hears only finished characters. The canvas has no selection or paste menu. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
-- On Android, a [GPU surface](../../@main/contract/reference/docs/recipes/gpu-module.md#on-android) with `inputmode="text"` takes text on a tap without a page key handler. Its Rust drawer hears `Input::Edit` for composition, committed text and deletion. The keyboard uses the same inset as a field.
+- Except on Windows, a [GPU surface](../../@main/contract/reference/docs/recipes/gpu-module.md#write-japanese-chinese-and-accents) with `inputmode="text"` takes text from an input method without a page key handler, so people can write Japanese and Chinese in it. Its Rust drawer hears `Input::Edit` for composition, committed text and deletion. On iOS and Android the keyboard uses the same inset as a field.
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
 - On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. The canvas can have `inputmode="text"`, `"none"` or a choice between them, as in the example above, and the drawer gets the same keys with each. `exact check windows` refuses an `inputmode` that reads its text from a state variable. Use an `input` for typing.
-- Linux accepts only a literal `tabindex=0`, on a box such as a `view` or `column`, and refuses `tabindex` on a canvas. Use an `input` for typing there too. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
-- On iOS, a tap or `focus("id")` gives the canvas the focus when the app's Rust data crate (`data/Cargo.toml`) draws it. A tap on a canvas under `surfaces` in `app.json` gives it the hardware keyboard, and the Rust that draws it [hears the keys](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys). `focus("id")` does not reach that canvas, and the software keyboard never opens for it, whatever its `inputmode`. The canvas of a game passes `exact check ios`, but neither a tap nor `focus("id")` gives it the focus.
-- On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
+- Linux accepts only a literal `tabindex=0`, on a box such as a `view` or `column`, and refuses `tabindex` on a canvas. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
+- On iOS, a tap or `focus("id")` gives the canvas the focus when the app's Rust data crate (`data/Cargo.toml`) draws it. A tap on a canvas under `surfaces` in `app.json` gives it the hardware keyboard, and the Rust that draws it [hears the keys](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys). `focus("id")` does not reach that canvas, and the software keyboard opens for it only with `inputmode="text"`. The canvas of a game passes `exact check ios`, but neither a tap nor `focus("id")` gives it the focus.
+- On the web, a phone opens its keyboard only for a field. A canvas under `surfaces` with `inputmode="text"` has a hidden one, and a tap opens the keyboard. `exact check web` warns about any other canvas that asks for it, which takes a hardware keyboard alone.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
 - On Windows and Linux, a `view` with `tabindex=0` hears `keydown` while it has the focus. `exact check linux` refuses that `keydown` in an app with a `canvas` drawer or `worlds`.
 - On iOS and Android, a `canvas` or `view` with `tabindex=0` takes the focus with a `keyup` action alone too.
@@ -1537,7 +1537,7 @@ component App:
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
-On the web, in Linux apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Use the same number for the card width and `estimated-item-width` so the list can place cards it hasn't measured yet.
+On the web, in Linux and Windows apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Use the same number for the card width and `estimated-item-width` so the list can place cards it hasn't measured yet.
 
 ```contract
 component App:
@@ -1555,7 +1555,7 @@ component App:
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
+`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge, except on Windows, which refuses the keyed form. There, `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. For a list that snaps, give every item the same width: a number, `100%`, or a computed number that `estimated-item-width` repeats. Put `scroll-snap-align` on the item itself, and use `gap` instead of a margin. An item with horizontal padding or a border also needs `box-sizing="border-box"`, which counts them in its width.
 
@@ -1574,9 +1574,9 @@ On iOS, build a [standalone app](platforms/ios.md#build-a-standalone-simulator-a
 
 To snap to cards outside the window on iOS, Android and Linux, use `scroll-snap-type="x mandatory"` on the strip and `scroll-snap-align="start"` on each card. With `both mandatory`, only mounted cards supply snap targets.
 
-On macOS, build a standalone app without an origin. Linux refuses a virtualized strip with `reorderdrop`, and Windows refuses every virtualized strip.
+On macOS, build a standalone app without an origin. Linux and Windows refuse a virtualized strip with `reorderdrop`.
 
-[Reorderable strips](#drag-and-drop) on iOS and macOS can run in either direction. For other strips, iOS, macOS, Android and Linux report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
+[Reorderable strips](#drag-and-drop) on iOS and macOS can run in either direction. For other strips, iOS, macOS, Android, Linux and Windows report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
 
 - A [strings table](contract.md#translated-text) for a language that reads right to left, such as Arabic.
 - A `direction` on any element that can be something other than `"ltr"`.
@@ -1584,7 +1584,7 @@ On macOS, build a standalone app without an origin. Linux refuses a virtualized 
 
 On the list itself, use `direction="rtl"` only with `reorderdrop` on iOS or macOS. Every virtualized strip requires `flex-wrap="nowrap"`, the default.
 
-To build such an app with an ordinary strip for iOS, macOS, Android or Linux, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
+To build such an app with an ordinary strip for iOS, macOS, Android, Linux or Windows, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
 
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 
@@ -1701,22 +1701,35 @@ component App:
 - Keep the shared button outside groups and conditions. It can follow a `let` or sit inside `with style`. Use component state or props for its values. The swipe cannot read a local name from a `let`, `match` or `for` inside or around the menu. Keep the menu outside a `fieldset` with `disabled` and put the condition on the button itself. `destructive=true` gives the swipe button the colours of Delete.
 - On macOS, `-exact-menu="edit"` puts Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
 
-On macOS and iPad, put `aria-keyshortcuts="Meta+C"` on an enabled menu button that takes a `ListActionEvent`. Leave off `-exact-menu`. With the list focused, Command-C gives the button the selected keys in list order. On macOS, **Edit > Copy** does the same. Use `Meta+X` on macOS for Cut and remove the cards only after the write succeeds.
+On macOS and iPad, use `aria-keyshortcuts="Meta+C"` for **Edit > Copy** and `aria-keyshortcuts="Meta+X"` for **Edit > Cut**. Put each shortcut on a button in the list’s `contextPopover` menu and leave off `-exact-menu`. Command-C and Command-X run the same actions as the Edit menu. Each command needs an enabled button and a selection in the focused list. Its `ListActionEvent` handler gets the selected keys in list order. A sheet’s list gets its own keys while the list behind it gets none. A field in a row keeps Copy, Cut and Paste while it has focus.
 
-To try two decks, add `"@exact/clipboard"` to `packages` and `"clipboard.write"` to `grants` in `app.json`. Click or tap the first list below its two selected rows and press Command-C. Click or tap the empty list and press Command-V. It receives both cards in list order. A text field inside a row keeps Copy and Paste while it has focus.
+To try two decks, add `"@exact/clipboard"` to `packages` and `"clipboard.write"` to `grants` in `app.json`. Click or tap below the two selected cards in the first list. Press Command-C to copy them or Command-X to cut them. Focus the empty list and press Command-V to see both cards in order. Cut saves the keys at the time of the command, so it can remove just those cards when the write succeeds.
 
 ```contract
 use writeItems, ClipboardItem from "@exact/clipboard"
 
 component App:
-  state chosen: string[2] = ["Two", "One"]
+  state source: ClipboardItem[2] = [
+    ClipboardItem(text="One = 1", type="x-exact/card", data="One:1"),
+    ClipboardItem(text="Two = 2", type="x-exact/card", data="Two:2")
+  ]
+  state chosen: string[2] = ["Two:2", "One:1"]
+  state cutting: string[2] = []
   state selected: string[256] = []
   state deck: ClipboardItem[256] = []
   state note = ""
   mutation copied as shape bool
+  mutation cut as shape bool then finish
   action copyCards(e: ListActionEvent):
-    let cards = e.keys.slice(0, 2).map(k => ClipboardItem(text=`${k} = ${k == "One" ? "1" : "2"}`, type="x-exact/card", data=`${k}:${k == "One" ? "1" : "2"}`))
-    send copied = writeItems(items=cards)
+    let keys = e.keys.slice(0, 2)
+    send copied = writeItems(items=source.filter(card => keys.includes(card.data)))
+  action cutCards(e: ListActionEvent):
+    let keys = e.keys.slice(0, 2)
+    cutting = keys
+    send cut = writeItems(items=source.filter(card => keys.includes(card.data)))
+  action finish:
+    if cut ?? false:
+      source = source.filter(card => !cutting.includes(card.data))
   action receive(e: ClipboardEvent):
     let cards = e.items.slice(0, 256).filter(item => item.type == "x-exact/card")
     if cards.length > 0:
@@ -1729,9 +1742,10 @@ component App:
     column padding=24:
       column id="actions" role="menu" popover="auto":
         button "Copy Cards" press=copyCards aria-keyshortcuts="Meta+C" popovertarget="actions" popovertargetaction="hide"
+        button "Cut Cards" press=cutCards aria-keyshortcuts="Meta+X" popovertarget="actions" popovertargetaction="hide"
       list virtualized=true bind=chosen contextPopover="actions" height=160 estimated-item-height=56:
-        for key in ["One", "Two"] key=key:
-          button key height=56
+        for card in source key=card.data:
+          button card.text height=56
       list virtualized=true bind=selected paste=receive height=160 estimated-item-height=56:
         for card in deck key=card.data:
           button card.text height=56

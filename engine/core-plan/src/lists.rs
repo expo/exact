@@ -383,9 +383,12 @@ fn window_gap<'a>(
     end: bool,
 ) -> impl Fn(&BindingsRow) -> Option<&'static str> + 'a {
     let across = runs_across(p, id);
+    #[cfg(not(exact_core_product))]
+    let desktop =
+        host == AdmissionHost::Gtk || host == AdmissionHost::Portable && links.windows_display();
     let presents = match host {
         #[cfg(not(exact_core_product))]
-        AdmissionHost::Gtk => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
+        _ if desktop => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
         _ => has_placement(host),
     };
     let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
@@ -1117,7 +1120,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("stdlib.scrollMetrics", "The web, iOS, macOS, Android, Linux and Windows answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
         #[cfg(not(exact_core_product))]
-        ("resources.viewport-orientation", "The web, Android, iOS and macOS answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
+        ("resources.viewport-orientation", "This target has no display that turns. Remove `orientationType` and `orientationAngle` from the type that this entry reads. `width > height` tells landscape from portrait"),
         #[cfg(not(exact_core_product))]
         ("resources.viewport-resource-usage", RESOURCE_USAGE),
         #[cfg(not(exact_core_product))]
@@ -1129,7 +1132,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
-        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux and macOS report a failed import to the app."),
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux, macOS and Windows report a failed import to the app."),
         #[cfg(not(exact_core_product))]
         ("handlers.drop-error", "Remove `error` from this drop target. Only macOS reports a failed Finder import. Use a file filter such as `dropAccept=\"text/csv,.csv\"` on macOS."),
         #[cfg(not(exact_core_product))]

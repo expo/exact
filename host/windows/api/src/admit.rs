@@ -118,6 +118,7 @@ const PROPS: &[PropId] = {
         ListRows,
         ListItemKey,
         EstimatedItemHeight,
+        EstimatedItemWidth,
         ReachMargin,
         Command,
         Commandfor,
@@ -190,7 +191,7 @@ const STATUS: &[PropId] = {
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[
-    "button", "submit", "progress", "checkbox", "radio", "switch", "range", "select",
+    "button", "submit", "progress", "checkbox", "radio", "switch", "range", "select", "file",
 ];
 
 /// The single-line fields. Each edits plain text and differs in its keyboard.
@@ -303,6 +304,7 @@ const STANDARD: &[&str] = &[
     "inputmode on a surface",
     "scrollMetrics",
     "headers on a page GET",
+    "the turn of the display",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -607,6 +609,18 @@ impl Report<'_> {
                 let place = place.and_then(|v| PositionArea::from_name(v.as_str()?.trim()));
                 if place.is_none() {
                     self.refuse(PLACE.into(), Some(site));
+                }
+                continue;
+            }
+            if (binding.is_prop(PropId::Accept)
+                || binding.is_prop(PropId::Multiple)
+                || binding.is_prop(PropId::Webkitdirectory))
+                && exact_core_plan::file_input(self.plan, node)
+            {
+                if binding.is_prop(PropId::Webkitdirectory)
+                    && exact_core_plan::takes_folder(self.plan, node)
+                {
+                    self.refuse("Windows cannot choose a folder in a file input. Replace `webkitdirectory` with `multiple` to choose individual files.".into(), Some(site));
                 }
                 continue;
             }
@@ -1016,11 +1030,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         {
             let repair = exact_core_plan::lists::RESOURCE_USAGE;
             report.refuse(format!("{repair}."), None);
-        }
-        if exact_core_plan::reads_orientation(plan, &resource) {
-            let repair = exact_core_plan::lists::repair_for("resources.viewport-orientation");
-            let message = "Windows does not supply the screen's orientation yet.";
-            report.refuse(format!("{message} {}.", repair.unwrap_or_default()), None);
         }
         if exact_plan::host_owned_source(name)
             && !(plan.type_(resource.ty).fields.len == 1
