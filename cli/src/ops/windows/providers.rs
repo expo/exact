@@ -332,7 +332,9 @@ pub(super) fn link(
         runner,
         app.providers.as_deref().unwrap_or_default(),
         &libraries,
-        built_surface.digest,
+        built_surface
+            .digest
+            .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
     )?;
     let sdk = Sdk {
         host: "Windows",
@@ -360,7 +362,7 @@ fn program(
     runner: api::Runner,
     identity: &str,
     libraries: &[(String, [u8; 32])],
-    surface: Option<[u8; 32]>,
+    surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
         api::Runner::Script => ("script", "Script"),
@@ -371,9 +373,12 @@ fn program(
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
-    if let Some(digest) = surface {
+    if let Some((digest, capture)) = surface {
         extra_args = format!(", {digest:?}");
         feature.push_str(r#", "surfaces""#);
+        if capture {
+            feature.push_str(r#", "canvas-capture""#);
+        }
     }
     if uniform {
         feature.push_str(r#", "uniform""#);
