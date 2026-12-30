@@ -410,6 +410,7 @@ fn only_links_in_rows_select_the_row_preview() {
                 let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
                 assert!(linked("LinkMenu.swift"));
                 assert!(!linked("ListMenu.swift"));
+                assert!(!linked("ListActionRows.swift"));
                 assert_eq!(linked("LinkContentPreview.swift"), preview);
                 assert_eq!(linked("RowPreview.swift"), row, "{container}");
                 assert_eq!(out.contains("func independentPaint("), row && !appearance);
@@ -471,7 +472,14 @@ fn list_menu_links_row_interactions() {
         false,
         false,
     );
-    for name in ["LinkMenu.swift", "ListMenu.swift"] {
+    // The menu alone needs the action writer, even without the swipe sources.
+    sources.element_actions();
+    for name in [
+        "LinkMenu.swift",
+        "ListMenu.swift",
+        "ListActionRows.swift",
+        "ElementActions.swift",
+    ] {
         assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
     }
 }

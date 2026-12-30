@@ -258,13 +258,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
 
     private func reportStack() {
       retiredPresentation = false
+      if let host { listDialogChanged(host) }
       guard let session = host?.session else { return }
       #if DEVELOPMENT
         let witness = argument("--dialog-stack-witness")
         let started = CACurrentMediaTime()
       #endif
       let open = presentedChain()
-      if let host { listDialogChanged(host) }
       open.withUnsafeBufferPointer { publishDialogStack(session, $0.baseAddress, $0.count) }
       #if DEVELOPMENT
         stackReports?.append(open.count)
