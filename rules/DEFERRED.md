@@ -703,6 +703,7 @@ than the beta still needs that reason answered.
   `currentTime`. The same waiver covers `seeked` and a resolution limit
   based on the displayed picture for HLS video in standalone iOS and macOS apps.
   The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps and on Android.
+  The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)
