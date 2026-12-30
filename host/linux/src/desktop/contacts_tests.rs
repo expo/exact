@@ -1,5 +1,8 @@
-use super::super::layers::tests::{in_window, labelled, Hand};
+use super::super::layers::tests::{in_app, in_window, labelled, Hand};
 use super::*;
+
+#[path = "contacts_tests/areas.rs"]
+mod areas;
 
 const PAGE: &str = r#"component App:
   state log = ""
@@ -354,10 +357,10 @@ const FORM: f32 = 150.;
 const KEPT: f32 = 190.;
 const OVER: f32 = 250.;
 
-/// Drag a finger up from a place in the page. No X11 tool sends a touch, so this fills in the event
-/// of GDK's backends (`_GdkTouchEvent` in GTK's gdkeventsprivate.h) and hands it to the surface.
-async fn swipes(hand: &Hand, [x, y]: [f32; 2]) {
-    use gdk::EventType::{TouchBegin, TouchEnd, TouchUpdate};
+/// Send an event of the finger `sequence` at a place in the page. No X11 tool sends a touch, so this
+/// fills in the event of GDK's backends (`_GdkTouchEvent` in GTK's gdkeventsprivate.h) and hands it
+/// to the surface. The first finger also acts as the pointer.
+async fn touch(hand: &Hand, kind: gdk::EventType, sequence: usize, place: [f32; 2]) {
     use glib::{gobject_ffi, translate::*};
     #[repr(C)]
     struct Touch {
@@ -378,32 +381,48 @@ async fn swipes(hand: &Hand, [x, y]: [f32; 2]) {
     let surface = hand.0.surface().unwrap();
     let device = surface.display().default_seat().unwrap().pointer();
     let device = device.unwrap();
-    let ways = [0., 3., 6., 9., 15., 30., 45.];
-    let moves = ways.map(|way| (if way == 0. { TouchBegin } else { TouchUpdate }, way));
-    for (kind, way) in moves.into_iter().chain([(TouchEnd, 45.)]) {
-        // SAFETY: GObject fills in the class of a zeroed instance, whose size is checked. The shared
-        // count (`grefcount`, below zero) never ends, so nothing frees what the event points to.
-        unsafe {
-            let class = gdk::ffi::gdk_touch_event_get_type();
-            let mut query = std::mem::zeroed();
-            gobject_ffi::g_type_query(class, &mut query);
-            assert_eq!(query.instance_size as usize, size_of::<Touch>());
-            let event = gobject_ffi::g_type_create_instance(class).cast::<Touch>();
-            (*event).count = -1000;
-            (*event).kind = kind.into_glib();
-            (*event).surface = surface.to_glib_none().0;
-            (*event).device = device.to_glib_none().0;
-            (*event).time = (glib::monotonic_time() / 1000) as u32;
-            (*event).at = on_surface(hand, [x, y - way]);
-            (*event).sequence = 7;
-            (*event).touch_emulating = 1;
-            let mut handled = 0;
-            let from = (*event).surface.cast();
-            let handled: *mut i32 = &mut handled;
-            gobject_ffi::g_signal_emit_by_name(from, c"event".as_ptr(), event, handled);
-        }
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    // SAFETY: GObject fills in the class of a zeroed instance, whose size is checked. The shared
+    // count (`grefcount`, below zero) never ends, so nothing frees what the event points to.
+    unsafe {
+        let class = gdk::ffi::gdk_touch_event_get_type();
+        let mut query = std::mem::zeroed();
+        gobject_ffi::g_type_query(class, &mut query);
+        assert_eq!(query.instance_size as usize, size_of::<Touch>());
+        let event = gobject_ffi::g_type_create_instance(class).cast::<Touch>();
+        (*event).count = -1000;
+        (*event).kind = kind.into_glib();
+        (*event).surface = surface.to_glib_none().0;
+        (*event).device = device.to_glib_none().0;
+        (*event).time = (glib::monotonic_time() / 1000) as u32;
+        (*event).at = on_surface(hand, place);
+        (*event).sequence = sequence;
+        (*event).touch_emulating = (sequence == FINGER).into();
+        let mut handled = 0;
+        let from = (*event).surface.cast();
+        let handled: *mut i32 = &mut handled;
+        gobject_ffi::g_signal_emit_by_name(from, c"event".as_ptr(), event, handled);
     }
+    glib::timeout_future(std::time::Duration::from_millis(20)).await;
+}
+
+/// The sequence of the first finger.
+const FINGER: usize = 7;
+
+/// Drag a finger from a place in the page along `ways` from it, and lift it.
+async fn drags(hand: &Hand, [x, y]: [f32; 2], ways: &[[f32; 2]]) {
+    use gdk::EventType::{TouchBegin, TouchEnd, TouchUpdate};
+    let place = |[across, down]: [f32; 2]| [x + across, y + down];
+    touch(hand, TouchBegin, FINGER, [x, y]).await;
+    for way in ways {
+        touch(hand, TouchUpdate, FINGER, place(*way)).await;
+    }
+    touch(hand, TouchEnd, FINGER, place(*ways.last().unwrap())).await;
+}
+
+/// Drag a finger up from a place in the page.
+async fn swipes(hand: &Hand, from: [f32; 2]) {
+    let ways = [3., 6., 9., 15., 30., 45.].map(|way| [0., -way]);
+    drags(hand, from, &ways).await;
 }
 
 /// How far the scroller at a place in the page has scrolled.
@@ -723,6 +742,8 @@ async fn use_holds() {
     at(&hand, 0., [x, y], press).await;
     logs(&hand, "move:knob; down:knob; ").await;
     at(&hand, 0., [x + 20., y], &[]).await;
+    // GTK joins the moves of one frame.
+    logs(&hand, "move:knob; down:knob; move:knob; ").await;
     at(&hand, 0., [x + 25., y], &[]).await;
     at(&hand, 0., [x + 25., y], lift).await;
     logs(
@@ -809,8 +830,8 @@ async fn use_lifted() {
         hand.click("3", "Inside").await;
         log += "card:menu; ";
         logs(&hand, &log).await;
-        hand.click("1", "Close").await;
-        log += "card:down 31,57 card; card:up; out; ";
+        hand.key("Escape").await;
+        log += "out; ";
         logs(&hand, &log).await;
     }
     // One dialog that replaces another ends the press.

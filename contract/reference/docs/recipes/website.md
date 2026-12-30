@@ -46,7 +46,7 @@ For verification, feeds, analytics and JSON-LD, put one tag per entry in
 Use `{"meta":{"name":"google-site-verification","content":"abc"}}` for verification.
 Give a JSON-LD script its object as `text`. For analytics requests, add the receiving
 origin to `host.web.csp.connect-src`. On server-driven screens, omit `host.web.csp`
-and keep only metadata and discovery links in `host.web.head`.
+and keep only metadata, discovery links and scripts from `assets/` files in `host.web.head`.
 See [the complete example](../../APP-JSON.md#add-tags-to-every-page).
 
 ## A setting

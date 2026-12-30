@@ -389,6 +389,8 @@ pub fn prepare_fold_bridge(dir: &Path, root: &Path, sdk: &str, triple: &str) -> 
 #include "Session.h"
 #include <string.h>
 
+bool exact_session_open(void *s, const uint8_t *url, size_t len) { return false; }
+
 static ExactViewportSample g_last_sample;
 static int g_sample_calls = 0;
 static int32_t g_sample_result = 1;

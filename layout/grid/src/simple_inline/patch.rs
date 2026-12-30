@@ -2,7 +2,7 @@
 //! style shows that nothing else can change.
 use super::placer::{Cell, Placer};
 use super::support::{
-    can_reuse_prebuilt, col_span_area_x, grid_columns, init_simple_cols, insert_or_reuse_childless,
+    can_reuse_prebuilt, col_span_area_x, init_simple_cols, insert_or_reuse_childless,
     positioned_item_offset, record_grid_child_obs, solve_childless_item,
 };
 use super::{is_flexible, publish_grid, ItemSolvers};
@@ -10,6 +10,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use crate::repeat::columns_in;
 use crate::sizing::finalize_simple_tracks;
 use crate::tracks::{unit, Breadth, SmallBuf, Track};
 use exact_layout::*;
@@ -43,12 +44,12 @@ enum Rows {
 ///
 /// `place_items` then asks that the items fill the rows in order.
 fn sizes_rows_apart(
-    s: &BoxStyle,
+    (s, columns): (&BoxStyle, &[GridTrackSize]),
     geom: &BoxGeometry,
     cols: &mut [Track],
     calc: &CalcTable,
 ) -> Option<Rows> {
-    let reads_items = init_simple_cols(grid_columns(s), geom.basis[0], calc, cols)?;
+    let reads_items = init_simple_cols(columns, geom.basis[0], calc, cols)?;
     if reads_items != (false, false) {
         return None;
     }
@@ -144,10 +145,12 @@ pub(super) fn try_patch_prev_grid(
     if arena.space(key?) != norm {
         return None;
     }
-    let ncols = grid_columns(s).len();
+    let mut filled = Vec::new();
+    let columns = columns_in(s, &geom, calc, &mut filled)?;
+    let ncols = columns.len();
     let mut col_tracks = SmallBuf::<Track, 4>::from_elem(Track::collapsed(), ncols);
     let cols: &mut [Track] = &mut col_tracks;
-    let rows = sizes_rows_apart(s, &geom, cols, calc)?;
+    let rows = sizes_rows_apart((s, columns), &geom, cols, calc)?;
     let [col_gap, row_gap] = geom.simple_gaps(s, calc)?;
 
     let (inner_x, _) = finalize_simple_tracks(cols, col_gap, &geom, 0);

@@ -78,7 +78,7 @@ fn publish(
         // Finish allocation and conversion before disturbing the clipboard.
         let _clipboard = Clipboard::open(hwnd)?;
         if !current() {
-            return Ok(());
+            return Err(ERROR_CANCELLED.to_hresult().into());
         }
         EmptyClipboard()?;
         SetClipboardData(format, Some(HANDLE(block.0)))?;
