@@ -483,6 +483,18 @@ pub(super) fn plan_refusals(
                 "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),
                 SPINBUTTON_REPAIR,
             ),
+            Ok(Some(Role::Image))
+                if !matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::View | NodeType::Pressable | NodeType::Image | NodeType::Svg)
+                ) =>
+            {
+                refuse(
+                    "host.macos.unpresented-role.image".into(),
+                    "AppKit cannot present role=\"image\" on this element.".into(),
+                    "Put the image role and its aria-label on a box around the content.",
+                )
+            }
             Ok(Some(r)) if !r.presented(Host::Appkit) && role != Some(r) => refuse(
                 format!("host.macos.unpresented-role.{}", r.name()),
                 format!("AppKit cannot present role={:?}", r.name()),

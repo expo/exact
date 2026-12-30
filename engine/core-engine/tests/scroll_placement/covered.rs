@@ -417,3 +417,39 @@ fn a_prepend_inside_a_section_asks_about_rows_a_drag_passed_without_reporting() 
         .expect("the visible rows moved within the same card");
     assert_eq!((row.kind, row.total), (2, 0.));
 }
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_settles_replacement_rows_without_moving_the_reader() {
+    let source = r#"component App
+  state tall = false
+  action toggle
+    tall = !tall
+  view
+    column
+      button "Toggle" testId="toggle" press=toggle
+      list virtualized=true listStyle="none" estimated-item-height=40 testId="list" width=320 height=200
+        for i in range(tall ? 20 : 128) key=(tall ? i + 200 : i)
+          view height=(tall ? 500 : 40) testId=`row-${i}`
+"#;
+    for pixel in [None, Some(0.5)] {
+        let mut lab = Lab::from_source(source, pixel);
+        lab.drag_to(2600., 4920.);
+        for _ in 0..2 {
+            lab.run_press("toggle");
+            if pixel.is_none() {
+                lab.engine.prepare_list_viewports().unwrap();
+            }
+            lab.take().unwrap();
+            // Removing the visible keys calls for a host vote with no displacement.
+            assert_eq!(
+                lab.row().map(|row| (row.kind, row.total)),
+                pixel.map(|_| (1, 0.))
+            );
+        }
+        assert!(
+            (65..70).all(|i| lab.mounted(&format!("row-{i}"))),
+            "pixel {pixel:?}"
+        );
+    }
+}

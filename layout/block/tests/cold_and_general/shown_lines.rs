@@ -129,3 +129,25 @@ fn a_line_from_right_to_left_reaches_left() {
     let root = scrolling(narrow(s));
     assert_scrolled(root, [[-16., 0., 40., 80.], [0., 0., 324., 80.]]);
 }
+
+/// The general solver lays this out. The lines of 40 stand 80 wide, from the right or the left edge
+/// of a box of 10 by 24, and start at its top or, from right to left, at its bottom.
+#[test]
+fn a_vertical_line_reaches_below() {
+    use Direction::{Ltr, Rtl};
+    use WritingMode::{VerticalLr, VerticalRl};
+    for (mode, direction, text_overflow, scrolled) in [
+        (VerticalRl, Ltr, [-70., 0., 80., 40.], [320., 60.]),
+        (VerticalLr, Ltr, [0., 0., 80., 40.], [380., 60.]),
+        (VerticalRl, Rtl, [-70., -16., 80., 40.], [320., 44.]),
+        (VerticalLr, Rtl, [0., -16., 80., 40.], [380., 44.]),
+    ] {
+        let mut s = right_aligned(style(Display::Block));
+        s.margin[0] = px(20.);
+        s.size = [px(24.), px(10.)];
+        s.writing.mode = mode;
+        s.writing.direction = direction;
+        let root = scrolling(text(s));
+        assert_scrolled(root, [text_overflow, [0., 0., scrolled[0], scrolled[1]]]);
+    }
+}

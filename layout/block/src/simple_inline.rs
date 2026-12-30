@@ -181,7 +181,7 @@ fn try_answer_cold_block_inner(
         cold.mark_transient_decline();
         return None;
     }
-    let shrink_to_fit = s.position == Position::Static
+    let shrink_to_fit = in_flow(s)
         && sp.fixed[0].is_none()
         && sp.available[0] == Available::MaxContent
         && s.size[0].is_auto()

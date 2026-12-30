@@ -204,6 +204,7 @@ impl InputBody {
             }
             let nav = i.op == LoadSlot && plan.router.is_some_and(|r| r.0 == i.args[0] as u32);
             let projection = projected(
+                plan,
                 &ops[at + 1..],
                 if nav { "nav".into() } else { String::new() },
                 direct && collection,
@@ -421,8 +422,9 @@ pub(crate) fn count_field(presence: bool) -> &'static str {
 }
 
 // A direct projection carries exactly the value read. A row index is a nonnegative
-// integer. Other computed indices keep the whole list as an input.
-fn projected(ops: &[Instruction], mut value: String, collection: bool) -> Projection {
+// integer. A root slot can hold a negative or fractional index, so use the
+// same lookup as the expression. The slot remains an input in its own right.
+fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bool) -> Projection {
     let calls = |i: &Instruction, f: Stdlib| i.op == Opcode::Call && i.args[0] == f as u64;
     let mut reads = ops.iter().copied().peekable();
     if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
@@ -444,13 +446,28 @@ fn projected(ops: &[Instruction], mut value: String, collection: bool) -> Projec
     } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
         "?.[0]"
     } else {
-        let Some(i) = reads.next() else { return view };
+        let Some(mut i) = reads.next() else {
+            return view;
+        };
+        // A release can already have folded the negation into the number.
+        if i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some() {
+            i.number = -i.number;
+        }
         if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
             return view;
         }
         match i.op {
             Opcode::Number if i.number == f64::from(i.number as u32) => {
                 &format!("?.[{}]", i.number as u32)
+            }
+            Opcode::Number if i.number < 0.0 && i.number.fract() == 0.0 => {
+                &format!("?.at({})", i.number)
+            }
+            Opcode::LoadSlot if plan.slots[i.args[0] as usize].owner.is_none() => {
+                let Ok(index) = slots(plan).binary_search(&(i.args[0] as u32)) else {
+                    return view;
+                };
+                &format!("?.at(s{index})")
             }
             Opcode::LoadIndex => {
                 view.row_depth = Some(i.args[0]);
@@ -785,7 +802,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             let cap = callee_cap.borrow();
             let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             if scalar {
-                finite_writes::finish_derive(plan, id, &mut body, true);
+                finite_writes::finish_derive(plan, id, &mut body);
             }
             let mut definition = format!("function d{id}(k{comma}{params}){{");
             definition.push_if(joined && frames, "const v=items[0];");
@@ -811,7 +828,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             if plan.facts.development {
                 crate::expr::Helper::DeriveWork.require(plan);
             }
-            let check_fn = finite_writes::derive_check_fn(plan, id, true);
+            let check_fn = finite_writes::derive_check_fn(plan, id);
             entry.insert(DeriveEntry::Structured(std::sync::Arc::new(
                 StructuredDerive {
                     params: params.into_boxed_str(),
@@ -844,7 +861,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
                 }
             }
-            finite_writes::finish_derive(plan, id, &mut body, true);
+            finite_writes::finish_derive(plan, id, &mut body);
             let nested_arg = if nested { ",1" } else { "" };
             let close = if list_steps {
                 definition.push_str(&format!("return $derive('{id}|'+k,{},$run=>", d.unsettled));
