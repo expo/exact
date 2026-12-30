@@ -22,16 +22,18 @@ pub(crate) fn text(
 }
 
 /// `saved` and `pixels` are equal crops, with `channels` bytes in a pixel and `row` pixels in a
-/// row. `width` is that of the crop in the step, whose pixels the message counts.
+/// row. `size` is that of the crop in the step, whose pixels the message counts.
 pub(crate) fn screenshot(
     (target, name, tolerance): (&str, &str, u8),
     (saved, pixels): (&[u8], &[u8]),
     (row, channels): (usize, usize),
-    width: u32,
+    size: (u32, u32),
 ) -> Option<String> {
     let mut bytes = saved.iter().zip(pixels);
     let pixel = bytes.position(|(a, b)| a.abs_diff(*b) > tolerance)? / channels;
-    let [x, y] = [pixel % row, pixel / row].map(|n| n * width as usize / row);
+    let rows = saved.len() / channels / row;
+    let x = pixel % row * size.0 as usize / row;
+    let y = pixel / row * size.1 as usize / rows;
     Some(format!(
         "screenshot {target:?} differs from {name:?} at crop pixel ({x}, {y}) by more than {tolerance}"
     ))
@@ -74,4 +76,15 @@ pub(crate) fn disabled(step: &Step, actual: Option<bool>) -> Option<String> {
             Some(format!("expected {expected} {target:?}"))
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_narrow_crop_names_its_row_in_the_pixels_of_the_step() {
+    // One pixel by 100 at 150%: two columns, 150 rows, and a change in the last row.
+    let saved = vec![0; 2 * 150 * 3];
+    let mut pixels = saved.clone();
+    pixels[149 * 2 * 3] = 1;
+    let why = screenshot(("rule", "before", 0), (&saved, &pixels), (2, 3), (1, 100));
+    assert!(why.unwrap().contains("pixel (0, 99)"));
 }

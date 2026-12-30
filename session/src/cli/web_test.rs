@@ -1207,7 +1207,7 @@ impl<'a> Action<'a> {
                         (id, name, tolerance),
                         (saved, &pixels),
                         (width as usize, 4),
-                        width,
+                        (width, height),
                     ) {
                         return Err(Failed(why));
                     }

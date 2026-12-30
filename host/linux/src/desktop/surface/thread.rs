@@ -87,8 +87,9 @@ struct State {
     closed: bool,
     /// The window has yet to paint the last picture.
     unpainted: bool,
-    /// The surface has a turn, or its last one asked for the next frame.
-    busy: bool,
+    /// When the surface draws again by itself. It is due while it has a turn.
+    #[cfg(any(test, feature = "surface-rest"))]
+    due: Option<u64>,
     /// Messages that the app has yet to hear.
     said: usize,
 }
@@ -191,11 +192,15 @@ impl Inbox {
     pub fn closed(&self) -> bool {
         self.state().closed
     }
-    /// Whether the window shows what the surface draws for all that it was passed, and no
-    /// further frame is due at once.
+    /// Whether the window shows what the surface draws for all that it was passed, and the
+    /// surface asked for no picture within the next frame.
+    #[cfg(any(test, feature = "surface-rest"))]
     pub fn resting(&self) -> bool {
         let state = self.state();
-        !(state.busy || state.asked || state.unpainted) && state.inputs.is_empty()
+        let soon = self.now() + state.period;
+        !(state.asked || state.unpainted)
+            && state.inputs.is_empty()
+            && state.due.is_none_or(|due| due > soon)
     }
     pub fn push(&self, input: Input) {
         self.change(|state| {
@@ -240,6 +245,10 @@ impl Inbox {
     /// Sleeps until there is something to do, or until `due` when the surface can draw then.
     fn wait(&self, due: Option<u64>) -> Option<Turn> {
         let mut state = self.state();
+        #[cfg(any(test, feature = "surface-rest"))]
+        {
+            state.due = due;
+        }
         loop {
             if state.closed {
                 return None;
@@ -250,7 +259,10 @@ impl Inbox {
             if draws || !state.inputs.is_empty() {
                 let inputs = std::mem::take(&mut state.inputs);
                 state.messages = (0, 0);
-                state.busy = true;
+                #[cfg(any(test, feature = "surface-rest"))]
+                {
+                    state.due = Some(0);
+                }
                 // Whatever came in can ask for a draw.
                 state.asked = can.is_none();
                 // A read queued during this draw belongs to a later turn.
@@ -330,7 +342,6 @@ fn draw(
 ) -> Result<(), String> {
     let mut session = sha().and_then(|()| Session::open(file, out.name(), inbox.clone()))?;
     let mut due = Some(0);
-    let mut moves = false;
     while let Some(turn) = inbox.wait(due) {
         for (at, input) in turn.inputs {
             match input {
@@ -347,7 +358,6 @@ fn draw(
         if let Some((([w, h], scale), period)) = turn.draw {
             let began = inbox.now();
             let (picture, again) = session.frame([w, h], scale, began, period);
-            moves = matches!(again, Again::Frame);
             #[cfg(feature = "surface-snapshots")]
             {
                 completed = Some(([w, h], picture.map(Arc::<[u8]>::from)));
@@ -375,7 +385,6 @@ fn draw(
         if let Some((size, picture)) = completed {
             inbox.complete(size, picture);
         }
-        inbox.state().busy = moves;
     }
     Ok(())
 }
@@ -391,12 +400,30 @@ fn a_surface_rests_once_the_window_shows_its_last_arguments() {
     // The turn took the arguments and has yet to draw them.
     assert!(!inbox.resting());
     inbox.state().unpainted = true;
-    inbox.state().busy = false;
+    inbox.state().due = None;
     assert!(!inbox.resting());
     inbox.painted(1);
     assert!(inbox.resting());
     inbox.push(Input::Args(vec![75]));
     assert!(!inbox.resting());
+}
+
+#[cfg(test)]
+#[test]
+fn a_surface_with_a_picture_due_within_a_frame_does_not_rest() {
+    let rests = |due| {
+        let inbox = Inbox::default();
+        inbox.painted(16_666_667);
+        // The surface's thread returns from its wait at once.
+        inbox.close();
+        assert!(inbox.wait(due).is_none());
+        inbox.resting()
+    };
+    assert!(rests(None));
+    assert!(rests(Some(u64::MAX)));
+    for due in [0, 10_000_000] {
+        assert!(!rests(Some(due)));
+    }
 }
 
 impl Inbox {

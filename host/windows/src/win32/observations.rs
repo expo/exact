@@ -99,13 +99,13 @@ fn directory() -> Result<PathBuf, String> {
         .ok_or_else(|| "missing test directory".into())
 }
 
-/// Present nothing while the driver reads the window. It removes the file when it is done.
+/// Present nothing while the driver reads the window. It removes the request's file when it is done.
 pub(super) fn keep_still(held: Option<usize>) -> Result<(), String> {
     use std::time::{Duration, Instant};
-    if held.is_none() {
+    let Some(request) = held else {
         return Ok(());
-    }
-    let file = directory()?.join("hold");
+    };
+    let file = directory()?.join(format!("hold-{request}"));
     let deadline = Instant::now() + Duration::from_secs(15);
     while file.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));

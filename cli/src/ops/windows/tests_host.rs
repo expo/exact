@@ -1,6 +1,6 @@
 //! One child on an invisible desktop, with its own storage and presentation receipts.
 use super::{
-    receipt::{self, Crop, Frame, Region},
+    receipt::{self, Crop, Frame, Hold, Region},
     *,
 };
 use exact_session::cli::{
@@ -231,29 +231,33 @@ impl Window {
         let Region::Ready(crop) = receipt::region(&held, id, rect)? else {
             return Ok(None);
         };
-        self.on_desktop(held.window, move |hwnd| picture(hwnd, crop))
+        self.on_desktop(held.window, move |hwnd| Ok(picture(hwnd, crop)))
+            .unwrap_or_else(|why| Err(unread(&why)))
             .map(Some)
-            .map_err(|why| {
-                Problem::Incomplete(format!("Windows gave no picture of the window: {why}"))
-            })
     }
 }
 
+fn unread(why: &str) -> Problem {
+    Problem::Incomplete(format!("Windows gave no picture of the window: {why}"))
+}
+
 /// Copy a part of the client area as the window's own bitmap has it, with its child windows.
-fn picture(hwnd: HWND, crop: Crop) -> Result<Shot, String> {
-    let failed = |what: &str| format!("{what}: {}", io::Error::last_os_error());
+fn picture(hwnd: HWND, crop: Crop) -> Result<Shot, Problem> {
+    let failed = |what: &str| unread(&format!("{what}: {}", io::Error::last_os_error()));
     // SAFETY: `on_desktop` has checked the window and gives this thread to the copy alone. The
     // bitmap outlives the slice, and each object is freed once.
     unsafe {
         // Without this, Windows scales the picture for a program that does not know the density.
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_null() {
+            return Err(failed("SetThreadDpiAwarenessContext"));
+        }
         let mut client = RECT::default();
         if GetClientRect(hwnd, &mut client) == 0 {
             return Err(failed("GetClientRect"));
         }
         let (width, height) = (client.right, client.bottom);
         if width <= 0 || height <= 0 {
-            return Err("The window is minimized.".into());
+            return Err(unread("The window is minimized."));
         }
         let mut info = BITMAPINFO::default();
         info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
@@ -273,14 +277,9 @@ fn picture(hwnd: HWND, crop: Crop) -> Result<Shot, String> {
             let shot = if printed {
                 let (width, height) = (width as usize, height as usize);
                 let rows = std::slice::from_raw_parts(bits.cast::<u32>(), width * height);
-                let rgb = receipt::cut(rows, width, crop);
-                rgb.map(|rgb| Shot {
+                receipt::cut(rows, width, crop).map(|rgb| Shot {
                     width: crop.size.0,
                     rgb,
-                })
-                .ok_or_else(|| {
-                    "The region crosses the edge of the window. Leave a pixel of space there."
-                        .into()
                 })
             } else {
                 Err(failed("PrintWindow"))
@@ -324,7 +323,6 @@ impl WindowsTestHost for Window {
 
     fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem> {
         let deadline = Instant::now() + LIMIT;
-        let file = self.data.path().join("hold");
         loop {
             // A region that has no picture is a verdict. One that is missing can still arrive.
             let seen = self.wait(|frame| match receipt::region(frame, id, rect) {
@@ -333,10 +331,9 @@ impl WindowsTestHost for Window {
             })?;
             receipt::region(&seen, id, rect)?;
             self.holds += 1;
-            fs::write(&file, []).map_err(|e| e.to_string())?;
+            let hold = Hold::new(self.data.path(), self.holds).map_err(|e| e.to_string())?;
             let shot = self.still(&seen, id, rect);
-            // The window goes on once the file is gone.
-            fs::remove_file(&file).map_err(|e| e.to_string())?;
+            hold.release().map_err(|e| e.to_string())?;
             if let Some(shot) = shot? {
                 return Ok(shot);
             }

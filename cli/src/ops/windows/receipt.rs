@@ -2,7 +2,8 @@
 use exact_session::cli::web_test::Problem;
 use serde::Deserialize;
 use std::{
-    io,
+    fs, io,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -137,18 +138,51 @@ pub(super) fn region(
 }
 
 /// Cut `crop` out of the rows of a window as RGB bytes.
-pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Option<Vec<u8>> {
+pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Result<Vec<u8>, Problem> {
     let ((x, y), (w, h)) = (crop.at, crop.size);
     if width == 0 || x + w > width || (y + h) * width > window.len() {
-        return None;
+        // At a fractional scale, a crop that ends at the edge can round to one more pixel.
+        return Err(Problem::Failed(
+            "The screenshot region crosses the edge of the window at this display scale. Leave a pixel of space there.".into(),
+        ));
     }
     let rows = window.chunks_exact(width).skip(y).take(h);
     let pixels = rows.flat_map(|row| &row[x..x + w]);
-    Some(
-        pixels
-            .flat_map(|p| [16, 8, 0].map(|s| (p >> s) as u8))
-            .collect(),
-    )
+    Ok(pixels
+        .flat_map(|p| [16, 8, 0].map(|s| (p >> s) as u8))
+        .collect())
+}
+
+/// Keeps the window still while its file exists. Each request has its own, so the window cannot
+/// take the next request for this one.
+pub(super) struct Hold(PathBuf);
+
+impl Hold {
+    pub fn new(dir: &Path, request: usize) -> io::Result<Self> {
+        let file = dir.join(format!("hold-{request}"));
+        fs::write(&file, [])?;
+        Ok(Self(file))
+    }
+
+    pub fn release(self) -> io::Result<()> {
+        removed(|| fs::remove_file(&self.0))
+    }
+}
+
+/// Another program, such as a virus scanner, can have a new file open for a moment.
+fn removed(mut remove: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match remove() {
+            Err(e) if e.kind() != io::ErrorKind::NotFound && retry(&e) => {
+                if Instant::now() >= deadline {
+                    return Err(e);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            result => return result,
+        }
+    }
 }
 
 pub(super) fn retry(e: &io::Error) -> bool {
@@ -262,11 +296,36 @@ mod tests {
         let window: Vec<u32> = (0..12).map(|n| 0xff10_2000 + n).collect();
         let crop = |at, size| cut(&window, 4, Crop { at, size });
         let blue = |bytes: Vec<u8>| bytes.chunks(3).map(|p| p[2]).collect::<Vec<_>>();
-        let inside = crop((1, 1), (2, 2)).unwrap();
+        let inside = crop((1, 1), (2, 2)).ok().unwrap();
         assert_eq!(inside[..3], [0x10, 0x20, 5]);
         assert_eq!(blue(inside), [5, 6, 9, 10]);
-        assert_eq!(crop((3, 0), (2, 1)), None);
-        assert_eq!(crop((0, 2), (1, 2)), None);
+        for past in [crop((3, 0), (2, 1)), crop((0, 2), (1, 2))] {
+            assert!(matches!(past, Err(Problem::Failed(why)) if why.contains("edge")));
+        }
+    }
+
+    #[test]
+    fn a_released_request_lets_the_window_go_on_while_the_next_one_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Hold::new(dir.path(), 1).unwrap();
+        let file = first.0.clone();
+        assert!(file.exists());
+        first.release().unwrap();
+        let next = Hold::new(dir.path(), 2).unwrap();
+        assert!(!file.exists() && next.0.exists());
+    }
+
+    #[test]
+    fn a_file_in_use_is_removed_once_it_is_free() {
+        let mut answers = [32, 5].into_iter();
+        let mut remove = || {
+            answers
+                .next()
+                .map_or(Ok(()), |c| Err(io::Error::from_raw_os_error(c)))
+        };
+        assert!(removed(&mut remove).is_ok());
+        assert!(answers.next().is_none());
+        assert!(removed(|| Err(io::ErrorKind::InvalidData.into())).is_err());
     }
 
     #[test]

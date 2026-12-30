@@ -66,7 +66,7 @@ impl<'a> Action<'a> {
                     (id, name, tolerance),
                     (&saved.rgb, &shot.rgb),
                     (shot.width, 3),
-                    rect[2],
+                    (rect[2], rect[3]),
                 );
                 why.map_or(Ok(()), |why| Err(Problem::Failed(why)))
             }

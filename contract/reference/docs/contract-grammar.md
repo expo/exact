@@ -863,7 +863,7 @@ test "The label stays in place" on web:
 runs at 1×. A Windows app runs at the scale of the display, and the comparison covers each
 physical pixel. Both round the crop’s origin to the nearest pixel. Keep both the
 requested and rounded regions inside the visible part of the target. For a box
-at a fractional position, leave a pixel of space at each edge.
+at a fractional position or a display at a fractional scale, leave a pixel of space at each edge.
 Give the first crop a unique name with `as NAME`.
 `matches NAME` compares an equally sized crop with that earlier one pixel by pixel.
 Optional `within N` permits a difference of up to N in each 8-bit channel, from 0
