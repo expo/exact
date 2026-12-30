@@ -880,13 +880,26 @@ fn verify_folder(
             tools.exported(entry, library)?,
         ])
     })?;
-    let recorded = native_views::push::recorded(&decoded_plan);
+    let mut recorded = native_views::push::recorded(&decoded_plan);
+    // Without app.json the APK's release record identifies the optional provider.
+    let google = local::uses_sign_in(&decoded_plan, "google");
+    if let Some(app) = options.app_dir.as_deref() {
+        if google && local::legacy_google(&app_config(app)?)? {
+            recorded.insert(local::SIGN_IN);
+        }
+    }
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;
     if let Some(bytes) = modules {
         let release = module_release(bytes)?;
         check_launch(&dex_classes, Some(&release))?;
+        if google
+            && options.app_dir.is_none()
+            && release.implementations.contains_key(local::SIGN_IN)
+        {
+            recorded.insert(local::SIGN_IN);
+        }
         let ids = release.implementations.keys().map(String::as_str);
         for entry in &release.surface.entries {
             match entry.symbol_kind.as_str() {

@@ -858,6 +858,17 @@ pub fn app_owned(id: &str) -> bool {
 }
 
 pub const GOOGLE_IOS_CLIENT: &str = "google.iosClientId";
+pub const GOOGLE_ANDROID_LEGACY: &str = "google.androidLegacy";
+
+pub fn legacy_google(manifest: &serde_json::Value) -> Result<bool, String> {
+    match manifest["config"][SIGN_IN].get(GOOGLE_ANDROID_LEGACY) {
+        None => Ok(false),
+        Some(value) if value == "play-services" => Ok(true),
+        Some(_) => Err(format!(
+            "Set config[{SIGN_IN}][{GOOGLE_ANDROID_LEGACY}] to play-services or omit it."
+        )),
+    }
+}
 
 /// Only client IDs with a reversible scheme can receive the native callback.
 pub fn google_clients(manifest: &serde_json::Value) -> Result<(&str, &str), String> {

@@ -455,6 +455,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     allow_cleartext: bool,
 ) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
+    let credentials = push::credential_manager(plan, &config)?;
     let icons = app_icon::read(app, &config)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
     crate::world_table::surfaces::admit(&config, plan)?;
@@ -854,7 +855,12 @@ pub(crate) fn stage_or_check_with_cleartext(
             retain_reached(&mut schema);
             write(dir, "GoogleSignIn.kt", sign_in::ANDROID_SOURCE)?;
             write(dir, "GoogleClient.kt", google_client(&config)?)?;
-            sources += 2;
+            if matches!(credentials, Some(push::Credentials::Google)) {
+                write(dir, "LegacyGoogle.kt", sign_in::ANDROID_LEGACY)?;
+            } else {
+                write(dir, "PlatformOnly.kt", sign_in::ANDROID_PLATFORM_ONLY)?;
+            }
+            sources += 3;
             (schema, sign_in::KOTLIN_PACKAGE.into(), Vec::new())
         } else if id == local::SCANNER_PROVIDER {
             // The view and the calls are two extensions of the package.
@@ -954,15 +960,20 @@ pub(crate) fn stage_or_check_with_cleartext(
         }
     }
     // Link after the app's modules so none can use a standard package's approvals.
-    let shared = language_model::link_shared(&mut libraries, &root, plan, dir, min_sdk)?;
+    let shared =
+        language_model::link_shared(&mut libraries, &root, plan, credentials, dir, min_sdk)?;
     if !shared {
         if pushes {
-            push::link(&mut libraries, plan, dir, min_sdk)?;
+            push::link(&mut libraries, credentials, dir, min_sdk)?;
         }
-        if let Some(credentials) = push::credential_manager(plan) {
+        if let Some(credentials) = credentials {
             libraries
                 .link_package(
-                    passkeys::PACKAGE_ID,
+                    if matches!(credentials, push::Credentials::Google) {
+                        sign_in::PACKAGE_ID
+                    } else {
+                        passkeys::PACKAGE_ID
+                    },
                     credentials.project(),
                     credentials.manifest(),
                     None,
@@ -970,9 +981,7 @@ pub(crate) fn stage_or_check_with_cleartext(
                     min_sdk,
                 )
                 .map_err(|e| {
-                    format!(
-                        "These passkey calls on Android link Credential Manager with Gradle. {e}"
-                    )
+                    format!("This Android app links Credential Manager with Gradle. {e}")
                 })?;
         }
     }
