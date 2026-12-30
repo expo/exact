@@ -1395,3 +1395,11 @@ class ExactCanvasView(
         const val SCROLL_AXIS_X = 2
     }
 }
+
+/** A point of this canvas in the page. A popover can own a smaller window. Both canvases share screen coordinates. */
+internal fun ExactCanvasView.pagePoint(x: Float, y: Float): Pair<Float, Float> {
+    val viewport = pressViewport ?: return x to y
+    val origin = IntArray(2).also(::getLocationOnScreen)
+    val base = IntArray(2).also(viewport::getLocationOnScreen)
+    return x + (origin[0] - base[0]) / density to y + (origin[1] - base[1]) / density
+}

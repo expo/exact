@@ -10,9 +10,9 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.DragEvent
-import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.ByteBuffer
@@ -32,6 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 
 private const val FILES = "exact.test.files"
 private const val INPUT = 1
@@ -68,14 +69,36 @@ class Files : ContentProvider() {
     override fun delete(uri: Uri, where: String?, args: Array<String>?) = 0
 }
 
+internal fun fileProvider() = Robolectric.buildContentProvider(Files::class.java)
+    .create(ProviderInfo().apply { authority = FILES; grantUriPermissions = true }).get()
+
+/** The copy and the removal of copies each run on a thread. */
+internal fun awaitFileWork(before: Set<Thread> = emptySet()) = repeat(2) {
+    for (thread in Thread.getAllStackTraces().keys - before) {
+        if (thread.name != "ExactFiles") continue
+        thread.join(SECONDS.toMillis(30))
+        assertFalse("file worker is still running", thread.isAlive)
+    }
+    shadowOf(Looper.getMainLooper()).idle()
+}
+
+internal fun FileDrops.event(action: Int, clip: ClipData, x: Float = 10f): Boolean {
+    val e = ReflectionHelpers.callStaticMethod<DragEvent>(DragEvent::class.java, "obtain")
+    ReflectionHelpers.setField(e, "mAction", action)
+    ReflectionHelpers.setField(e, "mX", x)
+    ReflectionHelpers.setField(e, "mY", 20f)
+    ReflectionHelpers.setField(e, "mClipDescription", clip.description)
+    if (action == DragEvent.ACTION_DROP) ReflectionHelpers.setField(e, "mClipData", clip)
+    return drag(e)
+}
+
 /** The system picker of a file input, from its intent to the copies that an app gets (LLP 1069.002 D4). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29, 36], manifest = Config.NONE)
 class FilePickerTest {
     private val controller = Robolectric.buildActivity(Activity::class.java).setup()
     private val activity = controller.get()
-    private val provider = Robolectric.buildContentProvider(Files::class.java)
-        .create(ProviderInfo().apply { authority = FILES; grantUriPermissions = true }).get()
+    private val provider = fileProvider()
     private val scene = SceneState()
     private val copies = File(activity.cacheDir, "tmp/picked")
     private var takes = true
@@ -129,15 +152,7 @@ class FilePickerTest {
             }
         }
         picker.answer(Activity.RESULT_OK, data)
-        settle(before)
-    }
-
-    /** The copy and the removal of copies each run on a thread. */
-    private fun settle(before: Set<Thread> = emptySet()) = repeat(2) {
-        for (thread in Thread.getAllStackTraces().keys - before) {
-            if (thread.name == "ExactFiles") thread.join(SECONDS.toMillis(30))
-        }
-        shadowOf(activity.mainLooper).idle()
+        awaitFileWork(before)
     }
 
     private fun left() = copies.walk().filter { it.isFile }.count()
@@ -150,16 +165,6 @@ class FilePickerTest {
 
     private fun copy(path: String) = File(activity.cacheDir, path.removePrefix("app:/")).canonicalFile
 
-    private fun FileDrops.event(action: Int, clip: ClipData, x: Float = 10f): Boolean {
-        val e = ReflectionHelpers.callStaticMethod<DragEvent>(DragEvent::class.java, "obtain")
-        ReflectionHelpers.setField(e, "mAction", action)
-        ReflectionHelpers.setField(e, "mX", x)
-        ReflectionHelpers.setField(e, "mY", 20f)
-        ReflectionHelpers.setField(e, "mClipDescription", clip.description)
-        if (action == DragEvent.ACTION_DROP) ReflectionHelpers.setField(e, "mClipData", clip)
-        return drag(e)
-    }
-
     private val calls = mutableListOf<Pair<Int, Int>>()
     private val values = mutableListOf<String>()
     private var release: () -> Unit = {}
@@ -169,7 +174,7 @@ class FilePickerTest {
     private val receiver = FileDrops(activity, scene, { root }, { x, y ->
         val inner = DropHit(INPUT, GENERATION, scene.dropFilters.getValue(INPUT), x, y)
         if (nested) listOf(inner, DropHit(2, GENERATION, inner.filter, x, y)) else listOf(inner)
-    }, { release }) { hit, kind, value, done ->
+    }, { release }, { x, y -> x to y }) { hit, kind, value, done ->
         calls += hit.id to kind
         values += value
         if (kind == 32) onDrop(done) else done(true)
@@ -192,29 +197,90 @@ class FilePickerTest {
         nested = true
         takes = false
         assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
-        settle()
+        awaitFileWork()
         assertEquals(0, left())
         assertEquals(listOf(2 to 33, 1 to 33, 1 to 34, 2 to 34, 2 to 35, 1 to 32, 1 to 35), calls)
     }
 
-    @Test fun detachBeforeTheAnswerDiscardsEvenAnAcceptedCopy() {
+    @Test fun aDropThatDismissesItsOwnSheetKeepsTheCopy() {
         lateinit var answer: (Boolean) -> Unit
         onDrop = { answer = it }
         assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
-        settle()
+        awaitFileWork()
         assertEquals(1, left())
         receiver.close()
         answer(true)
-        settle()
+        awaitFileWork()
+        assertEquals(1, left())
+        scene.releaseDroppedFiles()
+        awaitFileWork()
         assertEquals(0, left())
     }
 
     @Test fun anExtensionPreviewWaitsForTheProviderName() {
         val clip = hover(provider.add("notes", "notes.txt"))
         assertTrue(receiver.event(DragEvent.ACTION_DROP, clip))
-        settle()
+        awaitFileWork()
         assertEquals(listOf(33, 34, 35), calls.map { it.second })
         assertEquals(0, provider.opens)
+    }
+
+    @Test fun anAcceptedDropSurvivesDetachingItsCanvas() {
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        awaitFileWork()
+        val path = values.last().split('\n', limit = 6).last().substringBefore('\u0000')
+        receiver.close()
+        awaitFileWork()
+        assertEquals("table", copy(path).readText())
+        scene.releaseDroppedFiles()
+        awaitFileWork()
+        assertEquals(0, left())
+    }
+
+    @Test fun onlyOverlappingOffersPreviewAnImageTarget() {
+        val uri = provider.add("png", "a.png")
+        fun start(type: String) = receiver.event(DragEvent.ACTION_DRAG_STARTED,
+            ClipData("files", arrayOf(type), ClipData.Item(uri)))
+        scene.dropFilters[INPUT] = DropFilter("image/png")
+        assertTrue(start("image/*"))
+        assertTrue(start("*/*"))
+        assertTrue(start(" IMAGE/PNG; charset=utf-8"))
+        scene.dropFilters[INPUT] = DropFilter("image/*")
+        assertFalse(start("text/plain"))
+        assertFalse(start("audio/*"))
+        assertFalse(start("text/*"))
+    }
+
+    @Test fun anInvisibleControlCannotHideADropTargetFromThePointer() {
+        scene.roots = intArrayOf(INPUT, 2)
+        scene.dropFilters[INPUT] = DropFilter("files")
+        scene.nodes[2] = SceneNode(2).apply { flags = FLAG_PRESSABLE }
+        for (id in scene.roots) scene.nodes.getValue(id).apply {
+            width = 100f
+            height = 100f
+        }
+        fun hit(): List<Int> {
+            val path = DropPath(scene)
+            hitTestScene(scene, 0, { null }, 10f, 20f, over = path)
+            return path.hits.map { it.id }
+        }
+        assertTrue(hit().isEmpty())
+        scene.nodes.getValue(2).opacity = 0f
+        val over = hashSetOf<Int>()
+        hitTestScene(scene, 0, { null }, 10f, 20f, over = over)
+        assertEquals(setOf(2), over)
+        assertEquals(listOf(INPUT), hit())
+    }
+
+    @Test fun malformedDropTablesAreRefused() {
+        val results = listOf(intArrayOf(), intArrayOf(-1), intArrayOf(1), intArrayOf(1, INPUT),
+            intArrayOf(2, INPUT, 4, 0, 2)).map { words ->
+            val buffer = ByteBuffer.allocate(4 + 4 * words.size).order(ByteOrder.LITTLE_ENDIAN)
+            buffer.putInt(0x504f5244)
+            words.forEach { buffer.putInt(it) }
+            runCatching { scene.readDrops(buffer.flip() as ByteBuffer) }.exceptionOrNull()?.javaClass
+        }
+        assertEquals(List(results.size) { IllegalStateException::class.java }, results)
     }
 
     @Test fun aResetForgetsDropTargets() {
@@ -231,7 +297,7 @@ class FilePickerTest {
             flags = FLAG_DIALOG_ROOT
         }
         assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
-        settle()
+        awaitFileWork()
         assertEquals(listOf(33, 34, 32), calls.map { it.second })
         assertEquals(1, left())
     }
@@ -239,7 +305,7 @@ class FilePickerTest {
     @Test fun aChangedFilterDiscardsTheCopy() {
         assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
         scene.dropFilters[INPUT] = DropFilter("image/*")
-        settle()
+        awaitFileWork()
         assertEquals(listOf(33, 34, 35), calls.map { it.second })
         assertEquals(0, left())
     }
@@ -250,7 +316,7 @@ class FilePickerTest {
         assertTrue(receiver.event(DragEvent.ACTION_DROP, clip))
         assertFalse(receiver.event(DragEvent.ACTION_DRAG_STARTED, clip))
         receiver.close()
-        settle()
+        awaitFileWork()
         assertEquals(0, left())
         assertEquals(listOf(33, 34), calls.map { it.second })
     }
@@ -291,7 +357,7 @@ class FilePickerTest {
                 val release = { releases += 1 }
                 release
             }
-        }) { _, kind, value, done ->
+        }, { x, y -> x to y }) { _, kind, value, done ->
             sent += listOf(kind) to value
             done(true)
         }
@@ -306,7 +372,7 @@ class FilePickerTest {
                 drops.event(action, clip)
                 if (action == DragEvent.ACTION_DROP && !denied) assertEquals(grants - 1, releases)
             }
-            settle(before)
+            awaitFileWork(before)
             assertEquals(grants, releases)
         }
         drag(b)
@@ -328,7 +394,8 @@ class FilePickerTest {
         assertEquals(listOf("one.png", "two.png"), records.map { it[1] })
         assertEquals(listOf("png1", "png2"), records.map { copy(it[0]).readText() })
         drops.close()
-        settle()
+        scene.releaseDroppedFiles()
+        awaitFileWork()
         assertEquals(0, left())
     }
 
@@ -394,8 +461,7 @@ class FilePickerTest {
     }
 
     @Test fun aProviderCannotNameAPlaceOutsideTheFolder() {
-        var opens = 0
-    val names = listOf("../../../files/data/keys", "..", "", null, "a\u0000b\n.txt", "50% \\ off.txt", "é".repeat(300) + ".png")
+        val names = listOf("../../../files/data/keys", "..", "", null, "a\u0000b\n.txt", "50% \\ off.txt", "é".repeat(300) + ".png")
         open("", multiple = true)
         choose(*names.mapIndexed { i, name -> provider.add("f$i", name) }.toTypedArray())
         val files = delivered()
@@ -446,7 +512,7 @@ class FilePickerTest {
         assertFalse(old.exists())
         assertEquals(2, left())
         picker.close()
-        settle()
+        awaitFileWork()
         assertNull(copies.listFiles()?.firstOrNull())
     }
 
@@ -464,7 +530,7 @@ class FilePickerTest {
         val before = Thread.getAllStackTraces().keys
         picker.answer(Activity.RESULT_OK, Intent().setData(file))
         picker.close()
-        settle(before)
+        awaitFileWork(before)
         assertNull(copies.listFiles()?.firstOrNull())
         // Android made the activity again, so nothing asked for this answer.
         val sentBefore = sent.size
@@ -479,12 +545,12 @@ class FilePickerTest {
         slow.open(INPUT, GENERATION)
         val before = Thread.getAllStackTraces().keys
         slow.answer(Activity.RESULT_OK, Intent().setData(provider.add("a", "a.txt")))
-        settle(before)
+        awaitFileWork(before)
         assertEquals(1, left())
         page.pause().stop().destroy()
         slow.close()
         answered(true)
-        settle(before)
+        awaitFileWork(before)
         assertEquals(0, left())
     }
 

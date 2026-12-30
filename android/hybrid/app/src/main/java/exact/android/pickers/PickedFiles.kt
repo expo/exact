@@ -22,8 +22,8 @@ internal class FileAccept(accept: String) {
     }
 
     fun mayTake(type: String): Boolean =
-        type.endsWith("/*") || type == "application/octet-stream" ||
-            tokens.any { it.startsWith(".") } || takes("", type)
+        type == "application/octet-stream" || takes("", type) ||
+            tokens.any { it.startsWith(".") || ClipDescription.compareMimeTypes(it, type) }
 
     fun takes(name: String, mime: String): Boolean {
         val type = Intent.normalizeMimeType(mime)

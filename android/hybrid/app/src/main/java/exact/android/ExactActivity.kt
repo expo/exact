@@ -1346,6 +1346,7 @@ open class ExactActivity : SourcePictureActivity() {
         presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
         if (SELECT_MENUS) scene.dismissMenu()
+        if (FILE_DROPS) scene.releaseDroppedFiles()
         scene.layoutMotion.clear()
         if (SHARED_ELEMENTS) {
             scene.shared.clear()

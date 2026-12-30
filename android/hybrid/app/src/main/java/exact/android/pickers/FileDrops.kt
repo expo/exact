@@ -13,6 +13,14 @@ internal const val FILE_DROPS = true
 
 open class DropHost : SelectHost() {
     internal val dropFilters = HashMap<Int, DropFilter>()
+    internal val droppedFiles = ArrayList<File>()
+}
+
+internal fun SceneState.releaseDroppedFiles() {
+    if (droppedFiles.isEmpty()) return
+    val folders = droppedFiles.toList()
+    droppedFiles.clear()
+    thread(name = "ExactFiles") { folders.forEach { it.deleteRecursively() } }
 }
 
 internal fun SceneState.clearDrops() = dropFilters.clear()
@@ -20,8 +28,14 @@ internal fun SceneState.clearDrops() = dropFilters.clear()
 internal fun SceneState.readDrops(buf: ByteBuffer) {
     if (buf.remaining() < 4 || buf.getInt(buf.position()) != 0x504f5244) return // DROP
     buf.int
+    check(buf.remaining() >= 4)
+    val count = buf.int
+    check(count in 0..buf.remaining() / 8)
     dropFilters.clear()
-    repeat(buf.int) { dropFilters[buf.int] = DropFilter(readUtf8(buf)) }
+    repeat(count) {
+        check(buf.remaining() >= 8)
+        dropFilters[buf.int] = DropFilter(readUtf8(buf))
+    }
 }
 
 internal class DropFilter(val value: String) {
@@ -41,6 +55,8 @@ internal class DropPath(val scene: SceneState) : HashSet<Int>() {
     val hits = ArrayList<DropHit>()
 }
 
+internal fun HashSet<Int>?.isDropPath() = this is DropPath
+
 internal fun HashSet<Int>.includeDrop(node: SceneNode, x: Float, y: Float) {
     if (this !is DropPath || node.isDisabled || node.isPointerNone || node.unseen) return
     val filter = scene.dropFilters[node.id] ?: return
@@ -49,11 +65,7 @@ internal fun HashSet<Int>.includeDrop(node: SceneNode, x: Float, y: Float) {
 
 internal fun ExactCanvasView.installDrops() {
     val activity = context as? ExactActivity ?: return
-    val drops = FileDrops(activity, scene, { renderRootOverride }, { x, y ->
-        val path = DropPath(scene)
-        hitTestScene(scene, renderRootOverride, ::gestureTransform, x, y, over = path)
-        path.hits
-    }, { event -> activity.requestDragAndDropPermissions(event)?.let { it::release } }) { hit, kind, value, done ->
+    val drops = fileDrops(activity, { event -> activity.requestDragAndDropPermissions(event)?.let { it::release } }) { hit, kind, value, done ->
         val revision = scene.revision
         activity.owner.execute {
             val h = activity.sessionHandle
@@ -69,6 +81,16 @@ internal fun ExactCanvasView.installDrops() {
     })
 }
 
+internal fun ExactCanvasView.fileDrops(
+    activity: Activity,
+    grant: (DragEvent) -> (() -> Unit)?,
+    send: (DropHit, Int, String, (Boolean) -> Unit) -> Unit,
+) = FileDrops(activity, scene, { scene.windowRootOf(renderRootOverride) }, { x, y ->
+    val path = DropPath(scene)
+    hitTestScene(scene, renderRootOverride, ::gestureTransform, x, y, over = path)
+    path.hits
+}, grant, ::pagePoint, send)
+
 private const val DROP = 32
 private const val ENTER = 33
 private const val OVER = 34
@@ -80,13 +102,13 @@ internal class FileDrops(
     private val root: () -> Int,
     private val hits: (Float, Float) -> List<DropHit>,
     private val grant: (DragEvent) -> (() -> Unit)?,
+    private val pagePoint: (Float, Float) -> Pair<Float, Float>,
     private val send: (DropHit, Int, String, (Boolean) -> Unit) -> Unit,
 ) {
     private var types = emptyList<String>()
     private var offer = ""
     private var entered = emptyList<DropHit>()
     private var pending: DropHit? = null
-    private val delivered = ArrayList<PickedFiles>()
     private var x = 0f
     private var y = 0f
 
@@ -111,7 +133,7 @@ internal class FileDrops(
                 change(emptyList())
                 val description = event.clipDescription ?: return false
                 types = (0 until description.mimeTypeCount).map {
-                    Intent.normalizeMimeType(description.getMimeType(it)).orEmpty()
+                    Intent.normalizeMimeType(description.getMimeType(it)).orEmpty().trim()
                 }.filter { '/' in it && !it.contains(',') && it.none(Char::isISOControl) }.distinct()
                 offer = types.joinToString(",", prefix = "Files,")
                 return types.isNotEmpty() && scene.dropFilters.values.any { types.all(it.accept::mayTake) }
@@ -120,7 +142,8 @@ internal class FileDrops(
                 val density = activity.resources.displayMetrics.density
                 val x = event.x / density
                 val y = event.y / density
-                change(hits(x, y).filter { types.all(it.filter.accept::mayTake) }, x, y)
+                val (pageX, pageY) = pagePoint(x, y)
+                change(hits(x, y).filter { types.all(it.filter.accept::mayTake) }, pageX, pageY)
                 if (event.action == DragEvent.ACTION_DROP) {
                     val accepted = drop(event)
                     if (!accepted) change(emptyList())
@@ -181,11 +204,12 @@ internal class FileDrops(
             return
         }
         send(hit, DROP, wire(hit) + files.value) { taken ->
-            if (pending !== hit) return@send files.discard()
-            pending = null
-            if (taken && !activity.isDestroyed) delivered.add(files) else {
+            // The action can dismiss its own sheet before its answer reaches the canvas.
+            val attached = pending === hit
+            if (attached) pending = null
+            if (taken && !activity.isDestroyed) scene.droppedFiles.add(files.directory) else {
                 files.discard()
-                if (!activity.isDestroyed) leave(hit)
+                if (attached && !activity.isDestroyed) leave(hit)
             }
         }
     }
@@ -193,7 +217,5 @@ internal class FileDrops(
     fun close() {
         pending = null
         entered = emptyList()
-        delivered.forEach { it.discard() }
-        delivered.clear()
     }
 }
