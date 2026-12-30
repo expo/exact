@@ -448,12 +448,47 @@ fn background_modes(manifest: &Value) -> &[Value] {
 pub const REMOTE_NOTIFICATION: &str = "remote-notification";
 
 pub fn ios_remote_notification(manifest: &Value, plan: &exact_plan::Plan) -> Result<bool, String> {
-    let event = super::push_messages(plan);
-    if event && !approves(manifest, "notifications.push") {
+    let Some(event) = super::notification_event(plan, PUSH_MESSAGE) else {
+        return Ok(
+            requests_remote_notification(manifest) && approves(manifest, "notifications.push")
+        );
+    };
+    if !approves(manifest, "notifications.push") {
         return Err("Add notifications.push to app.json grants or remove pushmessage.".into());
     }
-    Ok(event
-        || (requests_remote_notification(manifest) && approves(manifest, "notifications.push")))
+    if !requests_remote_notification(manifest) {
+        return Err("Add remote-notification to host.ios.backgroundModes in app.json or remove pushmessage.".into());
+    }
+    // Contract inlines helpers that send. Reply handlers run in a later turn,
+    // outside the range of sends the delegate can wait for.
+    let sends = |action| {
+        exact_plan::bytecode::instructions_of(plan.code_at(plan.action(action).body))
+            .flatten()
+            .filter(|step| step.op == exact_plan::Opcode::Send)
+            .map(|step| {
+                (
+                    step.args[0] as usize,
+                    plan.str(exact_plan::StrId(step.args[1] as u32)),
+                )
+            })
+    };
+    for (index, name) in sends(event.action) {
+        if plan.fetch_named(name).is_none()
+            && plan.module_named(name).is_none()
+            && !exact_plan::host_owned_source(name)
+        {
+            return Err(format!("pushmessage cannot send to `{name}` before a window opens. Use a declared HTTP source or move this send to a window action."));
+        }
+        for (when, action) in [
+            ("then", plan.mutations[index].then),
+            ("on failed", plan.failure_action(index)),
+        ] {
+            if let Some((_, next)) = action.and_then(|id| sends(id).next()) {
+                return Err(format!("pushmessage cannot wait for `{next}` in the `{when}` handler after `{name}`. Send it in the push action or move it to a window action."));
+            }
+        }
+    }
+    Ok(true)
 }
 
 pub fn requests_remote_notification(manifest: &Value) -> bool {
@@ -612,14 +647,21 @@ pub fn apple_access(
         let name = approved_capability(&manifest, id, grant)?;
         if let Some(group) = install::group_id(name) {
             let host = target.as_str();
-            if !manifest["host"][host]["appGroups"]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|id| id == group))
-            {
+            let entries = manifest["host"][host]["appGroups"].as_array();
+            let named = entries
+                .into_iter()
+                .flatten()
+                .find(|entry| *entry == group || target == Target::Ios && entry["id"] == group);
+            let Some(entry) = named else {
                 return Err(format!(
                     "{id} needs {name}. Add \"{group}\" to host.{host}.appGroups in app.json, for example \"appGroups\": [\"{group}\"]."
                 )
                 .into());
+            };
+            if let Some(owner) = entry["module"].as_str().filter(|owner| *owner != id) {
+                return Err(format!(
+                    "host.ios.appGroups assigns {group} to {owner}, but {id} requires {name}. Set module to {id} or remove the requirement."
+                ).into());
             }
         }
 
@@ -948,7 +990,7 @@ pub fn apple_provider(
         allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
         allowed.push(("status", &[STATUS]));
         allowed.push(("permission", &[REQUEST_PERMISSION]));
-        let schema = linked_slice(
+        let mut schema = linked_slice(
             plan,
             id,
             notification_schema(),
@@ -956,12 +998,19 @@ pub fn apple_provider(
             include_bytes!("../../../registry/declarations/notifications.json"),
         )?;
         let folder = root.join("modules/packages/notifications/swift");
+        let actions = reminds_with(plan, REMINDER_ACTIONS);
+        if !actions {
+            omit_reminder_actions(&mut schema);
+        }
         let calls = |name| schema.operations.iter().any(|op| op.name == name);
         let mut sources = if calls(SCHEDULE) {
             vec![folder.join("ExactNotifications.swift")]
         } else {
             vec![folder.join("PushOnly.swift")]
         };
+        if actions {
+            sources.push(folder.join("NotificationActions.swift"));
+        }
         if hears_reminders(plan).is_some() {
             sources.push(folder.join("ReminderShows.swift"));
         }

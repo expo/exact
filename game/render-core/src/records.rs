@@ -348,6 +348,10 @@ impl Store {
         }
     }
 
+    pub fn live_scopes(&self) -> impl Iterator<Item = ScopeKey> + '_ {
+        self.lists.keys().filter(|key| self.len(key.0) != 0)
+    }
+
     /// How many records a scope has.
     pub fn len(&self, scope: Scope) -> u32 {
         self.lists.get(ScopeKey(scope)).map_or(0, List::len)

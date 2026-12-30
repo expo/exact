@@ -137,7 +137,7 @@ fn a_companion_can_require_the_iphone_app() {
         let entry = source.watch().unwrap().unwrap();
         let product = plan(app, &entry).unwrap();
         let simulator = product.simulator_info(&phone, &source);
-        let device = product.properties(&phone, &platform(false), &source);
+        let device = product.properties(&phone, &platform(false), &source, Some(&entry));
         assert_eq!(
             simulator["CFBundleIdentifier"],
             device["CFBundleIdentifier"]

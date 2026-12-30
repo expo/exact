@@ -624,6 +624,7 @@ dependencies = [
  "exact-game-glb",
  "exact-game-post",
  "exact-game-render-core",
+ "exact-game-session",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -1251,6 +1252,18 @@ version = "0.1.0"
 dependencies = [
  "exact-game-3d",
  "exact-game-core",
+]
+
+[[package]]
+name = "exact-game-model-preview"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-asset",
+ "exact-game-core",
+ "exact-game-glb",
+ "exact-game-post",
+ "exact-game-web",
 ]
 
 [[package]]

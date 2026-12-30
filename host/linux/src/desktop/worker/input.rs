@@ -26,7 +26,7 @@ pub(in crate::desktop) struct Interactions {
 #[derive(Default)]
 pub(super) struct Visits {
     pub(super) rows: Visit,
-    serial: u64,
+    pub(super) serial: u64,
     pub(super) page: u64,
     pub(super) active: u64,
 }
@@ -88,26 +88,6 @@ pub(in crate::desktop) struct Receipt {
 impl Receipt {
     pub fn accepts(self, target: Target, origin: u64) -> bool {
         origin == self.id || self.hold == Some((target, origin))
-    }
-}
-
-/// The end of a motion that an action awaits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::desktop) struct Ended {
-    pub ticket: u32,
-    /// False when another change took the motion over or removed the element.
-    pub finished: bool,
-    /// The revision that the window showed then.
-    pub revision: u64,
-}
-
-impl Ended {
-    pub fn event(self) -> exact_engine_api::Event {
-        exact_engine_api::Event::MotionEnd {
-            revision: self.revision,
-            ticket: self.ticket,
-            finished: self.finished,
-        }
     }
 }
 

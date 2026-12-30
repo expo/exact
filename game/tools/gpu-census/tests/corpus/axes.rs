@@ -165,6 +165,8 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             ("with_capabilities", "data"),
             ("with_limit", "data"),
             ("reserve", "data"),
+            ("reserve_for", "data"),
+            ("upload_encoding", "query"),
             ("load", "data"),
             ("unload", "data"),
             ("shrunk_pictures", "query"),

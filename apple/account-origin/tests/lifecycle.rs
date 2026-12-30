@@ -1376,3 +1376,61 @@ fn a_preference_follows_its_account_across_restarts() {
 #[cfg(feature = "account-actor")]
 #[path = "lifecycle/actor.rs"]
 mod actor;
+
+#[test]
+fn restored_selection_belongs_to_the_returning_account() {
+    use exact_plan::Value;
+    let world = World::local().with(
+        true,
+        &[
+            (
+                "  state draftText",
+                "  state selection = \"\" restore\n  state collapsed = false restore\n",
+            ),
+            (
+                "  action home:",
+                "  action select(id: string):\n    selection = id\n    collapsed = true\n",
+            ),
+            (
+                "        button \"Sign out\"",
+                "        button \"Select A\" press=select(\"A\") testId=\"select\"\n",
+            ),
+        ],
+    );
+    let check = |host: &mut Host, selection: &str| {
+        assert_eq!(
+            host.engine().slot("selection"),
+            Some(&Value::str(selection))
+        );
+        assert_eq!(
+            host.engine().slot("collapsed"),
+            Some(&Value::Bool(!selection.is_empty()))
+        );
+    };
+    let mut host = signed_out_cold(&world);
+    host.sign_in(ACCOUNTS[0]);
+    host.press("select");
+    check(&mut host, "A");
+    let record = host.engine().engine().export_nav_snapshot().unwrap();
+    drop(host);
+    world.let_go();
+    let mut host = world.launch(Startup::Active);
+    check(&mut host, "");
+    host.engine()
+        .engine_mut()
+        .restore_nav_snapshot(&record)
+        .unwrap();
+    check(&mut host, "A");
+    host.press("sign-out");
+    check(&mut host, "");
+    host.sign_in(ACCOUNTS[1]);
+    assert!(host
+        .engine()
+        .engine_mut()
+        .restore_nav_snapshot(&record)
+        .is_err());
+    check(&mut host, "");
+    host.press("sign-out");
+    host.sign_in(ACCOUNTS[0]);
+    check(&mut host, "");
+}

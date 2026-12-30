@@ -15,6 +15,7 @@ context-input = ["exact-core-engine/context-input"]
 motion-results = ["exact-core-engine/motion-results"]
 clipboard-order = ["exact-core-engine/clipboard-order"]
 intersections = ["exact-core-engine/intersections"]
+gtk-video = ["exact-core-engine/gtk-video"]
 event-streams = ["app-modules", "exact-core-engine/event-streams"]
 development = ["app-modules", "exact-core-engine/development"]
 state-schema = ["development", "exact-core-engine/state-schema"]
@@ -100,7 +101,7 @@ name = "paged-served-host"
 path = "tests/fixtures/paged_served_host.rs"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_event_streams)', 'cfg(exact_range_frames)', 'cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_page)', 'cfg(exact_frame_counts)', 'cfg(exact_app_calls)', 'cfg(exact_core_product)', 'cfg(exact_localized)', 'cfg(exact_canvas_draw)', 'cfg(exact_canvas_images)', 'cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_event_streams)', 'cfg(exact_range_frames)', 'cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_page)', 'cfg(exact_account_display)', 'cfg(exact_frame_counts)', 'cfg(exact_app_calls)', 'cfg(exact_core_product)', 'cfg(exact_localized)', 'cfg(exact_canvas_draw)', 'cfg(exact_canvas_images)', 'cfg(exact_native)'] }
 
 [[test]]
 name = "all"

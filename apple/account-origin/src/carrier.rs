@@ -137,11 +137,19 @@ pub(crate) enum Completion {
     #[cfg(feature = "app-sources")]
     Called(DoorCapability, Reply),
     #[cfg(feature = "account-actor")]
+    Read(
+        DoorCapability,
+        exact_js_ibex::actor::ActorTicket,
+        exact_auth_door::ActorRead,
+    ),
+    #[cfg(feature = "account-actor")]
     Fetch(
         DoorCapability,
         Box<exact_service_http::HttpRequest>,
         exact_auth_door::ActorFetch,
     ),
+    #[cfg(feature = "account-sockets")]
+    Open(Box<crate::app::sockets::Opening>),
     /// A token exchange that sent nothing, the store's lease being held.
     Unsent(u64),
 }
@@ -170,18 +178,30 @@ impl Inbox {
 
     /// Completions owed, and landed but not yet delivered.
     pub(crate) fn outstanding(&self) -> usize {
-        let landed = self.landed.lock().map_or(0, |landed| landed.len());
-        self.outstanding.load(SeqCst) + landed
+        let landed = self.landed.lock().unwrap_or_else(|e| e.into_inner());
+        self.outstanding.load(SeqCst) + landed.len()
     }
 
     /// A completion landed, for the next pump.
     pub(crate) fn push(&self, completion: Completion) {
-        self.outstanding.fetch_sub(1, SeqCst);
-        self.landed
+        let mut landed = self
+            .landed
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(completion);
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        landed.push(completion);
+        self.outstanding.fetch_sub(1, SeqCst);
+        drop(landed);
         (self.wake)();
+    }
+
+    #[cfg(feature = "account-sockets")]
+    pub(crate) fn defer(&self, completion: Completion) {
+        self.landed.lock().unwrap().push(completion);
+    }
+
+    #[cfg(feature = "account-sockets")]
+    pub(crate) fn has_landed(&self) -> bool {
+        !self.landed.lock().unwrap().is_empty()
     }
 
     pub(crate) fn take(&self) -> Vec<Completion> {

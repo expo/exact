@@ -2,7 +2,7 @@
 // screen, and passes it what the canvas hears.
 const NO_GPU='This browser has no WebGPU. Show another view from error=.';
 const DOWN=0,MOVE=1,UP=2,CANCEL=3,HOVER=4,LEAVE=5;
-const ERROR=0,MESSAGE=1,RECORD=2,DESCRIPTION=3;
+const ERROR=0,MESSAGE=1,RECORD=2,DESCRIPTION=3,CARET=4;
 const MOST_POSTS=64;
 /** The values of `pointerType`, by the number that the surface knows them by. */
 const KINDS=['','mouse','touch','pen'],TOUCH=2<<4;
@@ -12,14 +12,14 @@ const SLOP=8;
 const PINCH_IDLE=150;
 const LINE=16,NOTCHES=[100,120];
 
-export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
+export function mount(canvas,{row,args,fonts,typed,keyTarget,onRecord,onError}) {
   const listeners=new AbortController(),{signal}=listeners;
   const on=(target,type,heard,options)=>target.addEventListener(type,heard,{...options,signal});
   let worker,records=0,box,visible=false,given='[]',passed;
   const posts=[];
   const send=(name,text,...numbers)=>worker?.postMessage([name,text,...numbers]);
 
-  // The canvas's style holds each colour among the arguments. The browser resolves it for the
+  /*colors{*/// The canvas's style holds each colour among the arguments. The browser resolves it for the
   // canvas's place, and a transition tells of a new value.
   const property=i=>`--exact-surface-${i}`;
   const colors=args.flatMap(([,kind],i)=>kind==='color'?[i]:[]);
@@ -32,17 +32,20 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
     if(!numbers)return known[i];
     const [r,g,b,a=1]=numbers.split(/[,/ ]+/).map(Number),unit=space==='color(srgb'?1:255;
     return known[i]=[r/unit,g/unit,b/unit,a].map(n=>Math.round(Math.min(1,Math.max(0,n))*255));
-  };
+  };/*}else{*//*}colors*/
   const pass=()=>{
     const live=JSON.parse(given);
-    if(!worker||!args.length||live.length+colors.length<args.length)return;
-    const style=colors.length&&getComputedStyle(canvas);
-    const text=JSON.stringify(args.map((_,i)=>colors.includes(i)?rgba(style.getPropertyValue(property(i)),i):live.shift()));
+    if(!worker||!args.length||live.length/*colors{*/+colors.length/*}else{*//*}colors*/<args.length)return;
+    /*colors{*/// While a transition runs, a browser can write its color as oklab().
+    if(colors.length)for(const move of canvas.getAnimations())
+      if(move.transitionProperty?.startsWith('--exact-surface-'))move.cancel();
+    const style=colors.length&&getComputedStyle(canvas);/*}else{*//*}colors*/
+    const text=JSON.stringify(args.map((_,i)=>/*colors{*/colors.includes(i)?rgba(style.getPropertyValue(property(i)),i):/*}else{*//*}colors*/live.shift()));
     if(text===passed)return;
     passed=text;
     send('args',text);
   };
-  if(colors.length)on(canvas,'transitionrun',pass);
+  /*colors{*/if(colors.length)on(canvas,'transitionrun',pass);/*}else{*//*}colors*/
 
   // A ResizeObserver answers a canvas's size in the pixels of the display where the browser knows it.
   const sized=new ResizeObserver(([{devicePixelContentBoxSize:[pixels]=[],contentRect}])=>{
@@ -57,8 +60,8 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   const seen=new IntersectionObserver(entries=>{
     visible=entries.at(-1).isIntersecting;
     if(visible&&!worker)return open();
-    // A canvas in a hidden box has no transitions.
-    if(visible&&colors.length)pass();
+    /*colors{*/// A canvas in a hidden box has no transitions.
+    if(visible&&colors.length)pass();/*}else{*//*}colors*/
     visibility();
   });
   seen.observe(canvas);
@@ -75,6 +78,10 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
       else if(told===MESSAGE)keyTarget.dispatchEvent(new MessageEvent('message',{data:text}));
       else if(told===RECORD)onRecord(JSON.parse(text),++records);
       else if(told===DESCRIPTION)canvas.setAttribute('aria-description',text);
+      else if(told===CARET){
+        caret=text.split(' ').map(Number);
+        typing?.place(caret);
+      }
     };
     worker.onerror=event=>onError(event.message||'The surface did not load.');
     const offscreen=canvas.transferControlToOffscreen();
@@ -117,7 +124,8 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   on(canvas,'pointerdown',event=>{
     if(contacts.has(event.pointerId)||pinch?.on)return;
     focus(true);
-    canvas.focus({preventScroll:true});
+    if(typing)typing.press(event);
+    else canvas.focus({preventScroll:true});
     canvas.setPointerCapture(event.pointerId);
     const used=[...contacts.values()].map(contact=>contact.slot);
     let slot=0;
@@ -223,7 +231,7 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
     held.clear();
   };
   on(keyTarget,'keydown',event=>{
-    if(event.defaultPrevented||event.target!==canvas&&event.target!==keyTarget||!event.code)return;
+    if(event.defaultPrevented||event.target!==canvas&&event.target!==keyTarget||!event.code||typing?.takes(event))return;
     held.add(event.code);
     const bits=keyModifiers(event);
     send('key',`${event.code}\n${event.key}`,1,bits);
@@ -236,6 +244,23 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
     if(event.key==='Meta')releaseKeys();
   });
   on(keyTarget,'focusout',releaseKeys);
+
+  let typing,caret;
+  const types=async()=>{
+    const wanted=()=>!signal.aborted&&keyTarget.inputMode==='text';
+    if(wanted()){
+      const {type}=await import('./typing.mjs');
+      if(wanted())typing??=type(canvas,keyTarget,send,caret);
+    }else{
+      typing?.close();
+      typing=undefined;
+    }
+  };
+  const moded=typed&&new MutationObserver(types);
+  if(typed){
+    moded.observe(keyTarget,{attributeFilter:['inputmode']});
+    types();
+  }
 
   return {
     ready:Promise.resolve(true),
@@ -251,6 +276,8 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
       listeners.abort();
       sized.disconnect();
       seen.disconnect();
+      moded?.disconnect();
+      typing?.close();
       clearTimeout(squeeze?.timer);
       worker?.terminate();
       worker=undefined;

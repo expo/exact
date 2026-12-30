@@ -145,15 +145,15 @@ mod retained;
 mod start;
 pub use start::*;
 
-#[cfg(feature = "warp")]
+#[cfg(any(feature = "warp", feature = "motion"))]
 mod alarm;
 #[cfg(feature = "fields")]
 mod input;
-#[cfg(all(feature = "warp", not(feature = "fields")))]
+#[cfg(all(any(feature = "warp", feature = "motion"), not(feature = "fields")))]
 use alarm::{channel, Receiver, Sender};
 #[cfg(feature = "fields")]
 use input::{Receiver, Sender};
-#[cfg(not(any(feature = "warp", feature = "fields")))]
+#[cfg(not(any(feature = "warp", feature = "motion", feature = "fields")))]
 use mpsc::{sync_channel as channel, Receiver, SyncSender as Sender};
 
 struct App<C: crate::Sources> {
@@ -845,17 +845,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     };
     #[cfg(feature = "controls")]
     if message == options::FAILED {
-        if wparam == 1 {
-            MessageBoxW(
-                hwnd,
-                w!("Wait for the current import to finish."),
-                w!("Importing files"),
-                MB_ICONINFORMATION,
-            );
-        } else {
-            MessageBoxW(hwnd, w!("Choose up to 64 readable files at a time. Each window can hold up to 10,000 files or 512 MiB."),
-                w!("Could not import files"), MB_ICONERROR);
-        }
+        options::report(hwnd, wparam);
         return 0;
     }
     #[cfg(feature = "controls")]

@@ -6,6 +6,8 @@ mod bridge;
 #[doc(hidden)]
 pub mod devices;
 mod exports;
+#[doc(hidden)]
+pub mod models;
 #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
 mod reload;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,7 +20,10 @@ pub mod panic;
 use core::{data, Game, Identity, InputEvent, Sim, ViewId};
 use exact_game_session::Seed::{TimeTruncated, Unguarded};
 pub use exact_game_session::{core, Adding, Entry, Origin, Reader, Renderer, Unread, KEPT};
-use exact_game_session::{refusal, Refusal, CAP};
+use exact_game_session::{refusal, CAP};
+pub use exact_game_session::{Refusal, Uploads};
+/// The session a page's shell holds, which [`export_models!`] hands to a game.
+pub type GameSession = exact_game_session::Session<()>;
 pub use exact_game_session::{DeliverySeed, Seed};
 pub use exact_gpu_device::Capabilities;
 use exact_gpu_device::{create_key, Frame};

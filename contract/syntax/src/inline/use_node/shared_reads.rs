@@ -29,6 +29,7 @@ pub(super) fn share_instance_props(
     charged: &BTreeSet<&str>,
     derives: &[(&Binding, Expr)],
     shared: &BTreeSet<String>,
+    placed: bool,
     ctx: &Ctx<'_>,
 ) -> Result<(), SyntaxError> {
     // Without derives, placement sees each expression as written. Keep the
@@ -54,6 +55,15 @@ pub(super) fn share_instance_props(
     // for the view, leaving each binder before the next expression.
     let mut subst = Subst::values(&derive_map, ctx.records);
     let mut place = |e: &Expr| {
+        // A single name keeps its derive by name. Its placement limits were
+        // checked with the derive unless that attempt failed.
+        if matches!(
+            e,
+            Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(_)
+        ) || placed && matches!(e, Expr::Ident(..))
+        {
+            return Ok(e.clone());
+        }
         let expanded = if derives.is_empty() {
             Cow::Borrowed(e)
         } else {
@@ -127,9 +137,17 @@ fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
     use Reader::{Call, Derive};
     let fns = file.fns.iter().map(|f| (Call(&f.name), &f.body));
     let derives = &file.components[0].derives;
+    let declarations = fns.chain(derives.iter().map(|d| (Derive(&d.name), &d.expr)));
+    let clock = Call("performanceNow");
+    if !declarations
+        .clone()
+        .any(|(_, e)| reads(e).any(|r| r == clock))
+    {
+        return BTreeSet::from([clock]);
+    }
     let mut declared = BTreeSet::new();
     let mut users: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for (name, expr) in fns.chain(derives.iter().map(|d| (Derive(&d.name), &d.expr))) {
+    for (name, expr) in declarations {
         if declared.insert(name) {
             for read in reads(expr) {
                 users.entry(read).or_default().push(name);
@@ -137,7 +155,7 @@ fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
         }
     }
     let mut readers = BTreeSet::new();
-    let mut pending = vec![Call("performanceNow")];
+    let mut pending = vec![clock];
     while let Some(name) = pending.pop() {
         readers.insert(name);
         pending.extend(users.remove(&name).unwrap_or_default());

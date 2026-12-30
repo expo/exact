@@ -321,17 +321,15 @@ pub fn plan_uses_android_progress(p: &Plan) -> bool {
     })
 }
 
-/// Whether a canvas passes its surface a colour that is a role, not a fixed one.
+/// Whether a canvas passes its surface a colour that is a role in some mode, not a fixed one.
 fn passes_colour_role(p: &Plan) -> bool {
-    let mut args = p.surfaces.iter().flat_map(|surface| surface.args.iter());
+    use exact_core_plan::{surface_colour, surface_colours, surface_role};
+    let args = p.surfaces.iter().flat_map(|surface| surface.args.iter());
+    let mut texts = args.filter_map(|arg| surface_colour(p, arg));
     p.has_surface_colors()
-        && args.any(|arg| {
-            exact_core_plan::surface_colour(p, arg)
-                .and_then(|text| exact_core_plan::surface_colour_value(p, text))
-                .is_some_and(|colour| {
-                    let text = colour.own.unwrap_or(colour.value);
-                    exact_core_plan::scheme_colour(text, false).is_none()
-                })
+        && texts.any(|text| {
+            surface_colours(p, text)
+                .any(|colour| surface_role(&colour.own.unwrap_or(colour.value)).is_some())
         })
 }
 
@@ -542,11 +540,12 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
     use crate::style::{ios_literal, metric_literal_colours};
     use exact_core_plan::paint::PaintValue::{Accent, AccentRole};
     use exact_core_plan::{guarded_forms, literal_value, Declaration, Declaration::Paint};
+    let _batch = crate::style::theme_batch::enter(p);
     let accent = |d: Declaration| {
         let tints = |d: &_| matches!(d, Paint(op) if matches!(op.value, Accent(_) | AccentRole(_)));
         d.in_modes().iter().any(tints)
     };
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         let field = b.style_id().and_then(|id| field(id.name()));
         if !matches!(field, Some(PaintField::Background | PaintField::Border(_))) {
             return false;
@@ -566,7 +565,7 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
 /// decides, these are the tokens of the design and the names in the expression. A role that the
 /// design replaces or that follows the tint is no system colour.
 pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
-    let bindings = p.bindings.iter().filter(|b| {
+    let bindings = p.bindings.unique_iter().filter(|b| {
         matches!(
             b.style_id(),
             Some(
@@ -584,7 +583,7 @@ pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
 
 /// The UIKit properties that a state-bound SVG fill or stroke can select.
 pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
-    let bindings = p.bindings.iter().filter(|b| {
+    let bindings = p.bindings.unique_iter().filter(|b| {
         matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke)) && b.direct_text(p).is_none()
     });
     system_colours(p, bindings, false)

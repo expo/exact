@@ -208,7 +208,7 @@ mod library;
 #[cfg(feature = "data-actor")]
 pub(crate) mod actor;
 #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
-mod sockets;
+use crate::actor_sockets as sockets;
 
 enum Request {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]

@@ -293,6 +293,7 @@ mod shared_then;
 
 mod followed_advice;
 mod fonts;
+mod models;
 mod modules;
 mod nested_steps;
 mod persist_records;

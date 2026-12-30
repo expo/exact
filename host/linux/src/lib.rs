@@ -36,6 +36,13 @@ pub mod bars;
 pub mod desktop;
 #[cfg(feature = "event-streams")]
 pub mod event_streams;
+#[cfg(any(
+    feature = "focus-groups",
+    all(target_os = "linux", feature = "desktop")
+))]
+mod focus_group;
+#[cfg(any(feature = "toggles", all(target_os = "linux", feature = "desktop")))]
+pub mod folder;
 pub mod font;
 pub mod frame;
 pub mod host;
@@ -105,9 +112,11 @@ pub mod worker;
 #[cfg(feature = "web-links")]
 pub use address::web_address;
 pub use answer::{Answer, HttpAnswer, Typed};
+#[cfg(feature = "native-fields")]
+pub use exact_core_engine::EditorCommand;
 #[cfg(feature = "desktop-audio")]
 pub use exact_core_engine::{AudioEvent, AudioTrack};
-#[cfg(feature = "range-text")]
+#[cfg(any(feature = "native-fields", feature = "range-text"))]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
 pub use frame::{Frame, Picture, Rect};
 #[cfg(all(target_os = "linux", feature = "frames"))]
@@ -120,7 +129,7 @@ pub use paint::Painted;
 pub use remote::Direction;
 
 /// With animations off, a list that ends is over at once, and an endless one never starts.
-#[cfg(all(target_os = "linux", any(feature = "desktop", feature = "frames")))]
+#[cfg(any(feature = "motion", all(target_os = "linux", feature = "desktop")))]
 fn end_at_once(animations: &mut exact_motion::Animations) {
     animations.0.retain(|a| a.end_time().is_finite());
     for animation in &mut animations.0 {

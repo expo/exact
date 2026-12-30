@@ -943,9 +943,8 @@ extension SessionView {
       MacTransitions.reset(view)
       if view.alphaValue != 1 { view.alphaValue = 1 }
       if view.isHidden { view.isHidden = false }
-      if let layer = view.layer, !CATransform3DIsIdentity(layer.transform) {
-        layer.transform = CATransform3DIdentity
-      }
+      // The layer keeps the transform that AppKit made from the frame and the bounds, which the
+      // view keeps too. AppKit makes it again only when a placement changes one of them.
       if let box = view as? SceneBoxView {
         box.resetForRecycle(newId: id)
       } else if let text = view as? SceneTextView {
