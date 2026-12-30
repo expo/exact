@@ -597,7 +597,6 @@ pub struct UIKitFeatures {
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
     pub(super) show_file: bool,
-    pub(super) url_results: bool,
     pub(super) watch_state: bool,
     /// The app saves values for its widgets from the displayed session.
     pub widget_values: bool,
@@ -790,6 +789,7 @@ pub struct CoreArchivePlan {
     pub frame_counts: bool,
     pub bundle_version: bool,
     pub share_results: bool,
+    pub url_results: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
     /// A share whose list may contain an app path.
@@ -1128,7 +1128,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &
             plan.uikit.show_file || mac && plan.mac_show_file,
             "exact_show_file",
         ),
-        (plan.uikit.url_results, "exact_url_results"),
+        (plan.url_results, "exact_url_results"),
         (plan.share_html, "exact_share_html"),
         (plan.share_files, "exact_share_files"),
         (plan.share_preview, "exact_share_preview"),

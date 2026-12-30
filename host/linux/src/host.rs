@@ -55,6 +55,7 @@ mod mouse;
 pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+pub mod reveal;
 pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
@@ -273,12 +274,12 @@ struct Editing {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Aimed {
     Focus,
-    Reveal,
+    Reveal(reveal::Align),
     /// Move a scroller by signed x and y distances, in finite float bits.
     ScrollBy([u32; 2]),
-    /// Move a list as little as brings its offset between a least and a greatest, in float bits.
+    /// Move a list as little as shows one of its rows, and the scrollers around the list.
     #[cfg(feature = "list-seek")]
-    ScrollWithin([u64; 2]),
+    ScrollWithin(reveal::RowAim),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
     /// Open the picker of a control.
@@ -843,6 +844,14 @@ impl<
             let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            let pictures_only = !quiet
+                && !called
+                && commands.is_empty()
+                && work.iter().all(|item| item.capability.picture.is_some())
+                && mail
+                    .iter()
+                    .all(|item| matches!(item, Mail::Fetched(cap, _) if cap.picture.is_some()));
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -920,6 +929,12 @@ impl<
             }
             // The action after an answer.
             self.obey();
+            // A picture pass already requires another drain. Include ready replies
+            // before taking a revision, without waiting for workers or a new wake.
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            if pictures_only {
+                continue;
+            }
             // `take` leaves later changes in the engine while a frame waits.
             let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
@@ -1259,7 +1274,8 @@ impl<
 
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
-            self.aimed.push(Aim::Element(Aimed::Reveal, target));
+            self.aimed
+                .push(Aim::Element(Aimed::Reveal(reveal::Align::FRAGMENT), target));
         }
         self.settle()
     }

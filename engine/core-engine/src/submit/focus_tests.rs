@@ -84,7 +84,7 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
         #[cfg(not(exact_native))]
         let event = Event::Field {
             node,
-            action: exact_engine_api::FieldAction::Hover(entered.then_some([1., 2., 3., 4.])),
+            action: exact_engine_api::FieldAction::Hover(entered.then_some([1., 2., 3., 4.]), None),
         };
         #[cfg(exact_native)]
         let event = Event::Native {
