@@ -40,7 +40,10 @@ impl<C: Calls, H: Http> Host<C, H> {
     /// Deliver a chosen colour. One that equals the control's text runs no action.
     pub fn pick_colour(&mut self, node: u32, value: String) -> Result<(), String> {
         if self.live_picker(node, Kind::Color).is_some() && self.field_text(node) != value {
-            self.show_draft(node, &value);
+            // An action that keeps the old colour publishes nothing that would remove a draft.
+            if self.companion.node(node).is_none_or(|m| m.value.is_none()) {
+                self.show_draft(node, &value);
+            }
             self.posted = true;
             self.engine.post(Event::Text { node, text: value });
         }

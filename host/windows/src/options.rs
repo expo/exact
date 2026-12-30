@@ -86,6 +86,10 @@ fn an_open_dialog_excludes_a_menu_until_it_returns() {
     assert!(pending.begin(4).is_some());
     assert!(pending.lists(SELECT));
     assert!(!pending.post(Request::Files(())));
+    pending = Pending::Idle;
+    assert!(pending.post(Request::Colour(SELECT, String::new())));
+    assert!(pending.begin(5).is_some());
+    assert!(!pending.post(Request::Select(5, SELECT, ())));
 }
 
 #[test]

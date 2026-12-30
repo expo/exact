@@ -561,6 +561,11 @@ impl Report<'_> {
                         if name == "color" && !exact_core_plan::color_input(self.plan, node) {
                             self.refuse(COLOUR_TYPE.into(), Some(site));
                         }
+                        if name == "color"
+                            && hears(&[EventKind::Compositionstart, EventKind::Submit])
+                        {
+                            self.refuse(COLOUR_EVENTS.into(), Some(site));
+                        }
                         if accepted.contains(&name) {
                             continue;
                         }
@@ -811,6 +816,9 @@ const FIT: &str =
 
 const COLOUR_TYPE: &str =
     "Windows cannot turn a text field into a `color` input. Write each `input` with a literal `type` and choose between them with `if`.";
+
+const COLOUR_EVENTS: &str =
+    "A `color` input opens a dialog on Windows and does not send `submit` or `compositionstart`. Handle `change` instead.";
 
 const COLOUR_FOCUS: &str =
     "Windows does not support `autofocus` on a `color` input. Omit it, or put it on a text field.";

@@ -108,7 +108,7 @@ fn a_colour_input_is_a_button_of_the_standard_program() {
     let app = App::default();
     let page = |attributes: &str| {
         plan(&format!(
-            "component App:\n  action down:\n    preventDefault()\n  view:\n    column scale=0.5:\n      input type=\"color\" value=\"#123456\" {attributes} aria-label=\"Accent\"\n"
+            "component App:\n  state old = \"\"\n  action down:\n    preventDefault()\n  action start(value: string):\n    old = value\n  view:\n    column scale=0.5:\n      input type=\"color\" value=\"#123456\" {attributes} aria-label=\"Accent\"\n"
         ))
     };
     assert_eq!(
@@ -119,6 +119,10 @@ fn a_colour_input_is_a_button_of_the_standard_program() {
     assert!(message.contains("Alpha"), "{message}");
     let message = refused(&page("autofocus=true"));
     assert!(message.contains("`autofocus`"), "{message}");
+    for event in ["submit=down", "compositionstart=start"] {
+        let message = refused(&page(event));
+        assert!(message.contains("Handle `change`"), "{message}");
+    }
 }
 
 #[test]

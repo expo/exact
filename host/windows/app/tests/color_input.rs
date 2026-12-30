@@ -102,6 +102,31 @@ fn a_choice_survives_a_write_of_the_app_but_not_the_removal_of_its_button() {
 }
 
 #[test]
+fn a_choice_that_the_app_ignores_leaves_its_value() {
+    let mut page = open(
+        r##"component App:
+  state tint = "#336699"
+  state locked = true
+  action save(value: string):
+    if !locked:
+      tint = value
+  view:
+    column:
+      input type="color" value=tint change=save aria-label="Accent" testId="tint"
+"##,
+    );
+    let watch = page.targets().watch();
+    show(&mut page);
+    let tint = button(&watch, "Accent");
+    let (x, y) = middle(&page, "tint");
+    confirm(&mut page, &tint, "#cc3366");
+    assert_eq!(pixel(&page, x, y), 0x336699);
+    assert_eq!(button(&watch, "Accent").description, "#336699");
+    click(&mut page, "tint");
+    assert_eq!(asked(&mut page), "#336699");
+}
+
+#[test]
 fn a_choice_is_dropped_when_its_button_is_disabled_or_hidden() {
     for change in [
         "disabled=off",
@@ -141,9 +166,12 @@ fn a_colour_button_shows_black_for_a_malformed_value_and_opens_only_when_enabled
     let mut page = open(
         r#"component App:
   state label = ""
+  state tint = "red"
+  action save(value: string):
+    tint = value
   view:
     column:
-      input type="color" value="red" readonly=true aria-label=label testId="odd"
+      input type="color" value=tint change=save readonly=true aria-label=label testId="odd"
       input type="color" disabled=true aria-label="Locked" testId="locked"
 "#,
     );
