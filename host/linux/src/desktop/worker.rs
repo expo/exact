@@ -112,6 +112,8 @@ pub(super) struct Control {
     pub role: Role,
     /// The keys that Exact supplies in a toolbar or a grid.
     pub keys: Option<exact_core_engine::recovery::GroupKeys>,
+    /// A toolbar with `aria-orientation="vertical"`.
+    pub vertical: bool,
     pub state: u32,
     pub value: u32,
     pub symbol: Option<&'static str>,

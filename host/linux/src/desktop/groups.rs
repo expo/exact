@@ -25,7 +25,7 @@ pub(super) struct Facts {
 
 impl Facts {
     pub(super) fn read(controls: &[Control]) -> Self {
-        let owners = controls.iter().filter(|c| c.enabled);
+        let owners = controls.iter();
         let owners: Vec<_> = owners
             .filter_map(|c| Some((c.target, c.keys?, c.rtl)))
             .collect();
@@ -59,7 +59,7 @@ struct Shown {
     /// The widgets of the stops of the group, and those of its hidden members.
     stops: Vec<Widget>,
     hidden: Vec<Widget>,
-    /// The member that had the focus last.
+    /// The member that had the focus last. A group behind a dialog has no stops and keeps it.
     last: Option<Node>,
 }
 
@@ -99,7 +99,9 @@ impl Groups {
             };
             let order = recovery_order(&group.group.cells, at).into_iter();
             let mut order = order.map(|i| node(group.group.stops[i]));
-            group.last = order.find(|at| live.contains(at));
+            if let Some(next) = order.find(|at| live.contains(at)) {
+                group.last = Some(next);
+            }
         }
     }
 
@@ -111,7 +113,7 @@ impl Groups {
         }
         let nodes = mounted(widgets);
         for (owner, keys, rtl) in facts.owners {
-            let Some(native) = widgets.get(&owner).filter(|n| n.widget.is_sensitive()) else {
+            let Some(native) = widgets.get(&owner) else {
                 continue;
             };
             let selected = |t| facts.selected.contains(&t);
@@ -187,14 +189,18 @@ impl Groups {
 
     /// GTK moves the focus past the members that are no Tab stop. They keep `can-focus` otherwise,
     /// for a click and for `focus(id)`. A GtkCheckButton takes the focus without `focusable`.
-    fn tab(&self, window: &Window, direction: DirectionType) -> bool {
+    ///
+    /// GTK moves the focus by the arrows too. One that the group does not use stays on its member.
+    fn moves(&self, window: &Window, direction: DirectionType) -> bool {
+        let focus = GtkWindowExt::focus(window);
         if !matches!(
             direction,
             DirectionType::TabForward | DirectionType::TabBackward
         ) {
-            return false;
+            let shown = self.shown.borrow();
+            let mut members = shown.iter().flat_map(|g| g.stops.iter().chain(&g.hidden));
+            return focus.is_some_and(|f| members.any(|w| *w == f));
         }
-        let focus = GtkWindowExt::focus(window);
         let mut passed = self.passed(window);
         passed.retain(|w| w.can_focus() && Some(w) != focus.as_ref());
         if passed.is_empty() {
@@ -251,7 +257,7 @@ impl Wired {
         window.add_controller(keys.clone());
         let tabs = groups.clone();
         let tab = window.connect_move_focus(move |window, direction| {
-            if tabs.tab(window, direction) {
+            if tabs.moves(window, direction) {
                 window.stop_signal_emission_by_name("move-focus");
             }
         });
@@ -288,6 +294,10 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ("Right", "Italic"),
     ("Right", "Code"),
     ("Right", "Bold"),
+    // The other arrows stay on the control.
+    ("Down", "Bold"),
+    ("Up", "Bold"),
+    ("shift+Down", "Bold"),
     ("Left", "Code"),
     ("Home", "Bold"),
     ("End", "Code"),
@@ -300,11 +310,14 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ("Down", "Lower"),
     ("Down", "Upper"),
     ("Up", "Lower"),
+    ("Right", "Lower"),
+    ("Left", "Lower"),
     // Tab enters a grid at its selected cell.
     ("Tab", "Day 4"),
     ("Right", "Day 6"),
     ("Right", "Day 6"),
     ("Up", "Day 3"),
+    ("ctrl+Down", "Day 3"),
     ("Down", "Day 6"),
     ("Home", "Day 4"),
     ("End", "Day 6"),
@@ -385,7 +398,7 @@ mod tests {
         button "One"
         input type="checkbox" checked=checked aria-label="Check"
         button "Two"
-      row role="toolbar" aria-label="Own" keydown=own:
+      row role="toolbar" aria-label="Own" aria-orientation="vertical" keydown=own:
         button "First"
         button "Second"
       row role="toolbar" aria-label="Held":
@@ -443,6 +456,64 @@ mod tests {
             hand.shows(&format!("Heard {moves} {own} Tab{down} own-Home"))
                 .await;
             hand.focused("First").await;
+            let toolbar = labelled(hand.0.upcast_ref(), "First").unwrap();
+            let toolbar = toolbar.ancestor(gtk4::Button::static_type()).unwrap();
+            assert!(upright(&toolbar.parent().unwrap()));
+            // A key pressed before the action has heard the last one still moves the focus.
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            hand.run(&["key", "Tab", "Right"]).await;
+            hand.focused("Two").await;
+            hand.0.close();
+        });
+    }
+
+    /// Whether assistive technology reads a vertical orientation.
+    fn upright(widget: &Widget) -> bool {
+        use gtk4::ffi;
+        // SAFETY: GTK takes one orientation for this property and returns null when it matches.
+        let wrong: Option<glib::GString> = unsafe {
+            glib::translate::from_glib_full(ffi::gtk_test_accessible_check_property(
+                widget.upcast_ref::<gtk4::Accessible>().as_ptr(),
+                ffi::GTK_ACCESSIBLE_PROPERTY_ORIENTATION,
+                ffi::GTK_ORIENTATION_VERTICAL,
+            ))
+        };
+        wrong.is_none()
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_toolbar_behind_a_dialog_keeps_its_tab_stop_on_gtk() {
+        let source = r#"component App:
+  action ask:
+    showModal("card")
+  view:
+    column:
+      button "Before"
+      row role="toolbar" aria-label="Format":
+        button "Bold"
+        button "Italic"
+      button "Ask" press=ask
+      dialog id="card" aria-label="Card" width=200:
+        button "Inside"
+"#;
+        let name = "groups::tests::a_toolbar_behind_a_dialog_keeps_its_tab_stop_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            for (key, name) in [
+                ("Tab", "Bold"),
+                ("Right", "Italic"),
+                ("Tab", "Ask"),
+                ("space", "Inside"),
+                ("Escape", "Ask"),
+                ("shift+Tab", "Italic"),
+            ] {
+                hand.key(key).await;
+                hand.focused(name).await;
+            }
             hand.0.close();
         });
     }

@@ -1056,6 +1056,11 @@ fn keys_move_in_groups_on_wayland() {
         let control = controls.find(|c| c.interactive() && (c.title == words || c.name == words));
         control.map(|c| Hit::Control(c.target))
     };
+    let mut shown = access::Shown::default();
+    let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+    let side = update.nodes.iter().find(|(_, n)| n.label() == Some("Side"));
+    let upright = Some(accesskit::Orientation::Vertical);
+    assert_eq!(side.unwrap().1.orientation(), upright);
     window.host.focus(find(&window, "Before"));
     for (at, &(name, words)) in crate::desktop::groups::KEYS.iter().enumerate() {
         let (held, name) = name.split_once('+').unwrap_or(("", name));

@@ -18,7 +18,10 @@ impl Model {
             }
             let gone = at(old, *stop).map(|i| old[i].target);
             let next = gone.and_then(|t| recovery::direct(old, t, controls));
-            next.map(|t| *stop = node(t)).is_some()
+            if let Some(next) = next {
+                *stop = node(next);
+            }
+            true
         });
     }
 
@@ -39,6 +42,14 @@ impl Model {
             passed.extend(others.map(|(_, t)| t).chain(&group.hidden));
         }
         passed
+    }
+
+    /// Whether the focused control is in a toolbar or a grid that has the arrow keys.
+    pub(super) fn in_group(&self) -> bool {
+        let Some(Hit::Control(focused)) = self.focused else {
+            return false;
+        };
+        recovery::owner(&self.frame.controls, focused).is_some_and(|owner| owner.keys.is_some())
     }
 
     /// Move the focus within its toolbar or grid. False leaves the key to the focused control.

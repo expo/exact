@@ -1256,7 +1256,12 @@ impl Model {
                 }
                 return;
             }
-            0xff52 | 0xff54 if self.editor.is_none() => return self.step(k.symbol == 0xff52),
+            0xff52 | 0xff54 if self.editor.is_none() => {
+                if !self.in_group() {
+                    self.step(k.symbol == 0xff52);
+                }
+                return;
+            }
             0xff1b => return self.focus(None),
             _ => {}
         }
