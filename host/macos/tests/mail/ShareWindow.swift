@@ -59,6 +59,115 @@ extension ExactMacAppDelegate {
       host.sharing.sharingServicePicker(picker, didChoose: nil)
       return picker
     }
+    let size = window.contentView!.bounds.size
+    let appearance = window.appearance
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.setContentSize(NSSize(width: 240, height: size.height))
+    until("narrow window") { host.bounds.width == 240 }
+    func checkReportTree() {
+      var names = [String]()
+      func visit(_ elements: [Any]) {
+        for case let element as NSAccessibilityProtocol in elements {
+          names += [
+            element.accessibilityLabel(), element.accessibilityTitle(),
+            element.accessibilityValue() as? String,
+          ].compactMap { $0 }
+          visit(element.accessibilityChildren() ?? [])
+        }
+      }
+      visit(host.accessibilityChildren() ?? [])
+      precondition(names.contains("Share report"), "\(names)")
+      precondition(!names.contains("Last row") && !names.contains { $0.contains("completed") })
+      precondition(host.views[find("total")!]!.window == nil)
+      let actions = host.views[find("actions")!] as! NSScrollView
+      let document = actions.documentView!.frame.size
+      precondition(document.width <= 180 && document.height == 320, "\(document)")
+    }
+    checkReportTree()
+    window.colorSpace = .displayP3
+    let report = press("reportButton").items
+    precondition(report.count == 1)
+    let picture = report[0] as! NSImage
+    let rep = picture.representations.first as! NSBitmapImageRep
+    let png = NSBitmapImageRep(data: rep.representation(using: .png, properties: [:])!)!
+    precondition(png.pixelsWide == 720 && png.pixelsHigh == 2060)
+    let background = png.colorAt(x: 710, y: 20)!
+    precondition(background.alphaComponent == 1 && background.redComponent < 0.05)
+    let middle = png.colorAt(x: 710, y: 200)!
+    let lastRow = png.colorAt(x: 710, y: 2050)!
+    precondition(middle.blueComponent > 0.95 && middle.redComponent < 0.05)
+    precondition(lastRow.redComponent > 0.95 && lastRow.blueComponent < 0.05)
+    precondition(
+      (0..<60).contains { y in
+        (0..<720).contains { x in png.colorAt(x: x, y: y)!.redComponent > 0.9 }
+      })
+    precondition(host.snapshot!.text(find("total")!) == "12 completed")
+    checkReportTree()
+    func samples(_ name: String) -> [NSBitmapImageRep] {
+      press(name).items.map { ($0 as! NSImage).representations.first as! NSBitmapImageRep }
+    }
+    let artwork = host.views.values.compactMap { $0 as? SceneImageView }.filter {
+      $0.window == nil && $0.frame.size == CGSize(width: 40, height: 20)
+    }
+    precondition(artwork.count == 2)
+    until("report images") { artwork.allSatisfy { $0.currentImage != nil } }
+    let darkSamples = samples("samples")
+    window.appearance = NSAppearance(named: .aqua)
+    let lightSamples = samples("samples")
+    let fresh = samples("fresh")[0]
+    precondition(lightSamples[2].tiffRepresentation! == fresh.tiffRepresentation!)
+    for scale in 1...3 {
+      let dark = darkSamples[scale - 1]
+      let light = lightSamples[scale - 1]
+      precondition(
+        dark.pixelsWide == 60 * scale && dark.pixelsHigh == (scale == 3 ? 76 : 54) * scale)
+      precondition(dark.colorSpace == .sRGB)
+      func ink(_ x: Int, _ y: Int) -> CGFloat {
+        dark.colorAt(x: x, y: y)!.redComponent
+      }
+      // A quarter-point border covers exactly one pixel at each scale.
+      precondition(ink(0, 5 * scale) > 0.98 && ink(1, 5 * scale) < 0.02)
+      // The left edge of the H should reach solid ink within one antialiased pixel.
+      let edge = (0..<6 * scale).map { ink($0, 18 * scale) }
+      let first = edge.firstIndex { $0 > 0.02 }!
+      precondition(first > 0 && edge[first + 1] > 0.95, "\(scale)× H edge \(edge)")
+      precondition(ink(10 * scale, 44 * scale) > 0.95)
+      precondition(light.colorAt(x: 10 * scale, y: 44 * scale)!.redComponent < 0.05)
+    }
+    let icons = host.views.values.compactMap { $0 as? SceneVectorView }
+    precondition(icons.count == 2)
+    func checkSpace(_ view: NSView) {
+      let image = view.layer!.contents as! CGImage
+      precondition(image.colorSpace?.name == CGColorSpace.sRGB)
+    }
+    checkSpace(host.views[find("total")!]!)
+    icons.forEach(checkSpace)
+    for (sample, dark) in [(darkSamples[2], true), (lightSamples[2], false)] {
+      let circle = sample.colorAt(x: 30, y: 192)!
+      precondition(circle.alphaComponent == 1 && circle.greenComponent < 0.05)
+      precondition(dark ? circle.redComponent > 0.95 : circle.blueComponent > 0.95)
+      let photo = sample.colorAt(x: 120, y: 192)!
+      precondition(
+        photo.alphaComponent == 1 && photo.redComponent > 0.95 && photo.blueComponent < 0.05)
+      // At 3× the 0.2-point inset leaves one pixel clear, even under an offset parent.
+      precondition(sample.colorAt(x: 0, y: 225)!.alphaComponent == 0)
+      precondition(sample.colorAt(x: 1, y: 225)!.greenComponent > 0.45)
+    }
+    window.colorSpace = .sRGB
+    let item = press("previewReport").items.first as! NSPreviewRepresentingActivityItem
+    var reportPreview: Data?
+    _ = item.imageProvider?.loadObject(ofClass: NSImage.self) { object, _ in
+      let data = (object as? NSImage)?.tiffRepresentation
+      DispatchQueue.main.async { reportPreview = data }
+    }
+    until("report preview") { reportPreview != nil }
+    let previewPixels = NSBitmapImageRep(data: reportPreview!)!
+    precondition(previewPixels.pixelsWide == 720 && previewPixels.pixelsHigh == 2060)
+    let bottom = previewPixels.colorAt(x: 710, y: 2050)!
+    precondition(bottom.redComponent > 0.95 && bottom.blueComponent < 0.05)
+    window.appearance = appearance
+    window.setContentSize(size)
+    until("original size") { host.bounds.width == size.width }
     let first = press("send").items
     precondition(first.count == 3 && first[0] as? String == "Look 🏔")
     precondition((first[1] as? URL)?.absoluteString == "https://example.org/")
@@ -101,9 +210,11 @@ extension ExactMacAppDelegate {
     checkExcerpt(
       press("excerpt").items, ["<meta charset=\"utf-8\"><meta charset=UTF-8><b>次</b>", "次"])
     // No bitmap stands in for a picture that is still loading.
-    let broken = host.views[find("broken")!] as! SceneImageView
-    broken.resetForRecycle(newId: broken.nodeId)
-    guard !broken.hasPicture else { fatalError("the picture stayed") }
+    for name in ["broken", "loading"] {
+      let broken = host.views[find(name)!] as! SceneImageView
+      broken.resetForRecycle(newId: broken.nodeId)
+      guard !broken.hasPicture else { fatalError("the picture stayed") }
+    }
     let csv = Data("word,count\r\ncafé,3\r\n海,1\r\n".utf8)
     let data = URL(fileURLWithPath: NSHomeDirectory())
       .appendingPathComponent("Library/Application Support")

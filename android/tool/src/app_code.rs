@@ -5,7 +5,7 @@
 
 use crate::Result;
 pub use exact_library_build::{
-    check_kotlin_tools, detect, detect_for, Host, KotlinDevCompiler, Language,
+    check_kotlin_tools, detect, detect_for, direct, Host, KotlinDevCompiler, Language,
 };
 use exact_library_build::{CrateType, Package};
 use exact_plan::Plan;
@@ -35,7 +35,10 @@ pub fn uses_any(app: &Path, plan: &Plan) -> bool {
     let Ok(exported) = sources(app) else {
         return false;
     };
-    exact_core_plan::app_source_names(plan).any(|name| exported.iter().any(|own| own == name))
+    if exact_core_plan::app_source_names(plan).any(|name| exported.iter().any(|own| own == name)) {
+        return true;
+    }
+    exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app)
 }
 
 pub fn sources(app: &Path) -> Result<Vec<String>> {
@@ -78,11 +81,11 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
         }
         exact_library_build::grants(&manifest.json)?;
     }
+    let contract_sources = exact_core_plan::app_sources(plan);
+    let exported = exact_library_build::check_sources(app, lang, &contract_sources)?;
     if lang == Language::Kotlin {
         check_kotlin_tools()?;
     }
-    let contract_sources = exact_core_plan::app_sources(plan);
-    let exported = exact_library_build::check_sources(app, lang, &contract_sources)?;
     let mut remaining = contract_sources;
     remaining.retain(|name| !exported.contains(name));
     if !remaining.is_empty() && !app.join("app.ts").is_file() {
@@ -122,8 +125,9 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     check_android(app, plan, has_collection, has_pack)?;
     let config = crate::hybrid_verify::app_config(app)?;
     let exported = sources(app)?;
-    let has_app_code =
-        exact_core_plan::app_source_names(plan).any(|name| exported.iter().any(|own| own == name));
+    let has_app_code = exact_core_plan::app_source_names(plan)
+        .any(|name| exported.iter().any(|own| own == name))
+        || (exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app));
     let needs_ts =
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
     Ok(Info {
@@ -464,6 +468,58 @@ mod tests {
         )
         .unwrap();
         check_android(dir.path(), &two, false, false).unwrap();
+
+        // app.c and app.kt beside app.ts importing exact:app or exact:table are refused naming the file.
+        for (file, body) in [
+            ("app.c", "EXACT_EXPORT(a, b, c, d, \"greeting\");\n"),
+            (
+                "app.kt",
+                "val exactApp = exactExport(::Notes, \"greeting\")\n",
+            ),
+        ] {
+            let _ = fs::remove_file(dir.path().join("app.c"));
+            let _ = fs::remove_file(dir.path().join("app.kt"));
+            fs::write(dir.path().join(file), body).unwrap();
+            fs::write(
+                dir.path().join("app.ts"),
+                "import { best } from 'exact:app';\nexport function other() { return String(best()); }\n",
+            )
+            .unwrap();
+            let err = check_android(dir.path(), &one, false, false).unwrap_err();
+            assert!(err.contains(file) && err.contains("exact:app"), "{err}");
+            fs::write(
+                dir.path().join("app.ts"),
+                "import { table } from 'exact:table';\nexport function other() { return String(table); }\n",
+            )
+            .unwrap();
+            let err = check_android(dir.path(), &one, false, false).unwrap_err();
+            assert!(err.contains(file) && err.contains("exact:table"), "{err}");
+            fs::remove_file(dir.path().join(file)).unwrap();
+        }
+
+        // Direct-only app.rs and unused-source + direct app.rs keep has_app_code = true in info()
+        // and uses_any() when app.ts imports exact:app, and stay skipped when it does not.
+        for header in [
+            "exact_app::export!(direct: best);\nfn best() -> f64 { 1.0 }\n",
+            "exact_app::export!(Notes: desktopOnly; best);\nfn best() -> f64 { 1.0 }\n",
+        ] {
+            fs::write(dir.path().join("app.rs"), header).unwrap();
+            fs::write(
+                dir.path().join("app.ts"),
+                "export function other() { return \"ok\"; }\n",
+            )
+            .unwrap();
+            assert!(!uses_any(dir.path(), &one));
+            assert!(!info(dir.path(), &one, false, false).unwrap().has_app_code);
+            fs::write(
+                dir.path().join("app.ts"),
+                "import { best } from 'exact:app';\nexport function other() { return String(best()); }\n",
+            )
+            .unwrap();
+            assert!(uses_any(dir.path(), &one));
+            let used = info(dir.path(), &one, false, false).unwrap();
+            assert!(used.has_app_code && used.needs_ts);
+        }
 
         // SDK and build-tools versions compare numerically.
         assert!(version_key("36.1.0") > version_key("9.0.0"));

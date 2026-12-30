@@ -172,6 +172,10 @@ pub enum Blend {
     Alpha,
     /// Adds source colour times source alpha, preserving destination alpha.
     Add,
+    /// Multiplies the destination by a source colour that its shader multiplied
+    /// by its alpha, and by one where the source is transparent. Destination
+    /// alpha is preserved.
+    Multiply,
 }
 
 /// What a pipeline's shader samples of an earlier pass's texture.

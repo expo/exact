@@ -354,7 +354,7 @@ impl SwiftHooks {
         if self.accessibility_acceptance {
             sources.group(
                 "tool/tests/accessibility",
-                &["Checks", "Reading", "Reference", "Tree"],
+                &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],
             );
         }
         Ok(())
