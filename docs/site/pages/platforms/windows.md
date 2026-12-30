@@ -473,6 +473,8 @@ component Region(size: number):
 
 In the page above, add `Region` below `App`, and put `Region(size=size)` after the loop over the displays. The layer takes the press in place of the stills, so make each `button` a `box` without `press`. A region starts at `all.left + floor(min(left, x) * size)` and `all.top + floor(min(top, y) * size)` in the pixels of all displays.
 
+Set `cursor="crosshair"` on the selection layer. If the same box can move a selection, use `cursor=(moving ? "move" : "crosshair")` with a boolean state named `moving`. Use `ns-resize` on the top and bottom edges, `ew-resize` on the sides, `nwse-resize` on the top left and bottom right corners, and `nesw-resize` on the other two corners. A handle with only a cursor leaves the drag to the layer underneath. Set `cursor="default"` on the toolbar to restore the arrow.
+
 ### What is in the picture
 
 The picture shows what the displays show, without the pointer. Hide your own window first, as the page does. A window that [protects its content](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity), as some video players and password managers do, is black or missing. On an HDR display the colors are those Windows gives to programs without HDR. An `image` shows a still of 3840 by 2160. It can show a larger one of up to 16 megapixels if the PNG is at most 32 MiB, and none of 7680 by 4320.

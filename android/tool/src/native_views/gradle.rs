@@ -1,8 +1,23 @@
 //! Build the author's Gradle library from exactly the source tree included in its receipt.
-use crate::Result;
+use super::{language_model, maps, push, scanner, vision, webkit};
+use crate::{sdk, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// What an app that links Android libraries lacks for its build. A module that keeps its own
+/// `android/SDK` is left out: its author ran Gradle to lock that project.
+pub fn missing_gradle(plan: &exact_plan::Plan, app: &Path) -> Option<String> {
+    let used = [maps::used, push::used, scanner::used, webkit::used];
+    let config = crate::hybrid_verify::app_config(app).ok()?;
+    let linked = used.iter().any(|used| used(plan))
+        || vision::faces(plan)
+        || language_model::provider(plan).is_some()
+        || push::credential_manager(plan, &config).ok()?.is_some();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<_> = std::env::split_paths(&path).collect();
+    sdk::on_path(&dirs, "gradle").err().filter(|_| linked)
+}
 
 /// A standard package can download its archives. Gradle compares each with its checksum in both cases.
 pub(super) fn resolve(sdk: &Path, inputs: &[PathBuf], scratch: &Path, offline: bool) -> Result<()> {
