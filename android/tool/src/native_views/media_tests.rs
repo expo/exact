@@ -103,6 +103,55 @@ fn only_an_app_that_records_video_links_the_camera() {
     }
 }
 
+fn add_counter(app: &Path) {
+    let counter = app.join("modules/counter");
+    std::fs::create_dir_all(counter.join("android")).unwrap();
+    for file in ["module.contract", "android/Counter.kt"] {
+        std::fs::copy(tests().join("counter").join(file), counter.join(file)).unwrap();
+    }
+    let config = app.join("app.json");
+    let packages = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace(r#""@exact/media""#, r#""@exact/media", "local/counter""#);
+    std::fs::write(config, packages).unwrap();
+}
+
+#[test]
+fn video_analysis_requires_preview_and_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = records_both(dir.path());
+    add_counter(&app);
+    let cases = [
+        ("movie", "startVideoRecording", "startVideoRecording()", ""),
+        (
+            "preview",
+            "Viewfinder as camera-view",
+            "",
+            "camera-view width=320 height=240",
+        ),
+    ];
+    let results = cases.map(|(name, import, action, view)| {
+        let source = format!(
+            r#"use {import} from "@exact/media"
+use countFrames from "local/counter"
+component App:
+  action begin:
+    countFrames()
+    {action}
+  view:
+    column:
+      button "Arm" press=begin
+      {view}
+"#
+        );
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        super::stage_android_native_views(&android_plan(&app), &app, &dir.path().join(name))
+    });
+    let message =
+        "attachVideoAnalyzer requires both Viewfinder and startVideoRecording from @exact/media";
+    assert_eq!(results, [Err(message.into()), Err(message.into())]);
+}
+
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn a_movie_through_generated_calls() {
@@ -122,16 +171,7 @@ fn a_movie_through_generated_calls() {
     assert!(plain.join("SharedTake.kt").exists());
     assert!(!plain.join("MovieAnalysis.kt").exists());
 
-    let counter = app.join("modules/counter");
-    std::fs::create_dir_all(counter.join("android")).unwrap();
-    for file in ["module.contract", "android/Counter.kt"] {
-        std::fs::copy(tests().join("counter").join(file), counter.join(file)).unwrap();
-    }
-    let config = app.join("app.json");
-    let packages = std::fs::read_to_string(&config)
-        .unwrap()
-        .replace(r#""@exact/media""#, r#""@exact/media", "local/counter""#);
-    std::fs::write(config, packages).unwrap();
+    add_counter(&app);
     let source = app.join("app.contract");
     let preview = std::fs::read_to_string(&source).unwrap()
         .replace("component App:", "use countFrames, endCount from \"local/counter\"\ncomponent App:\n  mutation count as shape number\n  action arm:\n    countFrames()\n  action detach:\n    send count = endCount()")

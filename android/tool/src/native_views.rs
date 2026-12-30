@@ -963,6 +963,8 @@ pub(crate) fn stage_or_check_with_cleartext(
             calls.push_str(&format!("        \"{id}\" -> {pkg}.{INVOKE}\n"));
         }
     }
+    reject_if!(analyze_video && !shared_take =>
+        "attachVideoAnalyzer requires both Viewfinder and startVideoRecording from @exact/media");
     if shared_take {
         media::stage_take(dir, analyze_video)?;
         sources += 1;

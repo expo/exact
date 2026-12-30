@@ -502,6 +502,11 @@ suspend fun main() {
 private suspend fun analyzeTake() {
     val app = App()
     app.activity.granted.add(CAMERA)
+    val starts = MediaRecorder.starts
+    val subscription = attachVideoAnalyzer(app.context) {}
+    val missing = app.start()()?.exceptionOrNull()
+    check((missing as ExactCallFailure).code == "CameraUnavailable")
+    subscription.close()
     val screen = Screen(app)
     screen.open()
     screen.picture()
@@ -509,25 +514,37 @@ private suspend fun analyzeTake() {
     exact.local.counter.countFrames(app.context)
     val duplicate = runCatching { attachVideoAnalyzer(app.context) {} }.exceptionOrNull()
     check((duplicate as ExactCallFailure).code == "AnalyzerBusy")
-    val starts = MediaRecorder.starts
     camera.maxAnalysisWidth = 0
-    val error = app.start()()?.exceptionOrNull()
-    check((error as ExactCallFailure).code == "UnsupportedVideoAnalysis")
-    check(MediaRecorder.starts == starts && app.files == 0 && app.recorder.state == "released")
-    screen.picture()
+    fun refused(width: Double, height: Double, preparations: Int) {
+        val before = MediaRecorder.preparations
+        val error = app.start(width = width, height = height)()?.exceptionOrNull()
+        check((error as? ExactCallFailure)?.code == "UnsupportedVideoAnalysis") { "Unexpected refusal: $error" }
+        same(MediaRecorder.preparations - before, preparations, "recorders prepared")
+        check(MediaRecorder.starts == starts && app.files == 0 && app.recorder.state == "released")
+        screen.picture()
+    }
+    refused(1280.0, 720.0, 2)
+    refused(640.0, 480.0, 1)
+    MediaCodecList.minimumWidth = 1280
+    refused(1280.0, 720.0, 1)
+    MediaCodecList.minimumWidth = 0
     camera.maxAnalysisWidth = 320
     app.start(width = 1280.0, height = 720.0, lasts = 5000.0)()!!.getOrThrow()
     val targets = camera.targets
     check(targets.size == 3 && app.recorder.surface in targets)
-    val reader = targets.single { it.texture == null && it !== app.recorder.surface }
+    val surface = targets.single { it.reader != null }
     val pending = mutableListOf<Runnable>()
+    val images = checkNotNull(surface.reader)
     Handler.pending = pending
-    reader.capture()
-    reader.capture()
+    surface.capture()
+    repeat(3) { surface.capture() }
+    check(images.acquired == 4 && images.closed == 3)
     Handler.pending = null
     pending.single().run()
+    check(images.closed == 4)
     check(exact.local.counter.endCount(app.context) == 1.0)
-    reader.capture()
+    repeat(3) { surface.capture() }
+    check(images.acquired == 7 && images.closed == 7)
     check(exact.local.counter.endCount(app.context) == 1.0)
     check(camera.targets === targets && app.recorder.state == "recording")
     screen.stop()
@@ -537,6 +554,23 @@ private suspend fun analyzeTake() {
     check(app.recorder.size == 640 to 480)
     screen.stop()
     exact.local.counter.endCount(app.context)
+    camera.maxMovieWidth = Int.MAX_VALUE
+    camera.maxAnalysisWidth = Int.MAX_VALUE
+    camera.onConfigure = {
+        camera.onConfigure = {}
+        throw IllegalArgumentException("Unsupported surfaces")
+    }
+    var callbacks = 0
+    attachVideoAnalyzer(app.context) {
+        callbacks++
+        error("Analyzer failed")
+    }
+    app.start()()!!.getOrThrow()
+    val retry = camera.targets.single { it.reader != null }
+    check(retry.readerWidth == 320)
+    repeat(2) { retry.capture() }
+    check(callbacks == 1 && retry.reader?.closed == 2)
+    screen.stop()
     app.start()()!!.getOrThrow()
     check(camera.targets.size == 2)
     screen.stop()

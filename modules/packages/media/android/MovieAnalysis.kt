@@ -49,9 +49,7 @@ internal class Take(context: ExactModuleContext, activity: Activity, thread: Han
             .filter { it.width <= 640 && it.height <= 480 }
             .sortedByDescending { it.width * it.height }
         if (sizes.isEmpty()) unsupported()
-        val small = map.getOutputSizes(MediaRecorder::class.java).orEmpty()
-            .filter { it.width <= 640 && it.height <= 480 }
-        val range = prepare(traits)
+        val (range, movie) = prepare(traits)
         val frames = Frames(thread, slot, observer)
         this.frames = frames
         fun bind(size: Size, rate: Range<Int>) {
@@ -61,10 +59,14 @@ internal class Take(context: ExactModuleContext, activity: Activity, thread: Han
         fun next() {
             if (alternatives.hasNext()) bind(alternatives.next(), range)
             else {
-                if (small.isEmpty()) unsupported()
+                val smaller = map.getOutputSizes(MediaRecorder::class.java).orEmpty().filter {
+                    it.width <= 640 && it.height <= 480 && it.width * it.height < movie.width * movie.height
+                }
+                val format = recordingFormat(traits, smaller) ?: unsupported()
                 retry = ::unsupported
                 releaseRecorder()
-                bind(sizes.last(), prepare(traits, small.toTypedArray()))
+                prepareRecorder(traits, format)
+                bind(sizes.last(), format.first)
             }
         }
         retry = ::next
@@ -99,6 +101,7 @@ private class Frames(
     private var reader: ImageReader? = null
 
     fun open(size: Size): android.view.Surface {
+        reader?.setOnImageAvailableListener(null, null)
         reader?.close()
         val images = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
         reader = images

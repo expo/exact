@@ -31,7 +31,7 @@ internal open class SharedTake(context: ExactModuleContext, activity: Activity, 
 
     override fun choose(manager: CameraManager) {
         val lease = preview ?: return super.choose(manager)
-        val range = prepare(manager.getCameraCharacteristics(lease.camera.id))
+        val range = prepare(manager.getCameraCharacteristics(lease.camera.id)).first
         configure(lease.camera, range, listOf(lease.surface, output))
     }
 

@@ -159,7 +159,7 @@ internal open class MovieTake(
                 ),
             ),
         ) { "Unavailable: this device has no camera" }
-        val range = prepare(traits)
+        val range = prepare(traits).first
         manager.openCamera(id, answers, object : CameraDevice.StateCallback() {
             override fun onOpened(device: CameraDevice) {
                 if (ended) return device.close()
@@ -176,21 +176,30 @@ internal open class MovieTake(
         if (ended) device.close() else end(IllegalStateException(why))
     }
 
-    /** Returns the range of rates for the camera. */
-    protected fun prepare(
-        traits: CameraCharacteristics,
-        sizes: Array<Size>? = traits[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
-            ?.getOutputSizes(MediaRecorder::class.java),
-    ): Range<Int> {
+    protected fun prepare(traits: CameraCharacteristics): Pair<Range<Int>, Size> {
+        val sizes = traits[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
+            ?.getOutputSizes(MediaRecorder::class.java)
         check(!sizes.isNullOrEmpty()) { "Unavailable: the camera lists no size for a recording" }
+        val format = checkNotNull(recordingFormat(traits, sizes.toList())) {
+            "Unavailable: no encoder takes the camera's pictures"
+        }
+        prepareRecorder(traits, format)
+        return format
+    }
+
+    protected fun recordingFormat(traits: CameraCharacteristics, sizes: List<Size>): Pair<Range<Int>, Size>? {
         val ranges = traits[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
         val encoders = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         // A camera also lists sizes for photos and rates for small pictures, which no encoder takes together.
-        val (range, size) = checkNotNull(nearest(ranges.toList(), sizes.toList(), wish) { size, rate ->
+        return nearest(ranges.toList(), sizes, wish) { size, rate ->
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.width, size.height)
             format.setInteger(MediaFormat.KEY_FRAME_RATE, rate)
             encoders.findEncoderForFormat(format) != null
-        }) { "Unavailable: no encoder takes the camera's pictures" }
+        }
+    }
+
+    protected fun prepareRecorder(traits: CameraCharacteristics, format: Pair<Range<Int>, Size>) {
+        val (range, size) = format
         val rate = range.upper
         val front = traits[CameraCharacteristics.LENS_FACING] == CameraMetadata.LENS_FACING_FRONT
         @Suppress("DEPRECATION")
@@ -223,7 +232,6 @@ internal open class MovieTake(
         }
         recorder.registerAudioRecordingCallback(answers, Listener())
         recorder.prepare()
-        return range
     }
 
     /**

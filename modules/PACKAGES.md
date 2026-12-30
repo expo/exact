@@ -2728,7 +2728,11 @@ skips analysis frames while the callback is busy. Use the finished MP4 for
 the recorded frame rate. Call `subscription.close()` to detach. A callback
 already running can finish. A new attachment takes effect on the next take.
 
-Keep the `Viewfinder` active. A second attachment fails with `AnalyzerBusy`.
+The Android build requires both `Viewfinder` and `startVideoRecording` when
+a package uses `attachVideoAnalyzer`. Keep the viewfinder active or the take
+fails with `CameraUnavailable`. A second attachment fails with `AnalyzerBusy`.
+If the callback throws, Android detaches it and keeps recording.
+
 Android tries smaller analysis images and then a smaller recording if the
 camera refuses the three outputs together. If `failure(started)?.code` is
 `some("UnsupportedVideoAnalysis")`, no recording started. Detach and try
