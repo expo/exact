@@ -87,3 +87,197 @@ for (const [items, wanted, expected, n] of [
     crate::tests::run_js(&check(&action));
     assert!(!execute(&check(&action.replace("??=", "="))));
 }
+
+#[test]
+fn a_projected_flag_tracks_the_row_while_an_equal_list_keeps_its_identity() {
+    let compiled = contract::compile(
+        r#"type Product = { sale: bool, tags: string[] }
+component App:
+  state products = [Product(sale=true, tags=["a"])]
+  view:
+    column:
+      for p, i in products key=i:
+        Price(sale=p.sale, tags=p.tags)
+component Price(sale: bool, tags: string[]):
+  view:
+    text `${sale ? "sale" : "stock"} ${tags.length}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let mut scope = Scope::at_arm(&plan, plan.derives[0].owner.unwrap());
+    scope.turns = true;
+    let sale = call(&plan, 0, &scope).unwrap();
+    let tags = call(&plan, 1, &scope).unwrap();
+    let script = format!(
+        r#"{}{}
+function read(s){{const k="x",items=[[s,["a"]],0];return [{sale},{tags}];}}
+const [before,first]=read(false), [after,second]=read(true);
+if(before||!after||first!==second||deriveCache.size!==1)throw Error("projection");
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    );
+    crate::tests::run_js(&script);
+}
+
+#[test]
+fn present_item_skips_the_inputs_of_its_fallback() {
+    let compiled = contract::compile(
+        r#"type Row = { id: number, title: string }
+component App:
+  state title = "Unknown"
+  derive missing = Row(id=0, title=title)
+  view:
+    column:
+      for entry, index in [some(Row(id=1, title="First")), none] key=index:
+        let item = entry ?? missing
+        text item.title
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.indexed.set(true).unwrap();
+    define(&plan, 1).unwrap();
+    let script = format!(
+        r#"{}{}
+function read(entry){{return d1('row',[entry,0])[1];}}
+if(read([1,'First'])!=='First')throw Error('present');
+let s0='Unknown';
+if(read(null)!=='Unknown')throw Error('missing');
+s0='New';
+if(read(null)!=='New'||read([2,'Other'])!=='Other')throw Error('changed');
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    );
+    crate::tests::run_js(&script);
+}
+
+#[test]
+fn comparing_a_record_covers_its_fields_and_keeps_siblings() {
+    let compiled = contract::compile(
+        r#"type Size = { width: number, height: number }
+type Card = { size: Size, label: string }
+component App:
+  state card = Card(size=Size(width=1, height=2), label="new")
+  derive textLabel = card.size == Size(width=1, height=2) ? card.label : `${card.size.width} x ${card.size.height}`
+  view:
+    text textLabel
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    let deps = inputs(&plan, plan.derives[0].body, &Scope::default()).unwrap();
+    assert_eq!(deps, ["s0?.[0]", "s0?.[1]"]);
+    plan.facts.development = true;
+    let deps = inputs(&plan, plan.derives[0].body, &Scope::default()).unwrap();
+    assert_eq!(deps.len(), 4);
+}
+
+#[test]
+fn release_reads_status_flags_without_cache_entries() {
+    let compiled = contract::compile(
+        r#"source stock() -> string:
+  url "https://stock.example/inventory"
+component App:
+  resource reply = stock() as shape string
+  mutation saved as shape string
+  derive reading = pending(reply) || failed(reply)
+  derive writing = pending(saved) || failed(saved)
+  derive label = pending(reply) ? "wait" : reply
+  derive many = pending(reply) || failed(reply) || pending(saved) || failed(saved) || failed(reply) || pending(saved)
+  view:
+    column:
+      text label
+      Status(broken=failed(reply))
+component Status(broken: bool):
+  view:
+    text broken.toString()
+"#,
+    )
+    .unwrap();
+    for (development, hooks, joined) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (false, false, false),
+    ] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.release_single_session = !joined;
+        plan.facts.joined.set(joined).unwrap();
+        plan.facts.test_hooks = hooks;
+        plan.facts.derive_cache.set(true);
+        for id in 0..4 {
+            call(&plan, id, &Scope::default()).unwrap();
+        }
+        assert!(instructions(plan.code(plan.derives[3].body)).count() > 16);
+        assert!(plan.derives[4].unsettled);
+        define(&plan, 4).unwrap();
+        let js = prelude(&plan);
+        for id in 0..5 {
+            assert_eq!(
+                js.contains(&format!("derived('d|{id}|'")),
+                development || hooks || matches!(id, 2 | 3),
+                "{js}"
+            );
+        }
+        assert!(execute(&format!(
+            r#"{js}{}
+const $work={{derives:{{}}}},resources=[{{}}],mutations=[{{}}];
+for(const pending of [false,true,false])for(const failed of [true,false]){{
+  resources[0]={{pending,failed,value:"item"}};
+  mutations[0]={{pending:!pending,failure:failed?null:"bad"}};
+  if(d0('')!==(pending||failed)||d1('')!==(!pending||!failed)||
+    d2('')!==(pending?"wait":"item")||d3('')!==true||d4('')!==failed)throw Error("status");
+}}"#,
+            runtime(false, false, false)
+        )));
+    }
+}
+
+#[test]
+fn field_inputs_read_the_current_answer_in_order() {
+    let compiled = contract::compile(
+        r#"type Item = { count: number }
+type Stock = { a: number, b: number, c: number, d: Item }
+component App:
+  resource stock = read() as shape Stock
+  derive part = stock.a + stock.b + stock.c + stock.a
+  derive size = stock.a + stock.b + stock.c + stock.d.count
+  view:
+    text size.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |i: usize| inputs(&plan, plan.derives[i].body, &Scope::default()).unwrap();
+    let reader = crate::expr::Helper::ResourceField;
+    assert_eq!(read(0).len(), 3);
+    assert!(!reader.needed(&plan));
+    binding_inputs(&plan, plan.derives[1].body, &Scope::default()).unwrap();
+    assert!(!reader.needed(&plan), "comparing the inputs prints none");
+    let deps = read(1).join(",");
+    assert!(
+        reader.source().len() + deps.len() < "resources[0].value?.[0]".len() * 4,
+        "{deps}"
+    );
+    let helpers = prelude(&plan);
+    crate::tests::run_js(&format!(
+        r#"
+{helpers}
+const resources=[{{value:null}}], read=()=>[{deps}];
+if (read().some(x=>x!==undefined)) throw Error("empty");
+let n=0;
+resources[0]={{get value(){{n++;return [n,10*n,100*n,[1000*n]];}}}};
+if (read().join()!=="1,20,300,4000") throw Error("order");
+resources[0]={{value:[1,2,3,null]}};
+if (read().join()!=="1,2,3,") throw Error("replacement");
+"#
+    ));
+}
