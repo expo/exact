@@ -1038,7 +1038,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     fn read_box(&self, slot: SlotId, document: Option<OwnerBlock>) -> Option<Reading> {
-        let frame = self.owner_frame(slot, document)?;
+        let frame = self.owner_frame(slot, |_| document)?;
         let [x, y, width, height] = frame.rect;
         let clip = |o: OwnerBlock, b| {
             if frame.consumed {
