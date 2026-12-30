@@ -8,7 +8,7 @@ pub(super) fn check_emissions(p: &Plan, host: AdmissionHost) -> Result<(), Strin
         let raised = p.str(row.raised);
         let package = p.str(row.package);
         let name = p.str(row.declared);
-        let push = package == "@exact/notifications" && name == "pushmessage";
+        let push = package == catalog::NOTIFICATIONS_PACKAGE && name == "pushmessage";
         if push || raised == "wake" {
             if !push
                 || raised != "wake"

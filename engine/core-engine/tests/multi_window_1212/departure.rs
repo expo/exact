@@ -356,7 +356,7 @@ fn only_a_notification_click_starts_a_user_move() {
         );
     }
     builder.module_event(
-        ("", "@exact/notifications"),
+        ("", exact_core_plan::NOTIFICATIONS_PACKAGE),
         "pushmessage",
         exact_plan::ActionsId(index as u32),
         "wake",
@@ -422,7 +422,7 @@ component App:
     .unwrap();
     let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
     builder.module_event(
-        ("", "@exact/notifications"),
+        ("", exact_core_plan::NOTIFICATIONS_PACKAGE),
         "pushmessage",
         exact_plan::ActionsId(0),
         "wake",
@@ -436,7 +436,11 @@ component App:
         Verdict::Accepted
     );
     let wake = |engine: &mut CoreEngine, payload| {
-        engine.module_wake("@exact/notifications", "pushmessage", |_, _| payload)
+        engine.module_wake(
+            exact_core_plan::NOTIFICATIONS_PACKAGE,
+            "pushmessage",
+            |_, _| payload,
+        )
     };
     assert_eq!(wake(&mut engine, None), Verdict::AppRefused);
     assert!(engine.take_work().is_empty());

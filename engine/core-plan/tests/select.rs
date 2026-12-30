@@ -215,7 +215,7 @@ fn saved_push_message_requires_a_bounded_ios_wake() {
     let plan = compile("component App:\n  state count = 0\n  action receive:\n    count = count + 1\n  view:\n    text count\n");
     let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
     builder.module_event(
-        ("", "@exact/notifications"),
+        ("", exact_core_plan::NOTIFICATIONS_PACKAGE),
         "pushmessage",
         exact_plan::ActionsId(0),
         "wake",
