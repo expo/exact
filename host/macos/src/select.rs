@@ -65,6 +65,7 @@ macro_rules! selection_flags {
             release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
             pub(crate) workspace_columns: Vec<String>,
+            pub(crate) workspace_save: Option<String>,
             pub(crate) sound_files: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
@@ -256,6 +257,7 @@ selection_flags! {
             || crate::reader::opens_at_a_place(plan)),
         mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
         mac_table: false,
+        mac_save: false,
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_access_sets: false [hint] from mac_access_sets(plan),
@@ -401,6 +403,7 @@ selection_flags! {
         screen_turn: true from plan.resources.iter().any(|row| exact_core_plan::reads_orientation(plan, &row)),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         frame_counts: true from exact_core_plan::host_facts::reads_frames(plan),
+        update_refusals: true from exact_core_plan::host_facts::reads_delivery_refusal(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         restart_session: true [input, standard_library] from exact_core_link::plan_restarts_session(plan),
         motion_results: true [input, standard_library] from exact_core_plan::uses_motion_results(plan),
@@ -490,6 +493,7 @@ selection_flags! {
         own_spinbutton: true from exact_core_plan::own_spinbutton(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
             || selection::has_role(plan, &["alert", "status"]),
+        window_corners: true from selection::window_corners(plan),
         window_content_insets: true,
         screen_insets: true,
         native_chain: true from selection::native_chain(plan),
@@ -1146,10 +1150,14 @@ pub(crate) fn select_with_modules(
     } else {
         selection::appkit_window_insets(plan)
     };
-    s.archive_plan.mac_margins &= !matches!(session, Session::Origin | Session::Account);
+    if matches!(session, Session::Origin | Session::Account) {
+        s.archive_plan.mac_margins = false;
+        s.window_corners = false;
+    }
     s.viewport = s.archive_plan.mac_margins
         || s.page_zoom
         || s.system_scheme
+        || s.window_corners
         || s.window_content_insets
         || s.screen_insets
         || selection::appkit_viewport(plan);
@@ -1201,6 +1209,8 @@ pub(crate) fn select_with_modules(
     let selection_input = s.textarea_input || s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
+    s.workspace_save = config.workspace_save(plan).unwrap_or_default();
+    s.archive_plan.mac_save = s.workspace_save.is_some();
     s.workspace_activation = s.archive_plan.mac_table && s.double_clicks;
     s.workspace_counts =
         s.workspace && !s.archive_plan.mac_table && presentation::has_grouped_counts(plan);

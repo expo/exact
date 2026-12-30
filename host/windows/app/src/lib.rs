@@ -181,7 +181,13 @@ impl Calls for Standard {
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
         #[cfg(feature = "modules")]
-        if let Some(modules) = self.modules.as_mut().filter(|m| m.answers(source)) {
+        if let Some(modules) = self.modules.as_mut().filter(|m| {
+            #[cfg(feature = "script")]
+            if m.runs_script() {
+                return true;
+            }
+            m.answers(source)
+        }) {
             modules
                 .foreground
                 .set(modules::foreground(std::process::id()));
@@ -244,6 +250,10 @@ impl Sources for Standard {
         }
         #[cfg(feature = "script")]
         if self.script.is_some() {
+            return true;
+        }
+        #[cfg(all(feature = "modules", feature = "script"))]
+        if self.modules.as_ref().is_some_and(|m| m.runs_script()) {
             return true;
         }
         false
@@ -385,6 +395,13 @@ pub fn check_linked(
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
+    #[cfg(feature = "script")]
+    let script = app.script && exact_core_plan::has_app_sources(&plan);
+    // The worker of the modules runs app.ts too, so that it can call them. It has no HTTP client.
+    #[cfg(all(feature = "modules", feature = "script"))]
+    let joined = script && app.providers.is_some() && !exact_windows_api::sends(&app.module);
+    #[cfg(all(not(feature = "modules"), feature = "script"))]
+    let joined = false;
     let mut page = Standard {
         #[cfg(feature = "surfaces")]
         surface: None,
@@ -409,7 +426,7 @@ pub fn check_linked(
         #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
-        script: match app.script && exact_core_plan::has_app_sources(&plan) {
+        script: match script && !joined {
             true => Some(exact_windows::Script::sending(&plan, app.module.clone())?),
             false => None,
         },
@@ -425,6 +442,11 @@ pub fn check_linked(
         page.script_files(folder(&app));
     }
     link(&app, &plan, &mut page)?;
+    #[cfg(all(feature = "modules", feature = "script"))]
+    if let Some(modules) = page.modules.as_mut().filter(|_| joined) {
+        exact_js_ibex::IbexAppCarrier::verify_partition(&plan, &app.module, &[])?;
+        modules.run_script(&plan, app.module.clone())?;
+    }
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,
         _ => Program::admit_with(plan.clone(), &app.start, &page)?,

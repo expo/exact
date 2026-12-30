@@ -249,6 +249,7 @@ player = [
     "windows/Foundation",
 ]
 clipboard-write = ["windows/Win32_System_DataExchange", "windows/Win32_System_Memory", "windows/Win32_System_Ole"]
+clipboard-rgba = ["modules", "clipboard-write", "dep:png", "windows/Win32_Graphics_Gdi"]
 clipboard-image = ["modules", "own-pictures", "clipboard-write", "exact-linux-api/photos", "windows/Win32_Graphics_Gdi"]
 clipboard-paste = ["clipboard-write"]
 text-drag = [

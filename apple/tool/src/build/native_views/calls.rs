@@ -369,7 +369,14 @@ pub(super) fn swift_errors(text: String, lock: &Path) -> String {
     if errors.is_empty() {
         return text;
     }
-    errors.join("\n")
+    // These are linked only into an app with a module that may read files.
+    let explained = errors.iter().map(|line| {
+        match line.rsplit_once("'ExactModuleContext' has no member ") {
+            Some((_, "'withFile'" | "'readFile'" | "'releasePickedFile'")) => format!("{line}. Declare `requires fs.read` in module.contract and grant `fs.read app:/tmp` in app.json."),
+            _ => line.to_string(),
+        }
+    });
+    explained.collect::<Vec<_>>().join("\n")
 }
 
 // A bare slash after an operand is division. In expression position a bare

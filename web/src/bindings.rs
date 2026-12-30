@@ -6,7 +6,15 @@ use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-constants.rs"]
 mod constants;
-pub(crate) use constants::{evaluate, initial, keeps, settled, ConstantScope};
+pub(crate) use constants::{
+    constant_arm, constant_condition, evaluate, fixed_slot, fixed_style, fixed_value, initial,
+    keeps, lift_constant_arms, settled, ConstantScope,
+};
+#[path = "binding-lengths.rs"]
+mod lengths;
+pub(crate) use lengths::{
+    dead_length_arms, dead_length_site, length, live_length, reachable_length,
+};
 #[path = "binding-members.rs"]
 mod members;
 #[path = "binding-missing.rs"]
@@ -71,162 +79,6 @@ pub(crate) fn changing_props<'a>(
 pub(crate) fn lacks_direct_writer(plan: &Plan) -> bool {
     changing_props(plan).any(|(node, b)| {
         exact_kernel_style::PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
-    })
-}
-
-pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
-    use crate::projection::styles::{disposition, Disposition, Printer};
-    binding.kind == exact_plan::BindingKind::Style
-        && exact_kernel_style::StyleId::from_bit(binding.id.into())
-            .is_some_and(|id| disposition(id) == Disposition::Print(Printer::Length))
-}
-
-pub(crate) fn live_length(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
-    (length(binding)
-        || binding.kind == exact_plan::BindingKind::Style && styles::numeric(binding).is_some())
-        && crate::active::depends(plan, binding.expr)
-}
-
-fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
-    plan.facts.changing_slots.get_or_init(|| {
-        // Resource values have their own table. Mutation replies also write a slot.
-        let delivered = plan.mutations.iter().map(|mutation| mutation.slot);
-        let host = [plan.router, plan.locale, plan.format, plan.covered_slot()];
-        let others = delivered.chain(host.into_iter().flatten());
-        crate::active::writable(plan)
-            .iter()
-            .copied()
-            .chain(others.map(|slot| slot.0))
-            .collect()
-    })
-}
-
-/// Whether one value stands for a slot on the whole page. Each use of a component starts its own
-/// state, so there the start value has to be a literal.
-pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
-    let slot = &plan.slots[id as usize];
-    let shared = || crate::plan::scalar_literal(plan, slot.init).is_some();
-    (slot.owner.is_none() || shared()) && !slot.persist && !changing_slots(plan).contains(&id)
-}
-
-/// The value of a condition that never changes. It may read a derived value, which the plan makes of
-/// an enum argument.
-pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<bool> {
-    let when = region.kind == exact_plan::RegionKind::When;
-    Some(when.then(|| constant_arm(plan, region))?? == 0)
-}
-
-/// The arm that an `if` or a `match` always takes, when its subject never changes.
-pub(crate) fn constant_arm(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<usize> {
-    use exact_plan::{RegionKind, Value};
-    // A shared input belongs to the component's arm. The evaluator already
-    // rejects owned derives, including those reached through another derive.
-    if region.kind == RegionKind::Each {
-        return None;
-    }
-    match (region.kind, constants::evaluate(plan, region.subject)?) {
-        (RegionKind::When, Value::Bool(yes)) => Some(usize::from(!yes)),
-        (RegionKind::Match, Value::Option(value)) => Some(usize::from(value.is_none())),
-        _ => None,
-    }
-}
-
-/// Give what the arms of a constant condition declare to the arm around the condition, or to the
-/// page, as the emitted plan has it. Only a check reads the result, and a state that cannot start
-/// does not end that check, so an arm that never shows is treated alike.
-pub(crate) fn lift_constant_arms(compiled: &mut exact_plan::Plan) {
-    let plan = Plan::new(compiled);
-    let mut around = BTreeMap::new();
-    for region in plan.regions.iter() {
-        if constant_condition(&plan, region).is_some() {
-            around.extend(region.arms.iter().map(|arm| (arm, region.arm)));
-        }
-    }
-    let slots = compiled.slots.iter_mut().map(|s| &mut s.owner);
-    for owner in slots.chain(compiled.derives.iter_mut().map(|d| &mut d.owner)) {
-        while let Some(outer) = owner.and_then(|arm| around.get(&arm)) {
-            *owner = *outer;
-        }
-    }
-}
-
-pub(crate) fn fixed_style(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
-    use crate::projection::styles::{disposition, Disposition};
-    binding.kind == exact_plan::BindingKind::Style
-        && exact_kernel_style::StyleId::from_bit(binding.id.into())
-            .is_some_and(|id| matches!(disposition(id), Disposition::Print(_)))
-        && fixed_value(plan, binding.expr).is_some()
-}
-
-pub(crate) fn fixed_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {
-    let key = (code.offset, code.len);
-    if let Some(value) = plan.facts.fixed_values.borrow().get(&key) {
-        return value.clone();
-    }
-    let slots = crate::active::access(plan, code, Opcode::LoadSlot);
-    let value = (!slots.is_empty() && slots.iter().all(|&id| fixed_slot(plan, id)))
-        .then(|| constants::evaluate(plan, code))
-        .flatten();
-    plan.facts
-        .fixed_values
-        .borrow_mut()
-        .insert(key, value.clone());
-    value
-}
-
-pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
-    use exact_plan::{RegionKind, Value};
-    plan.facts.dead_length_arms.get_or_init(|| {
-        let mut dead = BTreeSet::new();
-        if plan
-            .bindings
-            .iter()
-            .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
-        {
-            let mut constants = Plan::new(plan);
-            // Script selection reads these arms. A guard's constant value is independent of both.
-            constants.facts.scalar_fallback = false.into();
-            constants.facts.dead_length_arms = std::rc::Rc::new(BTreeSet::new().into());
-            let scope = Scope::proof_scan();
-            for region in &plan.regions {
-                let selected = match (
-                    region.kind,
-                    crate::expr::constant(&constants, region.subject, &scope),
-                ) {
-                    (RegionKind::When, Some(Value::Bool(test))) => Some(usize::from(!test)),
-                    (RegionKind::Each, Some(Value::List(items))) if items.is_empty() => None,
-                    (RegionKind::Match, Some(Value::Option(value))) => {
-                        Some(usize::from(value.is_none()))
-                    }
-                    _ => continue,
-                };
-                dead.extend(
-                    region
-                        .arms
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, arm)| (selected != Some(index)).then_some(arm)),
-                );
-            }
-        }
-        dead
-    })
-}
-
-pub(crate) fn dead_length_site(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    let dead = dead_length_arms(plan);
-    !dead.is_empty() && plan.arm_path(node.arm).any(|(arm, _)| dead.contains(&arm))
-}
-
-pub(crate) fn reachable_length(plan: &Plan) -> bool {
-    use exact_kernel_style::NodeType;
-    plan.nodes.iter().any(|node| {
-        crate::plan::bindings(plan, &node).any(|b| live_length(plan, &b))
-            && !dead_length_site(plan, &node)
-            && std::iter::successors(Some(node), |node| {
-                crate::mode::parent(plan, node).map(|id| plan.node(id))
-            })
-            .all(|node| node.node_type != NodeType::Head as u8)
     })
 }
 
@@ -561,15 +413,40 @@ fn row_choice(
         return None;
     }
     let arm = derive.owner?;
-    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body)).map(Result::unwrap);
-    let (a, b, c) = (ops.next()?, ops.next()?, ops.next()?);
-    let (item, field, read) = match (a.op, b.op, c.op) {
-        (LoadIndex, _, Eq | Ne) => (a, None, b),
-        (_, LoadIndex, Eq | Ne) => (b, None, a),
-        (LoadItem, Field, _) if matches!(ops.next()?.op, Eq | Ne) => (a, Some(b), c),
-        (_, LoadItem, Field) if matches!(ops.next()?.op, Eq | Ne) => (b, Some(c), a),
+    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body))
+        .map(Result::unwrap)
+        .peekable();
+    let selection = ops.next_if(|i| {
+        i.op == LoadSlot || i.op == LoadDerive && plan.derives[i.args[0] as usize].owner.is_none()
+    });
+    let mut item = ops.next()?;
+    let mut fields = Vec::new();
+    // A name for a field of this same row leaves the item's depth unchanged.
+    if item.op == LoadDerive {
+        let source = &plan.derives[item.args[0] as usize];
+        let [row, field] = crate::plan::pair(plan, source.body)?;
+        if source.owner != derive.owner || row.op != LoadItem || field.op != Field {
+            return None;
+        }
+        item = row;
+        fields.push(field.args[0]);
+    }
+    match item.op {
+        LoadItem => {
+            while let Some(field) = ops.next_if(|i| i.op == Field) {
+                fields.push(field.args[0]);
+            }
+            if fields.is_empty() {
+                return None;
+            }
+        }
+        LoadIndex => {}
         _ => return None,
-    };
+    }
+    let read = selection.or_else(|| ops.next())?;
+    if !matches!(ops.next()?.op, Eq | Ne) {
+        return None;
+    }
     let owner = scope.owner(plan, Some(arm)).ok()?;
     if plan.region(owner.frame_region(item.args[0])?).kind != exact_plan::RegionKind::Each {
         return None;
@@ -604,9 +481,15 @@ fn row_choice(
     ) {
         return None;
     }
-    let row = match field {
-        Some(field) => format!("{}[{}]", owner.row_item(plan, item.args[0])?, field.args[0]),
-        None => owner.index(plan, item.args[0])?,
+    let row = if item.op == LoadIndex {
+        owner.index(plan, item.args[0])?
+    } else {
+        owner.record_outer_item_read(plan, item.args[0], fields.first().copied());
+        let mut value = owner.item(plan, item.args[0])?;
+        for field in fields {
+            value.push_str(&format!("[{field}]"));
+        }
+        value
     };
     let consumed = ops.next()?.pc as u32;
     Some((
