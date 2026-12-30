@@ -10,11 +10,7 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsId, Code, EventKind, NodesId, Opcode, RegionKind, Stdlib,
 };
 
-// A window can revisit a row later, so keep the position with its value there.
-pub(crate) fn direct_index(plan: &Plan, scope: &Scope, windowed: bool) -> bool {
-    scope.flat && !windowed && !plan.facts.development && scope.uses_route_frames(plan)
-}
-
+/// The field that a row key reads from the item, if it reads nothing else.
 pub(crate) fn simple_key<'a>(key: &'a str, item: &str) -> Option<&'a str> {
     key.strip_prefix(item).filter(|path| {
         path.is_empty()
@@ -81,6 +77,12 @@ fn plain_key(plan: &Plan, row: &exact_plan::RegionsRow) -> bool {
         || ops(plan, row.subject).is_some_and(|ops| matches!(ops.as_slice(), [values @ .., list, _] if list.op == Opcode::List && values.iter().all(|i| matches!(i.op, Opcode::Number | Opcode::Bool)))))
 }
 
+// A routed list can also skip copying its enclosing frames for simple keys.
+// Keep the compact traversal used by standalone pages.
+pub(crate) fn pass_index(plan: &Plan) -> bool {
+    plan.router.is_some() && !plan.facts.development && crate::expr::indexed(plan)
+}
+
 pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<String> {
     let scoped = crate::projection::nodes::scoped_ids(plan);
     let mut rows = plan
@@ -92,19 +94,19 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         && plan.router.is_none()
         && rows.peek().is_some()
         && rows.all(|row| plain_key(plan, row));
-    let indexed = flat
-        && !plan.facts.development
-        && crate::routes::joined(plan)
-        && crate::expr::indexed(plan);
+    let indexed = flat && pass_index(plan);
     if flat && !scoped {
         if indexed || !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
-            let index = if indexed { ",i" } else { "" };
-            let key = format!("key(v,site{index})");
-            let (counts, out, id) = if primitive {
-                ("c", "a", key)
+            let index = pick(indexed, ",i");
+            let (counts, out) = if primitive {
+                ("c", "a")
             } else {
-                ("counts", "out", format!("JSON.stringify({key})"))
+                ("counts", "out")
             };
+            let mut id = format!("key(v,site{index})");
+            if !primitive {
+                id = format!("JSON.stringify({id})");
+            }
             return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site{index});for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
         }
         if primitive {
@@ -119,7 +121,7 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
     if flat {
         each.patch("rows,key,emit)", "rows,key,emit,site)")?;
         let named = if indexed {
-            each.patch("rows.flatMap(v=>", "rows.flatMap((v,i)=>")?;
+            each.patch("flatMap(v=>", "flatMap((v,i)=>")?;
             each.patch("key(v)", "key(v,site,i)")?;
             "return emit(v,id+':'+ordinal,site,i);"
         } else {

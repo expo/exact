@@ -738,13 +738,22 @@ component Leaf(id: string):
     let mut links = crate::DYNAMIC;
     links.property_mask |= crate::COMPONENTS;
     let mut s = crate::boot_selected(&plan, 1, Default::default(), "/", 0., links).unwrap();
+    let mut last = None;
     for visible in [true, false].into_iter().cycle().take(6) {
         s.action(ActionsId(0), &[]).unwrap();
         let (rows, live) = installed_rows(&s);
         assert_eq!(live.len(), if visible { 4 } else { 0 });
         assert_eq!(rows.replaced, if visible { 0 } else { 2 });
+        if let Some(old) = last {
+            assert_eq!(s.node_site(old), None);
+            assert_eq!(s.handler(old, exact_plan::EventKind::Press), None);
+        }
         if visible {
             let target = s.target("a:1").unwrap();
+            last = Some(target);
+            let (site, _) = s.occurrence(target).unwrap();
+            assert_eq!(s.node_site(target), Some(exact_plan::NodesId(*site)));
+            assert!(s.handler(target, exact_plan::EventKind::Press).is_some());
             let label = s.reader().child_order(target).get(0).unwrap();
             assert_eq!(s.reader().get(label).unwrap().text, "0");
             s.dispatch(target, exact_plan::EventKind::Press, None)
