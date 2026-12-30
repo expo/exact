@@ -967,3 +967,55 @@ fn only_writing_mode_links_vertical_columns() {
         }
     }
 }
+
+#[test]
+fn concentric_list_keeps_its_worker() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.readers","name":"Readers"}}"#,
+    )
+    .unwrap();
+    for control in [
+        r#"list height=200:
+        for i in range(80) key=i:
+          row height=40:
+            text "Message" font-size=17"#,
+        r#"button "More" appearance="auto" -exact-control-size="regular" press=more"#,
+    ] {
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      text count.toString() font-size=20
+      {control}
+      column border-radius=24 padding=8:
+        view height=80 border-radius="-exact-concentric"
+"#
+            ),
+        )
+        .unwrap();
+        let linked = Linked::select(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            None,
+        )
+        .unwrap();
+        assert!(
+            linked
+                .links
+                .contains("exact_worker_create_styled_ctx_inputs"),
+            "{control}"
+        );
+        assert!(!linked
+            .names
+            .contains("apple/display-corner/WindowCorners.swift"));
+    }
+}
