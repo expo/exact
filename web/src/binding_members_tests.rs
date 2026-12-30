@@ -36,9 +36,12 @@ fn seeded_scopes_allocate_only_for_the_first_owner_of_each_kind() {
     let source = include_str!("route-instances.js");
     let instances = crate::tests::form(source, &["graph", "route-locals", "ordinary-local"]);
     let counters = r#"
-let sets=0,maps=0;
+let sets=0,maps=0,writes=0;
 class Set extends globalThis.Set { constructor(...args){ super(...args); sets++; } }
-class Map extends globalThis.Map { constructor(...args){ super(...args); maps++; } }
+class Map extends globalThis.Map {
+  constructor(...args){ super(...args); maps++; }
+  set(k,v){ if(k==='b|row')writes++; return super.set(k,v); }
+}
 const routeDepth=[1],read=()=>[0],bindingCache=new Map([['row',1]]);
 function check(s,m) {
   if(sets!==s||maps!==m)throw Error('scope collections: '+sets+' sets, '+maps+' maps');
@@ -60,9 +63,14 @@ for(let i=0;i<2;i++)scopeCapture('child'+i,()=>{
 check(4,1);
 const first=routeSeen;
 scopeRetire(null,first);
+const more={children:new Map(first.children)};
+more.children.set('third',first.children.get('child0'));
+writes=0;
+scopeRetire(first,more);
+if(cacheRefs.get('b|row')!==3||writes!==(fast?1:2))throw Error('new owner writes: '+writes);
 routeSeen=scopeNew();
 scopeKeep('child0',first.children.get('child0'));
-scopeRetire(first,routeSeen);
+scopeRetire(more,routeSeen);
 if(routeLocals.size!==1||bindingCache.size!==1)throw Error('lost shared owner');
 scopeRetire(routeSeen,empty);
 if(routeLocals.size||bindingCache.size||scopeRefs.size||cacheRefs.size)throw Error('leaked owner');
@@ -71,7 +79,9 @@ if(routeLocals.size||bindingCache.size||scopeRefs.size||cacheRefs.size)throw Err
         plan.facts.release_single_session = fast;
         let runtime = scope_runtime(&plan, &instances, Some(1));
         assert_eq!(runtime.contains("function addAll("), fast);
-        let run = |source: &str| crate::tests::bun::run(&format!("{counters}{source}{checks}"));
+        let run = |source: &str| {
+            crate::tests::bun::run(&format!("const fast={fast};{counters}{source}{checks}"))
+        };
         let result = run(&runtime);
         assert!(
             result.status.success(),

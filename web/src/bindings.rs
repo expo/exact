@@ -997,9 +997,7 @@ pub(crate) fn keep_with_inputs(
     census: &mut crate::census::Census,
 ) -> String {
     if scope.flat {
-        let compute = census
-            .view_functions
-            .callback(plan, scope, &census.css_sheet, body);
+        let compute = census.view_functions.callback(plan, scope, body);
         format!("kept({id},k,{deps},{compute})")
     } else {
         format!("kept({id},k,{deps},()=>{body})")
@@ -1190,6 +1188,10 @@ pub(crate) fn cache_runtime(
         &[
             ("prior", facts.range_prior.get()),
             ("shaped", shaped),
+            (
+                "frame",
+                !single && facts.flat_view.get() && crate::routes::joined(plan),
+            ),
             ("flat", facts.flat_view.get()),
             ("scoped", scoped),
             ("root", root_only && facts.flat_view.get() && !viewport),
