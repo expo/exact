@@ -464,7 +464,7 @@ live_world! {
         let Some(enabled) = (unsafe { enabled.as_mut() }) else {
             return false;
         };
-        if !session.ready() {
+        if !session.ready() || session.ended() {
             return false;
         }
         *enabled = session.wants_gamepad();
