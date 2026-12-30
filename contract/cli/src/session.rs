@@ -516,6 +516,24 @@ impl CompileSession {
         crate::excerpt::excerpt_with(error, |p| self.contract_overlay(p).map(str::to_owned))
     }
 
+    /// One diagnostic in several places, as `same` gathers them: the first with its excerpt, then
+    /// where the others are.
+    pub fn said(&self, places: &[impl std::borrow::Borrow<CompileError>]) -> String {
+        let [first, others @ ..] = places else {
+            return String::new();
+        };
+        let first = first.borrow();
+        let mut text = format!("{first}{}", self.excerpt(first));
+        for (i, other) in others.iter().map(|e| e.borrow()).enumerate() {
+            text.push_str(if i == 0 { "\n  also at " } else { ", " });
+            if let Some(file) = &other.file {
+                text.push_str(&format!("{}:", file.display()));
+            }
+            text.push_str(&other.span.to_string());
+        }
+        text
+    }
+
     /// Check `src` at `path` under this session's workspace policy, overlays, and Layer 1 cache
     /// (`LLP 1238.001`, `LLP 1243.003` D3).
     pub fn check_path_source(&mut self, path: &Path, src: &str) -> CheckReport {

@@ -154,6 +154,8 @@ fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
     let canvas = Host::Standalone {
         declares_activities: false,
         ibex_carrier: false,
+        app_code: false,
+        app_direct: false,
         app_http: false,
         app_upload: false,
         app_download: false,
