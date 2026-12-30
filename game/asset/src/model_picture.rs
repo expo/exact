@@ -1,11 +1,29 @@
 //! A model picture's mip chain (LLP 1183.007 L7): `EXAR`, kind 6, version 1
-//! (RGBA8) or version 2 (block-compressed encoding in byte 8), class (0, 1, 2),
+//! (RGBA8) or version 2 (block-compressed encoding in byte 8), class (0 to 3),
 //! sRGB (0 or 1), zero padding to byte 16, then mip levels from the class's
 //! square down to one pixel with no row padding.
 
 use crate::Refused;
 
-pub const CLASSES: [u32; 3] = [256, 512, 1024];
+/// The sides a picture is kept at.
+pub const CLASSES: [u32; 4] = [256, 512, USUAL, LARGE];
+/// The largest side of a picture for which the game does not choose [`LARGE`].
+pub const USUAL: u32 = 1024;
+/// The side a game chooses for named models or pictures. With its mips such a
+/// picture takes four times the memory of a [`USUAL`] one.
+pub const LARGE: u32 = 2048;
+
+/// The array textures that hold model pictures: one for each class and colour space.
+pub const POOLS: usize = 2 * CLASSES.len();
+
+/// Which array holds a picture of `size`, a class. The arrays of [`LARGE`]
+/// pictures are the last two, and a catalogue without such a picture has neither.
+pub const fn pool(size: u32, srgb: bool) -> usize {
+    match size {
+        LARGE => POOLS - 2 + !srgb as usize,
+        _ => (size.trailing_zeros() - CLASSES[0].trailing_zeros()) as usize + 3 * !srgb as usize,
+    }
+}
 
 /// Pixel or block encoding carried in a model picture's mip chain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -451,7 +451,7 @@ internal class ExactFieldHost(
         syncEditableIds(darkMode, density, dialogNodeId, promptOnly = true)
     }
 
-    private fun place(node: SceneNode, root: Int, density: Float): Boolean {
+    private fun place(node: SceneNode, root: Int, density: Float, covers: AccessibilityOcclusion?): Boolean {
         // A field that `opacity` hides still takes the keyboard, as in CSS. A tap passes it by.
         if (node.inert || node.isCovered || (node.isDialogRoot && root != node.id) ||
             node.width <= 0f || node.height <= 0f
@@ -461,23 +461,29 @@ internal class ExactFieldHost(
         if (!placement.resolve(scene, node, root, density) { cv?.gestureTransform(it) }) return false
         // A box passing over a field while the keyboard moves must not dismiss the keyboard.
         if (scene.keyboardMotion.isMoving && node.id in bindings) return true
+        // What has scrolled out of view keeps its editor, and nothing can cover it.
+        if (node.id in bindings && (placement.left >= placement.right || placement.top >= placement.bottom)) return true
         val (x, y) = placement.x to placement.y
         val farX = x + node.width * placement.scale
         val farY = y + node.height * placement.scaleY
         return cv == null || !scene.coveredByLaterSibling(
             node.id, minOf(x, farX), minOf(y, farY), maxOf(x, farX), maxOf(y, farY),
-            cv::gestureTransform, cv.height / density, rootOverride = root,
+            cv::gestureTransform, cv.height / density, rootOverride = root, covers = covers,
         )
     }
+
+    /** What the fields of one pass share to find what covers them. */
+    private fun covers(density: Float) = canvasView?.let { AccessibilityOcclusion(it.height / density, it::gestureTransform) }
 
     // Keep the input connection and selection intact. Only a visibility change needs a full sync.
     fun syncTransforms() {
         val cv = canvasView ?: return
         val density = cv.primitives.density
+        val covers = covers(density)
         for (id in scene.editableIds) {
             val node = scene.nodes[id] ?: continue
             val binding = bindings[id]
-            if (place(node, cv.renderRootOverride, density) != (binding != null)) return sync(cv.isDarkMode)
+            if (place(node, cv.renderRootOverride, density, covers) != (binding != null)) return sync(cv.isDarkMode)
             if (binding == null) continue
             syncGeometry(binding, node, density)
             if (KEYFRAMES && node.hasKeyframes && binding.bgColorSet && binding.bgColor != node.bgColor) {
@@ -496,6 +502,7 @@ internal class ExactFieldHost(
         promptOnly: Boolean,
     ) {
         val live = HashSet<Int>(scene.editableIds.size)
+        val covers = covers(density)
         var promptStackY = 0f
         var existingLiveFocused = false
 
@@ -509,7 +516,7 @@ internal class ExactFieldHost(
 
         for (id in orderedIds) {
             val node = scene.nodes[id] ?: continue
-            if (!place(node, rootOverride, density)) continue
+            if (!place(node, rootOverride, density, covers)) continue
             val axHidden = scene.isEffectivelyAxHidden(id)
             live.add(id)
             if (DISCLOSURES) reopen(id)
@@ -1189,6 +1196,7 @@ internal class ExactFieldHost(
         } else null
         binding.suppressWatch = true
         try {
+            if (MARKDOWN_FIELD) edit.resetMarkdownHistory()
             edit.keepTallLines {
                 if (selection == null || !edit.replaceText(value, selection)) edit.setText(value)
             }
