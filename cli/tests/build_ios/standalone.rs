@@ -783,7 +783,11 @@ fn a_host_pack_that_cannot_hold_an_app_names_the_whole_build() {
     let missing = mobile(dir, "check ios --host-pack missing", false);
     assert_eq!(missing["findings"][0]["id"], "check.finding", "{missing}");
     let device = ["python3", "-B", "toolchain/mobile_worker.py", "ios-payload"];
-    let simulator = ["cargo", "run", "--locked", "-p"];
+    // Only a checkout on a Mac can link the app, and its own CLI does so without building a tool.
+    let simulator = match cfg!(target_os = "macos") {
+        true => ["exact", "build", "ios", "--sdk"],
+        false => ["cargo", "run", "--locked", "-p"],
+    };
     for (command, whole) in [
         ("check ios --host-pack pack", device),
         ("check ios --host-pack sim --sdk simulator", simulator),

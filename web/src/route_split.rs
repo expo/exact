@@ -1,8 +1,8 @@
 use crate::control_emission::pick;
 use crate::events::Template;
 pub(crate) use crate::plan::literal_string as literal_value;
-use crate::{census::Census, plan::Plan, projection::props};
-use exact_core_engine::{DevStyleSnapshot, SsrNode};
+use crate::{census::Census, native_route::Reason, plan::Plan, projection::props};
+use exact_core_engine::{style_snapshot::SsrOccurrence, DevStyleSnapshot, SsrNode, SsrViewId};
 use exact_kernel_style::PropId;
 use exact_plan::{Items, RouteSplitsRow, Value};
 
@@ -73,6 +73,14 @@ pub(crate) fn cold_visit_key(
         }
     }
     None
+}
+
+/// The visit of a pane, else the key its author gave it.
+fn cold_pane_key(plan: &Plan, runner: &DevStyleSnapshot, pane: &SsrNode<'_>) -> Option<String> {
+    let site = runner.view_site(pane.id);
+    let visit = site.and_then(|site| cold_visit_key(plan, runner, pane, site));
+    let key = visit.as_ref().and_then(|visit| visit.as_str());
+    Some(key.or(pane.props.str(PropId::NavigationKey))?.to_owned())
 }
 
 pub(crate) fn cold_top(plan: &Plan, runner: &DevStyleSnapshot, visit: &str) -> bool {
@@ -285,7 +293,7 @@ pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), S
         "if(row.text!==undefined){",
         "routeSplitRestore(node,row.attrs.style);",
     )?;
-    // The viewport cursor skips unkeyed children and viewportUnkeyedRow excludes rails.
+    // The viewport scan and cursor both skip rails because they have no row key.
     if viewport_lists {
         return Ok(());
     }
@@ -1080,9 +1088,9 @@ fn visit_route_name(value: &Value) -> Option<&str> {
 }
 
 /// A visit's place among the columns of `plan.route_splits` before scripts run (`LLP 1212.002` D2).
-struct ColdColumn {
-    /// The width and threshold of a list.
-    list: Option<(u32, u32)>,
+struct ColdColumn<'a> {
+    /// The split of a list.
+    list: Option<&'a RouteSplitsRow>,
     index: usize,
     fold_hide: bool,
     /// The last page before the first modal.
@@ -1090,15 +1098,15 @@ struct ColdColumn {
 }
 
 /// A modal, and any page above it, is in no column.
-fn cold_column(
-    plan: &Plan,
+fn cold_column<'a>(
+    plan: &'a Plan,
     runner: &DevStyleSnapshot,
     key: &str,
     embed: bool,
-    collapsed: &[&str],
+    collapsed: &[String],
     empty: bool,
     modal: Option<usize>,
-) -> Option<ColdColumn> {
+) -> Option<ColdColumn<'a>> {
     let stack = selected_stack(plan, runner)?;
     let count = modal.unwrap_or(stack.len());
     let split_for = |r_idx: usize| {
@@ -1116,7 +1124,7 @@ fn cold_column(
             })
     };
     // A pane that hides its column opens none beside it.
-    let hidden = |visit: &str| collapsed.contains(&visit);
+    let hidden = |visit: &str| collapsed.iter().any(|key| key == visit);
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
     let mut column = 0;
     let mut previous = None;
@@ -1149,7 +1157,7 @@ fn cold_column(
     let base = last && modal.is_some();
     // A base is a list only beside its placeholder.
     let route = route.filter(|_| !hidden(key) && (!base || empty && index < 2));
-    let list = route.and_then(split_for).map(|s| (s.width, threshold(s)));
+    let list = route.and_then(split_for);
     // A list on top shows its placeholder in the next column.
     let beside = empty && !below_hidden && previous.and_then(split_for).is_some();
     let columns = column + usize::from(beside);
@@ -1162,11 +1170,15 @@ fn cold_column(
 }
 
 /// The visits beside `node` whose panes hide their column.
-pub(crate) fn cold_collapsed<'a>(runner: &'a DevStyleSnapshot, node: &SsrNode<'a>) -> Vec<&'a str> {
+pub(crate) fn cold_collapsed(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+) -> Vec<String> {
     let parent = node.parent.and_then(|id| runner.view_node(id));
     (parent.iter().flat_map(|parent| parent.child_nodes()))
         .filter(|pane| pane.props.str(PropId::NavigationSplit) == Some(COLLAPSED))
-        .filter_map(|pane| pane.props.str(PropId::NavigationKey))
+        .filter_map(|pane| cold_pane_key(plan, runner, &pane))
         .collect()
 }
 
@@ -1185,7 +1197,7 @@ pub(crate) fn append_cold_split_attrs(
     embed: bool,
     covered: bool,
     list: Option<f64>,
-    collapsed: &[&str],
+    collapsed: &[String],
     empty: bool,
     modal: Option<usize>,
     attrs: &mut String,
@@ -1203,7 +1215,8 @@ pub(crate) fn append_cold_split_attrs(
         });
     let _ = write!(attrs, " data-route-top=\"{}\"", !covered);
     if let Some(column) = column {
-        if let Some((w, min_w)) = column.list {
+        if let Some(split) = column.list {
+            let (w, min_w) = (split.width, threshold(split));
             let _ = write!(attrs, " data-route-list=\"{w}\" data-route-min=\"{min_w}\"");
         }
         let _ = write!(attrs, " data-route-col=\"{}\"", column.index);
@@ -1221,11 +1234,11 @@ pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String
     visit_key(selected_stack(plan, runner)?.first()?)
 }
 
-/// The views that a page shows as it opens, the list beside a split's detail page included.
-pub(crate) fn visible_views(
-    plan: &Plan,
-    page: &DevStyleSnapshot,
-) -> Vec<exact_core_engine::SsrViewId> {
+/// The views that a page shows as it opens, the lists beside a split's detail page included.
+pub(crate) fn visible_views(plan: &Plan, page: &DevStyleSnapshot) -> Vec<SsrViewId> {
+    if !plan.route_splits.is_empty() {
+        return page.visible_views(|id, _| cold_list(plan, page, id).is_some());
+    }
     let list = selected(plan).then(|| cold_root(plan, page)).flatten();
     page.visible_views(|id, props| {
         list.as_deref().is_some_and(|key| {
@@ -1233,6 +1246,66 @@ pub(crate) fn visible_views(
                 && (page.view_site(id)).is_some_and(|site| width(plan, site.0 as usize).is_some())
         })
     })
+}
+
+/// The declared split whose list the pane `id` shows in a column. Under a modal a list is inert.
+fn cold_list<'a>(
+    plan: &'a Plan,
+    page: &DevStyleSnapshot,
+    id: SsrViewId,
+) -> Option<&'a RouteSplitsRow> {
+    let (node, site) = (page.view_node(id)?, page.view_site(id)?);
+    let visit = cold_visit_key(plan, page, &node, site);
+    let own = || node.props.str(PropId::NavigationKey);
+    let key = (visit.as_ref().and_then(|visit| visit.as_str()))
+        .or_else(|| own().filter(|_| pane(plan, site.0 as usize)))?;
+    let empty = cold_empty(page, &node);
+    if cold_top(plan, page, key) && !empty || cold_modal(plan, &node, page).is_some() {
+        return None;
+    }
+    let collapsed = cold_collapsed(plan, page, &node);
+    cold_column(plan, page, key, false, &collapsed, empty, None)?.list
+}
+
+/// Why the columns of this page need a script: a list has a divider or a pane a width of its own.
+pub(crate) fn scripted_width(plan: &Plan, page: &DevStyleSnapshot) -> Option<Reason> {
+    if !bound(plan) && plan.route_splits.is_empty() {
+        return None;
+    }
+    // The cold page leaves out a computed width on a stack without a declared split.
+    let stack = selected_stack(plan, page)
+        .into_iter()
+        .flat_map(|stack| stack.iter());
+    let stack: Vec<_> = stack.filter_map(visit_key).collect();
+    let elsewhere = |step| match step {
+        SsrOccurrence::Row(region, Value::Number(visit), _) => {
+            crate::route_scroll::entries(plan, region, false).is_some()
+                && !stack.contains(&visit.to_string())
+        }
+        _ => false,
+    };
+    let computed = |id| {
+        (page.view_site(id)).is_some_and(|site| bound_width(plan, site.0 as usize))
+            && !page.view_occurrences(id).any(elsewhere)
+    };
+    let scripted = |&id: &SsrViewId| {
+        let list = cold_list(plan, page, id);
+        if list.is_some_and(|split| split.max_pane > split.min_pane) {
+            return true;
+        }
+        let asked = || {
+            let props = page.view_node(id)?.props;
+            let width = props.str(PropId::NavigationSplit)?.trim().parse::<f64>();
+            width.ok().filter(|w| *w > 0. && w.is_finite())
+        };
+        (list.is_some() || computed(id)) && asked().is_some()
+    };
+    page.visible_views(|id, _| computed(id) || cold_list(plan, page, id).is_some())
+        .iter()
+        .any(scripted)
+        .then_some(Reason::Unproved {
+            why: "split column width",
+        })
 }
 
 /// Where the stack's first modal is. As in `routeSplitModal`, the root is none.
@@ -1249,12 +1322,7 @@ pub(crate) fn cold_modal(
             let mode = pane.props.str(PropId::NavigationPresentation);
             matches!(mode, Some("modal" | "sheet" | "fullscreen"))
         })
-        .filter_map(|pane| {
-            let site = runner.view_site(pane.id);
-            let visit = site.and_then(|site| cold_visit_key(plan, runner, &pane, site));
-            let key = visit.as_ref().and_then(|visit| visit.as_str());
-            Some(key.or(pane.props.str(PropId::NavigationKey))?.to_owned())
-        })
+        .filter_map(|pane| cold_pane_key(plan, runner, &pane))
         .collect();
     let declared = |visit| {
         let name = visit_route_name(visit);

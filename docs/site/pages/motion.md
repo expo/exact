@@ -82,6 +82,7 @@ component Drawer:
 - The list for `open` names no `visibility`, so an opening panel shows at once. Opening it again during the delay keeps it on screen.
 - With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
 - The web and Linux play both. iOS, macOS, Android and Windows refuse both, and a `visibility` that changes: put the panel under an `if` there. An [exit animation](#exit-and-layout-animations) moves it away on every host except Windows.
+- An open popover hides with the box around it. A dialog that `showModal` opens shows, also from inside a hidden box.
 - Linux hides everything inside a hidden box. `exact check linux` refuses `visibility="visible"` inside a box that can be hidden: write `"unset"` there. It also refuses `visibility` on a `dialog`, a popover, a sticky box, a row that a drag reorders, an `svg` and its shapes and text inside a paragraph.
 
 ### Skip the transitions of one update
@@ -763,7 +764,7 @@ component Counter:
 | `:active` with `scale` | Yes | Yes | Yes | Yes | Yes |
 | `-exact-press-haptic` | Yes | Yes | Yes | Refused | Refused |
 | `:hover` with `scale` | Yes | Immediate | Immediate | Yes | Yes |
-| `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Yes |
+| `:focus-visible` with `scale` | Yes | Not yet | Immediate | Not yet | Yes |
 
 - iOS, macOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. Linux follows the `transition`, and changes at once without one. The control keeps its resting touch area. On a Mac, a press shows while the mouse button is down, not for a key.
 - On iOS, a link dims while it is held, unless its `:active` block styles the link or [a child it names](styles.md#a-child-in-its-parents-state).

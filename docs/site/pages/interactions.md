@@ -1465,6 +1465,28 @@ component Feed:
           text i.title
 ```
 
+For a grid of squares, make each row of the list a `row` of squares and compute the side from the width of the window:
+
+```contract
+type Viewport = {
+  width: number,
+}
+
+component Album:
+  resource size = exactViewport() as shape Viewport
+  state photos = range(1000)
+  derive side = floor((size.width - 8) / 3)
+  derive lines = range(ceil(photos.length / 3))
+  view:
+    list virtualized=true height=400 estimated-item-height=124:
+      for line in lines key=line:
+        row gap=4 padding=0 height=(side + 4):
+          for photo in photos.slice(line * 3, line * 3 + 3) key=photo:
+            box width=side height=side background-color="#8888AA"
+```
+
+On macOS, a scrollbar that always shows takes its width from the squares. A height that can only be a number may be computed. Put a longer calculation in a `derive`, and write a number from a record as `photo.height + 0`. On iOS, macOS and Android, an element inside a `row` can take a percentage as its height only if that `row` has a height.
+
 On the web, iOS and macOS, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. This list keeps the row that a person is editing. The web keeps the row that has focus even without the attribute.
 
 ```contract
@@ -2257,7 +2279,9 @@ In an app with a target for files, a file that is dropped anywhere else does not
 
 To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
-The web, iOS, Android, Linux and macOS support reordering within a vertical list. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+The web, iOS, Android, Linux and macOS support reordering within a vertical list. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. On macOS, with the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+
+On the web, focus the grip and press Space or Enter to lift the row. Up and Down move it, and the list scrolls with it. Left and Right move it to the list before or after it in the same `reorderGroup`; in a grid, each arrow moves the tile that way. Space or Enter drops the row. Escape or Tab puts it back. Exact takes Space and Enter on a grip, so a `keydown` on the grip does not receive them. A screen reader says nothing about the place of the row while it moves. In the `reorderdrop` action, write the new place to a [live region](accessibility.md#announce-a-result).
 
 In a standalone iOS or macOS app, use the same action to reorder a [sideways list](#long-and-grouped-lists). Give each clip its own width. The estimate is for clips the list has yet to measure.
 

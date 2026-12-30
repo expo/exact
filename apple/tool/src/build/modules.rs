@@ -1,6 +1,7 @@
 pub mod account_origin;
 mod action;
 use action::BuildAction;
+pub use action::{embedded_delegate, embedded_swift, embedded_swift_for_sdk, EmbeddedSwift};
 mod admission;
 use admission::build_fix;
 mod ahap;
@@ -66,7 +67,7 @@ pub use origin_product::{
 };
 mod app_bytecode;
 pub mod app_code;
-pub use app_bytecode::admit_kept;
+pub use app_bytecode::{admit_kept, resolve as resolve_app_bytecode};
 
 pub mod actor;
 

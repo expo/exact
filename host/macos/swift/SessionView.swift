@@ -188,7 +188,8 @@ final class SessionView: SessionViewBase {
     closeEventStreams(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
-    callsStorage = nil
+    // An embedded provider may be in a nested take. Close it in the queued teardown.
+    retireMacCalls(self)
     let app = NSApp.delegate as? ExactMacAppDelegate
     let id = ObjectIdentifier(self)
     app?.retiringSessions[id] = self
@@ -222,6 +223,7 @@ final class SessionView: SessionViewBase {
     closeMacUniform(self)
     closeClipboardWriter(self)
     cancelAppClock(self)
+    closeMacServices(self)
     callsStorage = nil
     closeAppTransport(self)
     stopMacControlServer(self)
@@ -265,6 +267,7 @@ final class SessionView: SessionViewBase {
       return event
     }
     pendingContextMenu = nil
+    macPointerLook(self, event)
     if event.type == .leftMouseDown || event.type == .rightMouseDown {
       mountMacTexts(self, under: event)
     }
@@ -397,10 +400,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
-    publishWindowPage(self)
-    if isPrimaryWindow { startMacControlServerIfRequested(self) }
-    take()
-    readyForClicks(self)
+    sessionOpened(startControl: isPrimaryWindow)
   }
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
@@ -413,8 +413,13 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
+    sessionOpened(startControl: true)
+  }
+
+  private func sessionOpened(startControl: Bool) {
+    paneChoice.restore(self)
     publishWindowPage(self)
-    startMacControlServerIfRequested(self)
+    if startControl { startMacControlServerIfRequested(self) }
     take()
     readyForClicks(self)
   }
@@ -528,6 +533,7 @@ final class SessionView: SessionViewBase {
         finishSelectPicks()
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
         refreshNavigationInsets(self)
+        reconcileMacServices(self, session)
       } else {
         presentRefusal(err)
       }
@@ -583,9 +589,10 @@ final class SessionView: SessionViewBase {
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
+          reconcileMacServices(self, session)
           pendingContextMenu?.retry?()
           // Apply the first measured split in this transaction. Nested takes cannot repeat it.
-          if fit { take() }
+          if routeDividers.restore() || fit { take() }
         }
       }
       drainClipboardWrites(self)
@@ -1487,3 +1494,5 @@ final class SessionView: SessionViewBase {
 @inline(__always) private func retryNativeSlotOffers<T>(_: T) {}
 
 @inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }
+
+@MainActor private func macPointerLook<T>(_: T, _: NSEvent) {}

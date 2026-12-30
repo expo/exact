@@ -15,6 +15,7 @@ const SOURCE: &str = r##"component App:
     setSelectionRange("note", 2, 6)
     format("note", "bold")
     format("note", "link", "https://e.dev/é")
+    format("missing", "bold")
   action wrap:
     edits = edits + 1
     format("note", "bold")
@@ -73,16 +74,17 @@ fn the_field_says_that_it_is_markdown_and_format_carries_its_text() {
     };
     press(&mut session, &mut scene, "bold");
     let field = scene.by_test_id("note").unwrap();
-    // Each text follows the three rows of 24 bytes.
+    // Each text follows the four rows of 24 bytes. The host says that no field has the number 0.
     assert_eq!(
         scene.reveals,
         [
             [field, 5, 2, 6, 0, 0],
-            [field, 7, 72, 5, 0, 0],
-            [field, 7, 77, 21, 0, 0]
+            [field, 7, 96, 5, 0, 0],
+            [field, 7, 101, 21, 0, 0],
+            [0, 7, 122, 5, 0, 0]
         ]
     );
-    assert_eq!(scene.formats, ["bold\n", "link\nhttps://e.dev/é"]);
+    assert_eq!(scene.formats, ["bold\n", "link\nhttps://e.dev/é", "bold\n"]);
 
     press(&mut session, &mut scene, "wrap");
     assert_eq!(
