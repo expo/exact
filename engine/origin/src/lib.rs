@@ -862,6 +862,14 @@ impl Collecting {
         verdict
     }
 
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn actor_epoch(&self, capability: &Capability) -> Option<u64> {
+        match capability {
+            Capability::Engine(cap) => self.engine.actor_epoch(cap),
+            Capability::Source(_) => None,
+        }
+    }
+
     /// Reissue a still-open actor resource after its realm retired.
     #[cfg(all(feature = "app-modules", not(exact_core_product)))]
     pub fn retry_actor_read(&mut self, capability: &Capability) -> bool {

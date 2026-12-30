@@ -21,7 +21,10 @@ export function visit(draft: string) {
   if (draft === "promise") return new Promise<number>(() => {})
   return ++count
 }
-export function change(): number { return 42 }
+export function change(): number {
+  count = 42
+  return count
+}
 export function plain(): number { return 7 }
 "#;
     std::fs::write(dir.path().join("app.ts"), script).unwrap();
@@ -33,6 +36,8 @@ export function plain(): number { return 7 }
         .replace("  action restart:", r#"  state resetOnReply = false
   state received = 0
   mutation ordinary as shape number then replied
+  mutation first as shape number then enqueue
+  mutation second as shape number then resetOnly
   mutation changed as shape number
   derive refused = match failure(visits) { case some(f) => f.message, case none => "" }
   derive outcome = match failure(changed) { case some(f) => f.message, case none => "" }
@@ -40,6 +45,14 @@ export function plain(): number { return 7 }
     received = match ordinary { case some(n) => n, case none => 0 }
     if resetOnReply:
       resetOnly()
+  action together:
+    send changed = change()
+    resetOnly()
+  action pair:
+    send first = plain()
+    send second = plain()
+  action enqueue:
+    send changed = change()
   action warm:
     draftText = "warm"
   action resetOnly:
@@ -54,6 +67,8 @@ export function plain(): number { return 7 }
         .replace("      button \"Sign in\"", r#"      text outcome
       text refused
       text received.toString()
+      button "Together" press=together testId="together"
+      button "Pair" press=pair testId="pair"
       button "Warm" press=warm testId="warm"
       button "Read" press=readAgain testId="read"
       button "Issue" press=issue(false) testId="issue"
@@ -156,6 +171,41 @@ fn reset_by_first_reply_in_one_pump() {
 }
 
 #[test]
+fn reset_by_second_reply_retires_the_mutation_queued_by_the_first() {
+    let (_world, mut host) = signed_out();
+    post(host.engine(), "pair", None);
+    let epoch = host.engine().navigation_epoch();
+    let seen = host.signal.count();
+    host.origin.pump();
+    host.wait_after(seen + 1);
+    assert_eq!(host.origin.outstanding(), 2);
+    host.origin.pump();
+    assert_ne!(host.engine().navigation_epoch(), epoch);
+    host.settle();
+    host.press("read");
+    check_retired(&mut host);
+}
+
+#[test]
+fn two_actions_before_one_pump_keep_their_own_epochs() {
+    let (_world, mut host) = signed_out();
+    post(host.engine(), "issue", None);
+    post(host.engine(), "reset", None);
+    host.settle();
+    host.press("read");
+    check_reset(&mut host);
+
+    // A mutation in the reset action itself belongs to the new realm.
+    host.press("together");
+    host.press("warm");
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(43.)));
+    assert_eq!(
+        host.engine().derive("outcome").and_then(Value::as_str),
+        Some("")
+    );
+}
+
+#[test]
 fn reset_while_the_door_holds_replies() {
     let (world, mut host) = signed_out();
     queue_replies(&mut host, "issue");
@@ -172,15 +222,16 @@ fn reset_while_the_door_holds_replies() {
 fn check_reset(host: &mut Host) {
     let engine = host.engine();
     assert_eq!(engine.slot("received"), Some(&Value::Number(7.)));
+    check_retired(host);
+}
+
+fn check_retired(host: &mut Host) {
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+    let outcome = host.engine().derive("outcome").and_then(Value::as_str);
     assert!(
-        engine
-            .derive("outcome")
-            .and_then(Value::as_str)
-            .is_some_and(|s| s.contains("change")),
-        "{:?}",
-        engine.derive("outcome")
+        outcome.is_some_and(|s| s.contains("change: [js:retired]")),
+        "{outcome:?}"
     );
-    assert_eq!(engine.resource("visits"), Some(&Value::Number(1.)));
 }
 
 #[test]

@@ -939,8 +939,9 @@ fn provider_record_keeps_the_resource_and_separates_user_info_from_grants() {
 #[test]
 fn account_product_accepts_bundled_typescript_and_images_together() {
     let app = account_app_with(&[
+        ("component Notebook:", "type Page = { platform: string }\ncomponent Notebook:\n  resource page = exactPage() as shape Page"),
         ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
-        ("      button \"Sign in\"", "      text greeting.subject\n      image \"symbol:sf/star.fill\" width=40 height=40 aria-label=\"Star\"\n      button \"Sign in\""),
+        ("      button \"Sign in\"", "      if page.platform == \"ios\":\n        text greeting.subject\n      image \"symbol:sf/star.fill\" width=40 height=40 aria-label=\"Star\"\n      button \"Sign in\""),
     ]);
     fs::write(
         app.path().join("app.ts"),

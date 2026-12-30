@@ -115,7 +115,12 @@ impl App {
         let call = {
             let mut call = call;
             if self.sources.contains(&call.source) {
-                call.capability.bind_actor(self.epoch, &call.source);
+                call.capability.bind_actor(&call.source);
+                if let Some(retired) = call.capability.retired_actor(self.epoch) {
+                    host.owe();
+                    host.push(Completion::Called(call.capability, retired));
+                    return;
+                }
             }
             call
         };
