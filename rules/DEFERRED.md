@@ -42,7 +42,9 @@ than the beta still needs that reason answered.
   - **watchOS companion app.** `exact build ios` embeds it. The owner waivers of
     2026-12-23, for this app and for requested improvements, cover the rest of
     [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages)
-    and its focused checks. The waiver includes live heart rate from
+    and its focused checks. Watch apps and watch widget extensions link compiled
+    app code (`app.rs`, `app.c`, `app.swift`, LLP 1279) with full library session
+    services as far as watchOS and WidgetKit permit. The waiver includes live heart rate from
     `watch-workout` to an open iPhone page using `watch-pulse`.
     Its consumers are apps that ask for a watch app, the
     watch entry of `apps/caltrain` and an authenticator app. The target for iOS `apps/hello` is +0 B (P9). The waiver
@@ -113,10 +115,14 @@ than the beta still needs that reason answered.
 - **Certified `.ibx.ts` native C11 leaves and Rust-to-`.ibx.ts` crate migrations.** First-party Rust
   crates stay pure Rust, and any `.ibx.ts` native leaf proposal waits until after Beta and
   `LLP 1208` S2 under a consumer-backed Spec (`LLP 1208.000` D1–D3).
-- **Live replacement of app Rust data crates** (`LLP 1029.000`, superseded by `LLP 1229`). Ordinary
-  app iteration uses Contract and TypeScript (`ibex3`); optional custom app Rust crates iterate via
-  hostless `cargo test` and incremental rebuilds, and in-process native `dylib` patching is not
-  built. Whole-instance save-carrying reload for Rust games remains on the game track (`LLP 1183.009`, `LLP 1229`).
+- **In-process live replacement of compiled app code** (`LLP 1029.000`, superseded by `LLP 1229`
+  and `LLP 1279`). App code in Rust, C, Swift, or Kotlin uses the compiled app code interface
+  (`app.rs`, `app.c`, `app.swift`, `app.kt`): `exact dev` rebuilds the library and restarts the app
+  process at the same screen state, and `exact test` loads the native library directly. In-process
+  native `dylib` patching is not built. Whole-instance save-carrying reload for Rust games remains
+  on the game track (`LLP 1183.009`, `LLP 1229`). The legacy `rust.module.package` data-crate seam
+  stays only where Canvas 2D drawing (`export_draw!`), Linux and Windows desktop live queries, or
+  secret/file-range queries not yet in `app-library/tables/capabilities.toml` still require it.
 
 ## Authoring and verification
 

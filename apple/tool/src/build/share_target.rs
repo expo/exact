@@ -13,6 +13,12 @@ pub(crate) struct ShareCode {
     pub(super) secrets: Vec<String>,
 }
 
+fn login<'a>(manifest: &'a Value, secrets: &[String]) -> Option<&'a str> {
+    manifest["auth"]["secret"]
+        .as_str()
+        .filter(|name| secrets.iter().any(|secret| secret == name))
+}
+
 impl ShareCode {
     /// Whether the extension reads what the app keeps in its Keychain group.
     pub(super) fn reads_secrets(&self) -> bool {
@@ -129,7 +135,13 @@ pub(crate) fn check(
 /// The scene that `account_origin::startup` names for an account app with one window.
 const ACCOUNT_SCENE: &str = "AccountOriginStartup.self";
 
-pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &mut Vec<PathBuf>) {
+pub(super) fn link(
+    manifest: &Value,
+    id: &str,
+    code: Option<&ShareCode>,
+    registry: &mut String,
+    sources: &mut Vec<PathBuf>,
+) {
     let_or_return!(Some(target) = manifest.get("share_target") => ());
     sources.group("share", &["Inbox", "Receive"]);
     let parts = parts(target);
@@ -137,6 +149,12 @@ pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &
     if account {
         *registry = registry.replace(ACCOUNT_SCENE, "AccountShare.self");
         sources.group("share", &["AccountShare"]);
+        if code
+            .and_then(|code| login(manifest, &code.secrets))
+            .is_some()
+        {
+            sources.group("share", &["RefreshTime"]);
+        }
     }
     if target["claim"] == "acknowledged" {
         sources.group("share", &["Claim"]);
@@ -334,6 +352,7 @@ export type TypeScriptSources = {{
 fn link_handler(
     ctx: &swift_link::SwiftLinkInputs<'_>,
     code: &ShareCode,
+    refresh: bool,
     args: &mut Vec<String>,
 ) -> Result<()> {
     let archive = SessionArchive {
@@ -343,7 +362,7 @@ fn link_handler(
     .build(
         catalogue::target(ctx.options.simulator),
         "rust-share",
-        "session",
+        if refresh { "account_origin" } else { "session" },
     )?;
     let sources = root().join("apple/share");
     args.extend(strings(&[
@@ -355,6 +374,9 @@ fn link_handler(
         "-Xlinker",
         "-dead_strip",
     ]));
+    if refresh {
+        args.push(sources.join("Refresh.swift").display().to_string());
+    }
     if !code.origins.is_empty() {
         for file in ["Send.swift", "HandleSend.swift"] {
             args.push(sources.join(file).display().to_string());
@@ -390,7 +412,7 @@ pub(super) fn handled(
     manifest: &contract::Manifest,
     identifier: &str,
     code: &ShareCode,
-    account: bool,
+    account: Option<&str>,
 ) {
     handler_keys(
         info,
@@ -408,7 +430,7 @@ impl Handler {
         info: &mut Value,
         manifest: &contract::Manifest,
         id: &str,
-        account: bool,
+        account: Option<&str>,
     ) -> std::collections::BTreeSet<String> {
         handler_keys(info, manifest, id, &self.origins, &self.secrets, account);
         self.origins
@@ -429,7 +451,7 @@ fn handler_keys(
     identifier: &str,
     origins: &[String],
     secrets: &[String],
-    account: bool,
+    account: Option<&str>,
 ) {
     info["ExactShareHandler"] = manifest.json["share_target"]["handle"].clone();
     info["ExactShareField"] = manifest.json["share_target"]["params"]["text"].clone();
@@ -439,10 +461,8 @@ fn handler_keys(
     if !secrets.is_empty() {
         info["ExactShareSecrets"] = json!(secrets);
         info["ExactShareSecretService"] = json!(format!("{identifier}/exact.secrets"));
-        if let Some(name) = manifest.json["auth"]["secret"]
-            .as_str()
-            .filter(|name| account && secrets.iter().any(|kept| kept == name))
-        {
+        if let (Some(record), Some(name)) = (account, login(&manifest.json, secrets)) {
+            info["ExactShareAccount"] = json!(record);
             info["ExactShareSession"] = json!([name, session_slot(name)]);
         }
     }
@@ -460,14 +480,19 @@ pub(super) fn link_arguments(
     let target = &ctx.manifest.json["share_target"];
     let mut info = info(target, opts, app, ctx.options.simulator);
     if let Some(code) = ctx.share_code {
-        let account = ctx.origin.is_some_and(|origin| origin.account.is_some());
+        let account = ctx.origin.and_then(|origin| origin.account.as_deref());
         handled(&mut info, ctx.manifest, ctx.identifier, code, account);
     }
     publication::prepare_extension(&bundle, &info)?;
     let mut args = swift_link::optimized_module(NAME, "5", ctx.sdk, ctx.triple);
     if let Some(code) = ctx.share_code {
         fs::write(bundle.join("share.ibc"), &code.bytecode)?;
-        link_handler(ctx, code, &mut args)?;
+        link_handler(
+            ctx,
+            code,
+            info.get("ExactShareAccount").is_some(),
+            &mut args,
+        )?;
     }
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     let mut files = vec!["Inbox", "Controller"];

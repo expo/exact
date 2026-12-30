@@ -663,13 +663,25 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             let moved = host.presented().is_none_or(|old| {
                 let moved = old.controls != painted.controls || old.scrollers != painted.scrollers;
                 #[cfg(feature = "pointers")]
-                let moved = moved || old.pointers != painted.pointers;
+                let moved = moved || {
+                    let hears =
+                        |(p, _): &&(display::paint::Control, usize)| host.takes_pointer(p.node);
+                    old.pointers
+                        .iter()
+                        .filter(hears)
+                        .ne(painted.pointers.iter().filter(hears))
+                };
+                #[cfg(all(feature = "scales", feature = "pointers"))]
+                let receives = |node| host.takes_pointer(node);
+                #[cfg(all(feature = "scales", not(feature = "pointers")))]
+                let receives = |_| true;
                 #[cfg(feature = "scales")]
-                let moved = moved || (scales && !old.same_target_poses(&painted));
+                let moved = moved || (scales && !old.same_target_poses(&painted, receives));
                 // The person sees where the motion is, and presses it there.
                 #[cfg(feature = "motion")]
                 {
-                    glided = moved && v.motion.is_some() && glides(v, revision, old, &painted);
+                    glided =
+                        moved && v.motion.is_some() && glides(v, revision, old, &painted, receives);
                 }
                 #[cfg(feature = "motion")]
                 let moved = moved && !glided;
@@ -682,7 +694,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 let scene = host.snapshot();
                 let live = painted.controls.iter();
                 #[cfg(feature = "pointers")]
-                let live = live.chain(painted.pointers.iter().map(|(p, _)| p));
+                let live = live.chain(
+                    painted
+                        .pointers
+                        .iter()
+                        .map(|(p, _)| p)
+                        .filter(|p| host.takes_pointer(p.node)),
+                );
                 let live = live
                     .map(|c| scene.item(c.node).map_or(0, |i| i.node.generation))
                     .collect();
@@ -775,11 +793,23 @@ fn seen(press: bool, view: Option<&mut Viewport>) -> Option<&mut display::Painte
 
 /// Whether only motion moved the targets from one frame to the next.
 #[cfg(feature = "motion")]
-fn glides(view: &Viewport, revision: u64, old: &display::Painted, new: &display::Painted) -> bool {
+fn glides(
+    view: &Viewport,
+    revision: u64,
+    old: &display::Painted,
+    new: &display::Painted,
+    _receives: impl Fn(u32) -> bool,
+) -> bool {
     let nodes = |painted: &display::Painted| {
         let controls = painted.controls.iter().map(|c| c.node);
         #[cfg(feature = "pointers")]
-        let controls = controls.chain(painted.pointers.iter().map(|(c, _)| c.node));
+        let controls = controls.chain(
+            painted
+                .pointers
+                .iter()
+                .map(|(c, _)| c.node)
+                .filter(|&node| _receives(node)),
+        );
         controls.collect::<Vec<_>>()
     };
     view.revision == revision && old.scrollers == new.scrollers && nodes(old) == nodes(new)
