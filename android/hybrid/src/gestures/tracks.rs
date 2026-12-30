@@ -169,6 +169,36 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_list_leaves_the_fade_running() {
+        let mut player = HybridGestureSession::new(8.);
+        let timing = exact_motion::Transitions::parse("transform 1s linear")
+            .unwrap()
+            .0
+            .remove(0);
+        for (opacity, text) in [(1., "none"), (0., "skewX(60deg)")] {
+            assert!(player.set_style(
+                2,
+                Property::Opacity,
+                [opacity, 0., 0., 0.],
+                (0., 0.),
+                0,
+                1.,
+                0.,
+                [0.; 4],
+                0.
+            ));
+            assert!(player.set_list(2, text.into(), Some(timing.clone()), 0.));
+        }
+        assert_eq!(player.sample_transform(2, 0.5).0[4], 0.5);
+        assert!(player.sample_list(2).is_some());
+        assert!(player.set_list(2, String::new(), None, 0.5));
+        assert!(player.sample_list(2).is_none());
+        assert_eq!(player.tracks(2, 0.5, None), "3 0 0 0 0\n");
+        assert_eq!(player.sample_transform(2, 0.75).0[4], 0.25);
+        assert_eq!(player.tracks(2, 1., None), "3 0 0 0 0 ended\n");
+    }
+
+    #[test]
     fn a_transition_is_a_track_until_it_ends_and_a_new_target_is_another() {
         let mut session = HybridGestureSession::new(8.);
         let mut fade = |session: &mut HybridGestureSession, to: f64, curve: i32, now: f64| {

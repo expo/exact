@@ -81,7 +81,7 @@ component App:
         transition="transform 300ms linear"
 ```
 
-On Android, put the transition on a canvas box. Keep native controls outside it. Put gestures, keyframes and a separate `rotate` transition on a surrounding box. Matching functions interpolate their arguments, so the awning above moves through half the angle at halfway. When the functions differ, Android and Linux interpolate the two matrices for an explicit `transform` transition.
+On Android, put the transition on a canvas box. Keep native controls outside it. Put gestures, keyframes and a separate `rotate` transition on a surrounding box. Matching functions interpolate their arguments, so the awning above moves through half the angle at halfway. When the functions differ, Android, Linux and the web interpolate the two matrices for an explicit `transform` transition.
 
 On iOS and macOS, choose either a transition or keyframes for the list. Put a gesture or a separate animation of `translate`, `rotate` or `scale` on a surrounding `box`.
 

@@ -14,4 +14,4 @@ internal val ListMotion.functions get() = this
 @Suppress("NOTHING_TO_INLINE")
 internal inline fun SceneState.readProgram(buf: ByteBuffer, style: Int, keyframes: String?) = keyframes
 
-internal fun setList(handle: Long, key: Long, list: ListMotion, now: Double, animate: Boolean) = Unit
+internal fun setList(handle: Long, key: Long, list: ListMotion?, now: Double, animate: Boolean) = Unit

@@ -312,6 +312,23 @@ class GestureController(
         return out
     }
 
+    /** The page and its dialogs share a scene. Stop at the nearest canvas root. */
+    internal fun ownsMotion(node: SceneNode, requireVisible: Boolean = false): Boolean {
+        var at = node
+        repeat(MAX_SCENE_DEPTH) {
+            if (at.id == canvasRoot) return true
+            if (at.isDialogRoot || (requireVisible && at.isCovered)) return false
+            if (at.parentId == 0) return canvasRoot == 0
+            at = scene.nodes[at.parentId] ?: return false
+        }
+        return false
+    }
+
+    private fun clearListSample(id: Int) {
+        val node = scene.nodes[id] ?: return
+        if (ownsMotion(node)) scene.transforms.list(id)?.sample(null)
+    }
+
     fun syncFromScene() {
         if (handle == 0L && scene.motionIds.isEmpty() && scene.gestureNodeIds.isEmpty() &&
             scene.reorderLists.isEmpty()) return
@@ -320,7 +337,8 @@ class GestureController(
         for (id in scene.motionIds) {
             val node = scene.nodes[id] ?: continue
             if (node.hasGesture) ids.add(id)
-            if (node.motion?.hasTransform == true) styleIds.add(id)
+            val motion = node.motion ?: continue
+            if (motion.hasTransform && (!LIST_TRANSITIONS || motion.list == null || ownsMotion(node))) styleIds.add(id)
         }
         val wantHandle = ids.isNotEmpty() || styleIds.isNotEmpty() || scene.reorderLists.isNotEmpty()
         if (!wantHandle && registrations.isEmpty() && styles.isEmpty() &&
@@ -388,7 +406,7 @@ class GestureController(
             if (id !in styleIds || scene.nodes[id]?.generation != slot.generation) {
                 if (scene.nodes[id]?.generation == slot.generation) priorScales[id] = slot.sample.factors
                 Native.gestureUnregister(h, styleKey(id), false)
-                if (BOX_LISTS && (KEYFRAMES || LIST_TRANSITIONS)) scene.transforms.list(id)?.sample(null)
+                if (BOX_LISTS && (KEYFRAMES || LIST_TRANSITIONS) && slot.style.program != null) clearListSample(id)
                 slots.remove()
                 composedTransforms.remove(id)
                 onTransformsChanged()
@@ -463,8 +481,17 @@ class GestureController(
             if (MOTION_TRANSACTION && still) m.changes(node, old?.style, old?.opacity) { prop, x, y, z, w ->
                 setStyle(styleKey(id), prop, null, now, x, y, z, w, node)
             }
-            if (LIST_TRANSITIONS && MOTION_TRANSACTION && still) m.list?.let { list ->
-                if (list.functions != old?.style?.list?.functions) setList(h, styleKey(id), list, now, false)
+            if (BOX_LISTS && (KEYFRAMES || LIST_TRANSITIONS) && old?.style?.program != null && m.program == null) {
+                clearListSample(id)
+            }
+            if (LIST_TRANSITIONS) {
+                val previous = old?.style?.list
+                val list = m.list
+                if (previous != null && list == null) {
+                    setList(h, styleKey(id), null, now, false)
+                } else if (MOTION_TRANSACTION && still && list != null && list.functions != previous?.functions) {
+                    setList(h, styleKey(id), list, now, false)
+                }
             }
             val from = when {
                 old == null -> Float.NaN

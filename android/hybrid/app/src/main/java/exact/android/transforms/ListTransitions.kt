@@ -25,9 +25,9 @@ private object ListNative {
     ): Boolean
 }
 
-internal fun setList(handle: Long, key: Long, list: ListMotion, now: Double, animate: Boolean) {
-    val t = list.timing.takeIf { animate }
-    check(ListNative.observe(handle, key, list.functions, t?.curve ?: -1,
+internal fun setList(handle: Long, key: Long, list: ListMotion?, now: Double, animate: Boolean) {
+    val t = list?.timing.takeIf { animate }
+    check(ListNative.observe(handle, key, list?.functions.orEmpty(), t?.curve ?: -1,
         t?.duration?.toDouble() ?: 0.0, t?.delay?.toDouble() ?: 0.0, t?.p1?.toDouble() ?: 0.0,
         t?.p2?.toDouble() ?: 0.0, t?.p3?.toDouble() ?: 0.0, t?.p4?.toDouble() ?: 0.0, now))
 }

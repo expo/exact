@@ -543,19 +543,63 @@ final class KeyframesTest {
         check(corner[0] == 40, "stopped animation did not restore the shear");
     }
 
+    private void transitionRow(String target) {
+        var text = target == null ? new byte[0] : target.getBytes(StandardCharsets.UTF_8);
+        var row = ByteBuffer.allocate(96 + text.length).order(ByteOrder.LITTLE_ENDIAN);
+        row.putInt(0x4e544f4d).putInt(1).putInt(2).putInt(0).putInt(0).putInt(0);
+        // Switch to opacity alone while keeping the style slot.
+        row.putFloat(0).putFloat(0).putFloat(1).putFloat(1).putInt(target == null ? 4 : 1024).put(new byte[24]);
+        row.putInt(0).putFloat(1).put(new byte[16]);
+        if (target != null) row.putInt(text.length).put(text);
+        CanvasMotionKt.readMotion(scene, row.flip());
+        SceneMetadataKt.rebuildGestureAncestors(scene);
+        Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1, 1, 0, Math.sqrt(3)/2, 1.5, 0, 0};
+        ListNative.calls.clear();
+        update();
+    }
+
+    private void dialogTransition() {
+        installAwning();
+        box.setFlags(FLAG_PRESSABLE | FLAG_DIALOG_ROOT);
+        var dialog = canvas();
+        dialog.setRenderRootOverride(2);
+        transitionRow("skewX(60deg)");
+        var list = BoxListsKt.list(scene.getTransforms$main(), 2);
+        check(ListNative.calls.isEmpty() && !list.getHasListSample(), "page played the dialog transition");
+        dialog.onSceneUpdated();
+        check(ListNative.calls.equals(List.of("skewX(60deg)")) && list.getHasListSample(), "missing dialog sample");
+        Native.style[9] = Double.NaN;
+        update();
+        float[] corner = {0, 80};
+        list.matrix(null, 200, 80).mapPoints(corner);
+        check(Math.abs(corner[0] - 69.282) < 0.001, "page replaced the dialog sample");
+    }
+
+    private void interruptTransition() {
+        installAwning();
+        transitionRow("none");
+        transitionRow("skewX(60deg)");
+        transitionRow(null);
+        check(ListNative.calls.equals(List.of("snap ")), "list still running " + ListNative.calls);
+        var list = BoxListsKt.list(scene.getTransforms$main(), 2);
+        check(!list.getHasListSample(), "opacity kept the list sample");
+        transitionRow("skewX(60deg)");
+        scene.setStill$main(true);
+        transitionRow("none");
+        check(ListNative.calls.get(0).equals("snap none"), "still change animated");
+        scene.setStill$main(false);
+        transitionRow("skewX(60deg)");
+        android.animation.ValueAnimator.enabled = false;
+        update();
+        android.animation.ValueAnimator.enabled = true;
+        check(ListNative.calls.contains("snap skewX(60deg)"), "reduced motion kept the transition");
+    }
+
     private void transition() {
         installAwning();
         for (String target : new String[]{"skewX(60deg) scaleY(2)", "none"}) {
-            var text = target.getBytes(StandardCharsets.UTF_8);
-            var row = ByteBuffer.allocate(96 + text.length).order(ByteOrder.LITTLE_ENDIAN);
-            row.putInt(0x4e544f4d).putInt(1).putInt(2).putInt(0).putInt(0).putInt(0);
-            row.putFloat(0).putFloat(0).putFloat(1).putFloat(1).putInt(1024).put(new byte[24]);
-            row.putInt(0).putFloat(1).put(new byte[16]).putInt(text.length).put(text);
-            CanvasMotionKt.readMotion(scene, row.flip());
-            SceneMetadataKt.rebuildGestureAncestors(scene);
-            Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1, 1, 0, Math.sqrt(3)/2, 1.5, 0, 0};
-            update();
-            check(target.equals(ListNative.listTarget), "missing transition target");
+            transitionRow(target);
+            check(ListNative.calls.equals(List.of(target)), "missing transition target");
             canvas.draw(new Canvas());
             var bounds = heard.shownBounds$main(2);
             check(bounds != null && bounds.left == 20 && bounds.top == 20 &&
@@ -566,6 +610,8 @@ final class KeyframesTest {
     }
 
     static void run() {
+        new KeyframesTest().dialogTransition();
+        new KeyframesTest().interruptTransition();
         new KeyframesTest().transition();
         new KeyframesTest().heldAwning(true);
         new KeyframesTest().heldAwning(false);
@@ -610,10 +656,10 @@ final class KeyframesNative {
 }
 
 final class ListNative {
-    static String listTarget;
+    static final List<String> calls = new ArrayList<>();
     static boolean observe(long handle, long id, String text, int curve, double duration, double delay,
             double p1, double p2, double p3, double p4, double now) {
-        listTarget = text;
-        return id == (1L << 32) + 2 && curve == 0 && duration == 1;
+        calls.add(curve == -1 ? "snap " + text : text);
+        return id == (1L << 32) + 2 && (curve == -1 && duration == 0 || curve == 0 && duration == 1);
     }
 }

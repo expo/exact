@@ -484,6 +484,11 @@ impl HybridGestureSession {
         now: f64,
     ) -> bool {
         use exact_motion::{engine::TransformTrack, transform::TransformList};
+        // An empty row detaches the player. The identity target is spelled "none".
+        if text.is_empty() && timing.is_none() {
+            self.transitions.remove(&node);
+            return true;
+        }
         let Some(list) = TransformList::parse(&text) else {
             return false;
         };

@@ -199,6 +199,13 @@ fn only_a_transition_on_a_box_with_a_list_selects_the_android_player() {
     for (node, selected) in [
         (r#"box transition="transform 1s""#, false),
         (
+            r#"column:
+      box transform="skewX(10deg)"
+      svg width=100 height=100 transform="skewX(10)" transition="transform 1s":
+        rect width=10 height=10"#,
+            false,
+        ),
+        (
             r#"box transform="skewX(10deg)" transition="transform 1s" animation="none""#,
             true,
         ),
