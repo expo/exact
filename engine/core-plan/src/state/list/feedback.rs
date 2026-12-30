@@ -1070,10 +1070,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         && (index.estimated_size() != old.options.estimate || index.gap() != gap)
                         || self.rows_resized(old, &index)
                 });
+        let previous = origin + before.0;
         let step = if !report && offset == old.offset + before.0 {
             0.
         } else {
-            offset - (origin + before.0)
+            offset - previous
         };
         let is_teleport = old.port.is_some() && jumps_window(step, height);
         let same_landing = old.jump_buffer.is_some() && step == 0.;
@@ -1098,7 +1099,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         next.lead_mult = if old.port.is_none() || is_teleport || height <= 0.0 {
             [1.0, 1.0]
-        } else if let Some(lead) = directional_lead(step, height) {
+        } else if let Some(lead) =
+            directional_lead(step, height, previous, before.0 + before.1 - height)
+        {
             lead
         } else if step.abs() < 1.0 {
             match old.port {

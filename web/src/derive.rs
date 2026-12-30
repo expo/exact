@@ -614,17 +614,29 @@ fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
     })
 }
 
-// Read a checked record in the body, where a refusal belongs. Caching
-// one field separately would pull the record's dependencies all over again.
-fn checked_field(plan: &Plan, body: Code) -> bool {
-    let Some([read, field]) = crate::plan::pair(plan, body) else {
+// The record already checks its inputs. Read it once, in the body,
+// so a field or its comparison to a short literal needs no second cache.
+fn row_field(plan: &Plan, body: Code) -> bool {
+    use Opcode::{Eq, Field, LoadDerive, Ne, Return, Str};
+    let mut ops = instructions(plan.code(body)).map(Result::unwrap);
+    if !plan.facts.derive_cache.get()
+        || !ops.next().is_some_and(|i| i.op == LoadDerive)
+        || !ops.next().is_some_and(|i| i.op == Field)
+    {
+        return false;
+    }
+    let Some(tail) = ops.find(|i| i.op != Field) else {
         return false;
     };
-    read.op == Opcode::LoadDerive
-        && field.op == Opcode::Field
-        && plan.facts.derive_cache.get()
-        && lazy_input(plan, read.args[0] as u32)
-        && !effects(plan, body).instance
+    let direct = match tail.op {
+        Return => true,
+        Str if plan.str(exact_plan::StrId(tail.args[0] as u32)).len() <= 32 => {
+            ops.next().is_some_and(|i| matches!(i.op, Eq | Ne))
+                && ops.next().is_some_and(|i| i.op == Return)
+        }
+        _ => false,
+    };
+    direct && ops.next().is_none() && !effects(plan, body).instance
 }
 
 // A body needs only the names of its callees. Queue them in read order so
@@ -648,14 +660,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 plan.type_(d.ty).kind,
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             );
-        let field = release_scalar && checked_field(plan, d.body);
+        let field = release_scalar && row_field(plan, d.body);
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
         declared.shares_fns = true;
         declared.pending_derives = Some(pending.clone());
         // A cached root can be reached first by either a view or a request.
         declared.page = d.owner.is_none() && !plan.resource_pages.is_empty();
-        // A single field has no second operand to order against its source.
+        // There is no other read to order against the field.
         declared.ordered = !field
             && (string_checks(plan, d.body)
                 || instructions(plan.code(d.body)).any(|i| {
