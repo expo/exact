@@ -19,6 +19,8 @@ export const SOURCES = [
   'addThenCrash',
   'signOut',
   'reading',
+  'fanOut',
+  'spawnWork',
 ];
 
 const UTF8_ENCODE = new TextEncoder();
