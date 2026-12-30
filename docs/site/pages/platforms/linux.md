@@ -169,7 +169,7 @@ component App:
           text move.name height=24
 ```
 
-An app with native modules or `copyText` needs no other presenter. `exact build linux` compiles its window and links GStreamer only if the app has a video, so the computer that builds it needs the development files above.
+An app with native modules or `copyText` needs no other presenter. `exact build linux` compiles its window, and adds the video player only if the app has a video. The computer that builds such an app needs the development files above.
 
 Every app that you build with presenters that have `videos` needs the GStreamer libraries, and its `.deb` installs them. The `.deb` of an app with a video also installs what plays H.264 and VP9. `exact build linux --release --plan` does not run the presenters, so its `debian_depends` leaves out the libraries that only they link. The result of the build itself has the whole list. To run the app in another way, install these packages:
 

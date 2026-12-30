@@ -524,7 +524,7 @@ fn seeded_the_end_of_a_part_runs_an_action_that_sets_the_next() {
             ("assets/character.mp4", Ended, None),
         ] {
             let event = Event {
-                key: (hero.node, hero.generation),
+                target: hero,
                 source: source.into(),
                 kind,
                 time,
@@ -590,7 +590,7 @@ fn seeded_a_video_beside_a_collection_hears_and_moves() {
         input.send(Action::Presented(frame.receipt.id)).unwrap();
         for (kind, time) in [(Playing, Some(1.5)), (Ended, None)] {
             let event = Event {
-                key: (hero.node, hero.generation),
+                target: hero,
                 source: "assets/character.mp4".into(),
                 kind,
                 time,

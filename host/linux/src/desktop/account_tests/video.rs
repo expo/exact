@@ -33,7 +33,7 @@ fn seeded_a_video_in_an_account_window_hears_and_moves() {
         assert_eq!(part, [0., 5.]);
         for (kind, time) in [(Playing, Some(1.5)), (Ended, None)] {
             let event = Event {
-                key: (hero.node, hero.generation),
+                target: hero,
                 source: "assets/character.mp4".into(),
                 kind,
                 time,
@@ -48,5 +48,67 @@ fn seeded_a_video_in_an_account_window_hears_and_moves() {
         input.send(Action::Press(now)).unwrap();
         let moved = wait_for(input, pages, |f| !f.seeks.is_empty());
         assert_eq!(moved.seeks, [(hero.node, 3.5)]);
+    });
+}
+
+#[test]
+fn seeded_a_video_of_the_last_account_cannot_reach_the_next_screen() {
+    let source = fixture::NOTES
+        .replacen(
+            "column gap=8:",
+            r#"column gap=8:
+      video "assets/character.mp4" id="hero" autoplay=true ended=again width=240 height=100
+      text `Ended ${times}`"#,
+            1,
+        )
+        .replacen(
+            "  view:",
+            "  state times = 0
+  action again:
+    times = times + 1
+    fastSeek(\"hero\", 3.5)
+  view:",
+            1,
+        );
+    signed_in(&source, |input, pages, shown, _, _| {
+        let send = |a| input.send(a).unwrap();
+        let hero = |f: &Frame| {
+            f.controls
+                .iter()
+                .find(|c| c.video.is_some())
+                .unwrap()
+                .target
+        };
+        let ended = |target| {
+            send(Action::Played(Box::new(Event {
+                target,
+                source: "assets/character.mp4".into(),
+                kind: Ended,
+                time: None,
+            })))
+        };
+        // The clip ends twice and the person signs out before the window shows the first end.
+        ended(hero(&shown));
+        let first = wait_for(input, pages, |f| target(f, "Ended 1").is_some());
+        ended(hero(&shown));
+        send(Action::Press(target(&first, "Sign out").unwrap()));
+        send(Action::Presented(first.receipt.id));
+        wait_for(input, pages, |f| matches!(f.screen, Screen::Waiting));
+        let locked = wait_for(input, pages, |f| target(f, "Sign in").is_some());
+        let next = hero(&locked);
+        assert!(target(&locked, "Sign in").is_some());
+        assert_eq!(locked.seeks, []);
+        // Only the visit tells the two videos apart.
+        let node = |t: Target| (t.node, t.generation);
+        assert_eq!(node(hero(&shown)), node(next));
+        send(Action::Presented(locked.receipt.id));
+        ended(hero(&shown));
+        send(Action::Size(520, 450));
+        let still = wait_for(input, pages, |f| f.size == (520, 450));
+        assert!(target(&still, "Ended 0").is_some());
+        send(Action::Presented(still.receipt.id));
+        ended(next);
+        let heard = wait_for(input, pages, |f| target(f, "Ended 1").is_some());
+        assert_eq!(heard.seeks, [(next.node, 3.5)]);
     });
 }
