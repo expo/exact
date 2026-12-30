@@ -3,8 +3,8 @@ import UIKit
 // Linked only for a plan that moves Markdown blocks.
 extension MarkdownTextArea {
   /// Nil if the command moves no block.
-  func moveBlock(_ command: String) -> (() -> Void)? {
-    BlockMove.named(command).map { move in { [weak self] in _ = self?.moveBlock(move) } }
+  func moveBlock(_ command: String) -> (() -> Bool)? {
+    BlockMove.named(command).map { move in { [weak self] in self?.moveBlock(move) ?? false } }
   }
 
   @discardableResult func moveBlock(_ move: BlockMove) -> Bool {

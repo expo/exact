@@ -21,6 +21,7 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         dev,
         name,
         plan,
+        hint_delays,
         file,
         drawers,
         providers,
@@ -69,6 +70,7 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         ))]
         live_queries: active.as_ref().and(probe.clone()),
         entry,
+        hint_delays,
         #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
         witness,
         dev,
@@ -200,6 +202,8 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
             display: Default::default(),
             media,
             nav: Default::default(),
+            menus: Default::default(),
+            asked: None,
             fields: FieldEvents::default(),
             typed: HashMap::new(),
             scroll: HashMap::new(),

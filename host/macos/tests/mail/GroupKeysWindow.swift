@@ -145,11 +145,25 @@ extension ExactMacAppDelegate {
     key(" ", 49)
     settle { host.snapshot?.node(find("lock")!).map { $0.flags & SceneFlag.disabled != 0 } == true }
     check("help", "a disabled control")
-    focus("italic")
+    func showsFocus(_ name: String) -> Bool {
+      let layer = find(name).flatMap { host.views[$0]?.layer }
+      return layer?.animation(forKey: "exact.hover.opacity") != nil
+    }
+    focus("code")
+    walk([("left", "italic")])
     key(" ", 49)
     settle { find("italic") == nil }
     check("code", "a removed control")
+    if !showsFocus("code") { failures.append("recovery lost keyboard focus") }
     walk([("left", "bold")])
+    if !showsFocus("bold") { failures.append("the arrow missed the focus style") }
+    focus("code")
+    focus("bold")
+    if showsFocus("bold") { failures.append("direct focus showed the keyboard style") }
+    if !host.performAccessiblePress(find("bold")!) { failures.append("bold refuses a press") }
+    settle { find("bold") == nil }
+    check("code", "a removed button after direct focus")
+    if showsFocus("code") { failures.append("recovery invented keyboard focus") }
 
     focus("first")
     walk([("right", "first")])

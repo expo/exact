@@ -205,6 +205,7 @@ fn declared_split_regression_publication() {
             .replace("empty=Books", "empty=Nothing")
             .replace("component Books:", "component Nothing:\n  view:\n    text `Nothing ${splitCollapsed(nav, \"home\")}` testId=\"nothing\"\ncomponent Books:"),
         "split-composition" => composition(),
+        "split-composition-switch" => composition().replace("push(nav,", "push(go(nav, \"/\"),"),
         "split-composition-range" => with_viewport(composition()).replace("text \"List extent\"", "text `${viewport.width}`"),
         "filter-removed" => composition().replace("input autofocus", "if top(nav).name == \"home\":\n              input autofocus"),
         "filter-unfocused" => composition().replace("autofocus=true", "autofocus=(top(nav).name == \"home\")"),

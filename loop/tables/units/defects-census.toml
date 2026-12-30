@@ -61,6 +61,7 @@ paths = [
     "apple/stamp/tests",
     "apple/tests",
     "apple/tool/src/build.rs",
+    "apple/tool/src/build/product_build.rs",
     "apple/tool/src/build/modules.rs",
     "apple/tool/src/build/prebuilt_reader_tests.rs",
     "apple/tool/src/build/release_flags_tests.rs",

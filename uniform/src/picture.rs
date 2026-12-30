@@ -1,4 +1,4 @@
-use crate::{Bytes, Corners, Letter, LetterKey, Shape};
+use crate::{Bytes, Corners, Group, Image, Item, Letter, LetterKey, Page, Shape};
 use std::{borrow::Cow, collections::HashMap, ops::Range};
 
 /// A decoded picture: rows of red, green, blue and alpha, not premultiplied.
@@ -32,6 +32,32 @@ impl Picture {
             }
         }
         Self { size, pixels }
+    }
+}
+
+impl Page {
+    /// A page of pictures alone, each as it is, with its left top corner at a pixel.
+    pub fn of_pictures(pictures: impl Iterator<Item = (RasterKey, [i32; 2])>) -> Self {
+        let items = pictures.map(|(key, [left, top])| {
+            let [right, bottom] = [left + key.size[0] as i32, top + key.size[1] as i32];
+            Item::Image(Image {
+                key,
+                enlarged: None,
+                shape: Shape {
+                    edges: [left, top, right, bottom].map(|edge| edge as f32),
+                    corners: Corners::default(),
+                },
+                group: 0,
+            })
+        });
+        Self {
+            items: items.collect(),
+            groups: vec![Group::PAGE],
+            fades: vec![],
+            apart: vec![],
+            lacks: vec![],
+            changes: vec![],
+        }
     }
 }
 
@@ -155,6 +181,17 @@ pub struct RasterKey {
 }
 
 impl RasterKey {
+    /// All of a picture in its own size. The number names it in one renderer.
+    pub fn whole(picture: u32, size: [u32; 2]) -> Self {
+        let edges = [0., 0., size[0] as f32, size[1] as f32].map(f32::to_bits);
+        Self {
+            picture,
+            size,
+            shape: edges,
+            whole: edges,
+        }
+    }
+
     pub(crate) fn pixels(&self) -> i64 {
         self.size.map(i64::from).iter().product()
     }

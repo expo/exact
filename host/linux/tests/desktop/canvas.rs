@@ -533,6 +533,8 @@ fn mounted(engine: CoreDrawing) -> (Session<Motion>, std::thread::JoinHandle<()>
         scene: Default::default(),
         display: Default::default(),
         nav: Default::default(),
+        menus: Default::default(),
+        asked: None,
         fields: Default::default(),
         typed: Default::default(),
         scroll: Default::default(),
@@ -1321,6 +1323,57 @@ const FEED: &str = r#"component App:
         canvas surface=chart(1) width=140 height=80
 "#;
 
+/// Run the window of an app whose `chart` canvas `data` draws. Its pixels stay clear.
+#[cfg(feature = "context-menus")]
+fn show_window(
+    name: String,
+    plan: exact_plan::Plan,
+    data: impl DrawingSource + Send + 'static,
+) -> Result<(), String> {
+    let ready = Ready {
+        images: api::Images::default(),
+        entry: LaunchUrl::default(),
+        dev: false,
+        name,
+        plan,
+        hint_delays: Default::default(),
+        file: PathBuf::new(),
+        drawers: vec![("chart".into(), 1)],
+        providers: Default::default(),
+        pages: Default::default(),
+        #[cfg(feature = "activity-queries")]
+        placements: None,
+        #[cfg(feature = "drawing-activities")]
+        installed: None,
+        #[cfg(feature = "drawing-activities")]
+        commands: None,
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        witness: None,
+        #[cfg(all(
+            feature = "signed-live",
+            feature = "signed-network",
+            feature = "vulkan-canvas"
+        ))]
+        active: None,
+    };
+    let hosts = Hosts::<Motion> {
+        projector: None,
+        artwork: None,
+    };
+    let clear = |[width, height]: [u32; 2]| -> Result<Render, String> {
+        let rgba = vec![0; (width * height * 4) as usize];
+        Ok(Box::new(move |_| {
+            Ok(api::Raster {
+                width,
+                height,
+                rgba: rgba.clone(),
+            })
+        }))
+    };
+    let painter = move || -> Result<Factory, String> { Ok(Box::new(clear)) };
+    present(ready, data, 1.0.into(), painter, hosts).map(|exit| assert_eq!(exit, Exit::Closed))
+}
+
 /// The window of an app with a drawer.
 #[cfg(feature = "context-menus")]
 #[test]
@@ -1345,40 +1398,7 @@ fn seeded_canvas_window_tells_an_element_that_it_scrolled_into_view() {
             hand.shows("Pages 2").await;
             hand.0.close();
         },
-        |name| {
-            let ready = Ready {
-                images: api::Images::default(),
-                entry: LaunchUrl::default(),
-                dev: false,
-                name,
-                plan,
-                file: PathBuf::new(),
-                drawers: vec![("chart".into(), 1)],
-                providers: Default::default(),
-                pages: Default::default(),
-                #[cfg(feature = "activity-queries")]
-                placements: None,
-                #[cfg(feature = "drawing-activities")]
-                installed: None,
-                #[cfg(feature = "drawing-activities")]
-                commands: None,
-                #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
-                witness: None,
-                #[cfg(all(
-                    feature = "signed-live",
-                    feature = "signed-network",
-                    feature = "vulkan-canvas"
-                ))]
-                active: None,
-            };
-            let hosts = Hosts::<Motion> {
-                projector: None,
-                artwork: None,
-            };
-            let painter = || -> Result<Factory, String> { Ok(Box::new(|_| unreachable!())) };
-            present(ready, (), 1.0.into(), painter, hosts)
-                .map(|exit| assert_eq!(exit, Exit::Closed))
-        },
+        |name| show_window(name, plan, ()),
     );
 }
 
@@ -1420,3 +1440,6 @@ fn seeded_canvas_field_tells_of_a_change_when_the_focus_leaves() {
     drop(app);
     thread.join().unwrap();
 }
+
+#[path = "canvas_menus.rs"]
+mod menus;
