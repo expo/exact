@@ -295,6 +295,7 @@ impl Recipe {
             (app.delivery_check, "exact_delivery_check"),
             (app.update_script, "exact_update_script"),
             (self.live, "exact_app_library"),
+            (self.live, "exact_app_direct"),
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),
@@ -751,9 +752,9 @@ pub(super) fn stamp_with<'a>(
     let (mut app_code, mut rust_code) = (None, None);
     if live && uses_app_code {
         if app_code::file(data_app).is_some() {
-            let own = app_code::check_ios(data_app, &plan, &manifest, false, false)
+            app_code::check_ios(data_app, &plan, &manifest, false, false)
                 .map_err(Failure::check)?;
-            if exact_core_plan::app_source_names(&plan).any(|s| own.iter().any(|o| o == s)) {
+            if app_code::uses_any(data_app, &plan) {
                 let work = output
                     .path
                     .file_name()

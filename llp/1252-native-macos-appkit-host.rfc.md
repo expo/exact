@@ -666,6 +666,11 @@ release window and a virtualized list on the worker.
      keeps the same control, focus and selection. Check assignment and
      removal in Product Tabs, selection in Fieldbook and hiding and showing
      the focused Period strip in the keyboard window.
+     A box with a press handler keeps its press and focus flags even when
+     the app omits native side tables. When only its descendants change,
+     refresh its content name during the existing ancestor walk. Leave
+     explicit labels alone. The row button window checks the same AppKit
+     view before and after a press changes its text.
      Native buttons follow LLP 1258.003 D1 for the accessible name.
    - **Inherited accessibility.** A change to `aria-hidden` updates the
      mounted descendants of that node, even through layout-only parents.

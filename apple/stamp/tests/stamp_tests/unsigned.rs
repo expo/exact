@@ -29,7 +29,10 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
                     "deviceFamily": ["iphone"],
                     "statusBarHidden": true,
                     "localNetworking": "Sync with a server at home.",
-                    "appTransportSecurity": { "allowsLocalNetworking": true }
+                    "appTransportSecurity": {
+                        "allowsLocalNetworking": true,
+                        "allowsArbitraryLoadsInWebContent": true
+                    }
                 }
             },
             "deploy": { "store": { "ios": "0" } }
@@ -114,6 +117,7 @@ fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
         "<key>NSLocalNetworkUsageDescription</key><string>Sync with a server at home.</string>"
     ));
     assert!(plist.contains("<key>NSAllowsLocalNetworking</key><true/>"));
+    assert!(plist.contains("<key>NSAllowsArbitraryLoadsInWebContent</key><true/>"));
     assert!(plist.contains(concat!(
         "<key>UISupportedInterfaceOrientations</key><array>",
         "<string>UIInterfaceOrientationPortrait</string>",

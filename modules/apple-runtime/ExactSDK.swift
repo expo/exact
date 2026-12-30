@@ -60,6 +60,12 @@ public final class ExactSDKHost {
     init(_ ticket: UInt64) { self.ticket = ticket }
   }
 
+  /// The app gets the code `busy` whatever the cause. The log tells the author which one it was.
+  private func blocked(_ cause: String) -> ModuleCallError {
+    NSLog("Exact refused the screen of a module: %@", cause)
+    return .busy(resource: "presentation")
+  }
+
   private static let presenterKey = NSObject()
   private(set) weak var anchor: ExactNativeView?
 
@@ -68,7 +74,7 @@ public final class ExactSDKHost {
   private func reserveWindow(_ window: NSObject) throws -> () -> Void {
     let key = UnsafeRawPointer(Unmanaged.passUnretained(Self.presenterKey).toOpaque())
     guard objc_getAssociatedObject(window, key) == nil else {
-      throw ModuleCallError.busy(resource: "presentation")
+      throw blocked("another module call holds this window.")
     }
     let reservation = NSObject()
     objc_setAssociatedObject(window, key, reservation, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -159,7 +165,7 @@ public final class ExactSDKHost {
   /// The press of a call can also change which screen is in front. The first call waits for that.
   fileprivate func waitForScreen(_ call: CallContext, module: ExactModuleContext) async throws {
     guard let wait = requests[call.requestId]?.wait else { return }
-    guard !waiting else { throw ModuleCallError.busy(resource: "presentation") }
+    guard !waiting else { throw blocked("another call is waiting to open its own.") }
     waiting = true
     defer { waiting = false }
     await wait()
@@ -171,20 +177,24 @@ public final class ExactSDKHost {
     guard call.userActivation, call.foreground, let anchor else { throw inactive }
     #if os(macOS)
       guard let window = anchor.window else { throw inactive }
-      guard window.isVisible, NSApp.isActive, window.attachedSheet == nil else {
-        throw ModuleCallError.busy(resource: "presentation")
+      guard window.isVisible else {
+        throw blocked("the window is hidden or minimized. --exact-background hides it.")
       }
+      guard NSApp.isActive else { throw blocked("another app is active.") }
+      guard window.attachedSheet == nil else { throw blocked("the window already has a sheet.") }
       return (window, try reserveWindow(window))
     #else
       // UIKit detaches the session view while an opaque full-screen route is visible.
       guard let owner = requests[call.requestId]?.resolve?(true),
         let window = owner.viewIfLoaded?.window,
-        window.windowScene?.activationState == .foregroundActive,
-        anchor.window == nil || anchor.window === window, owner.presentedViewController == nil,
-        !owner.isBeingPresented, !owner.isBeingDismissed, owner.transitionCoordinator == nil
-      else {
-        throw ModuleCallError.busy(resource: "presentation")
+        anchor.window == nil || anchor.window === window
+      else { throw blocked("the page of the call is covered or closed.") }
+      guard window.windowScene?.activationState == .foregroundActive else {
+        throw blocked("the app is not active.")
       }
+      guard owner.presentedViewController == nil, !owner.isBeingPresented,
+        !owner.isBeingDismissed, owner.transitionCoordinator == nil
+      else { throw blocked("another screen is open, opening or closing.") }
       let release = try reserveWindow(window)
       requests[call.requestId]?.presenting = true
       return (owner, release)

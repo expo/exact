@@ -7,11 +7,13 @@ license.workspace = true
 publish = false
 
 [lib]
-doctest = false
+doctest = true
 
 # An author compiles this crate, so it depends on no crate of the engine (LLP 1279 D5).
 [dependencies]
 exact-library-abi = { path = "../abi" }
+exact-slab = { path = "../slab" }
 
 [dev-dependencies]
 exact-plan = { path = "../../plan" }
+exact-slab = { path = "../slab", features = ["test-golden"] }
