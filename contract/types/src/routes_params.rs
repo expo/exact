@@ -213,6 +213,9 @@ fn missing_child(key: &str, span: Span) -> TypeError {
     TypeError::new("route-unknown", format!("`{key}` requires an `outlet` and a matching child at every mount of this screen. Otherwise use an absolute named route with its path arguments."), span)
 }
 
+/// The remedy for a computed route name, which the compiler cannot check.
+pub(super) const CHOOSE: &str = ". To choose between routes, write each call: `match kind { case \"boat\" => path(\"boat\", id), case _ => path(\"home\") }`";
+
 /// Lowering takes an absolute name and all captures after visit substitution.
 pub fn expand_absolute_path<'a>(
     args: &'a [Expr],
@@ -229,7 +232,7 @@ pub fn expand_absolute_path<'a>(
     let Some(Expr::Str(name, _)) = args.first() else {
         return err(
             "route-unknown",
-            "`path()` needs a string-literal route name as its first argument",
+            format!("`path()` needs a string-literal route name as its first argument{CHOOSE}"),
             span,
         );
     };
