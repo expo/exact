@@ -202,13 +202,22 @@ impl ReaderProjection {
                 }
                 None => {}
             }
-            if let Some(order) = self.orders.get(id.bits()) {
-                let start = pending.len();
-                order.children(0, order.len(), &mut pending);
-                pending[start..].reverse();
-            }
+            self.append_children(id, &mut pending).reverse();
         }
         Ok(texts)
+    }
+    /// Append one parent's children in display order and return the appended slice.
+    pub fn append_children<'a>(
+        &self,
+        parent: SlotId,
+        out: &'a mut Vec<SlotId>,
+    ) -> &'a mut [SlotId] {
+        let start = out.len();
+        if let Some(order) = self.orders.get(parent.bits()) {
+            out.reserve(order.len() as usize);
+            order.children(0, order.len(), out);
+        }
+        &mut out[start..]
     }
     pub fn ancestor(
         &self,

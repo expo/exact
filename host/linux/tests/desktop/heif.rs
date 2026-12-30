@@ -262,6 +262,8 @@ fn seeded_window_decodes_one_photo_at_a_time() {
             source: serial.to_string(),
             serial,
             cover: (0, 0),
+            #[cfg(not(feature = "uniform"))]
+            far: false,
             #[cfg(feature = "providers")]
             decoder: None,
             codec: codec.clone(),
@@ -292,6 +294,8 @@ fn seeded_photo_still_decodes_after_a_decoder_panicked() {
         source: "a.heic".into(),
         serial: 0,
         cover: (0, 0),
+        #[cfg(not(feature = "uniform"))]
+        far: false,
         #[cfg(feature = "providers")]
         decoder: None,
         codec,
@@ -320,6 +324,8 @@ fn a_module_gets_a_photo_only_if_the_installed_codec_cannot_read_it() {
             source: "app:/data/modules/still/photo.heic".into(),
             serial: 1,
             cover: (100, 100),
+            #[cfg(not(feature = "uniform"))]
+            far: false,
             codec: Codec::decoding(codec),
             decoder: Some(decoder.clone()),
             events: events.clone(),

@@ -354,18 +354,37 @@ impl Model {
         if let Some(Hit::Control(t)) = self.focused.filter(|_| self.focused != focused) {
             self.reveal(t);
         }
-        self.tell_page();
+        self.tell_places();
         self.follow_handlers();
     }
-    /// Tell an app that reads places how far its page has scrolled, when that changes.
-    fn tell_page(&mut self) {
-        let root = self.frame.controls.first();
-        let Some(root) = root.filter(|c| self.frame.observed && c.kind != Kind::Scroll) else {
-            return;
+    /// Tell the worker how far the page has scrolled, each step if the app reads places. For the
+    /// pictures of an app, tell each quarter of the window that the page or a scroller moves, and
+    /// where a new scroller is.
+    fn tell_places(&mut self) {
+        let quarter = (f64::from(self.viewport.1) * scroll::QUARTER).max(1.) as i32;
+        let step = match &self.frame {
+            frame if frame.observed => 1,
+            frame if frame.pictured => quarter,
+            _ => return,
         };
-        let top = self.top(root.target);
-        if std::mem::replace(&mut self.told_top, top) != top {
+        let controls = &self.frame.controls;
+        let page = controls.first().filter(|c| c.kind != Kind::Scroll);
+        let top = page.map_or(0, |c| self.top(c.target));
+        if (top - self.told_top).abs() >= step {
+            self.told_top = top;
             let _ = self.input.send(Action::Page([0., top as f32]));
+        }
+        let ports = controls.iter().filter(|c| c.kind == Kind::Scroll);
+        for c in ports.filter(|_| self.frame.pictured) {
+            let Some(port) = &c.port else { continue };
+            let top = self.top(c.target);
+            let told = self.told.get(&c.target);
+            if told.is_none_or(|told| (top - told).abs() >= quarter) {
+                self.told.insert(c.target, top);
+                // The worker does not know which rows a list shows that the window scrolls alone.
+                let at = port.program.is_none().then_some([0., top as f32]);
+                let _ = self.input.send(Action::Scrolled(c.target, at));
+            }
         }
     }
     /// A page taller than its window scrolls as a whole.
@@ -389,6 +408,7 @@ impl Model {
                 hide_bars: false,
                 leftward: false,
                 joins_press: false,
+                pictured: false,
                 quiet: None,
                 across: false,
                 rows: None,
@@ -982,7 +1002,7 @@ impl Model {
                 let _ = self.input.send(Action::Scroll(t, pos));
             }
         }
-        self.tell_page();
+        self.tell_places();
         self.moved = true;
         self.show_bar(t);
     }
