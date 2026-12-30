@@ -933,6 +933,10 @@ impl IosRunner {
             if staged.setup != setup {
                 return Err("The preview setup changed during the build. Save again.".into());
             }
+            // A suspended preview cannot answer the snapshot request.
+            if candidate.is_none() && open.is_some() {
+                exact_apple_tool::simulator::simctl(&["launch", &sim.udid, &identifier])?;
+            }
             bundle = staged.bundle;
             identifier = staged.identifier;
             built = bundle_digest(&bundle);

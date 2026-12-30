@@ -18,7 +18,6 @@ import SQLite3
     self.channel = channel
     requests = DispatchSource.makeReadSource(fileDescriptor: channel.fileDescriptor, queue: .main)
     requests.setEventHandler { [weak self] in self?.snapshot() }
-    requests.activate()
   }
 
   isolated deinit {
@@ -27,6 +26,8 @@ import SQLite3
   }
 
   func prepare(_ seed: (OpaquePointer) throws -> Void) throws {
+    // A notification for the initial image must not consume a later snapshot request.
+    defer { requests.activate() }
     let size = try channel.receive(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
     if size == 0 {
       try seed(db)
@@ -54,7 +55,10 @@ import SQLite3
 
   private func snapshot() {
     do {
-      _ = try channel.receive(1)
+      var request: UInt8 = 0
+      let count = recv(channel.fileDescriptor, &request, 1, MSG_DONTWAIT)
+      if count < 0 && (errno == EAGAIN || errno == EINTR) { return }
+      guard count == 1 else { return requests.cancel() }
       guard sqlite3_get_autocommit(db) != 0 else {
         return try channel.send("Finish the open SQLite transaction and save again.")
       }
