@@ -57,11 +57,11 @@ class SwipeScroll: SwipeScrollBase {
   fileprivate func applyActions(_ scene: Snapshot, _ row: SwipeRow) {
     let actions = (row.leading + row.trailing).compactMap {
       button -> ElementAction? in
-      guard button.enabled, !hiddenSwipeButton(scene, button.id) else { return nil }
+      guard button.enabled, !hiddenListAction(scene, button.id) else { return nil }
       return ElementAction(name: scene.name(button.id)) { [weak self] _ in
         guard let self, self.row != nil, let host = self.delegate as? SessionView,
           host.views[row.id] === self, let current = host.snapshot,
-          !hiddenSwipeButton(current, button.id), row.accepts(button, in: current),
+          !hiddenListAction(current, button.id), row.accepts(button, in: current),
           let control = host.views[button.id] as? UIControl
         else { return false }
         self.close()
@@ -205,4 +205,4 @@ private func reportSwipePlacement(_: some UIView, _: UInt32, _: UInt32, _: CGFlo
   (scroll as? SwipeScroll)?.placing == true
 }
 
-private func hiddenSwipeButton<T>(_: T, _: UInt32) -> Bool { false }
+private func hiddenListAction<T>(_: T, _: UInt32) -> Bool { false }

@@ -181,7 +181,7 @@ typealias ListElement = NSAccessibilityProtocol
   ExactSceneNode, String
 )] {
   collectAppContextMenuItems(scene, menu, submenus: true).compactMap { item in
-    guard item.enabled, takesListKeys(scene, item.nodeId),
+    guard item.enabled, takesListKeys(scene, item.nodeId), !hiddenListAction(scene, item.nodeId),
       macInvokedMenu(scene, item.nodeId) == nil, let node = scene.node(item.nodeId),
       scene.acceptsTarget(node.node, generation: node.generation)
     else { return nil }
@@ -218,24 +218,21 @@ typealias ListElement = NSAccessibilityProtocol
   return posted
 }
 
-@MainActor private func settleListAction(_ host: SessionView) {
+@MainActor private func settleListAction(_ host: SessionView, delay: Int = 2) {
   guard let actions = ListActionRows.held(host), actions.waiting,
     let menus = host.menuHostStorage as? MacMenuHost, !menus.lists.settling
   else { return }
-  // A worker can finish a press without publishing a scene. Wait only for that turn.
-  let deadline = DispatchTime.now() + .seconds(10)
-  func check(_ delay: Int) {
-    guard !host.retired, host.sessionError().isEmpty, DispatchTime.now() < deadline else {
-      return actions.cancel()
-    }
-    if macEditsSettled(host, includingModules: false) { return actions.settle(host) }
-    menus.lists.settling = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
-      menus.lists.settling = false
-      check(min(delay * 2, 100))
-    }
+  guard !host.retired, host.session != nil, host.sessionError().isEmpty else {
+    return actions.cancel()
   }
-  check(2)
+  // A worker turn with no scene change can finish without a wake.
+  if macEditsSettled(host, includingModules: false) { return actions.settle(host) }
+  menus.lists.settling = true
+  DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
+    [weak host, weak menus] in
+    menus?.lists.settling = false
+    if let host { settleListAction(host, delay: min(delay * 2, 1000)) }
+  }
 }
 
 @MainActor func refreshListActions(_ host: SessionView, _ revision: Revision?) {
@@ -243,6 +240,6 @@ typealias ListElement = NSAccessibilityProtocol
   if revision == nil { settleListAction(host) }
 }
 
-func hiddenSwipeButton(_ scene: Snapshot, _ id: UInt32) -> Bool {
+func hiddenListAction(_ scene: Snapshot, _ id: UInt32) -> Bool {
   scene.hiddenByAuthor(id)
 }

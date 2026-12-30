@@ -472,7 +472,13 @@ fn list_menu_links_row_interactions() {
         false,
         false,
     );
-    // The menu alone needs the action writer, even without the swipe sources.
+    // A recycled label must drop its old actions even without swipe support.
+    assert!(!hooks.swipe_actions);
+    hooks.row_recycle = true;
+    let mut links = String::new();
+    hooks.emit(&mut links);
+    assert!(links.contains("view.accessibilityCustomActions = nil"));
+
     sources.element_actions();
     for name in [
         "LinkMenu.swift",

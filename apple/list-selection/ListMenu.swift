@@ -43,7 +43,8 @@ typealias ListElement = NSObject
   ExactSceneNode, String
 )] {
   menuRows(scene, menu).compactMap { child, parent, _ in
-    guard let child, takesListKeys(scene, child), let button = scene.node(child),
+    guard let child, takesListKeys(scene, child), !hiddenListAction(scene, child),
+      let button = scene.node(child),
       (scene.row(child, .invocation) as ExactSceneInvocation?).map({ $0.command == 1 }) != false,
       let part: ExactSceneDialogPart = scene.row(child, .dialogpart),
       part.owner == menu, part.part == 4 || part.part == 6,
@@ -88,6 +89,8 @@ typealias ListElement = NSObject
       let target = current.nativeTarget(button)
     else { return }
     if host.dialogues.activate(button, from: row) {
+      // A refused presentation can leave both the scene and the dialog stack unchanged.
+      listDialogChanged(host)
       accepted = true
       return
     }
@@ -109,7 +112,7 @@ typealias ListElement = NSObject
   ListActionRows.refresh(host, revision)
 }
 
-func hiddenSwipeButton(_ scene: Snapshot, _ id: UInt32) -> Bool {
+func hiddenListAction(_ scene: Snapshot, _ id: UInt32) -> Bool {
   sequence(first: id, next: { UInt32(exactly: scene.parent($0)) }).contains {
     let role: ExactSceneAuthored? = scene.row($0, .authored)
     return (role?.state ?? 0) & SceneState.hidden != 0

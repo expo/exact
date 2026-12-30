@@ -59,11 +59,11 @@
         }
       let elements = NSAccessibility.unignoredChildren(from: content)
       let actions = buttons.compactMap { button -> ElementAction? in
-        guard button.enabled, !hiddenSwipeButton(scene, button.id) else { return nil }
+        guard button.enabled, !hiddenListAction(scene, button.id) else { return nil }
         return ElementAction(name: scene.name(button.id)) { [weak scroll] in
           guard let scroll, scroll.swipe.row != nil, let host = scroll.host,
             host.views[id] === scroll,
-            let current = host.snapshot, !hiddenSwipeButton(current, button.id),
+            let current = host.snapshot, !hiddenListAction(current, button.id),
             row.accepts(button, in: current)
           else { return false }
           scroll.swipe.close(scroll)
@@ -186,4 +186,4 @@ private final class SwipeClick: NSClickGestureRecognizer {
   }
 }
 
-private func hiddenSwipeButton<T>(_: T, _: UInt32) -> Bool { false }
+private func hiddenListAction<T>(_: T, _: UInt32) -> Bool { false }

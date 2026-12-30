@@ -151,7 +151,7 @@ private struct ListMount: Equatable {
     for (key, pair) in elements where next[key] == nil {
       setElementActions(.list, [], on: pair.0)
       // The hidden scroll no longer gets an accessibility read to retire its buttons.
-      if pair.1.row.matches(scene), hiddenSwipeButton(scene, pair.1.row.id) {
+      if pair.1.row.matches(scene), hiddenListAction(scene, pair.1.row.id) {
         setElementActions(.swipe, [], on: pair.0)
       }
     }

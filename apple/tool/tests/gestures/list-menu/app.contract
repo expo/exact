@@ -36,6 +36,7 @@ component App:
           text "Archive"
         button "Delete" id="delete" destructive=true disabled=locked press=ask popovertarget="actions" popovertargetaction="hide"
         button "Save" disabled=locked press=archive popovertarget="actions" popovertargetaction="hide"
+        button "Hidden" aria-hidden=true press=archive popovertarget="actions" popovertargetaction="hide"
         button "Clear all" press=clear popovertarget="actions" popovertargetaction="hide"
         button "Details" press=archive disabled=locked commandfor="info" command="show-modal"
         button "More" popovertarget="more"
