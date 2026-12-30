@@ -127,6 +127,12 @@ impl Sprites {
         self.particle_layers()
     }
 }
+fn first_frame(payloads: &[[u8; 48]], effect: usize) -> usize {
+    let base = effect * 4;
+    let offset = u32::from_le_bytes(payloads[base + 2][44..48].try_into().unwrap());
+    base + offset as usize
+}
+
 fn checked<T>(value: Result<T, exact_game_fx::Refusal>) -> T {
     value.unwrap_or_else(|r| refusal::particle(r.code, r.effect, r.field, r.fix))
 }
@@ -292,7 +298,12 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
         }
         source
     }
-    fn sync(&mut self, sprites: &mut SyncState<'_>, c: &Changes<'_>, out: &mut Records<'_>) {
+    fn sync(
+        &mut self,
+        sprites: &mut SyncState<'_>,
+        c: &Changes<'_>,
+        out: &mut Records<'_>,
+    ) -> Option<ShelfAction> {
         if self.effects.is_none() && !self.payloads.is_empty() {
             if REGIONS {
                 let mut at = self.payloads.len();
@@ -312,17 +323,14 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
             self.effects = Some(run);
         }
         // A wait only causes a sync; every sync resolves a ready shelf's pending frames.
-        if FILES && !self.pending_frames.is_empty() && !sprites.fault(Fault2d::ArrivalAsleep) {
-            if sprites.shelf_ready() {
-                if c.arrival() || !sprites.arrival_seed(1) {
-                    self.pending(sprites, out);
-                }
-            } else if !sprites.arrival_seed(2) {
-                sprites.wait_for_shelf(out);
-            }
+        let pending =
+            FILES && !self.pending_frames.is_empty() && !sprites.fault(Fault2d::ArrivalAsleep);
+        let waiting = pending && !sprites.shelf_ready();
+        if pending && !waiting && (c.arrival() || !sprites.arrival_seed(1)) {
+            self.pending(sprites, out);
         }
         if c.arrival() {
-            return;
+            return None;
         }
         self.other.sync(sprites, c, out);
         let restart = if HISTORY { c.restart() } else { None };
@@ -415,6 +423,8 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
                 }
             }
         }
+        let was_live = scope.deadline.is_some();
+        let mut needs_picture = false;
         scope.deadline = None;
         let (mut remaining, mut rings, mut fits) = (self.budget, self.ring_budget, true);
         for held in &mut scope.rows {
@@ -464,6 +474,20 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
                             out.payload_at(*id, at as u32, &bytes);
                             previous[at] = bytes;
                         }
+                    }
+                }
+                if waiting && !needs_picture {
+                    let id = look.effect.0 as usize;
+                    if let Definition::Framed(_, frames) = self.table.rows()[id].0.definition {
+                        // Packing appends frames in slot order. Only this effect's run matters.
+                        let start = first_frame(&self.payloads, id);
+                        let index = self
+                            .pending_frames
+                            .partition_point(|&(slot, _)| slot < start);
+                        needs_picture = self
+                            .pending_frames
+                            .get(index)
+                            .is_some_and(|&(slot, _)| slot < start + frames.len());
                     }
                 }
                 let end = checked(look.deadline(&self.table));
@@ -521,6 +545,14 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
         if scope.rows.is_empty() {
             self.scopes.remove(scope_at);
         }
+        if waiting && (needs_picture || was_live) && !sprites.arrival_seed(2) {
+            return Some(if needs_picture {
+                pictures::wait
+            } else {
+                pictures::cancel
+            });
+        }
+        None
     }
     fn draw(&self, pass: &mut Pass<'_>, batch: Batch, blend: Blend) {
         let pipelines = self.pipelines.expect("registered particles");
