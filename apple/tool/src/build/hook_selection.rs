@@ -118,6 +118,7 @@ impl SwiftHooks {
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.icon_rows = reloadable || selection::icon_rows(plan);
+        self.find_button = reloadable || selection::find_button(plan);
         self.undo_button = reloadable || selection::undo_button(plan);
         self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
