@@ -1,7 +1,7 @@
 check = "cargo test -p exact-macos --test surface_panes -- --ignored --exact surface_colour_without_scopes"
 
 builds = "Compile the surface module and link the four standalone apps."
-exclusive = ["cache:apple-session"]
+exclusive = ["build-directory", "cache:apple-session"]
 gate = false
 daily = true
 platform = "macos"

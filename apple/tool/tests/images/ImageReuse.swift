@@ -93,8 +93,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
         report["error"] = String(describing: error)
       }
       let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      let name = args[3] == "arrival" ? "image-arrival.json" : "image-reuse.json"
       try! JSONSerialization.data(withJSONObject: report).write(
-        to: directory.appendingPathComponent("image-reuse.json"), options: .atomic)
+        to: directory.appendingPathComponent(name), options: .atomic)
     }
   }
 }
