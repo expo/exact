@@ -320,25 +320,6 @@ fn verify(host: &Path, package: Option<&Path>) -> Result<(), String> {
     ))
 }
 
-/// Verify the resource-stamped program before a release archive is made.
-///
-/// A portable executable takes a no-package check below. Folder releases need
-/// a package check after their version and icon resources have changed the
-/// staged copy, while development builds leave the installed runner intact.
-fn verify_staged_release(
-    release: bool,
-    portable: bool,
-    program: &Path,
-    package: &Path,
-    check: impl FnOnce(&Path, Option<&Path>) -> Result<(), String>,
-) -> Result<(), String> {
-    if release && !portable {
-        check(program, Some(package))
-    } else {
-        Ok(())
-    }
-}
-
 /// Write the package, and beside it the program under the app's name.
 fn stamp(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> {
     pack(package, host, dir)?;
@@ -569,6 +550,13 @@ fn zip(folder: &Path) -> Result<PathBuf, String> {
     Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
 }
 
+/// Archive the program's folder once the program accepts the files beside it. `pack` checked
+/// the package before the program got its version and icon.
+fn checked_zip(program: &Path) -> Result<PathBuf, String> {
+    verify(program, None)?;
+    zip(program.parent().unwrap())
+}
+
 pub(super) fn build(request: &Request) -> Outcome {
     build_inner(request).unwrap_or_else(|error| {
         Outcome::refused(vec![crate::module_error(
@@ -670,7 +658,6 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         let (version, icon) = package.resources;
         resources::write(&program, version.as_deref(), icon)?;
     }
-    verify_staged_release(release, portable, &program, &built.join(PACKAGE), verify)?;
     if portable {
         verify(&program, None)?;
         publish_exe(program, &output, scan_wait())?;
@@ -679,8 +666,8 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
             format!("Share {}. {UNSIGNED}", output.display()),
         ));
     }
+    let made = release.then(|| checked_zip(&program)).transpose()?;
     let program = program.file_name().unwrap().to_owned();
-    let made = release.then(|| zip(&built)).transpose()?;
     let archive = archive(&bundle);
     let moved = made.as_deref().map(|made| (made, archive.as_path()));
     publish(&built, &bundle, &program.to_string_lossy(), moved)?;
@@ -887,32 +874,21 @@ mod tests {
         assert!(meter(&folder).unwrap_err().contains("unused"));
     }
 
+    /// The program is this test's own, which refuses the argument `--verify`.
     #[test]
-    fn seeded_release_verifies_the_resource_stamped_folder_before_archiving() {
-        let program = PathBuf::from("staged/Meter.exe");
-        let package = PathBuf::from("staged/app.exact");
-        let mut seen = None;
-        verify_staged_release(true, false, &program, &package, |program, package| {
-            seen = Some((program.to_owned(), package.map(Path::to_owned)));
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(seen, Some((program.clone(), Some(package.clone()))));
-
-        let error = verify_staged_release(true, false, &program, &package, |_, _| {
-            Err("tampered".into())
-        })
-        .unwrap_err();
-        assert_eq!(error, "tampered");
-
-        verify_staged_release(true, true, &program, &package, |_, _| {
-            panic!("portable releases verify without a package below")
-        })
-        .unwrap();
-        verify_staged_release(false, false, &program, &package, |_, _| {
-            panic!("development builds leave the installed runner intact")
-        })
-        .unwrap();
+    fn seeded_a_program_that_fails_its_check_is_not_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Meter");
+        fs::create_dir(&folder).unwrap();
+        let program = folder.join("Meter.exe");
+        let this = std::env::current_exe().unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(this, &program).unwrap();
+        #[cfg(not(unix))]
+        fs::copy(this, &program).unwrap();
+        let error = checked_zip(&program).unwrap_err();
+        assert!(error.contains("the program refused this app"), "{error}");
+        assert!(!archive(&folder).exists());
     }
 
     #[test]
