@@ -365,9 +365,9 @@ component A:
         said,
         [
             (4, built("assets/audio/${…}/${…}.wav", "assets/audio/*/*.wav").as_str()),
+            (16, built("assets/audio/${…}/${…}.wav", "assets/audio/*/*.wav").as_str()),
             (13, "\"assets/snare.wav\" is not a declared sound, so each step or `playSound` that plays it is dropped at run time and nothing sounds (the journal says `\"assets/snare.wav\" is not a declared sound`); declare it at the top level: `sound \"assets/snare.wav\"`"),
             (14, built("assets/drums/${…}.wav", "assets/drums/*.wav").as_str()),
-            (16, built("assets/audio/${…}/${…}.wav", "assets/audio/*/*.wav").as_str()),
             // A media source exempts the name it is, not the names its arguments read.
             (20, "\"assets/shared.wav\" is not a declared sound, so each step or `playSound` that plays it is dropped at run time and nothing sounds (the journal says `\"assets/shared.wav\" is not a declared sound`); declare it at the top level: `sound \"assets/shared.wav\"`"),
         ],

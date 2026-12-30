@@ -69,7 +69,8 @@ mod width;
 use required_header::Spot;
 pub(crate) use width::horizontal_flex;
 
-/// At most this many warnings from one compile, and then a line that counts the rest. A blank
+/// At most this many warnings from one compile, and then a line that counts the rest. The places
+/// of one id and message count as one, though each is a warning of its own. A blank
 /// SF Symbol's uses, `forma-unreachable` and colours that stay one scheme follow, each site
 /// briefly: a repair of the first twenty would only show the next.
 pub const MAX_WARNINGS: usize = 20;

@@ -22,7 +22,7 @@
 //! `lower-align-self-on-block`: `align-self` on a child of such a block. It places a flex or grid
 //! item, or a box that `position` takes out of the flow (CSS Box Alignment 3 §6.2).
 
-use super::width::{last, rows};
+use super::width::{from_style, last, rows, StyleIndex};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use std::collections::{BTreeMap, BTreeSet};
@@ -144,7 +144,7 @@ fn walk<'a>(
             } => {
                 let mut inner = None;
                 if let Some(all) = rows(attrs, styles) {
-                    check(tag, &all, *span, seen, out);
+                    check(tag, &all, attrs, styles, *span, seen, out);
                     if let Some(row) = last(&all, "align-self").filter(|a| a.written) {
                         let at = (row.span.source_id, row.span.line, row.span.col);
                         let parent = block.filter(|_| in_flow(&all));
@@ -211,6 +211,8 @@ fn align_self(row: &Attr, parent: &str) -> Option<LowerError> {
 fn check(
     tag: &str,
     rows: &[&Attr],
+    attrs: &[Attr],
+    styles: &[StyleDecl],
     span: Span,
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
     out: &mut Vec<LowerError>,
@@ -219,22 +221,24 @@ fn check(
         return;
     };
     let columns = multicol(rows);
-    let mut named: Vec<&str> = Vec::new();
+    let mut found: Vec<&Attr> = Vec::new();
     for a in rows.iter().filter(|a| a.written) {
         let name = a.name.as_str();
         let container = FLEX.contains(&name) || GRID.contains(&name) || BOTH.contains(&name);
         let multicol =
             columns && matches!(name, "gap" | "column-gap" | "row-gap" | "justify-content");
-        if container && !multicol && !named.contains(&name) {
-            named.push(name);
+        if container && !multicol && !found.iter().any(|a| a.name == name) {
+            found.push(a);
         }
     }
-    if named.is_empty() || !seen.insert((span.source_id, span.line, span.col, span.end_col)) {
+    if found.is_empty() || !seen.insert((span.source_id, span.line, span.col, span.end_col)) {
         return;
     }
+    let named: Vec<&str> = found.iter().map(|a| a.name.as_str()).collect();
+    let style = from_style(&found, attrs, span, &StyleIndex::Slice(styles));
     out.push(LowerError {
         id: "lower-flex-on-block",
-        message: message(tag, display, &named),
+        message: message(tag, display, &named) + &style,
         span,
     });
 }

@@ -741,7 +741,6 @@ pub(super) enum Module {
     Process,
     Unimplemented,
     TypeScript(Vec<u8>),
-    Fixed(Arc<crate::cli::RustAnswers>),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Compiled {
         library: crate::libraries::BuiltLibrary,
@@ -834,11 +833,6 @@ fn compile_module(
     build: Option<crate::cli::AppBuilder>,
     keeps_secrets: bool,
 ) -> Result<Module, String> {
-    if let Some(build) = build {
-        if let Some(answers) = (build.rust)(app, plan)? {
-            return Ok(Module::Fixed(Arc::new(answers)));
-        }
-    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some((lang, _)) = exact_library_build::detect(app)? {
         lang.check_host(exact_library_build::Host::Hostless)?;
@@ -1054,13 +1048,6 @@ fn answers(
                 &source,
                 "no app source implementation found; export the app's sources from app.ts or compiled app code (app.rs, app.c, app.swift) beside app.contract",
             ))
-        })),
-        Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
-            let key = (source, args);
-            Some(match answers.get(&key) {
-                Some(bytes) => Reply::Called(Ok(bytes.clone())),
-                None => failed(&key.0, "Missing Rust answer for these arguments"),
-            })
         })),
         Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
