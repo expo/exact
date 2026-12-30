@@ -1,6 +1,6 @@
 # Develop and build for Android
 
-By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. On macOS or Linux from a source checkout, `exact dev android` runs the app on a phone or emulator with live reload, and `exact build android` writes an APK. For a 32-bit Arm device, set `host.android.abis` to `["armeabi-v7a"]` and [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. `exact build android` writes an APK, and from a source checkout on macOS or Linux, `exact dev android` runs the app on a phone or emulator with live reload. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]` and [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
 
 ## Install the tools
 
@@ -34,7 +34,7 @@ exact dev android
 
 When you save an edit, Exact rebuilds and reinstalls the APK and restarts the app. If a save changes only compiled app code (`app.rs`, `app.c` or `app.kt`) without changing its exported sources or direct function signatures, Exact compiles only that library (`.so` for Rust or C, `.dex` for Kotlin), pushes it to the debuggable app and restarts the app at its current page without rebuilding the APK. Apps with compiled app code keep the current page across reloads; other apps reopen at their starting screen. On a check or build error, the terminal prints the message and keeps the previous install while watching for the next save.
 
-`exact dev android` starts no web server unless you press `w`; in a terminal, press `r` to force a full rebuild and reinstall, or `q` to quit. Pass `--once` to check and build the development APK for the first ABI in `host.android.abis` without a connected device or installing the app. Apple-only options (`--pick`, `--preview`, `--data-dir`, `--agent-input` and `--phone`) are refused with `android`. On Windows, or with an installed toolchain, `exact dev android` is refused: use `exact build android` and install the APK instead.
+`exact dev android` starts no web server unless you press `w`; in a terminal, press `r` to force a full rebuild and reinstall, or `q` to quit. Pass `--once` to check and build the development APK for the first ABI in `host.android.abis` without a connected device or installing the app. Options for Simulator picking, previews, macOS data folders, agent input and iPhone signing (`--pick`, `--preview`, `--data-dir`, `--agent-input`, `--phone`, `--device`, `--sign-identity`, `--provisioning-profile` and `--bundle-id`) are refused with `android`. On Windows, or with an installed toolchain, `exact dev android` is refused: use `exact build android` and install the APK instead.
 
 ## Build and install the app
 
