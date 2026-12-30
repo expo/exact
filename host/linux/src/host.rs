@@ -1006,7 +1006,6 @@ impl<
                 .take_revision_with_display(Some(&self.companion))?
                 .map(|(rev, meta)| (rev, Some(meta)))
         };
-        // A revision without a companion keeps every control.
         #[cfg(feature = "focus-groups")]
         let stops = matches!(taken, Some((_, Some(_)))).then(|| self.hold_stops());
         if let Some((revision, companion)) = taken {

@@ -177,6 +177,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     /// Before a revision is applied, read what is around each stop that it can take away.
+    /// One without a companion keeps every control and needs no call.
     pub(super) fn hold_stops(&self) -> Vec<HeldStop> {
         let focus = self.focus.and_then(|node| {
             let shown = |c: &&Control| c.node == node && !c.rect.intersect(c.clip).is_empty();
