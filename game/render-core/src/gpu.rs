@@ -18,7 +18,7 @@ pub(crate) use msaa::Msaa;
 
 pub(crate) use crate::frame::{extent, whole, Writer};
 use crate::layers::{self, LayerWrite};
-use crate::mirror::{self, Mirror};
+use crate::mirror;
 use crate::pixel::PixelHook;
 use crate::poses::{self, Poses};
 use crate::producer::{Registered, Sampled};
@@ -81,9 +81,6 @@ struct Made {
     textures: Vec<(u32, Handle<Texture>, Handle<TextureView>)>,
     samplers: Vec<(u32, Handle<Sampler>)>,
     input_sampler: Option<Handle<Sampler>>,
-    /// Each geometry's vertex buffer, and its index buffer when it has one, with
-    /// their sizes in bytes.
-    geometry: Vec<(Sized, Option<IndexBuffer>)>,
     /// Records, the draw order and payloads: each buffer, and its capacity in
     /// elements.
     buffers: [Option<(Handle<Buffer>, u32)>; 3],
@@ -107,10 +104,6 @@ type Inputs = (Handle<BindGroup>, Vec<Handle<TextureView>>);
 /// A lazy pipeline's layout, shader and whether it omits depth, until a frame
 /// draws a batch on it.
 type PendingPipeline = (Handle<PipelineLayout>, Handle<ShaderModule>, bool);
-
-/// A buffer, and its size in bytes.
-type Sized = (Handle<Buffer>, u64);
-type IndexBuffer = (Handle<Buffer>, IndexFormat, u64);
 
 /// What a frame presents to: a surface keeps its place across the textures it is
 /// given; a texture presented without one is known by its index.
@@ -536,18 +529,8 @@ impl Gpu {
                 }
                 self.made[i].groups = Some((core, own));
             }
-            for (n, g) in slot.registered.geometry.iter_mut().enumerate() {
-                let ((vertex, _), index) = self.made[i].geometry[n];
-                w.upload(vertex, 0, &mut g.vertices);
-                if let (Some(m), Some((mut buffer, format, _))) = (&mut g.indices, index) {
-                    if format == IndexFormat::Uint16 && m.stride() == 4 {
-                        w.destroy(Kind::Buffer, buffer);
-                        let size = u64::from(g.elements) * 4;
-                        buffer = self.buffer(w, size, BufferUsage::INDEX);
-                        self.made[i].geometry[n].1 = Some((buffer, IndexFormat::Uint32, size));
-                    }
-                    w.upload(buffer, 0, m);
-                }
+            for geometry in &mut slot.registered.geometry {
+                geometry.upload(self, w, usize::MAX);
             }
         }
         self.images = None;

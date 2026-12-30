@@ -63,23 +63,8 @@ impl Gpu {
         if let Some(pixel) = pixel {
             pixel.make_uniform(self, w, i, &mut entries);
         }
-        let mut geometry = Vec::with_capacity(registered.geometry.len());
-        for registered in &mut registered.geometry {
-            let mut buffer = |mirror: &mut Mirror, usage, which: usize| {
-                mirror.replay(registered.arrival.as_ref().map(|a| &a[which]));
-                let size = mirror.byte_len();
-                (self.buffer(w, size, usage), size)
-            };
-            let vertices = buffer(&mut registered.vertices, BufferUsage::VERTEX, 0);
-            let indices = registered.indices.as_mut().map(|m| {
-                let (handle, _) = buffer(m, BufferUsage::INDEX, 1);
-                let elements = u64::from(registered.elements);
-                match m.stride() {
-                    2 => (handle, IndexFormat::Uint16, elements * 2),
-                    _ => (handle, IndexFormat::Uint32, elements * 4),
-                }
-            });
-            geometry.push((vertices, indices));
+        for mesh in &mut registered.geometry {
+            mesh.allocate(self, w);
         }
         let extra = registered
             .buffers
@@ -159,7 +144,6 @@ impl Gpu {
             textures,
             samplers,
             input_sampler,
-            geometry,
             buffers: [None; 3],
             groups: None,
             inputs: None,

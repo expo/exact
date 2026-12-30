@@ -1,5 +1,6 @@
-//! A device generation uploads small immutable images with its first draw.
-//! Larger sets share one cursor and a fixed amount of staging per submission.
+//! A device generation uploads small immutable images and geometry with its
+//! first draw. Larger sets share one cursor and a fixed staging budget per
+//! submission.
 use super::*;
 use std::borrow::Cow;
 
@@ -24,11 +25,22 @@ pub(crate) struct Image {
 
 #[derive(Default)]
 pub(crate) struct Cursor {
-    pub slot: usize,
+    slot: usize,
     image: usize,
+    geometry: usize,
+    mesh_slot: usize,
     mip: u32,
     row: u32,
     offset: usize,
+    stage_images: bool,
+    stage_geometry: bool,
+    started: bool,
+}
+
+impl Cursor {
+    pub fn pending(&self, slots: usize) -> bool {
+        (self.stage_images && self.slot < slots) || (self.stage_geometry && self.mesh_slot < slots)
+    }
 }
 
 impl Image {
@@ -121,38 +133,98 @@ impl Image {
 }
 
 impl Gpu {
-    pub(crate) fn queue_images(&mut self, slots: &[Slot]) {
-        if self.images.is_some() {
+    pub(crate) fn queue_images(&mut self, slots: &mut [Slot]) {
+        if self
+            .images
+            .as_ref()
+            .is_some_and(|at| at.stage_images && at.stage_geometry)
+        {
             return;
         }
-        let mut room = IMAGE_BYTES;
-        for slot in &slots[self.made.len()..] {
+        let (mut images, mut geometry) = (0usize, 0usize);
+        for slot in &mut slots[self.made.len()..] {
             for image in &slot.registered.textures {
-                let Some(left) = room.checked_sub(image.len()) else {
-                    self.images = Some(Box::new(Cursor {
-                        slot: self.made.len(),
-                        ..Default::default()
-                    }));
-                    return;
-                };
-                room = left;
+                images = images.saturating_add(image.len());
+            }
+            for mesh in &mut slot.registered.geometry {
+                geometry = geometry.saturating_add(mesh.vertices.pending_bytes());
+                if let Some(indices) = &mut mesh.indices {
+                    geometry = geometry.saturating_add(indices.pending_bytes());
+                }
             }
         }
+        // Leave a small atlas or mesh on the draw when the other needs uploads.
+        // If only the combined set is too large, stage the geometry.
+        let stage_images = images > IMAGE_BYTES;
+        let stage_geometry = if stage_images {
+            geometry > IMAGE_BYTES
+        } else {
+            images.saturating_add(geometry) > IMAGE_BYTES
+        };
+        if !stage_images && !stage_geometry {
+            return;
+        }
+        let at = self.images.get_or_insert_with(|| {
+            Box::new(Cursor {
+                slot: self.made.len(),
+                mesh_slot: self.made.len(),
+                ..Default::default()
+            })
+        });
+        at.stage_images |= stage_images;
+        at.stage_geometry |= stage_geometry;
+    }
+
+    /// A write may widen a list even after its last chunk was submitted.
+    pub(crate) fn geometry_changed(&mut self, slots: &mut [Slot], slot: usize) {
+        if slot < self.made.len() {
+            return;
+        }
+        if let Some(at) = self.images.as_mut().filter(|at| at.stage_geometry) {
+            if slot <= at.mesh_slot {
+                at.mesh_slot = slot;
+                at.geometry = 0;
+            }
+        } else {
+            self.queue_images(slots);
+        }
+    }
+
+    pub(crate) fn must_finish_upload(&self) -> bool {
+        self.images
+            .as_ref()
+            .is_some_and(|at| at.stage_images || at.started)
     }
 
     pub(crate) fn write_images(&mut self, slots: &mut [Slot], w: &mut Writer) {
         let mut at = self.images.take().unwrap();
-        'batch: while let Some(slot) = slots.get_mut(at.slot) {
-            while let Some(image) = slot.registered.textures.get_mut(at.image) {
-                if !(image.write)(image, self, w, &mut at, IMAGE_BYTES) {
-                    break 'batch;
+        at.started = true;
+        if at.stage_images {
+            'images: while let Some(slot) = slots.get_mut(at.slot) {
+                while let Some(image) = slot.registered.textures.get_mut(at.image) {
+                    if !(image.write)(image, self, w, &mut at, IMAGE_BYTES) {
+                        break 'images;
+                    }
+                    at.image += 1;
+                    at.mip = 0;
+                    at.offset = 0;
                 }
-                at.image += 1;
-                at.mip = 0;
-                at.offset = 0;
+                at.slot += 1;
+                at.image = 0;
             }
-            at.slot += 1;
-            at.image = 0;
+        }
+        if at.stage_geometry {
+            'meshes: while let Some(slot) = slots.get_mut(at.mesh_slot) {
+                while let Some(mesh) = slot.registered.geometry.get_mut(at.geometry) {
+                    mesh.allocate(self, w);
+                    if !mesh.upload(self, w, IMAGE_BYTES) {
+                        break 'meshes;
+                    }
+                    at.geometry += 1;
+                }
+                at.mesh_slot += 1;
+                at.geometry = 0;
+            }
         }
         self.images = Some(at);
     }
@@ -163,7 +235,7 @@ impl Gpu {
         w: &mut Writer,
         image: &mut Image,
     ) -> (Handle<Texture>, Handle<TextureView>) {
-        if self.images.is_none() {
+        if image.texture.is_none() {
             let limit = w.bytes.len().saturating_add(image.len());
             (image.write)(image, self, w, &mut Cursor::default(), limit);
         }

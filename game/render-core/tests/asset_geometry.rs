@@ -8,14 +8,14 @@ use exact_gpu_device::{
 use std::{cell::RefCell, rc::Rc};
 
 type Kept = Rc<RefCell<Option<(GeometryId, PayloadId)>>>;
-struct Reserved(Kept);
+struct Reserved(Kept, u32);
 impl Producer for Reserved {
     fn register(&mut self, r: &mut Registrar<'_>) {
         r.name("reserved");
         r.look::<Sprite>();
         r.payload(16);
         let p = r.payload_record(&[0; 16]);
-        let g = r.geometry_capacity(&[VertexFormat::Float32x3], 3, 3);
+        let g = r.geometry_capacity(&[VertexFormat::Float32x3], self.1, 3);
         *self.0.borrow_mut() = Some((g, p));
         r.shader("@vertex fn v(@location(0) p:vec3f)->@builtin(position) vec4f{return vec4f(p,1);}@fragment fn f()->@location(0) vec4f{return vec4f(1);}");
         r.pipeline(Pipeline::new(Role::Color, "v", &[VertexFormat::Float32x3]).fragment("f"));
@@ -32,7 +32,7 @@ impl Producer for Reserved {
 fn capacity_is_not_uploaded_until_arrival_and_replays_afterwards() {
     let ids = Kept::default();
     let mut r = Renderer::new(Capabilities::default(), 1, 17);
-    r.add(Reserved(ids.clone()));
+    r.add(Reserved(ids.clone(), 3));
     let (g, p) = ids.borrow().unwrap();
     r.write_payload(p, &[1; 16]);
     let initial = r.upload();
@@ -64,7 +64,7 @@ fn capacity_is_not_uploaded_until_arrival_and_replays_afterwards() {
 fn a_rebuild_during_arrival_replays_only_the_ranges_that_arrived() {
     let ids = Kept::default();
     let mut r = Renderer::new(Capabilities::default(), 1, 18);
-    r.add(Reserved(ids.clone()));
+    r.add(Reserved(ids.clone(), 3));
     let (g, _) = ids.borrow().unwrap();
     r.write_vertices(g, 1, &[0; 12]);
     // The producer writes the next vertex through Records during sync.
@@ -374,5 +374,127 @@ fn the_last_vertex_survives_both_index_formats_on_the_device() {
         let mut scene = Scene::new(highest + 1, vec![highest - 2, highest - 1, highest]);
         let pixels = draw(&mut device, scene.frame(1), 0).unwrap();
         assert_eq!(pixels, vec![[255, 0, 0, 255]; 64]);
+    }
+}
+
+const LIMIT: usize = 2 << 20;
+
+#[test]
+fn bounded_replay_skips_holes_and_restarts_after_a_partial_upload() {
+    let ids = Kept::default();
+    let mut r = Renderer::new(Capabilities::default(), 1, 18);
+    r.add(Reserved(ids.clone(), 800_000));
+    let (g, _) = ids.borrow().unwrap();
+    assert!(!r.uploading_images());
+    for first in [500_000, 10, 100_010] {
+        r.write_vertices(g, first, &vec![7; 1_200_000]);
+        assert!(r.upload().bytes.len() <= LIMIT);
+    }
+    r.write_indices(g, 2, &[500_000]);
+    r.rebuild(2);
+    assert!(r.uploading_images());
+    let partial = r.upload();
+    let (old, _) = allocation(&partial, BufferUsage::VERTEX);
+    assert_eq!(writes(&partial, old)[0].0, 120);
+    assert!(partial.bytes.len() <= LIMIT);
+    r.rebuild(3);
+    let first = r.upload();
+    let (vertex, _) = allocation(&first, BufferUsage::VERTEX);
+    assert_eq!(vertex.generation, 3);
+    assert_eq!(writes(&first, vertex), [(120, first.bytes.as_slice())]);
+    assert_eq!(first.bytes.len(), LIMIT / 12 * 12);
+    assert!(first.bytes.iter().all(|&b| b == 7));
+    r.write_vertices(g, 10, &[9; 12]);
+    let next = r.upload();
+    assert!(next.bytes.len() <= LIMIT);
+    let remaining = writes(&next, vertex);
+    assert_eq!(remaining[0], (120, &[9; 12][..]));
+    assert_eq!(remaining[1].0, 120 + first.bytes.len() as u64);
+    assert_eq!(remaining[1].1.len() + first.bytes.len(), 2_400_000);
+    assert_eq!(
+        (remaining[2].0, remaining[2].1.len()),
+        (6_000_000, 1_200_000)
+    );
+    let (index, _) = allocation(&first, BufferUsage::INDEX);
+    assert_eq!(writes(&next, index), [(8, &500_000u32.to_le_bytes()[..])]);
+    assert!(!r.uploading_images());
+}
+
+#[test]
+fn bounded_widening_replaces_even_a_finished_list_before_draw() {
+    for finish in [false, true] {
+        let mut scene = Scene::new(65_537, vec![1; 1_048_577]);
+        let id = scene.geometry();
+        let first = scene.renderer.upload();
+        let (narrow, _) = allocation(&first, BufferUsage::INDEX);
+        assert_eq!(first.bytes.len(), LIMIT);
+        if finish {
+            let tail = scene.renderer.upload();
+            assert_eq!(&tail.bytes[tail.bytes.len() - 4..], &[1, 0, 0, 0]);
+            assert!(!scene.renderer.uploading_images());
+        }
+        scene.renderer.write_indices(id, 1, &[65_536]);
+        assert!(scene.renderer.uploading_images());
+        let start = scene.renderer.upload();
+        let (wide, size) = allocation(&start, BufferUsage::INDEX);
+        assert_eq!(size, 4_194_308);
+        assert!(start
+            .commands
+            .iter()
+            .any(|c| matches!(c, Command::Destroy(Kind::Buffer, h) if h.index == narrow.index)));
+        assert_eq!(
+            &start.bytes[..12],
+            [1u32, 65_536, 1].map(u32::to_le_bytes).as_flattened()
+        );
+        let mut offset = 0;
+        for frame in [start, scene.renderer.upload(), scene.renderer.upload()] {
+            let runs = writes(&frame, wide);
+            assert_eq!(runs, [(offset, frame.bytes.as_slice())]);
+            assert!(frame.bytes.len() <= LIMIT);
+            offset += frame.bytes.len() as u64;
+        }
+        assert_eq!(offset, size);
+        assert!(!scene.renderer.uploading_images());
+        assert_eq!(
+            indices(&scene.frame(1)),
+            (IndexFormat::Uint32, size, vec![])
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "Renderer::upload")]
+fn seeded_draw_partway_through_bounded_geometry_is_refused() {
+    let mut scene = Scene::new(300_000, vec![0, 1, 2]);
+    scene.renderer.upload();
+    scene.frame(1);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn bounded_uploads_draw_the_last_triangle_after_loss() {
+    use crate::common::device::{attach, draw, open, submit};
+    let Some(mut device) = open("bounded geometry") else {
+        return;
+    };
+    let mut scene = Scene::new(300_000, vec![299_997, 299_998, 299_999]);
+    for generation in 1..=2 {
+        if generation == 2 {
+            device.simulate_loss();
+            device.recover().unwrap();
+            scene.renderer.rebuild(2);
+        }
+        attach(&mut device, 0, [8, 8]).unwrap();
+        for expected in [LIMIT, 2_400_012 - LIMIT] {
+            let frame = scene.renderer.upload();
+            assert_eq!(frame.bytes.len(), expected);
+            submit(&mut device, &frame).unwrap();
+        }
+        let picture = scene.frame(generation);
+        assert!(picture.bytes.len() < LIMIT);
+        assert_eq!(
+            draw(&mut device, picture, 0).unwrap(),
+            vec![[255, 0, 0, 255]; 64]
+        );
     }
 }

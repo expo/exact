@@ -322,6 +322,7 @@ impl Renderer {
         }
         let marked = m.set_slice(first, bytes);
         g.remember(0, first, (bytes.len() / stride) as u32);
+        self.gpu.geometry_changed(&mut self.slots, id.1 as usize);
         self.counters.bytes_uploaded += marked;
         self.gpu.external = true;
         self.epoch += 1;
@@ -333,6 +334,7 @@ impl Renderer {
         let g = self.asset_geometry(id);
         let marked = g.write_indices(first, values);
         g.remember(1, first, values.len() as u32);
+        self.gpu.geometry_changed(&mut self.slots, id.1 as usize);
         self.counters.bytes_uploaded += marked;
         self.gpu.external = true;
         self.epoch += 1;

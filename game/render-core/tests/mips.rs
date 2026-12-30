@@ -722,3 +722,46 @@ fn one_more_pixel_moves_the_whole_set_to_uploads() {
     assert_eq!(renderer.upload().bytes, [1, 2, 3, 4]);
     assert!(!renderer.uploading_images());
 }
+
+#[test]
+fn bounded_geometry_counts_images_and_index_padding_at_the_threshold() {
+    let exact = atlas(|r| {
+        r.texture(1, [1, 1], vec![0; 4]);
+        r.geometry(
+            &[VertexFormat::Float32],
+            vec![0; (2 << 20) - 8],
+            Some(vec![0]),
+        );
+    });
+    assert!(!exact.uploading_images());
+    let mut over = atlas(|r| {
+        r.texture(1, [1, 1], vec![0; 4]);
+        r.geometry(
+            &[VertexFormat::Float32],
+            vec![0; (2 << 20) - 4],
+            Some(vec![0]),
+        );
+    });
+    assert!(over.uploading_images());
+    assert_eq!(over.upload().bytes.len(), 2 << 20);
+    assert!(!over.uploading_images());
+}
+
+#[test]
+fn bounded_uploads_share_the_last_image_frame_across_producers() {
+    const LIMIT: usize = 2 << 20;
+    let mut renderer = atlas(|r| {
+        r.texture_rows(1, [1024, 513], |_, row| row.fill(5));
+    });
+    renderer.add(Atlas(|r| {
+        r.geometry(&[VertexFormat::Float32], vec![7; LIMIT + 4], None);
+    }));
+    let first = renderer.upload();
+    assert_eq!(first.bytes.len(), LIMIT);
+    let mixed = renderer.upload();
+    assert_eq!(mixed.bytes.len(), LIMIT);
+    assert!(mixed.bytes[..4096].iter().all(|&b| b == 5));
+    assert!(mixed.bytes[4096..].iter().all(|&b| b == 7));
+    assert_eq!(renderer.upload().bytes, [7; 4100]);
+    assert!(!renderer.uploading_images());
+}

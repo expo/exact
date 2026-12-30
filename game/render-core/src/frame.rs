@@ -227,11 +227,13 @@ impl Renderer {
     /// The host supplies a render attachment of the view's pixel size in
     /// [`Renderer::target_format`]. Before drawing, submit [`Self::upload`]
     /// while [`Self::uploading_images`] is true, including after a rebuild.
+    /// A host that skips uploads can still draw large geometry inline when
+    /// the images fit. Once uploads start, finish them before drawing.
     ///
     /// # Panics
     /// When the simulation presented or the view ran since the last sync, when
     /// `phase` is outside `0..=1`, the view has no size or no camera, or
-    /// immutable image uploads remain.
+    /// a required upload is unfinished.
     pub fn frame(&mut self, sim: &Sim, view: &View, phase: f32, target: PresentTarget) -> Frame {
         if let Some((_, hooks)) = self.post {
             (hooks.frame)(self, sim, view, phase, target)
@@ -302,7 +304,7 @@ impl Renderer {
         lit: bool,
     ) -> Frame {
         assert!(
-            !self.uploading_images(),
+            !self.uploading_images() || !self.gpu.must_finish_upload(),
             "submit Renderer::upload while Renderer::uploading_images before drawing"
         );
         let passes = if FIXED { &SCHEDULE } else { passes };
@@ -758,7 +760,9 @@ impl Renderer {
                 for plan in &planned[n] {
                     let store = &self.slots[plan.producer].store;
                     let clip_hooks = store.clip_hooks;
-                    let mut emit = self.gpu.emit(&mut w, id.0, plan.producer, now, alternate);
+                    let mut emit =
+                        self.gpu
+                            .emit(&mut w, id.0, &self.slots[plan.producer], now, alternate);
                     let mut current_clip = 0u16;
                     for batch in &plan.batches {
                         if let Some(hooks) = clip_hooks.filter(|_| !batch.clips.is_empty()) {
