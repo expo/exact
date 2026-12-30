@@ -16,15 +16,20 @@ extension UserDefaults {
 /// Each expanded split selects the link to the first page of its detail stack.
 @MainActor final class MacSidebarLists {
   private var sizeObservation: NSKeyValueObservation?
+  fileprivate private(set) var size: NSTableView.RowSizeStyle?
 
   fileprivate func sizeBits(_ host: SessionView) -> UInt32 {
     let defaults = UserDefaults.standard
     if sizeObservation == nil {
       sizeObservation = defaults.observe(\.NSTableViewDefaultSizeMode) { [weak host] _, _ in
-        DispatchQueue.main.async { host?.needsLayout = true }
+        DispatchQueue.main.async {
+          guard let host, !host.retired else { return }
+          host.needsLayout = true
+        }
       }
     }
-    switch NSTableView.RowSizeStyle(rawValue: defaults.NSTableViewDefaultSizeMode) {
+    size = NSTableView.RowSizeStyle(rawValue: defaults.NSTableViewDefaultSizeMode)
+    switch size {
     case .small: return 1 << 27
     case .large: return 1 << 29
     default: return 0
@@ -75,6 +80,7 @@ extension UserDefaults {
   }
 
   func clear() {
+    sizeObservation = nil
     untrack()
     for column in columns.values { column.clear() }
     columns.removeAll()
@@ -163,6 +169,7 @@ extension UserDefaults {
 @MainActor final class MacSidebarColumn {
   private(set) var rows: [UInt32] = []
   private var selected: UInt32?
+  private var displayedSize: NSTableView.RowSizeStyle?
   /// The row that a key pressed last. The engine may still owe the revision that selects it.
   private var pressed: (row: UInt32, time: TimeInterval)?
   fileprivate private(set) var inWindow = false
@@ -226,7 +233,18 @@ extension UserDefaults {
     let next = matches.count == 1 ? matches.first : nil
     if next != selected { pressed = nil }
     selected = next
-    mark(next.flatMap { host.views[$0] as? SceneControlView }, scroll)
+    let row = next.flatMap { host.views[$0] as? SceneControlView }
+    // A fixed-height row can move when earlier rows or sections grow.
+    if displayedSize != host.sidebarLists.size, let row, plate.row === row {
+      DispatchQueue.main.async { [weak self, weak scroll, weak row] in
+        guard let scroll, let row, self?.plate.row === row,
+          let target = scroll.sidebarTarget(row)
+        else { return }
+        scroll.revealPosition(target)
+      }
+    }
+    displayedSize = host.sidebarLists.size
+    mark(row, scroll)
   }
 
   private func mark(_ row: SceneControlView?, _ scroll: SceneScrollView?) {
@@ -237,16 +255,9 @@ extension UserDefaults {
       return
     }
     if !row.isAccessibilitySelected() { row.setAccessibilitySelected(true) }
-    let resized = plate.row === row && plate.frame.height != row.frame.height
     plate.follow(row, scroll?.flippedDoc)
     if plate.superview !== card { card.addSubview(plate, positioned: .below, relativeTo: nil) }
     if plate.frame != row.frame { plate.frame = row.frame }
-    if resized, let scroll {
-      DispatchQueue.main.async { [weak self, weak scroll, weak row] in
-        guard let scroll, let row, self?.plate.row === row else { return }
-        scroll.revealSidebarRow(row)
-      }
-    }
   }
 
   func typedText(_ event: NSEvent) -> String? {

@@ -137,7 +137,7 @@ extension FlippedDocumentView {
       let flags = event.modifierFlags
       if let sidebar {
         guard let row = sidebar.move(host, event: event, text: text) else { return }
-        scroll.revealSidebarRow(row)
+        if let target = scroll.sidebarTarget(row) { show(target.y) }
         return
       }
       move(
@@ -162,7 +162,7 @@ extension FlippedDocumentView {
 }
 
 extension SceneScrollView {
-  func revealSidebarRow(_ row: NSView) {
+  func sidebarTarget(_ row: NSView) -> CGPoint? {
     let clip = contentView
     let frame = row.convert(row.bounds, to: clip)
     let top = clip.bounds.minY + clip.contentInsets.top
@@ -170,10 +170,6 @@ extension SceneScrollView {
     let delta = frame.minY < top ? frame.minY - top : max(0, frame.maxY - bottom)
     let at = clip.scrollPosition
     let target = min(clip.scrollRange.height, max(0, at.y + delta))
-    guard target != at.y else { return }
-    MacScrollDrag.arm(self)
-    MacScrollDrag.moved(self)
-    revealPosition(CGPoint(x: at.x, y: target))
-    MacScrollDrag.finish(self)
+    return target == at.y ? nil : CGPoint(x: at.x, y: target)
   }
 }

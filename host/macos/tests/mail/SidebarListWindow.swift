@@ -3,6 +3,7 @@ extension ExactMacAppDelegate {
     let defaults = UserDefaults.standard
     let keyName = "NSTableViewDefaultSizeMode"
     defaults.set(2, forKey: keyName)
+    defer { defaults.removeObject(forKey: keyName) }
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("missing window or wrong engine")
@@ -238,6 +239,15 @@ extension ExactMacAppDelegate {
         - clip.contentInsets.bottom,
       "Trees below the fold")
 
+    func gestures() -> String {
+      let id = host.testIds.first { $0.value == "gestures" }?.key
+      return id.flatMap { host.snapshot?.text($0) } ?? ""
+    }
+    // Wait for the worker to finish the keyboard scroll before counting its events.
+    press("scheme")
+    until("keyboard scroll delivered") { darkScheme() }
+    let before = gestures()
+    check(before.contains("SE"), "missing keyboard scroll")
     for (mode, height, icon, font): (Int, CGFloat, CGFloat, CGFloat) in [
       (1, 25, 14, 11), (3, 40, 20, 15), (2, 32, 16, 13),
     ] {
@@ -252,6 +262,29 @@ extension ExactMacAppDelegate {
       let title = view("title-23") as? SceneTextView
       check(title?.label?.font.pointSize == font, "title at size \(mode)")
     }
+
+    press("scheme")
+    until("light again") { !darkScheme() }
+    check(gestures() == before, "resize sent a drag: \(before) to \(gestures())")
+
+    // Place the fixed-height link at the bottom, then grow the rows above it.
+    key(.home, 115)
+    stamp += 2
+    send("t", 17)
+    until("Travel") { selects(22) }
+    func travel() -> NSRect { row(22).convert(row(22).bounds, to: clip) }
+    check(
+      travel().height == 52 && travel().maxY == clip.bounds.maxY - clip.contentInsets.bottom,
+      "Travel at the lower inset")
+    defaults.set(3, forKey: keyName)
+    until("Travel after the rows above it grow") {
+      selects(22) && row(23).frame.height == 40 && travel().height == 52
+        && travel().maxY <= clip.bounds.maxY - clip.contentInsets.bottom
+    }
+    defaults.set(2, forKey: keyName)
+    until("medium again") { row(23).frame.height == 32 }
+    down()
+    until("last row again") { selects(23) }
 
     // The action opens a sheet and leaves the destination in place.
     let offset = clip.bounds.minY
@@ -306,5 +339,11 @@ extension ExactMacAppDelegate {
     host.teardownForTermination()
     check(effects(host, .sidebar).isEmpty && effects(host, .selection).isEmpty, "retired list")
     check(!row(23).isAccessibilitySelected(), "retired selection")
+    host.needsLayout = false
+    defaults.set(1, forKey: keyName)
+    var woke: Bool?
+    DispatchQueue.main.async { woke = host.needsLayout }
+    until("retired preference") { woke != nil }
+    check(woke == false, "a sidebar preference woke the retired view")
   }
 }

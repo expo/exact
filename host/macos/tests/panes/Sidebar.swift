@@ -87,6 +87,9 @@ extension ExactMacAppDelegate {
     window.makeKeyAndOrderFront(nil)
     if !window.isKeyWindow { window.becomeKey() }
     expect(host.isWindowKey && matches(), report())
+    let size = UserDefaults.standard.integer(forKey: "NSTableViewDefaultSizeMode")
+    let heights: [Int: CGFloat] = [1: 25, 2: 32, 3: 40]
+    expect(selection(other)?.height == heights[size], "size \(size) " + report())
     let count = first(host, SceneTextView.self) { $0.label?.text == "42" }
     expect(count != nil, "missing count")
     let badge = box(count!)

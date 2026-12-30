@@ -687,7 +687,7 @@ fn compile_call(
     }
     if matches!(name, "@sidebarSmall" | "@sidebarLarge") {
         let plan = l.b.plan();
-        let key = "@sidebarSize";
+        let key = exact_plan::Plan::SIDEBAR_SIZE;
         let id = if let Some(index) = plan.resources.iter().position(|r| plan.str(r.name) == key) {
             exact_plan::ResourcesId(index as u32)
         } else {
