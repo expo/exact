@@ -1243,6 +1243,15 @@ fn classify_plan(
         );
     }
     let core = template.engine == "core";
+    if !core {
+        for name in exact_core_plan::music_without_host(plan) {
+            contract_reason(
+                reasons,
+                "music_unlinked",
+                format!("Remove `{name}` from the Contract. The simulator host cannot run it."),
+            );
+        }
+    }
     let linked = |package, symbol| !core || template.supports_surface(package, symbol);
     if template.has_vector_reader() && crate::vectors::needed(plan) {
         if let Err(err) = crate::vectors::bake(plan) {
@@ -1274,11 +1283,11 @@ fn classify_plan(
             "Build from source to measure a select or checkbox before layout.",
         );
     }
-    if crate::kinds::date_button(plan) {
+    if !template.date_metrics && crate::kinds::date_button(plan) {
         contract_reason(
             reasons,
             "date_metrics_required",
-            "Build from source to measure the localized date button before layout.",
+            "This host lacks localized date button measurements. Update the iOS host pack or build from source.",
         );
     }
     if exact_core_plan::needs_button_metrics(plan) {

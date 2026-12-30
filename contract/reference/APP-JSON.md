@@ -1252,7 +1252,6 @@ opens those types.
 
 For a Mac reader, declare `read "/read" Reader` in `routes` and add these keys to
 `app.json`. Listing `macos` under `host` includes it in `exact check` without a target.
-Registration alone does not deliver the book to the window.
 
 ```json
 {
@@ -1266,6 +1265,15 @@ Registration alone does not deliver the book to the window.
 Each action must be a local route path without a query or fragment. A Mac viewer can also
 register `application/pdf` with `.pdf`, `text/plain` with `.txt` and `text/markdown` with `.md`.
 A workspace already edits plain text and Markdown. Give each type one handler.
+
+In a standalone Mac app, opening two matching files from Finder opens two windows
+at the action route, even when the app starts with that selection. Finder can list
+the app under Open With. To use a double-click, choose it as the default viewer.
+The route gets no file path. Without a Swift call that reads the file, the app
+opens the route after checking that the file is readable. A Swift provider can
+read a private snapshot for its window. Closing the window releases that
+snapshot and leaves the originals alone. The window title is the file name until
+the page sets one with `head title`.
 
 In a Swift module with `requires fs.read`, a call can use
 `try await self.context.readLaunchFile(context, offset: 0, count: 4096)`.
@@ -1311,6 +1319,8 @@ Unnamed windows do not save their frames. The main window saves its frame only i
 For an edge-to-edge picture, set `trafficLights` to `false` in `host.macos.window`. The window keeps its menu bar, resize edges and keyboard shortcuts. Set `app-region="drag"` on a strip so the person can move it. Put the strip in every window view, outside any conditional that could leave the window without one. Hiding the buttons also hides the title, so `hiddenTitle: true` adds nothing. The window buttons are visible by default.
 
 If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size. [`app-region="drag"`](../../docs/site/pages/windows.md#move-a-small-window-by-its-empty-space) lets a person move a window by the empty space below its title bar too.
+
+For a `fullscreen` route that draws its own controls, set `navigationBar="none"` on the page’s outer element. In that window the empty toolbar goes away. The window buttons stay visible. With `viewport-fit="cover"`, use `env(safe-area-inset-top)` to keep controls below them. Back restores the previous toolbar and inset.
 
 To match the page before the first scene appears, set `background` in the same object. Supply both colors in `#rrggbb` form, for example `"background": {"light": "#f8fafc", "dark": "#0f172a"}`. The color follows the window's appearance. Omit `background` for the system window color.
 
