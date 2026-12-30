@@ -113,6 +113,8 @@ component A:
 ```text
 `…` expands past the limit of … ….
 `…` expands to … …. The limit is ….
+`…` expands to … …. With the actions before it that expand past …, that makes …. The limit is ….
+`…` holds … …. The limit is ….
 ```
 
 ### `syntax-call-target`

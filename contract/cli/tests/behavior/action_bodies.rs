@@ -823,3 +823,77 @@ fn a_saved_event_keeps_the_fields_that_a_called_action_reads() {
         );
     }
 }
+
+/// `run` calls the 60 statements of `move` from each arm.
+fn dispatcher(arms: usize, component: &str, first: &str) -> String {
+    let steps: String = (1..59)
+        .map(|i| format!("    let v{i} = v{} + 1\n", i - 1))
+        .collect();
+    let arms: String = (1..=arms)
+        .map(|i| format!("    if k == \"c{i}\":\n      move({i})\n"))
+        .collect();
+    format!("component {component}:\n  state n = 0\n  action move(v0: number):\n{first}{steps}    n = v58\n  action run(k: string):\n{arms}  view:\n    column keydown=run testId=\"keys\":\n      text `${{n}}`\n")
+}
+
+fn key(runner: &mut Runner, at: usize, name: &str) {
+    let node = runner.kernel().find_by_test_id("keys")[at];
+    let view = runner.kernel().node_by_key(node).unwrap().id;
+    runner.dispatch(view, Event::key(name)).unwrap();
+}
+
+#[test]
+fn an_action_can_call_a_large_shared_one_from_many_arms() {
+    // The copies would be 1,240 and 6,200 statements.
+    let sizes = [2, 20, 100].map(|arms| {
+        let plan = contract::compile(&dispatcher(arms, "App", "")).unwrap();
+        let bytes = plan.encode().len();
+        let mut runner = boot(plan);
+        for arm in [arms, 1] {
+            key(&mut runner, 0, &format!("c{arm}"));
+            assert_eq!(runner.slot("n"), Some(&Value::Number(arm as f64 + 58.)));
+        }
+        bytes
+    });
+    let arm = (sizes[2] - sizes[1]) / 80;
+    assert!(arm < 50, "each arm holds a copy: {sizes:?}");
+
+    // One use or two: each instance has its own state.
+    for uses in [1, 2] {
+        let child = dispatcher(20, "Pad", "");
+        let source = format!(
+            "component App:\n  view:\n    column:\n{}{child}",
+            "      Pad()\n".repeat(uses)
+        );
+        let mut runner = boot(contract::compile(&source).unwrap());
+        key(&mut runner, uses - 1, "c20");
+        assert_eq!(runner.slot(&format!("n#{uses}")), Some(&Value::Number(78.)));
+    }
+}
+
+#[test]
+fn a_call_that_is_copied_counts_every_statement() {
+    let haptic = "    haptic(\"success\")\n";
+    contract::compile(&dispatcher(16, "App", haptic)).unwrap();
+    let error = contract::compile(&dispatcher(20, "App", haptic)).unwrap_err();
+    assert_eq!(error.id, "syntax-call-size");
+    assert_eq!(error.message, "`run` holds 1240 statements. The limit is 1024. The 20 calls to `move` add 60 each. Select the argument with `match` and call `move` once when a case matches. A call to an action of at least 16 statements that only writes state counts as one.");
+
+    // Updates of one record merge into the caller, which opens the calls that make them.
+    let steps: String = (0..60).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let [mut shape, mut state, mut actions, mut calls] = [const { String::new() }; 4];
+    for i in 0..20 {
+        shape = format!("{shape}  f{i}: number,\n");
+        state = format!("{state}{}f{i}=0", if i == 0 { "" } else { ", " });
+        actions = format!("{actions}  action set{i}:\n{steps}    r = r with {{ f{i}: 1 }}\n");
+        calls = format!("{calls}    set{i}()\n");
+    }
+    let source = format!(
+        "type R = {{\n{shape}}}\ncomponent App:\n  state r = R({state})\n{actions}  action go:\n{calls}  view:\n    button \"Go\" press=go\n"
+    );
+    let error = contract::compile(&source).unwrap_err();
+    assert_eq!(error.id, "syntax-call-size", "{error}");
+    assert!(
+        error.message.contains("Update the record in one place."),
+        "{error}"
+    );
+}

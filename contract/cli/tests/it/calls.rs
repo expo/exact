@@ -815,25 +815,26 @@ fn each_call_refusal_says_what_to_write() {
 
 #[test]
 fn an_action_that_grows_past_the_bound_is_refused_before_it_is_built() {
-    // Each action calls the next twice: 2^12 copies of the last, were they
-    // built.
-    let mut src = String::from("component App\n  state n = 0\n  action a12\n    n = n + 1\n");
-    for i in (0..12).rev() {
-        src += &format!("  action a{i}\n    a{}()\n    a{}()\n", i + 1, i + 1);
-    }
-    src += "  view\n    button press=a0 testId=\"go\"\n      text \"go\"\n";
-    // `a3` is the first, in declaration order, whose expansion passes the
-    // bound: it would hold 1,534 statements (`a4`'s 766, twice, and its two
-    // calls).
-    let errors =
-        contract::compile_path_source_all(std::path::Path::new("app.contract"), &src, false)
+    // Each action calls the next twice, so the first holds 2^levels copies of
+    // the last. No machine could build the 60 levels.
+    for levels in [12, 60] {
+        let mut src = format!("component App\n  state n = 0\n  action a{levels}\n    n = n + 1\n");
+        for i in (0..levels).rev() {
+            src += &format!("  action a{i}\n    a{0}()\n    a{0}()\n", i + 1);
+        }
+        src += "  view\n    button press=a0 testId=\"go\"\n      text \"go\"\n";
+        let path = std::path::Path::new("app.contract");
+        let errors = contract::compile_path_source_all(path, &src, false)
             .err()
             .unwrap();
-    let [error] = errors.as_slice() else {
-        panic!("expected one expansion refusal, got {}", errors.len());
-    };
-    assert_eq!(error.id, "syntax-call-size");
-    assert_eq!(error.message, "`a3` expands to 1534 statements. The limit is 1024. The 2 calls to `a4` add 766 each. Call `a4` from fewer places or shorten its body.");
+        let [error] = errors.as_slice() else {
+            panic!("expected one expansion refusal, got {}", errors.len());
+        };
+        assert_eq!(error.id, "syntax-call-size");
+        // The three actions before it hold 1,534, 3,070 and 6,142.
+        let (over, next) = (levels - 12, levels - 11);
+        assert_eq!(error.message, format!("`a{over}` expands to 12286 statements. With the actions before it that expand past 1024, that makes 23032. The limit is 16384. The 2 calls to `a{next}` add 6142 each. Call `a{next}` from fewer places or shorten its body."));
+    }
 }
 
 #[test]

@@ -1332,3 +1332,42 @@ fn a_shared_action_reads_the_time_of_the_task_that_calls_it() {
     );
     assert!(js.contains(",$stores,$clockAt)"), "{js}");
 }
+
+#[test]
+fn a_large_action_called_from_many_arms_is_in_the_page_once() {
+    let app = r#"{"app":{"name":"Keys","id":"dev.example.keys"}}"#;
+    let steps: String = (1..60)
+        .map(|i| format!("    let v{i} = v{} + 1\n", i - 1))
+        .collect();
+    let arms: String = (1..=20)
+        .map(|i| format!("    if k == \"c{i}\":\n      move({i})\n"))
+        .collect();
+    let page = component_page(
+        app,
+        &format!(
+            r#"component App:
+  state n = 0
+  action move(v0: number):
+{steps}    if n < v59:
+      n = v59
+  action run(k: string):
+{arms}  view:
+    column:
+      button "First" press=run("c1")
+      button "Last" press=run("c20")
+      text `${{n}}`
+"#
+        ),
+    );
+    let js = extract_scripts(&page);
+    assert_eq!(js.matches("function _a0(").count(), 1, "{js}");
+    super::component_dom::run(
+        &js,
+        r#"
+buttons(root)[0].onclick(ev());
+if (!walk(root).includes('60')) throw Error(walk(root));
+buttons(root)[1].onclick(ev());
+if (!walk(root).includes('79')) throw Error(walk(root));
+"#,
+    );
+}

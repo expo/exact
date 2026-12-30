@@ -910,11 +910,11 @@ fn an_oversized_dispatcher_is_explained_before_any_body_is_copied() {
     let mut src = String::from("component App\n  state n = 0\n  action move(by: number)\n");
     src += &"    n = by\n".repeat(61);
     src += "  action run(k: string)\n";
-    for i in 1..=20 {
+    for i in 1..=300 {
         src += &format!("    if k == \"c{i}\"\n      move({i})\n");
     }
     src += "  view\n    column keydown=run\n      text `${n}`\n";
-    let overlapping = src.replace("\"c20\"", "\"c1\"");
+    let overlapping = src.replace("\"c300\"", "\"c1\"");
     for (source, dispatcher) in [(&src, true), (&overlapping, false)] {
         let file = crate::parse(source).unwrap();
         let (out, errors) = super::calls::expand_file(&file);
@@ -925,10 +925,10 @@ fn an_oversized_dispatcher_is_explained_before_any_body_is_copied() {
         assert_eq!(error.id, "syntax-call-size");
         assert_eq!(
             source.lines().nth(error.span.line as usize - 1),
-            Some("      move(17)")
+            Some("      move(7)")
         );
-        assert!(error.message.contains("1260 statements"), "{error:?}");
-        assert!(error.message.contains("20 calls to `move`"), "{error:?}");
+        assert!(error.message.contains("18900 statements"), "{error:?}");
+        assert!(error.message.contains("300 calls to `move`"), "{error:?}");
         assert_eq!(error.message.contains("`match`"), dispatcher, "{error:?}");
     }
 }
@@ -1091,11 +1091,9 @@ fn nested_calls_explain_the_exhausted_action_budget() {
 "#
         );
         let file = crate::parse(&source).unwrap();
-        let (out, errors) = super::calls::expand_file(&file);
-        assert!(matches!(out, std::borrow::Cow::Borrowed(_)));
-        let [error] = errors.as_slice() else {
-            panic!("{errors:?}");
-        };
+        let (out, mut errors) = super::calls::expand_file(&file);
+        let held = || super::calls::oversized(&out.components[0].actions, 0, |_| false);
+        let error = errors.pop().or_else(held).unwrap();
         assert_eq!(error.id, "syntax-call-size");
         assert_eq!(
             source.lines().nth(error.span.line as usize - 1),

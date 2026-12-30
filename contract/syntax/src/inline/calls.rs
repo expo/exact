@@ -22,8 +22,9 @@
 //!
 //! A call's body is closed over its caller's names: only the arguments,
 //! and the parameters' `let`s that bind them, are the caller's expressions.
-//! Cycles are refused (D4), and so is a body that grows past [`LIMIT`]
-//! statements or generated argument bindings, before expansion copies any body.
+//! Cycles are refused (D4), and so is expansion past [`WORK`], before it
+//! copies any body. Lowering stores the body of some calls once. It counts
+//! what each action still holds against [`LIMIT`] ([`oversized`]).
 
 use super::subst::{subst_command_arg, subst_expr, subst_outcome_subject, subst_stmts, Subst};
 use crate::ast::{Action, BinOp, Component, Expr, File, ShapeDecl, Stmt, NOOP};
@@ -37,8 +38,15 @@ use std::collections::{BTreeMap, BTreeSet};
 /// [`Stmt::Call`] with no body yet.
 pub const MARK: &str = "@call:";
 
-/// The independent bounds on statements and generated bindings (LLP 1268.000).
+/// The independent bounds on the statements and generated bindings that one
+/// action holds in the plan (LLP 1268.000).
 pub const LIMIT: usize = 1024;
+
+/// The bound on what the analyses read: the actions of one pass that expand
+/// past [`LIMIT`] hold at most this many statements, and as many bindings,
+/// together. Each link of a chain past [`LIMIT`] counts, so this also bounds
+/// how deep calls nest.
+pub const WORK: usize = 16 * LIMIT;
 
 /// The prefix of a lifted action's capture parameters (`inline.rs`).
 const CAPTURE: &str = "@capture:";
@@ -47,13 +55,22 @@ const CAPTURE: &str = "@capture:";
 /// leading parameter locals include captures and curried arguments, just
 /// like the full argument vector used to build them (LLP 1268.000).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Cost {
-    statements: usize,
-    bindings: usize,
+pub struct Cost {
+    /// Authored statements, each call one of them.
+    pub statements: usize,
+    /// Generated parameter bindings.
+    pub bindings: usize,
 }
 
 impl Cost {
-    fn charge(&mut self, body: &[Stmt], visit: &mut impl FnMut(&Stmt)) {
+    /// Whether one action may hold this much.
+    pub fn fits(self) -> bool {
+        self.statements <= LIMIT && self.bindings <= LIMIT
+    }
+
+    /// Add `body`. `visit` sees every call and returns whether it accounts
+    /// for the callee's statements itself.
+    fn charge(&mut self, body: &[Stmt], visit: &mut impl FnMut(&Stmt) -> bool) {
         self.statements += body.len();
         for stmt in body {
             match stmt {
@@ -72,16 +89,25 @@ impl Cost {
                         self.charge(&arm.body, visit);
                     }
                 }
-                Stmt::Call { args, body, .. } if !body.is_empty() => {
+                Stmt::Command { .. } => {
+                    visit(stmt);
+                }
+                Stmt::Call { args, body, .. } if !visit(stmt) => {
                     let bindings = args.len().min(body.len());
                     self.bindings += bindings;
                     self.charge(&body[bindings..], visit);
                 }
-                Stmt::Command { .. } | Stmt::Call { .. } => visit(stmt),
                 _ => {}
             }
         }
     }
+}
+
+/// What `body` holds with every call expanded.
+pub fn cost(body: &[Stmt]) -> Cost {
+    let mut cost = Cost::default();
+    cost.charge(body, &mut |_| false);
+    cost
 }
 
 /// The statements executed in sequence after hygiene, including each
@@ -184,8 +210,7 @@ pub fn field_choice(stmt: &Stmt, is_slot: impl Fn(&str) -> bool) -> Option<Stmt>
 
 /// Every statement node in `body`, including generated argument bindings.
 pub fn size(body: &[Stmt]) -> usize {
-    let mut cost = Cost::default();
-    cost.charge(body, &mut |_| {});
+    let cost = cost(body);
     cost.statements + cost.bindings
 }
 
@@ -362,7 +387,7 @@ fn expand_calls(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
     for (ci, c) in file.components.iter().enumerate() {
         let mut own = |s: &Stmt| matches!(s, Stmt::Command { name, .. } if calls_own(c, name));
         if c.actions.iter().any(|a| any_call(&a.body, &mut own)) {
-            match Cx::checked(&c.actions, true, file, &records) {
+            match Cx::checked(&c.actions, Calls::Local, file, &records) {
                 Ok(cx) => checked.push((ci, cx)),
                 Err(error) => return (Cow::Borrowed(file), vec![error]),
             }
@@ -394,7 +419,7 @@ pub(super) fn resolve(
         curried_args.clear();
         return;
     }
-    let mut cx = match Cx::checked(actions, false, file, records) {
+    let mut cx = match Cx::checked(actions, Calls::Marked, file, records) {
         Ok(cx) => cx,
         Err(error) => {
             errors.push(error);
@@ -408,6 +433,35 @@ pub(super) fn resolve(
     for (ai, body) in bodies {
         actions[ai].body = body;
     }
+}
+
+/// The refusal of the expanded action at `root`, which holds more than
+/// [`LIMIT`] after lowering stored the bodies of the calls `shared` accepts once.
+/// `None` if the calls and statements of the source do not explain the excess.
+pub fn oversized(
+    actions: &[Action],
+    root: usize,
+    shared: impl Fn(&Stmt) -> bool,
+) -> Option<SyntaxError> {
+    let records = BTreeSet::new();
+    let mut cx = Cx::new(actions, Calls::Expanded, &records);
+    for action in actions {
+        let mut budget = Budget::default();
+        let mut bindings = 0;
+        budget.cost.charge(&action.body, &mut |stmt| {
+            let Stmt::Call { args, .. } = stmt else {
+                return false;
+            };
+            if shared(stmt) {
+                bindings += args.len();
+                return true;
+            }
+            cx.edge(&mut budget.calls, stmt)
+        });
+        budget.cost.bindings += bindings;
+        cx.budgets.push(budget);
+    }
+    cx.check_sizes(root..root + 1, LIMIT).err()
 }
 
 /// Rename every caller's own parameters and binders apart (`name@c{k}`,
@@ -602,12 +656,22 @@ struct Budget {
     write: Option<Span>,
 }
 
+/// The calls that a pass follows.
+#[derive(Clone, Copy, PartialEq)]
+enum Calls {
+    /// Step 1: those of the same component.
+    Local,
+    /// Step 2: those lifting marked.
+    Marked,
+    /// After both: those with a body.
+    Expanded,
+}
+
 struct Cx<'a> {
     actions: &'a [Action],
     named: BTreeMap<&'a str, usize>,
     budgets: Vec<Budget>,
-    /// Step 1 recognizes local calls. Step 2 expands only the calls lifting marked.
-    local: bool,
+    calls: Calls,
     records: &'a BTreeSet<String>,
     tags: (char, char),
     fresh: u32,
@@ -616,28 +680,36 @@ struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    fn checked(
-        actions: &'a [Action],
-        local: bool,
-        file: &File,
-        records: &'a BTreeSet<String>,
-    ) -> Result<Self, SyntaxError> {
+    fn new(actions: &'a [Action], calls: Calls, records: &'a BTreeSet<String>) -> Self {
         let mut named = BTreeMap::new();
         for (i, action) in actions.iter().enumerate() {
             // As in name lookup, keep the first declaration on a duplicate.
             named.entry(action.name.as_str()).or_insert(i);
         }
-        let mut cx = Self {
+        Self {
             actions,
             named,
             budgets: Vec::with_capacity(actions.len()),
-            local,
+            calls,
             records,
-            tags: if local { ('s', 'v') } else { ('t', 'u') },
+            tags: if calls == Calls::Local {
+                ('s', 'v')
+            } else {
+                ('t', 'u')
+            },
             fresh: 0,
             errors: Vec::new(),
             curried_args: BTreeSet::new(),
-        };
+        }
+    }
+
+    fn checked(
+        actions: &'a [Action],
+        calls: Calls,
+        file: &File,
+        records: &'a BTreeSet<String>,
+    ) -> Result<Self, SyntaxError> {
+        let mut cx = Self::new(actions, calls, records);
         let collections = file.names.collections.as_ref();
         for action in actions {
             let mut budget = Budget::default();
@@ -647,38 +719,56 @@ impl<'a> Cx<'a> {
                         budget.write.get_or_insert(*span);
                     }
                 }
-                let Some((target, arity)) = cx.target(stmt) else {
-                    return;
-                };
-                budget.expand = true;
-                if let Some(&i) = cx.named.get(target) {
-                    // The type pass refuses bad arity. It contributes no body.
-                    if actions[i].params.len() == arity {
-                        budget.calls.push((i, stmt.span()));
-                    }
-                }
+                let call = cx.target(stmt).is_some();
+                budget.expand |= call;
+                cx.edge(&mut budget.calls, stmt);
+                call
             });
             cx.budgets.push(budget);
         }
-        cx.check_sizes()?;
+        cx.check_sizes(0..actions.len(), WORK)?;
         Ok(cx)
+    }
+
+    /// Record the callee of `stmt` in `calls`, and return whether it has one.
+    fn edge(&self, calls: &mut Vec<(usize, Span)>, stmt: &Stmt) -> bool {
+        let callee = self.target(stmt).and_then(|(target, arity)| {
+            let i = *self.named.get(target)?;
+            // The type pass refuses bad arity. It contributes no body.
+            (self.actions[i].params.len() == arity).then_some(i)
+        });
+        calls.extend(callee.map(|i| (i, stmt.span())));
+        callee.is_some()
     }
 
     fn target<'s>(&self, stmt: &'s Stmt) -> Option<(&'s str, usize)> {
         match stmt {
             Stmt::Command { name, args, .. } if self.calls_local(name) => Some((name, args.len())),
-            Stmt::Call { action, args, .. } => Some((action.strip_prefix(MARK)?, args.len())),
+            Stmt::Call { action, args, .. } => {
+                let target = match self.calls {
+                    Calls::Expanded => action,
+                    _ => action.strip_prefix(MARK)?,
+                };
+                Some((target, args.len()))
+            }
             _ => None,
         }
     }
 
     fn calls_local(&self, name: &str) -> bool {
-        self.local && !HOST_COMMANDS.contains(&name) && self.named.contains_key(name)
+        self.calls == Calls::Local
+            && !HOST_COMMANDS.contains(&name)
+            && self.named.contains_key(name)
     }
 
     /// Finish each callee once, then add its full cost at every site. An
-    /// unchecked chain can be much deeper than the compiler's stack.
-    fn check_sizes(&mut self) -> Result<(), SyntaxError> {
+    /// unchecked chain can be much deeper than the compiler's stack. The
+    /// `roots` past [`LIMIT`] may hold `most` together.
+    fn check_sizes(
+        &mut self,
+        roots: std::ops::Range<usize>,
+        most: usize,
+    ) -> Result<(), SyntaxError> {
         #[derive(Clone, Copy)]
         enum Visit {
             New,
@@ -687,12 +777,11 @@ impl<'a> Cx<'a> {
         }
         let mut visits = vec![Visit::New; self.actions.len()];
         let mut stack = Vec::new();
-        for root in 0..self.actions.len() {
-            if matches!(visits[root], Visit::Done) {
-                continue;
+        let mut held = Cost::default();
+        for root in roots {
+            if !matches!(visits[root], Visit::Done) {
+                stack.push((root, 0));
             }
-            let mut first_over = None;
-            stack.push((root, 0));
             while let Some((i, next)) = stack.last_mut() {
                 let i = *i;
                 visits[i] = Visit::Active;
@@ -717,13 +806,20 @@ impl<'a> Cx<'a> {
                     .bindings
                     .saturating_add(child.bindings)
                     .saturating_add(self.actions[j].params.len());
-                if i == root && (cost.statements > LIMIT || cost.bindings > LIMIT) {
-                    first_over.get_or_insert((span, cost.statements > LIMIT));
-                }
             }
             // Report in declaration order, independent of traversal order.
-            if let Some((span, statements)) = first_over {
-                return Err(self.size_error(root, span, statements));
+            let cost = self.budgets[root].cost;
+            for (sum, own, statements) in [
+                (&mut held.statements, cost.statements, true),
+                (&mut held.bindings, cost.bindings, false),
+            ] {
+                if own > LIMIT {
+                    *sum = sum.saturating_add(own);
+                    if *sum > most {
+                        let together = (most != LIMIT).then_some(*sum);
+                        return Err(self.size_error(root, statements, together));
+                    }
+                }
             }
         }
         Ok(())
@@ -815,7 +911,23 @@ impl<'a> Cx<'a> {
         ))
     }
 
-    fn size_error(&self, root: usize, span: Span, statements: bool) -> SyntaxError {
+    /// The call at which the action at `root` passes [`LIMIT`], or its declaration.
+    fn first_over(&self, root: usize, own: usize, per_call: impl Fn(usize) -> usize) -> Span {
+        let calls = &self.budgets[root].calls;
+        let called = calls
+            .iter()
+            .fold(0_usize, |sum, &(i, _)| sum.saturating_add(per_call(i)));
+        let mut held = own.saturating_sub(called);
+        let over = calls.iter().find(|&&(i, _)| {
+            held = held.saturating_add(per_call(i));
+            held > LIMIT
+        });
+        over.map_or(self.actions[root].span, |&(_, span)| span)
+    }
+
+    /// Refuse the action at `root`. `together` is what the actions past
+    /// [`LIMIT`] hold, if that is the bound that it breaks.
+    fn size_error(&self, root: usize, statements: bool, together: Option<usize>) -> SyntaxError {
         let action = &self.actions[root];
         let budget = &self.budgets[root];
         let (total, unit) = if statements {
@@ -825,9 +937,17 @@ impl<'a> Cx<'a> {
         };
         let caller = shown(&action.name);
         let mut message = if total == usize::MAX {
-            format!("`{caller}` expands past the limit of {LIMIT} {unit}. ")
+            format!("`{caller}` expands past the limit of {WORK} {unit}. ")
         } else {
-            format!("`{caller}` expands to {total} {unit}. The limit is {LIMIT}. ")
+            match together {
+                None => format!("`{caller}` holds {total} {unit}. The limit is {LIMIT}. "),
+                Some(sum) if sum == total => {
+                    format!("`{caller}` expands to {total} {unit}. The limit is {WORK}. ")
+                }
+                Some(sum) => format!(
+                    "`{caller}` expands to {total} {unit}. With the actions before it that expand past {LIMIT}, that makes {sum}. The limit is {WORK}. "
+                ),
+            }
         };
         let mut sites = BTreeMap::<usize, usize>::new();
         for &(i, _) in &budget.calls {
@@ -841,6 +961,7 @@ impl<'a> Cx<'a> {
                 cost.bindings.saturating_add(self.actions[i].params.len())
             }
         };
+        let span = self.first_over(root, total, per_call);
         let repeated = sites
             .into_iter()
             .filter(|&(i, n)| n > 1 && per_call(i) > 0)
@@ -917,7 +1038,7 @@ impl<'a> Cx<'a> {
             #[cfg(debug_assertions)]
             if self.errors.is_empty() {
                 let mut actual = Cost::default();
-                actual.charge(&body, &mut |_| {});
+                actual.charge(&body, &mut |_| false);
                 debug_assert_eq!(self.budgets[i].cost, actual);
             }
             Some((i, body))
@@ -965,7 +1086,7 @@ impl<'a> Cx<'a> {
                         *span,
                     );
                 }
-                Stmt::Call { body, .. } if !self.local => {
+                Stmt::Call { body, .. } if self.calls == Calls::Marked => {
                     // Local expansion numbers each component independently.
                     // Give its bindings fresh names in the lifted caller before
                     // a record merge can put two components in the same block.
