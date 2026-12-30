@@ -384,6 +384,7 @@ scope_methods! {
     slot(&mut, id: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap>;
     slot_changes(&) -> Option<exact_core_eval::SlotChanges<'_>>;
     derive(&mut, id: u32, pc: usize) -> Result<Value, Trap>;
+    projected_derive(&mut, id: u32, field: u16, pc: usize) -> Result<Value, Trap>;
     projected_resource(&mut, id: u32, field: u16, pc: usize) -> Result<Value, Trap>;
     resource(&mut, id: u32, part: exact_core_eval::ResourcePart, pc: usize) -> Result<Value, Trap>;
     mutation(&mut, id: usize, failed: bool, pc: usize) -> Result<Value, Trap>;
@@ -459,7 +460,11 @@ pub trait Scope {
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
-    /// Read the record for an immediate field access. The field step still checks it.
+    /// Read a settled record for an immediate field access. The field step still checks it.
+    fn projected_derive(&mut self, id: u32, _field: u16, pc: usize) -> Result<Value, Trap> {
+        self.derive(id, pc)
+    }
+    /// Read a resource record for an immediate field access.
     fn projected_resource(&mut self, id: u32, _field: u16, pc: usize) -> Result<Value, Trap> {
         self.resource(id, ResourcePart::Value, pc)
     }
@@ -755,9 +760,11 @@ impl<'a> Frame<'a> {
 }
 
 /// Temporary storage for a group of independent bindings. Share only
-/// the space left after a successful return, never values or fuel.
+/// stack capacity and one immutable collection's size after a successful
+/// return. Each binding starts with fresh budgets and reads.
 #[derive(Default)]
 pub struct Scratch {
+    sizes: bounds::Sizes,
     stack: Vec<Value>,
     locals: Vec<Value>,
 }
@@ -769,7 +776,15 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        self.evaluate(steps, plan, scope, &mut Evaluation::default())
+        let mut eval = Evaluation::default();
+        eval.fuel.sizes = core::mem::take(&mut self.sizes);
+        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
+        self.stack.clear();
+        self.locals.clear();
+        if result.is_ok() {
+            self.sizes = eval.fuel.sizes;
+        }
+        result
     }
 
     /// A computed region subject, normalized before retention (LLP 1190 C10).
@@ -779,22 +794,8 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        let mut eval = Evaluation::default();
-        let result = self.evaluate(steps, plan, scope, &mut eval)?;
-        Ok(normalize(result, eval.fuel.sizes.clean()))
-    }
-
-    fn evaluate(
-        &mut self,
-        steps: &[Step],
-        plan: &Plan,
-        scope: &mut dyn Scope,
-        eval: &mut Evaluation,
-    ) -> Result<Value, Trap> {
-        let result = execute(&mut Frame::new(steps, plan, scope, self, eval));
-        self.stack.clear();
-        self.locals.clear();
-        result
+        let result = self.run(steps, plan, scope)?;
+        Ok(normalize(result, self.sizes.clean()))
     }
 }
 
@@ -816,6 +817,7 @@ pub fn run_at_depth(
     depth: usize,
 ) -> Result<Value, Trap> {
     let mut scratch = Scratch {
+        sizes: bounds::Sizes::default(),
         stack: Vec::with_capacity(steps.len().min(16)),
         locals: Vec::new(),
     };
@@ -833,6 +835,7 @@ pub fn run_with_locals(
     locals: &[Value],
 ) -> Result<Value, Trap> {
     let mut scratch = Scratch {
+        sizes: bounds::Sizes::default(),
         stack: Vec::new(),
         locals: locals.to_vec(),
     };
@@ -959,8 +962,11 @@ pub mod op {
         load::<true>(f, s)
     }
     fn load<const SHARE: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let derive = f.index(s, f.plan.derives.len())?;
-        let value = derive_value::<SHARE>(f, derive, s.pc)?;
+        let derive = s.operand as u32;
+        if derive as usize >= f.plan.derives.len() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let value = derive_value::<SHARE>(f, derive, s.operand >> 32, s.pc)?;
         f.stack.push(value);
         Ok(())
     }
@@ -978,12 +984,13 @@ pub mod op {
         }
         let mut frame = Frame::new(&[], plan, scope, &mut scratch, &mut eval);
         frame.depth = depth;
-        derive_value::<false>(&mut frame, id, 0)
+        derive_value::<false>(&mut frame, id, 0, 0)
     }
 
     fn derive_value<const SHARE: bool>(
         f: &mut Frame<'_>,
         derive: u32,
+        field: u64,
         pc: usize,
     ) -> Result<Value, Trap> {
         if let Some(row) = f.plan.unsettled_body(derive) {
@@ -1006,6 +1013,8 @@ pub mod op {
                 return shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc));
             }
             derive_body(f, derive, cut, pc)
+        } else if field != 0 && f.next < f.callback_end {
+            f.scope.projected_derive(derive, (field - 1) as u16, pc)
         } else {
             f.scope.derive(derive, pc)
         }

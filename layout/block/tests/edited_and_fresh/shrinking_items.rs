@@ -101,11 +101,16 @@ fn an_edit_shows_in_items_whose_margins_change() {
         held.margin[1] = px(margin);
         held
     };
-    for display in [Display::Block, Display::Flex] {
+    let own = [LengthValue::Auto, LengthValue::Percent(1.), px(150.)];
+    for (display, own) in [Display::Block, Display::Flex]
+        .into_iter()
+        .flat_map(|display| own.map(|own| (display, own)))
+    {
         for others_factor in [0., 1.] {
             for words in [1, 6] {
                 let item = |factor| {
                     let mut item = shrinking(display, factor);
+                    item.size[0] = own;
                     item.flex_direction = FlexDirection::Column;
                     let words = text(style(Display::Block), words);
                     node(item, vec![words, node(held(0.), vec![])])
@@ -186,8 +191,9 @@ fn an_edit_shows_in_an_item_that_first_shrank_below_its_least_width() {
 }
 
 /// The only item that shrinks has the room that is left. An edit that leaves its content wider
-/// than that does not lay out the row again, and costs what it does at a given width. The rows
-/// decline a grid.
+/// than that does not lay out the row again, and costs what it does at a given width. So does one
+/// in an item with a width of its own, which hides the width of its content. The rows decline a
+/// grid.
 #[test]
 fn an_edit_stays_in_the_only_item_that_shrinks() {
     let row_with = |item: &BoxStyle, beside: usize| {
@@ -202,14 +208,23 @@ fn an_edit_stays_in_the_only_item_that_shrinks() {
         let edits = [8, 7, 9].map(|n| Edit::Text(2, n));
         assert_fresh(page, &edits)[0][1..].to_vec()
     };
-    for display in [Display::Block, Display::Flex] {
+    let own = [LengthValue::Auto, LengthValue::Percent(1.), px(200.)];
+    for (display, own) in [Display::Block, Display::Flex]
+        .into_iter()
+        .flat_map(|display| own.map(|own| (display, own)))
+    {
         for flex_grow in [0., 1.] {
-            let shrinks = BoxStyle {
+            let mut shrinks = BoxStyle {
                 flex_grow,
                 ..shrinking(display, 1.)
             };
+            shrinks.size[0] = own;
             let work = row_with(&shrinks, 1);
-            assert_eq!(work, row_with(&shrinks, 9), "{display:?} {flex_grow}");
+            assert_eq!(
+                work,
+                row_with(&shrinks, 9),
+                "{display:?} {own:?} {flex_grow}"
+            );
             let given = BoxStyle {
                 flex_shrink: 0.,
                 size: [px(120.), LengthValue::Auto],
@@ -220,8 +235,35 @@ fn an_edit_stays_in_the_only_item_that_shrinks() {
                 .iter()
                 .zip(&given)
                 .all(|(work, given)| *work <= given + 1);
-            assert!(least, "{display:?} {flex_grow}: {work:?} {given:?}");
+            assert!(least, "{display:?} {own:?} {flex_grow}: {work:?} {given:?}");
         }
+    }
+}
+
+/// An item of a given height with a flex basis below its own width holds that basis while its
+/// longest word fits in it, so an edit that keeps the word costs the same beside more items. A wider box in the item
+/// widens it up to its own width.
+#[test]
+fn an_edit_stays_in_an_item_whose_basis_is_below_its_width() {
+    let page = |display, beside: usize| {
+        let mut item = shrinking(display, 1.);
+        (item.flex_basis, item.size) = (px(100.), [px(200.), px(120.)]);
+        let words = text(style(Display::Block), 9);
+        let inside = vec![words, node(sized(px(10.), px(10.)), vec![])];
+        let small = || node(sized(px(4.), px(20.)), vec![]);
+        let items = core::iter::once(node(item, inside)).chain((0..beside).map(|_| small()));
+        node(row(300.), items.collect())
+    };
+    for display in [Display::Block, Display::Flex] {
+        let work = |beside| {
+            let edits = [8, 7, 9].map(|n| Edit::Text(2, n));
+            assert_fresh(page(display, beside), &edits)[0][1..].to_vec()
+        };
+        assert_eq!(work(1), work(9), "{display:?}");
+        let inside = |width| Edit::Style(3, sized(px(width), px(10.)));
+        let edits = [150., 90., 250., 97., 40.].map(inside);
+        assert_fresh(page(display, 1), &edits);
+        assert_kept(&page(display, 1), &edits);
     }
 }
 

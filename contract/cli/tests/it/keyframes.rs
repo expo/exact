@@ -768,14 +768,7 @@ component App:
     session.set_contract_overlay(&path, source);
     for target in ["web", "ios", "macos", "android", "linux", "windows"] {
         let result = session.check_target(&path, Some(target), &mut Default::default());
-        if target != "windows" {
-            result.unwrap_or_else(|errors| panic!("{target}: {errors:?}"));
-        } else {
-            let errors = result.err().expect(target);
-            assert_eq!(errors[0].id, "lower-keyframes");
-            assert!(errors[0].message.contains("one factor for both axes"));
-            assert_eq!(errors[0].span.line, 3);
-        }
+        result.unwrap_or_else(|errors| panic!("{target}: {errors:?}"));
     }
 }
 

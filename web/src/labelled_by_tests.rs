@@ -94,6 +94,7 @@ fn check(source: &str, before: Names, press: &str, after: Names, web: Web) {
                 let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
                 assert!(html.contains(&format!(r#"data-exact-ref-aria-labelledby="{ids}""#)));
                 assert!(!html.contains(" aria-label="));
+                assert!(!html.contains("aria-activedescendant"));
             }
             Labels(labels, refs) => {
                 let site = prepare(&build).unwrap();

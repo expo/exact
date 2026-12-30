@@ -2,7 +2,7 @@
  *
  * Name the app's callbacks and exported sources once:
  *     EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting", "addNote");
- * The same file compiles natively (macOS, iOS, Android) and to freestanding wasm32 on the web. */
+ * The same file compiles natively (macOS, iOS, Android, Linux, Windows) and to freestanding wasm32 on the web. */
 #ifndef EXACT_APP_H
 #define EXACT_APP_H
 
@@ -164,6 +164,13 @@ static void *realloc(void *p, size_t size) {
     free(p);
     return q;
 }
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <stdlib.h>
+#include <string.h>
 #else
 #include <pthread.h>
 #include <stdlib.h>
@@ -221,12 +228,16 @@ static inline void exact_app_encode_exports_(exact_library *lib, const char *con
     lib->exports.length = at;
 }
 
+#ifndef EXACT_DROP_VIEW
+#define EXACT_DROP_VIEW NULL
+#endif
+
 #ifdef __wasm__
 #define EXACT_EXPORT(OPEN, TURN, RELEASE, CLOSE, ...)                                       \
     static const char *const exact_app_names_[] = {__VA_ARGS__};                            \
     static exact_library exact_app_library_ = {                                             \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                   \
-        (OPEN), (TURN), (RELEASE), (CLOSE)};                                                \
+        (OPEN), (TURN), (RELEASE), (CLOSE), (EXACT_DROP_VIEW)};                             \
     static uint8_t *exact_app_reserve_buf_;                                                 \
     static size_t exact_app_reserve_cap_;                                                   \
     __attribute__((export_name("exact_library")))                                           \
@@ -264,12 +275,34 @@ static inline void exact_app_encode_exports_(exact_library *lib, const char *con
     __attribute__((export_name("exact_close")))                                             \
     void exact_wasm_close(void *app) { (CLOSE)(app); }                                      \
     extern int exact_app_export_end_(void)
-#else
+#elif defined(_WIN32)
 #define EXACT_EXPORT(OPEN, TURN, RELEASE, CLOSE, ...)                                       \
     static const char *const exact_app_names_[] = {__VA_ARGS__};                            \
     static exact_library exact_app_library_ = {                                             \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                   \
         (OPEN), (TURN), (RELEASE), (CLOSE)};                                                \
+    static BOOL CALLBACK exact_app_init_once_(PINIT_ONCE once, PVOID param, PVOID *ctx) {   \
+        (void)once;                                                                         \
+        (void)param;                                                                        \
+        (void)ctx;                                                                          \
+        exact_app_encode_exports_(                                                          \
+            &exact_app_library_, exact_app_names_,                                          \
+            (uint32_t)(sizeof exact_app_names_ / sizeof *exact_app_names_));                \
+        return TRUE;                                                                        \
+    }                                                                                       \
+    const exact_library *exact_library_app(const exact_platform *platform) {                \
+        (void)platform;                                                                     \
+        static INIT_ONCE once = INIT_ONCE_STATIC_INIT;                                      \
+        InitOnceExecuteOnce(&once, exact_app_init_once_, NULL, NULL);                       \
+        return &exact_app_library_;                                                         \
+    }                                                                                       \
+    extern int exact_app_export_end_(void)
+#else
+#define EXACT_EXPORT(OPEN, TURN, RELEASE, CLOSE, ...)                                       \
+    static const char *const exact_app_names_[] = {__VA_ARGS__};                            \
+    static exact_library exact_app_library_ = {                                             \
+        EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                   \
+        (OPEN), (TURN), (RELEASE), (CLOSE), (EXACT_DROP_VIEW)};                             \
     static void exact_app_init_(void) {                                                     \
         exact_app_encode_exports_(                                                          \
             &exact_app_library_, exact_app_names_,                                          \

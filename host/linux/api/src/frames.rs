@@ -38,7 +38,9 @@ pub(super) fn shows(app: &App) -> bool {
     let window = match app.payload {
         None => true,
         #[cfg(feature = "script")]
-        Some(super::Payload::Script(_) | super::Payload::Documents(..)) => true,
+        Some(super::Payload::Script(_)) => true,
+        #[cfg(feature = "documents")]
+        Some(super::Payload::Documents(..)) => true,
         Some(_) => false,
     };
     window && app.world.is_none() && app.regions.is_none()
