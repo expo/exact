@@ -103,7 +103,7 @@ Install the CLI from an Exact checkout, and `exact dev ios` runs an app that nee
 
 For a GPU canvas declared in `surfaces`, iOS shows the view behind transparent pixels, as on macOS. Pass `[0.0; 4]` as the clear color to `gpu.pass` to show the page wherever you leave the canvas empty. Use premultiplied colors for translucent pixels. A clear color with alpha `1.0` covers the page.
 
-For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. To try the optimized build in the Simulator, run `exact build ios --sdk simulator --release` from an Exact checkout.
+For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. The Simulator runs only development builds, so measure drawing speed on a device with `exact build ios --sdk device --release`.
 
 Exact links at every build for other apps with a canvas and for apps with a control, a share target, a watch app, `delivery.json`, a Swift package, a Rust module, a Metal shader or Swift files outside a declared module. An app with a collection, or one that draws a canvas and sends requests, still stops with `dev.refused`.
 

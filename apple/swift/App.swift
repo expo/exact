@@ -516,6 +516,7 @@ class ScreenController: WindowScreen {
     #if NAVIGATION
       override func didMoveToWindow() {
         super.didMoveToWindow()
+        pageOrigin = nil
         // A page shown again at its old size has no layout of its own. Its bar can be another.
         if window != nil { setNeedsLayout() }
         guard window == nil, let host,
@@ -546,6 +547,21 @@ class ScreenController: WindowScreen {
         sceneContentDidLayoutHook(host, self)
         // Another title or page can change the bar alone. What stands below the page ends with it.
         if host.contentRect.size != host.viewport { host.setNeedsLayout() }
+        followOrigin(host)
+      }
+      private var pageOrigin: CGPoint?
+      // A tab shown for the first time gets its bar after its page has a place. Under a bar as high
+      // as the last tab's, the document ends at its old size and no revision moves the page.
+      private func followOrigin(_ host: SessionView) {
+        guard window != nil, let entry = host.entryByNode[UInt32(clamping: tag)],
+          entry.modal_group == 0
+        else { return }
+        let origin = host.entryContent(entry).origin
+        guard origin != pageOrigin else { return }
+        guard host.framePage(UInt32(clamping: tag)) else {
+          return DispatchQueue.main.async { [weak self] in self?.setNeedsLayout() }
+        }
+        pageOrigin = origin
       }
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()

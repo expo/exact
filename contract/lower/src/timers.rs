@@ -6,6 +6,7 @@ use crate::{err_one, LowerError, Lowerer};
 use contract_syntax::{Expr, Sequence, Task, TaskKind};
 use contract_types::Scope;
 use exact_plan::{SequencesRow, Value};
+use std::collections::{HashMap, HashSet};
 
 /// Apply the same interval rule to literals and to delays resolved at build time.
 pub fn timer_interval(t: &Task, ms: f64) -> Result<u32, Vec<LowerError>> {
@@ -33,8 +34,13 @@ pub fn timer_interval(t: &Task, ms: f64) -> Result<u32, Vec<LowerError>> {
 impl Lowerer<'_> {
     /// Root tasks in declaration order, followed by one row per child use.
     pub(crate) fn timers(&mut self, scope: &Scope) -> Result<(), Vec<LowerError>> {
+        let shared = self.share_common_timer_gate_conjuncts(scope);
+        let (scope, names) = match &shared {
+            Some((scope, names)) => (scope, Some(names)),
+            None => (scope, None),
+        };
         for t in &self.root.tasks {
-            self.task(t, scope)?;
+            self.task(t, scope, names)?;
         }
         Ok(())
     }
@@ -103,6 +109,102 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// Count distinct gates because the plan already interns identical bodies.
+    /// Keep candidates in source order so derive IDs are deterministic.
+    fn share_common_timer_gate_conjuncts(
+        &mut self,
+        scope: &Scope,
+    ) -> Option<(Scope, HashMap<String, String>)> {
+        use contract_types::{Ref, Ty};
+        use exact_plan::{asm::Asm, bytecode::instructions, Opcode, TypeKind};
+
+        let gates = self
+            .root
+            .tasks
+            .iter()
+            .filter_map(|t| t.gate.as_ref())
+            .filter(|e| matches!(e, Expr::Binary(contract_syntax::BinOp::And, ..)));
+        gates.clone().nth(1)?;
+        let mut seen = HashSet::new();
+        let mut counts = HashMap::new();
+        let mut candidates = Vec::new();
+        for (index, gate) in gates.enumerate() {
+            if !seen.insert(strip_spans_key(gate)) {
+                continue;
+            }
+            let mut conjuncts = Vec::new();
+            flatten_and_conjuncts(gate, &mut conjuncts);
+            for expr in conjuncts {
+                let key = strip_spans_key(expr);
+                let (count, last_gate) = counts.entry(key.clone()).or_insert_with(|| {
+                    candidates.push((key, expr));
+                    (0usize, None)
+                });
+                if *last_gate != Some(index) {
+                    *last_gate = Some(index);
+                    *count += 1;
+                }
+            }
+        }
+        let mut shared = HashMap::new();
+        let mut bindings = Vec::new();
+        let mut bool_ty = None;
+        for (key, expr) in candidates {
+            let (count, _) = counts[&key];
+            if count < 2 {
+                continue;
+            }
+            let mut asm = Asm::new();
+            // A rejected candidate stays in its gates, which intern the same strings and formats.
+            if crate::expr::compile(self, &mut asm, expr, scope, &mut 0).is_err() {
+                continue;
+            }
+            let Some(code) = self.b.code_if(asm, |bytes, plan| {
+                // Each copy loses its Return and becomes a five-byte LoadDerive.
+                // Reserve 48 bytes for the derive row and its indexed name.
+                let len = bytes.len();
+                len >= 48
+                    && count * (len - 6) > len + 48
+                    && instructions(bytes).all(|ins| {
+                        ins.is_ok_and(|i| match i.op {
+                            Opcode::LoadParam
+                            | Opcode::LoadItem
+                            | Opcode::LoadIndex
+                            | Opcode::LoadBound
+                            | Opcode::NativeProps => false,
+                            Opcode::LoadSlot => plan
+                                .slots
+                                .get(i.args[0] as usize)
+                                .is_some_and(|s| s.owner.is_none() && !s.late),
+                            Opcode::LoadDerive => plan
+                                .derives
+                                .get(i.args[0] as usize)
+                                .is_some_and(|d| !d.unsettled),
+                            _ => true,
+                        })
+                    })
+            }) else {
+                continue;
+            };
+            let name = format!("@gate:{}", shared.len());
+            let bool_ty = *bool_ty.get_or_insert_with(|| self.b.primitive(TypeKind::Bool));
+            let row = self.b.derive(&name, bool_ty, code);
+            // A preceding guard can protect a trapping read even at boot.
+            self.b.set_derive_unsettled(row, None);
+            let idx = self.derives.len() as u32;
+            self.derives.push(row);
+            self.derive_site(name.clone(), expr.span(), 0);
+            bindings.push((name.clone(), Ref::Derive(idx), Ty::Bool));
+            shared.insert(key, name);
+        }
+        if bindings.is_empty() {
+            return None;
+        }
+        let mut gate_scope = scope.clone();
+        gate_scope.push(bindings);
+        Some((gate_scope, shared))
+    }
+
     /// A framed def's own tasks, under its name tables: one row each, run once per
     /// mounted instance in its frame (`component_def_timers`).
     pub(crate) fn def_timers(
@@ -113,7 +215,7 @@ impl Lowerer<'_> {
     ) -> Result<(), Vec<LowerError>> {
         let start = self.b.plan().timers.len() as u32;
         for t in tasks {
-            self.task(t, scope)?;
+            self.task(t, scope, None)?;
         }
         let len = self.b.plan().timers.len() as u32 - start;
         self.b
@@ -122,7 +224,12 @@ impl Lowerer<'_> {
     }
 
     /// One task's timer row, its action named in the current name tables.
-    fn task(&mut self, t: &Task, scope: &Scope) -> Result<(), Vec<LowerError>> {
+    fn task(
+        &mut self,
+        t: &Task,
+        scope: &Scope,
+        shared_gates: Option<&HashMap<String, String>>,
+    ) -> Result<(), Vec<LowerError>> {
         {
             let action = self.actions[self.action_names[t.timer.1.as_str()]];
             let mut computed = false;
@@ -206,7 +313,12 @@ impl Lowerer<'_> {
                     .transpose()
                     .map_err(|e| vec![e])
             };
-            let gate = code(self, &t.gate)?;
+            let gate = match (&t.gate, shared_gates) {
+                (Some(e @ Expr::Binary(contract_syntax::BinOp::And, ..)), Some(names)) => {
+                    code(self, &Some(rewrite_gate_and_expr(e, names)))?
+                }
+                _ => code(self, &t.gate)?,
+            };
             // `key=` alone is `when true key=…` (D7). A mount task whose delay is computed is
             // `when true`, which arms once, so every computed delay is read at one place.
             let gate = gate.or_else(|| {
@@ -269,4 +381,38 @@ impl Lowerer<'_> {
         }
         Ok(())
     }
+}
+
+fn flatten_and_conjuncts<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
+    if let Expr::Binary(contract_syntax::BinOp::And, lhs, rhs, _) = expr {
+        flatten_and_conjuncts(lhs, out);
+        flatten_and_conjuncts(rhs, out);
+    } else {
+        out.push(expr);
+    }
+}
+
+fn rewrite_gate_and_expr(e: &Expr, shared: &HashMap<String, String>) -> Expr {
+    if let Expr::Binary(contract_syntax::BinOp::And, lhs, rhs, span) = e {
+        return Expr::Binary(
+            contract_syntax::BinOp::And,
+            Box::new(rewrite_gate_and_expr(lhs, shared)),
+            Box::new(rewrite_gate_and_expr(rhs, shared)),
+            *span,
+        );
+    }
+    let key = strip_spans_key(e);
+    if let Some(name) = shared.get(&key) {
+        return Expr::Ident(name.clone(), e.span());
+    }
+    e.clone()
+}
+
+/// Deterministic span-erased structural key for grouping identical AST conjuncts without
+/// lowering them first.
+fn strip_spans_key(expr: &Expr) -> String {
+    use contract_syntax::VisitSpans;
+    let mut cloned = expr.clone();
+    cloned.visit_spans(&mut |span| *span = Default::default());
+    format!("{cloned:?}")
 }
