@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.fonts.Font
 import android.hardware.HardwareBuffer
 import android.os.Build
 import android.os.Handler
@@ -21,6 +22,7 @@ import android.view.ViewGroup
 import exact.android.images.ImageStore
 import java.io.File
 import java.nio.ByteBuffer
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -33,6 +35,7 @@ internal object UniformNative {
     }
 
     @JvmStatic external fun apply(): Long
+    @JvmStatic external fun prepare(cache: String)
     @JvmStatic external fun open(cache: String): Long
     @JvmStatic external fun close(view: Long)
     @JvmStatic external fun end(view: Long, top: Int)
@@ -67,7 +70,12 @@ internal object UniformNative {
 
 internal object UniformScenes {
     @JvmStatic external fun join(session: Long, view: Long, apply: Long)
+    @JvmStatic external fun file(face: Int): ByteBuffer
 }
+
+/** The bundled font that layout measured with, for what Android draws itself. */
+internal fun bundledFont(face: Int, size: Float): Font = Font.Builder(UniformScenes.file(face))
+    .setFontVariationSettings("'wght' ${face and 0xffff}, 'opsz' $size").build()
 
 internal fun uniformPage() = UniformPage()
 
@@ -217,12 +225,22 @@ internal class UniformPage {
         }
     }
 
+    private var early: Thread? = null
+
     /** Whether the renderer draws the page. The host does where it cannot. */
     val draws: Boolean get() = view != 0L
 
-    /** Takes the scenes of a session, before it gives the first. The compiled shaders are kept in `cache`. */
+    /** Loads the library and opens the GPU while the session starts. The compiled shaders are kept in `cache`. */
+    fun prepare(cache: File) {
+        early = thread(name = "uniform start") { UniformNative.prepare(shaders(cache)) }
+    }
+
+    private fun shaders(cache: File) = File(cache, "uniform.pipelines").path
+
+    /** Takes the scenes of a session, before it gives the first. */
     fun join(session: Long, cache: File) {
-        val opened = UniformNative.open(File(cache, "uniform.pipelines").path)
+        early?.join()
+        val opened = UniformNative.open(shaders(cache))
         if (opened != 0L) UniformScenes.join(session, opened, UniformNative.apply())
         view = opened
     }

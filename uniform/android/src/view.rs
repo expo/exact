@@ -157,6 +157,11 @@ pub struct View {
 }
 
 impl View {
+    /// Begins what [`Self::open`] waits for.
+    pub fn prepare(cache: PathBuf) {
+        Gpu::prepare(cache);
+    }
+
     /// Opens a view that keeps its compiled shaders in a file, which only this app can write.
     pub fn open(cache: PathBuf) -> Result<Self, String> {
         Ok(Self {
