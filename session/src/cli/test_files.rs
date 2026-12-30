@@ -763,7 +763,6 @@ mod tests {
     fn the_files_of_an_app_that_cannot_start_print_its_reasons_once() {
         let build = AppBuilder {
             typescript: |_| Err("first reason\nsecond reason".into()),
-            rust: |_, _| Ok(None),
             web: |_, _, _| false,
         };
         let app = "component App\n  resource said = words() as shape string\n  view\n    text said testId=\"title\"\n";

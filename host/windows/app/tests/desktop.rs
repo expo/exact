@@ -28,6 +28,9 @@ mod isolated;
 #[path = "support/keyboard.rs"]
 mod keyboard_events;
 #[cfg(feature = "standard")]
+#[path = "support/menus.rs"]
+mod menus;
+#[cfg(feature = "standard")]
 #[path = "support/pointers.rs"]
 mod pointers;
 #[path = "../../tests/desktop/process.rs"]

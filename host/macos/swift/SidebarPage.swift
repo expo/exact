@@ -27,7 +27,7 @@ import AppKit
   required init?(coder: NSCoder) { nil }
 
   /// AppKit puts the items of the toolbar beside the divider only over full-size content.
-  private func reachTop() {
+  func reachTop() {
     guard !tall, let window = host.window else { return }
     tall = true
     let frame = window.frame

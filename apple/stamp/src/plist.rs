@@ -955,6 +955,17 @@ impl Entitlements {
         }
     }
 
+    /// The widgets in the watch app, which saves no values for them.
+    pub fn watch_widget_extension(&self, manifest: &contract::Manifest) -> Self {
+        let watch = self.watch_app(manifest);
+        let bundle = format!("{}.widgets", watch.bundle_id());
+        let groups = declared_app_groups(manifest, Some(&bundle), false).map(str::to_owned);
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..watch.extension(manifest, "widgets", groups.collect())
+        }
+    }
+
     fn extension(
         &self,
         manifest: &contract::Manifest,

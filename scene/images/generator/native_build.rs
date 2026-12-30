@@ -144,7 +144,7 @@ pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
                     format!("case {i}: if #available(iOS {version}, *) {{ return {value} }}; preconditionFailure(\"autocomplete requires iOS {version}\")\n")
                 } else { format!("case {i}: return {value}\n") }
             }).collect::<String>();
-            w!(swift,"#if canImport(UIKit)\nimport UIKit\nfunc fieldContent(_ value: UInt32) -> UITextContentType? {{ switch value {{ {cases}default: preconditionFailure(\"unknown content type; regenerate scene\") }} }}\n#endif\n");
+            w!(swift,"#if canImport(UIKit) && !os(watchOS)\nimport UIKit\nfunc fieldContent(_ value: UInt32) -> UITextContentType? {{ switch value {{ {cases}default: preconditionFailure(\"unknown content type; regenerate scene\") }} }}\n#endif\n");
         } else {
             let ty = match name.as_str() {
                 "capitalization" => "UITextAutocapitalizationType",
@@ -159,7 +159,7 @@ pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
                 .enumerate()
                 .map(|(i, r)| format!("case {i}: return .{}\n", s(&r[1])))
                 .collect::<String>();
-            w!(swift,"#if canImport(UIKit)\nimport UIKit\nfunc field_{name}(_ value: UInt32) -> {ty} {{ switch value {{ {cases}default: preconditionFailure(\"unknown {name}; regenerate scene\") }} }}\n#endif\n");
+            w!(swift,"#if canImport(UIKit) && !os(watchOS)\nimport UIKit\nfunc field_{name}(_ value: UInt32) -> {ty} {{ switch value {{ {cases}default: preconditionFailure(\"unknown {name}; regenerate scene\") }} }}\n#endif\n");
         }
     }
 }
