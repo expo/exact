@@ -154,7 +154,7 @@ fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
 }
 
 #[test]
-fn only_copy_sources_use_the_clipboard_limits() {
+fn only_copy_sources_use_the_clipboard_limits_even_with_a_send_key() {
     let fixture = contract::root::checkout().join("modules/packages/clipboard/tests/image");
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -162,13 +162,16 @@ fn only_copy_sources_use_the_clipboard_limits() {
     fs::create_dir(root.join("assets")).unwrap();
     let file = root.join("assets/badge.png");
     fs::copy(fixture.join("assets/badge.png"), &file).unwrap();
-    let page = fs::read_to_string(fixture.join("app.contract"))
-        .unwrap()
-        .replace("component App:", "component App:\n  state first = true")
-        .replace(
-            r#""assets/badge.png""#,
-            r#"(first ? "./assets/badge.png" : "assets/other.png")"#,
-        );
+    let page = r#"use writeImage from "@exact/clipboard"
+component App:
+  state first = true
+  mutation copied as shape unit parallel
+  action copy(id: string):
+    send copied = writeImage(source=(first ? "./assets/badge.png" : "assets/other.png")) key=id
+  view:
+    column:
+      button "Copy" press=copy("badge")
+"#;
     fs::copy(&file, root.join("assets/other.png")).unwrap();
     let compile = |text: &str| {
         fs::write(

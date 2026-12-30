@@ -497,7 +497,7 @@ pub fn handler_arity_message(
         if typed == "hover" {
             declared.pop();
             declared.push("event: PointerEvent".into());
-            declaration += &format!(", or {} on the web and macOS", declare(&declared));
+            declaration += &format!(", or {} on the web, macOS and Linux", declare(&declared));
         }
         if crate::event_hands(typed, exact_plan::TEXT_RANGE) {
             declared.pop();

@@ -516,6 +516,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !read(row.gate)?.as_bool().ok_or("Invalid sequence gate")? {
             return Ok(None);
         }
+        if read(row.clock)?.as_str() != Some("") || read(row.clock_out)?.as_str() != Some("") {
+            return Err("External sequence clocks require MIDI");
+        }
         Ok(Some([
             read(row.tracks)?,
             read(row.bpm)?,
@@ -600,21 +603,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .collect()
     }
 
-    /// Replace only the design/theme publication of the running plan while preserving all
-    /// live state, pending work, and mounted node identities. Refuses any structural change.
+    /// Apply a design edit in place, preserving state, pending work and mounted node identities.
     pub fn replace_design_plan(
         &mut self,
         plan: crate::PlanRef,
         links: crate::Links,
         roots: &[SlotId],
     ) -> Result<(), String> {
-        // Only retained programs need the previous string indices. The engine
-        // keeps the published plan for development tables and future opens.
         let plan = match self.plan.with_design(&plan) {
             Some(alloc::borrow::Cow::Borrowed(_)) => plan,
             Some(alloc::borrow::Cow::Owned(live)) => crate::PlanRef::new(live),
             None => return Err("the app structure changed; reload before editing a token".into()),
         };
+        #[cfg(exact_date_metrics)]
+        crate::check_date_limits(&self.plan, &plan)?;
         self.republish(plan, links, roots, None)
     }
 

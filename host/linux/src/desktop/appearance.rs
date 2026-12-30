@@ -1,5 +1,5 @@
 //! Desktop input stays live while the app has a pinned preference.
-use super::{worker::Action, Sender};
+use super::{language::Hours, worker::Action, Sender};
 use crate::{host::WindowFacts, paint::Palette};
 use exact_plan::pointers::{FINGER, MOUSE};
 use gtk4::{gdk, gio, glib, prelude::*, Settings, Window};
@@ -12,6 +12,7 @@ pub(super) struct System {
     pub reduced: bool,
     /// The bits of `exact_plan::pointers`; none when the desktop names no device.
     pub pointers: u32,
+    pub hours: Option<Hours>,
 }
 
 /// What the window tells its app beside its size.
@@ -65,6 +66,17 @@ fn desktop() -> Option<gio::Settings> {
     schema
         .has_key("color-scheme")
         .then(|| gio::Settings::new_full(&schema, gio::SettingsBackend::NONE, None))
+}
+
+/// The clock that the person chose. The desktop's default is not a choice: the locale has its own.
+pub(super) fn hours(desktop: &gio::Settings) -> Option<Hours> {
+    let key = "clock-format";
+    desktop.settings_schema().filter(|s| s.has_key(key))?;
+    match desktop.user_value(key)?.str()? {
+        "12h" => Some(Hours::Twelve),
+        "24h" => Some(Hours::TwentyFour),
+        _ => None,
+    }
 }
 
 fn dark(gtk: &Settings, desktop: Option<&gio::Settings>) -> bool {
@@ -126,6 +138,7 @@ fn read(window: &Window, desktop: Option<&gio::Settings>) -> System {
         accent,
         reduced: !window.settings().is_gtk_enable_animations(),
         pointers: at_hand(window),
+        hours: desktop.and_then(hours),
     }
 }
 
@@ -169,7 +182,11 @@ impl Watch {
         let moves = gtk.connect_gtk_enable_animations_notify(update.clone());
         let prefer = gtk.connect_gtk_application_prefer_dark_theme_notify(update);
         let desktop = desktop.map(|os| {
-            let id = os.connect_changed(Some("color-scheme"), move |os, _| changed(Some(os)));
+            let id = os.connect_changed(None, move |os, key| {
+                if matches!(key, "color-scheme" | "clock-format") {
+                    changed(Some(os));
+                }
+            });
             (os, id)
         });
         let now = read(window, desktop.as_ref().map(|(os, _)| os));
@@ -217,5 +234,26 @@ mod tests {
         assert_eq!(pointers([touch, mouse]), FINGER | MOUSE);
         assert_eq!(pointers([touch, (Source::Mouse, true)]), FINGER);
         assert_eq!(pointers([(Source::Keyboard, false)]), 0);
+    }
+
+    #[cfg(all(feature = "canvas-trial", feature = "origin"))]
+    #[gtk4::test]
+    #[ignore = "requires a GTK display"]
+    fn the_window_hears_a_chosen_clock() {
+        let name = "appearance::tests::the_window_hears_a_chosen_clock";
+        super::super::language::tests::at_a_desk(name, || {
+            let window = Window::new();
+            let interface = desktop().unwrap();
+            assert_eq!(current(&window).hours, None);
+            let (input, heard) = std::sync::mpsc::channel();
+            let _watch = Watch::start(&window, &input, current(&window));
+            for (clock, hours) in [("24h", Hours::TwentyFour), ("12h", Hours::Twelve)] {
+                interface.set_string("clock-format", clock).unwrap();
+                while glib::MainContext::default().iteration(false) {}
+                let last = heard.try_iter().last();
+                assert!(matches!(last, Some(Action::Appearance(s)) if s.hours == Some(hours)));
+                assert_eq!(current(&window).hours, Some(hours));
+            }
+        });
     }
 }

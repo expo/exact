@@ -360,6 +360,15 @@ component App:
 
 `captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
 
+To read the pixels in a Windows Rust canvas, add `"fs.read app:/data/modules/screen-capture"` to the grants in `app.json`. Pass the address with `canvas surface=editor(source=d.image)` and declare `Arg::string("source")` in the drawer’s `ARGS`. In `Surface::args`, open the PNG while the snapshot is live.
+
+```rust
+let file = cx.open_granted_file(args.string("source")?)?;
+let input = std::io::BufReader::new(file);
+```
+
+Pass `input` to your PNG decoder. The file is read-only. Drop the decoder when you have the pixels so that its handle won’t keep the file alive after `releaseScreens()`.
+
 The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. DirectWrite uses whole layout cells for hit testing. The `pointerdown`, `pointermove`, `pointerup` and `press` events report fractional offsets. Finish a drag with the offsets from `pointerup` because the pointer can travel beyond the last move. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
 
 ### Save an existing screenshot
@@ -772,7 +781,7 @@ The module numbers its files, because the page does not notice a change under th
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
-`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
+`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes. With `--release`, File Explorer shows `app.version` and the largest square PNG in `icons` of `app.json` on the program.
 
 An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it.
 

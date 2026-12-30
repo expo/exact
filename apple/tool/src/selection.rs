@@ -641,8 +641,12 @@ pub fn inline_paragraphs(plan: &Plan) -> bool {
 
 /// A leaf's authored state is already applied by the accessibility presenter.
 pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
-    container_nodes(plan)
-        .any(|id| has_prop(plan, &plan.node(id), PropId::AccessibilityElementsHidden))
+    container_nodes(plan).any(|id| {
+        node_bindings(plan, &plan.node(id)).any(|b| {
+            b.is_prop(PropId::AccessibilityElementsHidden)
+                || b.is_style(StyleId::Display) && may_return_word(plan, &b, "none")
+        })
+    })
 }
 
 /// A dynamic role can produce a heading; the property id comes from the kernel table.
@@ -738,7 +742,8 @@ pub use exact_origin_state::time::reads_region;
 pub use fields::{
     alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
     field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
-    password_field, prompt_fields, search_field, spaced_field, textarea, textarea_input,
+    markdown_format, password_field, prompt_fields, search_field, spaced_field, textarea,
+    textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,

@@ -1,0 +1,16 @@
+check = "cargo test -p exact-cli --test all studio::escape_dismisses_only_the_mac_sheet -- --ignored --exact --nocapture"
+
+builds = "The Studio command builds the Mac and iOS development apps that its cards open."
+exclusive = ["build-directory", "simulator", "build:apple-catalogue"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-cli"
+paths = ["apple", "apps/apple-navigation", "cli/src", "cli/tests/studio.rs", "host/macos", "session/host", "session/ios", "studio/api", "studio/src"]
+requires = [
+    "xcrun --find simctl",
+    "swift -e 'import CoreGraphics; import Darwin; exit(CGPreflightPostEventAccess() ? 0 : 1)'",
+]
+
+reason = "Two Studio cards show the same sheet, one in an AppKit window and one in a simulator. Escape sent to the Mac window closes its sheet and leaves the other open."

@@ -335,7 +335,7 @@ fn document_allows_a_worker_of_its_origin_only_if_published() {
             files.insert(worker.into(), vec![]);
         }
         let workers = Workers { own, verified };
-        crate::sdui::publish::attach(&docs, &mut files, false, wasm, workers).unwrap();
+        crate::sdui::publish::attach(&docs, [""; 2], &mut files, false, wasm, workers).unwrap();
         let policy: serde_json::Value = serde_json::from_slice(&files["sdui-csp.json"]).unwrap();
         let csp = policy["policies"]["index.html"].as_str().unwrap();
         assert!(csp.contains(&format!("worker-src {expected};")), "{csp}");
