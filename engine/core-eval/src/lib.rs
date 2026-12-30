@@ -818,12 +818,9 @@ pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, 
 
 /// Maximum number of nested derive and component argument evaluations.
 pub const MAX_CALL_DEPTH: usize = 64;
-/// List steps and derive calls one evaluation may take.
+/// List steps, and calls of derives and functions, one evaluation may take.
 const MAX_LISTS: usize = exact_plan::bytecode::MAX_LIST_STEPS as usize;
 const MAX_CALLS: usize = 65_536;
-/// The most function calls inside one another. The compiler refuses a longer chain.
-#[cfg(exact_functions)]
-const MAX_FUNCTION_DEPTH: usize = 32;
 
 /// Evaluate an argument at its caller's depth plus one.
 pub fn run_at_depth(
@@ -896,7 +893,7 @@ struct Fuel {
     sizes: bounds::Sizes,
     lists: usize,
     calls: usize,
-    /// The deepest derive call since the innermost shared body began.
+    /// The deepest call since the innermost shared body began.
     #[cfg(exact_shared_derives)]
     deepest: usize,
     #[cfg(exact_shared_derives)]
@@ -1036,7 +1033,18 @@ pub mod op {
         }
     }
     fn derive_body(f: &mut Frame<'_>, derive: u32, cut: u16, pc: usize) -> Result<Value, Trap> {
-        if f.depth >= super::MAX_CALL_DEPTH {
+        let body = call_body(f, derive, super::MAX_CALL_DEPTH, pc)?;
+        let locals = f.locals.len();
+        enter(f, &body, locals, cut)
+    }
+    /// Count one call and find its body, for a caller above depth `deepest`.
+    fn call_body(
+        f: &mut Frame<'_>,
+        id: u32,
+        deepest: usize,
+        pc: usize,
+    ) -> Result<alloc::rc::Rc<[Step]>, Trap> {
+        if f.depth >= deepest {
             return Err(Trap::CallDepth { pc });
         }
         f.fuel.calls += 1;
@@ -1047,12 +1055,7 @@ pub mod op {
         {
             f.fuel.deepest = f.fuel.deepest.max(f.depth + 1);
         }
-        let body = f
-            .scope
-            .executable(derive)
-            .ok_or_else(|| Trap::Malformed { pc })?;
-        let locals = f.locals.len();
-        enter(f, &body, locals, cut)
+        f.scope.executable(id).ok_or(Trap::Malformed { pc })
     }
     /// Run a body one call deeper, with the caller's locals from `locals_base` on as its own.
     fn enter(
@@ -1122,10 +1125,8 @@ pub mod op {
         let at = f.arguments(usize::from(row.arity)).ok_or_else(malformed)?;
         if row.form() != exact_plan::FunctionForm::Arithmetic {
             // A function reads no derive, so its calls stack on the deepest derive.
-            if f.depth >= super::MAX_CALL_DEPTH + MAX_FUNCTION_DEPTH {
-                return Err(Trap::CallDepth { pc: s.pc });
-            }
-            let body = f.scope.executable(FUNCTION | id).ok_or_else(malformed)?;
+            let deepest = super::MAX_CALL_DEPTH + exact_plan::MAX_FUNCTION_DEPTH;
+            let body = call_body(f, FUNCTION | id, deepest, s.pc)?;
             let locals = f.locals.len();
             f.locals.extend(f.stack.drain(at..));
             let result = enter(f, &body, locals, f.cut)?;

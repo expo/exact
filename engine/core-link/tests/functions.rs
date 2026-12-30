@@ -190,3 +190,63 @@ fn a_shared_general_fn_links_wherever_its_expansion_does() {
     }
     assert!(linked > 3 * views.len(), "{linked} links");
 }
+
+/// `filter` and `rotate` are admitted by a check of their condition. It reads a shared body
+/// with the kinds of the call's arguments.
+#[test]
+fn a_guarded_style_checks_the_body_of_a_shared_fn() {
+    use exact_core_link::emit_uikit;
+    use exact_plan::{Code, Opcode};
+    let any = |arm: &dyn Fn(usize) -> String| {
+        let rows = (0..15).map(|row| {
+            let arms: Vec<_> = (0..20).map(|i| arm(row * 20 + i)).collect();
+            format!("({})", arms.join(" || "))
+        });
+        rows.collect::<Vec<_>>().join(" || ")
+    };
+    let app = |param: &str, arg: &str, body: &str, derive: &str, view: &str| {
+        format!(
+            "fn hot({param}) -> bool = {body}\ncomponent App:\n  state kind = \"a\"\n  state on = true\n{derive}  action a:\n    on = hot({arg})\n  action b:\n    on = !hot({arg})\n  action c:\n    kind = hot({arg}) ? \"b\" : \"c\"\n  view:\n    column:\n      {view}\n"
+        )
+    };
+    let compares = any(&|i| format!("kind == \"k{i}\""));
+    let flags = any(&|_| "on && !on".into());
+    let lowers = any(&|i| format!("kind.toLowerCase() == \"k{i}\""));
+    let direct = r#"text "a" filter=(hot(kind) ? "blur(2px)" : "none")"#;
+    let read = r#"text "a" filter=(d ? "blur(2px)" : "none")"#;
+    let derive = "  derive d = hot(kind)\n";
+    let rotate = r#"column rotate=(hot(on) ? "15deg" : "none")"#;
+    let emit = |p: &exact_plan::Plan| emit_uikit(p, false, false, true, true);
+    let text = "kind: string";
+    for (i, (source, links)) in [
+        (app(text, "kind", &compares, "", direct), true),
+        (app(text, "kind", &compares, derive, read), true),
+        (app("on: bool", "on", &flags, "", rotate), true),
+        // A guard takes this call from no expression. An input of a guard can make it.
+        (app(text, "kind", &lowers, "", direct), false),
+        (app(text, "kind", &lowers, derive, read), true),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut plan = compile_for(&format!("guard{i}"), "ios", source);
+        assert_eq!(plan.functions.len(), 1, "{i}");
+        assert_eq!(emit(&plan).is_ok(), *links, "{i}");
+        let inline = contract::compile(source).unwrap();
+        assert!(emit(&inline).is_err() || *links, "{i}");
+        // The same call of a body that negates its argument.
+        let mut body = exact_plan::asm::Asm::new();
+        body.load_local(0)
+            .simple(Opcode::Neg)
+            .number(0.)
+            .simple(Opcode::Gt);
+        let body = body.finish();
+        plan.functions[0].body = Code {
+            offset: plan.code_len() as u32,
+            len: body.len() as u32,
+        };
+        plan.code_mut().extend(body);
+        plan.validate_semantics().unwrap();
+        assert!(emit(&plan).is_err(), "{i}");
+    }
+}

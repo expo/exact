@@ -149,12 +149,12 @@ fn plan_info(plan: &Plan, shared: &[(String, String)]) -> String {
         .functions
         .iter()
         .map(|f| {
-            let arithmetic = f.form() == exact_plan::FunctionForm::Arithmetic;
-            format!(
-                "({arithmetic}, {}, \"{}\")",
-                f.arity,
-                hex(plan.code(f.body))
-            )
+            let form = match f.form() {
+                exact_plan::FunctionForm::Arithmetic => "arithmetic",
+                exact_plan::FunctionForm::Number => "number",
+                exact_plan::FunctionForm::Bool => "bool",
+            };
+            format!("(.{form}, {}, \"{}\")", f.arity, hex(plan.code(f.body)))
         })
         .collect();
     format!(

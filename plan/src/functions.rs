@@ -68,8 +68,7 @@ impl Plan {
         &self,
         code: &mut code_pool::CodeReader<'_>,
     ) -> Result<(), PlanError> {
-        // The calls that a call of each row makes in all.
-        let mut calls = alloc::vec::Vec::with_capacity(self.functions.len());
+        let mut nested = alloc::vec::Vec::with_capacity(self.functions.len());
         for (i, row) in self.functions.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
                 table: "functions",
@@ -84,11 +83,11 @@ impl Plan {
             }
             let bytes = code.get(row.body).ok_or(bad("body"))?;
             let made = if row.form() == FunctionForm::Arithmetic {
-                arithmetic(row, &bytes).map(|()| 0)
+                arithmetic(row, &bytes).map(|()| Nested::default())
             } else {
-                closed(&calls, &bytes)
+                closed(&nested, &bytes)
             };
-            calls.push(made.ok_or(bad("body"))?);
+            nested.push(made.ok_or(bad("body"))?);
         }
         Ok(())
     }
@@ -117,22 +116,39 @@ fn arithmetic(row: &FunctionsRow, bytes: &[u8]) -> Option<()> {
     returned.then_some(())
 }
 
+/// The most function calls inside one another. The compiler refuses a longer chain.
+#[cfg(exact_functions)]
+pub const MAX_FUNCTION_DEPTH: usize = 33;
+
+/// The calls of other functions that a call of one row leads to.
+#[cfg(exact_functions)]
+#[derive(Clone, Copy, Default)]
+struct Nested {
+    calls: u32,
+    /// The most of them that are inside one another.
+    depth: usize,
+}
+
 /// The most calls of other functions that one call can lead to. The compiler refuses more in
 /// an expansion.
 #[cfg(exact_functions)]
 const MAX_CALLS: u32 = 4096;
 
-/// The calls that a body makes in all, or none unless it reads nothing beside its locals.
-/// `calls` holds the earlier rows, the only ones it can call, so no chain of calls comes
+/// The calls that a body leads to, or none unless it reads nothing beside its locals.
+/// `rows` holds the earlier rows, the only ones it can call, so no chain of calls comes
 /// back to it.
 #[cfg(exact_functions)]
-fn closed(calls: &[u32], bytes: &[u8]) -> Option<u32> {
+fn closed(rows: &[Nested], bytes: &[u8]) -> Option<Nested> {
     use Opcode::*;
-    let mut made = 0u32;
+    let mut made = Nested::default();
     for op in bytecode::instructions(bytes) {
         let op = op.ok()?;
         match op.op {
-            CallFn => made = made.saturating_add(1 + calls.get(op.args[0] as usize)?),
+            CallFn => {
+                let callee = rows.get(op.args[0] as usize)?;
+                made.calls = made.calls.saturating_add(1 + callee.calls);
+                made.depth = made.depth.max(1 + callee.depth);
+            }
             Call => {
                 Stdlib::from_wire(op.args[0] as u8).filter(|&f| reads_only_arguments(f))?;
             }
@@ -143,7 +159,7 @@ fn closed(calls: &[u32], bytes: &[u8]) -> Option<u32> {
             _ => return Option::None,
         }
     }
-    (made <= MAX_CALLS).then_some(made)
+    (made.calls <= MAX_CALLS && made.depth < MAX_FUNCTION_DEPTH).then_some(made)
 }
 
 /// Whether a function body can call `f`: it answers from its arguments alone and needs no
@@ -160,7 +176,6 @@ pub fn reads_only_arguments(f: Stdlib) -> bool {
             | Includes
             | IndexOf
             | Sum
-            | SortBy
             | Length
             | First
             | At

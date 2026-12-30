@@ -475,6 +475,67 @@ fn long_fn(name: &str, rest: &str) -> String {
     )
 }
 
+/// A call of a body that an earlier action compiled costs what its expansion costs.
+#[test]
+fn calls_of_shared_bodies_keep_the_limits_of_their_expansion() {
+    let app = |fns: &str, height: usize| {
+        let mut source = fns.to_owned() + "component App:\n  state n = 2\n";
+        for i in 0..=height {
+            source += &format!("  action a{i}:\n    n = f{i}(n) + f{i}(n + 1) + f{i}(n + 2)\n");
+        }
+        source + "  view:\n    text `${n}`\n"
+    };
+    let compile = |source: &str| {
+        let path = super::control_roles::app("", "", source);
+        contract::compile_path_ported_for_target(&path, "ios").map_err(|mut e| e.remove(0))
+    };
+    let mut deep = long_fn("f0", "x");
+    let mut wide = "fn f0(x: number) -> number = x\n".to_owned();
+    for i in 1..=33 {
+        let callee = format!("f{}(x)", i - 1);
+        deep += &long_fn(&format!("f{i}"), &callee);
+        wide += &format!("fn f{i}(x: number) -> number = {callee} + f{}(-x)\n", i - 1);
+    }
+    // `f32` is the 33rd `fn` inside another, and `f11` expands to 4,095 calls.
+    for (fns, last, limit, names) in [
+        (&deep, 32, "lower-fn-depth", "more than 32 deep"),
+        (&wide, 11, "lower-fn-size", "past 4096 calls"),
+    ] {
+        let contract::PortCompiled::Ordinary(plan, _) = compile(&app(fns, last)).unwrap() else {
+            panic!("no collection was declared")
+        };
+        assert!(plan.functions.len() > last / 2, "{limit}");
+        let mut runner = boot(plan);
+        runner.act(&format!("a{last}"), vec![]).unwrap();
+        let refused = compile(&app(fns, last + 1)).err().expect(limit);
+        assert_eq!(refused.id, limit, "{refused}");
+        assert!(refused.message.contains(names), "{refused}");
+    }
+}
+
+/// Style bindings draw the same from one body as from its expansions.
+#[test]
+fn a_style_binding_draws_from_a_shared_fn() {
+    let arms: Vec<_> = (0..60).map(|i| format!("kind == \"k{i}\"")).collect();
+    let arms = arms.join(" || ");
+    let source = format!(
+        "fn hot(kind: string, on: bool) -> bool = on && ({arms} || kind == \"k\")\nfn wide(kind: string, on: bool) -> number = hot(kind, on) && ({arms}) ? 40 : 20\ncomponent App:\n  state kind = \"k1\"\n  state on = true\n  derive open = hot(kind, on)\n  action flip:\n    on = !on\n  action next:\n    kind = kind == \"k1\" ? \"k\" : \"z\"\n  view:\n    column width=wide(kind, on) border-width=(hot(kind, on) ? 2 : 1):\n      column display=(open ? \"flex\" : \"none\") height=wide(kind, on)\n      text \"b\" aria-hidden=hot(kind, on)\n      text \"c\" opacity=(hot(kind, on) ? 1 : 0.5)\n      text \"a\" filter=(hot(kind, on) ? \"blur(2px)\" : \"none\") opacity=(wide(kind, on) / 40)\n"
+    );
+    let shared = for_target("ios", &source);
+    assert_eq!(shared.functions.len(), 2);
+    let (mut inline, mut shared) = (boot(for_target("web", &source)), boot(shared));
+    let mut drawn = std::collections::BTreeSet::new();
+    for action in ["flip", "flip", "next", "next"] {
+        let [a, b] = [&mut inline, &mut shared].map(|runner| {
+            runner.act(action, vec![]).unwrap();
+            format!("{:?}", runner.kernel().export(None).unwrap())
+        });
+        assert_eq!(a, b, "{action}");
+        drawn.insert(a);
+    }
+    assert_eq!(drawn.len(), 3);
+}
+
 /// The value of file `data` is in a derive, which a shared body cannot read.
 #[test]
 fn a_native_plan_keeps_a_fn_that_reads_file_data_inline() {

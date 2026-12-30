@@ -240,13 +240,16 @@ pub(crate) struct FnBudget {
     chain: Vec<String>,
     expansions: u32,
     steps: u32,
+    /// The most `fn`s inside one another since the innermost shared body began.
+    deepest: usize,
     /// What each `fn` expanded for that call: its own steps, and its calls.
     spent: std::collections::BTreeMap<String, (u32, u32)>,
     shared: std::collections::HashMap<String, functions::Shared>,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
-const MAX_FN_DEPTH: usize = 32;
+/// Counted from the call outside every `fn`, so one `fn` more is inside another.
+const MAX_FN_DEPTH: usize = exact_plan::MAX_FUNCTION_DEPTH - 1;
 const MAX_FN_EXPANSIONS: u32 = 4096;
 const MAX_FN_STEPS: u32 = 32_768;
 

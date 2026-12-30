@@ -12,8 +12,18 @@ use std::collections::HashMap;
 #[derive(Clone, Copy)]
 pub(crate) struct Shared {
     form: FunctionForm,
-    /// The row and the steps that its body charges, once a call has compiled it.
-    row: Option<(FunctionsId, u32)>,
+    /// The row and what its expansion costs, once a call has compiled it.
+    row: Option<(FunctionsId, Cost)>,
+}
+
+/// What one call of a shared `fn` adds to the expansion that it is part of.
+#[derive(Clone, Copy)]
+struct Cost {
+    steps: u32,
+    /// The calls inside its body, at every level.
+    calls: u32,
+    /// The most of them that are inside one another.
+    depth: usize,
 }
 
 // Size of the inline arithmetic, excluding arguments and their bindings.
@@ -215,24 +225,31 @@ impl FnBudget {
             self.steps = 0;
             self.spent.clear();
         }
-        let depth = self.chain.len();
         self.chain.push(name.to_owned());
-        if depth > MAX_FN_DEPTH {
-            let (chain, largest) = self.spenders();
+        if let Err(error) = self.nest(1, 0, span) {
             self.chain.pop();
+            return Err(error);
+        }
+        self.spent.entry(name.to_owned()).or_default().1 += 1;
+        Ok(())
+    }
+
+    /// Count `calls`, of which up to `depth` are inside one another in the innermost `fn`.
+    fn nest(&mut self, calls: u32, depth: usize, span: Span) -> Result<(), LowerError> {
+        let level = self.chain.len() + depth;
+        if level > MAX_FN_DEPTH + 1 {
+            let (chain, largest) = self.spenders();
             return err(
                 "lower-fn-depth",
                 format!("{chain} calls go more than {MAX_FN_DEPTH} deep. The most steps so far: {largest}. Give a value that several places read its own `derive`, and move a long calculation to `app.ts` behind a `resource`"),
                 span,
             );
         }
-        if self.expansions >= MAX_FN_EXPANSIONS {
-            let error = self.too_large(&format!("{MAX_FN_EXPANSIONS} calls"), span);
-            self.chain.pop();
-            return error;
+        if calls > MAX_FN_EXPANSIONS - self.expansions {
+            return self.too_large(&format!("{MAX_FN_EXPANSIONS} calls"), span);
         }
-        self.expansions += 1;
-        self.spent.entry(name.to_owned()).or_default().1 += 1;
+        self.deepest = self.deepest.max(level);
+        self.expansions += calls;
         Ok(())
     }
 
@@ -304,8 +321,9 @@ pub(super) fn call(
     span: Span,
 ) -> Result<Ty, LowerError> {
     let Shared { form, row } = l.fn_budget.shared[&f.name];
-    let id = if let Some((id, steps)) = row {
-        l.fn_budget.charge(steps, span)?;
+    let id = if let Some((id, cost)) = row {
+        l.fn_budget.nest(cost.calls, cost.depth, span)?;
+        l.fn_budget.charge(cost.steps, span)?;
         id
     } else {
         let types = l.types.shapes.fns[&f.name].0.iter();
@@ -316,12 +334,19 @@ pub(super) fn call(
         scope.push(params);
         let arity = f.params.len() as u16;
         let mut asm = Asm::new();
-        let before = l.fn_budget.steps;
+        let (steps, calls) = (l.fn_budget.steps, l.fn_budget.expansions);
+        let level = l.fn_budget.chain.len();
+        let outer = std::mem::replace(&mut l.fn_budget.deepest, level);
         let mut locals = arity;
         compile_value(l, &mut asm, body, &scope, &mut locals, false)?;
         let code = l.b.code(asm);
         let id = l.b.function(form, arity, code);
-        let cost = l.fn_budget.steps - before;
+        let cost = Cost {
+            steps: l.fn_budget.steps - steps,
+            calls: l.fn_budget.expansions - calls,
+            depth: l.fn_budget.deepest - level,
+        };
+        l.fn_budget.deepest = l.fn_budget.deepest.max(outer);
         let row = Some((id, cost));
         l.fn_budget
             .shared
