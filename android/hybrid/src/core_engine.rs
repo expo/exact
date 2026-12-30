@@ -264,8 +264,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native && cfg!(exact_canvas_capture),
     ) {
         error
-    } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
-        "keydown, keyup or keycapture for a field, canvas or box requires --cfg exact_native --cfg exact_key_routes"
+    } else if !(native && cfg!(exact_key_routes)) && link::android_key_routes(plan) {
+        "keydown, keyup or keycapture for a field, canvas, box or keyboard group requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {

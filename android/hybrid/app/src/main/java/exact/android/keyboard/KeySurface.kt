@@ -195,6 +195,7 @@ internal fun ExactCanvasView.syncKeys() = keys.sync()
 
 /** Tab moves the focus, and Enter and Space press the element, once the app has let them. */
 internal fun ExactActivity.dispatchKeyOnOwner(canvas: ExactCanvasView, rev: Long, node: Int, gen: Int, key: String) {
+    val navigation = if (FOCUS_GROUPS) canvas.groupDefault() else null
     checkInputFrame()
     owner.execute {
         val h = sessionHandle
@@ -210,6 +211,7 @@ internal fun ExactActivity.dispatchKeyOnOwner(canvas: ExactCanvasView, rev: Long
             else -> null
         }
         if (after != null) postOwnerResult { canvas.keys.after() }
+        else if (navigation != null && !taken && !key.endsWith(RELEASED)) postOwnerResult { navigation() }
         drainOwner()
     }
 }
@@ -385,6 +387,7 @@ internal class KeyFocus(private val view: KeyCanvas) {
         if (event.isAndroids) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (soft) type(event.modifiers() + (scene.reader.keyOf(event) ?: return false), event.repeatCount > 0)
+            else if (FOCUS_GROUPS && canvas.groupKey(event)) return true
             else if (!scene.pressKey(canvas, node, event)) return false
         }
         // Chords with Meta are Android's too.

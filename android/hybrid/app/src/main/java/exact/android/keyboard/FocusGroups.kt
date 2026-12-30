@@ -2,6 +2,7 @@ package exact.android
 
 import android.view.KeyEvent
 import android.view.View
+import exact.android.ExactCanvasView.ScrollStepResult
 import java.nio.ByteBuffer
 
 internal const val FOCUS_GROUPS = true
@@ -26,6 +27,7 @@ private const val ROWHEADER = 63
 
 private data class Member(val id: Int, val generation: Int)
 private fun SceneNode.member() = Member(id, generation)
+private val SceneNode.listens get() = kind != KIND_FIELD && flags and LISTENER != 0
 private val SceneNode.group get() = role == GRID || role == TOOLBAR || role == ROLE_TABLIST
 private val SceneNode.boundary get() =
     group || role == ROLE_MENU || role == RADIOGROUP || role == DIALOG || role == ALERTDIALOG
@@ -65,39 +67,86 @@ internal open class FocusGroups {
         views.removeAll { idOf(it) in skip }
     }
 
+    // The owner captures this default during the press and runs it only if the app allows it.
+    var keyDefault: (() -> Unit)? = null
+        private set
+
     fun navigate(canvas: ExactCanvasView, event: KeyEvent): Boolean {
         val group = previous ?: return false
-        if (event.action != KeyEvent.ACTION_DOWN || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) return false
-        val code = event.keyCode
-        if (code !in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT &&
-            code != KeyEvent.KEYCODE_MOVE_HOME && code != KeyEvent.KEYCODE_MOVE_END) return false
+        if (event.action != KeyEvent.ACTION_DOWN || event.isSystem) return false
         val nodes = canvas.scene.nodes
-        val owner = nodes[group.owner.id] ?: return false
-        if (event.isCtrlPressed && (owner.role != GRID || code !in KeyEvent.KEYCODE_MOVE_HOME..KeyEvent.KEYCODE_MOVE_END)) return false
-        if (group.custom && !KEY_SURFACES) return false
-        if (!group.custom) {
-            val axis = when {
-                owner.role == GRID -> 2
-                owner.flags and VERTICAL != 0 -> 1
-                else -> 0
+        val source = nodes[group.controls[group.index].id] ?: return false
+        val code = event.keyCode
+        val control = event.isCtrlPressed
+        val options = if (group.custom || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) null
+            else nodes[group.owner.id]?.options(code, control)
+        if (options == null && source.takesKeys) return false
+        if (options != null && source.listens) {
+            val member = source.member()
+            keyDefault = {
+                val active = previous
+                if (active != null && active.owner == group.owner && active.controls[active.index] == member &&
+                    !active.custom && nodes[group.owner.id]?.options(code, control) == options
+                ) move(canvas, active, code, options)
             }
-            val control = if (event.isCtrlPressed) 4 else 0
-            val rtl = if (owner.flags and FLAG_LAYOUT_RTL != 0) 8 else 0
-            for (i in FocusNative.order(group.cells, group.index, code, axis or control or rtl)) {
-                val target = nodes[group.controls[i].id] ?: continue
-                if (NATIVE_CONTROLS && canvas.buttons?.faceFor(target) == null) continue
-                if (focusButton(canvas, target.id)) break
+            try {
+                return canvas.scene.pressKey(canvas, source, event)
+            } finally {
+                keyDefault = null
             }
         }
-        // A surrounding action sees the new target, even when the key stayed at an edge.
+        if (options != null) move(canvas, group, code, options)
         if (KEY_SURFACES) {
-            val active = previous ?: return true
-            val target = nodes[active.controls[active.index].id] ?: return true
-            if (generateSequence(target) { nodes[it.parentId] }.any { it.flags and LISTENER != 0 }) {
+            val active = previous ?: return options != null
+            val target = nodes[active.controls[active.index].id] ?: return options != null
+            if (generateSequence(target) { nodes[it.parentId] }.any { it.listens }) {
                 canvas.scene.pressKey(canvas, target, event)
-            } else if (group.custom) return false
+            }
         }
-        return true
+        return options != null
+    }
+
+    private fun SceneNode.options(code: Int, control: Boolean): Int? {
+        val grid = role == GRID
+        val vertical = flags and VERTICAL != 0
+        when (code) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> if (control || !grid && vertical) return null
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> if (control || !grid && !vertical) return null
+            KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_MOVE_END -> if (control && !grid) return null
+            else -> return null
+        }
+        val axis = if (grid) 2 else if (vertical) 1 else 0
+        val rtl = if (flags and FLAG_LAYOUT_RTL != 0) 8 else 0
+        return axis or rtl or (if (control) 4 else 0)
+    }
+
+    private fun move(canvas: ExactCanvasView, group: Group, code: Int, options: Int) {
+        val nodes = canvas.scene.nodes
+        for (i in FocusNative.order(group.cells, group.index, code, options)) {
+            val target = nodes[group.controls[i].id] ?: continue
+            canvas.revealButton(target)
+            if (focusButton(canvas, target.id)) break
+        }
+    }
+
+    private fun ExactCanvasView.revealButton(target: SceneNode) {
+        var left = 0f
+        var node = target
+        var moved = false
+        while (node.id != renderRootOverride) {
+            left += node.x + scene.transforms.dx(node)
+            node = scene.nodes[node.parentId] ?: break
+            if (!node.canScrollX || node.inert) continue
+            val spare = (node.width - target.width).coerceAtLeast(0f)
+            val x = node.scrollX.coerceIn(left - spare, left).coerceIn(0f, node.maxScrollX)
+            if (x != node.scrollX) {
+                applyScrollStep(node, ScrollStepResult(x, node.scrollY), syncOverlays = false)
+                moved = true
+            }
+            left -= scene.shownScrollX(node)
+        }
+        if (!revealField(FieldFocus(target.id, target.generation)) && moved) onLocalScroll()
+        if (NATIVE_CONTROLS && buttons?.faceFor(target) == null) buttons?.sync()
     }
 
     fun focusButton(canvas: ExactCanvasView, id: Int): Boolean {
@@ -176,7 +225,7 @@ internal open class FocusGroups {
         val place = if (group.role == GRID) FieldPlacement(turns = true) else null
         fun visit(node: SceneNode, row: Int, cell: Cell?) {
             if (node.isAxHidden || node !== group && node.boundary) return
-            if (node.kind != KIND_FIELD && node.flags and LISTENER != 0) custom = true
+            if (node.listens && !node.isPressable) custom = true
             val line = if (node.role == ROW) node.id else row
             val box = when {
                 place == null || node.role == ROW -> null
@@ -218,3 +267,4 @@ internal fun ExactCanvasView.requestedButton() = stops.requestedButton(this)
 internal fun ExactCanvasView.groupScrolled(node: SceneNode) = stops.scrolled(this, node)
 internal fun ExactCanvasView.groupStops(views: ArrayList<View>, order: List<Int>) = stops.filterStops(this, views, order)
 internal fun ExactCanvasView.groupKey(event: KeyEvent) = stops.navigate(this, event)
+internal fun ExactCanvasView.groupDefault() = stops.keyDefault

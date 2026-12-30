@@ -981,7 +981,7 @@ component App:
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown`, `keycapture` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus. On Linux, write `keydown`, because a window does not run `keycapture` or `keyup` actions.
+A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable control. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus. On Linux, write `keydown`, because a window does not run `keycapture` or `keyup` actions.
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
@@ -1002,7 +1002,7 @@ component App:
 
 On Android, use `role="toolbar"` in place of `role="group"` in the example above. Tab enters at the last button you focused. In a grid or a row of `role="tab"` buttons inside a `role="tablist"`, a selected member takes priority. Arrows move focus without pressing a button. Press Enter to choose it. A second Tab leaves the group.
 
-On Android, group keys and focus recovery apply to pressable controls such as buttons, links, checkboxes and switches. Text fields, sliders and links inside a paragraph do not take part.
+On Android, group keys and focus recovery apply to pressable controls such as buttons, links, checkboxes and switches. A button’s own `keydown` action runs before an arrow moves focus. Call `preventDefault()` there to keep focus on the button. When a key moves focus, Exact scrolls the destination into view. Text fields, sliders and links inside a paragraph do not take part.
 
 On Android and Linux, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. On Windows the action must move focus itself.
 

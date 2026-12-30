@@ -109,7 +109,7 @@ pub(crate) fn key_flags<const SELECT: u32>(
         });
     }
     let rest = flags & !HEARS;
-    // A non-field with its own listener opts its nearest group out of built-in keys.
+    // Android checks for a listener before moving focus from a button.
     // Keep this separate from FIELDKEY, which also gives a focusable box the keyboard.
     #[cfg(exact_focus_groups)]
     let rest = rest

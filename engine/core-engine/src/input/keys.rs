@@ -87,12 +87,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .item(target.node)
                         .is_some_and(|item| item.node.flags & flag::PRESSABLE != 0)
                         && core::iter::successors(scene.parent(target.node), |&id| scene.parent(id))
-                            .any(|id| {
-                                matches!(
-                                    scene.role(id),
-                                    Some(Role::Toolbar | Role::Grid | Role::Tablist)
-                                )
+                            .find_map(|id| match scene.role(id)? {
+                                Role::Toolbar | Role::Grid | Role::Tablist => Some(true),
+                                Role::Dialog
+                                | Role::Alertdialog
+                                | Role::Menu
+                                | Role::Radiogroup => Some(false),
+                                _ => None,
                             })
+                            .unwrap_or(false)
                 }
                 #[cfg(not(all(exact_android_canvas, exact_focus_groups)))]
                 false

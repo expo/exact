@@ -157,3 +157,26 @@ fn only_focus_groups_link_recovery() {
         assert_eq!(flags.iter().any(|f| f == "--has-focus-groups"), linked);
     }
 }
+
+#[test]
+fn an_unrelated_listener_does_not_link_tab_keys() {
+    let app = r#"component App:
+  state label = "Help"
+  action hear(k: string):
+    label = k
+  view:
+    column:
+      column keydown=hear:
+        text label
+      row role="tablist" aria-label="Sections":
+        button "Home" role="tab" press=hear("Home")
+        button "Saved" role="tab" press=hear("Saved")
+"#;
+    let flags = features_of(app);
+    assert!(flags.iter().any(|f| f == "--has-focus-groups"));
+    assert!(!flags.iter().any(|f| f == "--has-key-routes"));
+    let member = app
+        .replace("keydown=hear", "")
+        .replace("role=\"tab\"", "role=\"tab\" keydown=hear");
+    assert!(features_of(&member).iter().any(|f| f == "--has-key-routes"));
+}

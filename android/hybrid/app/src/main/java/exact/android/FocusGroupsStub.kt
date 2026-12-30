@@ -15,3 +15,4 @@ internal fun ExactCanvasView.rememberGroup(id: Int) {}
 internal fun ExactCanvasView.focusGroupButton(id: Int) = false
 internal fun ExactCanvasView.requestedButton() = 0
 internal fun ExactCanvasView.groupScrolled(node: SceneNode) {}
+internal fun ExactCanvasView.groupDefault(): (() -> Unit)? = null
