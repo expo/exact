@@ -3267,6 +3267,21 @@ checks TSF read locks, deferred write locks and callback order.
 cargo test -p exact-windows-editor
 ```
 
+The editor library accepts disjoint `Decoration` runs with the `decorations`
+feature. Give `Store::decorate` the string the offsets refer to. For example,
+the comment in `"let x = 1;\n// note"` occupies UTF-16 units `11..18`.
+The [example and pixel test](editor/tests/decorations.rs) applies italic
+green text, types at three positions and undoes each edit. Set `source`
+to `Some(SourceStyle::default())` and leave `rgba` at zero to inherit the
+field colour. Undo restores even a fully deleted run. Run the test alone
+in a signed-in Windows session. It creates a private desktop.
+
+```powershell
+cargo test -p exact-windows-editor --features decorations --test decorations -- --ignored
+```
+
+The packaged Windows app still refuses `decorations` in Contract.
+
 On Windows, compare word movement with a native Rich Edit control. The
 test and the apps use the same Windows compatibility and DPI manifest.
 Insert each sample into an empty control and check the full text. On

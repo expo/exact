@@ -131,8 +131,8 @@ pub use keys::{text_digest, Row, Selection, ShaderKeys, TableBuilder, PIXEL_CLEA
 pub use looks::{list, Place};
 pub use producer::{
     Batch, Blend, Changes, Draw, GeometryId, OrderedChange, Pass, PayloadId, Pipeline, PipelineId,
-    PixelView, Placed, PoseRange, Posed, Producer, Records, Registrar, Rejected, Reported, Role,
-    Sampled, Seen, StepPipeline, StepPipelines, INPUT_GROUP, PRODUCER_GROUP,
+    PixelView, Placed, PoseRange, Posed, PreparedMesh, Producer, Records, Registrar, Rejected,
+    Reported, Role, Sampled, Seen, StepPipeline, StepPipelines, INPUT_GROUP, PRODUCER_GROUP,
 };
 pub use records::Record;
 pub use renderer::{RenderCounters, RenderFault, Renderer};
