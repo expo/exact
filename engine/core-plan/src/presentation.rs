@@ -258,10 +258,24 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
     (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
 }
 
-/// The matrix of a `transform` list.
-#[cfg(not(exact_core_product))]
-pub fn list_matrix(text: &str) -> Option<[f32; 6]> {
-    exact_motion::transform::TransformList::parse(text).map(|list| list.matrix())
+/// A box whose resting style can move its pixels away from its layout.
+/// A shape inside an SVG applies its own transform in the drawing.
+pub fn transforms_box(plan: &Plan, node: &NodesRow) -> bool {
+    !crate::sites::svg_part(node) && node_bindings(plan, node).any(|b| transform_binding(&b))
+}
+
+/// Whether a binding can move a box without changing layout.
+pub fn transform_binding(b: &BindingsRow) -> bool {
+    matches!(
+        b.style_id(),
+        Some(
+            StyleId::Scale
+                | StyleId::Translate
+                | StyleId::TranslatePercent
+                | StyleId::Rotate
+                | StyleId::Transform
+        )
+    )
 }
 
 impl Presentation {

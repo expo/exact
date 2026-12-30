@@ -30,9 +30,10 @@ pub struct Budget {
     pub nodes: usize,
     /// Triangles drawn, counting each instance.
     pub triangles: u64,
-    /// The longest side of a picture in the file. A model's picture is kept at
-    /// 256, 512 or 1,024 pixels, so a larger value counts as 1,024, and none is
-    /// made smaller than 256.
+    /// The longest side of a picture in the file: 1,024 pixels, or 2,048 to keep
+    /// the detail of a larger map in four times the memory. A model's picture is
+    /// kept at 256, 512, 1,024 or 2,048 pixels, so a larger value counts as
+    /// 2,048, and none is made smaller than 256.
     pub picture_side: u32,
     /// What happens to a picture past `picture_side` or `picture_bytes`.
     pub large_pictures: LargePictures,
@@ -60,7 +61,7 @@ impl Default for Budget {
             decode_bytes: 256 << 20,
             nodes: 4096,
             triangles: 500_000,
-            picture_side: crate::picture::LARGEST,
+            picture_side: exact_game_asset::model_picture::USUAL,
             large_pictures: LargePictures::Refuse,
         }
     }

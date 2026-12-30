@@ -38,10 +38,14 @@ pub(super) fn queue<C: crate::Sources>(handle: usize, display: &mut Display<C>) 
         return;
     };
     let grid = display::frame::Grid::new(host.size(), display.view.shown);
+    let under = grid.rect(place.rect.intersect(place.clip));
+    if under.is_empty() {
+        return;
+    }
     let request = Request {
         id,
         list,
-        under: grid.rect(place.rect),
+        under,
         rtl: host.reads_leftward(node),
         version: targets.version.load(Ordering::Acquire),
     };
