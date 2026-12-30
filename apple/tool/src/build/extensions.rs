@@ -459,9 +459,19 @@ impl Bundles {
         if let Some(target) = manifest.json.get("share_target") {
             let mut keys = share_target::info(target, &opts, app, simulator);
             if let Some(handler) = handler {
+                let record = if account {
+                    manifest
+                        .auth_on("ios")?
+                        .map(|auth| {
+                            account_origin::record(&auth, &contract::kept_secret_names(root))
+                        })
+                        .transpose()?
+                } else {
+                    None
+                };
                 grants.insert(
                     format!("{id}.share"),
-                    handler.requirements(&mut keys, manifest, id, account),
+                    handler.requirements(&mut keys, manifest, id, record.as_deref()),
                 );
             }
             info.insert(format!("{id}.share"), keys);

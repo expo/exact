@@ -26,6 +26,17 @@ pub enum Cursor {
     Arrow,
     Link,
     Text,
+    Crosshair,
+    Move,
+    NsResize,
+    EwResize,
+    NwseResize,
+    NeswResize,
+    Hidden,
+    Help,
+    Wait,
+    Progress,
+    Forbidden,
 }
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
@@ -111,7 +122,42 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if self.bar_at(x, y).is_some() {
             return Cursor::Arrow;
         }
-        match self.hit(x, y).filter(|&n| self.enabled(n)) {
+        let control = self.hit(x, y).filter(|&n| self.enabled(n));
+        #[cfg(feature = "windows-cursor")]
+        if let Some((node, _)) = self
+            .pointer_target(x, y, |p| p.cursor != exact_schema::Cursor::Auto)
+            .filter(|(node, _)| !control.is_some_and(|c| c != *node && self.inside(c, *node)))
+        {
+            use exact_schema::Cursor as Shape;
+            match self.handlers(node).cursor {
+                Shape::Auto => (),
+                Shape::Default | Shape::ContextMenu => return Cursor::Arrow,
+                Shape::None => return Cursor::Hidden,
+                Shape::Text | Shape::VerticalText => return Cursor::Text,
+                Shape::Crosshair | Shape::Cell => return Cursor::Crosshair,
+                Shape::Move | Shape::AllScroll => return Cursor::Move,
+                Shape::NsResize | Shape::NResize | Shape::SResize | Shape::RowResize => {
+                    return Cursor::NsResize
+                }
+                Shape::EwResize | Shape::EResize | Shape::WResize | Shape::ColResize => {
+                    return Cursor::EwResize
+                }
+                Shape::NwseResize | Shape::NwResize | Shape::SeResize => return Cursor::NwseResize,
+                Shape::NeswResize | Shape::NeResize | Shape::SwResize => return Cursor::NeswResize,
+                Shape::Help => return Cursor::Help,
+                Shape::Progress => return Cursor::Progress,
+                Shape::Wait => return Cursor::Wait,
+                Shape::NoDrop | Shape::NotAllowed => return Cursor::Forbidden,
+                Shape::Pointer
+                | Shape::Grab
+                | Shape::Grabbing
+                | Shape::Copy
+                | Shape::Alias
+                | Shape::ZoomIn
+                | Shape::ZoomOut => return Cursor::Link,
+            }
+        }
+        match control {
             Some(n) if self.editable(n) => Cursor::Text,
             Some(n)
                 if self.text_action(n)

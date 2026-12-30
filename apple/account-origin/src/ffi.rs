@@ -24,9 +24,21 @@ pub const SERVICE: &str = "exact.secrets";
 
 type Backend = KeychainBackend<Security>;
 
-fn account_store(app_id: &str, support: &std::path::Path) -> Result<Backend, String> {
+#[path = "ffi_share.rs"]
+mod share;
+
+fn account_store(
+    app_id: &str,
+    support: &std::path::Path,
+    shared: Option<PathBuf>,
+) -> Result<Backend, String> {
     // AppKit supplies the app's own directory. A second launch can have a different HOME.
-    if cfg!(target_os = "macos") {
+    if let Some(root) = shared {
+        if !root.is_absolute() {
+            return Err("Enable the share App Group in the app and extension profiles.".into());
+        }
+        KeychainBackend::in_directory(Security, app_id, SERVICE, &root)
+    } else if cfg!(target_os = "macos") {
         KeychainBackend::in_directory(Security, app_id, SERVICE, support)
     } else {
         KeychainBackend::for_app(Security, app_id, SERVICE)
@@ -164,6 +176,7 @@ pub unsafe extern "C" fn exact_account_origin_begin(
     record: *const c_char,
     support: *const c_char,
     app_id: *const c_char,
+    lease_root: *const c_char,
     width: f32,
     height: f32,
     font: f32,
@@ -175,6 +188,7 @@ pub unsafe extern "C" fn exact_account_origin_begin(
     let (envelope, app_id, record) = (text(envelope), text(app_id), text(record));
     let (read, support) = (record.clone(), PathBuf::from(text(support)));
     let directory = support.clone();
+    let shared = (!lease_root.is_null()).then(|| PathBuf::from(text(lease_root)));
     let prepare = move || {
         let (auth, _) = read_record(&read)?;
         #[cfg(feature = "app-sources")]
@@ -182,7 +196,7 @@ pub unsafe extern "C" fn exact_account_origin_begin(
             .map_err(|error| format!("{error}; embed app.ibc beside origin.plan and rebuild"))?;
         let envelope = std::fs::read(&envelope)
             .map_err(|error| format!("{error}; embed origin.plan and rebuild"))?;
-        let backend = account_store(&app_id, &directory)?;
+        let backend = account_store(&app_id, &directory, shared)?;
         Ok(Prepared {
             #[cfg(feature = "app-sources")]
             script: Some(script),
@@ -297,6 +311,15 @@ pub unsafe extern "C" fn exact_account_origin_login(raw: *mut c_void) -> u32 {
         Some(AccountState::SignedIn) => 2,
         _ => 0,
     }
+}
+
+/// Whether the app may need time in the background to commit a shared refresh.
+///
+/// # Safety
+/// The origin is live.
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_refreshing(raw: *mut c_void) -> bool {
+    product(raw).origin.refreshing()
 }
 
 /// Protected data became available: the origin reads the store again on a thread of its own

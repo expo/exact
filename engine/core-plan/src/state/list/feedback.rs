@@ -753,6 +753,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !remeasure
             && list.port == Some((height, row_width(&port), self.core.body_font()))
             && self.spacing_stands(list, &index, id, &port)
+            // New rows can replace a tall header without changing the outer size.
+            && (!list.sections.grouped() || list.sections_measured())
         {
             return None;
         }
@@ -1046,9 +1048,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let offset = (at + shift).clamp(-leading, index.max_offset(height));
                 restored = placement::Restored::moved(offset, shift);
             }
-            // A replacement's estimated rows never occupied the host clip.
-            // Their growth cannot displace the reader.
-            if let (true, WindowTarget::Prepare(Some(top))) = (region.uikit, target) {
+            if let WindowTarget::NativeJump(clip) = target {
+                next.offset = (clip - leading).clamp(-leading, index.max_offset(height));
+            } else if let (true, WindowTarget::Prepare(Some(top))) = (region.uikit, target) {
+                // A replacement's estimated rows never occupied the host clip.
+                // Their growth cannot displace the reader.
                 (next.offset, next.placement.steps_back) =
                     old.replacement_offset(&index, height, top);
             } else if !anchor.follows_end && offset <= previous_leading {
