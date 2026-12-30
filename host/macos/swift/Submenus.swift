@@ -168,7 +168,7 @@ func macSubmenuAttached(
       let parent = row.parent, parent.isEnabled,
       let id = UInt32(exactly: parent.tag), let opener = snapshot.node(id),
       opener.flags & SceneFlag.disabled == 0,
-      !snapshot.inert(id) || macBarShortcut(snapshot, opener),
+      (parent.target as? MacMenuHost)?.reachable(opener, snapshot) == true,
       host.hasCommandLayout(opener, in: snapshot),
       snapshotEffectRow(snapshot, id)?.interactive != 0,
       macSubmenu(snapshot, id) == menu.root
