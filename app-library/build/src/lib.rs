@@ -584,15 +584,14 @@ pub fn grants(manifest: &serde_json::Value) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
-/// Whether the requests of the code can use plain HTTP to this machine or the local network
-/// (LLP 1133.036 D5).
-pub fn sends_plain_http(manifest: &serde_json::Value) -> Result<bool, String> {
+/// Where the requests of the code can use plain HTTP (LLP 1133.036 D5).
+pub fn plain_http(manifest: &serde_json::Value) -> Result<exact_grants::PlainHttp, String> {
     let grants = grants(manifest)?;
     let fetch = grants
         .lines()
         .filter(|line| capability(line) == "net.fetch");
     let fetch = fetch.collect::<Vec<_>>().join("\n");
-    Ok(exact_grants::GrantSet::parse(&fetch)?.allows_plain_http())
+    Ok(exact_grants::GrantSet::parse(&fetch)?.plain_http())
 }
 
 /// Writes the C file that names the libraries of this app, its grants, and the source names the

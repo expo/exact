@@ -7,6 +7,9 @@ import android.graphics.fonts.Font
 import android.os.Build
 import sun.misc.Unsafe
 
+/** A face of the device. With the uniform renderer the others are its own, which only the native library has. */
+internal const val DEVICE_FACE = Int.MIN_VALUE
+
 private const val RED = 0xffff0000.toInt()
 private const val BLUE = 0xff0000ff.toInt()
 private const val WHITE = 0xffffffff.toInt()
@@ -29,7 +32,7 @@ private fun glyphBackgrounds(
     }
     // Without glyph ids, only backgrounds are drawn. The JVM has no Android font.
     val glyphs = ExglWire.GlyphRun(
-        0, 18f.toBits(), 0, 0, intArrayOf(), xs.flatMap { listOf(it, 0f) }.toFloatArray(),
+        DEVICE_FACE, 18f.toBits(), 0, 0, intArrayOf(), xs.flatMap { listOf(it, 0f) }.toFloatArray(),
         advances.toFloatArray(), starts.toIntArray(), ends.toIntArray(),
     )
     val line = ExglWire.DecodedLine(10f, 5.2f, 13f, used, 20f, listOf(glyphs))
@@ -71,7 +74,7 @@ private fun glyphInks(
     val starts = IntArray(shown.length) { byte(it, it) }
     val ends = IntArray(shown.length) { byte(it, it + 1) }
     val glyphs = ExglWire.GlyphRun(
-        0, 18f.toBits(), 0x000000ff, if (underlined) ExglWire.DECO_UNDERLINE else 0, IntArray(shown.length) { it },
+        DEVICE_FACE, 18f.toBits(), 0x000000ff, if (underlined) ExglWire.DECO_UNDERLINE else 0, IntArray(shown.length) { it },
         FloatArray(shown.length * 2) { if (it % 2 == 0) it * 5f else 0f }, FloatArray(shown.length) { 10f }, starts, ends,
     )
     val line = ExglWire.DecodedLine(0f, 0f, 13f, shown.length * 10f, 20f, listOf(glyphs))
@@ -243,7 +246,7 @@ internal fun testGlyphBackgrounds() {
         check((spaced(4) + spaced(26)).all { it == 0 }) { "nothing above or below the line" }
 
         val glyphs = ExglWire.GlyphRun(
-            0, 18f.toBits(), 0, 0, intArrayOf(1, 2, 3), floatArrayOf(10f, 0f, 25f, 0f, 40f, 0f),
+            DEVICE_FACE, 18f.toBits(), 0, 0, intArrayOf(1, 2, 3), floatArrayOf(10f, 0f, 25f, 0f, 40f, 0f),
             FloatArray(3) { 10f }, intArrayOf(0, 1, 3), intArrayOf(1, 3, 4),
         )
         val line = ExglWire.DecodedLine(10f, 5.2f, 13f, 40f, 20f, listOf(glyphs))

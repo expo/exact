@@ -81,7 +81,7 @@ func empty(_ folder: URL) throws {
 
 Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. Layout saves keep the two remaining words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
 
-The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. Only the Mac launcher runs setup. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
+The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. The [iOS Simulator](ios.md#seed-a-swift-preview) can run the same setup functions. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
 
 ## Window and system version
 
@@ -321,6 +321,7 @@ Set `host.macos.workspace` in `app.json` for a window that shows a list beside a
 | `rows` | The `scroll` that holds the list, or a `table` that is the only child of its `scroll`. |
 | `documentTitle`, `documentField` | The text fields for the title and the body of the open item. |
 | `unsavedIndicator` | Optional. An element that the view shows only while an edit is unsaved. The window then shows that it has changes and asks before it closes. |
+| `saveButton` | Optional in standalone apps. Give the button a different `testId` from `unsavedIndicator`. Its compiled `press` action must contain exactly one `send` to an app source and no calls to other actions. |
 
 ```json app.json
 {
@@ -365,6 +366,12 @@ component App:
 - **File → New Document from Selection** copies the title and body into a new text document. Finish composing text first. If the focused field uses `change`, the command sends its edit to the app. If the app is still processing the edit, choose the command again when it becomes available.
 
 Write each `testId` as a literal, and use it once. `exact check macos` names a `testId` that is missing, repeated or on the wrong kind of element.
+
+To offer **Save**, **Cancel** and **Discard** when closing a window or quitting, add `"saveButton": "save-note"` and `"unsavedIndicator": "unsaved-indicator"` to `workspace`, as in Fieldbook. Keep the indicator visible until the write succeeds. The Mac sends the last edit to the app before it asks. Save presses the button in that window once. The window closes after the write succeeds and the indicator disappears. If the write fails, the draft stays open for editing.
+
+The two-second wait for pending edits ends before the prompt. Once you choose **Save**, the window waits for the write without a time limit. Choose **Cancel** on the progress sheet to keep editing. A write already sent to the app can still finish.
+
+When you quit, the Mac asks about every edited window before saving any of them. It discards drafts only after all the requested saves succeed. Text documents opened from the File menu use AppKit’s own save dialog.
 
 ## Build the app
 
@@ -518,6 +525,10 @@ Run the executable in a built app with these flags to press, type and resize wit
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
 
 If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
+
+AppKit can leave a module's native view blank in a page picture, such as a web view that has just loaded. To supply the picture yourself, [override `ExactNativeInstance.snapshot` in the view's Swift class](../../../@main/modules/AUTHORING.md#fit-a-short-html-note-to-the-pane-on-ios-and-macos). Both `--exact-snapshot-png` and the `snapshot` command of the [control socket](#capture-and-measure-a-hidden-window) use it, except with `"scope":"window"`.
+
+The socket asks only the views already mounted. All views together have two seconds to answer. A view that replies with `nil` or misses the deadline keeps AppKit's drawing.
 
 ### Wait for a control
 
