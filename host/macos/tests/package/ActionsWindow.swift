@@ -8,7 +8,11 @@ extension ExactMacAppDelegate {
       while true {
         window.layoutIfNeeded()
         if ready() { return }
-        if Date() >= end { fatalError(message) }
+        if Date() >= end {
+          fatalError(
+            "\(message) host \(host.bounds) controls \(controls().map { [String(describing: $0.frame), $0.title, String(describing: $0.superview?.frame)] })"
+          )
+        }
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }

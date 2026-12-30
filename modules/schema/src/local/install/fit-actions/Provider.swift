@@ -145,7 +145,8 @@ private final class ActionRow: ExactNativeView {
       }
     }
     selected = index
-    let size = CGSize(width: 1, height: max(1, height))
+    // The host uses the reported aspect ratio when the row has an explicit width.
+    let size = CGSize(width: max(1, bounds.width), height: max(1, height))
     if reported != size {
       reported = size
       report?(size)
