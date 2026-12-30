@@ -59,6 +59,52 @@ extension ExactMacAppDelegate {
       host.sharing.sharingServicePicker(picker, didChoose: nil)
       return picker
     }
+    let size = window.contentView!.bounds.size
+    let appearance = window.appearance
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.setContentSize(NSSize(width: 240, height: size.height))
+    until("narrow window") { host.bounds.width == 240 }
+    func checkReportTree() {
+      var names = [String]()
+      func visit(_ elements: [Any]) {
+        for case let element as NSAccessibilityProtocol in elements {
+          names += [
+            element.accessibilityLabel(), element.accessibilityTitle(),
+            element.accessibilityValue() as? String,
+          ].compactMap { $0 }
+          visit(element.accessibilityChildren() ?? [])
+        }
+      }
+      visit(host.accessibilityChildren() ?? [])
+      precondition(names.contains("Share report"), "\(names)")
+      precondition(!names.contains("Last row") && !names.contains { $0.contains("completed") })
+      precondition(host.views[find("total")!]!.window == nil)
+      let actions = host.views[find("actions")!] as! NSScrollView
+      let document = actions.documentView!.frame.size
+      precondition(document.width <= 180 && document.height == 320, "\(document)")
+    }
+    checkReportTree()
+    let report = press("reportButton").items
+    precondition(report.count == 1)
+    let picture = report[0] as! NSImage
+    let rep = picture.representations.first as! NSBitmapImageRep
+    let png = NSBitmapImageRep(data: rep.representation(using: .png, properties: [:])!)!
+    precondition(png.pixelsWide == 720 && png.pixelsHigh == 2060)
+    let background = png.colorAt(x: 710, y: 20)!
+    precondition(background.alphaComponent == 1 && background.redComponent < 0.05)
+    let middle = png.colorAt(x: 710, y: 200)!
+    let lastRow = png.colorAt(x: 710, y: 2050)!
+    precondition(middle.blueComponent > 0.95 && middle.redComponent < 0.05)
+    precondition(lastRow.redComponent > 0.95 && lastRow.blueComponent < 0.05)
+    precondition(
+      (0..<60).contains { y in
+        (0..<720).contains { x in png.colorAt(x: x, y: y)!.redComponent > 0.9 }
+      })
+    precondition(host.snapshot!.text(find("total")!) == "12 completed")
+    checkReportTree()
+    window.appearance = appearance
+    window.setContentSize(size)
+    until("original size") { host.bounds.width == size.width }
     let first = press("send").items
     precondition(first.count == 3 && first[0] as? String == "Look 🏔")
     precondition((first[1] as? URL)?.absoluteString == "https://example.org/")
@@ -101,9 +147,11 @@ extension ExactMacAppDelegate {
     checkExcerpt(
       press("excerpt").items, ["<meta charset=\"utf-8\"><meta charset=UTF-8><b>次</b>", "次"])
     // No bitmap stands in for a picture that is still loading.
-    let broken = host.views[find("broken")!] as! SceneImageView
-    broken.resetForRecycle(newId: broken.nodeId)
-    guard !broken.hasPicture else { fatalError("the picture stayed") }
+    for name in ["broken", "loading"] {
+      let broken = host.views[find(name)!] as! SceneImageView
+      broken.resetForRecycle(newId: broken.nodeId)
+      guard !broken.hasPicture else { fatalError("the picture stayed") }
+    }
     let csv = Data("word,count\r\ncafé,3\r\n海,1\r\n".utf8)
     let data = URL(fileURLWithPath: NSHomeDirectory())
       .appendingPathComponent("Library/Application Support")

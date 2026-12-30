@@ -470,6 +470,7 @@ extension SessionView {
           || macDrawsTextAlone(self, snapshot, node)
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
+          || macTemplateScale(snapshot, id) != nil
           ? .view : snapshot.tier(node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
@@ -584,6 +585,12 @@ extension SessionView {
     for id in placementIds {
       guard let view = views[id], let node = snapshot.node(id) else { continue }
       placedCount += 1
+      // Descendants use this container for placement, even under a hidden ancestor.
+      if macTemplateScale(snapshot, id) != nil {
+        view.removeFromSuperview()
+        view.frame = CGRect(origin: .zero, size: node.frame.size)
+        continue
+      }
       let z = mountedRank(node, snapshot)
       if z != 0 { inOrder = false }
       if let layer = view.layer, layer.zPosition != z {
@@ -1428,6 +1435,7 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
 
 @inline(__always) private func beginMotionResults(_: some NSView) {}
 @inline(__always) private func bindMotionFill<T>(_: some NSView, _: UInt32, _: T) {}
+@inline(__always) private func macTemplateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
 private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 private func retirePhotoZoom(_: some NSView) {}
 private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
