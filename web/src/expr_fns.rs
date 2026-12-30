@@ -737,7 +737,7 @@ fn is_const_table_ident(ident: &str) -> bool {
 /// Visit every non-string, non-comment JS code span `(start, end)` in `script`, skipping
 /// single/double-quoted strings, regex literals, line/block comments, and template literal text
 /// while descending into `${...}` interpolations with balanced brace tracking.
-pub(super) fn scan_js_code(script: &str, mut on_span: impl FnMut(usize, usize)) {
+pub(crate) fn scan_js_code(script: &str, mut on_span: impl FnMut(usize, usize)) {
     let bytes = script.as_bytes();
     let mut i = 0usize;
     let mut span_start = 0usize;

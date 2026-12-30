@@ -1,4 +1,4 @@
-check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-clips --test indexed -- --ignored --nocapture"
+check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-clips --test all indexed:: -- --ignored --nocapture"
 
 gate = false
 
