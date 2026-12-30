@@ -1089,7 +1089,7 @@ func threeWords(_ folder: URL) throws {
         let start = Instant::now();
         while !folder.join("seen").exists() {
             assert!(runner.is_running() && start.elapsed() < Duration::from_secs(30));
-            thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(fs::read_to_string(folder.join("seen")).unwrap(), expected);
         folder

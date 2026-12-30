@@ -1339,7 +1339,7 @@ fn only_section_disclosures_link_the_list_accessory() {
     for (view, linked) in [(button, false), (section.as_str(), true)] {
         let bindings = host_without("").emit(&plan(view)).unwrap();
         if linked {
-            assert!(crate::selection::uikit_native_hints(&plan(view), false));
+            assert!(crate::selection::native_hints(&plan(view)));
         }
         let path = crate::root().join("apple/panes/SectionDisclosure.swift");
         assert_eq!(bindings.required_sources.contains(&path), linked, "{view}");

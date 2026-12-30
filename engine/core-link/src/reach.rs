@@ -10,8 +10,7 @@ pub enum Reach {
     Plan,
     /// The plan's evaluator and a check of the kinds a signed update needs.
     Updates,
-    /// The whole evaluator. A signed update can then use an expression that the
-    /// build's plan lacks. Everything else stays selected by the plan.
+    /// The whole evaluator and the compact reader for box lengths in signed updates.
     Expressions,
     /// The whole evaluator and the style parser, for a plan edited in development.
     Development,

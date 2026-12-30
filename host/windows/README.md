@@ -626,6 +626,13 @@ while playing and fits a paused frame to its box. The video presenter
 reserves the window's picture provider. Use a separate window for
 `PicturePreview`.
 
+Use `startTime` and `endTime` in seconds to [play part of a file](../../docs/site/pages/platforms/windows.md#play-part-of-a-video). Check the images at the join and during a loop without opening a window. The packaged check uses a private desktop and waits for the app to report both ends.
+
+```sh
+cargo test -p exact-windows --features player --lib seeded_touching_parts -- --ignored
+cargo test -p exact-windows-app --features video --test desktop seeded_ended_starts_the_next_part_in_the_packaged_program -- --ignored --exact
+```
+
 These checks use the same silent 1080p clip. The first checks the painter.
 Run the second from a signed-in Windows session with hardware acceleration.
 It creates a private desktop and reads the video's own back buffer.

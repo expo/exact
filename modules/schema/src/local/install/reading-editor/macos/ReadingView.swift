@@ -12,7 +12,9 @@ private final class ReadingScrollView: NSScrollView {
 
 final class ReadingView: NSTextView, NSTextViewDelegate, NSTextStorageDelegate {
   weak var owner: Editor?
-  private(set) var base: [NSAttributedString.Key: Any] = [:]
+  var typography = ReadingFont()
+  var hasRuby = false
+  var base: [NSAttributedString.Key: Any] = [:]
   private var converting = false
   private var next = false
   private var reported = CGSize.zero
@@ -85,17 +87,12 @@ final class ReadingView: NSTextView, NSTextViewDelegate, NSTextStorageDelegate {
     if window?.firstResponder === self { window?.makeFirstResponder(nil) }
   }
 
-  func updateStyle(replacingText text: String) {
-    let font = NSFont.preferredFont(forTextStyle: .body)
-    let style = NSMutableParagraphStyle()
-    style.lineSpacing = ceil(font.pointSize / 2)
+  func applyStyle(font: BodyFont, paragraph: NSParagraphStyle) {
     self.font = font
     textColor = .labelColor
-    defaultParagraphStyle = style
-    textContainerInset = CGSize(width: 0, height: 8 + style.lineSpacing)
-    base = [.font: font, .paragraphStyle: style, .foregroundColor: NSColor.labelColor]
-    storage.setAttributedString(NSAttributedString(string: text, attributes: base))
-    typingAttributes = base
+    defaultParagraphStyle = paragraph
+    textContainerInset = CGSize(width: 0, height: 8 + paragraph.lineSpacing)
+    base = [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.labelColor]
   }
 
   func setReturnKey(_ key: ReadingReturnKey) {

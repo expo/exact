@@ -142,6 +142,19 @@ export function registerDialogRegressions({modes, page, publish, publisher, pres
       expect(await p.evaluate("more.hasAttribute('popovertarget')")).toBe(false);
       await press(p, '#next');
       expect(await p.evaluate("more.getAttribute('aria-controls')")).toBe('menu-2');
+      await p.evaluate(`{
+        globalThis.reads = 0;
+        more.getAttribute = function(name) {
+          if (name === 'data-exact-ref-aria-controls') reads++;
+          return Element.prototype.getAttribute.call(this, name);
+        };
+        more.after(Object.assign(document.createElement('span'), {id:'other'}));
+      }`);
+      expect(await p.evaluate('reads')).toBe(0);
+      await p.evaluate("more.popoverTargetElement.id = 'away'");
+      expect(await p.evaluate("more.hasAttribute('aria-controls')")).toBe(false);
+      await p.evaluate("document.getElementById('away').id = 'menu-2'");
+      expect(await p.evaluate("more.ariaControlsElements[0].id")).toBe('menu-2');
       await press(p, '#more');
       expect(await p.evaluate("more.popoverTargetElement.matches(':popover-open')")).toBe(true);
       await p.evaluate("more.after(more.popoverTargetElement.cloneNode())");
