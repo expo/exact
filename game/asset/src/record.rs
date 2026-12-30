@@ -139,7 +139,7 @@ impl Refused {
                 "bake an RGBA8 fallback or a compressed variant this device supports"
             }
             AnimationRows => {
-                "set `rows` in `animated_models` or `socket_models` to at least `node_count() + joint_count()` for every model"
+                "set `rows` where `Solids` takes its models to at least `node_count() + joint_count()` for every model"
             }
             _ => "this is not a record the bake wrote; bake the assets again",
         }

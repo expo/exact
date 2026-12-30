@@ -172,9 +172,9 @@ impl Run {
         };
         let build = |solids: Solids, assets| {
             let built = if control.hand {
-                solids.morphed_socket_models::<Turned>(assets, 2, 5)
+                solids.morphed_socket_models::<Turned>(assets, 2, 6)
             } else {
-                solids.morphed_models::<Turned>(assets, 2, 5)
+                solids.morphed_models::<Turned>(assets, 2, 6)
             };
             let (solids, state) = built.unwrap();
             let assets = state.assets().clone();
@@ -221,14 +221,18 @@ impl Run {
         let create = !std::mem::replace(&mut self.drawn, true);
         animation_scene::frame(&self.sim, &self.view, &mut self.renderer, phase, create)
     }
-    fn place(&self, phase: f32, index: u32) -> [f32; 4] {
+    /// Where the report places each part of an entity's model.
+    fn places(&self, phase: f32, index: u32) -> Vec<[f32; 4]> {
         let owner = Owner::Entity(Entity {
             index,
             generation: 0,
         });
         let report = self.renderer.report(&self.sim, &self.view, phase);
-        let seen = report.seen.iter().find(|s| s.owner == owner).unwrap();
-        seen.placed.rect
+        let seen = report.seen.iter().filter(|s| s.owner == owner);
+        seen.map(|s| s.placed.rect).collect()
+    }
+    fn place(&self, phase: f32, index: u32) -> [f32; 4] {
+        self.places(phase, index)[0]
     }
     /// The report places the face as one moved by hand to `weights`.
     fn is(&self, phase: f32, weights: [f32; 2]) {
@@ -458,6 +462,47 @@ fn a_named_weight_stands_in_for_the_clips_and_the_files() {
     }
 }
 
+/// The record of a rigid face whose mesh another mesh repeats, on a node beside it.
+fn twice(face: Face) -> Vec<u8> {
+    let face = Face {
+        rigid: true,
+        ..face
+    };
+    let (json, bin) = models::split(&face.glb());
+    let meshes = json.find(r#""meshes":["#).unwrap() + 10;
+    let end = json.find(r#"],"nodes""#).unwrap();
+    let mesh = &json[meshes..end];
+    let json = json
+        .replacen(mesh, &format!("{mesh},{mesh}"), 1)
+        .replacen(
+            r#""mesh":0}"#,
+            r#""mesh":0},{"name":"lashes","mesh":1,"translation":[0.5,-0.5,0]}"#,
+            1,
+        )
+        .replacen("[0,2]}],\"scene\"", "[0,2,3]}],\"scene\"", 1);
+    let baked = exact_game_asset_bake::gltf::bake_at(&models::glb(&json, bin), "face.glb", 1);
+    baked.unwrap().record
+}
+
+/// Two meshes of a model each have a `smile` and a `blink`.
+#[test]
+fn a_name_sets_its_target_on_every_mesh() {
+    let record = twice(Face::small());
+    assert_eq!(MorphModel::read(&record).unwrap().weight_count(), 4);
+    for weights in [[1.0, 0.0], [0.0, 1.0], [0.5, 1.0]] {
+        let drawn = Run::with(listed(weights[0], weights[1]), vec![record.clone()]);
+        let by_hand = vec![twice(Face::small().moved(&weights))];
+        let by_hand = Run::with(Control::default(), by_hand).places(1.0, 0);
+        let drawn = drawn.places(1.0, 0);
+        assert_eq!([drawn.len(), by_hand.len()], [2, 2]);
+        let mut sides = drawn.as_flattened().iter().zip(by_hand.as_flattened());
+        assert!(
+            sides.all(|(a, b)| (a - b).abs() < 1e-2),
+            "{weights:?}: {drawn:?}, expected {by_hand:?}"
+        );
+    }
+}
+
 #[test]
 fn faults_name_their_cause_and_leave_the_other_targets_set() {
     let mut run = Run::new(Control {
@@ -607,6 +652,34 @@ fn a_refused_model_leaves_no_targets() {
         );
         assert!(run.rejected().is_empty(), "{:?}", run.rejected());
     }
+}
+
+/// The rows that hold a face's weights are no room for another model's joints.
+#[test]
+fn a_models_rows_are_counted_without_the_weights_of_another() {
+    // The face needs five rows for nodes and joints, and the other model six.
+    let other = twice(Face::small().moved(&[0.0; 2]));
+    let (records, entries) = listed_records(vec![Face::small().record(), other]);
+    let arrive = |rows| {
+        let built = Solids::new().morphed_models::<Turned>(assets(&entries), 1, rows);
+        let (solids, state) = built.unwrap();
+        let mut renderer = Renderer::new(Default::default(), 1, 1);
+        renderer.add(solids);
+        renderer.add(exact_game_post::Post::builtins().lit());
+        let mut arrival = state.assets().group("start", 65536).unwrap();
+        for (entry, (_, bytes)) in entries.iter().zip(&records) {
+            arrival.record(entry.digest, bytes.clone()).unwrap();
+        }
+        loop {
+            match arrival.step(&mut renderer) {
+                Ok(true) => break None,
+                Ok(false) => {}
+                Err(why) => break Some(why),
+            }
+        }
+    };
+    assert_eq!(arrive(6), None);
+    assert_eq!(arrive(5), Some(Refused::AnimationRows));
 }
 
 /// What the scene gives a target of the head at the control's `head`.

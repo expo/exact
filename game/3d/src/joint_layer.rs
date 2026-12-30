@@ -45,6 +45,10 @@ pub trait Layer: Default + 'static {
     fn reserve(&mut self, _: &[[u32; 2]], first: u32) -> Option<(u32, u32)> {
         Some((0, first))
     }
+    /// The matrix rows that [`Self::reserve`] added for an instance's weights.
+    fn own_rows(&self) -> u32 {
+        0
+    }
     fn admit(&self, a: &mut Arrival, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
         a.animated_record(digest, bytes)
     }

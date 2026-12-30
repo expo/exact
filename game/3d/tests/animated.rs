@@ -201,7 +201,7 @@ fn an_animated_producer_admits_node_local_geometry() {
         assert_eq!(error.code(), "E0840");
         assert_eq!(
             error.fix(),
-            "set `rows` in `animated_models` or `socket_models` to at least `node_count() + joint_count()` for every model"
+            "set `rows` where `Solids` takes its models to at least `node_count() + joint_count()` for every model"
         );
     }
 }

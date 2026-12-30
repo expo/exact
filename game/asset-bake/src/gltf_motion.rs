@@ -312,7 +312,6 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         .reduce(|a, b| if a == b { a } else { NONE })
         .unwrap_or(NONE);
     let model = ModelRecord::read(&baked.record).map_err(|e| model_fault(e.code()))?;
-    let morphs = crate::gltf_morph::read(json, bin, &rig, (model, &shapes))?;
     let base_bytes = 40
         + baked.record.len()
         + rig.len() * 56
@@ -320,7 +319,8 @@ fn build_inner(json: &Json, bin: &[u8], path: &str, hz: u32) -> Result<BakedMode
         + bindings.len() * 8
         + weights.len() * 20
         + rig.iter().map(|n| n.name.len()).sum::<usize>();
-    let mut budget = crate::gltf_animation::Budget::new(base_bytes);
+    let morphs = crate::gltf_morph::read(json, bin, &rig, (model, &shapes), base_bytes)?;
+    let mut budget = crate::gltf_animation::Budget::new(morphs.bytes);
     let animations =
         crate::gltf_animation::read(json, bin, &rig, hz, common_root, &morphs.rows, &mut budget)?;
     let views: Vec<_> = animations

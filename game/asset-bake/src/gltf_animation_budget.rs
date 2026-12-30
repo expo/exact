@@ -28,7 +28,13 @@ impl Budget {
             ))?;
         Ok(())
     }
-    pub fn preflight(&mut self, json: &Json, bin: &[u8], nodes: usize) -> Result<(), Fault> {
+    pub fn preflight(
+        &mut self,
+        json: &Json,
+        bin: &[u8],
+        nodes: usize,
+        morphs: usize,
+    ) -> Result<(), Fault> {
         self.charge(0, 1, "animations")?;
         for (a, animation) in json
             .get("animations")
@@ -40,6 +46,7 @@ impl Budget {
         {
             let location = format!("animations[{a}]");
             self.charge(nodes, 24, &location)?;
+            self.charge(morphs, 8, &location)?;
             self.charge(1, 24, &location)?;
             let name = animation
                 .get("name")

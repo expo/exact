@@ -1,5 +1,6 @@
 use crate::gltf_animation::{read, Budget};
 use crate::gltf_json;
+use crate::gltf_morph::Row;
 use exact_game_asset::animation::RigNode;
 use exact_game_asset::model::NONE;
 use exact_game_core::math::Pose;
@@ -29,6 +30,28 @@ fn descriptors_are_refused_before_the_record_limit_is_exceeded() {
         .collect();
     let mut budget = Budget::new(0);
     let result = read(&json, &bin, &nodes, 1, 0, &[], &mut budget);
+    assert_eq!(result.err().unwrap().id, "A-model-animation-limit");
+    assert_eq!(budget.allocated, 0);
+}
+
+#[test]
+fn morph_curves_are_refused_before_the_record_limit_is_exceeded() {
+    let (json, bin) = source(20_000);
+    let nodes = [RigNode {
+        parent: NONE,
+        source: 0,
+        name: "",
+        rest: Pose::IDENTITY,
+    }];
+    let morphs: Vec<_> = (0..1024)
+        .map(|t| Row {
+            node: 0,
+            name: t.to_string(),
+            default: 0.0,
+        })
+        .collect();
+    let mut budget = Budget::new(0);
+    let result = read(&json, &bin, &nodes, 1, 0, &morphs, &mut budget);
     assert_eq!(result.err().unwrap().id, "A-model-animation-limit");
     assert_eq!(budget.allocated, 0);
 }

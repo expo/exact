@@ -241,6 +241,33 @@ fn targets_over_a_limit_or_malformed_are_refused_by_name() {
     assert_eq!(fault(&short.glb()).0, "A-model-keys");
 }
 
+/// A small file can ask for more than a record holds, because targets may share
+/// an accessor. The bake stops at the first target past the limit.
+#[test]
+fn targets_past_the_record_limit_are_refused_at_the_target() {
+    let mut face = Face::head(1);
+    let count = face.positions.len();
+    face.targets[0] = Target {
+        name: "wide",
+        positions: vec![Vec3::X; count],
+        normals: vec![Vec3::ZERO; count],
+        sparse: false,
+    };
+    let (json, bin) = models::split(&face.glb());
+    let from = json.find(r#""targets":["#).unwrap() + 11;
+    let end = from + json[from..].find(']').unwrap();
+    let shared = vec![&json[from..end]; 1024].join(",");
+    let json = format!("{}{shared}{}", &json[..from], &json[end..]);
+    let json = json.replace("targetNames", "other");
+    let (code, message) = fault(&models::glb(&json, bin));
+    // 15,000 deltas of 20 bytes for each target, beside the model's own bytes.
+    assert_eq!(code, "A-model-morph-limit", "{message}");
+    assert!(
+        message.contains("targets[443]") && message.contains("128 MiB"),
+        "{message}"
+    );
+}
+
 #[test]
 fn a_mesh_the_scene_does_not_draw_adds_no_targets() {
     let (json, bin) = models::split(&models::triangle("", ""));

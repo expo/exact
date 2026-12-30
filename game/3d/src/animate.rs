@@ -68,7 +68,8 @@ components! { looks: [Animate] }
 pub use list as animation_list;
 
 /// The animation producer's retained state and development work readings.
-/// `L` is [`Turned`] for a producer that draws [`crate::JointTurns`].
+/// `L` is [`Turned`] for a producer that draws [`crate::JointTurns`], and
+/// [`Morphed`] for one that draws [`crate::MorphWeights`].
 #[derive(Clone)]
 pub struct AnimationState<L = ()>(
     Rc<RefCell<Palettes<L>>>,
@@ -489,7 +490,7 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
         let model = owner.view();
         let rows = model.node_count() + model.joint_count();
         let own = opened.as_ref().map_or(0, |(rows, _)| rows.len() as u32);
-        if rows + own > self.stride {
+        if rows + self.turns.own_rows() > self.stride {
             return Err(Refused::AnimationRows);
         }
         let mut rest = vec![Matrix::IDENTITY; rows as usize];

@@ -105,6 +105,8 @@ pub struct Morphed<T = ()> {
     models: Vec<Targets>,
     /// Each model's first storage word, weights and words, from the catalogue.
     places: Vec<[u32; 3]>,
+    /// The matrix rows of the most weights a catalogued model has.
+    own_rows: u32,
 }
 
 impl<T> Morphed<T> {
@@ -136,7 +138,7 @@ impl<T: Layer> Layer for Morphed<T> {
     fn register(&self, r: &mut Registrar<'_>) {
         self.turns.register(r);
         r.look::<MorphWeights>();
-        r.shader_part(23, &[1]);
+        r.shader_part(24, &[1]);
     }
     fn sync(&mut self, c: &Changes<'_>, scope: Option<ViewId>) {
         self.turns.sync(c, scope);
@@ -237,8 +239,12 @@ impl<T: Layer> Layer for Morphed<T> {
             end = end.checked_add(own)?;
             rows = rows.max(weights.div_ceil(ROW as u32));
         }
+        self.own_rows = rows;
         // A payload names a word as a number with 24 whole bits.
         (end < 1 << 24 || end == first).then_some((rows, end))
+    }
+    fn own_rows(&self) -> u32 {
+        self.own_rows
     }
     fn admit(&self, a: &mut Arrival, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
         a.morphed_record(digest, bytes)

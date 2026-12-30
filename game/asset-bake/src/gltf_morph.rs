@@ -7,8 +7,8 @@ use crate::gltf_motion::no;
 use crate::gltf_primitive::Primitive;
 use crate::Fault;
 use exact_game_asset::animation::RigNode;
-use exact_game_asset::model::ModelRecord;
-use exact_game_asset::morph::{Delta, Weight, WEIGHTS};
+use exact_game_asset::model::{ModelRecord, MAX_BYTES};
+use exact_game_asset::morph::{Delta, Weight, DELTA, WEIGHTS};
 
 type Result<T> = std::result::Result<T, Fault>;
 
@@ -26,6 +26,8 @@ pub(crate) struct Row {
 pub(crate) struct Morphs {
     pub rows: Vec<Row>,
     pub vertices: Vec<Vec<Delta>>,
+    /// The record so far: the model without targets, and the deltas.
+    pub bytes: usize,
 }
 
 impl Morphs {
@@ -60,12 +62,14 @@ pub(crate) fn any(json: &Json, nodes: impl IntoIterator<Item = usize>) -> bool {
 }
 
 /// Reads the targets of every mesh a node of the rig draws. The geometry's
-/// parts are the nodes' primitives, in node order.
+/// parts are the nodes' primitives, in node order. `bytes` is the size of the
+/// model without targets.
 pub(crate) fn read(
     json: &Json,
     bin: &[u8],
     rig: &[RigNode<'_>],
     (model, shapes): (ModelRecord<'_>, &Meshes<'_>),
+    bytes: usize,
 ) -> Result<Morphs> {
     let nodes = json.get("nodes").list().map_err(model_fault)?;
     let meshes = json.get("meshes").list().map_err(model_fault)?;
@@ -73,6 +77,7 @@ pub(crate) fn read(
     let mut out = Morphs {
         rows: Vec::new(),
         vertices: Vec::new(),
+        bytes,
     };
     let mut part = 0;
     for (index, node) in rig.iter().enumerate() {
@@ -129,7 +134,7 @@ pub(crate) fn read(
                     target,
                     (&format!("{at}.targets[{t}]"), (first + t) as u16),
                     (&shapes[mesh_index][p], size * STILL),
-                    &mut out.vertices[base..],
+                    (&mut out.vertices[base..], &mut out.bytes),
                 )?;
             }
         }
@@ -193,14 +198,14 @@ fn rows(mesh: &Json, node: &Json, index: usize, count: usize, at: &str) -> Resul
     Ok(out)
 }
 
-/// Adds one target to the vertices it moves.
+/// Adds one target to the vertices it moves, and its size to `bytes`.
 fn deltas(
     json: &Json,
     bin: &[u8],
     target: &Json,
     (at, weight): (&str, u16),
     (shape, still): (&Primitive<'_>, f32),
-    vertices: &mut [Vec<Delta>],
+    (vertices, bytes): (&mut [Vec<Delta>], &mut usize),
 ) -> Result<()> {
     let Json::Object(attributes) = target else {
         return Err(morph(at, "expected an object"));
@@ -246,6 +251,15 @@ fn deltas(
         let normal = halved.map(|n| (n * 32767.0).round() as i16);
         if normal == [0; 3] && position.iter().all(|p| p.abs() <= still) {
             continue;
+        }
+        // Targets may share an accessor, so the file's size does not bound them.
+        *bytes += DELTA;
+        if *bytes > MAX_BYTES {
+            return Err(no(
+                "A-model-morph-limit",
+                at,
+                "the model's morph targets exceed the 128 MiB model limit; split the model or remove targets",
+            ));
         }
         deltas.push(Delta {
             position,

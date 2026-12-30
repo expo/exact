@@ -46,7 +46,7 @@ pub(crate) fn read(
             "tick rate must be positive",
         ));
     }
-    budget.preflight(json, bin, nodes.len())?;
+    budget.preflight(json, bin, nodes.len(), morphs.len())?;
     let mut out: Vec<BakedAnimation> = Vec::new();
     for (index, a) in rows.iter().enumerate() {
         let context = format!("animations[{index}]");
@@ -67,11 +67,12 @@ pub(crate) fn read(
             .within(format_args!("{context}.samplers"))
             .map_err(model_fault)?;
         let mut curves = vec![Vec::new(); nodes.len() * 3];
+        let mut weights = vec![Vec::new(); morphs.len()];
         #[cfg(debug_assertions)]
         {
-            budget.allocated += curves.capacity() * std::mem::size_of::<Vec<CurveKey>>();
+            budget.allocated +=
+                (curves.capacity() + weights.capacity()) * std::mem::size_of::<Vec<CurveKey>>();
         }
-        let mut weights = vec![Vec::new(); morphs.len()];
         let mut length = 1u32;
         // Every sampler is checked, including one no channel uses.
         for (s, sampler) in samplers.iter().enumerate() {
