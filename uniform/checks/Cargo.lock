@@ -1178,7 +1178,6 @@ dependencies = [
  "skrifa",
  "windows",
  "windows-core",
- "windows-numerics",
 ]
 
 [[package]]

@@ -5,7 +5,18 @@ const mount=root.nodeType===1?root:null;
 /*menus{*/const automatic=p=>p?.role==='menu'&&p.popover==='auto';
 const opens=n=>n?.commandForElement?/^(show|toggle)-popover$/i.test(n.command)&&n.commandForElement:
     n?.popoverTargetAction!=='hide'&&n?.popoverTargetElement;
-let opened,last;/*}else{*//*}menus*/
+let pending,opened,last,left;
+root.addEventListener('beforetoggle',({target:p,newState})=>{
+    if(newState==='open'&&automatic(p)){
+        const before=[pending,last,left];
+        pending=p;
+        last=null;
+        left=doc.activeElement;
+        p.addEventListener('beforetoggle',e=>{
+            if(e.defaultPrevented&&p===pending)[pending,last,left]=before;
+        },{once:true});
+    }
+},true);/*}else{*//*}menus*/
 /*widgets{*/
 const supplied=p=>p.hasAttribute('data-exact-arrows');
 const widgets='button,a[href],summary,input[type=checkbox],[data-exact-press]:not([aria-hidden=true])';
@@ -81,7 +92,7 @@ function update(p){
             prev.all.slice(0,i).findLast(kept);
     }
     stop??=chosen||all.find(eligible);
-    /*menus{*/const opening=p===opened&&(last===p?all.findLast(eligible):all.find(eligible));/*}else{*//*}menus*/
+    /*menus{*/const opening=p===opened&&stop&&(last===p?all.findLast(eligible):all.find(eligible));/*}else{*//*}menus*/
     state.set(p,{all,stop
         /*grid{*/,grid/*}else{*//*}grid*/
         /*replace{*/,id:p.role==='tablist'&&stop&&uniquePanel(all,stop)/*}else{*//*}replace*/
@@ -101,9 +112,15 @@ function update(p){
         if(p===last)last=null;
     }/*}else{*//*}menus*/
 }
-root.addEventListener('focusin',e=>/*grid{*/moved(group(focused=e.target),focused)||/*}else{*//*}grid*/update(group(focused=e.target)));
+root.addEventListener('focusin',e=>/*menus{*/{
+    if(e.target!==left)pending=opened=last=null;
+    left=null;
+    /*}else{*//*}menus*/
+    /*grid{*/moved(group(focused=e.target),focused)||/*}else{*//*}grid*/update(group(focused=e.target))
+/*menus{*/}/*}else{*//*}menus*/);
 root.addEventListener('focusout',({target,relatedTarget})=>{
     if(relatedTarget)focused=null;
+    /*menus{*/left=relatedTarget?null:target;/*}else{*//*}menus*/
     queueMicrotask(()=>{
         if(doc.activeElement===target)return;
         if(focused===target&&eligible(target))focused=null;
@@ -140,7 +157,10 @@ new MutationObserver(records=>{
 root.addEventListener('toggle',({target:p,newState})=>{
     /*menus{*/if(p===opened)opened=null;
     if(newState==='open'&&automatic(p))return p.addEventListener('toggle',()=>{
-        opened=p;
+        if(p===pending){
+            pending=null;
+            opened=p;
+        }
         scan(p,update);
     },{once:true});
     if(p===last)last=null;/*}else{*//*}menus*/
