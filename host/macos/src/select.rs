@@ -65,6 +65,7 @@ macro_rules! selection_flags {
             pub(crate) sound_files: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
+            pub(crate) split_preferences: Vec<(u32, String, bool)>,
             pub route_dividers: Vec<(u32, u32, u32, u32)>,
             pub route_heights: Vec<(u32, String)>,
             pub form_widths: Vec<(u32, f64)>,
@@ -1224,6 +1225,14 @@ pub(crate) fn select_with_modules(
         images,
     );
 
+    for (index, split) in plan.route_splits.iter().enumerate() {
+        let choice = plan.pane_slots().any(|(row, _)| row == index);
+        if choice || split.max_pane > split.min_pane {
+            let route = plan.routes.get(split.route.0 as usize).unwrap();
+            s.split_preferences
+                .push((split.route.0 + 1, plan.str(route.name).to_owned(), choice));
+        }
+    }
     s.route_dividers.extend(
         plan.route_splits
             .iter()

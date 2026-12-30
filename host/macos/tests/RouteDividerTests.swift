@@ -23,6 +23,7 @@ struct Snapshot {
 @MainActor func appOpenDialogsCount(_ host: SessionView) -> Int { host.dialogs }
 
 final class SessionView: NSView {
+  func splitKey(_ route: UInt32) -> String? { nil }
   var dialogs = 0
   override var acceptsFirstResponder: Bool { true }
   func restoreRootResponder() {

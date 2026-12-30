@@ -396,6 +396,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
+    paneChoice.restore(self)
     publishWindowPage(self)
     if isPrimaryWindow { startMacControlServerIfRequested(self) }
     take()
@@ -584,7 +585,7 @@ final class SessionView: SessionViewBase {
           drainAppHostCommands(self, session, ack)
           pendingContextMenu?.retry?()
           // Apply the first measured split in this transaction. Nested takes cannot repeat it.
-          if fit { take() }
+          if routeDividers.restore() || fit { take() }
         }
       }
       drainClipboardWrites(self)

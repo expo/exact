@@ -19,6 +19,21 @@ extension ExactMacAppDelegate {
     let second = PaneChecks(window: find()!, host: find()!.sessionView!)
     view.front(second)
     expect(host.commandWindow?.sessionView === second.host, "commands still reach the first window")
+    if CommandLine.arguments.contains("--relaunch") {
+      expect(
+        view.command() == "Show Sidebar" && second.span("library") == nil,
+        "reopened with \(view.command()), library \(String(describing: second.span("library")))")
+      view.choose()
+      expect(second.span("library") == [0, 352], "lost the saved width")
+      second.press("open")
+      let size = second.host.bounds.size
+      second.window.setContentSize(CGSize(width: 500, height: size.height))
+      expect(second.host.bounds.width < 600 && second.span("library") == nil, "compact")
+      second.window.setContentSize(size)
+      expect(second.span("library") == [0, 352], "lost the width after compact layout")
+      main.shows(library: true, "the primary window kept its own width")
+      exit(0)
+    }
     second.press("open")
     second.shows(library: true, "the second window opens")
 
@@ -87,6 +102,24 @@ extension ExactMacAppDelegate {
     main.shortcut()
     expect(heard() == "saved", "the app heard \(heard())")
     main.shows(library: true, "the shortcut of the app")
+    view.front(second)
+    view.choose()
+    second.shows(library: true, "show before resizing")
+    var stops = [NSView]()
+    second.host.routeDividers.appendStops(to: &stops, in: second.window)
+    let divider = stops[0]
+    func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: second.host.convert(NSPoint(x: x, y: 200), to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: second.window.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+    divider.mouseDown(with: mouse(.leftMouseDown, 320))
+    divider.mouseDragged(with: mouse(.leftMouseDragged, 352))
+    divider.mouseUp(with: mouse(.leftMouseUp, 352))
+    expect(second.span("library") == [0, 352], "drag")
+    view.choose()
+    second.shows(library: false, "hide before quitting")
     exit(0)
   }
 }

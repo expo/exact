@@ -665,7 +665,7 @@ For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=
 | --- | --- |
 | Web | Drag the divider. |
 | iPadOS 26 or later | Drag the edge between two columns in a regular-width window. |
-| macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. |
+| macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. The main window and each named window remember the width for each split across launches. |
 | Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
 On iPad, `exact dev ios` and apps stamped by `exact build ios` show both columns when the window is wide enough. Dragging the edge between columns on iPad requires a [standalone build](platforms/ios.md#link-the-whole-app-from-a-checkout). If Exact warns that an older host lacks the split presenter, [update the host pack](platforms/ios.md#build-the-app).
@@ -718,7 +718,7 @@ component Article:
 - On iPadOS 26 or later the bar has the system's sidebar button. An app that uses one of the three calls keeps the two side by side in portrait too. Where the system has no room for both, it shows the list over the article, and `paneHidden` is false while the list is on screen.
 - On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins, and the menu item then has no shortcut.
 - `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
-- Only the first column can hide. Each window has its own choice, and a new launch starts with the list shown.
+- Only the first column can hide. On macOS, the main window and each named window remember the View menu choice for each split across launches. A window without a name starts with the list shown, as does each window on iPadOS.
 - The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).

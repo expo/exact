@@ -11,6 +11,26 @@ import AppKit
 @MainActor
 final class AppRouteDividers {
   private var active = [MacRouteDivider]()
+  private var saved: [UInt32: CGFloat]?
+
+  // A hidden or compact pane has no divider. Wait for its first visible seam.
+  func restore() -> Bool {
+    guard saved?.isEmpty == false else { return false }
+    var changed = false
+    for divider in active {
+      guard let width = saved?[divider.route] else { continue }
+      let result = divider.restore(width)
+      if result >= 0 && width <= divider.limits.upperBound { saved?[divider.route] = nil }
+      changed = changed || result > 0
+    }
+    return changed
+  }
+
+  func remember(_ host: SessionView, _ route: UInt32, _ width: CGFloat) {
+    saved?[route] = nil
+    guard let key = host.splitKey(route) else { return }
+    UserDefaults.standard.set(Int(width), forKey: key + ".width")
+  }
 
   func appendStops(to views: inout [NSView], in window: NSWindow) {
     for divider in active where divider.window === window { views.append(divider) }
@@ -18,9 +38,18 @@ final class AppRouteDividers {
 
   func retry() {
     for divider in active { divider.retry() }
+    _ = restore()
   }
 
   func sync(_ host: SessionView, _ snapshot: Snapshot) {
+    if saved == nil {
+      saved = [:]
+      for (route, spec) in macRouteDividers {
+        guard let key = host.splitKey(route) else { continue }
+        let width = UserDefaults.standard.integer(forKey: key + ".width")
+        if width > 0 { saved?[route] = max(spec.1, min(spec.2, CGFloat(width))) }
+      }
+    }
     var old = active
     let count = active.count
     active = []
@@ -82,7 +111,7 @@ private final class MacRouteDivider: MacDividers {
   private weak var host: SessionView?
   private var start: CGFloat?
   private var direction: CGFloat = 1
-  private var limits: ClosedRange<CGFloat> = 0...0
+  private(set) var limits: ClosedRange<CGFloat> = 0...0
   private var pending: CGFloat?
 
   func update(
@@ -149,11 +178,18 @@ private final class MacRouteDivider: MacDividers {
   override func accessibilityPerformIncrement() -> Bool { resize(current + 16) }
   override func accessibilityPerformDecrement() -> Bool { resize(current - 16) }
 
+  func restore(_ width: CGFloat) -> Int32 {
+    guard let session = host?.session else { return 0 }
+    let fitted = min(width, limits.upperBound)
+    return fitted == current ? 0 : macSetSplitWidth(session, route, UInt32(fitted))
+  }
+
   @discardableResult private func resize(_ proposal: CGFloat, retrying: Bool = false) -> Bool {
     guard let host, superview != nil, let session = host.session else { return false }
     let width = max(limits.lowerBound, min(limits.upperBound, proposal.rounded()))
     let result = macSetSplitWidth(session, route, UInt32(width))
     pending = result == -2 ? width : nil
+    if result >= 0 { host.routeDividers.remember(host, route, width) }
     if result > 0 && !retrying { host.take() }
     return result >= 0
   }
