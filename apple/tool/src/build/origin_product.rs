@@ -89,6 +89,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.piece == "account-origin" && plan.localized,
             "exact_wall_clock",
         ),
+        (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.root_settings, "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),

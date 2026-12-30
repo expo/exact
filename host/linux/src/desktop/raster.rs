@@ -59,6 +59,8 @@ impl Loaded {
 const UNREAD: &str = "error";
 /// The most bytes of files that a window keeps to decode again. It reads the others again.
 const KEPT: usize = 32 * 1024 * 1024;
+/// How many pictures a window loads at once.
+const LOADS: usize = 4;
 
 #[derive(Clone)]
 pub(super) struct Outcome {
@@ -516,7 +518,7 @@ impl Cache {
                 ))
             }
         } else if packaged.is_some() || self.permits(url) {
-            if self.pending >= 4 {
+            if self.pending >= LOADS {
                 return;
             }
             self.serial += 1;
@@ -614,6 +616,43 @@ impl Cache {
         matches!(self.current.get(key), Some(State::Ready(_)))
     }
 
+    /// Loads the picture of `row`, and what stands in for it until then.
+    fn ask(
+        &mut self,
+        http: &impl Http,
+        scene: &exact_scene::Snapshot,
+        row: &ImageNodeRow,
+        scratch: &mut Option<ImageSurface>,
+    ) {
+        let Some(item) = scene.item(row.node) else {
+            return;
+        };
+        let source = self.opening.source(row);
+        let device = |n: f32| (n * self.opening.scale.max(1) as f32).ceil() as i32;
+        let size = (device(item.node.width), device(item.node.height));
+        let cover = needed(row.fit, size);
+        self.start(http, &source, cover, scratch);
+        let stand_in = stand_in(scene, row);
+        if !stand_in.is_empty() && !self.shows(row) {
+            self.start(http, stand_in, cover, scratch);
+        }
+    }
+
+    /// Whether pictures are on their way.
+    pub fn loads(&self) -> bool {
+        self.pending > 0
+    }
+
+    /// Loads the next pictures of the scene that waited for others.
+    pub fn load(&mut self, http: &impl Http, scene: &exact_scene::Snapshot, rows: &[ImageNodeRow]) {
+        for row in rows.iter().filter(|row| row.kind != 2) {
+            if self.pending >= LOADS {
+                return;
+            }
+            self.ask(http, scene, row, &mut None);
+        }
+    }
+
     pub fn resolve(
         &mut self,
         http: &impl Http,
@@ -655,15 +694,9 @@ impl Cache {
             let (width, height) = if row.kind == 2 {
                 (symbol, symbol)
             } else {
-                let source = self.opening.source(row);
-                let device = |n: f32| (n * self.opening.scale.max(1) as f32).ceil() as i32;
-                let size = (device(item.node.width), device(item.node.height));
-                let cover = needed(row.fit, size);
-                self.start(http, &source, cover, &mut scratch);
+                self.ask(http, scene, row, &mut scratch);
                 let stand_in = stand_in(scene, row);
-                if !stand_in.is_empty() && !self.shows(row) {
-                    self.start(http, stand_in, cover, &mut scratch);
-                }
+                let source = self.opening.source(row);
                 let source = raster_key(&self.opening.aliases, &source);
                 let state = self.current.get(source);
                 let key = (row.node, item.node.generation);

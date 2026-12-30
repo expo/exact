@@ -8,7 +8,7 @@ private func endSecret(_ raw: UnsafeRawPointer?) {
 }
 
 extension SessionView: ExactSecretHost {
-  func beginSecret(_ name: String) -> ExactSecretPrompt? {
+  func beginSecret(_ name: String, hold: Bool) -> ExactSecretPrompt? {
     guard let carrier = IbexCarrierHost.attached(to: self) else { return nil }
     var retired: UnsafeRawPointer?
     defer { endSecret(retired) }
@@ -16,7 +16,7 @@ extension SessionView: ExactSecretHost {
       var key = name
       guard
         let raw = key.withUTF8({
-          exact_secret_begin(worker.raw, $0.baseAddress, $0.count, &retired)
+          exact_secret_begin(worker.raw, $0.baseAddress, $0.count, hold, &retired)
         })
       else { return nil }
       let control = Unmanaged<SecAccessControl>.fromOpaque(raw).takeRetainedValue()
@@ -30,7 +30,8 @@ extension SessionView: ExactSecretHost {
             let retained = context.map { UnsafeRawPointer(Unmanaged.passRetained($0).toOpaque()) }
             var key = name
             return key.withUTF8 {
-              exact_secret_set(current.raw, $0.baseAddress, $0.count, retained, endSecret, &retired)
+              exact_secret_set(
+                current.raw, $0.baseAddress, $0.count, hold, retained, endSecret, &retired)
             }
           } ?? false
         }

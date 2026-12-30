@@ -613,7 +613,11 @@
     },
     {
       "name": "row",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": false,
+        "source": "A layout row groups cells for keyboard navigation. VoiceOver reads its children in place."
+      },
       "appkit": "",
       "name_from": "content",
       "control": false,

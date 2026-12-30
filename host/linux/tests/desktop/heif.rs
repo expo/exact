@@ -204,6 +204,47 @@ fn seeded_photo_reports_the_size_of_its_file_and_its_failure_leaves_the_place_em
     }
 }
 
+/// Answers no request until the test does.
+#[derive(Default)]
+struct Slow(RefCell<Vec<String>>);
+impl crate::Http for Slow {
+    fn image(&self, url: String, _: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
+        self.0.borrow_mut().push(url);
+        true
+    }
+}
+
+#[test]
+fn seeded_the_next_photo_loads_when_one_is_there_and_not_with_the_next_frame() {
+    let photos: String = (0..9)
+        .map(|at| format!("      image \"https://photos.example/{at}\" width=9 height=9\n"))
+        .collect();
+    let page = SOURCE.replace(
+        "      image \"SOURCE\" load=loaded error=failed testId=\"photo\"\n",
+        &photos,
+    );
+    let plan = contract::compile(&page).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
+    let mut host: crate::Host =
+        crate::Host::boot_product(plan, "/", (), (), (360, 240), api::desktop_links()).unwrap();
+    host.frame().unwrap();
+    let (web, mut cache) = (Slow::default(), Cache::new(app.images, mpsc::channel().0));
+    let rows = host.engine.image_and_vector_rows().unwrap().0;
+    cache.resolve(&web, host.snapshot(), &rows, 16.);
+    let asked = || web.0.borrow().clone();
+    assert_eq!(asked().len(), 4, "four at once");
+    for at in 0..9 {
+        assert!(cache.loads());
+        let url = asked()[at].clone();
+        assert_eq!(url, format!("https://photos.example/{at}"));
+        cache.finish(url, at as u64 + 1, Loaded::failed());
+        cache.load(&web, host.snapshot(), &rows);
+        assert_eq!(asked().len(), 9.min(at + 5));
+    }
+    assert!(!cache.loads());
+}
+
 #[test]
 fn seeded_window_decodes_one_photo_at_a_time() {
     use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
