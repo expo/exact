@@ -654,7 +654,7 @@ The web, Android, Linux and Windows refuse `sidebar-adaptable`, so an app for th
 
 A page can hide its own copy of these links while the sidebar shows the sections. Give an element in the tab's page an `id`, and read the bar from there:
 
-```text
+```contract
 type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
 
 component Library:
