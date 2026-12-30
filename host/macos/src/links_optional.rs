@@ -243,7 +243,12 @@ let macKeyFlags = SceneFlag.fieldKey
         swift.push_str(&format!(
             "func openingViewportCover(_ session: UnsafeMutableRawPointer) -> Bool {{ {opening} }}\n"
         ));
-        if selected.system_scheme || selected.window_content_insets || selected.screen_insets {
+        if selected.archive_plan.mac_margins
+            || selected.system_scheme
+            || selected.window_content_insets
+            || selected.screen_insets
+        {
+            swift_sources!(swift; selected.archive_plan.mac_margins => [include_str!("../swift/ContainerMargins.swift")]);
             let prefix = selected.session_prefix();
             let scheme = optional(selected.system_scheme, "_and_preferences");
             let flags = optional(

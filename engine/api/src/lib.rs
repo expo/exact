@@ -1375,6 +1375,9 @@ pub struct SheetGeometry {
 /// source uses the authored fallback. A measured zero is authoritative.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WindowInsets {
+    /// AppKit's left and right spacing inside a container's safe area.
+    #[cfg(exact_mac_margins)]
+    pub margins: [f32; 2],
     pub content: Option<SafeAreaInsets>,
     pub screen: Option<SafeAreaInsets>,
     /// With a hierarchy, report session, content and screen in window points.
