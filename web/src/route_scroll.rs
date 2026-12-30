@@ -621,6 +621,7 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let source = select_template(&source, "route-scroll", places);
     let repeats = plan.regions.iter().any(|row| row.kind == RegionKind::Each);
     let source = select_template(&source, "wide-lookup", single && repeats);
+    let source = select_template(&source, "page-parts", repeats && names_parts(plan));
     let source = select_template(&source, "stack-hash", plan.facts.route_options.stack_hash);
     let source = select_template(&source, "split-decl", columns);
     let source = select_template(&source, "split-scroll-reader", split && places);

@@ -1225,7 +1225,7 @@ pub(crate) fn attribute_at(
         return Err(RASTER_TINT.into());
     }
     let target_id = |target: usize, name: &str| -> Result<String, String> {
-        if idref::repeated_id(plan, target).is_none() {
+        if idref::repeated_id(plan, target).is_none() || idref::linked_part(plan, target) {
             return Ok(name.into());
         }
         let by_site = ids.by_site.get_or_init(|| {
@@ -1298,7 +1298,8 @@ pub(crate) fn attribute_at(
             alert_id(site, dialog)?
         } else {
             let name = value.as_str().ok_or("id needs text")?;
-            if idref::repeated_id(plan, site).is_some() {
+            // A browser looks for the plain name. The opening document shows one visit.
+            if idref::repeated_id(plan, site).is_some() && !idref::linked_part(plan, site) {
                 format!("{name}@{:?}", node.id)
             } else {
                 name.to_owned()
