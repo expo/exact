@@ -552,7 +552,7 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
 }
 
 #[test]
-fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
+fn resident_canvas_captures_presses_and_hover_without_a_reader_in_the_initial_plan() {
     let plan = contract::compile(include_str!("../../tests/canvas/resident/app.contract")).unwrap();
     let standalone = Host::Standalone {
         declares_activities: false,
@@ -573,6 +573,14 @@ fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
         let swift = config
             .swift_input_flags()
             .any(|flag| flag == "CANVAS_FIELD_EVENTS");
+        assert_eq!(config.hover_look, resident);
+        assert_eq!(config.hover, resident);
+        if let Host::Resident(kind) = host {
+            assert!(config
+                .resident_swift_defines(kind)
+                .iter()
+                .any(|flag| flag == "HOVER"));
+        }
         assert_eq!(rust.contains("exact_press_detail"), resident);
         assert_eq!(rust.contains("exact_canvas_field_events"), resident);
         assert_eq!(swift, resident);

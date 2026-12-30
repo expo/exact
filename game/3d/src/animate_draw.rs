@@ -6,7 +6,7 @@ use exact_game_core::data::Replaced;
 use exact_game_core::math::Vec3;
 
 #[cfg(not(exact_baked_shaders))]
-pub(super) fn text(text: &mut String) {
+pub(super) fn vertex(text: &mut String) {
     *text = text.replaced("@location(5) @interpolate(flat) over: u32,", "@location(5) @interpolate(flat) over: u32,\n@location(6) @interpolate(flat) animated_mirror: u32,");
     let start =
         exact_game_core::data::find(text, "@vertex\nfn model_vertex").expect("model vertex");
@@ -19,6 +19,10 @@ pub(super) fn text(text: &mut String) {
         .replaced("out.world =", "out.animated_mirror = deformation.mirror;\nout.world =");
     text.push_str(&vertex);
     text.push_str(crate::text::shader!("animate.wgsl"));
+}
+
+#[cfg(not(exact_baked_shaders))]
+pub(super) fn fragments(text: &mut String) {
     text.push_str("\n@fragment\nfn lit_depth(in: LitOut) {}\n");
     for entry in [
         "lit_opaque",
@@ -131,7 +135,12 @@ pub(super) fn report_at<L: Layer>(
         let at = (part_record.vertices[0] + v) as usize * 36;
         let bytes = &model.geometry.vertices()[at..at + 12];
         let f = |at| f32::from_le_bytes(bytes[at..at + 4].try_into().expect("vertex coordinate"));
-        let position = Vec3::new(f(0), f(4), f(8));
+        let mut position = Vec3::new(f(0), f(4), f(8));
+        if L::MORPHS {
+            let weights = &rows[(model.node_count() + model.joint_count()) as usize..];
+            let vertex = (model_index, part_record.vertices[0] + v);
+            position = p.turns.moved(vertex, weights, &p.weights[4..], position);
+        }
         let position = if binding.weights == u32::MAX {
             rows[binding.node as usize].point(position)
         } else {

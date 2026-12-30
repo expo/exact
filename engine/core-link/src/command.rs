@@ -59,6 +59,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-field-decorations", features::field_decorations),
     ("--has-field-sizing", link::plan_uses_growing_textarea),
     ("--has-file-input", features::needs_file_picker),
+    ("--has-focus-groups", link::plan_uses_focus_groups),
     ("--has-focus-pairs", link::plan_uses_focus_pairs),
     ("--has-focus-stops", features::has_focus_stops),
     ("--has-font-typography", link::plan_uses_android_typography),

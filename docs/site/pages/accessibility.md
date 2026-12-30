@@ -264,11 +264,12 @@ component App:
 
 - **Give an empty region no height.** In a native app an empty `text` is still one line high. The `height` above takes that line away, and the region still speaks when its text changes. Padding, a background and the `gap` of the column around the region stay, so leave them out or make them depend on the text too.
 - **Keep the region on the page and change its text.** On Linux and macOS, a region that an `if` adds is silent until its text changes, except that macOS speaks a new alert at once. iOS is the opposite: it also speaks a region that already has text when the screen opens.
-- **Put `role="status"` on the `text` that changes.** On iOS an ordinary status reads only its own text. An alert or a [banner](interactions.md#popovers) can group several texts.
+- **Put `role="status"` on the `text` that changes, or on a box around several texts.** On iOS, Android and macOS, a change to one text in the box reads all of its texts together, as in an alert or a [banner](interactions.md#popovers). They leave out hidden texts, fields and any element inside with its own `role="status"`, `role="alert"` or `aria-live="off"`. iOS also leaves out buttons, other controls and images. Linux, which needs `aria-live`, speaks only the texts in the box that are new or changed.
+- **A status box without readable text** speaks its `aria-label` on iOS and Android, as in `row role="status" aria-live="polite" aria-label=(saved ? "Saved." : "Saving.") height=16`. macOS and Linux do not announce that label, so put a `text` in the box there.
 - **End each message with a full stop,** or your language's own mark. iOS and Android hold back quick changes until a sentence ends or the text rests for about a third of a second.
 - **`aria-live="off"`** silences a region on iOS, Android, Linux and macOS.
 - **In a region with only `aria-live`,** such as a chat history, Linux and macOS speak just the texts that are new or changed. Android reads the whole region.
-- **On Android, a region inside another region** is spoken by itself and left out of the outer one.
+- **A region inside another region** is spoken by itself and left out of the outer one on iOS, Android, Linux and macOS.
 
 ### Announce what other people change
 
