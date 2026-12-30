@@ -1328,3 +1328,20 @@ fn routed_key_uses_the_current_row_and_the_parent_frame() {
          if(key([7,2],['', ['b',1]])!=='b/1/7/2')throw Error('row key');"
     ));
 }
+
+#[test]
+fn routed_lists_keep_only_observed_positions() {
+    let source = include_str!("../tests/workloads/routes.contract")
+        .replace(
+            "for i in range(32) key=i",
+            r#"for label in ["a", "b"] key=label
+            text label
+          for group, g in ["c", "d"] key=group
+            if count < 9
+              for i, n in range(2) key=n"#,
+        )
+        .replace("            text `Item", "                text `Item ${g}");
+    let page = crate::expr_tests::build(&source).unwrap();
+    assert_eq!(page.matches(".map((v,i)=>[v,i])").count(), 2);
+    assert!(page.contains("const items=[v,0,...a]"));
+}

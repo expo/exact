@@ -467,12 +467,12 @@ impl Voices {
         if now >= playing.until - REFILL {
             let end = now + LOOKAHEAD;
             let from = playing.until.max(now - REFILL);
-            let edited = edit.is_some().then_some(now);
+            let edited = edit.is_some();
             let hits = playing.hits(from, end, edit)?;
             if from > playing.until {
                 ops.push(Op::Dropped(STALLED));
             }
-            if edited.is_some() {
+            if edited {
                 self.retract(now, Cut::Edit, ops);
             }
             self.issue(plan, now, playing.anchor, hits, edited, ops)?;
@@ -486,14 +486,14 @@ impl Voices {
         Ok(())
     }
 
-    /// Issues `hits`, which an edit at `_edit` may have taken back.
+    /// Issues `hits`, which an edit may have taken back.
     fn issue(
         &mut self,
         plan: &Plan,
         now: f64,
         _anchor: Segment,
         hits: Vec<Hit<'_>>,
-        _edit: Option<f64>,
+        _edit: bool,
         ops: &mut Vec<Op>,
     ) -> Result<(), Failure> {
         for (at, beat, step) in hits {
