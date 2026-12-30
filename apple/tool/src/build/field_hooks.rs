@@ -94,6 +94,10 @@ impl SwiftHooks {
             sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
         }
         self.field_decorations = config.field_decorations;
+        sources.swift(
+            self.field_decorations && selection::text_decorations(plan),
+            "controls/DecoratedLabel",
+        );
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
         if simulator {
             let pads_runs = enabled(exact_core_plan::pads_runs);

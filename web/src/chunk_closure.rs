@@ -189,6 +189,7 @@ fn missing(semantic: &oxc_semantic::Semantic, required: &[&str]) -> Vec<String> 
 pub(crate) fn action_call(
     body: &str,
     required: &[&str],
+    large: bool,
 ) -> Result<(String, String, String), String> {
     use oxc_ast::ast::Argument;
     module(body, |semantic| {
@@ -197,7 +198,7 @@ pub(crate) fn action_call(
             let params = params.join(",");
             (params.clone(), params, body.to_owned())
         };
-        if body.len() < super::HOIST_THRESHOLD_BYTES {
+        if !large {
             return unchanged();
         }
         let scope = semantic.scoping();

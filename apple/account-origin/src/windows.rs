@@ -72,6 +72,13 @@ pub trait Shows: Windows + Sized + 'static {
     ) {
     }
 
+    #[cfg(feature = "account-actor")]
+    fn navigation_epoch<B: LeasedBackend + 'static, D: StoreDirectory + 'static>(
+        _: &AccountDoor<'static, B, D, Self>,
+    ) -> u64 {
+        0
+    }
+
     fn asked(capability: &DoorCapability) -> Self::Asked;
 
     /// The requests that the engines cancelled since the last call.
@@ -99,6 +106,12 @@ pub trait Shows: Windows + Sized + 'static {
 impl Shows for One {
     type Mounts = Mount;
     type Asked = Ticket;
+    #[cfg(feature = "account-actor")]
+    fn navigation_epoch<B: LeasedBackend + 'static, D: StoreDirectory + 'static>(
+        door: &AccountDoor<'static, B, D>,
+    ) -> u64 {
+        door.engine_ref().map_or(0, AccountEngine::navigation_epoch)
+    }
 
     fn launch<B: LeasedBackend + 'static, D: StoreDirectory + 'static>(
         config: DoorConfig,

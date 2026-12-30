@@ -1,0 +1,261 @@
+use super::*;
+use exact_plan::Value;
+
+fn signed_out() -> (World, Host) {
+    let mut world = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = std::fs::read_to_string(root().join("apps/notes/release/app.json"))
+        .unwrap()
+        .replace("127.0.0.1:8787", &format!("127.0.0.1:{}", world.port))
+        .replacen(
+            '{',
+            r#"{"dataActor":{"scope":"session-reset","sources":["visit","change"]},"#,
+            1,
+        );
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    let script = r#"
+let count = 0
+export function visit(draft: string) {
+  if (draft === "timer") setTimeout(() => {}, 100)
+  if (draft === "iterator") return { async next() { return { done: false as const, value: 42 } } }
+  if (draft === "promise") return new Promise<number>(() => {})
+  return ++count
+}
+export function change(): number {
+  count = 42
+  return count
+}
+export function plain(): number { return 7 }
+"#;
+    std::fs::write(dir.path().join("app.ts"), script).unwrap();
+    let source = source(world.port, false)
+        .replace("  action signIn:", "  action restart:\n    nav = reset(nav, path(\"notes\"))\n    draftText = \"reset\"\n  action signIn:")
+        .replace("        button \"Sign out\"", "        button \"Start over\" press=restart testId=\"restart\"\n        button \"Sign out\"")
+        .replace("  resource account =", "  resource visits = visit(draftText) as shape number else empty()\n  resource account =")
+        .replace("    column gap=8:", "    column gap=8:\n      text visits.toString()")
+        .replace("  action restart:", r#"  state resetOnReply = false
+  state received = 0
+  mutation ordinary as shape number then replied
+  mutation first as shape number then enqueue
+  mutation second as shape number then resetOnly
+  mutation changed as shape number
+  derive refused = match failure(visits) { case some(f) => f.message, case none => "" }
+  derive outcome = match failure(changed) { case some(f) => f.message, case none => "" }
+  action replied:
+    received = match ordinary { case some(n) => n, case none => 0 }
+    if resetOnReply:
+      resetOnly()
+  action together:
+    send changed = change()
+    resetOnly()
+  action pair:
+    send first = plain()
+    send second = plain()
+  action enqueue:
+    send changed = change()
+  action warm:
+    draftText = "warm"
+  action resetOnly:
+    nav = reset(nav, path("notes"))
+  action issue(automatic: bool):
+    resetOnReply = automatic
+    send ordinary = plain()
+    send changed = change()
+  action readAgain:
+    draftText = "pending"
+  action restart:"#)
+        .replace("      button \"Sign in\"", r#"      text outcome
+      text refused
+      text received.toString()
+      button "Together" press=together testId="together"
+      button "Pair" press=pair testId="pair"
+      button "Warm" press=warm testId="warm"
+      button "Read" press=readAgain testId="read"
+      button "Issue" press=issue(false) testId="issue"
+      button "Automatic" press=issue(true) testId="automatic"
+      button "Reset" press=resetOnly testId="reset"
+      button "Sign in""#);
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&path, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let declarations = app
+        .map
+        .publication_declarations(app.plan.plan(), true, false)
+        .unwrap()
+        .unwrap();
+    let sources = ["visit".into(), "change".into()];
+    let ibc = exact_js_ts_build::calls::compile_app(
+        dir.path(),
+        &declarations.text,
+        &["visit".into(), "change".into(), "plain".into()],
+        false,
+        &Default::default(),
+        &sources,
+    )
+    .unwrap();
+    world.app = app;
+    let mut host = world.begin_with_script(Some(ibc));
+    host.settle();
+    (world, host)
+}
+
+#[test]
+fn account_actor_survives_refresh_but_not_a_change_of_login() {
+    let (world, mut host) = signed_out();
+    let check = |host: &mut Host, expected| {
+        assert_eq!(
+            host.engine().resource("visits"),
+            Some(&Value::Number(expected))
+        );
+    };
+    check(&mut host, 1.);
+    host.carrier.hold.store(true, SeqCst);
+    host.sign_in(ACCOUNTS[0]);
+    check(&mut host, 1.);
+    host.type_draft("north");
+    check(&mut host, 2.);
+    world.provider().expire_access();
+    host.carrier.release();
+    host.settle();
+    assert_eq!(world.provider().refreshes(), 1);
+    host.type_draft("after refresh");
+    check(&mut host, 3.);
+    host.press("restart");
+    check(&mut host, 1.);
+    host.type_draft("before sign-out");
+    check(&mut host, 2.);
+    host.press("sign-out");
+    check(&mut host, 1.);
+    host.sign_in(ACCOUNTS[1]);
+    check(&mut host, 1.);
+    assert_eq!(host.profile().as_deref(), Some(ACCOUNTS[1]));
+    let sent = host.carrier.bearers();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[0] != sent[1] && !sent[..2].contains(&sent[2]));
+}
+
+fn queue_replies(host: &mut Host, button: &str) {
+    host.press("warm");
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(2.)));
+    post(host.engine(), button, None);
+    // Issue the read in a later turn so it follows the mutation that can reset navigation.
+    post(host.engine(), "read", None);
+    // Each completed call wakes the host. Leave all three replies for one pump.
+    let seen = host.signal.count();
+    host.origin.pump();
+    host.wait_after(seen + 2);
+    assert_eq!(host.origin.outstanding(), 3);
+}
+
+#[test]
+fn reset_with_three_pending_calls() {
+    let (_world, mut host) = signed_out();
+    queue_replies(&mut host, "issue");
+    host.press("reset");
+    check_reset(&mut host);
+}
+
+#[test]
+fn reset_by_first_reply_in_one_pump() {
+    let (_world, mut host) = signed_out();
+    queue_replies(&mut host, "automatic");
+    let epoch = host.engine().navigation_epoch();
+    host.origin.pump();
+    assert_ne!(host.engine().navigation_epoch(), epoch);
+    host.settle();
+    check_reset(&mut host);
+}
+
+#[test]
+fn reset_by_second_reply_retires_the_mutation_queued_by_the_first() {
+    let (_world, mut host) = signed_out();
+    post(host.engine(), "pair", None);
+    let epoch = host.engine().navigation_epoch();
+    let seen = host.signal.count();
+    host.origin.pump();
+    host.wait_after(seen + 1);
+    assert_eq!(host.origin.outstanding(), 2);
+    host.origin.pump();
+    assert_ne!(host.engine().navigation_epoch(), epoch);
+    host.settle();
+    host.press("read");
+    check_retired(&mut host);
+}
+
+#[test]
+fn two_actions_before_one_pump_keep_their_own_epochs() {
+    let (_world, mut host) = signed_out();
+    post(host.engine(), "issue", None);
+    post(host.engine(), "reset", None);
+    host.settle();
+    host.press("read");
+    check_reset(&mut host);
+
+    // A mutation in the reset action itself belongs to the new realm.
+    host.press("together");
+    host.press("warm");
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(43.)));
+    assert_eq!(
+        host.engine().derive("outcome").and_then(Value::as_str),
+        Some("")
+    );
+}
+
+#[test]
+fn reset_while_the_door_holds_replies() {
+    let (world, mut host) = signed_out();
+    queue_replies(&mut host, "issue");
+    let (release, _, holder) = held_elsewhere(&world);
+    host.origin.pump();
+    assert_eq!(host.engine().slot("received"), Some(&Value::Number(0.)));
+    post(host.engine(), "reset", None);
+    release.send(()).unwrap();
+    holder.join().unwrap();
+    host.settle();
+    check_reset(&mut host);
+}
+
+fn check_reset(host: &mut Host) {
+    let engine = host.engine();
+    assert_eq!(engine.slot("received"), Some(&Value::Number(7.)));
+    check_retired(host);
+}
+
+fn check_retired(host: &mut Host) {
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+    let outcome = host.engine().derive("outcome").and_then(Value::as_str);
+    assert!(
+        outcome.is_some_and(|s| s.contains("change: [js:retired]")),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn account_actor_rejects_unfinished_calls_and_restarts() {
+    let (_world, mut host) = signed_out();
+    host.sign_in(ACCOUNTS[0]);
+    let refusal =
+        "An account dataActor must return one result without waiting for a host operation or timer";
+    for draft in ["timer", "iterator", "promise"] {
+        host.type_draft("before");
+        assert_eq!(host.engine().resource("visits"), Some(&Value::Number(2.)));
+        host.type_draft(draft);
+        let outcome = host.engine().derive("refused").and_then(Value::as_str);
+        assert_eq!(outcome, Some(refusal), "{draft}");
+        host.type_draft("again");
+        assert_eq!(
+            host.engine().derive("refused").and_then(Value::as_str),
+            Some(""),
+            "{draft}"
+        );
+        assert_eq!(
+            host.engine().resource("visits"),
+            Some(&Value::Number(1.)),
+            "{draft}"
+        );
+    }
+}

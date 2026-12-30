@@ -6,15 +6,15 @@
 
 **Related** LLP 1186.001
 
-## An edit goes on when only a baseline or the overflow moves
+## An edit goes on when only the overflow moves
 
 An edit lays out the boxes around it one by one, from the inside, until one gives the same answer as
-before. The answer includes the box's baselines and how far its content overflows, so a box that
-keeps its size still sends the edit on when only one of those changed. Often no box above reads it:
-each passes it on, and the edit lays out all of them.
+before. The answer includes how far the box's content overflows, so a box that keeps its size still
+sends the edit on when only that changed. Often no box above reads it: each passes it on, and the edit
+lays out all of them. A baseline that no box above reads ends the edit since 2026-12-30.
 
-Counted on the benchmark trees without the three largest, 10,728 text edits. Each row is what differed
-where a box could not keep its answer:
+Counted before that on the benchmark trees without the three largest, 10,728 text edits. Each row is
+what differed where a box could not keep its answer:
 
 | What differs | Boxes |
 |---|---|
@@ -22,13 +22,14 @@ where a box could not keep its answer:
 | Its size | 1,436 |
 | Only its baselines, its overflow, or both | 252 |
 
-The last are rare and come in runs. In `feed-android`, edit 33 makes a text overflow a box of fixed
-height further, and the edit lays out 11 boxes one after the other. None changes its size. In edit
-39 the last baseline moves, and it lays out six. Most are in `chat-mac` (45 in 104 edits),
-`profile-ios`, `rendering-sample-mac`, `feed-android` (about 20 in 56 each) and `grid400` (57 in 392).
+A later count on all of these trees, 11,700 text edits, tells the last row apart: 134 boxes differed only
+in their baselines, 188 only in their overflow and 69 in both. The last two still send an edit on.
 
-To end these runs, an edit would write the new baselines and overflow into the layouts above without
-laying those boxes out. That changes how layouts are stored.
+They come in runs. In `feed-android`, edit 33 makes a text overflow a box of fixed height further, and the
+edit lays out 11 boxes one after the other. None changes its size.
+
+An edit could stop there too where no box above reads the overflow, as it does for baselines. Hosts read
+the overflow of a scroll container, so that must stay right.
 
 ## Passing boxes whose width follows costs more than it saves
 

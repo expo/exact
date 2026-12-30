@@ -19,6 +19,7 @@ paths = [
     "layout/corpus/data/flow-square.ttf",
     "apple",
     "markdown",
+    "modules/AUTHORING.md",
     "modules/packages/clipboard",
     "modules/packages/dictionary",
     "modules/schema/src/local/install/fit-actions",
