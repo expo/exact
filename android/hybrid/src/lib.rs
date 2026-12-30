@@ -1328,14 +1328,8 @@ fn style_warning(action: &str, reason: &str) -> Option<String> {
 impl Session {
     /// The warnings for the styles left unset since the last call.
     fn unset_warnings(&mut self) -> impl Iterator<Item = String> {
-        let lines = core(&mut self.engine).journal_lines();
-        let read = std::mem::replace(&mut self.next_line, lines.len());
-        // A new session starts a new journal.
-        let read = if read > lines.len() { 0 } else { read };
-        lines
-            .into_iter()
-            .skip(read)
-            .filter_map(|line| unset_warning(&line))
+        let lines = core(&mut self.engine).journal_since(&mut self.next_line);
+        lines.into_iter().filter_map(|line| unset_warning(&line))
     }
 }
 

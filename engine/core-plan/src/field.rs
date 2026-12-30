@@ -4,7 +4,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use core::cell::{Cell, RefCell};
+use core::cell::Cell;
 use exact_core::{style_ir::StylePropId, CoreFault, SlotId, Turn};
 use exact_plan::{BindingsId, Plan, Value};
 
@@ -97,8 +97,9 @@ pub(super) fn valid_level(n: f64) -> bool {
 pub(super) struct RefusedStyle {
     /// The binding that refused the turn. The row and its slot can disappear on rollback.
     binding: Cell<Option<BindingsId>>,
-    /// The journal's lines for the styles left unset.
-    unset: RefCell<Vec<String>>,
+    /// The journal's lines for the styles left unset. Only development builds read them.
+    #[cfg(any(not(exact_core_product), exact_android_diagnostics))]
+    unset: core::cell::RefCell<Vec<String>>,
 }
 
 impl RefusedStyle {
@@ -111,13 +112,16 @@ impl RefusedStyle {
     }
 
     /// Move the lines of the styles left unset to the journal of the turn.
+    #[allow(unused_variables)]
     pub fn report(&self, journal: &mut Vec<String>) {
+        #[cfg(any(not(exact_core_product), exact_android_diagnostics))]
         journal.append(&mut self.unset.borrow_mut());
     }
 
     /// Drop a value that cannot be read while its node has nothing set for the style, so the
     /// value costs that style and not the page. A node that shows the style keeps it, and the
     /// turn is refused. `source` gives the binding and the number of its view.
+    #[allow(unused_variables)]
     pub fn leave_unset(
         &self,
         plan: &Plan,
@@ -126,10 +130,11 @@ impl RefusedStyle {
         source: impl FnOnce() -> Option<(BindingsId, u32)>,
         result: Result<(), CoreFault>,
     ) -> Result<(), CoreFault> {
-        if !unread(field, result) || shows(turn, node, field) {
+        if result.is_ok() || !unread(field, result) || shows(turn, node, field) {
             return result;
         }
         self.set(None);
+        #[cfg(any(not(exact_core_product), exact_android_diagnostics))]
         if let Some((id, view)) = source() {
             let name = crate::support::style_name(plan.binding(id).id).unwrap_or("style");
             let name = name.replace('_', "-");
@@ -150,6 +155,8 @@ pub(super) fn unread(field: Field, result: Result<(), CoreFault>) -> bool {
 }
 
 /// Whether the page shows a node with a value of its own for a style.
+#[cold]
+#[inline(never)]
 fn shows(turn: &Turn<'_>, node: SlotId, field: Field) -> bool {
     turn.read(node).is_some_and(|row| match field {
         Field::Style(prop, _) => turn.inline_style_value(node, prop).is_some(),
@@ -163,6 +170,8 @@ fn shows(turn: &Turn<'_>, node: SlotId, field: Field) -> bool {
 }
 
 /// The binding of the plan that writes a style of a mounted node.
+#[cold]
+#[inline(never)]
 fn style_binding(plan: &Plan, turn: &Turn<'_>, node: SlotId, field: Field) -> Option<BindingsId> {
     // The view of a list has no declaration in the plan.
     let declaration = turn.declaration(node)?;
