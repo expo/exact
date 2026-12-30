@@ -241,16 +241,16 @@ fn app_ts_copies_png_bytes_with_the_grant() {
         (out.exit_code, format!("{:?}", out.findings))
     };
     let ungranted = manifest.replace(r#""clipboard.write""#, "");
-    for host in ["android", "ios", "linux", "web"] {
+    for host in ["android", "ios", "linux", "macos", "web"] {
         let (code, report) = check(host, manifest);
         assert_eq!(code, 0, "{host}: {report}");
         let (code, report) = check(host, &ungranted);
         assert_ne!(code, 0, "{host}");
         assert!(report.contains("clipboard.write"), "{host}: {report}");
     }
-    let (code, report) = check("macos", manifest);
+    let (code, report) = check("windows", manifest);
     assert_ne!(code, 0);
-    assert!(report.contains("writePng"), "{report}");
+    assert!(report.contains("@exact/clipboard"), "{report}");
 }
 
 const COPY: &str = include_str!("../../../modules/packages/clipboard/tests/sensitive/app.contract");
