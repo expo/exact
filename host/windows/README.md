@@ -764,8 +764,8 @@ received your message. Only review and send again if you want another request.
 
 Enable `reads` to run the declared `GET` sources in a plan, including
 those that load as the window opens. The Contract URL is the grant.
-Use HTTPS, or HTTP to `127.0.0.1` or `[::1]`. A request body, custom
-headers and a path relative to the serving origin are refused before
+Use HTTPS, or HTTP to `127.0.0.1` or `[::1]`. A request body, a header
+with a secret and a path relative to the serving origin are refused before
 the window opens. The [shared workers](../linux/src/reads.rs) follow
 no redirects, use no proxy, stop after 15 seconds and accept up to
 8 MiB. A display whose `Sources` supplies `LocalGet` keeps the

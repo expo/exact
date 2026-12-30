@@ -16,6 +16,7 @@ struct Read {
     url: String,
     accept: String,
     client: Option<String>,
+    headers: Vec<(String, String)>,
     #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
     body: Option<Vec<u8>>,
     limit: Option<u32>,
@@ -66,6 +67,7 @@ impl Reads {
                     url,
                     accept: "image/png, image/jpeg, image/webp".into(),
                     client: None,
+                    headers: Vec::new(),
                     #[cfg(any(
                         feature = "sends",
                         feature = "web-writes",
@@ -112,6 +114,7 @@ impl Reads {
                             allow(agent.get(&job.url), job.limit),
                             job.client.as_deref(),
                         );
+                        let get = (job.headers.iter()).fold(get, |get, (k, v)| get.header(k, v));
                         get.header("Accept", &job.accept).call()
                     };
                     let read = || request().and_then(decode).unwrap_or_else(failure);
@@ -152,14 +155,17 @@ impl Http for Reads {
         }
         let mut client = None;
         let mut accepted = None;
+        let mut headers = Vec::new();
         let headers_valid = work.headers.iter().all(|(name, value)| {
-            if name.eq_ignore_ascii_case("accept") && accepted.is_none() {
-                accepted = Some(value);
+            if name.eq_ignore_ascii_case("accept") {
+                return accepted.replace(value).is_none();
             } else if name.eq_ignore_ascii_case(exact_linux_api::LOOPBACK_CLIENT_HEADER)
                 && client.is_none()
                 && exact_linux_api::loopback_client(&work.url, value)
             {
                 client = Some(value);
+            } else if !name.eq_ignore_ascii_case(exact_linux_api::LOOPBACK_CLIENT_HEADER) {
+                headers.push((name.clone(), value.clone()));
             } else {
                 return false;
             }
@@ -177,6 +183,7 @@ impl Http for Reads {
             url: work.url.clone(),
             accept: accept.clone(),
             client: client.cloned(),
+            headers,
             limit: answer.limit,
             answer: Answer::Data(answer),
             #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
@@ -244,6 +251,7 @@ impl Reads {
             url,
             accept: "application/json".into(),
             client,
+            headers: Vec::new(),
             limit: answer.limit,
             answer: Answer::Data(answer),
             body: Some(body),
@@ -410,6 +418,7 @@ impl Loopback {
             url: work.url.clone(),
             accept: "application/json".into(),
             client: None,
+            headers: Vec::new(),
             #[cfg(any(feature = "sends", feature = "web-writes", feature = "loopback-post"))]
             body: None,
             limit: answer.limit,

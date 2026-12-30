@@ -8,7 +8,7 @@ use exact_plan::{FetchesRow, Plan};
 
 pub const LOOPBACK_CLIENT_HEADER: &str = "X-Exact-Loopback-Client";
 
-pub const HEADERS_REPAIR: &str = "No custom headers are sent, except those of a source that answers an `Image`, without a secret, and `X-Exact-Loopback-Client` to http://127.0.0.1 or http://[::1], with a value of up to 64 letters, digits, dots, hyphens or underscores.";
+pub const HEADERS_REPAIR: &str = "A `GET` sends custom headers without a secret or an `Accept` of its own. Other requests send none, except `X-Exact-Loopback-Client` to http://127.0.0.1 or http://[::1], with a value of up to 64 letters, digits, dots, hyphens or underscores.";
 
 /// Whether `value` may name the app, in public, to the local service at `url`.
 pub fn loopback_client(url: &str, value: &str) -> bool {
@@ -52,15 +52,24 @@ pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
     })
 }
 
-/// Whether `request` asks for a picture and a desktop window can send its headers. A picture
-/// has a queue of its own, which sends each of them (LLP 1162.003).
-pub fn picture_headers(plan: &Plan, request: &FetchesRow) -> bool {
-    let sent = |(name, value): (&str, &str)| {
+/// Whether a desktop window can send the headers of a `GET`. Only an account fills a secret. The
+/// window writes the `Accept` of every reply but a picture (LLP 1162.003).
+pub fn get_headers(plan: &Plan, request: &FetchesRow) -> bool {
+    let picture = plan.answers_picture(request);
+    plan.fetch_parts(request.headers).all(|(name, value)| {
         !value.contains("{secret:")
+            && (picture || !name.eq_ignore_ascii_case("accept"))
             && (!name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER)
                 || loopback_client(plan.str(request.url), value))
-    };
-    plan.answers_picture(request) && plan.fetch_parts(request.headers).all(sent)
+    })
+}
+
+/// Whether a resource sends headers of its own. A presenter can predate that.
+pub fn reads_with_headers(plan: &Plan) -> bool {
+    let own = |r: &FetchesRow| !plan.answers_picture(r) && !request_headers(plan, r);
+    plan.fetches
+        .iter()
+        .any(|r| plan.str(r.method) == "GET" && own(&r))
 }
 
 /// The compiler expands path arguments. An argument must never select an authority.
@@ -193,9 +202,7 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
             _ if message => true,
             "GET" => {
                 body.is_empty()
-                    && (headers
-                        || picture_headers(plan, &read)
-                        || sends_headers(&app.streams, plan, &read))
+                    && (get_headers(plan, &read) || sends_headers(&app.streams, plan, &read))
             }
             "POST" | "PATCH" => matches!(body, "" | "json" | "graphql") && headers,
             _ => false,
@@ -290,7 +297,7 @@ component App:
     }
 
     #[test]
-    fn client_identifier_admission_is_limited_to_numeric_loopback() {
+    fn only_a_get_sends_headers_and_the_client_identifier_stays_on_loopback() {
         let app: App =
             serde_json::from_str(r#"{"id":"dev.example.client","name":"Client","dev":true}"#)
                 .unwrap();
@@ -318,16 +325,27 @@ component Inbox:
         let marker = (LOOPBACK_CLIENT_HEADER, "mail-reader");
         let local = "http://127.0.0.1:1/{name}";
         let long = "a".repeat(65);
+        let reader = "https://example.test/{name}";
+        let own = [
+            (reader, &[("Authorization", "Bearer {name}")][..]),
+            (local, &[("Content-Type", "application/json")]),
+            (local, &[marker, ("X-Key", "k")]),
+        ];
         for method in ["GET", "POST", "PATCH"] {
+            for (url, headers) in own {
+                let sent = check(method, url, headers);
+                assert_eq!(
+                    sent.is_ok(),
+                    method == "GET",
+                    "{method} {headers:?}: {sent:?}"
+                );
+            }
             for url in [local, "http://[::1]:1/{name}"] {
                 assert_eq!(check(method, url, &[marker]), Ok(()), "{method}");
             }
             for (url, headers) in [
                 ("https://example.test/{name}", &[marker][..]),
                 ("https://127.0.0.1:1/{name}", &[marker]),
-                (local, &[("Authorization", "mail-reader")]),
-                (local, &[("Content-Type", "application/json")]),
-                (local, &[marker, ("X-Key", "k")]),
                 (local, &[(LOOPBACK_CLIENT_HEADER, "two words")]),
                 (local, &[(LOOPBACK_CLIENT_HEADER, "")]),
                 (local, &[(LOOPBACK_CLIENT_HEADER, long.as_str())]),
@@ -364,7 +382,8 @@ component App:
         assert_eq!(check("Image", "Authorization", "Bearer {token}"), Ok(true));
         assert_eq!(check("Image", "X-Key", "k"), Ok(true));
         for (shape, name, value) in [
-            ("string", "Authorization", "Bearer {token}"),
+            ("string", "Accept", "application/xml"),
+            ("string", "Authorization", "Bearer {secret:token}"),
             ("Image", "Authorization", "Bearer {secret:token}"),
             // This header names the app to a service on the same computer.
             ("Image", LOOPBACK_CLIENT_HEADER, "photos"),

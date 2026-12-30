@@ -1122,8 +1122,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let headers = exact_linux_api::request_headers(plan, &request);
         let sent = match (method, plan.str(request.body)) {
             ("GET", "") => {
-                headers
-                    || exact_linux_api::picture_headers(plan, &request)
+                exact_linux_api::get_headers(plan, &request)
                     || exact_linux_api::sends_headers(&app.streams, plan, &request)
             }
             ("POST" | "PATCH", "" | "json") => headers,

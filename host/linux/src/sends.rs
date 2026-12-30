@@ -110,6 +110,8 @@ fn valid(work: &Work<Capability>) -> bool {
         {
             client = true;
             continue;
+        } else if work.method == "GET" && !key.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
+            continue;
         } else {
             return false;
         };
