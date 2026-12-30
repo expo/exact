@@ -165,6 +165,14 @@ fn windows_pack(target: &str, machine: u16, other: u16) {
             fs::create_dir_all(plan.parent().unwrap()).unwrap();
             fs::write(plan, b"target library").unwrap();
         }
+        if matches!(component, Component::Core | Component::Javascript) {
+            let runtime = file.with_file_name("runtime.dll");
+            let mut wrong = dll;
+            wrong[68..70].copy_from_slice(&other.to_le_bytes());
+            fs::write(&runtime, wrong).unwrap();
+            assert_eq!(pack().unwrap_err().code, "toolchain.payload-invalid");
+            fs::write(runtime, dll).unwrap();
+        }
         let packed = pack().expect("Windows pack");
         let archive = fs::read(request.origin.join(format!("{}.tar.gz", packed.hash))).unwrap();
         let (manifest, _) = crate::unpack(&archive, &packed.hash, &request.target).unwrap();

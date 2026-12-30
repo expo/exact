@@ -84,12 +84,14 @@ rustup target add aarch64-apple-ios-sim aarch64-linux-android
 
 ### TypeScript tools
 
-Skip this step for Hello and for terminal apps. Install esbuild and the TypeScript compiler if you use `app.ts` on macOS, Linux, Android or in a standalone iOS build. Android also needs `exact-ts-build` from the clone.
+Skip this step for Hello and for terminal apps. Install esbuild and the TypeScript compiler if you use `app.ts` on macOS, Windows, Linux, Android or in a standalone iOS build. Android also needs `exact-ts-build` from the clone.
 
 - The web can build ordinary relative imports such as `./text` without these tools, but reports `web.ts-check-skipped`. You need the tools to import app-owned `local/*` modules or bundle [trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources) from `app.ts`.
 - Install the tools for `exact test` if `app.ts` imports other files or the app declares public settings.
 
-Run these commands from the clone. Set `platform` to `darwin-arm64` on Apple silicon or `linux-x64` on Linux x86-64. The last command is only for Android.
+On Windows, follow the [PowerShell setup for x64 and Arm](https://github.com/expo/exact/blob/main/host/windows/README.md#calculate-a-table). Stop before the commands that build and run Sheet.
+
+On macOS or Linux, run these commands from the clone. Set `platform` to `darwin-arm64` on Apple silicon or `linux-x64` on Linux x86-64. The last command is only for Android.
 
 ```sh
 platform=darwin-arm64

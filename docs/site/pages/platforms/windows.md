@@ -1,6 +1,6 @@
 # Develop and build for Windows
 
-The Windows host is an alpha. It shows an app in a native window on 64-bit x86 Windows 11. Check an app for Windows on any computer, then run and build it on Windows.
+The Windows host is an alpha. It shows an app in a native window on Windows 11 on x64 and Arm. Check an app for Windows on any computer, then run and build it on Windows.
 
 ## Check an app for Windows
 
