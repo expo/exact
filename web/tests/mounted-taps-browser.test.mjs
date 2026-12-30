@@ -736,6 +736,14 @@ ${literal && `      iframe src="${text}" ${literal} title="Local"\n`}`, {origin}
 }, 60000);
 
 async function withPhoto(source, check, engine) {
+  await withPage(source, async page => {
+    const photo = page.locator('[data-exact-gesture]').first();
+    await page.waitForFunction(el => !!el.$gestureDetach, await photo.elementHandle(), {timeout:5000});
+    await check(page, photo);
+  }, engine);
+}
+
+async function withPage(source, check, engine) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-photo-'));
   const out = resolve(app, 'out');
   let browser;
@@ -751,9 +759,7 @@ async function withPhoto(source, check, engine) {
       return route.fulfill({path:resolve(out,path === '/' ? 'index.html' : path.slice(1))});
     });
     await page.goto('http://localhost/');
-    const photo = page.locator('[data-exact-gesture]').first();
-    await page.waitForFunction(el => !!el.$gestureDetach, await photo.elementHandle(), {timeout:5000});
-    await check(page, photo);
+    await check(page);
   } finally {
     await browser?.close();
     rmSync(app,{recursive:true,force:true});
@@ -1215,5 +1221,95 @@ test('a change of cues keeps the place that the same update writes', async () =>
     await page.mouse.move(x + 175, y + 60);
     expect((await card.boundingBox()).x).toBe(160);
     await page.mouse.up();
+  });
+}, 60000);
+
+test('hover reports the pointer on entry and exit', async () => {
+  await withPage(readFileSync(resolve(root, 'host/macos/tests/mail/hover-pointer.contract'), 'utf8'), async page => {
+    const list = page.getByTestId('list');
+    const {x, y} = await list.boundingBox();
+    await list.evaluate(node => { node.scrollTop = 10; });
+    const report = page.getByTestId('report');
+    await page.mouse.move(x + 180, y + 25);
+    await page.keyboard.down('Shift');
+    for (const held of [false, true]) {
+      if (held) await page.mouse.down();
+      for (const [dx, inside] of [[30, true], [180, false]]) {
+        await page.mouse.move(x + dx, y + 25);
+        const buttons = held ? '1 0.5' : '0 0';
+        const expected = `${inside} pad mouse 1 1 true true ${dx-4} 31 ${x+dx} ${y+25} 0 0 -1 ${buttons} 1 false false false false false`;
+        await report.getByText(String(inside) + ' pad').waitFor({timeout: 5000});
+        expect(await report.textContent()).toBe(expected);
+      }
+      if (held) await page.mouse.up();
+    }
+    await page.mouse.move(x + 30, y + 25);
+    await report.getByText('true pad').waitFor({timeout: 5000});
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true})));
+    await report.getByText('false pad mouse 1 1 false true').waitFor({timeout: 5000});
+    expect(await report.textContent()).toBe('false pad mouse 1 1 false true 0 0 0 0 0 0 -1 0 0 1 false false false false false');
+    const mixed = page.getByTestId('mixed');
+    for (const [dy, enter, leave] of [[100, 'pointer 1', 'pointer 1'], [140, 'box 120', 'box 0'], [180, 'flag', 'flag']]) {
+      await page.mouse.move(x + 30, y + dy);
+      await mixed.getByText('true ' + enter).waitFor({timeout:5000});
+      await page.mouse.move(x + 180, y + dy);
+      await mixed.getByText('false ' + leave).waitFor({timeout:5000});
+    }
+    for (const [dy, index] of [[214, -1], [254, 0]]) {
+      await page.mouse.move(x + 5, y + dy);
+      await report.getByText('parent ' + index).waitFor({timeout:5000});
+    }
+  });
+}, 60000);
+
+test('hover drops movement on crossings and samples on a reset', async () => {
+  await withPage(`component App:
+  state result = ""
+  action over(inside: bool, e: PointerEvent):
+    result = \`\${inside} \${e.movementX} \${e.movementY} \${e.samples.length}\`
+  view:
+    column padding=20:
+      box testId="pad" width=100 height=40 hover=over
+      text result testId="result"
+`, async page => {
+    const values = [];
+    for (const type of ['pointerenter', 'pointerleave', 'pointerenter', 'pageshow']) {
+      await page.getByTestId('pad').evaluate((node, type) => {
+        if (type === 'pageshow') dispatchEvent(new PageTransitionEvent(type, {persisted:true}));
+        else node.dispatchEvent(new PointerEvent(type, {
+          pointerType:'mouse', clientX:30, clientY:30, movementX:15, movementY:-3,
+        }));
+      }, type);
+      const result = page.getByTestId('result');
+      await result.getByText(type === 'pointerenter' ? 'true' : 'false').waitFor({timeout:5000});
+      values.push(await result.textContent());
+    }
+    expect(values).toEqual(['true 0 0 1', 'false 0 0 1', 'true 0 0 1', 'false 0 0 0']);
+  });
+}, 60000);
+
+test('hover resolves a character only on a text element', async () => {
+  await withPage(`component App:
+  state found = ""
+  action inspect(inside: bool, e: PointerEvent):
+    if inside:
+      found = \`\${e.target} \${e.characterRange?.start ?? -1}\`
+  view:
+    column padding=20 font-size=24:
+      box id="parent" hover=inspect:
+        text "Hello"
+      box id="empty" hover=inspect width=100 height=40
+      text "Hello" id="word" hover=inspect
+      text found testId="found"
+`, async page => {
+    const values = [];
+    for (const id of ['parent', 'empty', 'word']) {
+      const {x, y} = await page.locator('#' + id).boundingBox();
+      await page.mouse.move(x + 6, y + 14);
+      const found = page.getByTestId('found');
+      await found.getByText(id).waitFor({timeout:5000});
+      values.push(await found.textContent());
+    }
+    expect(values).toEqual(['parent -1', 'empty -1', 'word 0']);
   });
 }, 60000);

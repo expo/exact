@@ -45,6 +45,16 @@ pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
     }
 }
 
+/// The row that `mode::leaf` reads for a part. A pressed scale keeps its own, which reads a
+/// number token.
+pub(crate) fn part_row(id: u16, property: StyleId) -> u16 {
+    if id == StyleId::PressScale as u16 {
+        id
+    } else {
+        property as u16
+    }
+}
+
 /// SVG tiles and filter regions take their bounds from XML attributes.
 pub(crate) fn svg_region(kind: exact_kernel_style::NodeType) -> bool {
     use exact_kernel_style::NodeType::*;

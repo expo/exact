@@ -196,6 +196,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
+| [`screenshots`](https://exact.expo.dev/docs/platforms/windows#save-an-existing-screenshot) | Windows | `fs.read` for the source and `fs.write screenshots:/` | None |
 | `shortcut-holds` | macOS | `device.global-shortcuts` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
@@ -1262,7 +1263,7 @@ component App:
 ```
 
 Run `exact check ios --strict` and
-[build and install both apps](../contract/reference/APP-JSON.md#an-apple-watch-app).
+[build and install both apps](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#an-apple-watch-app).
 Use a standalone iPhone app and its paired companion on an arm64 watch running
 watchOS 26 or later. Simulators can run the views. Check authorization and
 sensor readings on a physical pair with HealthKit in the watch profile.
@@ -3282,7 +3283,7 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
 
-The product that [`host.ios.widgetBundle`](../contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+The product that [`host.ios.widgetBundle`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget
 a product without one.
 
@@ -3779,7 +3780,7 @@ and the entry to add. Native code runs with every permission of the app.
 An app with native code from a library or a
 [Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
 refuses that code when it builds for `armeabi-v7a`. Leave out
-[`host.android.abis`](../contract/reference/APP-JSON.md#identity-and-install),
+[`host.android.abis`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#identity-and-install),
 or set it to the default, `["arm64-v8a"]`.
 
 The builder skips a library's files for other processors, and `prefab/`,
@@ -6256,7 +6257,7 @@ bounds count. If two such widgets offer history, Back belongs to the route
 even if only one has a previous page. For a custom view, change the observed
 flag on the main actor. This hook does not add WebKit’s page preview or
 forward gesture, and does not apply to an `iframe` or to other hosts.
-See the [working widget and stack](../apple/tool/tests/native_views/hosted/).
+See the [working widget and stack](https://github.com/expo/exact/tree/main/apple/tool/tests/native_views/hosted/).
 
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the

@@ -1070,6 +1070,10 @@ fn refine_element_handlers(
                             Ty::Record(r) => crate::event_hands(event, r),
                             _ => false,
                         };
+                    let record = match ct.actions[ai].last() {
+                        Some(Ty::Record(name)) if fits => name.as_str(),
+                        _ => record,
+                    };
                     if fits
                         && matches!(event, "dblclick" | "panrelease" | "hover" | "imageload")
                         && shapes.declared.contains(record)

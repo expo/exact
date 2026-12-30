@@ -1313,10 +1313,10 @@ Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
-Windows global-shortcuts, screen-capture
+Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, global-pointer, window-capture
+Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, login-item, window-capture
 Apple/Android storage
 Apple/Android/web audio, kv-storage, microphone, speech-synthesis
 iOS/Android/web midi
@@ -5340,7 +5340,7 @@ Arguments:
   --device <string>  optional. iPhone UDID.
 Flags:
   --release                   Release build.
-  --plan                      Offline blockers. Exits 0.
+  --plan                      Blockers and source errors.
   --unsigned                  Unsigned .app.
   --link-resources            Relink Android pack resources on Windows.
   --allow-unpinned-host-pack  Allow other iOS commits. Check ABI and digest.

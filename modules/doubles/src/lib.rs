@@ -8,7 +8,8 @@ mod qualify;
 mod tests;
 
 pub use qualify::{
-    qualify_double, qualify_double_with_views, QualifiedDouble, RecordedCall, RecordedMount,
+    qualify_double, qualify_double_with_views, qualify_sessions, qualify_sessions_with_views,
+    QualifiedDouble, RecordedCall, RecordedMount,
 };
 
 use exact_engine_api::{DurableCompletion, DurableFailure, DurableFailureKind, Recovery};

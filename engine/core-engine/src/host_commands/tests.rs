@@ -762,7 +762,11 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
 fn element_commands_name_the_row_whose_action_ran() {
     use crate::failure_tests::{Host, Op};
     let field = cfg!(any(exact_host_appkit, exact_field_commands));
-    let mut calls = vec!["focus(\"field\")", "showPicker(\"file\")"];
+    let picker = cfg!(any(exact_host_appkit, exact_show_picker));
+    let mut calls = vec!["focus(\"field\")"];
+    if picker {
+        calls.push("showPicker(\"file\")");
+    }
     if field {
         calls.extend([
             "selectText(\"field\")",
@@ -814,7 +818,9 @@ fn element_commands_name_the_row_whose_action_ran() {
             })
             .collect();
         let mut expected = vec![field; calls.len() - usize::from(cfg!(exact_host_appkit))];
-        expected[1] = file;
+        if picker {
+            expected[1] = file;
+        }
         assert_eq!(named, expected, "{row}: {calls:?}");
     }
 }

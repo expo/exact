@@ -22,11 +22,23 @@ const BENEATH: &str =
     "      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
     title=\"Web\" sandbox=\"\" width=\"100%\" height=100
       tone-box words=\"Teal\" width=\"100%\" height=60\n";
-/// A page that the renderer draws all of.
+const TAN: [u8; 3] = [180, 140, 100];
+/// A page that the renderer draws all of. Its picture goes and comes back.
 const PLAIN: &str = "component App:
+  state away = false
+  action swap():
+    away = !away
   view:
     column width=\"100%\" height=\"100%\" align-items=\"flex-start\" padding-top=200 background-color=\"#800080\":
-      text \"Purple\"\n";
+      text \"Purple\"
+      button press=swap appearance=\"none\" testId=\"swap\":
+        text \"Swap\"
+      if away:
+        text \"Away\"
+      else:
+        row:
+          text \"Tan\"
+          image \"assets/tan.png\" height=40 alt=\"\"\n";
 /// A view of Android's in the app.
 const TONE: [&str; 2] = [
     "module:\n  view tone-box:\n    prop words: string\n",
@@ -318,6 +330,8 @@ fn the_drawing_is_where_the_host_says() {
 
     // A page that the renderer draws all of is in whole frames, also when the device is turned and turned back.
     fs::write(app.join("app.contract"), PLAIN).unwrap();
+    let tan = root.join("web/tests/pictures/assets/thumb.png");
+    fs::copy(tan, app.join("assets/tan.png")).unwrap();
     let turned = Turned::new(serial);
     let _opened = open(serial, &app);
     let shows = || check(serial, [("Purple", PURPLE)]);
@@ -330,4 +344,12 @@ fn the_drawing_is_where_the_host_says() {
     turned.to("0");
     layer(serial, &across);
     shows();
+
+    // At rest only the renderer has the pixels of a picture, until the picture leaves the page.
+    check(serial, [("Tan", TAN)]);
+    std::thread::sleep(Duration::from_secs(3));
+    tap(serial, "swap");
+    check(serial, [("Away", PURPLE)]);
+    tap(serial, "swap");
+    check(serial, [("Tan", TAN)]);
 }

@@ -1050,6 +1050,8 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     // The image build links the leading-symbol test beside the painter.
     let source = [
         "swift/GroupedLines",
+        "swift/SheetBar",
+        "swift/BarInk",
         "image-pipeline/GroupedSymbol",
         "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
@@ -1072,14 +1074,20 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("positive", "", ""),
         (
             "sheet",
+            "return GroupedLines.pageColour",
             "return .systemGroupedBackground",
-            "return .systemBackground",
         ),
         (
             "ground",
-            "fill = .systemGroupedBackground",
-            "fill = .systemBackground",
+            "? .systemGroupedBackground : GroupedLines.pageColour",
+            "? .systemBackground : GroupedLines.pageColour",
         ),
+        (
+            "page",
+            ": GroupedLines.pageColour",
+            ": .systemGroupedBackground",
+        ),
+        ("bar", "ground != groupedPageColour(host)", "true"),
         (
             "surface",
             "? .secondarySystemGroupedBackground : nil",

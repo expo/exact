@@ -175,7 +175,7 @@ pub use error::{LowerError, OPERAND_LIMIT};
 pub use fields::Profile;
 pub use identity::compiler_identity;
 use lint::unknown_tag;
-pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views};
+pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views, shown};
 pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
