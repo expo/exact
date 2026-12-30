@@ -840,6 +840,8 @@ fn a_general_function_reads_its_parameters_and_the_rows_before_it() {
         ("action parameter", Asm::new().load_param(0)),
         ("write", Asm::new().number(1.).store_slot(SlotsId(0))),
         ("itself", Asm::new().load_local(0).call_fn(FunctionsId(1))),
+        ("clock", Asm::new().call(exact_plan::Stdlib::PerformanceNow)),
+        ("route", Asm::new().call(exact_plan::Stdlib::Depth)),
     ] {
         let bytes = std::mem::take(seed).finish();
         let mut p = p.clone();
@@ -854,6 +856,89 @@ fn a_general_function_reads_its_parameters_and_the_rows_before_it() {
             field: "body",
         });
         assert_eq!(p.validate_semantics(), refused, "{name}");
+    }
+}
+
+/// Each row calls the one before it twice, so 32 rows would run 2^32 bodies.
+#[test]
+fn general_functions_expand_to_no_more_calls_than_the_compiler_allows() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, FunctionsId, PlanError};
+    let chain = |rows: u32| {
+        let mut b = PlanBuilder::from_plan(plan());
+        for row in 0..rows {
+            let mut code = Asm::new();
+            code.load_local(0);
+            if let Some(callee) = row.checked_sub(1).map(FunctionsId) {
+                code.call_fn(callee)
+                    .load_local(0)
+                    .call_fn(callee)
+                    .simple(Opcode::Add);
+            }
+            let code = b.code(code);
+            b.function(FunctionForm::Number, 1, code);
+        }
+        b.finish()
+    };
+    // Row 11 makes 4,094 calls and row 12 makes 8,190.
+    chain(12).unwrap();
+    let refused = PlanError::BadReference {
+        table: "functions",
+        row: 12,
+        field: "body",
+    };
+    assert_eq!(chain(32).err(), Some(refused));
+}
+
+/// Style admission takes the kind of a call from its row.
+#[test]
+fn a_general_function_leaves_the_kind_its_row_names() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, FunctionsId};
+    struct Bodies<'a>(&'a Plan);
+    impl Scope for Bodies<'_> {
+        fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+            let body = exact_core_eval::executable_code(self.0, id)?;
+            lower(self.0.code(body)).ok().map(Into::into)
+        }
+        fn cut(&self, _: Option<u32>) -> Option<u16> {
+            None
+        }
+        fn slot(&mut self, _: SlotsId, pc: usize) -> Result<Value, Trap> {
+            Err(Trap::Malformed { pc })
+        }
+        fn derive(&mut self, _: u32, pc: usize) -> Result<Value, Trap> {
+            Err(Trap::Malformed { pc })
+        }
+    }
+    for (form, value, leaves) in [
+        (FunctionForm::Number, Value::Number(1.), true),
+        (FunctionForm::Bool, Value::Bool(true), true),
+        (FunctionForm::Number, Value::Bool(true), false),
+        (FunctionForm::Bool, Value::Number(1.), false),
+        (FunctionForm::Bool, Value::Unit, false),
+    ] {
+        let mut b = PlanBuilder::from_plan(plan());
+        let mut code = Asm::new();
+        code.load_local(0);
+        let code = b.code(code);
+        b.function(form, 1, code);
+        let p = b.finish().unwrap();
+        let mut call = Asm::new();
+        match &value {
+            Value::Number(n) => call.number(*n),
+            Value::Bool(b) => call.bool(*b),
+            _ => call.simple(Opcode::Unit),
+        };
+        call.call_fn(FunctionsId(0));
+        let steps = lower(&call.finish()).unwrap();
+        let got = run(&steps, &p, &mut Bodies(&p));
+        if leaves {
+            assert_eq!(got, Ok(value), "{form:?}");
+        } else {
+            assert!(
+                matches!(got, Err(Trap::TypeMismatch { .. })),
+                "{form:?} {got:?}"
+            );
+        }
     }
 }
 

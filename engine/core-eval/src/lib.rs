@@ -1129,6 +1129,14 @@ pub mod op {
             let locals = f.locals.len();
             f.locals.extend(f.stack.drain(at..));
             let result = enter(f, &body, locals, f.cut)?;
+            // Admission took the kind from the row.
+            if !matches!(
+                (row.form(), &result),
+                (exact_plan::FunctionForm::Number, Value::Number(_))
+                    | (exact_plan::FunctionForm::Bool, Value::Bool(_))
+            ) {
+                return Err(s.mismatch(Opcode::CallFn));
+            }
             f.stack.push(result);
             return Ok(());
         }

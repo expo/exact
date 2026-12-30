@@ -1,6 +1,6 @@
 //! Compiled-once Contract `fn` bodies: what a `CallFn` may run.
 #[cfg(exact_functions)]
-use crate::{bytecode, code_pool, FunctionsRow, Opcode, PlanError, TypeKind};
+use crate::{bytecode, code_pool, FunctionsRow, Opcode, PlanError, Stdlib, TypeKind};
 use crate::{Code, Plan};
 
 /// How a call runs a function's body, and what it leaves.
@@ -68,6 +68,8 @@ impl Plan {
         &self,
         code: &mut code_pool::CodeReader<'_>,
     ) -> Result<(), PlanError> {
+        // The calls that a call of each row makes in all.
+        let mut calls = alloc::vec::Vec::with_capacity(self.functions.len());
         for (i, row) in self.functions.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
                 table: "functions",
@@ -81,12 +83,12 @@ impl Plan {
                 return Err(bad("arity"));
             }
             let bytes = code.get(row.body).ok_or(bad("body"))?;
-            let valid = if row.form() == FunctionForm::Arithmetic {
-                arithmetic(row, &bytes)
+            let made = if row.form() == FunctionForm::Arithmetic {
+                arithmetic(row, &bytes).map(|()| 0)
             } else {
-                closed(i, &bytes)
+                closed(&calls, &bytes)
             };
-            valid.ok_or(bad("body"))?;
+            calls.push(made.ok_or(bad("body"))?);
         }
         Ok(())
     }
@@ -115,21 +117,77 @@ fn arithmetic(row: &FunctionsRow, bytes: &[u8]) -> Option<()> {
     returned.then_some(())
 }
 
-/// Whether a body reads nothing beside its locals. It calls only earlier rows, so no
-/// chain of calls comes back to it.
+/// The most calls of other functions that one call can lead to. The compiler refuses more in
+/// an expansion.
 #[cfg(exact_functions)]
-fn closed(index: usize, bytes: &[u8]) -> Option<()> {
+const MAX_CALLS: u32 = 4096;
+
+/// The calls that a body makes in all, or none unless it reads nothing beside its locals.
+/// `calls` holds the earlier rows, the only ones it can call, so no chain of calls comes
+/// back to it.
+#[cfg(exact_functions)]
+fn closed(calls: &[u32], bytes: &[u8]) -> Option<u32> {
     use Opcode::*;
-    bytecode::instructions(bytes)
-        .all(|op| {
-            op.is_ok_and(|op| match op.op {
-                CallFn => op.args[0] < index as u64,
-                Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat
-                | Sub | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump
-                | JumpIfFalse | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal
-                | Call | Return => true,
-                _ => false,
-            })
-        })
-        .then_some(())
+    let mut made = 0u32;
+    for op in bytecode::instructions(bytes) {
+        let op = op.ok()?;
+        match op.op {
+            CallFn => made = made.saturating_add(1 + calls.get(op.args[0] as usize)?),
+            Call => {
+                Stdlib::from_wire(op.args[0] as u8).filter(|&f| reads_only_arguments(f))?;
+            }
+            Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat
+            | Sub | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump
+            | JumpIfFalse | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal
+            | Return => {}
+            _ => return Option::None,
+        }
+    }
+    (made <= MAX_CALLS).then_some(made)
+}
+
+/// Whether a function body can call `f`: it answers from its arguments alone and needs no
+/// row that the compiler adds for the call.
+#[cfg(exact_functions)]
+pub fn reads_only_arguments(f: Stdlib) -> bool {
+    use Stdlib::*;
+    matches!(
+        f,
+        Range
+            | Slice
+            | Concat
+            | Flat
+            | Includes
+            | IndexOf
+            | Sum
+            | SortBy
+            | Length
+            | First
+            | At
+            | Min
+            | Max
+            | Floor
+            | Round
+            | Ceil
+            | Sqrt
+            | Cbrt
+            | Exp
+            | Log
+            | Pow
+            | Sin
+            | Cos
+            | Atan2
+            | IsEmpty
+            | ParseNumber
+            | ToString
+            | ToFixed
+            | ToLowerCase
+            | ToUpperCase
+            | Trim
+            | StartsWith
+            | EndsWith
+            | ReplaceAll
+            | Split
+            | Join
+    )
 }

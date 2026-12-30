@@ -3,10 +3,9 @@ use super::{
     compile_value, err, Asm, BinOp, Expr, FnBudget, LowerError, Lowerer, Ref, Scope, Span, Ty,
     UnOp, MAX_FN_DEPTH, MAX_FN_EXPANSIONS, MAX_FN_STEPS,
 };
-use crate::termination::origin;
 use contract_syntax::{Component, File, FnDecl};
 use contract_types::Shapes;
-use exact_plan::{FunctionForm, FunctionsId, Stdlib};
+use exact_plan::{reads_only_arguments, FunctionForm, FunctionsId};
 use std::collections::HashMap;
 
 /// A `fn` with one body in the plan.
@@ -37,26 +36,6 @@ fn arithmetic_bytes(f: &FnDecl, shapes: &Shapes) -> Option<usize> {
         };
     }
     Some(bytes)
-}
-
-/// Whether a standard function reads nothing beside its arguments and needs no row that the
-/// compiler adds for its call.
-fn closed(f: Stdlib) -> bool {
-    use Stdlib::*;
-    origin::repeats(f)
-        || matches!(
-            f,
-            ToString
-                | ToFixed
-                | ToLowerCase
-                | ToUpperCase
-                | Trim
-                | StartsWith
-                | EndsWith
-                | ReplaceAll
-                | Split
-                | Join
-        )
 }
 
 /// What a call of a `fn` adds to a body where it is written out.
@@ -98,6 +77,8 @@ impl<'a> General<'a> {
                 Expr::Str(..) => 5,
                 Expr::Bool(..) => 2,
                 Expr::None(..) | Expr::Some(..) | Expr::Unary(..) => 1,
+                // The caller's body reads file `data` from a derive.
+                Expr::Ident(name, _) if self.shapes.data(name).is_some() => return None,
                 Expr::Ident(..) | Expr::Member(..) => 3,
                 Expr::Binary(BinOp::And | BinOp::Or, ..) => 12,
                 Expr::Binary(..) => 1,
@@ -111,7 +92,8 @@ impl<'a> General<'a> {
                         bytes.saturating_add(args.len() * 2)
                     }
                     None => {
-                        contract_types::resolve_stdlib(name).filter(|&f| closed(f))?;
+                        contract_types::resolve_stdlib(name)
+                            .filter(|&f| reads_only_arguments(f))?;
                         2
                     }
                 },

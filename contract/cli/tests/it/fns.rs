@@ -466,6 +466,53 @@ fn a_native_plan_runs_a_large_repeated_fn_from_one_body() {
     assert!(results.len() > 8, "{results:?}");
 }
 
+/// A `fn` of one number long enough that three calls are worth one body.
+fn long_fn(name: &str, rest: &str) -> String {
+    let arms: Vec<_> = (0..80).map(|i| format!("(x == {i} ? {i} : 0)")).collect();
+    format!(
+        "fn {name}(x: number) -> number = {} + {rest}\n",
+        arms.join(" + ")
+    )
+}
+
+/// The value of file `data` is in a derive, which a shared body cannot read.
+#[test]
+fn a_native_plan_keeps_a_fn_that_reads_file_data_inline() {
+    let source = format!(
+        "data base: number from \"./base.json\"\n{}{}component App:\n  state n = 3\n  action go:\n    n = priced(n)\n  action again:\n    n = outer(n) + outer(n + 1) + outer(n + 2) + priced(n) + priced(n + 1)\n  view:\n    text `${{n}}`\n",
+        long_fn("priced", "base"),
+        long_fn("outer", "priced(x)"),
+    );
+    let path = super::control_roles::app("", "", &source);
+    std::fs::write(path.with_file_name("base.json"), "40").unwrap();
+    let compiled = contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("no collection was declared")
+    };
+    assert!(plan.functions.is_empty());
+    let mut runner = boot(plan);
+    runner.act("go", vec![]).unwrap();
+    assert_eq!(runner.slot("n"), Some(&Value::Number(43.)));
+}
+
+/// A native build knows a constant delay from a shared `fn` as it does from its expansion.
+#[test]
+fn a_constant_delay_of_a_shared_fn_is_checked() {
+    let source = |base: f64| {
+        format!(
+            "{}component App:\n  state n = 1\n  derive start = 1\n  action go:\n    n = wait(n) + wait(n + 1) + wait(n + 2)\n  task tick when n > 5 key=n:\n    after(wait(start), go)\n  view:\n    text `${{n}}`\n",
+            long_fn("wait", &base.to_string())
+        )
+    };
+    assert_eq!(for_target("ios", &source(20.)).functions.len(), 1);
+    for target in ["web", "ios"] {
+        let path = super::control_roles::app("", "", &source(-20.));
+        let refused = contract::compile_path_ported_for_target(&path, target).err();
+        let ids: Vec<_> = refused.iter().flatten().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["lower-timer-interval"], "{target}");
+    }
+}
+
 /// The table and the evaluator that reads it are worth their cost in a large plan only.
 #[test]
 fn a_native_plan_keeps_a_small_general_fn_inline() {
