@@ -87,6 +87,10 @@ impl Parts {
         })
     }
 
+    pub(super) fn start(&self) -> i64 {
+        self.span.start
+    }
+
     pub(super) fn holding_last_frame(&self) -> bool {
         self.resting && self.span.end == self.length
     }

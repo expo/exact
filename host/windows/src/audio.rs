@@ -454,10 +454,12 @@ impl State {
         self.seeks.targets.pop_front()
     }
 
-    pub fn attached(&mut self, load: u64) {
+    pub fn attached(&mut self, load: u64, start: i64) {
         if self.load == load {
             self.settled = false;
             self.seeks.started = None;
+            self.seeks.epoch += 1;
+            self.latest.position = start / SECOND;
         }
     }
 
