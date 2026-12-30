@@ -5,6 +5,7 @@ pub(crate) fn lower(
     name: &str,
     args: &[String],
     handler: Option<&HandlerSite>,
+    author: Option<usize>,
     callback: bool,
 ) -> Result<String, String> {
     if name == "setScheme" {
@@ -48,7 +49,9 @@ pub(crate) fn lower(
         ));
     }
     if let Some(call) = plan.facts.modules.command(plan, name, args)? {
-        return Ok(format!("browserCommands.push([moduleCommand,[{call}]]);"));
+        let ordered = crate::modules::copies(plan, name) && crate::commands::orders_copies(plan);
+        let run = choose(ordered, "copyCommand", "moduleCommand");
+        return Ok(format!("browserCommands.push([{run},[{call}]]);"));
     }
     let key = row_key(handler.is_some());
     let target_command = |apply: &str| {
@@ -124,6 +127,12 @@ pub(crate) fn lower(
         }
         ("preventDefault" | "stopPropagation", []) if handler.is_none() => {
             return Ok(";".into());
+        }
+        ("showPopover", [_, _, _, _]) => {
+            return Err("The web does not support selectionStart and selectionEnd on showPopover. Use source= alone or open the popover with popovertarget.".into());
+        }
+        ("showPopover" | "togglePopover", [_, _, _]) => {
+            return Err(format!("The web does not support sourceRect on {name}. Use source= alone or open the popover with popovertarget."));
         }
         ("showPopover" | "togglePopover", [_, _]) | ("hidePopover", [_]) => {
             return Ok(target_command("popoverCommand"));
@@ -224,7 +233,8 @@ pub(crate) fn lower(
     };
     let target: String = serde_json::from_str(argument)
         .map_err(|_| format!("browser Command {name} needs a constant target id. Pass a literal id or a component prop that expands to one."))?;
-    let dialog = idref::command_target(plan, handler.map(|site| site.node), &target, tag, name)?;
+    let source = handler.map(|site| site.node);
+    let dialog = idref::command_target(plan, source, author, &target, tag, name)?;
     let apply = choose(name == "close", "closeBrowserDialog", "openBrowserDialog");
     if dialog.scoped {
         let handler = handler.ok_or_else(|| {

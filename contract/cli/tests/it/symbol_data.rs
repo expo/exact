@@ -144,3 +144,110 @@ component Tipped
     plan.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(said(&warnings, "lower-symbol-alias"), [(8, "sf/gearshape")]);
 }
+
+/// The compiler reads an image's literals in the arms of a `match` as it does in a ternary's.
+#[test]
+fn a_symbol_in_a_match_is_checked_and_written_as_its_role() {
+    let app = |arms: [&str; 2]| {
+        let [a, b] = arms;
+        format!(
+            r#"enum Kind = One | Two
+component App
+  state kind = Kind.One
+  state name = some("x")
+  view
+    column
+      image (match kind {{ case One => {a}, case Two => "symbol:add" }}) alt=""
+      image (match name {{ case some(_) => "symbol:add", case none => {b} }}) alt=""
+      button "Go" id="go" tip="Pick" tipImage=(match kind {{ case One => {a}, case Two => "symbol:add" }})
+"#
+        )
+    };
+    let (plan, warnings) =
+        contract::compile_warned(&app(["\"symbol:gear\"", "`symbol:${\"trash\"}`"]));
+    let strings = plan.unwrap_or_else(|e| panic!("{e}")).strings;
+    let has = |s: &str| strings.iter().any(|x| x == s);
+    assert!(
+        has("symbol:settings") && has("symbol:delete"),
+        "{strings:?}"
+    );
+    assert!(!has("symbol:gear") && !has("symbol:trash"), "{strings:?}");
+    assert_eq!(
+        said(&warnings, "lower-symbol-alias"),
+        [(7, "gear"), (8, "trash"), (9, "gear")]
+    );
+    for arms in [
+        ["\"symbol:gearr\"", "\"symbol:add\""],
+        ["\"symbol:add\"", "\"symbol:gearr\""],
+    ] {
+        let error = contract::compile(&app(arms)).unwrap_err().to_string();
+        assert!(error.contains("symbol `gearr` is not a role"), "{error}");
+    }
+}
+
+/// A tip's image takes symbols alone, in every arm of a `match`.
+#[test]
+fn a_tip_image_in_a_match_is_checked() {
+    for (arm, says) in [
+        ("symbol:gearr", "symbol `gearr` is not a role"),
+        ("photo.png", "given `photo.png`"),
+    ] {
+        let error = contract::compile(&format!(
+            r#"component App
+  state name = some("x")
+  view
+    button "Go" id="go" tip="Pick" tipImage=(match name {{ case some(_) => "symbol:add", case none => "{arm}" }})
+"#
+        ));
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains(says), "{error}");
+    }
+}
+
+/// A filled form and a tint are judged by every arm; one computed arm may be any source.
+#[test]
+fn a_match_of_symbols_is_warned_as_one_symbol_is() {
+    let warned = |none: &str| {
+        let (plan, warnings) = contract::compile_warned(&format!(
+            r#"component App
+  state name = some("x")
+  state other = "symbol:heart"
+  view
+    image (match name {{ case some(_) => "symbol:heart-fill", case none => {none} }}) alt="" -exact-symbol-variant="fill" -exact-tint-color="-exact-system-red"
+"#
+        ));
+        plan.unwrap_or_else(|e| panic!("{e}"));
+        let mut ids: Vec<_> = warnings.into_iter().map(|w| w.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(
+        warned("\"symbol:star-fill\""),
+        ["lower-symbol-tint", "lower-symbol-variant"]
+    );
+    assert_eq!(warned("other"), [""; 0]);
+}
+
+/// Words that a text or a label shows are no symbols, in the arms of a `match` too. Its subject
+/// is read as other data is.
+#[test]
+fn the_words_of_a_match_that_is_shown_are_not_linted() {
+    let src = r#"enum Kind = One | Two
+fn kindOf(icon: string) -> Kind = icon == "" ? Kind.One : Kind.Two
+component App
+  state kind = Kind.One
+  state on = true
+  state name = some("x")
+  view
+    column
+      text (match kind { case One => "symbol:gear", case Two => "symbol:hart" })
+      text (match name { case some(_) => "symbol:hart", case none => (on ? "symbol:hart" : "b") })
+      text (name ?? "symbol:hart")
+      view role="img" aria-label=(match kind { case One => "symbol:gear", case Two => "symbol:hart" })
+      text (match kindOf("symbol:mark") { case One => "symbol:hart", case Two => "b" })
+"#;
+    let (plan, warnings) = contract::compile_warned(src);
+    plan.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(said(&warnings, "lower-symbol-unknown"), [(13, "mark")]);
+    assert_eq!(said(&warnings, "lower-symbol-alias"), []);
+}

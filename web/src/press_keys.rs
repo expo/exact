@@ -77,10 +77,10 @@ pub(crate) fn held(plan: &Plan, embedded: bool) -> Option<String> {
         crate::mode::literal(plan, direction.expr)
     };
     let movable = || {
-        let changing = crate::leaving::changing_arms(plan);
+        let mut changes = crate::leaving::changing(plan);
         places.iter().any(|&(_, arm)| {
-            plan.arm_path(arm).any(|(id, region)| {
-                changing.contains(&id) || plan.region(region).kind == exact_plan::RegionKind::Each
+            plan.arm_path(arm).any(|(_, region)| {
+                plan.region(region).kind == exact_plan::RegionKind::Each || changes(region)
             })
         })
     };

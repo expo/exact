@@ -1,5 +1,5 @@
 //! Read the receipts of two standalone bakes without starting a session.
-mod support;
+use crate::support;
 use serde_json::Value;
 use std::{
     fs,
@@ -315,54 +315,22 @@ fn a_rebuild_replaces_only_what_the_last_build_wrote() {
 }
 
 #[test]
-#[ignore = "runs the optional Rust evaluator and builds the app's Wasm module"]
 fn standalone_build_why_names_the_changed_rust_module() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let evaluator = std::env::var_os("EXACT_WEB_BAKE").map_or_else(
-        || {
-            let profile = support::exact_binary()
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .to_owned();
-            let binary = profile.join("exact-web-bake");
-            if !binary.is_file() {
-                let status = Command::new(env!("CARGO"))
-                    .current_dir(root)
-                    .args(["build", "-p", "exact-web-bake", "--target-dir"])
-                    .arg(profile.parent().unwrap())
-                    .env("CARGO_INCREMENTAL", "0")
-                    .status()
-                    .unwrap();
-                assert!(status.success(), "could not build the Rust evaluator");
-            }
-            binary
-        },
-        Into::into,
-    );
     let scratch = support::Scratch::new("why-rust");
     let app = scratch.0.join("app");
-    let fixture = root.join("apps/web-fixture/data");
-    let source = app.join("rust/src/lib.rs");
-    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    let fixture = root.join("apps/web-fixture/data-rust");
+    let source = app.join("app.rs");
+    fs::create_dir_all(&app).unwrap();
     fs::copy(fixture.join("app.contract"), app.join("app.contract")).unwrap();
-    fs::copy(fixture.join("app.rust.json"), app.join("app.json")).unwrap();
-    let mut manifest = fs::read_to_string(fixture.join("rust/Cargo.toml")).unwrap();
-    for dependency in ["logic/abi", "runner"] {
-        let relative = format!("../../../../{dependency}");
-        assert_eq!(manifest.matches(&relative).count(), 1);
-        manifest = manifest.replacen(&relative, root.join(dependency).to_str().unwrap(), 1);
-    }
-    fs::write(app.join("rust/Cargo.toml"), manifest).unwrap();
-    let original = fs::read_to_string(fixture.join("rust/src/lib.rs")).unwrap();
-    let anchor = "count(args, 97)";
+    fs::copy(fixture.join("app.json"), app.join("app.json")).unwrap();
+    let original = fs::read_to_string(fixture.join("app.rs")).unwrap();
+    let anchor = "count(&text, 97)";
     assert_eq!(original.matches(anchor).count(), 1);
-    let edited = original.replacen(anchor, "count(args, 98)", 1);
+    let edited = original.replacen(anchor, "count(&text, 98)", 1);
 
     let publish = |out: &Path, flags: &[&str]| {
         let output = bake_command(&app, out)
-            .env("EXACT_WEB_BAKE", &evaluator)
             .arg("--json")
             .args(flags)
             .output()
@@ -382,10 +350,6 @@ fn standalone_build_why_names_the_changed_rust_module() {
         fs::write(&source, &edited).unwrap();
         let after = publish(&second, &flags);
         let current = &after["receipt"]["input"];
-        let module = "app_data_wasm_sha256";
-        assert_eq!(previous[module].as_str().map(str::len), Some(64));
-        assert_eq!(current[module].as_str().map(str::len), Some(64));
-        assert_ne!(previous[module], current[module]);
         assert_ne!(previous["inputs_sha256"], current["inputs_sha256"]);
         for (out, answer) in [(&first, 6), (&second, 1)] {
             let html = fs::read_to_string(out.join("answer/index.html")).unwrap();
@@ -400,11 +364,11 @@ fn standalone_build_why_names_the_changed_rust_module() {
         assert_eq!(steps.len(), 1, "{mode} why: {result}");
         assert_eq!(steps[0]["name"], "publication", "{mode} why: {result}");
         assert_eq!(steps[0]["status"], "rebuilt", "{mode} why: {result}");
-        assert_eq!(
-            steps[0]["inputs"],
-            serde_json::json!([{"file": module, "range": null}]),
-            "{mode} why: {result}"
-        );
+        let inputs = steps[0]["inputs"].as_array().expect("inputs array");
+        assert_eq!(inputs.len(), 1, "{mode} why: {result}");
+        assert_eq!(inputs[0]["file"], "app.rs", "{mode} why: {result}");
+        let range = inputs[0]["range"].as_array().expect("changed range");
+        assert_eq!(range.len(), 4, "{mode} why: {result}");
         assert!(
             steps[0]["elapsed_ms"].as_u64().is_some(),
             "{mode} why step must record elapsed_ms: {result}"
@@ -412,6 +376,9 @@ fn standalone_build_why_names_the_changed_rust_module() {
         assert!(result["result"]["text"]
             .as_str()
             .unwrap()
-            .contains("step publication rebuilt\n    input app_data_wasm_sha256 changed"));
+            .contains(&format!(
+                "step publication rebuilt\n    input app.rs:{}:{}-{}:{} changed",
+                range[0], range[1], range[2], range[3]
+            )));
     }
 }

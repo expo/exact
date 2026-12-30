@@ -3,29 +3,50 @@
 //!
 //! Fixed products with no eligible body link [`op::load_derive`] and omit the cache.
 use super::*;
+use exact_plan::bytecode::CheckedInputs;
 
-/// Only a body with its own call or callback warrants a lookup. Follow its
-/// inputs through lazy component arguments, which can refuse navigation.
-fn candidate(plan: &Plan, derive: u32) -> bool {
-    use exact_plan::bytecode::{input_instructions, instructions};
+/// Calls, callbacks and record construction warrant a lookup on their own.
+/// A repeated input can be two adjacent loads or one load bound to a
+/// local. Follow lazy arguments too, as they can refuse navigation.
+fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
+    use exact_plan::bytecode::{input_instructions, instructions, Instruction};
     use Opcode::*;
     let Option::Some(row) = plan.unsettled_body(derive) else {
         return false;
     };
     let code = plan.code_at(row.body);
-    if !instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter))) {
-        return false;
-    }
-    let mut steps = input_instructions(plan, &code);
-    steps.all(|step| {
-        let Ok(step) = step else { return false };
-        match step.op {
-            Call => Stdlib::from_wire(step.args[0] as u8).is_some_and(repeatable),
-            LoadParam | StoreSlot | Command | Send | Refresh | MoreResource | RetryResource
-            | CallActionProp => false,
-            _ => true,
+    let works = |s: Instruction| match s.op {
+        #[cfg(exact_functions)]
+        CallFn => (plan.functions.get(s.args[0] as usize))
+            .is_some_and(|row| row.form() != exact_plan::FunctionForm::Arithmetic),
+        op => matches!(op, Call | Map | Filter | Record),
+    };
+    let direct = instructions(&code).any(|s| s.is_ok_and(works));
+    if !direct {
+        let mut head = instructions(&code).flatten();
+        let repeated = head.next().is_some_and(|a| {
+            a.op == LoadDerive
+                && plan.unsettled_body(a.args[0] as u32).is_some()
+                && head.next().is_some_and(|b| {
+                    b.op == BindLocal || b.op == LoadDerive && a.args[0] == b.args[0]
+                })
+        });
+        if !repeated {
+            return false;
         }
-    })
+    }
+    let allowed = |step: Instruction| match step.op {
+        Call => Stdlib::from_wire(step.args[0] as u8).is_some_and(repeatable),
+        LoadParam | StoreSlot | Command | Send | Refresh | MoreResource | RetryResource
+        | CallActionProp => false,
+        _ => true,
+    };
+    if direct {
+        return checked.check(plan, &code, allowed);
+    }
+    // A repeated input must fit the same budget whichever reader runs first.
+    let mut steps = input_instructions(plan, &code).enumerate();
+    steps.all(|(index, step)| index < 64 && step.is_ok_and(allowed))
 }
 
 /// A route verb journals each refusal, and a measured box marks its reader for the next
@@ -42,22 +63,35 @@ fn repeatable(call: Stdlib) -> bool {
 /// A lone load in an ordinary binding cannot reuse its result. A load in
 /// a callback, an arm or another derive can run again at the same site.
 fn readers(plan: &Plan) -> Vec<Option<bool>> {
-    use exact_plan::bytecode::instructions_of;
+    use exact_core::vm::KeyTable;
+    use exact_plan::{bytecode::instructions, Code};
     let mut loads = alloc::vec![0u8; plan.derives.len()];
-    plan.each_step_body(&mut |body| {
-        for step in instructions_of(plan.code_at(body)).flatten() {
-            if step.op == Opcode::LoadDerive {
-                if let Some(n) = loads.get_mut(step.args[0] as usize) {
-                    *n = n.saturating_add(1);
-                }
+    let mut count = |body, sites| {
+        let code = plan.code_at(body);
+        for derive in exact_plan::bytecode::loaded_derives(&code) {
+            if let Some(n) = loads.get_mut(derive.0 as usize) {
+                *n = n.saturating_add(sites);
             }
         }
+    };
+    // Long bodies can be shared by many sites. Decode each range once,
+    // but count every site so a repeated load cannot look like a lone one.
+    let mut long = KeyTable::new();
+    plan.each_step_body(&mut |body| {
+        if body.len >= 4096 {
+            long.bump_pair(body.offset, body.len);
+        } else {
+            count(body, 1);
+        }
     });
+    for (offset, len, sites) in long.iter_pairs() {
+        count(Code { offset, len }, sites.min(u8::MAX as usize) as u8);
+    }
     for node in plan.nodes.iter().filter(|n| n.arm.is_none()) {
         for id in node.bindings.iter() {
             let code = plan.code_at(plan.binding(id).expr);
             let mut end = 0;
-            for step in instructions_of(code).flatten() {
+            for step in instructions(&code).flatten() {
                 if matches!(step.op, Opcode::Map | Opcode::Filter) {
                     end = end.max(step.args[0] as usize);
                 } else if step.op == Opcode::LoadDerive && step.pc >= end {
@@ -76,11 +110,12 @@ fn readers(plan: &Plan) -> Vec<Option<bool>> {
 
 /// Whether a plan has a derive whose value readers can share.
 pub fn shares(plan: &Plan) -> bool {
+    let mut checked = CheckedInputs::default();
     plan.derives.iter().any(|d| d.unsettled)
         && readers(plan)
             .iter()
             .enumerate()
-            .any(|(i, v)| v.is_none() && candidate(plan, i as u32))
+            .any(|(i, v)| v.is_none() && candidate(plan, i as u32, &mut checked))
 }
 
 #[cfg(exact_shared_derives)]
@@ -99,15 +134,25 @@ mod cache {
 
     /// Eligibility is fixed for the session, even when a guard changes its reads.
     #[derive(Default)]
-    pub struct Shareable(RefCell<Vec<Option<bool>>>);
+    pub struct Shareable(RefCell<Option<Box<Eligibility>>>);
+
+    struct Eligibility {
+        found: Vec<Option<bool>>,
+        checked: CheckedInputs,
+    }
 
     impl Shareable {
         fn get(&self, plan: &Plan, derive: u32) -> bool {
-            let mut found = self.0.borrow_mut();
-            if found.is_empty() {
-                *found = readers(plan);
-            }
-            *found[derive as usize].get_or_insert_with(|| candidate(plan, derive))
+            let mut cache = self.0.borrow_mut();
+            let Eligibility { found, checked } = cache
+                .get_or_insert_with(|| {
+                    Box::new(Eligibility {
+                        found: readers(plan),
+                        checked: CheckedInputs::default(),
+                    })
+                })
+                .as_mut();
+            *found[derive as usize].get_or_insert_with(|| candidate(plan, derive, checked))
         }
     }
 

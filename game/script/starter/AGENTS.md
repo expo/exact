@@ -43,7 +43,7 @@ export default {
 | `g.restart()` | begins again from `start` |
 | `g.layer('hills', w, h, (ctx, w, h) => { … })` | a canvas painted once, for `ctx.drawImage` |
 
-Every game has `left right up down a b start`: arrows or WASD, Space or Z, X or Shift, Enter. A control may also be `'mouse:0'` (left), `'mouse:2'` (right), `'wheel:up'` or `'wheel:down'`. Fingers get a stick, a second one if the game calls `g.aim`, and a button for each control it reads. `touch: { jump: 'Jump', dash: '»' }` chooses the buttons and what they say; `shots/phone.png` shows them. So write no touch or pause code. `g.using` is `'keys'`, `'touch'` or `'pad'`: what to name in a hint.
+Every game has `left right up down a b start`: arrows or WASD, Space or Z, X or Shift, Enter. A control may also be `'mouse:0'` (left), `'mouse:2'` (right), `'wheel:up'`, `'wheel:down'` or `'Shake'`, one shake of the phone. Give a shake's control a key too, as `roll: ['Space', 'Shake']`: a computer has no sensor, and a person may refuse Safari's question, which the page asks from a button of its own. Fingers get a stick, a second one if the game calls `g.aim`, and a button for each control it reads. `touch: { jump: 'Jump', dash: '»' }` chooses the buttons and what they say; `shots/phone.png` shows them. So write no touch or pause code. `g.using` is `'keys'`, `'touch'` or `'pad'`: what to name in a hint.
 
 ## 3D
 

@@ -8,8 +8,15 @@ mod action_tests;
 #[path = "scroll/fixed_tests.rs"]
 mod fixed_tests;
 #[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/keyed_tests.rs"]
+pub(super) mod keyed_tests;
+#[cfg(all(test, feature = "context-menus"))]
 mod point_tests;
+#[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/strip_tests.rs"]
+mod strip_tests;
 pub(super) mod surface;
+use crate::host::reveal::{Align, Edge, RowAim};
 use exact_engine_api::ScrollPosition;
 use gtk4::{Adjustment, Overlay, ScrolledWindow, Viewport};
 
@@ -58,15 +65,32 @@ pub(super) fn watch_size(
     report
 }
 
-/// Tell the worker where the window has scrolled its page, now and after each step.
-pub(super) fn follow_page(port: &ScrolledWindow, tx: &Sender<Action>) {
+/// The part of a view that it scrolls before the worker looks for the pictures near it.
+pub(super) const QUARTER: f64 = 0.25;
+
+/// Where `axes` are, once either is at least `step` views from where it was `told`.
+fn stepped(axes: &[Adjustment; 2], told: &Cell<[f64; 2]>, step: f64) -> Option<[f32; 2]> {
+    let at = [axes[0].value(), axes[1].value()];
+    let far = |i: usize| (at[i] - told.get()[i]).abs() >= step * axes[i].page_size();
+    (at != told.get() && (far(0) || far(1))).then(|| {
+        told.set(at);
+        at.map(|n| n as f32)
+    })
+}
+
+/// Tell the worker where the window has scrolled its page, now and after each `step`, a part of the
+/// window.
+pub(super) fn follow_page(port: &ScrolledWindow, step: f64, tx: &Sender<Action>) {
     let axes = [port.hadjustment(), port.vadjustment()];
     // The adjustments own these callbacks, so the callbacks hold them weakly.
     let weak = [&axes[0], &axes[1]].map(|a| a.downgrade());
     let tx = tx.clone();
+    let told = Cell::new([f64::INFINITY; 2]);
     let report = Rc::new(move || {
         if let [Some(x), Some(y)] = [&weak[0], &weak[1]].map(|a| a.upgrade()) {
-            let _ = tx.send(Action::Page([x.value() as f32, y.value() as f32]));
+            if let Some(at) = stepped(&[x, y], &told, step) {
+                let _ = tx.send(Action::Page(at));
+            }
         }
     });
     report();
@@ -78,19 +102,29 @@ pub(super) fn follow_page(port: &ScrolledWindow, tx: &Sender<Action>) {
 
 #[derive(Clone, Copy)]
 pub(super) struct MountedRows {
+    /// Where the rows start and end along the scroll.
     pub bounds: (i32, i32),
     pub shift: f64,
 }
 
 // Each unmounted prefix or suffix is one spacer. At the real document
 // edges keep the list's own padding available for scrolling.
-pub(super) fn mounted_rows(scene: &exact_scene::Snapshot, children: &[u32]) -> Option<(i32, i32)> {
+pub(super) fn mounted_rows(
+    scene: &exact_scene::Snapshot,
+    children: &[u32],
+    across: bool,
+) -> Option<(i32, i32)> {
     let spacer = |node| {
-        let item = scene.item(node)?;
-        (scene.role(node) != Some(exact_scene::Role::Listitem)).then_some(item.node)
+        let n = scene.item(node)?.node;
+        let span = if across {
+            (n.x, n.width)
+        } else {
+            (n.y, n.height)
+        };
+        (scene.role(node) != Some(exact_scene::Role::Listitem)).then_some(span)
     };
-    let start = spacer(*children.first()?).map_or(0, |n| (n.y + n.height).round() as i32);
-    let end = spacer(*children.last()?).map_or(i32::MAX, |n| n.y.round() as i32);
+    let start = spacer(*children.first()?).map_or(0, |(at, size)| (at + size).round() as i32);
+    let end = spacer(*children.last()?).map_or(i32::MAX, |(at, _)| at.round() as i32);
     (start < end).then_some((start, end))
 }
 
@@ -142,7 +176,11 @@ struct Rows {
     bounds: Cell<Option<MountedRows>>,
     local: Cell<bool>,
     joins_press: Cell<bool>,
+    pictured: Cell<bool>,
     history: RefCell<Option<History>>,
+    /// The axis that the engine hears of, which is the one that a list window scrolls along.
+    across: Cell<bool>,
+    /// How far the control layer is moved along that axis.
     shift: Cell<i32>,
     pins: RefCell<Vec<Pin>>,
 }
@@ -199,18 +237,24 @@ impl Rows {
             .get()
             .filter(|_| !self.local.get())
             .map_or(0, |rows| {
-                let (top, bottom) = rows.bounds;
-                let y = axis.value() as i32;
-                let last = (bottom - axis.page_size() as i32).max(top);
-                y - y.clamp(top, last)
+                let (start, end) = rows.bounds;
+                let at = axis.value() as i32;
+                let last = (end - axis.page_size() as i32).max(start);
+                at - at.clamp(start, last)
             });
         if self.shift.replace(shift) != shift {
             document.queue_allocate();
         }
     }
 
-    fn visible(&self, axis: &Adjustment) -> f64 {
-        axis.value() - f64::from(self.shift.get())
+    /// The offset on display along the width (`across`) or the height.
+    fn visible(&self, axis: &Adjustment, across: bool) -> f64 {
+        let shift = if self.across.get() == across {
+            self.shift.get()
+        } else {
+            0
+        };
+        axis.value() - f64::from(shift)
     }
 }
 
@@ -221,7 +265,9 @@ pub(super) struct Scroll {
     document: Overlay,
     snap: Rc<RefCell<[Stops; 2]>>,
     quiet: Rc<Cell<Option<(f64, f64)>>>,
-    across: Rc<Cell<bool>>,
+    /// Tells the worker where this is, at first and after each quarter of its view, if the window
+    /// has pictures.
+    tell: Rc<dyn Fn()>,
 }
 
 fn report(axis: &Adjustment, target: Target, tx: &Sender<Action>) {
@@ -257,25 +303,51 @@ impl Scroll {
             .collect();
         let placed = rows.clone();
         document.connect_get_child_position(move |view, _| {
-            let y = placed.shift.get();
-            Some(gdk::Rectangle::new(0, y, view.width(), view.height()))
+            let shift = placed.shift.get();
+            let (x, y) = if placed.across.get() {
+                (shift, 0)
+            } else {
+                (0, shift)
+            };
+            Some(gdk::Rectangle::new(x, y, view.width(), view.height()))
         });
-        let live = rows.clone();
-        let layer = document.downgrade();
-        let place = move |axis: &Adjustment| {
-            if live.bounds.get().is_some() {
-                if let Some(doc) = layer.upgrade() {
-                    live.place(axis, &doc);
+        for (across, axis) in [(true, window.hadjustment()), (false, window.vadjustment())] {
+            let live = rows.clone();
+            let layer = document.downgrade();
+            let place = move |axis: &Adjustment| {
+                if live.across.get() == across && live.bounds.get().is_some() {
+                    if let Some(doc) = layer.upgrade() {
+                        live.place(axis, &doc);
+                    }
+                }
+                if !across {
+                    for pin in live.pins.borrow().iter() {
+                        pin.update(live.visible(axis, false));
+                    }
+                }
+            };
+            axis.connect_value_changed(place.clone());
+            axis.connect_page_size_notify(place);
+        }
+        let quiet = Rc::new(Cell::new(None));
+        let tell: Rc<dyn Fn()> = Rc::new({
+            let (port, rows, tx) = (window.downgrade(), rows.clone(), tx.clone());
+            let told = Cell::new([f64::INFINITY; 2]);
+            move || {
+                let Some(port) = port.upgrade().filter(|_| rows.pictured.get()) else {
+                    return;
+                };
+                let axes = [port.hadjustment(), port.vadjustment()];
+                if let Some(at) = stepped(&axes, &told, QUARTER) {
+                    let view = port.child();
+                    // The engine counts from the other end if the row starts at the right, and does
+                    // not know which rows a list shows that GTK scrolls alone.
+                    let known = !rows.local.get()
+                        && view.is_none_or(|v| v.direction() != gtk4::TextDirection::Rtl);
+                    let _ = tx.send(Action::Scrolled(target, known.then_some(at)));
                 }
             }
-            for pin in live.pins.borrow().iter() {
-                pin.update(live.visible(axis));
-            }
-        };
-        window.vadjustment().connect_value_changed(place.clone());
-        window.vadjustment().connect_page_size_notify(place);
-        let quiet = Rc::new(Cell::new(None));
-        let across = Rc::new(Cell::new(false));
+        });
         let snap = Rc::new(RefCell::new([Stops::default(), Stops::default()]));
         for (i, axis) in [window.hadjustment(), window.vadjustment()]
             .into_iter()
@@ -284,8 +356,7 @@ impl Scroll {
             let snap = snap.clone();
             let timer = Rc::new(RefCell::new(None::<glib::SourceId>));
             let tx = tx.clone();
-            let quiet = quiet.clone();
-            let across = across.clone();
+            let (quiet, tell) = (quiet.clone(), tell.clone());
             let port = window.downgrade();
             let wheels = wheels.clone();
             let live = rows.clone();
@@ -342,9 +413,12 @@ impl Scroll {
                     );
                     timer.replace(Some(settle));
                 }
+                tell();
                 // The engine holds one offset, along the axis that it names.
-                if live.local.get()
-                    || across.get() != (i == 0)
+                if live.local.get() {
+                    return;
+                }
+                if live.across.get() != (i == 0)
                     || quiet
                         .get()
                         .is_some_and(|(lo, hi)| lo <= offset && offset < hi)
@@ -363,8 +437,8 @@ impl Scroll {
             document,
             rows,
             quiet,
-            across,
             snap,
+            tell,
         }
     }
 
@@ -374,7 +448,7 @@ impl Scroll {
             rect,
             sticky,
         };
-        pin.update(self.rows.visible(&self.window.vadjustment()));
+        pin.update(self.rows.visible(&self.window.vadjustment(), false));
         self.rows.pins.borrow_mut().push(pin);
     }
 
@@ -400,19 +474,24 @@ impl Scroll {
                 view.set_direction(direction);
             }
         }
-        let axis = self.window.vadjustment();
+        self.rows.across.set(port.across);
+        let (axis, extent) = if port.across {
+            (self.window.hadjustment(), port.extent.0)
+        } else {
+            (self.window.vadjustment(), port.extent.1)
+        };
         self.rows.local.set(false);
         self.rows.joins_press.set(port.joins_press);
         let next = port.rows.as_deref().copied();
         let old = self.rows.bounds.replace(next);
-        if let Some(top) = crate::host::scroll::corrected_top(
+        if let Some(start) = crate::host::scroll::corrected_top(
             old.map(|rows| rows.shift),
             next.map(|rows| rows.shift),
             axis.value(),
         ) {
-            let upper = f64::from(port.extent.1).max(axis.page_size());
+            let upper = f64::from(extent).max(axis.page_size());
             axis.configure(
-                top,
+                start,
                 axis.lower(),
                 upper,
                 axis.step_increment(),
@@ -421,12 +500,16 @@ impl Scroll {
             );
         }
         self.rows.place(&axis, &self.document);
-        self.across.set(port.across);
-        let y = axis.value();
+        let at = axis.value();
         self.quiet
-            .set(port.quiet.filter(|&(lo, hi)| lo <= y && y < hi));
+            .set(port.quiet.filter(|&(lo, hi)| lo <= at && at < hi));
         self.snap.replace(port.snap.clone());
         self.document.set_size_request(port.extent.0, port.extent.1);
+        self.rows.pictured.set(port.pictured);
+        // Where GTK scrolls a list alone, the list tells once it moves.
+        if port.program.is_none() {
+            (self.tell)();
+        }
     }
 }
 
@@ -862,8 +945,8 @@ fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>)
         // Carry the displayed point through each enclosing viewport,
         // including the shift that holds mounted rows during a refill.
         cursor = graphene::Point::new(
-            x - horizontal.value().trunc() as f32,
-            y - rows.visible(&vertical).trunc() as f32,
+            x - rows.visible(&horizontal, true).trunc() as f32,
+            y - rows.visible(&vertical, false).trunc() as f32,
         );
         child = port.upcast();
     }
@@ -882,7 +965,17 @@ fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32) {
     axis.set_value(next);
 }
 
+/// The adjustment data that holds the tick callback of its last glide.
+const GLIDE: &str = "exact-glide";
+
+/// End a fling or a glide of a port.
 fn stop_kinetic(port: &Viewport) {
+    for axis in port.hadjustment().into_iter().chain(port.vadjustment()) {
+        // SAFETY: only `glide` sets this key, with this type.
+        if let Some(glide) = unsafe { axis.steal_data::<gtk4::TickCallbackId>(GLIDE) } {
+            glide.remove();
+        }
+    }
     if let Some(window) = port
         .parent()
         .and_downcast::<ScrolledWindow>()
@@ -902,6 +995,103 @@ pub(super) fn scroll_by(port: &ScrolledWindow, delta: [f32; 2]) {
     for (axis, by) in [port.hadjustment(), port.vadjustment()].iter().zip(delta) {
         axis.set_value(axis.value() + f64::from(by));
     }
+}
+
+/// Move a list as little as shows a row, then the scrollers around the list. The live offset can
+/// differ from the last one that the engine heard.
+pub(super) fn scroll_within(port: &ScrolledWindow, aim: RowAim) {
+    let Some(view) = port.child().and_downcast::<Viewport>() else {
+        return;
+    };
+    stop_kinetic(&view);
+    let axis = if aim.across {
+        port.hadjustment()
+    } else {
+        port.vadjustment()
+    };
+    let [least, greatest] = aim.within.map(f64::from_bits);
+    axis.set_value(axis.value().clamp(least, greatest));
+    let shown = |edge| (f64::from_bits(edge) - axis.value()).clamp(0., axis.page_size()) as f32;
+    let [start, end] = aim.row.map(shown);
+    let (width, height) = (view.width() as f32, view.height() as f32);
+    let row = if aim.across {
+        graphene::Rect::new(start, 0., end - start, height)
+    } else {
+        graphene::Rect::new(0., start, width, end - start)
+    };
+    align_area(view.upcast(), row, aim.around);
+}
+
+/// Scroll each viewport around a widget to where `how` puts the widget.
+pub(super) fn align(widget: &Widget, how: Align) {
+    if let Some(area) = widget.compute_bounds(widget) {
+        align_area(widget.clone(), area, how);
+    }
+}
+
+fn align_area(mut child: Widget, mut area: graphene::Rect, how: Align) {
+    let mut next = child.parent();
+    while let Some(parent) = next {
+        next = parent.parent();
+        let Ok(port) = parent.downcast::<Viewport>() else {
+            continue;
+        };
+        let axes = port.hadjustment().zip(port.vadjustment());
+        let place = |doc| child.compute_point(&doc, &area.top_left());
+        let Some(((across, down), at)) = axes.zip(port.child().and_then(place)) else {
+            return;
+        };
+        stop_kinetic(&port);
+        // Scroll one axis, and return the part of the area that then shows in the port.
+        let rest = |axis: &Adjustment, start: f32, length: f32, edge: Edge| {
+            let (start, length) = (f64::from(start), f64::from(length));
+            let page = axis.page_size();
+            let most = (axis.upper() - page).max(0.);
+            let to = edge.rest([start, start + length - page], axis.value());
+            let to = to.clamp(0., most);
+            if how.smooth {
+                glide(&port, axis, to);
+            } else {
+                axis.set_value(to);
+            }
+            [start - to, start - to + length].map(|edge| edge.clamp(0., page) as f32)
+        };
+        let [top, bottom] = rest(&down, at.y(), area.height(), how.block);
+        let inline = how.across(port.direction() == gtk4::TextDirection::Rtl);
+        let [left, right] = rest(&across, at.x(), area.width(), inline);
+        area = graphene::Rect::new(left, top, right - left, bottom - top);
+        child = port.upcast();
+    }
+}
+
+/// Move an axis over a quarter of a second. Any other move of the axis ends this one.
+fn glide(port: &Viewport, axis: &Adjustment, to: f64) {
+    const LENGTH: f64 = 250_000.;
+    let from = axis.value();
+    if from == to || !port.is_mapped() || !port.settings().is_gtk_enable_animations() {
+        return axis.set_value(to);
+    }
+    let moved = axis.clone();
+    let (last, start) = (Cell::new(from), Cell::new(None));
+    let glide = port.add_tick_callback(move |_, clock| {
+        let axis = &moved;
+        if axis.value() != last.get() {
+            return glib::ControlFlow::Break;
+        }
+        let now = clock.frame_time();
+        let begun = start.get().unwrap_or(now);
+        start.set(Some(begun));
+        let part = ((now - begun) as f64 / LENGTH).min(1.);
+        axis.set_value(from + (to - from) * (1. - (1. - part).powi(3)));
+        last.set(axis.value());
+        if part < 1. {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+    // SAFETY: `stop_kinetic` reads this key with the same type.
+    unsafe { axis.set_data(GLIDE, glide) };
 }
 
 pub(super) fn reveal(widget: &Widget, focus: bool) {

@@ -27,6 +27,7 @@ internal inline fun SceneNode.atomPicture(url: String, density: Float) = 0
 internal inline val SceneNode.hasPills get() = false
 internal inline fun SceneState.atomAround(node: SceneNode, offset: Int): IntRange? = null
 internal inline fun SceneState.atomSource(node: SceneNode, start: Int, end: Int) = ""
+internal inline fun Spanned.pillEditRange(start: Int, end: Int): Pair<Int, Int>? = null
 internal inline fun Spanned.showPills(fills: Boolean, labels: Boolean) {}
 internal inline fun Spanned.hidePills(hidden: Boolean) {}
 internal inline fun ExactCanvasView.drawSelectedPills(canvas: Canvas, node: SceneNode) = false
@@ -44,5 +45,7 @@ internal inline fun CanvasPrimitives.textLeading(node: SceneNode, layout: Static
     if (FONT_LINES && lineOf(node.lineHeight) == 0f && layout.text.styled) 0f else leading(node, layout.paint as LabelPaint)
 internal inline fun SceneState.atomNamed(node: SceneNode, action: Int): Pair<SceneNode, Atom>? = null
 internal inline fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPaint, limit: Int, density: Float) {}
+internal inline fun PillEditText.pressNamedPill(action: Int) = false
+internal inline val SceneNode.atomTables: Pair<String, String>? get() = null
 internal inline fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {}
 internal inline fun ExactFieldHost.redrawPills(urls: List<String>) {}

@@ -122,10 +122,9 @@
             let mut x1n = 0f64;
             let mut s1n = 0f64;
             let mut s0b = false;
-            let mut x2b = false;
             let mut s0o = Some(item);
             let mut x2a = item;
-            'b34: {             'b32: {             'b29: {             'b27: {             'b26: {             'b24: { 
+            'b30: {             'b28: {             'b25: {             'b24: {             'b23: {             'b21: { 
             s0a = o.input(0)?;
             x0a = s0a;
             s0a = item;
@@ -137,34 +136,32 @@
             s0n = x1n;
             s1n = f64::from_bits(0);
             s0b = s0n >= s1n;
-            x2b = s0b;
-            s0b = x2b;
             if !s0b {
-            break 'b27; }
+            break 'b24; }
             s0a = x0a;
             s1n = x1n;
             s0o = at(s0a, s1n)?;
             if s0o.is_none() {
-            break 'b24; }
+            break 'b21; }
             s0a = s0o?;
             x2a = s0a;
             s0a = x2a;
             if true {
             s0b = flag(s0a)?;
-            break 'b26; }
+            break 'b23; }
             }
             s0b = false;
             }
             if true {
-            break 'b29; }
+            break 'b25; }
             }
-            s0b = x2b;
+            s0b = false;
             }
             if !s0b {
-            break 'b32; }
+            break 'b28; }
             s0n = x1n;
             if true {
-            break 'b34; }
+            break 'b30; }
             }
             s0n = f64::from_bits(4607182418800017408);
             s0n = -s0n;
@@ -182,8 +179,7 @@
             let mut x1a = item;
             let mut s1a = item;
             let mut s0b = false;
-            let mut x2b = false;
-            'b31: {             'b29: {             'b19: {             'b17: { 
+            'b23: {             'b22: {             'b15: {             'b14: { 
             s0a = o.input(0)?;
             x0a = s0a;
             s0a = o.input(1)?;
@@ -192,32 +188,28 @@
             s0a = field(s0a, 1)?;
             s1a = x0a;
             s0b = num(s0a)? >= num(s1a)?;
-            x2b = s0b;
-            s0b = x2b;
             if !s0b {
-            break 'b17; }
+            break 'b14; }
             s0a = item;
             s0a = field(s0a, 2)?;
             s1a = x1a;
             s0b = num(s0a)? <= num(s1a)?;
             if true {
-            break 'b19; }
+            break 'b15; }
             }
-            s0b = x2b;
+            s0b = false;
             }
-            x2b = s0b;
-            s0b = x2b;
             if !s0b {
-            break 'b29; }
+            break 'b22; }
             s0a = item;
             s0a = field(s0a, 3)?;
             s1a = x1a;
             s0b = num(s0a)? > num(s1a)?;
             s0b = !s0b;
             if true {
-            break 'b31; }
+            break 'b23; }
             }
-            s0b = x2b;
+            s0b = false;
             }
             Some(Value::Bool(s0b))
         }
@@ -241,14 +233,13 @@
             let mut x5n = 0f64;
             let mut s2n = 0f64;
             let mut x4n = 0f64;
-            let mut x5b = false;
             let mut s3a = item;
             let mut s3n = 0f64;
             let mut s4a = item;
             let mut s4n = 0f64;
             let mut s5a = item;
             let mut s0v = Value::Unit;
-            'b109: {             'b98: {             'b80: {             'b78: {             'b69: {             'b67: {             'b38: {             'b36: {             'b23: { 
+            'b101: {             'b90: {             'b72: {             'b71: {             'b65: {             'b64: {             'b38: {             'b36: {             'b23: { 
             s0a = o.input(0)?;
             x0a = s0a;
             s0a = o.input(1)?;
@@ -311,10 +302,8 @@
             s0n = x3n;
             s1n = f64::from_bits(0);
             s0b = s0n > s1n;
-            x5b = s0b;
-            s0b = x5b;
             if !s0b {
-            break 'b67; }
+            break 'b64; }
             s0a = item;
             s0a = field(s0a, 2)?;
             s1a = x1a;
@@ -322,25 +311,23 @@
             s1n = num(s1a)? / s2n;
             s0b = num(s0a)? >= s1n;
             if true {
-            break 'b69; }
+            break 'b65; }
             }
-            s0b = x5b;
+            s0b = false;
             }
-            x5b = s0b;
-            s0b = x5b;
             if !s0b {
-            break 'b78; }
+            break 'b71; }
             s0a = item;
             s0a = field(s0a, 2)?;
             s1a = x1a;
             s0b = num(s0a)? <= num(s1a)?;
             if true {
-            break 'b80; }
+            break 'b72; }
             }
-            s0b = x5b;
+            s0b = false;
             }
             if !s0b {
-            break 'b98; }
+            break 'b90; }
             s0a = item;
             s0a = field(s0a, 0)?;
             s1n = x4n;
@@ -358,7 +345,7 @@
             s4n = s4n * num(s5a)?;
             s0v = record([s0a.clone(), Value::Number(s1n), s2a.clone(), Value::Number(s3n), Value::Number(s4n)])?;
             if true {
-            break 'b109; }
+            break 'b101; }
             }
             s0a = item;
             s0a = field(s0a, 0)?;

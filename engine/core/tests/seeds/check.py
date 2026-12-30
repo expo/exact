@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[4]
+FOLDERS = ("engine/core*/tests/seeds", "engine/core-engine/src/fuzz_tests/seeds", "layout/api/tests/seeds")
 
 
 def witness(patch):
@@ -23,11 +24,12 @@ def witness(patch):
 
 
 def executable(source, package, suite):
-    command = ["cargo", "test", "--locked", "-p", package, "--test", suite,
+    target = ["--lib"] if suite == "lib" else ["--test", suite]
+    command = ["cargo", "test", "--locked", "-p", package, *target,
                "--target-dir", str(source / "target"), "--no-run", "--message-format=json-render-diagnostics"]
     build = subprocess.run(command, cwd=source, stdout=subprocess.PIPE, text=True, check=True)
     (binary,) = [r["executable"] for r in map(json.loads, build.stdout.splitlines())
-                 if r.get("executable") and r["target"]["name"] == suite]
+                 if r.get("executable") and r["profile"]["test"]]
     return binary
 
 
@@ -52,17 +54,28 @@ def main():
             if name and (ROOT / name).is_file():
                 (source / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / name, source / name)
-        cases = [(p, witness(p)) for p in sorted(source.glob("engine/core*/tests/seeds/*.patch"))]
+        cases = [(p, witness(p)) for folder in FOLDERS for p in sorted(source.glob(f"{folder}/*.patch"))]
         if not cases:
             raise ValueError("missing core source mutations")
-        for package, suite, test in sorted({row[:3] for _, row in cases}):
-            check(source, package, suite, test)
-        for patch, (package, suite, test, status, expect) in cases:
-            subprocess.run(["git", "apply", patch], cwd=source, check=True)
+        failed = [p.stem for p, _ in cases
+                  if subprocess.run(["git", "apply", "--check", p], cwd=source).returncode]
+        print("patches that do not apply:", *failed or ["none"], flush=True)
+
+        def attempt(name, *row):
             try:
-                check(source, package, suite, test, status, expect, patch.stem)
-            finally:
-                subprocess.run(["git", "apply", "--reverse", patch], cwd=source, check=True)
+                check(source, *row, name=name)
+            except (RuntimeError, subprocess.CalledProcessError) as error:
+                print(error, flush=True)
+                failed.append(name)
+
+        for row in sorted({row[:3] for _, row in cases}):
+            attempt("control", *row)
+        for patch, row in [case for case in cases if case[0].stem not in failed]:
+            subprocess.run(["git", "apply", patch], cwd=source, check=True)
+            attempt(patch.stem, *row)
+            subprocess.run(["git", "apply", "--reverse", patch], cwd=source, check=True)
+        if failed:
+            raise SystemExit(f"{len(failed)} failed: {', '.join(failed)}")
 
 
 if __name__ == "__main__":

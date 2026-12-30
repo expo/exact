@@ -34,7 +34,26 @@ struct ScrollRows {
 /// keeps bookmarks links one more instance of it and no second kind of table, and the
 /// table is freed a bookmark and an overlay a step.
 #[derive(Default)]
-pub(crate) struct Bookmarks(Option<Box<dyn Marks>>);
+pub(crate) struct Bookmarks(Option<Box<Marked<dyn Marks>>>);
+
+/// The table, and a bit for each box number that it has held. An edit asks for the bookmark of
+/// every box above it, and few have one. A bit whose bookmark is gone costs a search of the table.
+/// A bookmark without its bit is found by no one, neither to mark an edit in it nor to resume from
+/// it, and is kept in vain. So a bit is cleared only with the table.
+struct Marked<M: ?Sized> {
+    bits: Vec<u64>,
+    marks: M,
+}
+
+impl<M: Marks + ?Sized> Marked<M> {
+    #[inline]
+    fn may_hold(&self, node: &NodeKey) -> bool {
+        let bits = self.bits.get(node.index as usize / 64);
+        let held = bits.is_some_and(|bits| bits >> (node.index % 64) & 1 != 0);
+        debug_assert!(held || self.marks.get(node).is_none(), "{node:?}");
+        held
+    }
+}
 
 /// What one call reads of a bookmark's overlays: so many of them, the first in each
 /// chunk of the list, which may be the write that copies it, counting as five.
@@ -55,7 +74,7 @@ trait Marks {
     fn insert(&mut self, node: NodeKey, mark: Bookmark) -> Option<Bookmark>;
     fn overlay(&mut self, node: &NodeKey, child: usize);
     fn remove(&mut self, node: &NodeKey) -> Option<Bookmark>;
-    fn retire(self: Box<Self>, arena: &FragmentArena);
+    fn retire(&mut self, arena: &FragmentArena);
     fn is_empty(&self) -> bool;
 }
 impl Marks for Pages<Box<Bookmark>> {
@@ -79,8 +98,8 @@ impl Marks for Pages<Box<Bookmark>> {
     fn remove(&mut self, node: &NodeKey) -> Option<Bookmark> {
         Pages::remove(self, node).map(|mark| *mark)
     }
-    fn retire(self: Box<Self>, arena: &FragmentArena) {
-        let mut table = *self;
+    fn retire(&mut self, arena: &FragmentArena) {
+        let mut table = core::mem::take(self);
         if !Pages::is_empty(&table) {
             arena.retire_steps(
                 core::iter::from_fn(move || table.pop()).flat_map(|mark| {
@@ -95,11 +114,20 @@ impl Marks for Pages<Box<Bookmark>> {
 }
 
 impl Bookmarks {
+    #[inline]
+    fn may_hold(&self, node: &NodeKey) -> bool {
+        self.0.as_ref().is_some_and(|table| table.may_hold(node))
+    }
+    fn table_of(&mut self, node: &NodeKey) -> Option<&mut dyn Marks> {
+        let table = self.0.as_mut().filter(|table| table.may_hold(node))?;
+        Some(&mut table.marks)
+    }
     pub fn get(&self, node: &NodeKey) -> Option<&Bookmark> {
-        self.0.as_ref()?.get(node)
+        let table = self.0.as_ref().filter(|table| table.may_hold(node))?;
+        table.marks.get(node)
     }
     pub fn get_mut(&mut self, node: &NodeKey) -> Option<&mut Bookmark> {
-        self.0.as_mut()?.get_mut(node)
+        self.table_of(node)?.get_mut(node)
     }
     /// Only a solver that keeps a layout reaches this: it makes the table.
     pub(crate) fn keep(
@@ -121,18 +149,25 @@ impl Bookmarks {
         self.insert(arena, node, mark);
     }
     fn insert(&mut self, arena: &FragmentArena, node: NodeKey, mark: Bookmark) {
-        if let Some(old) = self
-            .0
-            .get_or_insert_with(|| Box::<Pages<Box<Bookmark>>>::default())
-            .insert(node, mark)
-            .filter(|old| !old.overlays.is_empty())
-        {
+        let table = self.0.get_or_insert_with(|| {
+            Box::new(Marked {
+                bits: Vec::new(),
+                marks: Pages::<Box<Bookmark>>::default(),
+            })
+        });
+        let word = node.index as usize / 64;
+        if table.bits.len() <= word {
+            table.bits.resize(word + 1, 0);
+        }
+        table.bits[word] |= 1 << (node.index % 64);
+        let old = table.marks.insert(node, mark);
+        if let Some(old) = old.filter(|old| !old.overlays.is_empty()) {
             arena.retire_values(old.overlays);
         }
     }
     /// The child at `child` of `node` holds a patched layout.
     pub fn overlay(&mut self, node: &NodeKey, child: usize) {
-        if let Some(table) = &mut self.0 {
+        if let Some(table) = self.table_of(node) {
             table.overlay(node, child)
         }
     }
@@ -157,20 +192,23 @@ impl Bookmarks {
         self.remove(arena, &key);
     }
     pub fn remove(&mut self, arena: &FragmentArena, node: &NodeKey) {
-        if let Some(mark) = self.0.as_mut().and_then(|table| table.remove(node)) {
+        let Some(table) = self.table_of(node) else {
+            return;
+        };
+        if let Some(mark) = table.remove(node) {
             arena.retire_values(mark.overlays);
-            if self.is_empty() {
+            if table.is_empty() {
                 self.0 = None;
             }
         }
     }
     pub fn clear(&mut self, arena: &FragmentArena) {
-        if let Some(table) = self.0.take() {
-            table.retire(arena)
+        if let Some(mut table) = self.0.take() {
+            table.marks.retire(arena)
         }
     }
     pub fn is_empty(&self) -> bool {
-        self.0.as_ref().is_none_or(|table| table.is_empty())
+        self.0.is_none()
     }
 }
 
@@ -283,6 +321,15 @@ impl StepContext<'_> {
         let id = obs.accepted()?;
         (self.arena.with(id, |f| f.key.1) == self.tree.epoch(child)).then_some(id)
     }
+
+    /// Whether the layout that was last accepted of this child in a turn is one at the height of its
+    /// content, or none is known. No layout by steps is in a turn.
+    pub fn last_at_content_height(&self, child: NodeKey) -> bool {
+        self.prior.as_ref().is_some_and(|prior| {
+            let last = prior.caches.observation(&child).and_then(|o| o.accepted());
+            last.is_none_or(|id| (self.arena).with_space(id, |_, space| space.fixed[1].is_none()))
+        })
+    }
 }
 
 /// The last independent run. Only a solver that resumes reads its placements, so a job
@@ -307,7 +354,7 @@ impl crate::job::JobState {
         next: &ConstraintSpace,
     ) -> Option<&'a ScrollRows> {
         let rows = mark.scroll.as_deref()?;
-        let obs = self.caches.observation(&node)?;
+        let obs = self.written(node)?;
         // A parent may keep its placement while this port publishes new rows.
         // The replacement can supply the next move only if it owns this bookmark.
         let replacement = self.patched_live.get(&node);
@@ -496,14 +543,14 @@ impl SavedChildren<'_> {
             if state.arena.with(placed.fragment, |f| f.node) != key {
                 return None;
             }
-            let current = state.patched_live.get(&key).map(|p| p.0).or_else(|| {
-                state
-                    .caches
-                    .observation(&key)
-                    .filter(|obs| obs.parent() == Some(self.node))
-                    .filter(|obs| obs.parent_run == self.mark.serial)
-                    .and_then(ObservedNode::accepted)
-            });
+            let recorded = (state.caches.observation(&key))
+                .filter(|obs| obs.parent() == Some(self.node))
+                .filter(|obs| obs.parent_run == self.mark.serial);
+            let current = match (state.patched_live.get(&key), recorded) {
+                (Some(live), _) => Some(live.0),
+                (None, Some(obs)) => Some(obs.layout_in(&state.arena, placed.fragment)?),
+                (None, None) => None,
+            };
             if let Some(fragment) = current {
                 let current = PlacedChild { fragment, ..placed };
                 saved.children.replace(&state.arena, i, current);
@@ -598,7 +645,26 @@ impl ObservedNode {
     pub(crate) fn several_layouts(&self) -> bool {
         self.layouts().any(|id| Some(id) != self.accepted())
     }
+    /// The layout it answered with in the space of `placed`. A run can ask it at other widths later.
+    fn layout_in(&self, arena: &FragmentArena, placed: FragmentId) -> Option<FragmentId> {
+        let same = |&id: &FragmentId| arena.with_pair(placed, id, |a, b| a.key.0 == b.key.0);
+        let asked = || self.layouts().filter(same).last();
+        self.accepted().filter(same).or_else(asked)
+    }
 }
+
+/// Whether `above` contains a box of that `position` in its child `inside`, itself or with a table
+/// row or row group next to it.
+pub(super) fn contains_positioned(
+    tree: &impl LayoutTree,
+    above: NodeKey,
+    inside: NodeKey,
+    position: Position,
+) -> bool {
+    tree.style(above).contains_positioned(position)
+        || tree.style(inside).is_in_row_containing(position)
+}
+
 impl LayoutJob {
     /// Whether a box's recorded questions are those of the layout now accepted: each
     /// box from its parent to the root last ran when the accepted run of the box above
@@ -623,6 +689,7 @@ impl LayoutJob {
     /// That walk for a box a revalidation would isolate, a charge for each `LEVELS`
     /// levels of it.
     pub(super) async fn isolates(&mut self, node: NodeKey, slices: &LayoutCheckpoints) -> bool {
+        self.state.txn.by_answers = false;
         let Some(obs) = self.state.caches.observation(&node) else {
             return false;
         };
@@ -649,9 +716,14 @@ impl LayoutJob {
         let Some(above) = widths_of else {
             return true;
         };
-        self.hides_widths(node, above, slices).await
+        if self.hides_widths(node, above, slices).await
             || self.keeps_widths(node)
             || self.stay_as_wide(node, above)
+        {
+            return true;
+        }
+        self.state.txn.by_answers = self.answers_for_its_widths(node);
+        self.state.txn.by_answers
     }
 
     /// Whether the boxes from `above` up whose widths were read without a record of the boxes
@@ -781,7 +853,16 @@ impl LayoutJob {
                     ObservedEntry::Allows(solver, held) => Some((*solver, held.clone(), false)),
                 })
                 .collect();
-            if held.is_empty() {
+            // An answer from an earlier environment says nothing about the widths of now.
+            let env = obs.accepted().map(|layout| {
+                let space = self.state.arena.with(layout, |f| f.key.0);
+                self.state.arena.space(space).env
+            });
+            if held.is_empty()
+                || held
+                    .iter()
+                    .any(|(_, held, _)| Some(held.input().env) != env)
+            {
                 return None;
             }
             // Questions that differ only in what these widths do not depend on share an answer.
@@ -881,6 +962,22 @@ impl LayoutJob {
         (self.state.widths_asked_alone, self.state.txn.spent_alone) = before;
     }
 
+    /// Whether the record of `node` holds all that a box can read of its content widths. The replay
+    /// of the record then tells whether those around it are as wide as before.
+    fn answers_for_its_widths(&self, node: NodeKey) -> bool {
+        // A leaf can end the edit without a replay.
+        if self.tree.has_measured_leaf(node) || !self.has_one_question_of_widths(node) {
+            return false;
+        }
+        let obs = self.state.caches.observation(&node);
+        obs.is_some_and(|obs| {
+            obs.questions.as_slice().iter().any(|q| match q {
+                ObservedEntry::Intrinsic(_, held) => !held.input().max_content_only,
+                _ => false,
+            })
+        })
+    }
+
     /// Whether the edits of this turn left a leaf the intrinsic widths that the boxes around it
     /// read. A minimum that is not in its memo was read by none, where no memo of its was dropped.
     /// The box above it can then be isolated too: one beside it whose widths changed has queued
@@ -930,13 +1027,13 @@ impl LayoutJob {
         while let Some(above) = asker(node) {
             let position = self.tree.style(node).position;
             let positioned = matches!(position, Position::Absolute | Position::Fixed);
-            let mut next = self.tree.parent(node);
+            let (mut inside, mut next) = (node, self.tree.parent(node));
             while positioned && next != Some(above) {
                 let Some(between) = next else { return false };
-                if self.tree.style(between).contains_positioned(position) {
+                if contains_positioned(&self.tree, between, inside, position) {
                     return false;
                 }
-                next = self.tree.parent(between);
+                (inside, next) = (between, self.tree.parent(between));
                 walked += 1;
                 if walked % super::LEVELS == 0 {
                     slices.charge().await;
@@ -960,13 +1057,13 @@ impl LayoutJob {
         }
         let position = self.tree.style(node).position;
         let positioned = matches!(position, Position::Absolute | Position::Fixed);
-        let mut above = self.tree.parent(node)?;
-        while positioned && !self.tree.style(above).contains_positioned(position) {
+        let (mut inside, mut above) = (node, self.tree.parent(node)?);
+        while positioned && !contains_positioned(&self.tree, above, inside, position) {
             slices.charge().await;
             let Some(next) = self.tree.parent(above) else {
                 break;
             };
-            above = next;
+            (inside, above) = (above, next);
         }
         Some(above)
     }
@@ -1108,10 +1205,17 @@ impl LayoutJob {
             return;
         }
         if let Some(parent) = self.tree.parent(child) {
-            if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
-                let i = self.tree.child_index(child).unwrap();
-                mark.changed(i, i + 1);
+            if self.state.bookmarks.may_hold(&parent) {
+                self.mark_changed(parent, child);
             }
+        }
+    }
+    /// Apart, so that the many boxes without a bookmark save no registers for it.
+    #[inline(never)]
+    fn mark_changed(&mut self, parent: NodeKey, child: NodeKey) {
+        if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
+            let i = self.tree.child_index(child).unwrap();
+            mark.changed(i, i + 1);
         }
     }
 }

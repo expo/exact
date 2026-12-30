@@ -11,6 +11,7 @@ use alloc::{vec, vec::Vec};
 use exact_sort::SmallSort;
 
 const EMPTY_REGION: u32 = u32::MAX;
+const POINTER_REQUIRED: u32 = 13;
 
 enum RegionMap {
     Dense(Vec<u32>),
@@ -109,6 +110,17 @@ impl Plan {
         move |node| self.declaration_parent(node, |id| by_arm.get(id.0 as usize).copied().flatten())
     }
 
+    /// The private slot that gives the tasks of a screen a mount of their own.
+    pub const VISIT_TIMER_SLOT: &str = "#timer";
+
+    /// Whether a definition only runs the tasks of the screen that uses it.
+    pub fn visit_timers(&self, def: ComponentDefsId) -> bool {
+        self.def_frame(def).is_some_and(|frame| {
+            let mut slots = frame.slots.iter();
+            slots.any(|id| self.str(self.slot(id).name) == Self::VISIT_TIMER_SLOT)
+        })
+    }
+
     /// Resolve a single declaration without allocating a batch index.
     pub fn layout_parent(&self, node: &NodesRow) -> Option<NodesId> {
         self.declaration_parent(node, |id| {
@@ -144,6 +156,13 @@ impl Plan {
             let k = action.0.checked_sub(df.action_props.start)?;
             (k < df.action_props.len).then_some((df.def, k))
         })
+    }
+
+    /// The action that `op` calls by its own index, not through a component's action prop.
+    pub fn direct_call(&self, op: &super::bytecode::Instruction) -> Option<ActionsId> {
+        let action = ActionsId(op.args[0] as u32);
+        (op.op == super::Opcode::CallActionProp && self.component_action_prop(action).is_none())
+            .then_some(action)
     }
 
     /// Arms that enclose a component timer, through nested calls and slot fills.
@@ -303,8 +322,29 @@ impl Plan {
             Pointerdown | Pointermove | Pointerup | Pointercancel
         ) && self.names_primary()
             && self.takes_record(core::iter::once(handler), 0, |id| {
-                self.reads_field(id, |field| field == 13)
+                self.reads_field(id, |field| field == POINTER_REQUIRED)
             })
+    }
+
+    /// A hover reader can add fields to every pointer record. Measure a contact only
+    /// if a touch or menu action reads those fields or forwards the whole record.
+    pub fn reads_touch_facts(&self) -> bool {
+        use super::EventKind::{Contextmenu, Pointercancel, Pointerdown, Pointermove, Pointerup};
+        let Some(extra) = self
+            .optional_fields("PointerEvent")
+            .position(|field| !matches!(field, "isPrimary" | "characterRange" | "samples"))
+        else {
+            return false;
+        };
+        let handlers = self.handlers.iter().filter(|h| {
+            matches!(
+                h.event,
+                Contextmenu | Pointerdown | Pointermove | Pointerup | Pointercancel
+            )
+        });
+        self.takes_record(handlers, 0, |id| {
+            self.reads_field(id, |index| index >= POINTER_REQUIRED + extra as u32)
+        })
     }
 
     /// The fields of an event record after the ones that every app has, in the order of its type.
@@ -313,7 +353,7 @@ impl Plan {
         let always = match record {
             "KeyboardEvent" => 8,
             "MouseEvent" => 9,
-            _ => 13,
+            _ => POINTER_REQUIRED as usize,
         };
         let row = self.types.iter().find(|ty| self.str(ty.name) == record);
         row.into_iter()
@@ -336,6 +376,16 @@ impl Plan {
                     .iter()
                     .any(|f| self.str(self.field(f).name) == field)
         })
+    }
+
+    /// The second argument of hover selects either the element box or the pointer.
+    pub fn hover_pointer(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Hover
+            && self.takes_record(core::iter::once(handler), 1, |action| {
+                self.action(action).params.iter().last().is_some_and(|id| {
+                    self.str(self.type_(self.param(id).ty).name) == "PointerEvent"
+                })
+            })
     }
 
     /// Follow action props through component uses, counting the event's scalar arguments.
@@ -692,9 +742,7 @@ impl Plan {
             let mut next = self.root_timers() as u32;
             for (i, row) in self.component_def_timers.iter().enumerate() {
                 if (i > 0 && self.component_def_timers[i - 1].def.0 >= row.def.0)
-                    || self
-                        .def_frame(row.def)
-                        .is_none_or(|frame| frame.slots.len == 0)
+                    || self.def_frame(row.def).is_none()
                 {
                     return Err(bad("component_def_timers", i, "def"));
                 }

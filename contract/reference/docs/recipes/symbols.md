@@ -48,6 +48,8 @@ build with a `lower-symbol-alias` warning naming the role.
   Emoji and characters (▦ ☏) aren't icons: they ignore the tint and differ by browser.
 - `-exact-symbol-variant="fill"` on a box fills the symbols inside it on Apple, where SF Symbols has
   the filled form; a name that says `fill` stays. `"none"` inside opts out. The value may be bound.
+- `-exact-symbol-scale="small"`, `"medium"` or `"large"` on an `image` resizes a symbol beside its
+  text on iOS and macOS and keeps its `font`.
 - A role or icon's `font` sets its natural size (`font="-exact-title1"`
   follows the reader's text size); a raster icon keeps its SVG aspect. A row or
   column that stretches its items leaves that size alone. On a page or in `button appearance="none"`,

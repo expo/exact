@@ -78,7 +78,7 @@ fn builder_marker_unlocks_early_returns_with_an_inherited_descriptor() {
         let outcome = claim_host_build_with(
             &host,
             key,
-            |_| Ok(opened),
+            |_| opened.try_clone(),
             HOST_BUILD_WAIT,
             builder_wait_notice,
         );
@@ -824,6 +824,56 @@ fn a_directory_goes_with_the_checkout_that_it_was_built_from() {
     forget_removed_checkouts(&kind).unwrap();
     assert!(!kind.join("gone").exists());
     assert!(kind.join("here/sdk").exists() && kind.join("building").exists());
+}
+
+#[test]
+fn a_development_host_goes_when_nobody_used_it_for_two_weeks() {
+    let cache = builder_fixture("unused");
+    let now = SystemTime::now();
+    let lock = |name: &str| cache.0.join(name).with_extension("lock");
+    let aged = |name: &str, days: u32| {
+        let lock = open_builder_lock(&lock(name)).unwrap();
+        lock.set_modified(now - Duration::from_secs(24 * 60 * 60) * days)
+            .unwrap();
+        lock
+    };
+    let host = |name: &str, days| {
+        fs::create_dir_all(cache.0.join(name).join("Hello.app")).unwrap();
+        fs::write(cache.0.join(name).join(CHECKSUM), "").unwrap();
+        aged(name, days)
+    };
+    host("old", 15);
+    host("recent", 13);
+    host("restored", 15);
+    let held = host("held", 15);
+    held.lock().unwrap();
+    // A build that runs has no host yet, and the module SDK has a folder of its own.
+    aged("building", 15);
+    fs::create_dir(cache.0.join("building.building-v1")).unwrap();
+    fs::create_dir(cache.0.join("modules")).unwrap();
+    aged("published", 15);
+    let build = claim_host_build(&cache.0.join("published"), "published");
+    let build = build.unwrap().unwrap();
+    fs::write(build.pending.join(CHECKSUM), "").unwrap();
+    build.publish(&cache.0.join("published")).unwrap();
+    assert!(restore(&cache.0.join("restored")));
+    assert!(!restore(&cache.0.join("absent")) && !lock("absent").exists());
+
+    remove_unused_hosts(&cache.0, now).unwrap();
+    let left = |name: &str| (cache.0.join(name).exists(), lock(name).exists());
+    assert_eq!(left("old"), (false, false));
+    for name in ["recent", "restored", "held", "published"] {
+        assert_eq!(left(name), (true, true), "{name}");
+    }
+    assert!(lock("building").exists() && cache.0.join("building.building-v1").exists());
+    assert!(cache.0.join("modules").exists());
+
+    held.unlock().unwrap();
+    remove_unused_hosts(&cache.0, now).unwrap();
+    assert_eq!(left("held"), (false, false));
+    let mut names: Vec<_> = fs::read_dir(&cache.0).unwrap().flatten().collect();
+    names.retain(|entry| entry.path().extension().is_some_and(|e| e == "unused"));
+    assert!(names.is_empty(), "{names:?}");
 }
 
 #[test]

@@ -1,11 +1,14 @@
 [package]
 name = "exact-core-link"
+# Add new suites to tests/all.rs. Keep column, link_map and allocator suites separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [features]
+field-decorations = ["exact-core-plan/field-decorations"]
 frame-moves = ["desktop", "exact-core-plan/frame-moves"]
 desktop = ["exact-core-plan/full-screen", "exact-core-plan/kept-window", "exact-core-plan/pointer-events", "exact-core-plan/scroll-spacing", "exact-core-plan/text-export", "exact-core-plan/web-links"]
 
@@ -32,3 +35,19 @@ exact-layout = { path = "../../layout/api" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_dynamic)', 'cfg(exact_core_product)', 'cfg(exact_field_decorations)', 'cfg(exact_inline_atoms)', 'cfg(exact_mac_table)', 'cfg(exact_native)', 'cfg(exact_no_scene_colours)', 'cfg(exact_font_smoothing)', 'cfg(exact_host_appkit)', 'cfg(exact_popover_side)', 'cfg(exact_vectors)'] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "column"
+path = "tests/column.rs"
+
+[[test]]
+name = "link_map"
+path = "tests/link_map.rs"
+
+[[test]]
+name = "tier2_selected"
+path = "tests/tier2_selected.rs"

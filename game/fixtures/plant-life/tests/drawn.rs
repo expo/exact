@@ -3,7 +3,7 @@
 //! backpack window tells a host at most a window's rows however large the
 //! backpack, and its picture redraws what changed.
 
-mod support;
+use crate::support;
 
 use exact_game_core::Sim;
 use exact_game_core::{data, Game, Input, Present, Read, Registration, Settings, ViewTick, World};

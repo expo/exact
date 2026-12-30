@@ -16,7 +16,8 @@ export const duplicateDialog = id =>
   `browser Command showModal target "${id}" is declared by more than one dialog in this copy. ${dialogIds}`;
 export const outsideDialog = (id, command = 'showModal') =>
   `browser Command ${command} target "${id}" is outside the handler's dialog copy. ` +
-  "Put the button in the dialog's component, row and conditional arm. You can pass the action down to the wrapper as a prop. " +
+  "Write the action in the dialog's component. Put the button in the row and the conditional arm that hold the dialog. " +
+  'You can pass the action down to the wrapper as a prop. ' +
   'To resolve references app-wide after the turn commits, set "web_mounted_references": true in app.json.';
 
 export function registerDialogRegressions({modes, page, publish, publisher, press, pointerAt, replaceOnce}) {
@@ -142,11 +143,61 @@ export function registerDialogRegressions({modes, page, publish, publisher, pres
       expect(await p.evaluate("more.hasAttribute('popovertarget')")).toBe(false);
       await press(p, '#next');
       expect(await p.evaluate("more.getAttribute('aria-controls')")).toBe('menu-2');
+      await p.evaluate(`{
+        globalThis.reads = 0;
+        more.getAttribute = function(name) {
+          if (name === 'data-exact-ref-aria-controls') reads++;
+          return Element.prototype.getAttribute.call(this, name);
+        };
+        more.after(Object.assign(document.createElement('span'), {id:'other'}));
+      }`);
+      expect(await p.evaluate('reads')).toBe(0);
+      await p.evaluate("more.nextElementSibling.toggleAttribute('inert')");
+      expect(await p.evaluate('reads')).toBe(0);
+      await p.evaluate("more.popoverTargetElement.id = 'away'");
+      expect(await p.evaluate("more.hasAttribute('aria-controls')")).toBe(false);
+      await p.evaluate("document.getElementById('away').id = 'menu-2'");
+      expect(await p.evaluate("more.ariaControlsElements[0].id")).toBe('menu-2');
       await press(p, '#more');
       expect(await p.evaluate("more.popoverTargetElement.matches(':popover-open')")).toBe(true);
       await p.evaluate("more.after(more.popoverTargetElement.cloneNode())");
       expect(await p.evaluate("more.hasAttribute('popovertarget')")).toBe(false);
       expect(await p.evaluate("more.hasAttribute('aria-controls')")).toBe(false);
+    });
+  });
+
+  test('an embed updates references in the light DOM and after it joins the document', async () => {
+    const source = `component App:
+  state shown = true
+  action flip:
+    shown = !shown
+  view:
+    column:
+      button "Flip" id="flip" press=flip
+      button "Panel" testId="panel-ref" aria-controls="panel"
+      button "Fixed" testId="fixed-ref" aria-controls="flip"
+      if shown:
+        text "Panel" id="panel"
+`;
+    const {output} = await publish('release', source, undefined, {mountedRefs:true, embed:true});
+    const html = `<!doctype html><div id="light"></div><script type="module">
+import {mount} from './index.js';
+mount(light, {shadow:false});
+globalThis.late = document.createElement('div');
+mount(late);
+globalThis.refs = root => ['panel-ref','fixed-ref'].map(id => root.querySelector('[data-testid='+id+']').getAttribute('aria-controls'));
+</script>`;
+    await page('release', {output, html}, async p => {
+      await fixtureReady(p, 'embeds', '!!globalThis.refs');
+      // The buttons have no ID, so only the target's ID can lead to its reader.
+      expect(await p.evaluate('refs(light)')).toEqual(['ex1-panel','ex1-flip']);
+      await p.evaluate("document.getElementById('ex1-flip').click()");
+      expect(await p.evaluate('refs(light)')).toEqual([null,'ex1-flip']);
+      expect(await p.evaluate('refs(late.shadowRoot)')).toEqual([null,null]);
+      await p.evaluate("document.body.append(late);late.shadowRoot.getElementById('flip').click()");
+      expect(await p.evaluate('refs(late.shadowRoot)')).toEqual([null,'flip']);
+      await p.evaluate("late.shadowRoot.getElementById('flip').click()");
+      expect(await p.evaluate('refs(late.shadowRoot)')).toEqual(['panel','flip']);
     });
   });
 
@@ -185,7 +236,7 @@ component App:
   view:
     column:
       button "Open" id="open" press=open aria-controls="value"
-      button "Leave" id="leave" press=leave
+      button "Leave" id="leave" press=leave aria-controls="open"
       outlet
 component Home:
   view:
@@ -201,6 +252,60 @@ component Far:
       expect(await inspect()).toEqual(['home','value',1]);
       await press(p, '#open');
       expect(await inspect()).toEqual(['far','value',2]);
+      // Covering a copy that has no row changes no ID, but leaves one public target.
+      const target = () => p.evaluate("document.getElementById('open').ariaControlsElements?.[0]?.textContent??null");
+      await p.evaluate("document.getElementById('open').after(Object.assign(document.createElement('div'), {id:'value', className:'copy'}))");
+      expect(await target()).toBe(null);
+      await p.evaluate("Object.assign(document.querySelector('.copy'), {inert:true}).dataset.routePane = ''");
+      expect(await target()).toBe('far');
+      await p.evaluate("document.querySelector('.copy').remove()");
+      expect(await inspect()).toEqual(['far','value',2]);
+      // Out of the document even a unique ID has no target. The first change after the mount returns finds it again.
+      await p.evaluate(`{
+        const mount = document.body, page = mount.querySelector('[data-route-pane][inert]');
+        globalThis.leave = document.getElementById('leave');
+        globalThis.back = () => { document.documentElement.append(mount); page.inert = true; };
+        mount.remove();
+        page.inert = false;
+        leave.setAttribute('data-exact-ref-aria-controls', 'open');
+      }`);
+      expect(await p.evaluate("leave.hasAttribute('aria-controls')")).toBe(false);
+      await p.evaluate('back()');
+      expect(await p.evaluate("leave.getAttribute('aria-controls')")).toBe('open');
+      // The last reference must see the page uncovered by the preceding one,
+      // even before the next observer delivery can repair the attributes.
+      await p.evaluate(`{
+        const target=document.getElementById('value');
+        const covered=document.querySelector('[data-route-top="false"][inert],[data-route-pane][inert]');
+        const seen=[];
+        window.finishReferences=()=>{
+          document.querySelectorAll('reference-probe').forEach(node=>node.remove());
+          covered.inert=true;
+          delete target.closest;
+          return seen;
+        };
+        let scans=0;
+        target.closest=function(selector){
+          scans++;
+          return Element.prototype.closest.call(this,selector);
+        };
+        customElements.define('reference-probe',class extends HTMLElement {
+          static observedAttributes=['aria-controls'];
+          attributeChangedCallback(name,old,value){
+            if(!value)return;
+            seen.push([value,scans]);
+            if(seen.length===8)covered.inert=false;
+          }
+        });
+        for(let i=0;i<9;i++){
+          const probe=document.createElement('reference-probe');
+          probe.setAttribute('data-exact-ref-aria-controls','value');
+          document.getElementById('open').after(probe);
+        }
+      }`);
+      const reads = await p.evaluate('window.finishReferences()');
+      expect(reads.map(([id]) => id)).toEqual(Array(8).fill('value'));
+      expect(reads[7][1]).toBe(reads[0][1]);
       await press(p, '#leave');
       expect(await inspect()).toEqual(['home','value',1]);
     });
@@ -585,11 +690,11 @@ ${Object.entries(dialogs).map(([id, written]) => `      dialog id="${id}" aria-l
       const {status, result, outputExists} = await publish(mode, conditionalDialog, publisher, {inspect:true});
       expect(status, 'two conditional dialog copies sharing one id must be refused').toBe(1);
       expect(outputExists).toBe(false);
-      expect(result.findings).toHaveLength(2);
-      for (const {message, range} of result.findings) {
-        expect(message).toBe('browser Command showModal target "shared-confirmation" is shared by more than one dialog copy. Give each copy a distinct id.');
-        expect(range.start).toBe(conditionalDialog.indexOf('showModal('));
-      }
+      // The copies share the handler that opens them.
+      expect(result.findings).toHaveLength(1);
+      const [{message, range}] = result.findings;
+      expect(message).toBe('browser Command showModal target "shared-confirmation" is shared by more than one dialog copy. Give each copy a distinct id.');
+      expect(range.start).toBe(conditionalDialog.indexOf('showModal('));
     });
 
     test(`${mode} one conditional dialog copy retains its plain id`, async () => {

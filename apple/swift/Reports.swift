@@ -126,11 +126,22 @@ func mainAxis(_ s: UIScrollView, at destination: CGPoint? = nil) -> (
 extension SessionView: UIScrollViewDelegate {
   // Invert firstVisibleOffset on the reporting axis of the innermost list.
   func restoreRowOffset(_ scroll: UIScrollView, _ rect: CGRect, _ kind: UInt32) {
-    let offset = Double(Float(bitPattern: kind ^ Float.infinity.bitPattern))
+    seekRow(
+      scroll, at: Double(Float(bitPattern: kind ^ Float.infinity.bitPattern)), relativeTo: rect)
+  }
+
+  func seekRow(_ scroll: UIScrollView, at offset: Double, relativeTo rect: CGRect? = nil) {
     let axis = mainAxis(scroll)
     guard offset.isFinite, axis.valid else { return }
-    let start = Double(axis.across ? rect.minX : rect.minY)
-    let origin = CGFloat(max(0, min(axis.maximum, start + offset)) - axis.inset)
+    let position: Double
+    if axis.across && listAcross(scroll) && scrollsLeft(self, UInt32(clamping: scroll.tag)) {
+      let leading = rect.map { scroll.contentSize.width - $0.maxX } ?? 0
+      position = axis.maximum - Double(leading) - offset
+    } else {
+      let leading = rect.map { axis.across ? $0.minX : $0.minY } ?? 0
+      position = Double(leading) + offset
+    }
+    let origin = CGFloat(max(0, min(axis.maximum, position)) - axis.inset)
     var next = scroll.contentOffset
     if axis.across { next.x = origin } else { next.y = origin }
     if next != scroll.contentOffset {
@@ -158,6 +169,7 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    (scroll as? ReportingScroll)?.reportAxis = 0
     setScrollDrag(view, id, nil)
     resetPagePan(scroll)
     discardRevealTravel(scroll)
@@ -372,7 +384,7 @@ extension SessionView: UIScrollViewDelegate {
     // travel from its real origin. Other prefetches can still lead the port.
     let fast = abs(delta) > 120 && abs(delta) < port * 2.8
     let rawLead =
-      fast && (axis.across || !listGestureHook(self, id, node.generation)) ? delta * 1.15 : 0
+      fast && !listGestureHook(self, id, node.generation) ? delta * 1.15 : 0
     let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
     let reportOffset = predict ? max(0, min(axis.maximum, offset + clampedLead)) : axis.offset
     reports.settleWork.removeValue(forKey: id)?.cancel()
@@ -508,6 +520,8 @@ private func listMovementHook(_: some UIView, _: UIScrollView, _ active: Bool, _
 }
 private func boundListDragHook(_: some UIView, _: UIScrollView) {}
 private func revealListStartHook(_: some UIView, _: UIScrollView) -> Bool { true }
+private func listAcross(_: some UIView) -> Bool { false }
+private func scrollsLeft<T>(_: T, _: UInt32) -> Bool { false }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func resetPagePan(_: some UIScrollView) {}

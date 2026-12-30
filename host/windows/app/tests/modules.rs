@@ -322,6 +322,87 @@ fn seeded_closing_the_page_cancels_a_running_call() {
     appears(&folder.join("cancelled"));
 }
 
+/// What the build makes of an app.ts that awaits `read` of the module.
+#[cfg(feature = "script")]
+const FUNCTION: &str = r#"
+let settle;
+export function label(word) {
+    return new Promise((resolve, reject) => {
+        settle = [resolve, reject];
+        __exact_turn_host("local/meter#read", JSON.stringify({ label: word }));
+    });
+}
+export function __exactLocalPump() {
+    const text = __exact_turn_host("poll", "");
+    if (!text) return false;
+    const [, kind, body] = /^\d+:(.)(.*)$/.exec(text);
+    kind === "+" ? settle[0](JSON.parse(body).label) : settle[1](new Error(body));
+    return true;
+}
+"#;
+
+#[cfg(feature = "script")]
+#[test]
+fn seeded_a_function_of_app_ts_awaits_the_provider() {
+    let source = r#"use hold from "local/meter"
+component App:
+  mutation shown as shape string
+  mutation held as shape bool
+  action go:
+    send shown = label("Meter")
+  action wait:
+    send held = hold()
+  view:
+    column align-items="start":
+      button "Go" press=go testId="go"
+      button "Hold" press=wait testId="hold"
+      text match shown { case some(t) => `Read ${t}`, case none => "Nothing" }
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let files = [
+        "app.json",
+        "modules/meter/module.contract",
+        "modules/meter/windows/lib.rs",
+    ];
+    fs::create_dir_all(dir.path().join("modules/meter/windows")).unwrap();
+    for file in files {
+        fs::copy(root().join(file), dir.path().join(file)).unwrap();
+    }
+    let path = dir.path().join("app.contract");
+    fs::write(&path, source).unwrap();
+    // The compiler links what the file imports.
+    let import = "import { read } from 'local/meter';";
+    fs::write(dir.path().join("app.ts"), import).unwrap();
+    let compiled = contract::CompileSession::new()
+        .compile_path_ported_for_target(&path, "windows")
+        .unwrap_or_else(|errors| panic!("{}", contract::format_compile_errors(&errors)));
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("the page has no collection")
+    };
+    let open = |source: &str| {
+        let module = exact_js_ibex_compile::compile_module("app.ts", source).unwrap();
+        let app = App {
+            providers: Some(BUILT.into()),
+            script: true,
+            module: module.bytes,
+            ..describe(dir.path(), false).unwrap()
+        };
+        let runner = admit(&plan, &app).unwrap();
+        let bytes = encode(&app, &plan, &Art::default()).unwrap();
+        let data = dir.path().join("data");
+        check_linked(&bytes, runner, link(BUILT, packages, |_| Some(data)))
+    };
+    let mut page = show(open(FUNCTION));
+    page.says("Nothing");
+    click(&mut page.display, "go");
+    page.says("Read Meter");
+    // The page still calls the module itself.
+    click(&mut page.display, "hold");
+    appears(&dir.path().join("data/modules/meter/held"));
+    let error = open("export const other = 1;").err().unwrap();
+    assert!(error.contains("label"), "{error}");
+}
+
 #[test]
 fn seeded_a_program_opens_only_the_app_it_was_built_with() {
     let data = Path::new("unused");
@@ -331,4 +412,30 @@ fn seeded_a_program_opens_only_the_app_it_was_built_with() {
     assert!(error(load(BUILT, || Ok(Vec::new()), data)).contains("unlinked"));
     let (bytes, runner) = package(|_| ());
     assert!(error(check(&bytes, runner)).contains("cannot load native modules"));
+}
+
+#[test]
+fn a_program_without_the_data_crate_names_the_unanswered_query() {
+    let plan = contract::compile(
+        "component App:\n  resource title = article(1) as shape string\n  view:\n    text title\n",
+    )
+    .unwrap();
+    let app = App {
+        providers: Some("queries:reader".into()),
+        ..describe(&root(), false).unwrap()
+    };
+    let runner = admit(&plan, &app).unwrap();
+    assert_eq!(runner, Runner::Standard);
+    let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let error = check(&bytes, runner).err().unwrap();
+    assert!(error.contains("article"), "{error}");
+}
+
+#[cfg(feature = "provider-images")]
+#[test]
+fn a_module_without_a_decoder_registers_none_for_its_pictures() {
+    let data = tempfile::tempdir().unwrap();
+    let (_, _, mut page) = load(BUILT, packages, data.path()).unwrap();
+    install_decoders(&mut page, &["photo"]);
+    assert!(page.artwork.unwrap().decoders.is_none());
 }

@@ -2,6 +2,7 @@
 
 use super::exact_runner::{Event, Kernel, Offer};
 use super::{text_of, view_id, EmptySource, Runner};
+use crate::folder::Folder;
 use contract::{compile_at_tier, ComponentTier, FixApplicability};
 use exact_kernel_style::GridLine;
 use exact_plan::Plan;
@@ -584,7 +585,7 @@ fn a_file_with_a_sized_component_is_formatted() {
 /// Each file declares a `Wide` of its own, so a reference has to follow its own `use`.
 #[test]
 fn a_call_names_the_styles_its_own_file_sees() {
-    let dir = super::llp1223_001::temp_dir("sizing");
+    let dir = Folder::new();
     for (name, text) in [
         (
             "app.contract",
@@ -615,7 +616,6 @@ fn a_call_names_the_styles_its_own_file_sees() {
         ("syntax-sizing-name", 1),
         "{e}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
     let src =
         boxes(&["[Half]"], "style=[style]").replace("style Fill\n", &format!("{own}style Fill\n"));
     assert_eq!(refusal(&src).id, "syntax-sizing-name");
@@ -635,7 +635,7 @@ fn a_call_names_the_styles_its_own_file_sees() {
 /// follows the `use` of a function, and a style of that name adds nothing to the app.
 #[test]
 fn an_ordinary_style_prop_takes_a_value() {
-    let dir = super::llp1223_001::temp_dir("ordinary-style");
+    let dir = Folder::new();
     for (name, text) in [
         (
             "app.contract",
@@ -652,7 +652,6 @@ fn an_ordinary_style_prop_takes_a_value() {
     let plan = contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(sizes(&booted(&plan, 200.0), &["b0"]), [(30.0, 0.0)]);
     assert_eq!(plan.resources.len(), 0, "no style reads the viewport");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// A preview is an app of its own: the app ships without the sizes that only a preview passes.
@@ -906,7 +905,7 @@ fn a_component_hands_its_size_only_to_one_that_takes_it() {
 /// file is another one.
 #[test]
 fn a_call_to_an_imported_component_offers_no_edit_of_a_local_one() {
-    let dir = super::llp1223_001::temp_dir("sizing-fix");
+    let dir = Folder::new();
     let app = "use Box as RemoteBox from \"./box.contract\"\nstyle Half\n  width = \"50%\"\ncomponent App\n  view\n    column\n      Box()\n      RemoteBox(style=[Half])\ncomponent Box\n  view\n    column height=1\n";
     std::fs::write(dir.join("app.contract"), app).unwrap();
     let remote = "component Box\n  view\n    column height=2\n";
@@ -927,5 +926,4 @@ fn a_call_to_an_imported_component_offers_no_edit_of_a_local_one() {
     let e = contract::compile_path(&dir.join("app.contract")).unwrap_err();
     let fixes = contract::edits::fixes_for_error(&e, "box.contract", remote);
     assert_eq!(fixes.len(), 1, "{e}");
-    std::fs::remove_dir_all(dir).unwrap();
 }

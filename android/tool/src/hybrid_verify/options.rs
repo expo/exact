@@ -34,6 +34,8 @@ pub struct HybridVerifyOptions {
     pub expect_dynamic_colours: bool,
     pub expect_native_views: Option<bool>,
     pub expect_delivery: bool,
+    /// `exact dev` puts edits of `app.rs` into this app, which must be debuggable for that.
+    pub expect_app_code_dev: bool,
 }
 
 #[cfg(any(windows, test))]
@@ -97,6 +99,7 @@ pub fn parse_verify_hybrid_args(
             "--allow-cleartext" => opts.allow_cleartext = true,
             "--expect-dynamic-colours" => opts.expect_dynamic_colours = true,
             "--expect-delivery" => opts.expect_delivery = true,
+            "--expect-app-code-dev" => opts.expect_app_code_dev = true,
             other => bail!("unknown verify-hybrid flag {other:?}; {usage}"),
         }
     }

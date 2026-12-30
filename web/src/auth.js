@@ -52,7 +52,7 @@ addEventListener('pageshow',e=>{if(e.persisted){accountPaused=false;accountAsk()
 function accountGate(indices,blocked){
   for(const i of indices){
     const gate=resources[i].gate;
-    resources[i].gate=function(item){return !blocked()&&gate.call(this,item);};
+    resources[i].gate=function(...args){return !blocked()&&gate.apply(this,args);};
   }
 }
 accountGate(accountScoped,()=>accountHold);
@@ -164,10 +164,13 @@ function accountFence(error=''){
       // Keep the mutation indices until the view retires the arms that closed.
       for(const [key,local] of routeLocals)if(local.mutation===undefined)routeLocals.delete(key);
     }/*}else{*/routeLocals.clear();/*}observers*/
-    if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
+    if(typeof $bv!=='undefined')$bv=$bv.map(v=>v+1);
   }
-  accountGen++;/*views{*/
+  accountGen++;/*shown{*/
+  r._picked?.forEach(url=>URL.revokeObjectURL(url));
+  r._picked=null;/*}else{*//*}shown*//*views{*/
   accountViews();/*}else{*//*}views*//*esm{*/
+  /*library{*/$appModP?.then(m=>m['exact:close']?.(),()=>{});/*}else{*//*}library*/
   $appMod=$appModP=null;/*}else{*//*}esm*/
   accountAsked++;
   if(accountLease)accountLease.logout=null;

@@ -36,7 +36,7 @@ fn box_changes_read_each_new_set_of_dimensions_once() {
                 tree.set_measured_leaf(k, tree.epoch(k), source).unwrap();
             }
             if measured {
-                assert_eq!(tree.hints(k).node_flags, SubtreeHints::NODE_PLAIN_ITEM);
+                assert_eq!(tree.hints(k).node_flags, SubtreeHints::OF_MEASURED);
                 assert_eq!(
                     before,
                     tree.calc.box_scans.get(),
@@ -613,6 +613,7 @@ fn shared_dimensions_are_read_once_without_sharing_descendant_counts() {
         ..Default::default()
     });
     let root = tree.insert_box(None, absolute.clone(), None::<&mut fn(NodeKey)>);
+    tree.calc.insert(CalcExpression::default());
     for _ in 0..12 {
         let row = tree.insert_box(Some(root), absolute.clone(), None::<&mut fn(NodeKey)>);
         let child = tree.insert_box(Some(row), relative.clone(), None::<&mut fn(NodeKey)>);
@@ -806,4 +807,106 @@ fn a_wrapping_column_is_looked_for_again_after_a_change_below() {
     check(&tree, true, "a move in");
     tree.remove(added);
     check(&tree, false, "a removal");
+}
+
+/// Styles compare by hand, so that all comparisons share one body. A field this test does not name
+/// fails to compile here.
+#[test]
+fn styles_that_differ_in_one_field_are_unequal() {
+    macro_rules! differ_in {
+        ($($field:ident: $value:expr,)*) => {
+            let BoxStyle { $($field: _,)* } = BoxStyle::default();
+            $(
+                let other = BoxStyle { $field: $value, ..Default::default() };
+                assert_eq!(other, other.clone(), stringify!($field));
+                assert_ne!(other, BoxStyle::default(), stringify!($field));
+            )*
+        };
+    }
+    let px = LengthValue::Px(1.);
+    let sides = LayoutSides {
+        left: LayoutUnit::from_raw(1),
+        ..Default::default()
+    };
+    differ_in! {
+        display: Display::Flex,
+        writing: Writing { mode: WritingMode::VerticalRl, ..Default::default() },
+        text_orientation: TextOrientation::Sideways,
+        box_sizing: BoxSizing::BorderBox,
+        leaf_sizing: crate::LeafSizing::Button,
+        position: Position::Absolute,
+        contains_fixed: true,
+        hypothetical_inline: true,
+        part: Some(BoxPart::TableRow),
+        size: [LengthValue::Auto, px],
+        min_size: [LengthValue::Auto, px],
+        max_size: [LengthValue::Auto, px],
+        margin: [LengthValue::Auto; 4],
+        trimmed_margins: [false, false, false, true],
+        padding: [px; 4],
+        border: sides,
+        inset: [px; 4],
+        float: FloatSide::Left,
+        clear: ClearSide::Left,
+        overflow: [Overflow::Visible, Overflow::Hidden],
+        scrollbar_gutter: sides,
+        flex_direction: FlexDirection::Column,
+        flex_wrap: FlexWrap::Wrap,
+        flex_grow: 1.,
+        flex_shrink: 0.,
+        flex_basis: px,
+        flex_outset: Some(Box::new(FlexOutset {
+            by: [LayoutUnit::ZERO; 4],
+            fixed: LayoutUnit::ZERO,
+        })),
+        flex_item_keywords: FlexItemKeywords(1),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        align_self: AlignSelf::Center,
+        align_content: AlignContent::Center,
+        gap: [LengthValue::Px(0.), px],
+        block: Some(Box::default()),
+        order: 1,
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        grid: GridStyle { rows: vec![GridTrackSize::Auto], ..Default::default() },
+        grid_container: GridContainerStyle {
+            track_limit: Some(1),
+            ..Default::default()
+        },
+        grid_item: GridItemStyle {
+            placement: [[GridLine::Auto; 2], [GridLine::Auto, GridLine::Line(1)]],
+            ..Default::default()
+        },
+        absolute_clearance: sides,
+        positioned_flags: BoxStyle::ROW_CONTAINS[0],
+        resolved_deps: SubtreeDeps { viewport: 1, ..Default::default() },
+    }
+}
+
+/// Flex factors compare by their bits: a style that is set again is equal whatever it holds, and
+/// two that count as equal lay out the same.
+#[test]
+fn flex_factors_are_equal_only_with_the_same_bits() {
+    let grows = |flex_grow| BoxStyle {
+        flex_grow,
+        ..Default::default()
+    };
+    assert_eq!(grows(f32::NAN), grows(f32::NAN));
+    assert_ne!(grows(0.), grows(-0.));
+}
+
+/// An app writes `align-self` in both fields, and a block reads neither for a child in flow.
+#[test]
+fn a_wrapper_may_have_an_alignment() {
+    let mut style = BoxStyle {
+        display: Display::Block,
+        size: [LengthValue::Auto, LengthValue::Percent(1.)],
+        ..Default::default()
+    };
+    assert!(style.is_wrapper());
+    style.align_self = AlignSelf::Center;
+    style.grid_item.align_self = GridAlignment::Standard(AlignSelf::Center);
+    assert!(style.is_wrapper());
+    style.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Center);
+    assert!(!style.is_wrapper());
 }

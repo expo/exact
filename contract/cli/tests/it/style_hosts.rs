@@ -4,20 +4,17 @@
 //! target; `best-effort` says nothing; a value that leaves the row unset
 //! is not judged.
 
-use std::path::PathBuf;
+use crate::folder::Folder;
 
-fn app(name: &str, targets: &str, view: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("exact3-style-hosts-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn app(targets: &str, view: &str) -> Folder {
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.json"),
         format!("{{\"app\": {{\"id\": \"dev.test.styles\", \"name\": \"Styles\"}}, \"host\": {{{targets}}}}}"),
     )
     .unwrap();
     std::fs::write(dir.join("app.contract"), view).unwrap();
-    dir.join("app.contract")
+    dir.at("app.contract")
 }
 
 /// The `style-undrawn` messages, in source order.
@@ -37,11 +34,7 @@ const BLENDED: &str = "style Multiplied\n  mix-blend-mode=\"multiply\"\n\ncompon
 
 #[test]
 fn a_blend_is_undrawn_on_ios_and_on_tvos_which_reads_its_column() {
-    let said = undrawn(&app(
-        "blend",
-        "\"ios\": {}, \"macos\": {}, \"web\": {}",
-        BLENDED,
-    ));
+    let said = undrawn(&app("\"ios\": {}, \"macos\": {}, \"web\": {}", BLENDED));
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         said[0].starts_with("`mix-blend-mode` is not drawn on ios (app.json `host.ios`): UIKit has no public blend on a layer"),
@@ -52,7 +45,7 @@ fn a_blend_is_undrawn_on_ios_and_on_tvos_which_reads_its_column() {
         said[0].contains("set 2 times, the first at line 9"),
         "{said:?}"
     );
-    let tv = undrawn(&app("tv", "\"tvos\": {}", BLENDED));
+    let tv = undrawn(&app("\"tvos\": {}", BLENDED));
     assert_eq!(tv.len(), 1, "{tv:?}");
     assert!(
         tv[0].starts_with("`mix-blend-mode` is not drawn on tvos"),
@@ -65,14 +58,13 @@ fn each_host_says_its_own_reason_and_a_host_that_draws_it_says_nothing() {
     // The Mac, Linux and Windows blend; the web is the oracle.
     assert_eq!(
         undrawn(&app(
-            "drawn",
             "\"macos\": {}, \"linux\": {}, \"windows\": {}, \"web\": {}",
             BLENDED
         )),
         Vec::<String>::new()
     );
     // iOS and Android each have a reason of their own: a line each.
-    let said = undrawn(&app("both", "\"ios\": {}, \"android\": {}", BLENDED));
+    let said = undrawn(&app("\"ios\": {}, \"android\": {}", BLENDED));
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(
         said.iter()
@@ -93,7 +85,6 @@ fn best_effort_and_an_unset_value_say_nothing() {
     let glass = "component App\n  view\n    column\n      box backdrop-filter=\"blur(8px)\" filter=\"drop-shadow(2px 2px 2px #000000)\" width=20 height=20\n      svg width=20 height=20\n        rect width=10 height=10 mix-blend-mode=\"normal\"\n";
     assert_eq!(
         undrawn(&app(
-            "glass",
             "\"ios\": {}, \"macos\": {}, \"linux\": {}, \"android\": {}",
             glass
         )),
@@ -106,7 +97,7 @@ fn a_text_that_wraps_shrinks_on_the_web_too() {
     for bound in ["line-clamp=2", "max-height=\"4rem\""] {
         let view =
             format!("component App\n  view\n    text \"A\" {bound} text-fit=\"shrink 50%\"\n");
-        let said = undrawn(&app("fit", "\"ios\": {}, \"web\": {}", &view));
+        let said = undrawn(&app("\"ios\": {}, \"web\": {}", &view));
         assert_eq!(said, [""; 0], "{bound}");
     }
 }

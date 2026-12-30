@@ -9,6 +9,7 @@ use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -16,10 +17,87 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
+
+/// Keep the latest scan per file. A symlink can change the parser language
+/// without changing the canonical path or the source bytes.
+#[derive(Default)]
+pub(super) struct StageCache {
+    modules: HashMap<PathBuf, CachedModule>,
+    #[cfg(test)]
+    hits: usize,
+    #[cfg(test)]
+    misses: usize,
+}
+
+struct CachedModule {
+    ty: SourceType,
+    raw: [u8; 32],
+    cleaned: [u8; 32],
+    refs: ModuleRefs,
+}
+
+impl StageCache {
+    fn scan(
+        &mut self,
+        arena: &mut Allocator,
+        path: PathBuf,
+        text: &mut String,
+        ty: SourceType,
+    ) -> Result<([u8; 32], ModuleRefs), BuildError> {
+        let raw: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        if let Some(hit) = self
+            .modules
+            .get(&path)
+            .filter(|m| m.ty == ty && m.raw == raw)
+        {
+            #[cfg(test)]
+            {
+                self.hits += 1;
+            }
+            hit.refs.strip_maps(text);
+            return Ok((hit.cleaned, hit.refs.clone()));
+        }
+        #[cfg(test)]
+        {
+            self.misses += 1;
+        }
+        arena.reset();
+        let refs = scan_module(arena, text, ty)?;
+        let cleaned = if refs.map_markers.is_empty() {
+            raw
+        } else {
+            Sha256::digest(text.as_bytes()).into()
+        };
+        if self.modules.len() >= MAX_STAGE_CACHE_ENTRIES && !self.modules.contains_key(&path) {
+            self.modules.clear();
+        }
+        self.modules.insert(
+            path,
+            CachedModule {
+                ty,
+                raw,
+                cleaned,
+                refs: refs.clone(),
+            },
+        );
+        Ok((cleaned, refs))
+    }
+}
+
+#[cfg(test)]
+impl StageCache {
+    pub(super) fn stats(&self) -> (usize, usize) {
+        (self.hits, self.misses)
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Snapshot {
     dir: tempfile::TempDir,
     pub(super) work: CheckerWork,
+    /// SHA-256 of each private staged copy (populated when `stage_cached` is passed a cache).
+    pub(super) digests: BTreeMap<PathBuf, [u8; 32]>,
 }
 
 #[derive(Debug, Default)]
@@ -30,9 +108,16 @@ pub(super) struct CheckerWork {
     pub(super) http: bool,
     pub(super) runtime_http: bool,
     pub(super) reader: bool,
+    pub(super) convex: bool,
     pub(super) secrets: bool,
     /// Whether a file imports more than types from `exact:secrets`.
     pub(super) keeps: bool,
+    pub(super) direct_app: bool,
+    pub(super) runtime_direct_app: bool,
+    pub(super) direct_imports: BTreeSet<String>,
+    pub(super) direct_wildcard: bool,
+    pub(super) table: bool,
+    pub(super) runtime_table: bool,
     pub(super) mounts: SourceMounts,
     bytes: u64,
     expands_types: bool,
@@ -190,7 +275,31 @@ pub(super) fn stage(
     entry: &str,
     deps: Option<&Path>,
     roots: Option<&mut PackageRoots>,
+    probes: Option<&mut BTreeSet<PathBuf>>,
+) -> Result<Snapshot, BuildError> {
+    stage_inner(app, entry, deps, roots, probes, None)
+}
+
+/// Like [`stage`], reusing content-addressed module scan results across warm
+/// edits and recording each staged file's SHA-256 during staging when `cache`
+/// is `Some` so callers never re-read the staged tree to hash it.
+pub(super) fn stage_cached(
+    app: &Path,
+    entry: &str,
+    roots: Option<&mut PackageRoots>,
+    probes: Option<&mut BTreeSet<PathBuf>>,
+    cache: Option<&mut StageCache>,
+) -> Result<Snapshot, BuildError> {
+    stage_inner(app, entry, None, roots, probes, cache)
+}
+
+fn stage_inner(
+    app: &Path,
+    entry: &str,
+    deps: Option<&Path>,
+    roots: Option<&mut PackageRoots>,
     mut probes: Option<&mut BTreeSet<PathBuf>>,
+    cache: Option<&mut StageCache>,
 ) -> Result<Snapshot, BuildError> {
     let stage = tempfile::tempdir()?;
     let app = app.canonicalize()?;
@@ -199,6 +308,7 @@ pub(super) fn stage(
         .transpose()?;
 
     let mounts = SourceMounts::load(&app, probes.as_deref_mut())?;
+    let digests = cache.is_some().then(BTreeMap::new);
     let mut stager = Stager {
         app,
         dep_root,
@@ -216,6 +326,8 @@ pub(super) fn stage(
         probes,
         arena: Allocator::default(),
         probe_buf: PathBuf::new(),
+        cache,
+        digests,
     };
 
     let entry_rel = normalize_relative(Path::new(entry))
@@ -235,11 +347,18 @@ pub(super) fn stage(
             paths
                 .extend(exact_module_schema::local::inputs(&stager.app, id).map_err(bundle_error)?);
         }
-        crate::local::stage(&stager.app, &stager.stage, id, *runtime)?;
+        crate::local::stage(
+            &stager.app,
+            &stager.stage,
+            id,
+            *runtime,
+            stager.digests.as_mut(),
+        )?;
     }
     Ok(Snapshot {
         dir: stage,
         work: stager.work,
+        digests: stager.digests.unwrap_or_default(),
     })
 }
 
@@ -257,6 +376,8 @@ struct Stager<'a> {
     probes: Option<&'a mut BTreeSet<PathBuf>>,
     arena: Allocator,
     probe_buf: PathBuf,
+    cache: Option<&'a mut StageCache>,
+    digests: Option<BTreeMap<PathBuf, [u8; 32]>>,
 }
 
 impl Stager<'_> {
@@ -403,13 +524,26 @@ impl Stager<'_> {
             fs::create_dir_all(parent)?;
         }
         if let Ok(source_type) = SourceType::from_path(&dest) {
-            let text = fs::read_to_string(&canonical)?;
-            self.arena.reset();
-            let (cleaned, refs) = scan_module(&self.arena, text, source_type)?;
-            fs::write(&dest, &cleaned)?;
-            self.work.account(cleaned.len());
+            let mut text = fs::read_to_string(&canonical)?;
+            let refs = if let (Some(cache), Some(digests)) = (&mut self.cache, &mut self.digests) {
+                let (hash, refs) =
+                    cache.scan(&mut self.arena, canonical, &mut text, source_type)?;
+                digests.insert(rel.to_path_buf(), hash);
+                refs
+            } else {
+                self.arena.reset();
+                scan_module(&self.arena, &mut text, source_type)?
+            };
+            fs::write(&dest, &text)?;
+            self.work.account(text.len());
             self.work.expands_types |= refs.expands_types;
             Ok(Some(refs))
+        } else if let Some(digests) = &mut self.digests {
+            let bytes = fs::read(&canonical)?;
+            fs::write(&dest, &bytes)?;
+            self.work.bytes = self.work.bytes.saturating_add(bytes.len() as u64);
+            digests.insert(rel.to_path_buf(), Sha256::digest(&bytes).into());
+            Ok(None)
         } else {
             let copied = fs::copy(&canonical, &dest)?;
             self.work.bytes = self.work.bytes.saturating_add(copied);
@@ -423,6 +557,8 @@ impl Stager<'_> {
                 self.work.env_reads.extend(refs.env_reads);
                 self.work.storage |= refs.storage;
             }
+            self.work.direct_imports.extend(refs.direct_imports);
+            self.work.direct_wildcard |= refs.direct_wildcard;
             let dir = rel.parent().unwrap_or_else(|| Path::new(""));
             for path_ref in refs.reference_paths {
                 self.resolve_relative(dir, &path_ref)?;
@@ -432,10 +568,15 @@ impl Stager<'_> {
             }
             for (spec, runtime) in refs.specifiers {
                 self.work.reader |= runtime && spec == "exact:fetch";
+                self.work.convex |= runtime && spec == exact_js_admit::CONVEX;
                 self.work.http |= spec == "exact:fetch" || spec == crate::HTTP_CAPABILITY;
                 self.work.runtime_http |= runtime && spec == crate::HTTP_CAPABILITY;
                 self.work.keeps |= runtime && spec == exact_js_admit::secrets::IMPORT;
                 self.work.secrets |= spec == exact_js_admit::secrets::IMPORT;
+                self.work.direct_app |= spec == crate::direct::APP_CAPABILITY;
+                self.work.runtime_direct_app |= runtime && spec == crate::direct::APP_CAPABILITY;
+                self.work.table |= spec == crate::direct::TABLE_CAPABILITY;
+                self.work.runtime_table |= runtime && spec == crate::direct::TABLE_CAPABILITY;
                 if spec.is_empty()
                     || spec.starts_with("node:")
                     || spec.starts_with("exact:")
@@ -445,7 +586,9 @@ impl Stager<'_> {
                 {
                     continue;
                 }
-                if crate::local::generated(&spec) {
+                if let Some(source) = crate::local::written(&spec) {
+                    self.stage_written(&spec, source)?;
+                } else if crate::local::generated(&spec) {
                     *self.locals.entry(spec).or_default() |= runtime;
                 } else if spec.starts_with('.') {
                     self.resolve_relative(dir, &spec)?;
@@ -456,6 +599,35 @@ impl Stager<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Stage a package written in TypeScript where its bare imports find the app's own packages.
+    fn stage_written(&mut self, id: &str, source: &str) -> Result<(), BuildError> {
+        let rel = PathBuf::from(format!("node_modules/{id}.ts"));
+        if !self.staged.insert(rel.clone()) {
+            return Ok(());
+        }
+        let mut text = source.to_owned();
+        self.arena.reset();
+        let refs = scan_module(&self.arena, &mut text, SourceType::ts())?;
+        for (spec, _) in &refs.specifiers {
+            let (package, _) = split_package_specifier(spec);
+            if !self.is_existing_dir(&Path::new("node_modules").join(package)) {
+                return Err(bundle_error(format!(
+                    "`{id}` uses the `{package}` package of the app. Run `bun add {package}` in the app's folder."
+                )));
+            }
+        }
+        let dest = self.stage.join(&rel);
+        fs::create_dir_all(dest.parent().expect("a package has a scope"))?;
+        fs::write(dest, &text)?;
+        if let Some(digests) = &mut self.digests {
+            digests.insert(rel.clone(), Sha256::digest(text.as_bytes()).into());
+        }
+        self.work.account(text.len());
+        self.work.expands_types |= refs.expands_types;
+        self.queue.push_back((rel, refs));
         Ok(())
     }
 
@@ -1019,13 +1191,16 @@ fn collect_types_versions_targets(types_versions: &Value, subpath: Option<&str>)
     out
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ModuleRefs {
+    map_markers: Vec<usize>,
     expands_types: bool,
     env_reads: BTreeSet<String>,
     storage: bool,
     /// Each module and whether the import survives type erasure.
     specifiers: Vec<(String, bool)>,
+    direct_imports: BTreeSet<String>,
+    direct_wildcard: bool,
     reference_paths: Vec<String>,
     reference_types: Vec<String>,
 }
@@ -1098,18 +1273,46 @@ impl<'a> Visit<'a> for ModuleRefs {
                     _ => true,
                 })
             });
+        if runtime && id == crate::direct::APP_CAPABILITY {
+            if let Some(rows) = &it.specifiers {
+                for spec in rows {
+                    match spec {
+                        ImportDeclarationSpecifier::ImportSpecifier(row)
+                            if !row.import_kind.is_type() =>
+                        {
+                            self.direct_imports
+                                .insert(row.imported.name().as_str().to_owned());
+                        }
+                        ImportDeclarationSpecifier::ImportSpecifier(_) => {}
+                        _ => self.direct_wildcard = true,
+                    }
+                }
+            }
+        }
         self.specifiers.push((id, runtime));
     }
 
     fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+        let id = literal_string(&it.source);
         let runtime =
             !it.export_kind.is_type() && it.specifiers.iter().any(|s| !s.export_kind.is_type());
-        self.specifiers.push((literal_string(&it.source), runtime));
+        if runtime && id == crate::direct::APP_CAPABILITY {
+            for spec in &it.specifiers {
+                if !spec.export_kind.is_type() {
+                    self.direct_imports
+                        .insert(spec.local.name().as_str().to_owned());
+                }
+            }
+        }
+        self.specifiers.push((id, runtime));
     }
 
     fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
-        self.specifiers
-            .push((literal_string(&it.source), !it.export_kind.is_type()));
+        let id = literal_string(&it.source);
+        if !it.export_kind.is_type() && id == crate::direct::APP_CAPABILITY {
+            self.direct_wildcard = true;
+        }
+        self.specifiers.push((id, !it.export_kind.is_type()));
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
@@ -1145,33 +1348,34 @@ impl<'a> Visit<'a> for ModuleRefs {
 }
 
 pub(super) fn strip_map_directives(text: &str) -> Result<String, BuildError> {
-    scan_module(&Allocator::default(), text.to_owned(), SourceType::mjs()).map(|(clean, _)| clean)
+    let mut text = text.to_owned();
+    scan_module(&Allocator::default(), &mut text, SourceType::mjs())?;
+    Ok(text)
 }
 
 fn scan_module(
     arena: &Allocator,
-    mut text: String,
+    text: &mut String,
     ty: SourceType,
-) -> Result<(String, ModuleRefs), BuildError> {
-    let parsed = Parser::new(arena, &text, ty).parse();
+) -> Result<ModuleRefs, BuildError> {
+    let parsed = Parser::new(arena, text, ty).parse();
     let strip_map = text.contains("sourceMappingURL");
     if strip_map && !parsed.diagnostics.is_empty() {
         return Err(bundle_error(
             "cannot identify source map comments in invalid module syntax",
         ));
     }
-    let mut markers = Vec::new();
     let mut refs = ModuleRefs::default();
     refs.visit_program(&parsed.program);
     for comment in &parsed.program.comments {
         let span = comment.content_span();
-        let content = span.source_text(&text).trim_start();
+        let content = span.source_text(text).trim_start();
         if strip_map
             && content
                 .strip_prefix(['#', '@'])
                 .is_some_and(|s| s.trim_start().starts_with("sourceMappingURL"))
         {
-            markers.push(span.end as usize - content.len());
+            refs.map_markers.push(span.end as usize - content.len());
         }
         let Some(rest) = content.strip_prefix('/') else {
             continue;
@@ -1187,11 +1391,17 @@ fn scan_module(
             refs.reference_types.push(types.to_owned());
         }
     }
-    // Erasing one comment marker preserves offsets and all other references.
-    for at in markers {
-        text.replace_range(at..at + 1, " ");
+    refs.strip_maps(text);
+    Ok(refs)
+}
+
+impl ModuleRefs {
+    fn strip_maps(&self, text: &mut String) {
+        // Erasing one comment marker preserves offsets and all other references.
+        for &at in &self.map_markers {
+            text.replace_range(at..at + 1, " ");
+        }
     }
-    Ok((text, refs))
 }
 
 fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {

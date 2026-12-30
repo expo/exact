@@ -10,7 +10,7 @@ const CARD: &str = r#"component App:
 #[test]
 fn accessibility_actions_follow_the_host_on_source_and_saved_plans() {
     let path = std::path::Path::new("app.contract");
-    for action in ["magic-tap", "escape"] {
+    for action in ["magic-tap", "escape", "page-next"] {
         let source = CARD.replace("magic-tap", action);
         let (plan, _) = contract::compile_path_source_mapped(path, &source).unwrap();
         let mut session = contract::CompileSession::new();
@@ -25,6 +25,7 @@ fn accessibility_actions_follow_the_host_on_source_and_saved_plans() {
                 let refusal = &checked.err().unwrap()[0];
                 assert_eq!(refusal.span.line, 7);
                 assert!(refusal.message.contains("-exact-accessibility-action"));
+                assert!(refusal.message.contains(action));
                 assert!(refusal.message.contains("visible button"));
                 assert_eq!(saved.unwrap_err()[0].message, refusal.message);
             }

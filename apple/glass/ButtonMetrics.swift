@@ -1,6 +1,15 @@
 import CoreText
 import UIKit
 
+@MainActor func applyButtonTraits(_ view: UIView, _ traits: UITraitCollection) {
+  if #available(iOS 17.0, *) {
+    view.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
+    view.traitOverrides.legibilityWeight = traits.legibilityWeight
+    view.traitOverrides.displayScale = traits.displayScale
+    view.updateTraitsIfNeeded()
+  }
+}
+
 struct ButtonFace: Hashable {
   let style, size: UInt32
 }
@@ -102,22 +111,14 @@ final class ButtonSnapshot {
     guard (1...4).contains(face.size), (1...12).contains(face.style) else { return nil }
     if #unavailable(iOS 26.0), glass { return nil }
     let button = UIButton(type: .system)
-    func applyTraits(_ view: UIView) {
-      if #available(iOS 17.0, *) {
-        view.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
-        view.traitOverrides.legibilityWeight = traits.legibilityWeight
-        view.traitOverrides.displayScale = scale
-        view.updateTraitsIfNeeded()
-      }
-    }
-    applyTraits(button)
+    applyButtonTraits(button, traits)
     var configuration = buttonConfiguration(style: face.style, size: face.size)
     let offer = CGSize(width: 4096, height: 4096)
     func fit() -> CGSize {
       button.configuration = configuration
       if configuration.image != nil {
         button.updateConfiguration()
-        if let imageView = button.imageView { applyTraits(imageView) }
+        if let imageView = button.imageView { applyButtonTraits(imageView, traits) }
       }
       let size = button.sizeThatFits(offer)
       button.bounds = CGRect(origin: .zero, size: size)

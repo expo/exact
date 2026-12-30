@@ -119,18 +119,28 @@ final class MacStatusItems: NSObject {
     guard quitTitle != nil || !rows.isEmpty else { return nil }
     let menu = NSMenu()
     menu.autoenablesItems = false
-    for row in rows {
+    func append(_ row: MacMenuRow, to parent: NSMenu) {
       if row.nodeId == 0 {
-        menu.addItem(.separator())
-        continue
+        parent.addItem(.separator())
+        return
       }
-      guard let node = snapshot.node(row.nodeId) else { continue }
+      guard let node = snapshot.node(row.nodeId) else { return }
       let item = row.item(#selector(selectRow(_:)))
-      menu.addItem(item)
-      item.target = self
+      parent.addItem(item)
       item.tag = Int(row.nodeId)
-      item.representedObject = (id, row.nodeId, node.generation)
+      if macMenuGroups, snapshot.role(row.nodeId) == .group {
+        let submenu = NSMenu(title: row.title)
+        submenu.autoenablesItems = false
+        item.submenu = submenu
+        for child in collectAppContextMenuItems(snapshot, row.nodeId) {
+          append(child, to: submenu)
+        }
+      } else {
+        item.target = self
+        item.representedObject = (id, row.nodeId, node.generation)
+      }
     }
+    for row in rows { append(row, to: menu) }
     macMenuPalettes(snapshot, target, menu)
     if let quitTitle {
       if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
@@ -159,9 +169,14 @@ final class MacStatusItems: NSObject {
     host.flushPendingFocusOut()
     guard !host.retired, let item = items[id], let menu = item.menu else { return }
     if sender.menu !== menu {
-      guard #available(macOS 14, *), sender.menu?.presentationStyle == .palette,
-        sender.menu?.supermenu === menu
-      else { return }
+      guard sender.menu?.supermenu === menu else { return }
+      if macMenuGroups, let parent = sender.parent, let group = UInt32(exactly: parent.tag),
+        let scene = host.snapshot, macGroupRow(scene, group) != nil
+      {
+        guard parent.isEnabled, scene.parent(row) == Int64(group) else { return }
+      } else {
+        guard #available(macOS 14, *), sender.menu?.presentationStyle == .palette else { return }
+      }
     }
     guard
       item.button?.isEnabled == true, sender.isEnabled,

@@ -1,4 +1,4 @@
-check = "cargo test --release -p exact-layout-block --test end_to_end_reuse_and_receipts --test edited_and_fresh -- --ignored --nocapture"
+check = "cargo test --release -p exact-layout-block --test all -- end_to_end_reuse_and_receipts:: edited_and_fresh:: --ignored --nocapture"
 
 gate = false
 platform = "linux"

@@ -1,5 +1,7 @@
 import UIKit
 
+@MainActor func shareLayer(_ host: SessionView, _ id: UInt32) -> CALayer? { host.layers[id] }
+
 extension SessionView {
   func refreshAppearance() {
     CATransaction.begin()
@@ -12,7 +14,28 @@ extension SessionView {
       navigationAncestors.removeAll()
       layoutEntries()
     #endif
+    #if NAVIGATION
+      showBarsInNewLook()
+    #endif
   }
+
+  #if NAVIGATION
+    /// From iOS 26, the title and buttons of a scrolled bar can keep the old look after a light or
+    /// dark change. UIKit gives them the new one when the bar is shown again.
+    private func showBarsInNewLook() {
+      guard #available(iOS 26, *) else { return }
+      for nav in Array(navigation.values) + modals.navigation.values {
+        let bar = nav.navigationBar
+        let style = bar.traitCollection.userInterfaceStyle
+        guard !nav.isNavigationBarHidden, nav.transitionCoordinator == nil,
+          nav.topViewController?.navigationItem.searchController?.isActive != true,
+          bar.subviews.contains(where: { $0.traitCollection.userInterfaceStyle != style })
+        else { continue }
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.setNavigationBarHidden(false, animated: false)
+      }
+    }
+  #endif
 
   func updateViewportGround() {
     guard let host = superview, let screen = host.next as? ScreenController,

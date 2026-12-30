@@ -752,6 +752,10 @@ fn kept_style_answers_follow_every_change_and_its_undoing() {
         }),
         edit(|s| s.position = Position::Absolute),
         edit(|s| s.inset[0] = LengthValue::Px(3.)),
+        edit(|s| s.margin[1] = LengthValue::Auto),
+        edit(|s| s.margin[3] = LengthValue::Px(-3.)),
+        edit(|s| s.padding[3] = LengthValue::Percent(0.)),
+        edit(|s| s.border.top = LayoutUnit::from_raw(64)),
         edit(|s| s.order = 1),
         edit(|s| s.float = FloatSide::Left),
         edit(|s| s.writing.direction = Direction::Rtl),
@@ -798,6 +802,12 @@ fn kept_style_answers_follow_every_change_and_its_undoing() {
         assert_eq!(kept, style.cold_flex_flags() & measured, "{step}");
         let wrapper = info.hints.node_flags & SubtreeHints::NODE_WRAPPER != 0;
         assert_eq!(wrapper, style.is_wrapper() && !info.has_leaf, "{step}");
+        let zero = |sides: &[LengthValue; 4]| sides.iter().all(|side| side.is_zero_px());
+        let no_edges = zero(&style.padding) && style.border == LayoutSides::default();
+        assert_eq!(info.has_no_edges(), no_edges, "{step}");
+        let no_margin = info.hints.node_flags & SubtreeHints::NODE_NO_MARGIN != 0;
+        assert_eq!(no_margin, zero(&style.margin), "{step}");
+        assert_eq!(info.has_no_margin(), no_margin, "{step}");
         // Reading the answers compares each kept one with the style.
         assert_eq!(info.is_simple_flex(), style.is_simple_flex(), "{step}");
         assert_eq!(info.is_plain_item(), style.is_plain_item(), "{step}");
@@ -812,7 +822,8 @@ fn kept_style_answers_follow_every_change_and_its_undoing() {
         job.begin_txn();
         job.txn_set_style(k, style.clone());
         let kept = check(&job, k, "restyled");
-        assert!(kept != both || style.inset != plain.inset);
+        let sides = |s: &BoxStyle| (s.inset, s.margin, s.padding, s.border);
+        assert!(kept != both || sides(style) != sides(&plain));
         job.txn_set_leaf(k, leaf());
         check(&job, k, "measured");
         job.txn_set_style(k, plain.clone());
@@ -934,4 +945,63 @@ fn the_future_of_a_turn_stays_within_a_small_block() {
     let task = job.txn_revalidate_roots(&[], &slices);
     let size = core::mem::size_of_val(&*task);
     assert!(size <= 1032, "{size} bytes");
+}
+
+#[test]
+fn removing_a_baseline_reader_rechecks_nested_leaves_in_batches() {
+    let mut tree = SimpleTree::default();
+    let reader = tree.insert(
+        None,
+        BoxStyle {
+            display: Display::Flex,
+            align_items: AlignItems::Baseline,
+            ..BoxStyle::default()
+        },
+    );
+    let group = tree.insert(
+        Some(reader),
+        BoxStyle {
+            display: Display::Block,
+            ..BoxStyle::default()
+        },
+    );
+    let source = alloc::rc::Rc::new(LeafMetrics::fixed([Default::default(); 2]));
+    for _ in 0..257 {
+        let leaf = tree.insert(
+            Some(group),
+            BoxStyle {
+                display: Display::Block,
+                size: [LengthValue::Px(5.); 2],
+                ..BoxStyle::default()
+            },
+        );
+        tree.set_measured_leaf(leaf, tree.epoch(leaf), Some(source.clone()))
+            .unwrap();
+    }
+    let mut job = LayoutReleases::default().into_job(
+        1,
+        1,
+        tree,
+        SolverRegistry::new(|_, _| unreachable!("removal needs no solver")),
+    );
+    let original = job.state_text();
+    job.begin_txn();
+    job.txn_remove_begin(reader);
+    assert!(!job.txn_remove_step());
+    assert!(
+        job.tree.contains(reader),
+        "the walk yields before detaching"
+    );
+    loop {
+        let before = job.state.txn.dirty.len();
+        let done = job.txn_remove_step();
+        // The group becomes a root and up to 64 leaves lose their reader.
+        assert!(job.state.txn.dirty.len() - before <= 1 + 64);
+        if done {
+            break;
+        }
+    }
+    assert_eq!(job.state.txn.dirty.len(), 258);
+    while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+    assert_eq!(job.state_text(), original);
 }

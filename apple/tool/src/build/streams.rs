@@ -18,10 +18,11 @@ pub fn rows(
     account: bool,
     development: bool,
 ) -> Result<String, contract::StreamRefusal> {
-    if account && manifest.json["auth"].is_object() && !manifest.draws_in_rust() {
+    let gpu = super::draws_with_gpu(manifest, plan);
+    if account && manifest.json["auth"].is_object() && !gpu {
         manifest.stream_rows_located(plan, development)
     } else {
-        manifest.native_streams_located(plan, standalone, development)
+        manifest.native_streams_located(plan, standalone && !gpu, development)
     }
 }
 

@@ -171,12 +171,16 @@ impl Real {
                 break;
             }
             for scope in [None, Some(ViewId(0)), Some(ViewId(1)), Some(ViewId(2))] {
-                let (records, bytes) = self.rig.renderer.pending_buffers(producer, scope);
-                let bytes = if records.is_empty() {
-                    Vec::new()
-                } else {
-                    bytes
-                };
+                let (records, mut bytes) = self.rig.renderer.pending_buffers(producer, scope);
+                if records.is_empty() {
+                    bytes.clear();
+                } else if producer == 0 && !draws_particles(&records) {
+                    // A sprite can outlive the emitter. Its scope no longer wakes
+                    // to fill the effect table's two unused picture frames.
+                    for frame in picture_frames(&bytes) {
+                        bytes[frame..frame + 48].fill(0);
+                    }
+                }
                 buffers.push((records, bytes));
             }
         }
@@ -558,13 +562,23 @@ fn a_new_view_resolves_a_shelf_completed_after_retirement() {
     assert_eq!(late.snapshot().report, early.snapshot().report);
 }
 
+fn draws_particles(records: &[RetainedDraw]) -> bool {
+    records.iter().any(|(_, r, _)| r.words[1] & 15 == 14)
+}
+
 // The two definitions each carry one frame after their four-row effect records.
+fn picture_frames(payloads: &[u8]) -> [usize; 2] {
+    [0, 4 * 48].map(|effect| {
+        let offset = u32::from_le_bytes(payloads[effect + 140..effect + 144].try_into().unwrap());
+        effect + offset as usize * 48
+    })
+}
+
 fn invariant(run: &Real) -> Result<(), &'static str> {
     let (_, payloads) = run.rig.renderer.pending_buffers(0, None);
-    let pending = [0, 4 * 48].into_iter().any(|effect| {
-        let offset = u32::from_le_bytes(payloads[effect + 140..effect + 144].try_into().unwrap());
-        matches!(payloads[effect + offset as usize * 48 + 44] & 15, 13 | 15)
-    });
+    let pending = picture_frames(&payloads)
+        .into_iter()
+        .any(|frame| matches!(payloads[frame + 44] & 15, 13 | 15));
     if !pending {
         return Ok(());
     }
@@ -579,8 +593,13 @@ fn invariant(run: &Real) -> Result<(), &'static str> {
     }
     let waits = run.rig.renderer.pending_scopes(0);
     for scope in [None, Some(ViewId(0)), Some(ViewId(1)), Some(ViewId(2))] {
-        if !run.rig.renderer.pending_buffers(0, scope).0.is_empty() && !waits.contains(&scope) {
+        let (records, _) = run.rig.renderer.pending_buffers(0, scope);
+        let particles = draws_particles(&records);
+        if particles && !waits.contains(&scope) {
             return Err("pending frames have a live drawing scope without a wait");
+        }
+        if !particles && waits.contains(&scope) {
+            return Err("scope without particles still waits for their frames");
         }
     }
     Ok(())

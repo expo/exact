@@ -14,6 +14,9 @@ enum Action<'a> {
 }
 
 fn action(step: &Step) -> Result<Action<'_>, String> {
+    if let Some(why) = step.host_refusal("ios") {
+        return Err(why);
+    }
     Ok(match step {
         Step::At { location, .. } => Action::Open(location, false),
         Step::Tap {
@@ -64,13 +67,11 @@ fn action(step: &Step) -> Result<Action<'_>, String> {
         }
         _ => {
             let Some((record, name)) = platform_input(step) else {
-                return Err(step.host_refusal("ios").unwrap_or_else(|| {
-                    format!(
-                        "iOS tests do not support `{}`. Use `at`, plain `tap`, replacement `type`, \
+                return Err(format!(
+                    "iOS tests do not support `{}`. Use `at`, plain `tap`, replacement `type`, \
                          `back`, a straight scroll drag or `expect text`.",
-                        step.kind()
-                    )
-                }));
+                    step.kind()
+                ));
             };
             Action::Input(record, name)
         }

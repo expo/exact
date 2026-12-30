@@ -68,6 +68,18 @@ fn tab_stop_publications() {
   tab offers "/offers"
   tab saved "/saved"
   notfound"#,
+            )
+            .replace(
+                "  view:",
+                r#"  action cancel(key: string):
+    if key == "ArrowUp":
+      preventDefault()
+  view:"#,
+            )
+            .replace(
+                r#"      button "Sort" press="#,
+                r#"      row keydown=edit:
+        button "Sort" keydown=cancel press="#,
             ),
         ),
         ("routed-menu", menu),
@@ -95,6 +107,7 @@ fn tab_stop_publications() {
         ),
         ("local-late", LATE.into()),
         ("local-menus", MENUS.into()),
+        ("local-kept-arrows", KEPT_ARROWS.into()),
         ("local-static", standalone(8)),
         ("local-static-large", standalone(64)),
         ("local-plain", PLAIN.into()),
@@ -374,9 +387,19 @@ const MENUS: &str = r#"component App:
     seen = seen + 1
   view:
     main:
-      Tool(name="outside")
+      column keydown=remember:
+        Tool(name="outside")
       row role="toolbar" aria-label="Tools" keyup=remember:
         Tool(name="inside")
+      column role="grid" keydown=remember:
+        row role="row":
+          button "Grid" role="gridcell" popovertarget="shared" testId="grid"
+      column role="toolbar" aria-orientation="vertical" keydown=remember:
+        Tool(name="vertical")
+      row role="tablist":
+        column keydown=remember:
+          button "Sort" role="tab" popovertarget="shared" testId="opener"
+        button "Next" role="tab" testId="next-tab"
       column role="menu" id="shared" popover="auto":
         Item(name="First")
         Item(name="Last")
@@ -411,35 +434,90 @@ const MENUS: &str = r#"component App:
       column id="own" popover="auto" role="menu" position="absolute" keyup=remember:
         button "Held" testId="held"
       button "After" testId="after"
-component Tool:
-  props:
-    name: string
+component Tool(name: string):
   view:
     button name popovertarget="shared" testId=name
-component Item:
-  props:
-    name: string
+component Item(name: string):
   view:
     button name testId=name
-component Custom:
-  props:
-    name: string
-    hears: action(value: string)
+component Custom(name: string, hears: action(value: string)):
   view:
     button name keyup=hears popovertarget="find" testId=name
-component Keyed:
-  props:
-    name: string
-    hears: action(value: string)
+component Keyed(name: string, hears: action(value: string)):
   view:
     column:
       KeyedTab(name=name, hears=hears)
-component KeyedTab:
-  props:
-    name: string
-    hears: action(value: string)
+component KeyedTab(name: string, hears: action(value: string)):
   view:
     button name role="tab" keyup=hears testId=name
+"#;
+
+// `watch` takes the event, so its keys go on to the button. No action hears `keydown`,
+// which would add the script's own check of the group.
+const KEPT_ARROWS: &str = r#"component App:
+  state heard = ""
+  action hear(key: string):
+    heard = key
+  action watch(key: string, e: KeyboardEvent):
+    heard = key
+  view:
+    main:
+      column role="grid" aria-label="Released" keyup=hear:
+        row role="row":
+          button "A" role="gridcell" popovertarget="sort" testId="grid-keyup"
+      column role="grid" aria-label="Captured" keycapture=watch:
+        row role="row":
+          Tool(name="grid-capture")
+          column popover="manual" testId="panel":
+            button "I" popovertarget="sort" testId="panel-button"
+            Shared(name="panel-shared")
+          dialog aria-label="Edit" testId="dialog":
+            button "J" popovertarget="sort" testId="dialog-button"
+      column role="grid" aria-label="Row":
+        row role="row" keycapture=watch:
+          button "C" role="gridcell" popovertarget="sort" testId="row-capture"
+        row role="row" keycapture=watch:
+          Shared(name="row-shared")
+          row role="toolbar" aria-label="Row":
+            button "K" popovertarget="sort" testId="row-toolbar"
+        Keyed(name="row-inside")
+        row role="row":
+          button "G" role="gridcell" popovertarget="sort" testId="row-free"
+        row role="row":
+          button "H" role="gridcell" popovertarget="sort" keycapture=watch testId="own-capture"
+      Shared(name="alone")
+      Pair(name="pair-alone", watch=watch)
+      column role="toolbar" aria-label="Side" aria-orientation="vertical" keycapture=watch:
+        button "D" popovertarget="sort" testId="vertical-capture"
+      column role="toolbar" aria-label="Tools" aria-orientation="vertical":
+        Pair(name="pair-inside", watch=watch)
+        button "L" popovertarget="sort" testId="pair-beside"
+      row role="toolbar" aria-label="Top" keyup=hear:
+        button "E" popovertarget="sort" testId="toolbar-keyup"
+      row role="toolbar" aria-label="Bottom" keycapture=watch:
+        button "F" popovertarget="sort" testId="toolbar-capture"
+      column id="sort" role="menu" popover="auto":
+        button "Name" testId="name"
+        button "Date" testId="date"
+      text heard testId="heard"
+component Tool(name: string):
+  view:
+    button name popovertarget="sort" testId=name
+component Shared(name: string):
+  view:
+    button name popovertarget="sort" testId=name
+component Keyed(name: string):
+  state last = ""
+  action watch(key: string, e: KeyboardEvent):
+    last = key
+  view:
+    row role="row" keycapture=watch:
+      button name role="gridcell" popovertarget="sort" testId=name
+      text last
+component Pair(name: string, watch: action(key: string, e: KeyboardEvent)):
+  view:
+    row keycapture=watch:
+      button name popovertarget="sort" testId=name
 "#;
 
 const PLAIN: &str = r#"component App
@@ -584,10 +662,8 @@ component App
     nav = go(nav, url)
   view
     main navigationKey=`${{top(nav).id}}` navigate=follow
-      link href="/" testId="home-link"
-        text "Home"
-      link href="/other" testId="other-link"
-        text "Other"
+      link "Home" href="/" testId="home-link"
+      link "Other" href="/other" testId="other-link"
       if top(nav).name == "home"
         column
           button "Menu" popovertarget="menu" testId="menu-button"
@@ -600,10 +676,8 @@ component App
       if top(nav).name == "other"
         column
           row role="radiogroup" aria-label="Size"
-            button role="radio" aria-checked=(!large) testId="small"
-              text "Small"
-            button role="radio" aria-checked=large press=grow testId="large"
-              text "Large"
+            button "Small" role="radio" aria-checked=(!large) testId="small"
+            button "Large" role="radio" aria-checked=large press=grow testId="large"
 {filler}
 "#
     )
@@ -622,25 +696,19 @@ fn authored(mixed: bool) -> String {
   view
     main
       row role="tablist" testId="tabs"
-        button role="tab" keyup=remember testId="one"
-          text "One"
-        button role="tab" testId="two"
-          text "Two"
+        button "One" role="tab" keyup=remember testId="one"
+        button "Two" role="tab" testId="two"
       row role="tablist" keydown=rememberList
-        button role="tab" testId="list-one"
-          text "List one"
-        button role="tab" testId="list-two"
-          text "List two"
+        button "List one" role="tab" testId="list-one"
+        button "List two" role="tab" testId="list-two"
       text seen testId="seen"
 "#,
     );
     if mixed {
         source.push_str(
             r#"      row role="tablist"
-        button role="tab" testId="free-one"
-          text "Free one"
-        button role="tab" focus=focused testId="free-two"
-          text "Free two"
+        button "Free one" role="tab" testId="free-one"
+        button "Free two" role="tab" focus=focused testId="free-two"
 "#,
         );
     }

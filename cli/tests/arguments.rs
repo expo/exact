@@ -90,6 +90,7 @@ fn signing_values_reach_the_handler_but_stay_out_of_public_output() {
         "--sign-identity=private=identity",
         "--provisioning-profile",
         "private profile",
+        "--provisioning-profile=private-widget",
         "--json",
     ]
     .map(String::from);
@@ -98,8 +99,8 @@ fn signing_values_reach_the_handler_but_stay_out_of_public_output() {
     assert_eq!(request.string("device"), Some("private-phone"));
     assert_eq!(request.string("sign-identity"), Some("private=identity"));
     assert_eq!(
-        request.string("provisioning-profile"),
-        Some("private profile")
+        request.strings("provisioning-profile"),
+        ["private profile", "private-widget"]
     );
     assert!(request.flag("json"));
     assert!(!request.input().to_string().contains("private"));
@@ -263,6 +264,23 @@ component App:
     for key in ["modules.send", "send.modules", "completion.modules"] {
         assert!(!refusal.contains(key), "{refusal}");
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_style_that_needs_a_browser_is_refused_with_the_command_to_open_one() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  view:\n    box transform-origin=\"50% 0%\"\n";
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["open", "/", "--json"])
+        .current_dir(app.path())
+        .output()
+        .unwrap();
+    let refusal: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(refusal["findings"][0]["id"], "session.no-app", "{refusal}");
+    let command = serde_json::json!(["exact", "open", "web", "/"]);
+    assert_eq!(refusal["next"][0]["argv"], command, "{refusal}");
 }
 
 /// The preview draws less than iOS and the web do, so their sessions start without it.
@@ -604,4 +622,293 @@ fn an_output_folder_with_the_name_of_an_app_file_is_refused() {
         let (_, message) = refused(&["build", host, "--out", file, "--json"]);
         assert!(message.contains("Write `--out x/app`"), "{message}");
     }
+}
+
+#[test]
+fn mac_notary_environment_completes_flags_and_excludes_a_profile() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"hi\"\n",
+    )
+    .unwrap();
+    let signed = "--release --sign-identity Test";
+    for (args, issuer, code) in [
+        ("", "private-issuer", 0),
+        ("--release --unsigned", "private-issuer", 0),
+        ("--release --profile app-store", "private-issuer", 0),
+        (signed, " ", 0),
+        (signed, "private-issuer", 0),
+        (
+            "--release --sign-identity Test --notary-key-id private-other",
+            "",
+            0,
+        ),
+        (
+            "--release --sign-identity Test --notary-profile Local",
+            "private-issuer",
+            2,
+        ),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command
+            .current_dir(app.path())
+            .args(["build", "macos", "--plan", "--json"])
+            .env("EXACT_NOTARY_KEY", " private.p8 ")
+            .env("EXACT_NOTARY_KEY_ID", " private-id ")
+            .env("EXACT_NOTARY_ISSUER", issuer);
+        let output = command.args(args.split_whitespace()).output().unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        for stream in [output.stdout, output.stderr] {
+            assert!(!String::from_utf8_lossy(&stream).contains("private-"));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_signing_files_are_environment_failures() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"hi\"\n",
+    )
+    .unwrap();
+    std::fs::write(app.path().join("bad.provisionprofile"), "invalid").unwrap();
+    for args in [
+        "--provisioning-profile bad.provisionprofile",
+        "--provisioning-profile missing",
+        "--notary-key missing --notary-key-id ID",
+    ] {
+        if args.contains("missing") {
+            std::fs::write(
+                app.path().join("app.ts"),
+                "export function extra() { return 1; }",
+            )
+            .unwrap();
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args([
+                "build",
+                "macos",
+                "--release",
+                "--json",
+                "--sign-identity",
+                "Test",
+                "--host-pack",
+                "missing",
+            ])
+            .args(args.split_whitespace())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .env_remove("EXACT_NOTARY_KEY")
+            .env_remove("EXACT_NOTARY_KEY_ID")
+            .env_remove("EXACT_NOTARY_ISSUER")
+            .output()
+            .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{envelope}");
+        assert_eq!(envelope["findings"][0]["id"], "build.signing-unavailable");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "builds a Windows test program and a Rust surface"]
+fn seeded_windows_drives_and_compares_the_rust_meter() {
+    use std::fs;
+    let checkout = contract::root::checkout();
+    let source = checkout.join("apps/surface-meter");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::create_dir(app.join("src")).unwrap();
+    for path in ["src/lib.rs", "src/bar.wgsl"] {
+        fs::copy(source.join(path), app.join(path)).unwrap();
+    }
+    let read = |name: &str| fs::read_to_string(source.join(name)).unwrap();
+    let cargo = read("Cargo.toml")
+        .replace(r#"workspace = "../../game""#, "")
+        .replace(
+            "../../gpu/surface",
+            &checkout
+                .join("gpu/surface")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        );
+    fs::write(app.join("Cargo.toml"), cargo).unwrap();
+    let mut manifest: Value = serde_json::from_str(&read("app.json")).unwrap();
+    manifest["host"]["windows"] = serde_json::json!({});
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let view = read("app.contract")
+        .replace(r#"width="100%""#, "width=320")
+        .replace("row gap=12:", r#"row gap=12 testId="buttons":"#);
+    fs::write(app.join("app.contract"), view).unwrap();
+    let file = dir.path().join("meter.test.contract");
+    std::fs::write(
+        &file,
+        r#"test "surface":
+  tap "meter"
+  expect text "taps" == "Taps 1"
+  expect text "buttons" == "Low High"
+test "missed surface":
+  tap "high"
+  expect text "level" == "Level 0.75"
+  expect text "taps" == "Taps 1"
+test "same picture":
+  remember screenshot "meter" at 144 12 size 32 24 as before
+  tap "meter"
+  expect text "taps" == "Taps 1"
+  expect screenshot "meter" at 144 12 size 32 24 matches before
+test "moved bar":
+  remember screenshot "meter" at 144 12 size 32 24 as before
+  tap "meter"
+  expect text "taps" == "Taps 1"
+  tap "high"
+  expect screenshot "meter" at 144 12 size 32 24 matches before
+test "one pixel":
+  remember screenshot "meter" at 112 12 size 32 24 as edge
+  expect screenshot "meter" at 113 12 size 32 24 matches edge
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["test", "windows"])
+        .arg(file)
+        .current_dir(app)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("5 tests, 3 failed")
+            && text.contains("missed surface")
+            && text.contains("Taps 0")
+            && !text.contains("same picture")
+            // The bar passes the whole crop, from its first pixel.
+            && text.contains(r#""before" at crop pixel (0, 0)"#)
+            // It ends at 128, and the second crop starts one pixel later. The column is 14 on a
+            // display at 150%.
+            && text.contains(r#""edge" at crop pixel (1"#)
+            && !text.contains("unknown"),
+        "{text}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "builds a Windows test program on a private desktop"]
+fn seeded_windows_presented_text_and_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state down = false
+  state pressed = false
+  state failure = ""
+  action move:
+    down = true
+  action hit:
+    pressed = true
+  view:
+    column:
+      text width=110:
+        text "Read "
+        text "one two three four five six" href="https://web.example/" testId="link"
+      row testId="group":
+        text "Low"
+        text failure
+      button "Tap" width=120 height=42 testId="button" pointerdown=move press=hit
+      button "Other" width=(down ? 140 : 100) height=40 press=hit
+      text (pressed ? "Pressed" : (down ? "Down" : "Ready")) testId="status"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "text":
+  expect text "link" == "one two three four five six"
+  expect text "group" == "Low"
+test "move":
+  tap "button"
+  expect text "status" == "Pressed"
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["test", "windows", "app.test.contract"])
+        .current_dir(app)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "builds a Windows test program on a private desktop"]
+fn seeded_windows_screenshot_has_the_native_field_until_it_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        r##"component App:
+  state open = true
+  state words = "Hi"
+  action close:
+    open = false
+  view:
+    column background-color="#ffffff":
+      box width=200 height=40 testId="stage":
+        if open:
+          input value=words width=200 height=40 aria-label="Words" testId="field"
+      box width=200 height=40 testId="blank"
+      button "Close" press=close testId="close"
+      text (open ? "Open" : "Closed") testId="status"
+"##,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "closed":
+  tap "field"
+  tap "close"
+  expect text "status" == "Closed"
+  remember screenshot "blank" at 0 0 size 200 32 as blank
+  expect screenshot "stage" at 0 0 size 200 32 matches blank
+test "still open":
+  tap "field"
+  remember screenshot "blank" at 0 0 size 200 32 as blank
+  expect screenshot "stage" at 0 0 size 200 32 matches blank
+test "outside":
+  remember screenshot "blank" at 1 0 size 200 40 as blank
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["test", "windows", "app.test.contract"])
+        .current_dir(app)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("3 tests, 2 failed")
+            && text.contains("still open")
+            && text.contains("Keep the whole screenshot region")
+            && !text.contains("unknown"),
+        "{text}"
+    );
 }

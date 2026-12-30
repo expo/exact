@@ -16,6 +16,7 @@ pub(crate) mod no_std_prelude {
     };
 }
 use exact_engine_api::{CapabilityInfo, Engine, Reply, Verdict, Work};
+use exact_sort::SmallSort;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use no_std_prelude::*;
@@ -59,6 +60,24 @@ impl<C> Loader<C> {
     pub fn asker(&self, exchange: &Exchange) -> Option<&C> {
         let group = self.state.groups.get(&exchange.id)?;
         group.waiters.first().map(|waiter| &waiter.capability)
+    }
+    /// The engine's requests that still wait for an answer, in release order.
+    pub fn outstanding(&self) -> Vec<Work<CapabilityInfo>> {
+        let mut work: Vec<_> = (self.state.groups.values())
+            .flat_map(|group| group.waiters.iter().map(move |waiter| (group, waiter)))
+            .map(|(group, waiter)| Work {
+                capability: waiter.exchange.info(),
+                target: group.request.target.clone(),
+                method: group.request.method.clone(),
+                url: group.request.url.clone(),
+                headers: group.request.headers.clone(),
+                body: group.request.body.clone(),
+                forced: group.request.forced,
+                cacheable: group.request.cacheable,
+            })
+            .collect();
+        work.small_sort_by_key(|work| work.capability.ticket);
+        work
     }
     /// Stop carrying pending exchanges. Drop has the same failure semantics.
     pub fn close(&mut self) {

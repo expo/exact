@@ -147,6 +147,28 @@ test('single-line text.js controlPublish preserves caret on focused <input type=
   expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([2, 2, 'forward']);
 });
 
+test('new text that extends the character before the caret leaves the caret after all of it', () => {
+  const { controlPublish } = buildTextRepair();
+  for (const [value, selected, next, caret] of [
+    ['cafe menu', [3, 4], 'cafe\u0301s menu', 6],
+    ['cafe', [4, 4], 'cafe\u0301s', 6],
+    ['👩 go', [0, 2], '👩\u200d👧! go', 6],
+    ['👍😀', [0, 2], '👍🏻s😀', 5],
+    // The text after the edit joins the new text.
+    ['a👧', [0, 1], '👩\u200d👧', 5],
+    ['cafe👧', [4, 4], 'cafe\u0301👩\u200d👧', 10],
+    // The two emoji share the second half of their surrogate pairs.
+    ['cafe😀', [4, 4], 'cafe\u0301🨀', 7],
+    // An edit further on leaves the caret alone.
+    ['e\u0301 one', [1, 1], 'e\u0301 two', 2],
+  ]) {
+    const field = makeControl({ tag: 'textarea', value });
+    field.setSelectionRange(...selected);
+    controlPublish(field, next);
+    expect([field.value, field.selectionStart, field.selectionEnd], next).toEqual([next, caret, caret]);
+  }
+});
+
 test('single-line text.js controlPublish preserves caret after inserted prefix', () => {
   const { controlPublish } = buildTextRepair();
   const input = makeControl({ tag: 'input', type: 'text', value: 'world', active: true });
@@ -213,10 +235,10 @@ function makeStyledEditor(maxLength, value) {
     getSelection: () => null,
     addEventListener() {},
   };
-  // The page binds no `beforeinput`, so it links the other branch.
-  const unbound = /\/\*beforeinput\{\*\/[^]*?\/\*\}else\{\*\/([^]*?)\/\*\}beforeinput\*\//g;
+  // This Markdown field has no beforeinput handler or font decorations.
+  const unbound = /\/\*(beforeinput|fonts)\{\*\/[^]*?\/\*\}else\{\*\/([^]*?)\/\*\}\1\*\//g;
   const sources = ['editor.js', 'replace-editor.js', 'styled_editor.js']
-    .map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8').replace(unbound, '$1'));
+    .map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8').replace(unbound, '$2'));
   const Observer = class { observe() {} takeRecords() { return []; } };
   const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'MutationObserver', 'liveReader',
     `${sources.join('\n')}\nreturn {styledEditor, replaceEditor};`)(document, { addEventListener() {} }, Event, Observer, undefined);

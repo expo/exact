@@ -19,20 +19,27 @@ fn fragment(arena: &FragmentArena, index: u32, children: &[FragmentId]) -> Fragm
 }
 
 #[test]
-fn a_one_row_shift_leaves_only_two_pending_edges() {
+fn a_sliding_window_keeps_only_its_leading_edges_pending() {
     let arena = FragmentArena::default();
-    let mut ids: Vec<_> = (1..=1024).map(|i| fragment(&arena, i, &[])).collect();
-    let old = fragment(&arena, 0, &ids);
-    ids.rotate_left(1);
-    let new = fragment(&arena, 0, &ids);
-    let mut job = ReceiptDiffJob::new(&arena, Some(old), new);
-    assert!(job.step(&mut Budget::new(1)).is_none());
-    assert_eq!(job.unmatched.len(), 2);
-    assert_eq!(job.unmatched.by_id.capacity(), 0);
-    let receipt = job.step(&mut Budget::new(32)).unwrap();
-    let mut scene = fresh_walk(&arena, old);
-    apply_receipt(&mut scene, &receipt).unwrap();
-    assert_eq!(scene, fresh_walk(&arena, new));
+    let ids: Vec<_> = (1..=1024).map(|i| fragment(&arena, i, &[])).collect();
+    let root = fragment(&arena, 0, &ids);
+    for shift in [1, 8, 64] {
+        let mut rotated = ids.clone();
+        rotated.rotate_left(shift);
+        let other = fragment(&arena, 0, &rotated);
+        for (old, new) in [(root, other), (other, root)] {
+            let mut job = ReceiptDiffJob::new(&arena, Some(old), new);
+            assert!(job.step(&mut Budget::new(1)).is_none());
+            assert_eq!(job.unmatched.len(), shift);
+            if shift <= Unmatched::LIMIT {
+                assert_eq!(job.unmatched.by_id.capacity(), 0);
+            }
+            let receipt = job.step(&mut Budget::new(32)).unwrap();
+            let mut scene = fresh_walk(&arena, old);
+            apply_receipt(&mut scene, &receipt).unwrap();
+            assert_eq!(scene, fresh_walk(&arena, new));
+        }
+    }
 }
 
 #[test]

@@ -2,6 +2,7 @@ package exact.android
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.fonts.Font
 import android.graphics.fonts.FontVariationAxis
 import android.graphics.text.PositionedGlyphs.NO_OVERRIDE
 import android.graphics.text.TextRunShaper
@@ -106,6 +107,23 @@ class Tier2Shaper(
         }
     }
 
+    private class Named(val font: Font, val weight: Float, val italic: Float, val faceKey: String, val name: String)
+
+    private val named = ArrayList<Named>()
+
+    /**
+     * What [glyphKey] gives for a font of a shaped run. `Font.getAxes` checks each axis with regular expressions, and
+     * every run has new objects for the same few fonts, which `equals` compares by what they stand for.
+     */
+    private fun nameOf(font: Font, weight: Float, italic: Float, faceKey: String): String {
+        val known = named.find { it.weight == weight && it.italic == italic && it.faceKey == faceKey && it.font == font }
+        if (known != null) return known.name
+        val name = glyphKey(faceKey, font.file?.absolutePath, font.ttcIndex, glyphAxes(font.axes, weight, italic))
+        if (named.size == 32) named.clear()
+        named += Named(font, weight, italic, faceKey, name)
+        return name
+    }
+
     /**
      * Shapes `context[targetStart .. targetStart + targetLen]` in context and
      * packs the result into the little-endian wire format read by
@@ -168,8 +186,7 @@ class Tier2Shaper(
                 if (i > 0 && font === shaped.getFont(i - 1) && wght == lastWeight && ital == lastItalic) {
                     gFaces[i] = gFaces[i - 1]
                 } else {
-                    val axes = glyphAxes(font.axes, wght, ital)
-                    gFaces[i] = internFace(glyphKey(faceKey, font.file?.absolutePath, font.ttcIndex, axes))
+                    gFaces[i] = internFace(nameOf(font, wght, ital, faceKey))
                     lastWeight = wght
                     lastItalic = ital
                 }

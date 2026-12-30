@@ -5,12 +5,20 @@ import QuartzCore
 // What the uniform renderer's pages ask of AppKit (LLP 1172.023.007 D11).
 
 typealias PlatformView = NSView
+typealias PlatformColour = NSColor
 /// Below every layer that has a `z-index`.
 let uniformDepth = -CGFloat(1 << 34)
 /// Whether a link that is not paused always fires. That of a covered window does not.
 let uniformLinkIsSteady = false
 /// For how many refreshes after a change AppKit still moves what is in a window.
 let uniformSettling = 2
+/// What says that a window shows other colours or pixels, as on another display.
+let uniformDisplayChange: Notification.Name? = NSWindow.didChangeBackingPropertiesNotification
+
+extension UniformPages {
+  /// A Mac app draws whether its windows are covered or not.
+  func watch() {}
+}
 
 @MainActor func uniformIsOpen(_ host: SessionView) -> Bool { !host.retired && host.layer != nil }
 
@@ -58,14 +66,14 @@ let uniformFont: UniformFont = { session, face, size in
 @MainActor func uniformOverhang(_ host: SessionView, _ id: UInt32, _ view: NSView)
   -> NSEdgeInsets?
 {
-  view is SceneScrollView ? NSEdgeInsets() : nil
+  uniformScroller(view) == nil ? nil : NSEdgeInsets()
 }
 
 /// The layer that a scroller moves with what it holds, and how far it has scrolled.
 @MainActor func uniformMoved(_ view: NSView) -> (CALayer, CGPoint)? {
-  guard let scroll = view as? SceneScrollView, let layer = scroll.flippedDoc.layer
+  guard let (clip, document) = uniformScroller(view), let layer = document.layer
   else { return nil }
-  let (to, at) = (scroll.contentView.bounds.origin, scroll.flippedDoc.frame.origin)
+  let (to, at) = (clip.bounds.origin, document.frame.origin)
   return (layer, CGPoint(x: to.x - at.x, y: to.y - at.y))
 }
 
@@ -76,17 +84,27 @@ let uniformFont: UniformFont = { session, face, size in
   nil
 }
 
-@MainActor func uniformLook(_ host: SessionView, _ view: NSView) -> UniformLook {
+@MainActor func uniformLook(_ host: SessionView, _ view: NSView, _ last: UniformLook?)
+  -> UniformLook
+{
+  let (appearance, window, dark) = (view.effectiveAppearance, view.window, host.isDarkAppearance)
+  let colour = window?.isOpaque == true ? window?.backgroundColor : nil
+  if let last, last.traits === appearance, last.window === window, last.dark == dark,
+    last.behind.first === colour
+  {
+    return last
+  }
   var ground: UInt32 = 0
-  if let window = view.window, window.isOpaque {
-    view.effectiveAppearance.performAsCurrentDrawingAppearance {
-      guard let colour = window.backgroundColor.usingColorSpace(.sRGB) else { return }
+  if let colour {
+    appearance.performAsCurrentDrawingAppearance {
+      guard let colour = colour.usingColorSpace(.sRGB) else { return }
       ground = uniformColour(colour.redComponent, colour.greenComponent, colour.blueComponent)
     }
   }
   return UniformLook(
-    scale: view.convertToBacking(NSSize(width: 1, height: 1)).width, dark: host.isDarkAppearance,
-    ground: ground)
+    scale: view.convertToBacking(NSSize(width: 1, height: 1)).width, dark: dark,
+    ground: ground, space: window?.colorSpace?.cgColorSpace, window: window, traits: appearance,
+    behind: colour.map { [$0] } ?? [])
 }
 
 /// Puts what the renderer has drawn in a view into pictures of its own, because AppKit's picture of the
@@ -102,20 +120,22 @@ let uniformFont: UniformFont = { session, face, size in
       CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID()
     else { continue }
     drawn.append((layer, contents))
-    layer.contents = uniformImage(contents as! IOSurfaceRef)
+    layer.contents = uniformImage(contents as! IOSurfaceRef, view.window?.colorSpace?.cgColorSpace)
   }
   return drawn
 }
 
-private func uniformImage(_ surface: IOSurfaceRef) -> CGImage? {
+/// `window` has the colours of a surface that does not say its own.
+private func uniformImage(_ surface: IOSurfaceRef, _ window: CGColorSpace?) -> CGImage? {
   IOSurfaceLock(surface, .readOnly, nil)
   defer { IOSurfaceUnlock(surface, .readOnly, nil) }
   let (rows, height) = (IOSurfaceGetBytesPerRow(surface), IOSurfaceGetHeight(surface))
   let bytes = Data(bytes: IOSurfaceGetBaseAddress(surface), count: rows * height)
   let info =
     CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-  guard let provider = CGDataProvider(data: bytes as CFData),
-    let space = CGColorSpace(name: CGColorSpace.sRGB)
+  let own = IOSurfaceCopyValue(surface, kIOSurfaceColorSpace)
+    .flatMap { CGColorSpace(propertyListPlist: $0) }
+  guard let provider = CGDataProvider(data: bytes as CFData), let space = own ?? window
   else { return nil }
   return CGImage(
     width: IOSurfaceGetWidth(surface), height: height, bitsPerComponent: 8, bitsPerPixel: 32,

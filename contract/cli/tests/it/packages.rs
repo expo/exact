@@ -1,33 +1,12 @@
 //! LLP 1091 D8/D9: `exact:` built-ins and packages through `node_modules`.
 
+use crate::folder::Folder;
 #[cfg(unix)]
 use std::path::Path;
-use std::path::PathBuf;
-
-struct Dir(PathBuf);
-impl Dir {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("exact-pkg-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-    fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, source).unwrap();
-        path
-    }
-}
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn exact_motion_gives_every_file_one_activity_timeline() {
-    let dir = Dir::new("builtin");
+    let dir = Folder::new();
     dir.write(
         "spinner.contract",
         "use Activity from \"exact:motion\"\nkeyframes spin\n  to rotate=\"360deg\"\ncomponent Spinner\n  view\n    view animation=\"spin 1s infinite\" animation-timeline=Activity\n",
@@ -51,7 +30,7 @@ fn exact_motion_gives_every_file_one_activity_timeline() {
     assert!(e.message.contains("`exact:motion`"), "{}", e.message);
 }
 
-fn library(dir: &Dir, at: &str, package_json: &str) {
+fn library(dir: &Folder, at: &str, package_json: &str) {
     dir.write(&format!("{at}/package.json"), package_json);
     dir.write(
         &format!("{at}/src/card.contract"),
@@ -69,7 +48,7 @@ fn library(dir: &Dir, at: &str, package_json: &str) {
 
 #[test]
 fn a_package_is_found_through_node_modules_and_mapped_through_its_exports() {
-    let dir = Dir::new("exports");
+    let dir = Folder::new();
     library(
         &dir,
         "app/node_modules/@acme/ui",
@@ -106,7 +85,7 @@ fn a_package_is_found_through_node_modules_and_mapped_through_its_exports() {
         "{}",
         e.message
     );
-    std::fs::remove_file(dir.0.join("app/package.json")).unwrap();
+    std::fs::remove_file(dir.join("app/package.json")).unwrap();
     // A workspace's own package, as exact3's root declares `@exact/reading`.
     dir.write(
         "package.json",
@@ -134,10 +113,10 @@ fn a_package_is_found_through_node_modules_and_mapped_through_its_exports() {
 fn a_linked_local_library_outside_the_app_resolves_and_stays_inside_itself() {
     // `"@me/ui": "file:../ui"` installs a link; the package's files are its
     // own root, outside the app, and its `..` may not leave it.
-    let dir = Dir::new("linked");
+    let dir = Folder::new();
     library(&dir, "ui", r#"{"name":"@me/ui","version":"0.1.0"}"#);
-    std::fs::create_dir_all(dir.0.join("app/node_modules/@me")).unwrap();
-    std::os::unix::fs::symlink(dir.0.join("ui"), dir.0.join("app/node_modules/@me/ui")).unwrap();
+    std::fs::create_dir_all(dir.join("app/node_modules/@me")).unwrap();
+    std::os::unix::fs::symlink(dir.join("ui"), dir.join("app/node_modules/@me/ui")).unwrap();
     let root = dir.write(
         "app/app.contract",
         "use Card from \"@me/ui\"\ncomponent App\n  view\n    Card()\n",
@@ -148,7 +127,7 @@ fn a_linked_local_library_outside_the_app_resolves_and_stays_inside_itself() {
     let files: Vec<_> = graph
         .sources
         .iter()
-        .map(|s| s.path.strip_prefix(&dir.0).unwrap_or(&s.path).to_path_buf())
+        .map(|s| s.path.strip_prefix(&dir).unwrap_or(&s.path).to_path_buf())
         .collect();
     assert_eq!(
         files,
@@ -167,8 +146,8 @@ fn a_linked_local_library_outside_the_app_resolves_and_stays_inside_itself() {
             manifest,
         } => {
             assert_eq!((name.as_str(), version.as_str()), ("@me/ui", "0.1.0"));
-            assert_eq!(root, &dir.0.join("ui"));
-            assert_eq!(manifest, &dir.0.join("ui/package.json"));
+            assert_eq!(root, &dir.join("ui"));
+            assert_eq!(manifest, &dir.join("ui/package.json"));
         }
         other => panic!("{other:?}"),
     }
@@ -192,7 +171,7 @@ fn a_linked_local_library_outside_the_app_resolves_and_stays_inside_itself() {
 
 #[test]
 fn an_app_file_may_use_dot_dot_inside_the_app() {
-    let dir = Dir::new("dotdot");
+    let dir = Folder::new();
     dir.write(
         "lib/row.contract",
         "component Row\n  view\n    text \"r\"\n",
@@ -213,9 +192,9 @@ fn an_app_file_may_use_dot_dot_inside_the_app() {
 fn a_file_install_of_linked_files_is_the_library_where_its_files_are() {
     // Bun installs `"file:../ui"` as a directory of per-file links: the
     // package is found where the files really are, as Node's realpath does.
-    let dir = Dir::new("file-install");
+    let dir = Folder::new();
     library(&dir, "ui", r#"{"name":"@me/ui","version":"0.2.0"}"#);
-    let installed = dir.0.join("app/node_modules/@me/ui");
+    let installed = dir.join("app/node_modules/@me/ui");
     for file in [
         "package.json",
         "index.contract",
@@ -224,7 +203,7 @@ fn a_file_install_of_linked_files_is_the_library_where_its_files_are() {
     ] {
         let at = installed.join(file);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(dir.0.join("ui").join(file), at).unwrap();
+        std::os::unix::fs::symlink(dir.join("ui").join(file), at).unwrap();
     }
     let root = dir.write(
         "app/app.contract",
@@ -233,7 +212,7 @@ fn a_file_install_of_linked_files_is_the_library_where_its_files_are() {
     contract::compile_path(&root).unwrap();
     let graph = contract::source_graph(&root);
     match &graph.sources[1].origin {
-        contract::Origin::Package { root, .. } => assert_eq!(root, &dir.0.join("ui")),
+        contract::Origin::Package { root, .. } => assert_eq!(root, &dir.join("ui")),
         other => panic!("{other:?}"),
     }
 }
@@ -267,7 +246,7 @@ fn under(k: &crate::exact_runner::Kernel, root: u32) -> Vec<crate::exact_runner:
 fn exact_content_draws_a_hero_bars_an_empty_state_and_rows() {
     use crate::exact_runner::Offer;
     use exact_kernel_style::{NodeType, PropId};
-    let dir = Dir::new("content");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         r#"use SummaryCard, StatBar, EmptyState, RowText from "exact:content"
@@ -438,7 +417,7 @@ component App
 #[test]
 fn summary_card_symbol_follows_its_label_through_dynamic_type() {
     use exact_kernel_style::{Dimension, NodeType, RowValue, StyleId};
-    let dir = Dir::new("summary-symbol");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         r#"use SummaryCard from "exact:content"
@@ -496,7 +475,7 @@ component App
 fn row_text_straight_in_a_section_is_the_row_with_its_value_trailing() {
     use crate::exact_runner::Offer;
     use exact_kernel_style::{NodeType, PropId};
-    let dir = Dir::new("row-text-section");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         r#"use RowText from "exact:content"
@@ -572,7 +551,7 @@ component App
 /// warning names it at the call, and one in place of the list is quiet.
 #[test]
 fn an_empty_state_inside_a_list_is_named() {
-    let dir = Dir::new("empty-in-list");
+    let dir = Folder::new();
     let app = |body: &str| {
         format!("use EmptyState from \"exact:content\"\ncomponent App\n  state items = [\"a\"]\n  view\n    column\n{body}")
     };
@@ -596,7 +575,7 @@ fn an_empty_state_inside_a_list_is_named() {
 /// one above the list or in a card-less first section is quiet.
 #[test]
 fn a_summary_card_in_a_grouped_section_is_named() {
-    let dir = Dir::new("summary-in-list");
+    let dir = Folder::new();
     let warned = |body: &str| {
         let src = format!(
             "use SummaryCard from \"exact:content\"\ncomponent App\n  view\n    column\n{body}"
@@ -629,7 +608,7 @@ fn a_summary_card_in_a_grouped_section_is_named() {
 fn a_stat_bar_puts_its_value_under_its_label_when_both_do_not_fit() {
     use crate::exact_runner::Offer;
     use exact_kernel_style::{NodeType, PropId};
-    let dir = Dir::new("content-stat-wrap");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         r#"use StatBar from "exact:content"
@@ -690,7 +669,7 @@ component App
 fn row_text_puts_its_value_under_its_title_when_both_do_not_fit() {
     use crate::exact_runner::Offer;
     use exact_kernel_style::{NodeType, PropId};
-    let dir = Dir::new("content-row-wrap");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         r#"use RowText from "exact:content"
@@ -797,7 +776,7 @@ fn exact_content_draws_a_ring_and_state_as_a_second_colour() {
     use crate::exact_runner::Offer;
     use exact_kernel_style::style::roles::role;
     use exact_kernel_style::{ColorValue, NodeType, PropId, TextOverflow};
-    let dir = Dir::new("content-state");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         r#"use SummaryCard, StatBar, RingProgress, DoneMark from "exact:content"
@@ -985,7 +964,7 @@ fn exact_content_draws_round_buttons_and_answer_tiles() {
     use crate::exact_runner::Offer;
     use exact_kernel_style::style::roles::role;
     use exact_kernel_style::{ColorValue, NodeType, PropId, PropValue, StyleId};
-    let dir = Dir::new("content-controls");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         r#"use RoundButton, AnswerTile from "exact:content"
@@ -1151,7 +1130,7 @@ fn exact_content_draws_a_status_badge() {
     use crate::exact_runner::{Kernel, NodeRef, Offer};
     use exact_kernel_style::style::roles::role;
     use exact_kernel_style::{Color, ColorValue, NodeType, PropId};
-    let dir = Dir::new("content-badge");
+    let dir = Folder::new();
     dir.write(
         "app.forma",
         "forma brand
@@ -1337,7 +1316,7 @@ component App
 fn a_summary_card_shows_on_a_plain_page_and_on_a_grouped_one_in_either_scheme() {
     use exact_kernel_style::style::roles::role;
     use exact_kernel_style::ColorValue;
-    let dir = Dir::new("card-surface");
+    let dir = Folder::new();
     let root = dir.write(
         "app.contract",
         r#"use SummaryCard from "exact:content"

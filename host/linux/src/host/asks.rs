@@ -39,6 +39,11 @@ pub struct Told {
 }
 
 impl Told {
+    /// Whether the person pressed a link, which lets the action do what a press can.
+    pub(crate) fn pressed(&self) -> bool {
+        self.event == EventKind::Navigate
+    }
+
     /// Give it to the action of the `iframe`, if that still shows this source.
     pub(crate) fn report<
         const DATA: bool,

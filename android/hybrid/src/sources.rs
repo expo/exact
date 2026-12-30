@@ -3,6 +3,7 @@ use crate::{BootInputs, Session};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, Engine, Reply, Ticket, Verdict};
 use std::collections::{btree_map::Entry, BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
 #[cfg(feature = "ibex-carrier")]
@@ -11,14 +12,47 @@ compile_error!("only one carrier may drain app sources");
 pub type SourceResult = Result<Vec<u8>, CallFailure>;
 pub type SourceWake = Arc<dyn Fn() + Send + Sync>;
 pub type SourceProvider = Box<dyn FnMut(&mut dyn SourceSession, u64)>;
+#[cfg(not(exact_query_files))]
 pub type SourceFactory = fn(SourceWake) -> SourceProvider;
+#[cfg(exact_query_files)]
+pub type SourceFactory = Box<dyn FnOnce(SourceWake) -> SourceProvider>;
+#[cfg(exact_query_files)]
+pub type SourceRegistration = (
+    &'static [&'static str],
+    fn(SourceWake, [String; 2]) -> SourceProvider,
+);
+#[cfg(not(exact_query_files))]
 pub type SourceRegistration = (&'static [&'static str], SourceFactory);
+
+/// Use the same roots as AppFiles.forApp for images, media and uploads.
+#[cfg(any(test, exact_query_files))]
+pub fn query_files(
+    grants: &'static str,
+    folders: [String; 2],
+    other: impl exact_engine_carrier::SourceHost + Send + 'static,
+) -> exact_engine_carrier::Files {
+    use exact_engine_carrier::{Files, Folders};
+    let [data, cache] = folders.map(std::path::PathBuf::from);
+    Files::new(Box::new(other), move || {
+        if !data.is_absolute() || !cache.is_absolute() {
+            return Err("Android could not open the app's folders".into());
+        }
+        Ok(Folders {
+            grants: grants.into(),
+            data: data.join("data"),
+            cache: cache.join("cache"),
+            tmp: cache.join("tmp"),
+        })
+    })
+}
 
 pub trait SourceSession {
     /// Release calls in issue order after servicing transport at the host's current time.
     fn take_source_calls(&mut self, now_ms: u64) -> Vec<Call<Capability>>;
     /// Drain revoked tickets once, excluding cancellations already returned by complete_source.
     fn take_source_cancels(&mut self) -> Vec<Ticket>;
+    /// Read every mounted resource of the app's data source again.
+    fn reread_sources(&mut self);
     /// A registered provider can answer a call only on a later turn.
     fn complete_source(&mut self, cap: &Capability, result: SourceResult, now_ms: u64) -> Verdict;
 }
@@ -32,9 +66,9 @@ pub trait SourceSession {
 /// each result before calling `wake()` and stop the worker on drop.
 #[macro_export]
 macro_rules! register_rust_sources {
-    ($names:expr, $factory:expr) => {
+    ($names:expr, $factory:expr $(, $folders:ident)?) => {
         fn exact_android_source_factory() -> $crate::SourceRegistration {
-            (&$names, |wake| Box::new(($factory)(wake)))
+            (&$names, |wake $(, $folders)?| Box::new(($factory)(wake $(, $folders)?)))
         }
         $crate::__exact_android_launchers!(exact_android_source_factory);
     };
@@ -70,7 +104,10 @@ impl BootInputs<'_> {
         mut self,
         (names, factory): SourceRegistration,
         wake: SourceWake,
+        #[cfg(exact_query_files)] folders: [String; 2],
     ) -> Self {
+        #[cfg(exact_query_files)]
+        let factory: SourceFactory = Box::new(move |wake| factory(wake, folders));
         self.rust_sources = names;
         self.source_provider = Some((wake, factory));
         self
@@ -92,24 +129,45 @@ pub(crate) fn start_provider(
 
 /// Keep the source on one worker. Only the session owner sees capabilities and
 /// queued calls, so a page change can withdraw work before it reaches the worker.
-pub fn query_worker<F>(wake: SourceWake, open: fn() -> F) -> impl FnMut(&mut dyn SourceSession, u64)
+/// `open` gets a wake that asks the session to read its live queries again.
+pub fn query_worker<F>(
+    wake: SourceWake,
+    open: impl FnOnce(SourceWake) -> F + Send + 'static,
+) -> impl FnMut(&mut dyn SourceSession, u64)
 where
-    F: FnMut(&str, &[u8]) -> Reply + 'static,
+    F: FnMut(&str, &[u8], &dyn Fn() -> bool) -> Reply + 'static,
 {
     let (send, jobs) = mpsc::channel::<(String, Vec<u8>)>();
     let (done, replies) = mpsc::channel();
     let notify = wake.clone();
+    let woken = Arc::new(AtomicBool::new(false));
+    let reread: SourceWake = {
+        let (wake, woken) = (wake.clone(), woken.clone());
+        Arc::new(move || {
+            woken.store(true, Ordering::Release);
+            wake();
+        })
+    };
     let unavailable = || {
         Err(CallFailure::new(
             exact_engine_api::CallFailureKind::Unavailable,
             "Rust query worker unavailable",
         ))
     };
+    // Only one call can be in flight. Reset this flag only after its reply,
+    // so a cancelled call cannot take the next call's permission to write.
+    let live = Arc::new(AtomicBool::new(false));
+    let owner = Arc::downgrade(&live);
     let worker = std::thread::Builder::new().spawn(move || {
-        let mut source = None;
+        let waits = || {
+            owner
+                .upgrade()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+        };
+        let mut source = std::cell::LazyCell::new(move || open(reread));
         for (name, args) in jobs {
             let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                source.get_or_insert_with(open)(&name, &args)
+                source(&name, &args, &waits)
             }));
             let result = match answer {
                 Ok(Reply::Called(result)) => result,
@@ -137,12 +195,24 @@ where
         }
         let revoked = session.take_source_cancels();
         if !revoked.is_empty() {
+            if let Some(cap) = &active {
+                if revoked.contains(&cap.ticket()) {
+                    live.store(false, Ordering::Release);
+                }
+            }
             pending.retain(|call| !revoked.contains(&call.capability.ticket()));
         }
         pending.extend(session.take_source_calls(now));
+        // Wait until no query is out, so that a source which wakes faster than it answers
+        // still gets its answers shown.
+        if active.is_none() && pending.is_empty() && woken.swap(false, Ordering::AcqRel) {
+            session.reread_sources();
+            pending.extend(session.take_source_calls(now));
+        }
         if active.is_none() {
             if let Some(call) = pending.pop_front() {
                 active = Some(call.capability);
+                live.store(true, Ordering::Release);
                 if worker.is_err() || send.send((call.source, call.args)).is_err() {
                     wake();
                 }
@@ -212,6 +282,10 @@ impl SourceSession for Session {
         calls
     }
 
+    fn reread_sources(&mut self) {
+        self.engine.refresh_app_sources();
+    }
+
     fn take_source_cancels(&mut self) -> Vec<Ticket> {
         self.drain_engine();
         self.source_calls
@@ -240,5 +314,39 @@ impl SourceSession for Session {
             self.pump_loader(now_ms);
         }
         verdict
+    }
+}
+
+#[test]
+fn file_grants_reach_only_the_selected_app_folders() {
+    use exact_data_seam::{storage, Outcome};
+    use exact_engine_carrier::{Given, Need, Nothing, SourceHost};
+    let app = tempfile::tempdir().unwrap();
+    let roots = ["files", "cache"].map(|dir| app.path().join(dir).display().to_string());
+    let mut host = query_files(
+        "fs.write app:/data/notes\nfs.write app:/cache\nfs.write app:/tmp",
+        roots,
+        Nothing,
+    );
+    let mut write = |path: &str| {
+        let request = storage::request("fs.writeFile", &[("path", path), ("text", path)]);
+        let need = Need::Storage(String::from_utf8(request.storage.unwrap()).unwrap());
+        let Given::Stored(result) = host.give(need) else {
+            panic!()
+        };
+        storage::response(Outcome::Storage(result.into_bytes()))
+    };
+    assert!(write("app:/data/private").is_err());
+    assert!(write("app:/tmp/../private").is_err());
+    for (path, file) in [
+        ("app:/data/notes", "files/data/notes"),
+        ("app:/cache/photo", "cache/cache/photo"),
+        ("app:/tmp/draft", "cache/tmp/draft"),
+    ] {
+        write(path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(app.path().join(file)).unwrap(),
+            path
+        );
     }
 }

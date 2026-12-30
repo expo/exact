@@ -1,5 +1,15 @@
 [package]
 name = "exact-gpu-device"
+# Add new suites to tests/all.rs. Keep suites with short wall-clock limits separate.
+autotests = false
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "pacing"
+path = "tests/pacing.rs"

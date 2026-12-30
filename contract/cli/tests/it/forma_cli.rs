@@ -1,15 +1,14 @@
 //! `contract forma check | eval | ir` (LLP 1121 D2): an app's design on its
 //! own, found where the compiler finds it.
 
+use crate::folder::Folder;
 use std::path::Path;
 use std::process::{Command, Output};
 
 const DESIGN: &str = "forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  surface.card = light-dark(#ffffff, #000000)\n    when dark-style=dim: light-dark(#ffffff, #15202b)\n  brand = #c8102e\n";
 
-fn app(tag: &str, design: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("contract-forma-cli-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn app(design: &str) -> Folder {
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"a\" background-color=\"surface.card\"\n",
@@ -45,7 +44,7 @@ fn import_css(dir: &Path, stylesheet: &str) -> Output {
 
 #[test]
 fn a_manifest_names_its_design_file() {
-    let dir = app("named-design", DESIGN);
+    let dir = app(DESIGN);
     std::fs::rename(dir.join("app.forma"), dir.join("look.design")).unwrap();
     std::fs::write(
         dir.join("app.json"),
@@ -55,7 +54,6 @@ fn a_manifest_names_its_design_file() {
     contract::compile_path(&dir.join("app.contract")).unwrap();
     let (ok, _, error) = contract(&["forma", "check", dir.to_str().unwrap()]);
     assert!(ok, "{error}");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -77,10 +75,7 @@ fn usage_lists_every_binding_language() {
 
 #[test]
 fn family_stack_check_and_css_import_report_the_refused_value() {
-    let dir = app(
-        "family-stack",
-        "forma t\n\ntheme\n  family.text = \"Comic Sans MS\", cursive\n",
-    );
+    let dir = app("forma t\n\ntheme\n  family.text = \"Comic Sans MS\", cursive\n");
     let at = dir.to_str().unwrap();
     let (ok, _, error) = contract(&["forma", "check", at]);
     assert!(!ok && error.contains("app.forma:4:17:"), "{error}");
@@ -105,12 +100,11 @@ fn family_stack_check_and_css_import_report_the_refused_value() {
         report.contains("--hand") && report.contains("cursive") && report.contains("--empty"),
         "{report}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_refused_dark_scope_does_not_create_a_design() {
-    let dir = app("css-scope", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.forma");
     std::fs::remove_file(&file).unwrap();
     let output = import_css(&dir, ":root { --ink: #111111; } .dark { --ink: #eeeeee; }");
@@ -136,12 +130,11 @@ fn a_refused_dark_scope_does_not_create_a_design() {
         written.contains("ink = light-dark(#111111, #eeeeee)"),
         "{written}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn check_eval_and_ir_read_the_apps_design() {
-    let dir = app("ok", DESIGN);
+    let dir = app(DESIGN);
     let at = dir.to_str().unwrap();
     let (ok, out, _) = contract(&["forma", "check", at]);
     assert!(
@@ -170,12 +163,95 @@ fn check_eval_and_ir_read_the_apps_design() {
         ok && out.contains("\"format\": 1") && out.contains("\"tuples\": 2"),
         "{out}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn eval_json_resolves_the_selected_mode_without_rounding_colors() {
+    let dir = app(&format!(
+        "{DESIGN}  ink = color(srgb 0.123456 0 0 / 0.25)\n  neutral = oklch(from #808080 l calc(c - 0.2) 40)\n  leaf = hsl(120 50% 50% / 0.5)\n  vast = lab(100 1e300 -1e300)\n  text.primary = CanvasText\n  space: length = 2.5px\n  caption: type = 400 14px/1.2\n  shade: box-shadow = 0 1px 2px surface.card\nicons\n  icon.home = icon(sf \"house\")\n"
+    ));
+    let at = dir.to_str().unwrap();
+    let (ok, out, err) = contract(&["forma", "eval", "--json", at, "--mode", "dark-style=dim"]);
+    assert!(ok, "{err}");
+    let tokens: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let pair = &tokens["ink"]["rgba"];
+    assert_eq!(pair[0], pair[1]);
+    assert!((pair[0][0].as_f64().unwrap() - 0.123456).abs() < 1e-10);
+    assert_eq!(pair[0][3], 0.25);
+    // A negative chroma is gray, as its fallback and every host have it.
+    let gray = &tokens["neutral"];
+    for channel in 0..3 {
+        let rgba = gray["rgba"][0][channel].as_f64().unwrap();
+        assert!((rgba - 128.0 / 255.0).abs() < 1e-3, "{gray}");
+    }
+    assert_eq!(gray["fallback"][0], "#808080ff");
+    // The channels Forma mixes, not the bytes of `css`.
+    let leaf = &tokens["leaf"];
+    assert_eq!(leaf["css"], "#40bf4080");
+    for (channel, want) in [0.25, 0.75, 0.25, 0.5].into_iter().enumerate() {
+        let rgba = leaf["rgba"][0][channel].as_f64().unwrap();
+        assert!((rgba - want).abs() < 1e-10, "{leaf}");
+    }
+    // Channels that overflow are still numbers, and agree with the fallback.
+    let vast = &tokens["vast"];
+    assert_eq!(vast["fallback"][0], "#0000ffff");
+    for (channel, want) in [0.0, 0.0, 1.0, 1.0].into_iter().enumerate() {
+        let rgba = vast["rgba"][0][channel].as_f64();
+        assert!(rgba.is_some_and(|v| (v - want).abs() < 1e-10), "{vast}");
+    }
+    // The host picks a role's color, so it has only a fallback.
+    let label = &tokens["text.primary"];
+    assert!(
+        label["fallback"][0].is_string() && label.get("rgba").is_none(),
+        "{label}"
+    );
+    assert_eq!(tokens["surface.card"]["fallback"][1], "#15202bff");
+    assert_eq!(tokens["space"]["px"], 2.5);
+    assert_eq!(tokens["caption"]["font-size"], "14px");
+    assert_eq!(
+        tokens["shade"]["fallback"],
+        "0px 1px 2px light-dark(#ffffffff, #15202bff)"
+    );
+    assert_eq!(tokens["icon.home"]["sf"], "house");
+    assert!(!contract(&["forma", "eval", at, "--json", "--json"]).0);
+    assert!(contract(&["--help"])
+        .1
+        .contains("[--mode <axis>=<value>] [--json]"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A warning about a component's parameter names the file that declares it.
+#[test]
+fn check_and_json_warnings_name_the_declaring_file() {
+    let dir = app("forma t\n");
+    std::fs::write(
+        dir.join("app.contract"),
+        "component Card\n  params\n    title: type = \"700 17px\"\n  view\n    text \"a\" font=\"param.title\"\n\ncomponent App\n  view\n    Card()\n",
+    )
+    .unwrap();
+    let at = dir.to_str().unwrap();
+    for args in [
+        &["forma", "check", at][..],
+        &["forma", "eval", at, "--json"],
+    ] {
+        let (ok, out, err) = contract(args);
+        assert!(ok, "{err}");
+        assert!(
+            err.starts_with("app.contract:3:")
+                && err.contains("forma-type-fixed: `app.contract#Card.title`"),
+            "{err}"
+        );
+        assert!(!out.contains("forma-type-fixed"), "{out}");
+    }
+    // A refused mode prints its refusal alone.
+    let (ok, _, err) = contract(&["forma", "eval", at, "--json", "--mode", "size=big"]);
+    assert!(!ok && err.starts_with("contract forma eval:"), "{err}");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn fmt_writes_the_layout_and_check_writes_nothing() {
-    let dir = app("fmt", "forma t\ntheme\n    ink=#000000\n");
+    let dir = app("forma t\ntheme\n    ink=#000000\n");
     let at = dir.to_str().unwrap();
     let file = dir.join("app.forma");
     let (ok, _, err) = contract(&["forma", "fmt", "--check", at]);
@@ -192,23 +268,21 @@ fn fmt_writes_the_layout_and_check_writes_nothing() {
     );
     let (ok, _, _) = contract(&["forma", "fmt", at, "--check"]);
     assert!(ok);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_refusal_names_its_line_and_a_mode_is_axis_equals_value() {
-    let dir = app("bad", "forma t\n\ntheme\n  a = #zzz\n");
+    let dir = app("forma t\n\ntheme\n  a = #zzz\n");
     let (ok, _, err) = contract(&["forma", "check", dir.to_str().unwrap()]);
     assert!(!ok && err.contains("app.forma:4:7: forma-kind:"), "{err}");
     // What the compiler refuses of a design beyond the crate's check.
-    let words = app("words", "forma t\n\ntheme\n  top = #000000\n");
+    let words = app("forma t\n\ntheme\n  top = #000000\n");
     let (ok, _, err) = contract(&["forma", "check", words.to_str().unwrap()]);
     assert!(
         !ok && err.contains("app.forma:4:3: lower-theme-name:"),
         "{err}"
     );
-    let _ = std::fs::remove_dir_all(&words);
-    let good = app("mode", DESIGN);
+    let good = app(DESIGN);
     let at = good.to_str().unwrap();
     for modes in [
         "dark-style:dim",
@@ -218,10 +292,8 @@ fn a_refusal_names_its_line_and_a_mode_is_axis_equals_value() {
         let (ok, _, err) = contract(&["forma", "eval", at, "--mode", modes]);
         assert!(!ok && err.contains("contract forma eval"), "{modes}: {err}");
     }
-    let (ok, _, err) = contract(&["forma", "check", std::env::temp_dir().to_str().unwrap()]);
+    let (ok, _, err) = contract(&["forma", "check", Folder::new().to_str().unwrap()]);
     assert!(!ok && err.contains("has no design"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&good);
 }
 
 /// An importer's whole transaction, every offer accepted, compiles: the
@@ -255,7 +327,7 @@ fn a_shadcn_import_with_every_offer_accepted_compiles() {
         let mut ops = import.ops.clone();
         ops.extend(import.offers.iter().flat_map(|o| o.ops.clone()));
         let design = exact_forma::apply_all(before, &ops, &vocab).unwrap().text;
-        let dir = app(&file.replace('.', "-"), &design);
+        let dir = app(&design);
         std::fs::write(
             dir.join("app.contract"),
             "component App\n  view\n    text \"a\" color=\"shadcn.primary\" background-color=\"shadcn.background\"\n",
@@ -291,7 +363,7 @@ fn a_design_role_a_shadcn_import_makes_vary_is_named_and_refused() {
     let design = exact_forma::apply_all(before, &import.ops, &vocab)
         .unwrap()
         .text;
-    let dir = app("bound-role", &design);
+    let dir = app(&design);
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"a\" color=\"shadcn.primary\"\n",
@@ -318,7 +390,7 @@ fn an_astryx_import_with_every_offer_accepted_compiles() {
     ops.extend(import.offers.iter().flat_map(|o| o.ops.clone()));
     let design = exact_forma::apply_all(empty, &ops, &vocab).unwrap().text;
     assert!(design.contains("AccentColor = astryx.accent"), "{design}");
-    let dir = app("astryx", &design);
+    let dir = app(&design);
     std::fs::write(
         dir.join("app.contract"),
         "component App\n  view\n    text \"a\" color=\"astryx.accent\"\n",
@@ -336,7 +408,7 @@ fn an_astryx_import_with_every_offer_accepted_compiles() {
 fn an_icon_alias_reads_without_params() {
     let design =
         format!("{DESIGN}\nicons\n  icon.house = icon(sf \"house\")\n  icon.home = icon.house\n");
-    let dir = app("alias", &design);
+    let dir = app(&design);
     let at = dir.to_str().unwrap();
     for verb in [
         &["forma", "check", at][..],
@@ -346,5 +418,4 @@ fn an_icon_alias_reads_without_params() {
         let (ok, _, err) = contract(verb);
         assert!(ok, "{verb:?}: {err}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

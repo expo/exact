@@ -50,6 +50,7 @@ pub enum AppleDeviceEvent {
         name: String,
         down: bool,
     },
+    Shake(u32),
     PadLeft {
         pad: u32,
     },
@@ -563,7 +564,8 @@ impl<S: WorldSurface> HostedWorld<S> {
                         self.give(kind);
                     }
                     // This adapter has no device bindings. Only RenderedWorld opts in.
-                    AppleDeviceEvent::PadLeft { .. }
+                    AppleDeviceEvent::Shake(_)
+                    | AppleDeviceEvent::PadLeft { .. }
                     | AppleDeviceEvent::PadButton { .. }
                     | AppleDeviceEvent::PadAxis { .. } => {}
                     #[cfg(feature = "surface")]

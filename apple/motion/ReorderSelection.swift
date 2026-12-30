@@ -3,7 +3,9 @@ import QuartzCore
 /// Show the selected rows that move with the held one as layers of its `lift`, and return the
 /// rows to hide beneath them. A row keeps its layer when it leaves the window.
 @MainActor
-func selectedRows(_ session: GestureSessionHost, on lift: CALayer, in host: SessionView)
+func selectedRows(
+  _ session: GestureSessionHost, on lift: CALayer, in host: SessionView, list: UInt32
+)
   -> [UInt32]
 {
   var rows: [(name: String, row: UInt32, y: Double)] = []
@@ -13,6 +15,7 @@ func selectedRows(_ session: GestureSessionHost, on lift: CALayer, in host: Sess
         .append((String(id >> 32), UInt32(truncatingIfNeeded: id), y))
     }
   }
+  let across = host.reorderAxis(list).across
   let old = lift.sublayers ?? []
   let shadow = CGMutablePath()
   shadow.addRect(lift.bounds)
@@ -23,7 +26,7 @@ func selectedRows(_ session: GestureSessionHost, on lift: CALayer, in host: Sess
       layer.name = name
       lift.addSublayer(layer)
     }
-    layer.frame.origin = CGPoint(x: 0, y: y)
+    layer.frame.origin = across ? CGPoint(x: y, y: 0) : CGPoint(x: 0, y: y)
     shadow.addRect(layer.frame)
   }
   for layer in old where !rows.contains(where: { $0.name == layer.name }) {

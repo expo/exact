@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::dynamic_colours;
 #[cfg(exact_native)]
 use crate::{fields::uses_insets, material};
-use crate::{Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC, MAX_SCENE_DEPTH};
+use crate::{Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC};
 
 use bytes::{push_f32, push_floats, push_ids, push_records, push_row_str, push_u16};
 pub(crate) use bytes::{push_str, push_u32};
@@ -27,6 +27,47 @@ pub use positions::POSN_MAGIC;
 use whole::update_inert;
 
 pub use wire::*;
+
+/// A computed filter can contain entries that the compiler would reject in a literal.
+#[cfg(all(exact_native, exact_file_input))]
+fn file_accept(list: &str) -> String {
+    filtered_accept(list, |_warning| {
+        #[cfg(any(test, exact_android_diagnostics))]
+        crate::log_warning(Some(_warning));
+    })
+}
+
+#[cfg(all(test, exact_native, exact_file_input))]
+#[test]
+fn invalid_accept_entries_are_named_in_android_warnings() {
+    let mut warnings = Vec::new();
+    let list = filtered_accept("bad, .csv, x\0y", |line| warnings.push(line));
+    assert_eq!(list, ".csv");
+    assert_eq!(
+        warnings,
+        [
+            "A file input ignores `bad` in `accept`.",
+            "A file input ignores `x�y` in `accept`.",
+        ]
+    );
+}
+
+#[cfg(all(exact_native, exact_file_input))]
+fn filtered_accept(list: &str, mut warn: impl FnMut(String)) -> String {
+    list.split(',')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .filter(|token| {
+            let valid = exact_schema::control::file_filter(token);
+            if cfg!(any(test, exact_android_diagnostics)) && !valid {
+                let token = token.replace('\0', "�");
+                warn(format!("A file input ignores `{token}` in `accept`."));
+            }
+            valid
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
 
 impl Session {
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
@@ -779,6 +820,15 @@ impl Session {
         #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
         self.encode_leaving(whole, &mut buf);
 
+        #[cfg(exact_motion_results)]
+        if !self.awaited.is_empty() {
+            push_u32(&mut buf, crate::AWAITED_MAGIC);
+            push_u32(&mut buf, self.awaited.len() as u32);
+            for &(ticket, node) in &self.awaited {
+                push_u32(&mut buf, ticket);
+                push_u32(&mut buf, node);
+            }
+        }
         push_ids(&mut buf, &self.roots);
         push_ids(&mut buf, removed);
         push_ids(&mut buf, renewed);
@@ -1009,6 +1059,14 @@ impl Session {
                 let chosen = None::<String>;
                 match chosen {
                     Some(title) => push_str(&mut buf, &title),
+                    #[cfg(all(exact_native, exact_file_input))]
+                    None if n.kind == Kind::File as u32 => {
+                        let list = self
+                            .snapshot
+                            .row::<Text>(id)
+                            .map_or("", |(_, s)| s.as_str());
+                        push_str(&mut buf, &file_accept(list));
+                    }
                     None => push_row_str(&mut buf, self.snapshot.row::<Text>(id)),
                 }
             }
@@ -1196,6 +1254,31 @@ impl Session {
         push_records(&mut buf, AX_VALUE_TAIL_MAGIC, &valued_entries);
         #[cfg(all(exact_native, any(exact_material_backdrop, not(target_os = "android"))))]
         push_records(&mut buf, u32::from_le_bytes(*b"BLUR"), &backdrops);
+        #[cfg(all(exact_native, exact_android_file_drops))]
+        if whole
+            || !removed.is_empty()
+            || _rev.is_some_and(|r| {
+                !r.drop_targets.is_empty()
+                    || r.removals
+                        .iter()
+                        .any(|row| row.table == Table::DropTarget as u32)
+            })
+        {
+            let targets = self.snapshot.rows::<exact_scene::DropTarget>();
+            push_u32(&mut buf, u32::from_le_bytes(*b"DROP"));
+            let count = buf.len();
+            push_u32(&mut buf, 0);
+            let mut total = 0u32;
+            for (row, value) in targets.values() {
+                let filter = &value[..row.type_end as usize];
+                if exact_core_plan::file_drop_filter(filter) {
+                    push_u32(&mut buf, row.node);
+                    push_str(&mut buf, filter);
+                    total += 1;
+                }
+            }
+            buf[count..count + 4].copy_from_slice(&total.to_le_bytes());
+        }
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]
         crate::tier2_text::encode_glyph_lines_tail(
             &mut buf,

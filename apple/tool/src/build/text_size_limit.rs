@@ -13,6 +13,17 @@ pub(super) fn emit(
     header: &mut String,
     swift: &mut String,
 ) {
+    if hooks.text_line_ink {
+        let ink = super::text_language::LINE_INK;
+        if images {
+            *header += &ink.replace("exact_", "exact_images_");
+            for name in ["revision_text_line_inks", "snapshot_text_line_ink"] {
+                *swift += &format!("let exact_{name} = exact_images_{name}\n");
+            }
+        } else {
+            header.push_str(ink);
+        }
+    }
     if hooks.inset_clip {
         emit_inset_clip(images, header, swift);
     }

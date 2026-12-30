@@ -145,6 +145,30 @@ component App:
 }
 
 #[test]
+fn a_route_request_keeps_its_input_when_a_fixed_answer_leaves() {
+    let source = r#"type Build = { version: string }
+routes nav:
+  home "/" Home
+component App:
+  resource build = exactDelivery() as shape Build
+  view:
+    column:
+      text build.version
+      outlet
+component Home:
+  state word = "hello"
+  resource echo = upper(word) as shape string
+  view:
+    text echo
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    assert_eq!(plan.visit_inputs[0].resource.0, 1);
+    delivery(&mut plan, &contract::Manifest::default(), true).unwrap();
+    assert_eq!(plan.resources.len(), 1);
+    assert_eq!(plan.visit_inputs[0].resource.0, 0);
+}
+
+#[test]
 #[ignore = "exports routed browser publications with an omitted first site"]
 fn baked_guard_browser_publications() {
     let temp = tempfile::tempdir().unwrap();
@@ -469,13 +493,15 @@ fn type_only_imports_reach_the_checker_without_becoming_browser_modules() {
         "import type {} from './types'; type Name = string",
     ] {
         let source = format!("{import};\nexport function greet(n: Name) {{ return n }}");
-        let (inputs, module) = esm::prepare(
+        let (inputs, module) = esm::prepare_with_direct(
             &root,
             &root.join("app.ts"),
             source.into_bytes(),
             &["greet".into()],
+            None,
             &plan,
             &mut |p| p.canonicalize(),
+            None,
             None,
         )
         .unwrap();
@@ -503,13 +529,15 @@ fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let prepare = |name: &str| {
         let source = format!("import {{v}} from '{name}';\nexport function greet() {{ return v }}");
-        esm::prepare(
+        esm::prepare_with_direct(
             &app,
             &app.join("app.ts"),
             source.into_bytes(),
             &["greet".into()],
+            None,
             &plan,
             &mut |p| p.canonicalize(),
+            None,
             None,
         )
         .map(|(inputs, _)| inputs.into_keys().collect::<Vec<_>>())

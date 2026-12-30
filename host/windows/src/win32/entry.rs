@@ -101,10 +101,7 @@ pub(super) fn publish<C: crate::Sources>(
         .load(std::sync::atomic::Ordering::Acquire);
     for (i, slot) in faces.iter_mut().take(C::INPUTS).enumerate() {
         let Some((mut face, _)) = display.input_face_at(i) else {
-            if C::INPUTS == 1 {
-                continue;
-            }
-            return Err("paired native inputs must remain in the display".into());
+            continue;
         };
         face.area = grid.rect(face.area);
         let since = display.view.entries[i].as_ref().map_or(0, |e| e.since);
@@ -140,6 +137,10 @@ pub(super) fn publish<C: crate::Sources>(
             .is_none()
     };
     if notify {
+        #[cfg(feature = "authored-tests")]
+        {
+            display.view.installs += 1;
+        }
         unsafe { PostMessageW(Some(HWND(handle as _)), INSTALL, WPARAM(0), LPARAM(0)) }
             .map_err(|e| e.to_string())?;
     }
@@ -298,11 +299,7 @@ impl Port {
             return Ok(false);
         };
         #[cfg(any(feature = "picker-result", feature = "paired-fields"))]
-        let eligible = self
-            .children
-            .slots
-            .get(1)
-            .is_some_and(|c| c.borrow().is_some())
+        let eligible = crate::field::paired(&self.children.slots)
             && matches!(VIRTUAL_KEY(msg.wParam as u16), VK_F | VK_F3 | VK_ESCAPE);
         #[cfg(feature = "picker-result")]
         let eligible = eligible
@@ -432,7 +429,7 @@ impl FieldHost for Port {
                 .find(|c| c.id == field)
                 .ok_or(E_UNEXPECTED)?;
             if (current != parent && current != control.hwnd)
-                || !control.replace_range(self, revision, &edit)?
+                || !control.replace_range(self, Some(revision), &edit)?
             {
                 return Ok(());
             }

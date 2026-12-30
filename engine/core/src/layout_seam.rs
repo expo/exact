@@ -22,10 +22,10 @@ mod kind;
 pub use crate::style_ir::modes::Modes;
 pub use kind::{
     form_control_size, measured_button_ordinal, measured_button_size, native_button_size,
-    LayoutKind,
+    LayoutKind, CHECKBOX_FACE, SELECT_FACE, SELECT_RTL_FACE,
 };
 mod output;
-pub use output::{Extended, LayoutOutput, ScrollPort};
+pub use output::{Extended, LayoutOutput, ScrollPort, FIELD_MARGINS};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
@@ -55,6 +55,10 @@ pub use driver::{
     LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds, BASELINE_NOT_KNOWN,
 };
 pub use session::SessionInputs;
+
+/// Supplied by the embedded host so the layout driver's vtable need not retain sizing code.
+pub type RootMargins = fn(&dyn LayoutDriver, SlotId, i32) -> Result<[i32; 4], CoreFault>;
+pub type RefreshFonts = fn(&mut dyn LayoutDriver) -> Result<(), CoreFault>;
 #[cfg(exact_tier2_text)]
 pub use session::ShaperAttachHook;
 pub use session::TextSource;
@@ -406,7 +410,8 @@ pub(crate) struct LayoutRow {
     /// Flips when button captions change direction or scroll spacing changes.
     #[cfg(exact_native)]
     respaced: bool,
-    /// Moves on with each change of [`ComputedStyle::line_inks`].
+    /// Moves on with each change of [`ComputedStyle::line_inks`] or
+    /// [`ComputedStyle::underline_offset`].
     #[cfg(exact_decoration_ink)]
     line_inks: u8,
     /// Zero until a step changes the box's paint, then 1 and 2 by turns.
@@ -510,16 +515,15 @@ pub struct LayoutSeam {
     #[cfg(exact_theme_modes)]
     pub(crate) modes: Box<ShownModes>,
     needs_flush: bool,
+    pending_paragraph: CompactSlot,
     has_mount_memo: bool,
     /// `CoreSession::set_native_button_sizing`, for a layout driver that is installed later.
     native_button_sizing: bool,
-    /// The pool every row's style is an entry of, the styles of the boxes most recently
-    /// styled, and the place of the oldest of them. A turn's replacements are journaled:
-    /// a refused turn leaves the committed list. The place of the style last found is where
-    /// the next search starts: the boxes of a list are styled alike in runs, and a row's
-    /// boxes in one order.
+    /// Styles occupy a prefix of the ring until it fills. The next insertion replaces
+    /// the oldest entry. Its undo restores both that entry and the insertion point.
+    /// Start a lookup at the last match because adjacent rows often share styles.
     pool: Pool<StoredStyle>,
-    styles: Vec<KeptStyle>,
+    styles: Option<Box<[Option<KeptStyle>; KEPT]>>,
     oldest: u8,
     last: u8,
     pub(crate) rows: PagedColumn<LayoutRow>,
@@ -530,17 +534,20 @@ impl LayoutSeam {
     pub(crate) fn reclaim_pool(&self) {
         self.pool.give_back();
     }
-    #[inline]
+    #[inline(never)]
     fn clear_mount_memo(&mut self) {
         if !self.has_mount_memo {
             return;
         }
-        for kept in &mut self.styles {
-            kept.memo = None;
+        if let Some(styles) = self.styles.as_deref_mut() {
+            for kept in styles.iter_mut().map_while(Option::as_mut) {
+                kept.memo = None;
+            }
         }
         self.has_mount_memo = false;
     }
     fn reset_turn(&mut self) {
+        self.pending_paragraph = CompactSlot::NONE;
         self.clear_mount_memo();
         self.needs_flush = false;
     }
@@ -656,16 +663,16 @@ impl LayoutSeam {
     }
     #[inline]
     fn scan_style(&mut self, mut pred: impl FnMut(&mut KeptStyle) -> bool) -> Option<Shared> {
-        let (len, mut at) = (self.styles.len(), usize::from(self.last));
-        for _ in 0..len {
-            if at >= len {
-                at = 0;
+        let styles = self.styles.as_deref_mut()?;
+        let start = usize::from(self.last);
+        for range in [start..KEPT, 0..start] {
+            for at in range {
+                let Some(kept) = &mut styles[at] else { break };
+                if pred(kept) {
+                    self.last = at as u8;
+                    return Some(kept.style.clone());
+                }
             }
-            if pred(&mut self.styles[at]) {
-                self.last = at as u8;
-                return Some(self.styles[at].style.clone());
-            }
-            at += 1;
         }
         None
     }
@@ -696,8 +703,11 @@ impl LayoutSeam {
             return Ok(hit);
         }
         j.reserve_one()?;
-        if self.styles.capacity() == 0 {
-            self.styles.try_reserve_exact(KEPT)?;
+        if self.styles.is_none() {
+            let mut entries = Vec::new();
+            entries.try_reserve_exact(KEPT)?;
+            entries.resize_with(KEPT, || None);
+            self.styles = Some(entries.into_boxed_slice().try_into().ok().unwrap());
         }
         let shared = Shared(self.pool.put(StoredStyle::new(style, retained)?)?);
         if memo.is_some() {
@@ -708,37 +718,29 @@ impl LayoutSeam {
             hash,
             memo,
         };
-        let (at, replaced) = if self.styles.len() == KEPT {
-            let at = self.oldest;
-            self.oldest = (at + 1) % KEPT as u8;
-            let prev = core::mem::replace(&mut self.styles[usize::from(at)], entry);
-            (at, Some(prev.style))
-        } else {
-            self.styles.push(entry);
-            ((self.styles.len() - 1) as u8, None)
-        };
-        j.record(crate::journal::Undo::Style(at, replaced));
+        let at = self.oldest;
+        let replaced = self.styles.as_mut().unwrap()[usize::from(at)].replace(entry);
+        j.record(crate::journal::Undo::Style(at, replaced.map(|s| s.style)));
+        self.oldest = (at + 1) % KEPT as u8;
         self.last = at;
         Ok(shared)
     }
     /// Put back what a refused turn's new style replaced among those kept.
     pub(crate) fn rollback_style(&mut self, at: u8, replaced: Option<Shared>) {
-        if let (Some(old), Some(place)) = (replaced, self.styles.get_mut(usize::from(at))) {
-            let hash = style_hash(&old.get());
-            *place = KeptStyle {
-                style: old,
+        self.styles.as_mut().unwrap()[usize::from(at)] = replaced.map(|style| {
+            let hash = style_hash(&style.get());
+            KeptStyle {
+                style,
                 hash,
                 memo: None,
-            };
-            self.oldest = at;
-        } else {
-            self.styles.truncate(usize::from(at));
-        }
+            }
+        });
+        self.oldest = at;
         self.clear_mount_memo();
     }
     pub(crate) fn require_container(&self, id: SlotId) -> Result<(), CoreFault> {
         let kind = self.row(id)?.kind;
-        if kind.is_leaf() && !kind.holds_unlaid() {
+        if !kind.accepts_child(LayoutKind::Container) {
             return Err(CoreFault::TypeMismatch);
         }
         Ok(())
@@ -1147,7 +1149,11 @@ impl LayoutSeam {
             #[cfg(exact_native)]
             let respaced = new.respaced(&row.style.get(), row.kind);
             #[cfg(exact_decoration_ink)]
-            let inked = new.line_inks() != row.style.get().line_inks();
+            let inked = {
+                let old = row.style.get();
+                new.line_inks() != old.line_inks()
+                    || new.underline_offset() != old.underline_offset()
+            };
             let (changes, was, relayout) = {
                 let old = row.style.get();
                 if new == &*old {
@@ -1269,6 +1275,7 @@ impl LayoutSeam {
         if !self.needs_flush {
             return Ok(());
         }
+        self.flush_paragraph(j, &mut links.driver)?;
         let driver = links.driver.as_mut().ok_or(CoreFault::InvalidPlan)?;
         let rows = &mut self.rows;
         let stats = driver.flush_sync(&links.text, &mut |d| Self::apply_delta(rows, j, d))?;
@@ -1283,6 +1290,7 @@ impl LayoutSeam {
         if !self.needs_flush {
             return Ok(());
         }
+        self.flush_paragraph(j, &mut links.driver)?;
         let driver = links.driver.as_mut().ok_or(CoreFault::InvalidPlan)?;
         let rows = &mut self.rows;
         let stats = driver

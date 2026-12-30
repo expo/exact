@@ -139,8 +139,12 @@ pub(super) fn plan_needs(
     manifest: &exact_delivery::BundleManifest,
     prior: &[u8],
     plan: &[u8],
+    ibc: Option<&[u8]>,
 ) -> Result<(), String> {
     use exact_plan::collection::{Admission, CollectionPlan};
+    if let Some(bytes) = ibc {
+        exact_apple_tool::build::delivery::check_ios_bytecode(manifest, bytes)?;
+    }
     let read = |bytes: &[u8]| {
         let origin = || {
             CollectionPlan::decode_with_paging(bytes, Admission::Open, |bytes, admission| {

@@ -2,6 +2,7 @@
 use crate::control::RelativeAxis;
 use crate::control::{
     channel, control_kind, control_name, key_number, AxisSource, Control, DeviceKind, AXIS_BASE,
+    MOTION, SHAKE, WHEEL_BASE,
 };
 #[cfg(not(any(
     exact_delivery_refusals,
@@ -157,7 +158,7 @@ impl EntryKind {
     pub(crate) fn channels(&self) -> impl Iterator<Item = u16> {
         let mut numbers = [u16::MAX; 4];
         match self {
-            Self::Relative(source, _) => numbers[0] = crate::control::MOTION + *source as u16,
+            Self::Relative(source, _) => numbers[0] = MOTION + *source as u16,
             Self::Action(c) => numbers[0] = channel(*c),
             Self::Axis(s, _) => {
                 for (slot, a) in numbers.iter_mut().zip(s.axes()) {
@@ -191,6 +192,9 @@ pub(crate) struct Entry(pub Player, pub String, pub EntryKind);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bindings {
     pub(crate) entries: Vec<Entry>,
+}
+fn is_wheel(number: u16) -> bool {
+    (WHEEL_BASE..MOTION).contains(&number)
 }
 fn parse_keys(keys: [&str; 4], loose: bool) -> Result<[u16; 4], BindingError> {
     let mut numbers = [0; 4];
@@ -417,9 +421,16 @@ impl Bindings {
     pub fn wants_wheel(&self, player: Player) -> bool {
         self.entries.iter().any(|e| {
             e.0 == player
-                && (matches!(e.2, EntryKind::Action(c) if c >= crate::control::WHEEL_BASE)
+                && (matches!(e.2, EntryKind::Action(c) if is_wheel(c))
                     || matches!(e.2, EntryKind::Relative(RelativeAxis::Wheel, _)))
         })
+    }
+
+    /// Whether this player binds a shake of the device.
+    pub fn wants_shake(&self, player: Player) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.0 == player && matches!(e.2, EntryKind::Action(SHAKE)))
     }
 
     /// Whether the player binds relative motion or wheel travel and asks for capture.
@@ -428,7 +439,7 @@ impl Bindings {
             e.0 == player
                 && match e.2 {
                     EntryKind::Relative(..) => true,
-                    EntryKind::Action(c) => c >= crate::control::WHEEL_BASE,
+                    EntryKind::Action(c) => is_wheel(c),
                     _ => false,
                 }
         })

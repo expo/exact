@@ -4,6 +4,7 @@
 //! declares `component_defs`, lowers their bodies under component-local name tables, and
 //! emits `component_uses` and `component_slots` rows.
 
+use crate::components_slots;
 use crate::scroll_bounds::Parents;
 use crate::{err, fieldset, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
@@ -26,6 +27,8 @@ pub(crate) struct ContextKey {
     pub(crate) a11y_merged: bool,
     /// The `with style` rows around the call ([`crate::components_styles`]), 0 for none.
     pub(crate) style: u32,
+    /// The call is among the runs of a paragraph.
+    pub(crate) in_text: bool,
 }
 
 /// A helper can put the same call under a popover and an ordinary parent.
@@ -33,20 +36,21 @@ pub(crate) struct ContextKey {
 pub(crate) type SiteContexts = BTreeMap<(String, Span, bool), ContextKey>;
 
 impl ContextKey {
-    pub(crate) fn suffix(self) -> &'static str {
-        match (self.popover_child, self.a11y_merged) {
-            (false, false) => "",
-            (true, false) => "$pop",
-            (false, true) => "$a11y",
-            (true, true) => "$pop$a11y",
-        }
-    }
-
     pub(crate) fn def_name(self, base: &str) -> String {
-        match self.style {
-            0 => format!("{base}{}", self.suffix()),
-            style => format!("{base}{}$style{style}", self.suffix()),
+        let mut name = base.to_owned();
+        for (set, suffix) in [
+            (self.popover_child, "$pop"),
+            (self.a11y_merged, "$a11y"),
+            (self.in_text, "$text"),
+        ] {
+            if set {
+                name += suffix;
+            }
         }
+        if self.style != 0 {
+            name += &format!("$style{}", self.style);
+        }
+        name
     }
 }
 
@@ -295,6 +299,7 @@ impl<'a> Lowerer<'a> {
         site_contexts: &SiteContexts,
         body_instances: &BTreeMap<String, Vec<contract_syntax::Instance>>,
         owners: &[contract_syntax::Owner],
+        keyed: &BTreeSet<String>,
     ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         self.components.site_contexts = site_contexts.clone();
@@ -306,7 +311,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let grouped =
             crate::components_frames::grouped_calls(self.root, &comp_by_name, self.cx.native_scene);
-        let styled = self.styled_defs(&comp_by_name, defs, owners);
+        let styled = self.styled_defs(&comp_by_name, defs, owners, keyed)?;
         let defs = styled.as_ref().unwrap_or(defs);
         let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {
@@ -563,16 +568,24 @@ impl<'a> Lowerer<'a> {
                 tables.resources.push(root_resources[i as usize]);
             }
             let mut scope = scope;
-            // A copy of a child in this body reads the child's device facts by the root's names.
-            if hoists {
+            // Bind page states supplied to nested calls and device facts of copied children.
+            if hoists || !self.file.components[0].provides.is_empty() {
                 let mut names = BTreeSet::new();
                 view_reads(&c.view, true, &mut names, &mut Vec::new());
                 crate::components_frames::extra_framed_reads(c, true, &mut names);
-                for name in names.into_iter().filter(|name| is_hoisted(name)) {
-                    if let Some((Ref::Resource(i), ty)) = self.sharing.root_scope.lookup(name) {
-                        let bound = Ref::Resource(tables.resources.len() as u32);
-                        scope.push(vec![(name.to_owned(), bound, ty.clone())]);
-                        tables.resources.push(root_resources[i as usize]);
+                for name in names {
+                    if let Some(state) = name.strip_prefix(crate::components_inputs::PAGE_STATE) {
+                        if let Some((Ref::Slot(i), ty)) = self.sharing.root_scope.lookup(state) {
+                            let bound = Ref::Slot(tables.slots.len() as u32);
+                            scope.push(vec![(name.to_owned(), bound, ty.clone())]);
+                            tables.slots.push(root_slots[i as usize]);
+                        }
+                    } else if is_hoisted(name) {
+                        if let Some((Ref::Resource(i), ty)) = self.sharing.root_scope.lookup(name) {
+                            let bound = Ref::Resource(tables.resources.len() as u32);
+                            scope.push(vec![(name.to_owned(), bound, ty.clone())]);
+                            tables.resources.push(root_resources[i as usize]);
+                        }
                     }
                 }
             }
@@ -637,7 +650,7 @@ impl<'a> Lowerer<'a> {
             }
             // Compile def-local derives.
             for &di in &def.derives {
-                let code = self.expr_code(&c.derives[di].expr, &scope, 0)?;
+                let code = self.sharing_general(|l| l.expr_code(&c.derives[di].expr, &scope, 0))?;
                 self.b.set_derive_body(self.derives[di], code);
             }
             // Compile def-local actions.
@@ -689,7 +702,9 @@ impl<'a> Lowerer<'a> {
             }
             let outer_arm_owners = std::mem::take(&mut self.sharing.svg_arm_owners);
             let view = self.scene_view(&view);
-            self.nodes(&view, None, Some(def.arm), &scope, 0, None);
+            // A run lowers alike in a `text` and in a `p`.
+            let parent_tag = def.context.in_text.then_some("text");
+            self.nodes(&view, None, Some(def.arm), &scope, 0, parent_tag);
             self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);
             self.components.mappings.insert(def.id.0, tables);
@@ -782,7 +797,7 @@ impl<'a> Lowerer<'a> {
                     span,
                 );
             };
-            codes.push(self.expr_code(&arg.value, scope, locals)?);
+            codes.push(self.sharing_general(|l| l.expr_code(&arg.value, scope, locals))?);
         }
         if grouped {
             let group = fieldset::condition(scope, span).unwrap_or(Expr::Bool(false, span));
@@ -859,8 +874,15 @@ impl<'a> Lowerer<'a> {
             let outer = std::mem::replace(&mut self.parents, parents);
             // The element around `children` in the body lays the fill out, not the caller's.
             let outer_flex = self.parent_horizontal_flex.take();
+            let outer_radio = std::mem::take(&mut self.in_radio_row);
+            let places = {
+                let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+                components_slots::places(component, &self.file.components, &style)
+            };
+            let in_list = places.iter().any(|place| place.rows);
+            let outer_rows = std::mem::replace(&mut self.row_depth, u8::from(in_list));
             self.fills.push((fill_arm, (parent, arm)));
-            let rows = self.rows_of_children(name, args);
+            let rows = self.rows_of_children(name, args)?;
             self.inherited_styles.push(rows);
             self.nodes_ordered(
                 children,
@@ -869,12 +891,14 @@ impl<'a> Lowerer<'a> {
                 &mut 0,
                 scope,
                 locals,
-                parent_tag,
+                components_slots::parent(&places, parent_tag),
             );
+            self.row_depth = outer_rows;
             self.inherited_styles.pop();
             self.fills.pop();
             self.parents = outer;
             self.parent_horizontal_flex = outer_flex;
+            self.in_radio_row = outer_radio;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();
             }

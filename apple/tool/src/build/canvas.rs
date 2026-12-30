@@ -20,35 +20,57 @@ pub(super) struct Configuration {
     pub(super) localized: bool,
     pub(super) wall_clock: bool,
     pub(super) page: bool,
+    pub(super) frame_counts: bool,
     pub(super) activities: bool,
     pub(super) widget_values: bool,
     pub(super) system_spacing: bool,
     pub(super) markdown: bool,
+    pub(super) delivery_check: bool,
+    pub(super) update_refusals: bool,
     pub(super) update_script: bool,
+    pub(super) app_code: bool,
+    pub(super) app_direct: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
     pub(super) app_download: bool,
     pub(super) app_secrets: bool,
     pub(super) button_subtitles: bool,
     pub(super) button_hints: bool,
+    pub(super) pointer_titles: bool,
     pub(super) access_options: bool,
     pub(super) list_rotors: bool,
+    pub(super) window_rotors: bool,
+    pub(super) route_motion: bool,
     pub(super) accessibility_actions: bool,
     pub(super) access_focus: bool,
+    pub(super) focus_pairs: bool,
     pub(super) access_disabled: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
+    pub(super) pinch: bool,
     pub(super) apple_backdrop: bool,
     pub(super) modal_panels: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
+    pub(super) popover_rect: bool,
+    pub(super) box_transforms: bool,
+    pub(super) list_transitions: bool,
     pub(super) background_layers: bool,
     pub(super) text_language: bool,
     pub(super) box_edges: bool,
     pub(super) scroll_clip: bool,
+    pub(super) hover_look: bool,
+    pub(super) hover_pointer: bool,
+    pub(super) pointer_events: bool,
+    pub(super) pointer_samples: bool,
+    pub(super) touch_facts: bool,
+    pub(super) context_events: bool,
+    pub(super) focus_look: bool,
     pub(super) scroll_zoom: bool,
+    pub(super) image_fade: bool,
     pub(super) inset_clip: bool,
     pub(super) text_size_limit: bool,
+    pub(super) text_line_ink: bool,
     pub(super) keyboard_context: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
@@ -108,11 +130,17 @@ impl Configuration {
         let field_change = field_handles(Change);
         let field_submit = crate::selection::field_submit(plan);
         let field_keys = crate::selection::window_keys(plan);
-        let hover = crate::selection::listens(plan, Hover);
+        let hover_look = resident || exact_core_plan::hover_looks(plan);
+        let hover = hover_look || crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
         let press_detail = resident || plan.reads_mouse_record();
+        let box_transforms = resident || exact_core_link::plan_uses_box_lists(plan);
         let access_focus = crate::selection::accessibility_focus(plan);
+        let pointer_events = resident || exact_core_plan::pointer_events(plan);
+        let context_events = resident || crate::selection::context_events(plan);
         let field_events = press_detail
+            || pointer_events
+            || context_events
             || access_focus
             || field_change
             || field_submit
@@ -121,6 +149,7 @@ impl Configuration {
             || hover
             || image_load
             || crate::selection::field_selection(plan)
+            || crate::selection::inline_cancel(plan)
             || crate::selection::marked_input(plan)
             || crate::selection::composition(plan)
             || field_handles(Blur)
@@ -128,18 +157,32 @@ impl Configuration {
         Self {
             images: crate::selection::native(plan, "Image"),
             press_detail,
+            pinch: resident || exact_core_plan::pinches(plan),
             layout_pan: resident || exact_core_plan::presentation::conditional_pan(plan),
             apple_backdrop: scene_headers::holds_backdrops(plan, resident),
             modal_panels: resident || crate::selection::modal_panels(plan),
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
+            popover_rect: resident || crate::selection::popover_rect(plan),
+            box_transforms,
+            list_transitions: resident
+                || (box_transforms && exact_core_plan::presentation::uses_list_transition(plan)),
             background_layers: resident || crate::selection::background_layers(plan),
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
             scroll_clip: resident || exact_core_plan::scroll_clip_margin(plan),
+            hover_look,
+            hover_pointer: resident || hover_look::pointer(plan),
+            pointer_events,
+            pointer_samples: resident || plan.names_samples(),
+            touch_facts: resident || plan.reads_touch_facts(),
+            context_events,
+            focus_look: resident || crate::selection::focus_look(plan),
             scroll_zoom: resident || exact_core_plan::max_zoom(plan),
+            image_fade: resident || exact_core_plan::image_fade(plan),
             inset_clip: resident || exact_core_plan::inset::inset_clip(plan),
             text_size_limit: resident || exact_core_plan::text_size_limit(plan),
+            text_line_ink: resident || exact_core_plan::decoration_ink(plan),
             keyboard_context: resident || crate::selection::keyboard_context(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
@@ -157,11 +200,16 @@ impl Configuration {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
             page: resident || exact_core_plan::host_facts::reads_window_visibility(plan),
+            frame_counts: exact_core_plan::host_facts::reads_frames(plan),
             widget_values: false,
             activities: !resident && exact_core_plan::uses_activities(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
+            delivery_check: false,
+            update_refusals: exact_core_plan::host_facts::reads_delivery_refusal(plan),
             update_script: false,
+            app_code: false,
+            app_direct: false,
             app_http: false,
             app_upload: false,
             app_download: false,
@@ -169,10 +217,14 @@ impl Configuration {
             live_queries: false,
             button_subtitles: resident || exact_core_plan::button_subtitles(plan),
             button_hints: crate::selection::control_hints(plan),
+            pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            window_rotors: exact_core_plan::window_rotors(plan),
+            route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus,
+            focus_pairs: plan.reads_focus_pairs(),
             access_disabled: crate::selection::access_disabled(plan),
         }
     }
@@ -186,13 +238,13 @@ impl Configuration {
                 ..
             }
         );
-        // The resident session sets its clock itself.
-        config.wall_clock &= matches!(host, Host::Standalone { .. });
         config
     }
 
     pub(super) fn rust_flags(mut self, host: Host, development: bool) -> String {
         if let Host::Standalone {
+            app_code,
+            app_direct,
             app_http,
             app_upload,
             app_download,
@@ -200,16 +252,21 @@ impl Configuration {
             ..
         } = host
         {
+            (self.app_code, self.app_direct) = (app_code, app_direct);
             (self.app_http, self.app_upload) = (app_http, app_upload);
             (self.app_download, self.app_secrets) = (app_download, app_secrets);
         }
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
+            self.pointer_titles = true;
             self.access_options = true;
             self.list_rotors = true;
+            self.window_rotors = true;
+            self.route_motion = true;
             self.accessibility_actions = true;
             self.access_focus = true;
+            self.focus_pairs = true;
             self.access_disabled = true;
             self.system_spacing = true;
         }
@@ -222,6 +279,8 @@ pub(super) enum Host {
     Standalone {
         declares_activities: bool,
         ibex_carrier: bool,
+        app_code: bool,
+        app_direct: bool,
         app_http: bool,
         app_upload: bool,
         app_download: bool,
@@ -257,13 +316,10 @@ pub(super) fn prepare(
     let mut configuration = Configuration::for_host(plan, host);
     configuration.widget_values = widget_values;
     configuration.live_queries = queries.is_some();
-    configuration.update_script = matches!(
-        host,
-        Host::Standalone {
-            ibex_carrier: true,
-            ..
-        }
-    ) && app.join("delivery.json").is_file();
+    if let Host::Standalone { ibex_carrier, .. } = host {
+        configuration.delivery_check = app.join("delivery.json").is_file();
+        configuration.update_script = ibex_carrier && configuration.delivery_check;
+    }
     let shim = Shim::write(app, out, host, selected.has_undrawn, queries)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);
@@ -349,15 +405,16 @@ impl Shim {
             Host::Resident(_) => ("exact-apple-development", "apple/development", features),
             Host::Standalone { .. } => ("exact-apple-inputs", "apple/inputs", &[][..]),
         };
+        let mut crates = vec![
+            ("exact-apple-session", "apple", session_features),
+            support,
+            ("exact-engine-api", "engine/api", &[]),
+        ];
+        crates.extend(queries::hosts(queries));
         let generated = Generated {
             head: "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
                    [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n",
-            crates: &[
-                ("exact-apple-session", "apple", session_features),
-                support,
-                ("exact-engine-api", "engine/api", &[]),
-                ("exact-engine-carrier", "engine/carrier", &[]),
-            ],
+            crates: &crates,
         };
         let inputs = Inputs::checkout(&data, &package, &root(), &generated)?;
         fs::write(shim.join("Cargo.toml"), inputs.manifest())?;
@@ -601,4 +658,4 @@ pub(super) fn header() -> String {
 
 #[cfg(test)]
 #[path = "canvas_tests.rs"]
-mod tests;
+pub(super) mod tests;

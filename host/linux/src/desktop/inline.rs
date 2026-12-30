@@ -10,6 +10,8 @@ pub(super) struct Span {
     pub start: i32,
     pub end: i32,
     pub hears: bool,
+    /// Its `hover` action takes a `PointerEvent`.
+    pub crosses: bool,
     pub paint: Paint,
 }
 
@@ -166,18 +168,23 @@ pub(super) fn fragments<'a>(text: &str, lines: &[Line], spans: &'a [Span]) -> Ve
 
 type Hits = Vec<(Target, Rect)>;
 
-pub(super) fn crossing(tx: &Sender<Action>, previous: &mut Hits, next: Hits) {
-    for (t, _) in previous
+/// Tell the elements that the pointer left or came over. `mouse` answers for one of them, and is
+/// told whether the pointer came over it.
+pub(super) fn crossing(
+    tx: &Sender<Action>,
+    previous: &mut Hits,
+    next: Hits,
+    mouse: impl Fn(Target, Rect, bool) -> Option<Box<exact_engine_api::Crossing>>,
+) {
+    for (t, r) in previous
         .iter()
         .filter(|(t, _)| !next.iter().any(|(n, _)| n == t))
     {
-        let _ = tx.send(Action::Hover(*t, None));
+        let _ = tx.send(Action::Hover(*t, None, mouse(*t, *r, false)));
     }
     for (t, r) in next.iter().filter(|t| !previous.contains(t)) {
-        let _ = tx.send(Action::Hover(
-            *t,
-            Some([r.x, r.y, r.w, r.h].map(|v| v as f32)),
-        ));
+        let bounds = [r.x, r.y, r.w, r.h].map(|v| v as f32);
+        let _ = tx.send(Action::Hover(*t, Some(bounds), mouse(*t, *r, true)));
     }
     *previous = next;
 }
@@ -384,6 +391,7 @@ impl ParagraphData {
                 start: range.start as i32,
                 end: range.end as i32,
                 hears: false,
+                crosses: false,
                 paint: Paint::default(),
             };
             if let Some(corner) = native::aim::bounds(self.obj().upcast_ref()) {
@@ -440,17 +448,28 @@ impl Paragraph {
         this.imp().label.get_or_init(|| label);
         let motion = gtk4::EventControllerMotion::new();
         let previous = Rc::new(RefCell::new(Hits::new()));
+        let last = Rc::new(Cell::new((0., 0.)));
         let update = {
-            let (previous, tx, weak) = (previous.clone(), tx.clone(), this.downgrade());
+            let (previous, last) = (previous.clone(), last.clone());
+            let (tx, weak) = (tx.clone(), this.downgrade());
             move |_: &gtk4::EventControllerMotion, x: f64, y: f64| {
-                if let Some(next) = weak.upgrade().and_then(|p| p.hits((x, y))) {
-                    crossing(&tx, &mut previous.borrow_mut(), next);
+                last.set((x, y));
+                let Some(this) = weak.upgrade() else { return };
+                if let Some(next) = this.hits((x, y)) {
+                    // The widget still has the pointer, so its place counts for what it left too.
+                    let mouse = |t, r, _| this.mouse(t, r, true, (x, y));
+                    crossing(&tx, &mut previous.borrow_mut(), next, mouse);
                 }
             }
         };
         motion.connect_enter(update.clone());
         motion.connect_motion(update);
-        motion.connect_leave(move |_| crossing(&tx, &mut previous.borrow_mut(), Vec::new()));
+        let weak = this.downgrade();
+        motion.connect_leave(move |_| {
+            let this = weak.upgrade();
+            let mouse = |t, r, entered| this.as_ref()?.mouse(t, r, entered, last.get());
+            crossing(&tx, &mut previous.borrow_mut(), Vec::new(), mouse);
+        });
         this.add_controller(motion);
         this
     }
@@ -474,6 +493,20 @@ impl Paragraph {
         imp.dark.set(c.palette.dark);
         imp.parts.replace(parts(c).cloned().unwrap_or_default());
         self.queue_draw();
+    }
+
+    /// The mouse for an element whose action takes its record.
+    fn mouse(
+        &self,
+        target: Target,
+        r: Rect,
+        inside: bool,
+        at: (f64, f64),
+    ) -> Option<Box<exact_engine_api::Crossing>> {
+        let parts = self.imp().parts.borrow();
+        let mut spans = parts.spans.iter();
+        spans.find(|s| s.target == target && s.crosses)?;
+        native::aim::crossing(self.upcast_ref(), inside, at, [r.x as f32, r.y as f32])
     }
 
     /// The boxes under a point of this widget, from the corner of the viewport.
@@ -516,6 +549,52 @@ fn plain(label: &Label, range: std::ops::Range<usize>) -> String {
     let signs = attrs.into_iter().flatten();
     let signs = signs.filter(|a| a.type_() == pango::AttrType::Shape);
     copy(&label.text(), range, signs.map(|a| a.start_index()))
+}
+
+/// Let the window copy the selection of a text, which takes no focus. A field takes these keys
+/// even when it has nothing to copy, so the text goes before a field without a selection, but
+/// not while an input method composes there, because the key can be part of its text. A button
+/// with this shortcut goes before the label: call this before `Menus::attach`, because GTK asks
+/// the newest controller first.
+pub(super) fn copy_keys(window: &Window, editors: &Rc<native::Editors>) {
+    use gtk4::PropagationPhase::{Bubble, Capture};
+    /// Copy the selection of the first text that has one.
+    fn copy(widget: &Widget) -> bool {
+        if let Some(label) = widget.downcast_ref::<Label>() {
+            let chosen = label.is_mapped() && label.selection_bounds().is_some();
+            if chosen {
+                label.emit_copy_clipboard();
+            }
+            return chosen;
+        }
+        #[cfg(feature = "uniform")]
+        if let Some(words) = widget.downcast_ref::<uniform::Words>() {
+            return words.is_mapped() && words.copy();
+        }
+        std::iter::successors(widget.first_child(), Widget::next_sibling).any(|child| copy(&child))
+    }
+    fn in_empty_field(window: &Widget) -> bool {
+        let Some(focus) = window.root().and_then(|root| root.focus()) else {
+            return false;
+        };
+        let text = focus.downcast_ref::<gtk4::Text>();
+        let view = focus.downcast_ref::<gtk4::TextView>();
+        text.is_some_and(|text| text.selection_bounds().is_none())
+            || view.is_some_and(|view| !view.buffer().has_selection())
+    }
+    for phase in [Capture, Bubble] {
+        let editors = editors.clone();
+        let action = gtk4::CallbackAction::new(move |widget, _| {
+            let composing = widget.downcast_ref().is_some_and(|w| editors.composing(w));
+            let first = phase == Bubble || in_empty_field(widget);
+            (first && !composing && copy(widget)).into()
+        });
+        let trigger = gtk4::ShortcutTrigger::parse_string("<Control>c|<Control>Insert");
+        let keys = gtk4::ShortcutController::new();
+        keys.set_propagation_phase(phase);
+        keys.add_shortcut(gtk4::Shortcut::new(trigger, Some(action)));
+        window.add_controller(keys);
+    }
 }
 
 fn copy_label(label: &Label) {

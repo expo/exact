@@ -12,6 +12,10 @@ const MEASURE_CACHE_CAP: usize = 4096;
 const LANGUAGE: bool = cfg!(any(exact_text_language, not(exact_native)));
 const LENGTH_SHIFT: u32 = 33 + cfg!(any(exact_text_box, not(exact_native))) as u32;
 const ALPHABETIC_END: u32 = 1 << 31;
+// An unclamped text area asks for the editor's pixel rounding. Reserve the largest
+// positive JNI limit for it, leaving the sign bit for the alphabetic edge.
+const EDITOR: u32 = i32::MAX as u32;
+const FIELD_SIZING: bool = cfg!(any(exact_field_sizing, not(exact_native)));
 // The requests kept at capacity leave at least three quarters of the table free.
 const RECENT: u32 = MEASURE_CACHE_CAP as u32 / 4;
 
@@ -126,7 +130,7 @@ impl AndroidMeasure for FixedMeasure {
 pub(crate) fn line_limit(whitespace: u32, clamp: u32) -> u32 {
     (whitespace == WhiteSpace::Nowrap as u32)
         .then_some(1)
-        .unwrap_or_else(|| clamp.min(i32::MAX as u32))
+        .unwrap_or_else(|| clamp.min(EDITOR - u32::from(FIELD_SIZING)))
 }
 
 /// `text-overflow: -exact-middle` in the wire.
@@ -196,7 +200,11 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
                 && r.runs.iter().any(|run| run.text.starts_with('\u{FFFC}'));
         let (mut combined, style) =
             if cfg!(any(feature = "inline-text", not(exact_native))) && styled {
-                let mut combined = String::new();
+                let bytes = r.runs.iter().map(|run| run.text.len()).sum();
+                let mut combined = String::with_capacity(bytes);
+                // A run carries its UTF-16 end and style, plus an optional 11-byte language tag.
+                let stride = if LANGUAGE { 29 } else { 18 };
+                runs = Vec::with_capacity(r.runs.len() * stride);
                 let mut end = 0u32;
                 for run in r.runs {
                     combined.push_str(&run.text);
@@ -290,6 +298,25 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 }
 
 impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
+    fn measure_single_line_field(&self, r: &Measurement<'_>) -> Metrics {
+        self.measure(r)
+    }
+
+    fn measure_field(&self, r: &Measurement<'_>) -> Metrics {
+        if FIELD_SIZING
+            && line_limit(r.paragraph.white_space as u32, r.paragraph.line_clamp) == 0
+            && r.runs.iter().any(|run| !run.text.is_empty())
+            && line_and_room(r.paragraph.strut.line_height.unwrap_or_default())
+                .0
+                .is_none_or(|line| line == 0.)
+        {
+            if let AxisOffer::Definite(width) = r.width {
+                return self.cached(r, width, EDITOR);
+            }
+        }
+        self.measure(r)
+    }
+
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         // Without characters there is no line, as in CSS. Android would give one the height of its font.
         if r.runs.iter().all(|run| run.text.is_empty()) {

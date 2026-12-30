@@ -8,7 +8,7 @@ import {webPublisher} from './support/browser.mjs';
 const root = resolve(import.meta.dir, '../..');
 const fixture = name => readFileSync(resolve(import.meta.dir, 'fixtures/viewport', name + '.contract'), 'utf8');
 
-async function publications(source, manifest, run, files = {}) {
+async function publications(source, manifest, run, files = {}, engine) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-viewport-'));
   let site, browser, server;
   try {
@@ -19,7 +19,7 @@ async function publications(source, manifest, run, files = {}) {
       const path = new URL(request.url).pathname;
       return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
     }});
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(engine);
     for (const development of [false, true]) {
       site = resolve(app, development ? 'development' : 'release');
       const p = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app,
@@ -383,6 +383,33 @@ theme
 
 const backgrounds = page => page.evaluate(() => [document.body, document.querySelector('[data-testid=root]')]
   .map(node => getComputedStyle(node).backgroundColor));
+
+test('a large page behind the viewport guard shows its color and skips the layout of its rows', async () => {
+  const rows = Array.from({length:1200}, (_, i) => `        text "Row ${i}"`);
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column background-color="#103060":
+      text (viewport.width >= 640 ? "Wide" : "Narrow")
+      if viewport.width < 640:
+${rows.join('\n')}
+`, {}, async (page, url, site, development) => {
+    // Keep only the guard and stop its fallback timer, so the page stays as it is before the session starts.
+    const html = readFileSync(resolve(site, 'index.html'), 'utf8')
+      .replace(/<script[\s\S]*?<\/script>/g, script => script.includes('exactViewportPending') ? script : '');
+    await page.route(url, route => route.fulfill({contentType:'text/html', body:html}));
+    await page.addInitScript('window.setTimeout = () => 0');
+    await page.goto(url);
+    expect(await page.locator('style[data-exact-viewport-pending]').count()).toBe(1);
+    expect(await page.evaluate('document.documentElement.scrollHeight === innerHeight')).toBe(true);
+    // A development page takes its color from the session.
+    if (development) return;
+    const pending = await page.screenshot();
+    await page.setContent('<body style="background:#103060">');
+    expect(pending.equals(await page.screenshot())).toBe(true);
+  });
+}, 30000);
 
 test('the page resolves the background in the root’s own mode', async () => {
   await publications(`component App:
@@ -782,3 +809,165 @@ ${Object.entries(cases).map(list).join('')}      text (wide ? "wide" : "narrow")
     expect(errors).toEqual([]);
   });
 }, 60000);
+
+test('when a nested list moves later, leave the following lists and their focus in place', async () => {
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state shifted = false
+  action rotate:
+    shifted = !shifted
+  view:
+    column:
+      text \`\${viewport.width}\`
+      button "Rotate" press=rotate
+      for group in (shifted ? ["b","c","d","a"] : ["a","b","c","d"]) key=group:
+        for name in ["1","2"] key=name:
+          input aria-label=\`\${group}\${name}\`
+`, {}, async (page, url) => {
+    // The first group can move to the end unless it contains the active field.
+    for (const [label, removed] of [['c1',['a1','a2']], ['a1',['b1','b2','c1','c2','d1','d2']]]) {
+      await page.goto(url);
+      const draft = page.getByLabel(label);
+      await draft.fill('draft');
+      await draft.evaluate(el => el.setSelectionRange(2, 4));
+      const result = await page.evaluate(() => {
+        const fields = () => [...document.querySelectorAll('input')];
+        const original = fields(), active = document.activeElement;
+        const moves = new MutationObserver(() => {});
+        moves.observe(active.parentNode, {childList:true});
+        document.querySelector('button').click();
+        const removed = moves.takeRecords().flatMap(record => [...record.removedNodes]);
+        moves.disconnect();
+        return [fields().map(field => original.indexOf(field)), active === document.activeElement,
+          active.value, active.selectionStart, active.selectionEnd,
+          original.filter(field => removed.includes(field)).map(field => field.ariaLabel)];
+      });
+      expect(result).toEqual([[2,3,4,5,6,7,0,1], true, 'draft', 2, 4, removed]);
+    }
+  });
+}, 30000);
+
+test('swapping unequal nested lists moves just the shorter list in either direction', async () => {
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state shifted = false
+  action swap:
+    shifted = !shifted
+  view:
+    column:
+      text \`\${viewport.width}\`
+      button "Swap" press=swap
+      for size in (shifted ? [1,256] : [256,1]) key=size:
+        for section in ["Items"] key=section:
+          for item in range(size) key=item:
+            input aria-label=\`\${section} \${size} \${item}\`
+`, {}, async (page, url) => {
+    await page.goto(url);
+    const swaps = await page.evaluate(() => {
+      const button = document.querySelector('button');
+      button.focus();
+      // Both lists have one section, but moving a section moves all its fields.
+      const fields = document.getElementsByTagName('input');
+      const small = fields[256];
+      const moves = new MutationObserver(() => {});
+      moves.observe(small.parentNode, {childList:true});
+      function swap() {
+        button.click();
+        const removed = moves.takeRecords().flatMap(record => [...record.removedNodes]);
+        return [[...fields].indexOf(small), removed.filter(node => node.localName === 'input').length];
+      }
+      const result = [swap(), swap()];
+      moves.disconnect();
+      return result;
+    });
+    expect(swaps).toEqual([[0,1], [256,1]]);
+  });
+}, 30000);
+
+for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])]) {
+  test(engine + ' restores the rows after a failed write, even when keys change', async () => {
+    const app = readFileSync(resolve(import.meta.dir, 'commit-windows/leaving-viewport/app.contract'), 'utf8');
+    for (const extra of ['', '      if open:\n        text "Editing" testId="editing"\n']) {
+      const source = app.replace('      select', extra + '      select') + `      for n in [count] key=n:
+        text n.toString() testId="current"
+`;
+      await publications(source, {}, async (page, url) => {
+        await page.goto(url);
+        await page.waitForFunction(() => !!document.querySelector('[data-testid=leave]')?.onclick);
+        const result = await page.evaluate(() => {
+          const by = id => document.querySelector('[data-testid=' + id + ']');
+          const count = by('count'), parent = count.parentNode;
+          const snapshot = () => ({
+            count: [...parent.querySelectorAll('[data-testid=count]')].map(n => n.textContent),
+            same: by('count') === count, editing: !!by('editing'),
+            options: [...by('choice').options].map(n => n.value).filter(Boolean), choice: by('choice').value,
+            rows: [...parent.querySelectorAll('[data-testid=stays]')].map(n => n.textContent),
+          });
+          const before = snapshot();
+          for (const [owner, name] of [
+            [HTMLElement, 'onclick'], [Element, 'remove'], [Document, 'createElement'], [Element, 'setAttribute'],
+            [Node, 'textContent'], [Node, 'insertBefore'], [HTMLSelectElement, 'selectedIndex'], [CharacterData, 'data'],
+          ]) {
+            const proto = owner.prototype, original = Object.getOwnPropertyDescriptor(proto, name);
+            let refused = false;
+            Object.defineProperty(proto, name, {...original, [original.set ? 'set' : 'value']() {
+              Object.defineProperty(proto, name, original);
+              refused = true;
+              throw Error('refuse ' + name);
+            }});
+            by('leave').click();
+            if (!refused || JSON.stringify(snapshot()) !== JSON.stringify(before)) return {name, refused, before, after:snapshot()};
+          }
+          const size = () => [...parent._slots.values()].reduce((n, row) => n + (row.start ? row._slots.size : 1), 0);
+          const initial = size();
+          for (let i = 0; i < 100; i++) by('advance').click();
+          return {count: snapshot().count, same: by('count') === count, growth: size() - initial, current: by('current').textContent};
+        });
+        expect(result).toEqual({count:['100'], same:true, growth:0, current:'100'});
+      }, {}, engine);
+    }
+  }, 60000);
+  test(engine + ' removes a partially inserted batch before a retry', async () => {
+    await publications(`routes nav:
+  tab home "/" render=build
+  tab away "/away" render=build
+  notfound render=build
+type Viewport = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  state current = 0
+  state rows = [1]
+  action more:
+    rows = [1, 2, 0, 3]
+    current = 2
+  view:
+    column:
+      button "Grow" press=more
+      text viewport.width.toString()
+      column role="list":
+        for i in rows key=i:
+          text i.toString() role="listitem" font-weight=(current == i ? 700 : 400)
+`, {}, async (page, url) => {
+      await page.goto(url);
+      await page.waitForFunction(() => !!document.querySelector('button')?.onclick);
+      expect(await page.evaluate(() => {
+        const list = document.querySelector('[role=list]'), insert = list.insertBefore;
+        const grow = () => document.querySelector('button').click();
+        let writes = 0;
+        list.insertBefore = function(node, before) {
+          if (++writes === 2) {
+            delete list.insertBefore;
+            throw Error('refuse second insertion');
+          }
+          return insert.call(this, node, before);
+        };
+        grow();
+        const refused = list.textContent;
+        grow();
+        return [writes, refused, list.textContent];
+      })).toEqual([2, '1', '1203']);
+    }, {}, engine);
+  }, 30000);
+}

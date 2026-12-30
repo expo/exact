@@ -1,12 +1,15 @@
+use exact_js_api::direct::DirectTrailer;
 use exact_js_ts_build::{
-    native_product, native_product_with_map, stateless_product, stateless_product_keeping_secrets,
-    BuildMode, BuildRequest, PublicEnv, Reservations,
+    actor_product, direct::DirectSurface, native_product, native_product_with_map,
+    stateless_product_with_direct, BuildMode, BuildRequest, PublicEnv, Reservations,
 };
 use serde::Deserialize;
 use std::io;
 use std::path::PathBuf;
 
+// A field from a newer `exact` is refused, because ignoring it would build the wrong program.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Request {
     app_dir: PathBuf,
     contract_dts: String,
@@ -25,13 +28,18 @@ struct Request {
     /// The sources share the retained realm of a `dataActor`.
     #[serde(default)]
     actor: bool,
+    #[serde(default)]
+    actor_native: bool,
     /// The names that `app.json` and the plan's request headers keep, given by a caller that
     /// links a secret store. Without them the bytecode cannot keep a secret.
     #[serde(default)]
     reserved: Option<Reserved>,
+    #[serde(default)]
+    direct_hex: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Reserved {
     auth: Option<String>,
     headers: Vec<String>,
@@ -45,6 +53,20 @@ fn encode_hex(bytes: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
+}
+
+fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
+    if !hex.len().is_multiple_of(2) {
+        return Err("odd-length hex payload".into());
+    }
+    hex.as_bytes()
+        .chunks_exact(2)
+        .map(|p| {
+            let hi = (p[0] as char).to_digit(16).ok_or("invalid hex")?;
+            let lo = (p[1] as char).to_digit(16).ok_or("invalid hex")?;
+            Ok(((hi << 4) | lo) as u8)
+        })
+        .collect()
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -72,16 +94,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = if request.source_map {
         native_product_with_map(&req, &env, request.actor)
             .map(|(product, map)| (product, Some(map)))
+    } else if request.actor && request.actor_native {
+        actor_product(&req, &env).map(|product| (product, None))
     } else if request.actor {
         native_product(&req, &env, true).map(|product| (product, None))
-    } else if let (true, Some(reserved)) = (request.stateless_native, &request.reserved) {
-        let reserved = Reservations {
-            auth: reserved.auth.clone(),
-            headers: reserved.headers.iter().cloned().collect(),
-        };
-        stateless_product_keeping_secrets(&req, &env, &reserved).map(|product| (product, None))
     } else if request.stateless_native {
-        stateless_product(&req, &env).map(|product| (product, None))
+        let reserved = request.reserved.as_ref().map(|r| Reservations {
+            auth: r.auth.clone(),
+            headers: r.headers.iter().cloned().collect(),
+        });
+        let direct = match &request.direct_hex {
+            Some(hex) => {
+                let bytes = decode_hex(hex)?;
+                let trailer = DirectTrailer::decode(&bytes)
+                    .ok_or("invalid direct_hex metadata in exact-ts-build request")?;
+                Some(DirectSurface {
+                    tables: trailer.tables,
+                    functions: trailer.functions,
+                })
+            }
+            None => None,
+        };
+        stateless_product_with_direct(&req, &env, reserved.as_ref(), direct.as_ref())
+            .map(|product| (product, None))
     } else {
         native_product(&req, &env, false).map(|product| (product, None))
     }

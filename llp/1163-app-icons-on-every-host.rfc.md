@@ -1,7 +1,7 @@
 # LLP 1163: App icons on every host
 
 **Type:** RFC
-**Status:** Decided. Android and standalone iOS are built
+**Status:** Decided
 **Related:** LLP 1172.008.000 (the package roster)
 **Governs:** `modules/packages/app-icon/`, `modules/registry/declarations/app-icon.json`, `contract/cli/src/app_icons.rs`, `contract/cli/src/manifest/icons.rs`, `android/tool/src/native_views/app_icon.rs`, `android/hybrid/icons.sh`
 
@@ -26,8 +26,11 @@ digits, starts with a letter, is unique without regard to case, and is not
 - `setAppIcon(icon="paper")` needs a press and answers the new `AppIcon`.
   Without `icon` it returns to the app's own.
 
-The compiler refuses a literal name that `app.json` does not list. A host
-refuses the package by name until it can change the icon.
+The compiler refuses a literal name that `app.json` does not list. On macOS,
+Linux, Windows and the web, the icon is fixed. The same page can hide the
+choices because `appIcon()` returns `available = false`, `icon = none` and
+an empty list of icons. A press that calls `setAppIcon` fails with a reason.
+tvOS refuses the package and the manifest entry.
 
 ## D3. Android starts the app through an alias
 

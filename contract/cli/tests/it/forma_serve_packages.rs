@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 use super::forma_serve::{app, Serve};
+use crate::folder::Folder;
 use serde_json::json;
 
 /// The app at `dir` uses `@acme/reading`, whose design is `design`.
@@ -24,7 +25,7 @@ fn with_reading(dir: &std::path::Path, design: &str) {
 
 #[test]
 fn the_server_reads_an_app_token_that_names_a_package_token() {
-    let dir = app("pkg-alias", "forma t\n\ntheme\n  brand = reading.card\n");
+    let dir = app("forma t\n\ntheme\n  brand = reading.card\n");
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n");
     let mut s = Serve::start(&dir, &[]);
     let (resolved, _) = s.ask(json!({"method": "resolve", "token": "brand"}));
@@ -32,12 +33,11 @@ fn the_server_reads_an_app_token_that_names_a_package_token() {
     assert!(resolved.to_string().contains("#112233"), "{resolved}");
     let (described, _) = s.ask(json!({"method": "describe"}));
     assert!(described["ok"].is_object(), "{described}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn contract_forma_check_folds_the_packages_and_says_a_refusal_at_its_file() {
-    let dir = app("pkg-check", "forma t\n\ntheme\n  brand = reading.card\n");
+    let dir = app("forma t\n\ntheme\n  brand = reading.card\n");
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n");
     let check = |dir: &std::path::Path| {
         std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -61,15 +61,11 @@ fn contract_forma_check_folds_the_packages_and_says_a_refusal_at_its_file() {
     let said = String::from_utf8_lossy(&bad.stderr);
     assert!(!bad.status.success(), "{said}");
     assert!(said.contains("reading.forma:5:"), "{said}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_transaction_on_an_app_token_folds_beside_the_packages_tokens() {
-    let dir = app(
-        "pkg-edit",
-        "forma t\n\ntheme\n  brand = reading.card\n  ink = #000000\n",
-    );
+    let dir = app("forma t\n\ntheme\n  brand = reading.card\n  ink = #000000\n");
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n");
     let mut s = Serve::start(&dir, &[]);
     let (hello, _) = s.ask(json!({"method": "hello"}));
@@ -88,24 +84,22 @@ fn a_transaction_on_an_app_token_folds_beside_the_packages_tokens() {
     let package =
         std::fs::read_to_string(dir.join("node_modules/@acme/reading/reading.forma")).unwrap();
     assert!(package.contains("#112233"), "{package}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn the_server_refuses_what_the_build_refuses_of_a_package_design() {
     // A package token naming the app's token: the build refuses it, and so does the server's fold.
-    let dir = app("pkg-refs", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = brand\n");
     let mut s = Serve::start(&dir, &[]);
     let (resolved, _) = s.ask(json!({"method": "resolve", "token": "brand"}));
     assert!(resolved["error"].is_object(), "{resolved}");
     assert!(resolved.to_string().contains("reading.forma"), "{resolved}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn contract_forma_check_reads_an_app_whose_design_is_its_packages_alone() {
-    let dir = app("pkg-alone", "forma t\n\ntheme\n  ink = #000000\n");
+    let dir = app("forma t\n\ntheme\n  ink = #000000\n");
     std::fs::remove_file(dir.join("app.forma")).unwrap();
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n");
     std::fs::write(dir.join("app.contract"), "use ReadingCard from \"@acme/reading\"\ncomponent App\n  view\n    column\n      ReadingCard()\n").unwrap();
@@ -119,12 +113,11 @@ fn contract_forma_check_reads_an_app_whose_design_is_its_packages_alone() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_package_refusal_names_its_files_lines_in_its_message_too() {
-    let dir = app("pkg-unband", "forma t\n\ntheme\n  brand = reading.card\n");
+    let dir = app("forma t\n\ntheme\n  brand = reading.card\n");
     with_reading(
         &dir,
         "forma reading\n\ntheme\n  reading.card = #112233\n  reading.card = #332211\n",
@@ -141,7 +134,6 @@ fn a_package_refusal_names_its_files_lines_in_its_message_too() {
         "{said}"
     );
     assert!(!said.contains("2684354"), "{said}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -149,7 +141,6 @@ fn an_edit_that_leaves_a_package_token_naming_the_apps_is_refused() {
     // The app's override of reading.card is what makes the build valid; removing it would leave the
     // package's own `reading.card = appInk` naming an app token, which the build refuses.
     let dir = app(
-        "pkg-unset",
         "forma t\n\ntheme\n  appInk = #123456\n  reading.card = #445566\n  brand = reading.card\n",
     );
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = appInk\n");
@@ -159,12 +150,11 @@ fn an_edit_that_leaves_a_package_token_naming_the_apps_is_refused() {
     let (refused, _) = s.ask(json!({"method": "transaction", "client": "t", "files": files, "ops": [{"op": "remove-token", "name": "reading.card"}]}));
     assert!(refused["error"].is_object(), "{refused}");
     assert!(refused.to_string().contains("appInk"), "{refused}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn forma_gen_binds_a_packages_only_apps_tokens() {
-    let dir = app("pkg-gen", "forma t\n\ntheme\n  ink = #000000\n");
+    let dir = app("forma t\n\ntheme\n  ink = #000000\n");
     std::fs::remove_file(dir.join("app.forma")).unwrap();
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n");
     std::fs::write(dir.join("app.contract"), "use ReadingCard from \"@acme/reading\"\ncomponent App\n  view\n    column\n      ReadingCard()\n").unwrap();
@@ -185,12 +175,11 @@ fn forma_gen_binds_a_packages_only_apps_tokens() {
     assert!(ts.contains("reading.card"), "{ts}");
     std::fs::remove_file(dir.join(".exact/forma/forma.ts")).unwrap();
     assert_eq!(generate(&dir.join("app.contract")), ts);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn package_rows_name_their_package_and_file_and_the_package_files_are_read_only() {
-    let dir = app("pkg-rows", "forma t\n\ntheme\n  brand = reading.card\n");
+    let dir = app("forma t\n\ntheme\n  brand = reading.card\n");
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n    when dark-style=dim: #000000\n  reading.ink = #222222\n");
     std::fs::write(dir.join("app.forma"), "forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  brand = reading.card\n  reading.ink = #333333\n").unwrap();
     let mut s = Serve::start(&dir, &[]);
@@ -300,12 +289,11 @@ fn package_rows_name_their_package_and_file_and_the_package_files_are_read_only(
     assert!(std::fs::read_to_string(dir.join("app.forma"))
         .unwrap()
         .contains("space.md = 12px"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn the_override_transform_follows_the_ops_before_it_and_a_scrub_takes_it_too() {
-    let dir = app("pkg-batch", "forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  brand = reading.card\n");
+    let dir = app("forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  brand = reading.card\n");
     with_reading(
         &dir,
         "forma reading\n\ntheme\n  reading.card = #112233\n  reading.ink = #222222\n",
@@ -341,12 +329,11 @@ fn the_override_transform_follows_the_ops_before_it_and_a_scrub_takes_it_too() {
             .is_some_and(|w| w.iter().any(|p| p.as_str().unwrap().ends_with("reading"))),
         "{watched}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn an_override_round_trip_and_an_app_design_that_is_a_packages_file() {
-    let dir = app("pkg-trip", "forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  brand = reading.card\n");
+    let dir = app("forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  brand = reading.card\n");
     with_reading(
         &dir,
         "forma reading\n\ntheme\n  reading.card = #112233\n    when dark-style=dim: #000000\n",
@@ -392,12 +379,11 @@ fn an_override_round_trip_and_an_app_design_that_is_a_packages_file() {
         package.contains("#112233") && !package.contains("#999999"),
         "{package}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_package_file_stays_read_only_when_the_apps_sources_dont_load() {
-    let dir = app("pkg-broken", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n");
     std::fs::write(
         dir.join("app.json"),
@@ -417,13 +403,12 @@ fn a_package_file_stays_read_only_when_the_apps_sources_dont_load() {
     let package =
         std::fs::read_to_string(dir.join("node_modules/@acme/reading/reading.forma")).unwrap();
     assert!(!package.contains("#999999"), "{package}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_linked_package_file_stays_read_only_without_its_manifest() {
     // node_modules/@acme/reading links to vendor/reading in the app; the app's design names that file.
-    let dir = app("pkg-linked", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     let vendor = dir.join("vendor/reading");
     std::fs::create_dir_all(&vendor).unwrap();
     std::fs::write(
@@ -451,12 +436,11 @@ fn a_linked_package_file_stays_read_only_without_its_manifest() {
     assert!(!std::fs::read_to_string(vendor.join("reading.forma"))
         .unwrap()
         .contains("#999999"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_typed_package_tokens_override_keeps_its_kind() {
-    let dir = app("pkg-typed", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n  reading.shadow: box-shadow = 0px 1px 4px #000000\n");
     let mut s = Serve::start(&dir, &[]);
     let files = json!({"app.forma": super::forma_serve::digest(&dir.join("app.forma"))});
@@ -467,12 +451,11 @@ fn a_typed_package_tokens_override_keeps_its_kind() {
         design.contains("reading.shadow: box-shadow = 0px 2px 8px #000000"),
         "{design}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn an_undo_of_a_file_that_has_become_a_packages_is_refused() {
-    let dir = app("pkg-undo", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     std::fs::create_dir_all(dir.join("theme")).unwrap();
     std::fs::write(
         dir.join("theme/colors.forma"),
@@ -493,17 +476,12 @@ fn an_undo_of_a_file_that_has_become_a_packages_is_refused() {
     assert!(std::fs::read_to_string(dir.join("theme/colors.forma"))
         .unwrap()
         .contains("#654321"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_hoisted_package_link_keeps_its_file_read_only_without_its_manifest() {
     // ws/node_modules/@acme/reading links to ws/demo/vendor/reading; demo's design names that file.
-    let ws = std::env::temp_dir().join(format!(
-        "exact3-forma-serve-pkg-hoisted-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&ws);
+    let ws = Folder::new();
     let dir = ws.join("demo");
     std::fs::create_dir_all(dir.join("vendor/reading")).unwrap();
     std::fs::write(
@@ -531,12 +509,11 @@ fn a_hoisted_package_link_keeps_its_file_read_only_without_its_manifest() {
     let (hello, _) = s.ask(json!({"method": "hello"}));
     let (refused, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-token", "name": "reading.card", "value": "#999999"}]}));
     assert!(refused.to_string().contains("read-only"), "{refused}");
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
 fn a_package_linked_from_a_nested_node_modules_keeps_its_file_read_only() {
-    let dir = app("pkg-nested", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     std::fs::create_dir_all(dir.join("vendor/reading")).unwrap();
     std::fs::write(
         dir.join("vendor/reading/reading.forma"),
@@ -558,12 +535,11 @@ fn a_package_linked_from_a_nested_node_modules_keeps_its_file_read_only() {
     let (hello, _) = s.ask(json!({"method": "hello"}));
     let (refused, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-token", "name": "reading.card", "value": "#999999"}]}));
     assert!(refused.to_string().contains("read-only"), "{refused}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_package_linked_from_inside_another_packages_node_modules_keeps_its_file_read_only() {
-    let dir = app("pkg-deep", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     std::fs::create_dir_all(dir.join("vendor/reading")).unwrap();
     std::fs::write(
         dir.join("vendor/reading/reading.forma"),
@@ -590,14 +566,13 @@ fn a_package_linked_from_inside_another_packages_node_modules_keeps_its_file_rea
     let (hello, _) = s.ask(json!({"method": "hello"}));
     let (refused, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-token", "name": "reading.card", "value": "#999999"}]}));
     assert!(refused.to_string().contains("read-only"), "{refused}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_resolved_package_root_and_an_unreadable_manifest_keep_their_files_read_only() {
     use std::os::unix::fs::{symlink, PermissionsExt};
     // A root the app's load resolved, its manifest naming nothing: node_modules/p links its files to vendor/p.
-    let dir = app("pkg-resolved", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     std::fs::create_dir_all(dir.join("vendor/p")).unwrap();
     std::fs::write(dir.join("vendor/p/package.json"), "{}").unwrap();
     std::fs::write(
@@ -678,9 +653,8 @@ fn a_resolved_package_root_and_an_unreadable_manifest_keep_their_files_read_only
     )
     .unwrap();
     assert!(refused.to_string().contains("read-only"), "{refused}");
-    let _ = std::fs::remove_dir_all(&dir);
     // A named manifest that can't be read: refused (fail closed), not taken for none.
-    let dir = app("pkg-unreadable", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     std::fs::create_dir_all(dir.join("vendor/q")).unwrap();
     std::fs::write(dir.join("vendor/q/package.json"), r#"{"name":"q"}"#).unwrap();
     std::fs::set_permissions(
@@ -708,13 +682,12 @@ fn a_resolved_package_root_and_an_unreadable_manifest_keep_their_files_read_only
     assert!(std::fs::read_to_string(dir.join("vendor/q/design.forma"))
         .unwrap()
         .contains("#123456"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_write_judges_package_files_on_a_fresh_load_not_a_cached_one() {
     use std::os::unix::fs::{symlink, PermissionsExt};
-    let dir = app("pkg-fresh", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     std::fs::create_dir_all(dir.join("vendor/p")).unwrap();
     std::fs::write(dir.join("vendor/p/package.json"), "{}").unwrap();
     std::fs::write(
@@ -768,25 +741,23 @@ fn a_write_judges_package_files_on_a_fresh_load_not_a_cached_one() {
     assert!(std::fs::read_to_string(dir.join("vendor/p/design.forma"))
         .unwrap()
         .contains("#123456"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn nothing_is_written_when_the_servers_own_state_is_in_a_packages_directory() {
-    let dir = app("pkg-state", "forma t\n\ntheme\n  ink = #111111\n");
+    let dir = app("forma t\n\ntheme\n  ink = #111111\n");
     std::fs::create_dir_all(dir.join(".exact")).unwrap();
     std::fs::write(dir.join(".exact/package.json"), r#"{"name":"p"}"#).unwrap();
     let mut s = Serve::start(&dir, &[]);
     let (hello, _) = s.ask(json!({"method": "hello"}));
     let (refused, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-token", "name": "ink", "value": "#222222"}]}));
     assert!(refused.to_string().contains("read-only"), "{refused}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn nothing_is_written_when_the_servers_own_state_is_a_resolved_packages_root() {
     use std::os::unix::fs::symlink;
-    let dir = app("pkg-state-root", "forma t\n\ntheme\n  brand = #123456\n");
+    let dir = app("forma t\n\ntheme\n  brand = #123456\n");
     std::fs::create_dir_all(dir.join(".exact")).unwrap();
     std::fs::write(dir.join(".exact/package.json"), "{}").unwrap();
     std::fs::write(
@@ -814,15 +785,11 @@ fn nothing_is_written_when_the_servers_own_state_is_a_resolved_packages_root() {
     let (hello, _) = s.ask(json!({"method": "hello"}));
     let (refused, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-token", "name": "brand", "value": "#654321"}]}));
     assert!(refused.to_string().contains("read-only"), "{refused}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_contract_only_write_is_refused_when_the_servers_state_is_a_packages() {
-    let dir = app(
-        "pkg-state-contract",
-        "forma t\n\ntheme\n  ink = #111111\n  accent.pressed = #222222\n",
-    );
+    let dir = app("forma t\n\ntheme\n  ink = #111111\n  accent.pressed = #222222\n");
     std::fs::write(
         dir.join("app.contract"),
         "style Post\n  color=\"ink\"\n\ncomponent App\n  view\n    text \"a\" class=Post\n",
@@ -834,7 +801,6 @@ fn a_contract_only_write_is_refused_when_the_servers_state_is_a_packages() {
     let (hello, _) = s.ask(json!({"method": "hello"}));
     let (refused, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-state", "style": "Post", "state": "active", "row": "background-color", "value": "accent.pressed"}]}));
     assert!(refused.to_string().contains("read-only"), "{refused}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// forma/1.15: a site's file is the app's name for it,
@@ -843,7 +809,7 @@ fn a_contract_only_write_is_refused_when_the_servers_state_is_a_packages() {
 /// answer holds the app's directory, as given or canonical.
 #[test]
 fn no_answer_names_the_machines_directories() {
-    let dir = app("pkg-paths", "forma t\n\ntheme\n  brand = reading.card\n");
+    let dir = app("forma t\n\ntheme\n  brand = reading.card\n");
     with_reading(&dir, "forma reading\n\ntheme\n  reading.card = #112233\n");
     let at = dir.join("node_modules/@acme/reading");
     std::fs::write(at.join("index.contract"), "component ReadingCard\n  params\n    inset: length = \"4px\"\n  view\n    column background-color=\"reading.card\" padding=\"param.inset\"\n      text \"x\"\n").unwrap();
@@ -882,14 +848,10 @@ fn no_answer_names_the_machines_directories() {
         "{}",
         answers[4].1
     );
-    let canonical = dir.canonicalize().unwrap();
     for (request, answer, events) in &answers {
         let text = format!("{answer} {events:?}");
-        for d in [&dir, &canonical] {
-            assert!(!text.contains(&*d.to_string_lossy()), "{request}: {text}");
-        }
+        assert!(!text.contains(&*dir.to_string_lossy()), "{request}: {text}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// only path metadata is named from the app's directory; what an author wrote, a path to the
@@ -897,9 +859,8 @@ fn no_answer_names_the_machines_directories() {
 /// metadata, a scrub's fold), to a local client as to any.
 #[test]
 fn authored_text_holding_the_apps_path_is_kept() {
-    let dir = app("authored-path", "forma t\n\ntheme\n  ink = #111111\n");
-    let canonical = dir.canonicalize().unwrap();
-    let written = format!("{}/assets/icon.svg", canonical.display());
+    let dir = app("forma t\n\ntheme\n  ink = #111111\n");
+    let written = format!("{}/assets/icon.svg", dir.display());
     let file = dir.join("app.forma");
     std::fs::write(
         &file,
@@ -932,7 +893,6 @@ fn authored_text_holding_the_apps_path_is_kept() {
         json!(["#222222ff"]),
         "{folded}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a package linked from outside the app. A motion token its view writes keeps its sites
@@ -940,14 +900,8 @@ fn authored_text_holding_the_apps_path_is_kept() {
 /// `explain` reads a param's default as written from where the file is.
 #[test]
 fn a_package_linked_from_outside_keeps_its_motion_sites_and_its_defaults() {
-    let dir = app(
-        "pkg-linked-outside",
-        "forma t\n\ntheme\n  duration.fade: duration = 200ms\n",
-    );
-    let outside =
-        std::env::temp_dir().join(format!("exact3-linked-outside-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&outside);
-    std::fs::create_dir_all(&outside).unwrap();
+    let dir = app("forma t\n\ntheme\n  duration.fade: duration = 200ms\n");
+    let outside = Folder::new();
     std::fs::write(
         outside.join("package.json"),
         r#"{"name":"@acme/linked","version":"1.0.0","exports":{".":"./index.contract"}}"#,
@@ -978,24 +932,16 @@ fn a_package_linked_from_outside_keeps_its_motion_sites_and_its_defaults() {
         "{explained}"
     );
     let text = format!("{uses} {explained}");
-    for d in [outside.clone(), outside.canonicalize().unwrap()] {
-        assert!(!text.contains(&*d.to_string_lossy()), "{text}");
-    }
+    assert!(!text.contains(&*outside.to_string_lossy()), "{text}");
     drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&outside);
 }
 
 /// A workspace above the app whose `node_modules` holds a Bun store: `ws/demo`
 /// is the app, a directory deep in a package's sources in the store can't be
 /// listed, and `ws/node_modules/reading` may link into the app.
-fn store_above(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+fn store_above() -> (Folder, std::path::PathBuf, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt;
-    let ws = std::env::temp_dir().join(format!(
-        "exact3-forma-serve-pkg-{tag}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&ws);
+    let ws = Folder::new();
     let dir = ws.join("demo");
     std::fs::create_dir_all(dir.join("vendor/reading")).unwrap();
     std::fs::write(
@@ -1039,7 +985,7 @@ fn listable(deep: &std::path::Path) {
 /// large, does not refuse or slow the app's own write.
 #[test]
 fn a_write_reads_only_the_top_of_each_node_modules_above_the_app() {
-    let (ws, dir, deep) = store_above("above");
+    let (_ws, dir, deep) = store_above();
     let mut s = Serve::start(&dir, &[]);
     let (hello, _) = s.ask(json!({"method": "hello"}));
     let (set, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-token", "name": "brand", "value": "#654321"}]}));
@@ -1047,14 +993,13 @@ fn a_write_reads_only_the_top_of_each_node_modules_above_the_app() {
     assert!(set["ok"].is_object(), "{set}");
     let written = std::fs::read_to_string(dir.join("app.forma")).unwrap();
     assert!(written.contains("#654321"), "{written}");
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 /// A hoisted link without a scope at the top of a `node_modules` above the app
 /// still makes the folder it points to a package's, beside a store there.
 #[test]
 fn a_hoisted_link_beside_a_store_above_the_app_keeps_its_file_read_only() {
-    let (ws, dir, deep) = store_above("above-link");
+    let (ws, dir, deep) = store_above();
     reading_design(&dir);
     std::os::unix::fs::symlink(dir.join("vendor/reading"), ws.join("node_modules/reading"))
         .unwrap();
@@ -1067,7 +1012,6 @@ fn a_hoisted_link_beside_a_store_above_the_app_keeps_its_file_read_only() {
         text.contains("read-only") && !text.contains("can't be listed"),
         "{refused}"
     );
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 /// A link above the app makes the folder it points to a package's where an
@@ -1092,7 +1036,7 @@ fn a_link_above_the_app_counts_only_where_an_install_puts_it() {
         ),
         ("inside", "node_modules/outer/src/reading", None, false),
     ] {
-        let (ws, dir, deep) = store_above(tag);
+        let (ws, dir, deep) = store_above();
         reading_design(&dir);
         let link = ws.join(link);
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
@@ -1107,6 +1051,5 @@ fn a_link_above_the_app_counts_only_where_an_install_puts_it() {
         let design = std::fs::read_to_string(dir.join("vendor/reading/reading.forma")).unwrap();
         assert_eq!(answer["ok"].is_object(), !read_only, "{tag}: {answer}");
         assert_eq!(design.contains("#999999"), !read_only, "{tag}: {design}");
-        let _ = std::fs::remove_dir_all(&ws);
     }
 }

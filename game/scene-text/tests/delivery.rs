@@ -5,9 +5,7 @@
 //! listed twice in one role. That a delivery page holds nothing descriptive is
 //! the page build's check (`game/web/build.mjs`, `assertNothingDescriptive`).
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_game_core::authoring::{describe, Authored, Listing};
 use exact_game_core::data::{decode, encode, Str};
 use exact_game_core::Data;

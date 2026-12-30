@@ -1,6 +1,28 @@
 //! A native button measures its captions itself: which button owns a caption, what its label
 //! says, and the box a caption gets when it leaves its button.
 use super::*;
+use alloc::borrow::Cow;
+
+pub(super) fn captions_children(kind: LayoutKind) -> bool {
+    matches!(
+        kind,
+        LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video
+    ) || kind.is_form_control()
+        || (!cfg!(exact_native_slots) && kind == LayoutKind::NativeView)
+}
+
+impl NodeMeta {
+    /// `text`, which this caption can show, in the case of its `text-transform`. A Markdown source
+    /// stays as written.
+    pub(super) fn cased<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let transform = if self.markdown {
+            0
+        } else {
+            self.style.text_transform()
+        };
+        exact_core::style_ir::apply_text_transform(text, transform)
+    }
+}
 
 impl CoreLayoutDriver {
     /// Find the native button or pop-up whose size depends on this caption.
@@ -56,7 +78,7 @@ impl CoreLayoutDriver {
                             .iter()
                             .any(|&p| meta.style.written(p));
                 }
-                let text = meta.text.trim();
+                let text = meta.cased(meta.text.trim());
                 let listed = self.looks_for_titles() && self.reservations.contains_key(&child);
                 if first_caption_font.is_none() && (listed || !text.is_empty()) {
                     *first_caption_font = Some(font_size(meta.kind, &meta.style));
@@ -66,7 +88,7 @@ impl CoreLayoutDriver {
                     if !label.is_empty() {
                         label.push(' ');
                     }
-                    label.push_str(text);
+                    label.push_str(&text);
                 }
             }
             if meta.kind == LayoutKind::Image && symbol.is_none() {
@@ -156,51 +178,7 @@ impl CoreLayoutDriver {
         Ok(())
     }
 
-    pub(super) fn set_button_entry(&mut self, key: NodeKey, entry: Option<(bool, Solver)>) {
-        let Some(map) = &self.buttons else { return };
-        if entry.is_none() && map.borrow().is_empty() {
-            return;
-        }
-        let old = {
-            let mut m = map.borrow_mut();
-            match entry {
-                Some(v) => m.insert(key, v),
-                None => m.remove(&key),
-            }
-        };
-        if old != entry && self.txn_active {
-            self.undo.push(DriverUndo::ButtonChanged { key, old });
-        }
-    }
-
-    /// A button box's rule, read from the box its solver places it in: its parent, or
-    /// a root's viewport, a block.
-    pub(super) fn update_button_registration(
-        &mut self,
-        key: NodeKey,
-        kind: LayoutKind,
-        box_style: &BoxStyle,
-    ) {
-        if self.buttons.is_none() {
-            return;
-        }
-        if kind == LayoutKind::ButtonBox {
-            let tree = self.job.tree();
-            let parent_disp = tree.parent(key).map(|pk| tree.style(pk).display);
-            let fits = exact_layout_block::button_fits(box_style, parent_disp);
-            let inner = match box_style.display {
-                Display::Flex => Solver::Flex,
-                Display::Grid => Solver::Grid,
-                _ => Solver::Block,
-            };
-            self.set_button_entry(key, Some((fits, inner)));
-        } else {
-            self.set_button_entry(key, None);
-        }
-    }
-
-    /// Give a box its solver's style. A button box in it is sized by a rule that the
-    /// box's display selects.
+    /// Give a box its solver's style.
     pub(super) fn set_solver_style(&mut self, key: NodeKey, style: Rc<BoxStyle>) {
         // Authored style changes leave the native clip allocation in place.
         #[cfg(target_os = "macos")]
@@ -212,21 +190,6 @@ impl CoreLayoutDriver {
             }
             style
         };
-        let redisplayed = self.job.tree().style(key).display != style.display;
         self.job.txn_set_shared_style(key, style);
-        let held = self.buttons.as_ref();
-        if !redisplayed || held.is_none_or(|buttons| buttons.borrow().is_empty()) {
-            return;
-        }
-        for idx in 0..self.job.tree().children(key).len() {
-            let child = self.job.tree().children(key)[idx];
-            let slot = self.key_to_slot.find(&child);
-            let button = slot.and_then(|slot| self.nodes.find(&slot_key(*slot)));
-            if button.is_some_and(|meta| meta.kind == LayoutKind::ButtonBox) {
-                let style = self.job.tree().style(child).clone();
-                self.update_button_registration(child, LayoutKind::ButtonBox, &style);
-                self.job.mark_dirty(child);
-            }
-        }
     }
 }

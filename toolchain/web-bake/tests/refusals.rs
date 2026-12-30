@@ -61,6 +61,29 @@ fn call(name: &str) -> Vec<u8> {
     Value::record(vec![Value::str(name), Value::list(vec![])]).to_bytes()
 }
 
+const HISTORY: &str =
+    "i32.const 1 global.get $calls i32.const 1 i32.gt_u i32.store8 i64.const 8589934592";
+
+#[test]
+fn resource_query_refuses_a_reply_that_changes_on_replay() {
+    use exact_data_seam::{DataError, DataSource};
+
+    let plan = contract::compile(
+        r#"component App
+  resource flag = readFlag() as shape bool
+  view
+    main
+      text "${flag}"
+"#,
+    )
+    .unwrap();
+    let mut queries = fixture(HISTORY).resource_queries(&plan);
+    assert!(matches!(
+        queries.query("readFlag", &[]),
+        Err(DataError::Interface(detail)) if detail.contains("replies differ")
+    ));
+}
+
 #[test]
 fn seeded_preview_refuses_history_trailing_bytes_and_fuel_exhaustion() {
     let request = call("countLetters");
@@ -70,10 +93,7 @@ fn seeded_preview_refuses_history_trailing_bytes_and_fuel_exhaustion() {
     batch.evaluate(&request).unwrap();
     batch.finish().unwrap();
     for (body, id) in [
-        (
-            "i32.const 1 global.get $calls i32.const 1 i32.gt_u i32.store8 i64.const 8589934592",
-            "web.rust-bake-history",
-        ),
+        (HISTORY, "web.rust-bake-history"),
         ("i64.const 12884901888", "web.rust-bake-reply"),
         ("loop br 0 end unreachable", "web.rust-bake-execution"),
     ] {
@@ -100,12 +120,61 @@ fn seeded_work_acceptance_refuses_extra_instantiation() {
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../apps/web-fixture/data")
-        .canonicalize()
-        .unwrap();
     let input = tempfile::tempdir().unwrap();
-    std::fs::copy(fixture.join("app.rust.json"), input.path().join("app.json")).unwrap();
+    let fixture = input.path().join("fixture");
+    std::fs::create_dir_all(fixture.join("rust/src")).unwrap();
+    let fixture = fixture.canonicalize().unwrap();
+    let app_json = r#"{
+  "name": "Letter count",
+  "app": { "id": "org.exact.fixture.data", "name": "Letter count" },
+  "rust": { "module": { "package": "web-fixture-rust-data" } }
+}
+"#;
+    std::fs::write(fixture.join("app.json"), app_json).unwrap();
+    std::fs::write(
+        fixture.join("rust/Cargo.toml"),
+        r#"[workspace]
+[package]
+name = "web-fixture-rust-data"
+version = "0.0.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.join("rust/src/lib.rs"),
+        r#"use exact_data_seam::{DataError, DataSource, Value};
+
+struct Letters;
+
+impl DataSource for Letters {
+    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
+        match source {
+            "countLetters" => count(args, 97),
+            "countOtherLetters" => count(args, 98),
+            other => Err(DataError::UnknownSource(other.into())),
+        }
+    }
+}
+
+fn count(args: &[Value], unit: u16) -> Result<Value, DataError> {
+    let text = match args {
+        [text] => text.as_str(),
+        _ => None,
+    }
+    .ok_or_else(|| DataError::BadArguments("expected one string".into()))?;
+    Ok(Value::Number(
+        text.encode_utf16().filter(|&value| value == unit).count() as f64,
+    ))
+}
+
+exact_logic_abi::export!(Letters, Letters, stateless);
+"#,
+    )
+    .unwrap();
+    std::fs::write(input.path().join("app.json"), app_json).unwrap();
     let contract = input.path().join("app.contract");
 
     for (mode, tuples) in [("plan", 1), ("plan", 8), ("plan", 64), ("queries", 2)] {

@@ -85,6 +85,8 @@ function commandsIn(source, kind, text, root = ROOT, modules = allMjs, origins) 
   for (const match of text.matchAll(/Command::new\(['"]bun['"]\)[\s\S]{0,400}?\.args\(\s*\[[\s\S]{0,200}?['"]([^'"]+\.mjs)['"]/g)) add(match[1], match.index);
   return [...new Set(found)];
 }
+// A script game's folder carries this tool and runs it with the Bun of whoever plays, without a checkout or its pin.
+const KIT = ['game/script/tool.mjs'];
 function commandDiscovery(root = ROOT, { scanLaunchers = true } = {}) {
   const modules = root === ROOT ? allMjs : modulesUnder(root);
   const origins = [];
@@ -97,7 +99,7 @@ function commandDiscovery(root = ROOT, { scanLaunchers = true } = {}) {
     return found;
   }));
   const unimported = modules.filter(file => {
-    if (file.endsWith('.test.mjs') || ['page.mjs', 'worker.mjs', 'worklet.mjs'].includes(file.split('/').at(-1)) || ['game/dev/panel.mjs', 'game/dev/web-worker.mjs', 'gpu/surface/web/embed.mjs'].includes(file) || imported.has(file)) return false;
+    if (file.endsWith('.test.mjs') || ['page.mjs', 'worker.mjs', 'worklet.mjs'].includes(file.split('/').at(-1)) || ['game/dev/panel.mjs', 'game/dev/web-worker.mjs', 'game/script/motion.mjs', 'game/script/stand.mjs', 'game/script/stage/web/shapes.mjs', 'gpu/surface/web/embed.mjs'].includes(file) || imported.has(file)) return false;
     if (!file.includes('/tests/')) return true;
     const source = readFileSync(join(root, file), 'utf8');
     return /\b(?:Bun\.)?spawn(?:Sync)?\(|\bexecFileSync\(|from ['"]node:child_process['"]/.test(source)
@@ -106,7 +108,7 @@ function commandDiscovery(root = ROOT, { scanLaunchers = true } = {}) {
   const commands = [...new Set([
     ...launchers.flatMap(file => commandsIn(file, /\.(?:mjs|js|sh)$/.test(file) || readFileSync(join(root, file), 'utf8').startsWith('#!') ? 'script' : 'launcher', undefined, root, modules, origins)),
     ...unimported,
-  ])].sort();
+  ])].filter(file => !KIT.includes(file)).sort();
   return { commands, origins };
 }
 const commandedDoors = (root = ROOT, options) => commandDiscovery(root, options).commands;

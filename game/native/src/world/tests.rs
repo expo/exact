@@ -182,3 +182,24 @@ fn seeded_overdue_deadline_clamped_to_now_is_refused() {
     };
     assert!(std::panic::catch_unwind(|| accepts_deadline(seeded)).is_err());
 }
+
+#[test]
+fn cloned_start_limits_live_draws() -> Result<(), String> {
+    use crate::{live_world, Options, Start};
+    use exact_game_web_fixture::{Args, Drift, IDENTITY};
+
+    let start = Start::<Drift>::new(IDENTITY, Args::default())
+        .max_fps(|_, focused| if focused { 5 } else { 2 });
+    let options = Options {
+        title: "Drift",
+        start: start.clone(),
+        bindings: None,
+        size: [320., 180.],
+    };
+    let mut world = live_world(&options, Box::new(()), options.size, 1., None)?;
+    world.turn(Duration::ZERO)?;
+    assert_eq!(world.frame_deadline(), Some(Duration::from_millis(200)));
+    world.apply(crate::Event::Focus(false))?;
+    assert_eq!(world.frame_deadline(), Some(Duration::from_millis(500)));
+    Ok(())
+}

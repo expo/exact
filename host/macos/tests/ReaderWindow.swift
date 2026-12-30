@@ -228,7 +228,7 @@ extension ExactMacAppDelegate {
     waitFor("replace a refused height") { accepted == 1 }
     precondition(attempts == stopped)
     probe.detach()
-    let rules = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
+    let rules = documentRules
     // A viewport unit exposes a measurement from even one resize behind.
     let responsive = "<style>body{margin:0;height:50vw}</style>Resize"
     let source = "data:text/html;base64," + Data(responsive.utf8).base64EncodedString()
@@ -324,7 +324,8 @@ extension ExactMacAppDelegate {
     let guest = host.testIds.first { $0.value == "guest" }!.key
     let box = host.views[guest] as! ExactWebViewReader
     let oldGuest = box.subviews.first as! WKWebView
-    precondition(oldGuest === blank)
+    precondition(oldGuest === blank && oldGuest.navigationDelegate is ReaderTapGate)
+    precondition(opened == ["https://example.com/"])
     precondition(oldGuest.configuration.defaultWebpagePreferences.allowsContentJavaScript)
     precondition(!oldGuest.configuration.websiteDataStore.isPersistent)
     precondition(!oldGuest.configuration.preferences.javaScriptCanOpenWindowsAutomatically)

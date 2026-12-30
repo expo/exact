@@ -2,7 +2,7 @@
 //! field defaults, and the codes the saved bytes carry, at the version the
 //! reader names. A changed layout, default or code needs a new version, a
 //! migration the loader runs, and its check; released rows never change.
-use crate::{common::*, CAPABILITY, TIER};
+use super::{common::*, CAPABILITY, TIER};
 use exact_game_data::{Data, Field, Hasher, Shape, Writer};
 use std::collections::BTreeMap;
 

@@ -192,7 +192,7 @@ fn reserve(to: &str, names: &mut BTreeMap<String, (String, bool)>) -> Result<(),
     let root = folded(tail.split('/').next().unwrap());
     const RESERVED: &str = "choose a name outside the host's reserved bundle resources";
     reject_if!(root.ends_with(".lproj") || matches!(root.as_ref(),
-        "plan.bin" | "origin.plan" | "app.ibc" | "exactappicon.icns" | "vectors.bin" | "font-stacks.json" | "exactdragreads.json" | "exactsharereads.json"
+        "plan.bin" | "preview.now" | "origin.plan" | "app.ibc" | "exactappicon.icns" | "vectors.bin" | "font-stacks.json" | "exactdragreads.json" | "exactsharereads.json"
         | "assets" | "exactimages" | "webviews" | "delivery.json" | "delivery-assets.json"
         | "info.plist" | "infoplist.strings" | "coderesources" | "_codesignature") => RESERVED);
     tail.split('/').try_for_each(component)?;
@@ -359,12 +359,7 @@ mod files {
         let mut tree = Tree::inspect(&file, helper)?;
         if helper {
             let config = crate::MacosAppConfig::load(app).map_err(Error::other)?;
-            let mut minimum_os = [0; 3];
-            let invalid = || Error::other("set host.macos.minimumOS to a version such as 14.0");
-            for (i, part) in config.minimum_os.split('.').enumerate() {
-                *minimum_os.get_mut(i).ok_or_else(invalid)? =
-                    part.parse().map_err(|_| invalid())?;
-            }
+            let minimum_os = config.deployment_target().map_err(Error::other)?;
             let bytes = tree.helper_header(&file)?;
             let policy = MachoPolicy::MacHelper {
                 minimum_os,

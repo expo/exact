@@ -33,6 +33,9 @@ bool exact_delivery_stage_blob_file(void *, uint64_t, const uint8_t *, size_t, c
 bool exact_delivery_activate(void *, uint64_t, const uint8_t *, size_t);
 bool exact_delivery_apply_update(void *, const uint8_t *, size_t, uint64_t);
 const uint8_t *exact_delivery_error(void *, size_t *);
+// Available in the refusals link unit only.
+const uint8_t *exact_delivery_refused(void *, uint64_t *, size_t *);
+void exact_delivery_transfer_failed(void *, uint64_t, bool, bool);
 void exact_delivery_close(void *);
 
 #endif

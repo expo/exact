@@ -178,6 +178,10 @@ impl RootSettings for Settings {
         restore(plan, plan.slot(id).ty, saved.get(&id.0)?.as_bytes())
     }
 
+    fn forget(&self, _: &Plan, id: SlotsId, _: &Value) {
+        self.0.lock().unwrap().remove(&id.0);
+    }
+
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         if let Some(text) = save(plan, plan.slot(id).ty, value) {
             self.0.lock().unwrap().insert(id.0, text);

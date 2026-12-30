@@ -46,6 +46,10 @@ impl KeywordWalk {
 }
 
 impl SimpleTree {
+    /// How many boxes the tree holds at most.
+    pub(crate) fn most_boxes(&self) -> usize {
+        self.slots.len()
+    }
     pub(crate) fn retire_slot(&mut self) -> bool {
         if let Some((generation, node)) = self.slots.pop() {
             if node.is_some() {
@@ -90,7 +94,7 @@ impl SimpleTree {
         let node = self.node_mut(key);
         node.has_leaf = has_leaf;
         // The other flags do not hold of a measured box.
-        node.hints.node_flags &= SubtreeHints::NODE_PLAIN_ITEM;
+        node.hints.node_flags &= SubtreeHints::OF_MEASURED;
     }
     pub(super) fn replace_text(&mut self, key: NodeKey, bytes: String) {
         let text = (!bytes.is_empty()).then(|| {

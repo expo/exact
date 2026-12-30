@@ -20,6 +20,21 @@ fn accent(hue: &str) -> String {
 }
 
 fn compile(design: &str, colour: &str, places: &str) -> Plan {
+    let source = source(design, colour, places);
+    build(&source.0, &source.1, None)
+}
+
+fn build(design: &str, source: &str, target: Option<&str>) -> Plan {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(&app, source).unwrap();
+    let built = contract::compile_path_for_build(&app, Default::default(), target);
+    built.unwrap().compiled.0.unwrap().0
+}
+
+/// The design and the app.
+fn source(design: &str, colour: &str, places: &str) -> (String, String) {
     let accent = accent(colour);
     let design = format!("forma dial\n{design}\ntheme\n  bg.page = oklch(0.6 0.12 {colour})\n");
     // An app without a dial names the colours that the other one computes.
@@ -56,11 +71,7 @@ fn compile(design: &str, colour: &str, places: &str) -> Plan {
       input type="range" min=0 max=360 step=1 {slider} aria-label="Hue" testId="hue" width=200 height=20
 {places}"#
     );
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.forma"), design).unwrap();
-    let app = dir.path().join("app.contract");
-    std::fs::write(&app, source).unwrap();
-    contract::compile_path(&app).unwrap()
+    (design, source)
 }
 
 const DIAL: &str = "\ndials\n  hue: number = 295  in 0..360  step=1  runtime persist\n";
@@ -80,4 +91,18 @@ pub fn accents(hue: Option<u32>) -> Plan {
         None => compile(DIAL, "hue", ACCENTS),
         Some(hue) => compile("", &hue.to_string(), ACCENTS),
     }
+}
+
+/// As [`accents`] at one `hue`, with the colours in the design and none on the root.
+#[allow(dead_code)]
+pub fn designed(hue: u32) -> Plan {
+    let hue = hue.to_string();
+    let (design, app) = source("", &hue, ACCENTS);
+    let accent = accent(&hue);
+    let app = app.replacen(&format!(" accent-color=\"{accent}\":"), ":", 1);
+    build(
+        &format!("{design}  AccentColor = {accent}\n"),
+        &app,
+        Some("linux"),
+    )
 }

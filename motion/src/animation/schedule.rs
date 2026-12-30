@@ -20,7 +20,8 @@ impl Animation {
         self.next_edge(t, |progress, forwards| {
             self.keyframes
                 .with_track(property, underlying, dark, &self.easing, |track, _| {
-                    edge(track, progress, forwards)
+                    let holds = property == Property::Visibility;
+                    edge(track, progress, forwards, holds)
                 })
         })
     }
@@ -28,7 +29,9 @@ impl Animation {
     /// [`Animation::next_change`] for the `transform` list.
     pub fn next_transform_change(&self, t: f64, underlying: &TransformList) -> Option<f64> {
         self.next_edge(t, |progress, forwards| {
-            self.with_transforms(underlying, |track, _| edge(track, progress, forwards))
+            self.with_transforms(underlying, |track, _| {
+                edge(track, progress, forwards, false)
+            })
         })
     }
 
@@ -75,11 +78,12 @@ impl Animation {
 }
 
 /// The end of the interval of `track` around `progress`, or of the step it
-/// holds. `None` where the value moves.
+/// holds. `None` where the value moves. With `holds`, it is the same on the whole way.
 fn edge<V: Copy + PartialEq>(
     track: &[(f64, &Easing, V)],
     progress: f64,
     forwards: bool,
+    holds: bool,
 ) -> Option<f64> {
     let mut interval = track.len().saturating_sub(2);
     for (i, pair) in track.windows(2).enumerate() {
@@ -112,6 +116,9 @@ fn edge<V: Copy + PartialEq>(
                 }
             };
             Some(a.0 + (step / n).clamp(0.0, 1.0) * span)
+        }
+        easing if holds && easing.between((progress - a.0) / span) => {
+            Some(if forwards { b.0 } else { a.0 })
         }
         _ => None,
     }

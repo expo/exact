@@ -566,6 +566,72 @@ fn nodes_item_boolean_selects_presence_removal_without_state_reads() {
 }
 
 #[test]
+fn a_progress_value_that_turns_none_leaves_the_attribute_out() {
+    for (value, removes) in [("some(1)", true), ("1", false)] {
+        let source = format!(
+            "component App\n  state value = {value}\n  action go\n    value = {value}\n  view\n    column\n      button \"Go\" press=go\n      progress value=value max=4\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        let mut runtime = include_str!("resource.js").to_string();
+        nodes::runtime(&plan, &mut runtime).unwrap();
+        let remove = "if(value===null)node.removeAttribute(name)";
+        assert_eq!(runtime.contains(remove), removes, "{value}");
+    }
+}
+
+#[test]
+fn row_ids_share_an_encoding_until_the_row_returns_or_throws() {
+    let source = r#"component Rows:
+  view:
+    column:
+      for i in range(2) key=i:
+        column:
+          text "One" id="a"
+          text "Two" id="b"
+          text "Three" id="c"
+          text "Four" id="d"
+          text "Five" id="e"
+"#;
+    let mixed = source.replace(r#"id="e""#, "id=`e-${i}`");
+    let mixed = contract::compile(&mixed).unwrap();
+    let mixed = crate::plan::Plan::new(&mixed);
+    assert!(!props::idref::shared_suffix(&mixed));
+
+    let plan = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&plan);
+    let each = crate::resource::RUNTIME
+        .lines()
+        .find(|s| s.starts_with("function each("))
+        .unwrap();
+    assert!(nodes::scoped_ids(&plan));
+    let site = plan
+        .view_nodes()
+        .find(|(site, _)| props::idref::repeated_id(&plan, *site).is_some())
+        .unwrap()
+        .0;
+    let id = props::idref::instance_id(&plan, site, site, "details");
+    for flat in [false, true] {
+        let runtime = crate::resource::each_runtime(&plan, each, flat).unwrap();
+        crate::tests::run_js(&format!(
+            r#"{runtime}
+const encode=globalThis.encodeURIComponent;
+let calls=0;
+const encodeURIComponent=s=>{{calls++;return encode(s)}};
+const key=v=>v;
+const ids=each([1,1],key,()=>{{
+  const first={id};
+  try{{each([2],key,()=>{{if({id}===first)throw 'parent';throw 'stop'}})}}
+  catch(e){{if(e!=='stop')throw e}}
+  if(first!=={id})throw 'lost parent';
+  return [first];
+}});
+if(ids[0]===ids[1]||$ids.length||calls!==4)throw Error([ids,calls]);"#
+        ));
+    }
+}
+
+#[test]
 fn seeded_property_hooks_refuse_missing_and_duplicate_anchors() {
     let plan =
         contract::compile(include_str!("../../apps/web-fixture/wprops/app.contract")).unwrap();
@@ -697,11 +763,14 @@ fn symbol_hook_finds_the_guarded_child_descent() {
     assert!(!guarded.contains("else patch(node,row.children);"));
     nodes::runtime(&plan, &mut guarded).unwrap();
     assert_eq!(
-        guarded.matches("else if(row.attrs['data-symbol'])").count(),
+        guarded
+            .matches("else if(row.attrs['data-symbol']!=null)")
+            .count(),
         1
     );
-    assert!(guarded
-        .contains("node.innerHTML=row.attrs['data-symbol'];}else patchRows(node,row.children);"));
+    assert!(guarded.contains(
+        "$paintSymbol(node,row.attrs['data-symbol']);else patchRows(node,row.children);"
+    ));
 }
 
 #[test]

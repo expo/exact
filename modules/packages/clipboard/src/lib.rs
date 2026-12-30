@@ -33,14 +33,25 @@ mod identity;
 mod image;
 mod items;
 use identity::{
-    CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, IMAGE, ITEMS, KINDS, LINK, LOCAL_ONLY, READ_TEXT,
-    SENSITIVE, TOO_LARGE, WRITE_ITEMS, WRITE_TEXT,
+    CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, IMAGE, ITEMS, KINDS, LINK, LOCAL_ONLY, PASTE,
+    READ_IMAGE, READ_TEXT, SENSITIVE, TOO_LARGE, WRITE_ITEMS, WRITE_TEXT,
 };
 pub use identity::{
     CORE, MAX_PIXELS, MAX_READ_BYTES, PACKAGE_ID, WRITE_HTML, WRITE_IMAGE, WRITE_PNG, WRITE_URL,
 };
 
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_clipboard";
+
+const INVALID_PNG: &str = "INVALID_PNG";
+const WRITE_IMAGE_ERRORS: [&str; 3] = ["UNREADABLE_SOURCE", "INVALID_IMAGE", "PAYLOAD_TOO_LARGE"];
+
+/// Public failure codes for picture writes on hosts that link the clipboard sanitizer.
+pub fn picture_write_error(body: &[u8]) -> Option<&'static str> {
+    WRITE_IMAGE_ERRORS
+        .into_iter()
+        .chain([INVALID_PNG])
+        .find(|code| body == code.as_bytes())
+}
 
 /// The Kotlin that the Android host links for the operations of `linked`, each file with its name.
 /// `ExactClipboard.kt` is the session adapter.
@@ -49,6 +60,12 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
     let mut sources = Vec::new();
     if calls(READ_TEXT) {
         sources.push(("ReadText.kt", include_str!("../android/ReadText.kt")));
+    }
+    if calls(READ_IMAGE) || calls(WRITE_IMAGE) {
+        sources.push(("Picture.kt", include_str!("../android/Picture.kt")));
+    }
+    if calls(READ_IMAGE) {
+        sources.push(("ReadImage.kt", include_str!("../android/ReadImage.kt")));
     }
     let pictures = calls(WRITE_PNG) || calls(WRITE_IMAGE);
     if calls(WRITE_TEXT) || calls(WRITE_HTML) || pictures {
@@ -148,7 +165,7 @@ fn write_options() -> [FieldDecl; 3] {
             name: SENSITIVE.into(),
             ty: TypeRef::Bool,
             optional: true,
-            doc: "Keep the content out of the preview that Android shows after a copy.".into(),
+            doc: "Hide the Android preview, keep the copy local on iOS or mark it as concealed on macOS.".into(),
         },
         FieldDecl {
             name: EXPIRES_IN.into(),
@@ -175,8 +192,6 @@ fn apple_sources(files: &[&str]) -> Vec<BundleContribution> {
             target,
             paths: files
                 .iter()
-                .copied()
-                .filter(|name| *name != "WritePng" || target == Target::Ios)
                 .map(|name| format!("swift/{name}.swift"))
                 .collect(),
         })
@@ -207,7 +222,7 @@ pub fn schema() -> ModuleSchema {
         doc: "W3C Async Clipboard with shared Rust HTML and PNG/APNG sanitization.".into(),
         allowed_profiles: vec![],
         coordinators: vec![],
-        shapes: vec![items::shape(), ShapeDecl {
+        shapes: vec![items::shape(), image::shape(), ShapeDecl {
             name: "ClipboardText".into(),
             fields: vec![FieldDecl {
                 name: "text".into(),
@@ -257,7 +272,14 @@ pub fn schema() -> ModuleSchema {
             contributions: apple_sources(&["Module", "WebURL"]),
             ..slice(DETECT, "exact_clipboard_detect", "What the clipboard probably holds, without its contents.")
         },
-        slice(IMAGE, "exact_clipboard_image", "Copy a picture by its address.")],
+        SliceDecl {
+            contributions: apple_sources(&["Module", "Sanitizer", "Write", "PicturePNG", "WriteImage"]),
+            ..slice(IMAGE, "exact_clipboard_image", "Copy a picture by its address.")
+        },
+        SliceDecl {
+            contributions: apple_sources(&["Module", "Sanitizer", "PicturePNG", "ReadImage"]),
+            ..slice(PASTE, "exact_clipboard_paste", "Paste a picture into a temporary file.")
+        }],
         providers: vec![ProviderDecl {
             name: "default".into(),
             default_for_targets: vec![
@@ -275,21 +297,17 @@ pub fn schema() -> ModuleSchema {
                     let (served, refusal) = match t {
                         Target::Tvos => (None, Some("tvOS has no system pasteboard")),
                         Target::Linux => (
-                            Some(vec![CORE, LINK, KINDS, IMAGE]),
+                            Some(vec![CORE, LINK, KINDS, IMAGE, PASTE]),
                             Some("hasProbableWebURL works on iOS and macOS. On Linux, clipboardKinds tells what the clipboard holds."),
                         ),
                         Target::Web => (
-                            Some(vec![CORE, LINK, IMAGE]),
+                            Some(vec![CORE, LINK, IMAGE, PASTE]),
                             Some("A page cannot see what the clipboard holds without asking to read it."),
                         ),
-                        Target::Ios | Target::Macos => (
-                            Some(vec![CORE, LINK, KINDS, ITEMS, DETECT]),
-                            Some("writeImage works on Android, Linux and the web. Here, copyImage copies a mounted element."),
-                        ),
-                        Target::Android => (Some(vec![CORE, IMAGE]), Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.")),
-                        _ => (
-                            Some(vec![CORE]),
-                            Some("writeImage works on Android, Linux and the web, writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
+                        Target::Ios | Target::Macos => (None, None),
+                        Target::Android | Target::Windows => (
+                            Some(vec![CORE, IMAGE, PASTE]),
+                            Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
                         ),
                     };
                     TargetSupport {
@@ -315,6 +333,7 @@ pub fn schema() -> ModuleSchema {
         operations: vec![
             items::write(),
             image::write(),
+            image::read(),
             OperationDecl {
                 name: READ_TEXT.into(),
                 slice: "core".into(),
@@ -482,7 +501,7 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Unit,
                 errors: vec![
                     "PAYLOAD_TOO_LARGE".into(),
-                    "INVALID_PNG".into(),
+                    INVALID_PNG.into(),
                     "SPILL_FAILED".into(),
                 ],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],
@@ -593,6 +612,7 @@ impl L1Reducer for ClipboardReducer {
                     Ok(Json::Null)
                 }
             }
+            READ_IMAGE => Ok(json!({"path":null,"type":null,"width":null,"height":null})),
             READ_TEXT => Ok(json!({ "text": next.session["text"] })),
             WRITE_HTML => {
                 let raw = args.get("html").and_then(Json::as_str).unwrap_or("");

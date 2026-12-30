@@ -89,7 +89,8 @@ pub(super) fn try_patch_prev_block(
         let ch = kids[i];
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
-        if cs.size[0].is_intrinsic_keyword() {
+        // `in_flow_space` leaves out the width that such a child takes from its content.
+        if cs.size[0].is_intrinsic_keyword() || crate::button_fits(cs) {
             return None;
         }
         let m = flow_margins(cs, inner_w, calc)?;

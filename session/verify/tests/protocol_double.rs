@@ -1,5 +1,5 @@
-//! A native package counts as modeled only when its double answers a recorded fixture as the
-//! fixture does, for a success and for a refusal (LLP 1196 D4). No system clipboard is used.
+//! A native package needs fixture evidence for each call and passive view in the plan
+//! (LLP 1196 D4). No system clipboard is used.
 use exact_engine_api::{CallFailure, CallFailureKind};
 use exact_module_door::lease::HostCoordinatorRegistry;
 use exact_module_door::{Binding, CallOrigin, ModuleDoor, PermissionState, SessionGrants};
@@ -159,7 +159,7 @@ fn walk(modeled: Vec<QualifiedDouble>) -> (Receipt, BTreeSet<Result<(), String>>
     );
     write("app.contract", APP);
     write("app.test.contract", TESTS);
-    let builder = AppBuilder { typescript: build, rust: |_, _| Ok(None), web: |_| false };
+    let builder = AppBuilder { typescript: build, web: |_, _, _| false };
     let options = Options {
         depth: 2,
         build: Some(builder),
@@ -274,4 +274,194 @@ fn an_operation_outside_the_fixture_is_not_covered() {
         let coverage = ProtocolCoverage::evaluate(&reached, &double);
         assert_eq!(coverage.coverage_complete, complete, "{operation}");
     }
+}
+
+#[test]
+fn independent_recordings_of_one_double_can_show_both_outcomes() {
+    let calls = recorded();
+    let accepted = &calls[..2];
+    let refused = [calls[0].clone(), calls[2].clone()];
+    assert!(qualified(accepted).is_err());
+    assert!(qualified(&refused).is_err());
+    assert!(qualified(&[accepted, &refused].concat()).unwrap_err().contains("call 2"));
+    let sessions = [&calls[..2], &refused[..]];
+    let qualify = |sessions: &[&[RecordedCall]]| {
+        exact_module_doubles::qualify_sessions(
+            &schema(),
+            "default",
+            ClipboardReducer,
+            sessions,
+            door,
+        )
+    };
+    let double = qualify(&sessions).unwrap();
+    assert!(double.covers(WRITE_URL));
+    assert!(!double.covers("readText"));
+    let changed = [calls[3].clone()];
+    assert!(qualify(&[accepted, &refused, &changed]).unwrap_err().contains("session 2, call 0"));
+    let next = std::cell::Cell::new(0);
+    let mixed = exact_module_doubles::qualify_sessions(
+        &schema(),
+        "default",
+        ClipboardReducer,
+        &sessions,
+        |binding| {
+            let mut door = door(binding);
+            if next.get() >= 2 {
+                door.target = Target::Android;
+            }
+            next.set(next.get() + 1);
+            door
+        },
+    );
+    assert!(mixed.unwrap_err().starts_with("session 1, bind `"));
+}
+
+#[test]
+fn separate_recordings_and_a_mount_qualify_one_double() {
+    use exact_module_doubles::{qualify_sessions_with_views, RecordedMount};
+    use exact_module_schema::local;
+
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
+    write("modules/desk/web/index.mjs", "export function mount() {}");
+    write(
+        "modules/desk/module.contract",
+        "module:\n  async writeUrl(url: string) -> unit\n  view desk-gauge:\n    prop level: number\n",
+    );
+    let mut schema = local::load(dir.path(), "local/desk", Target::Web).unwrap();
+    schema.operations[0].errors.push("INVALID_URL".into());
+    let provider = &schema.providers[0].name;
+    let mount = |received| RecordedMount {
+        view: "desk-gauge".into(),
+        sent: BTreeMap::from([("level".into(), json!(2))]),
+        received: BTreeMap::from([("level".into(), json!(received))]),
+    };
+    let qualify = |sessions: &[&[RecordedCall]], received| {
+        let open = |binding| {
+            let grants = SessionGrants::default();
+            let mut door =
+                ModuleDoor::new(1, 1, Target::Web, vec![schema.clone()], grants, false).unwrap();
+            let slices = BTreeSet::from(["core".into()]);
+            door.bind_package(
+                &schema.package_id,
+                provider,
+                binding,
+                slices,
+                true,
+                PermissionState::Granted,
+            )
+            .unwrap();
+            door
+        };
+        let mounts = [mount(received)];
+        qualify_sessions_with_views(&schema, provider, ClipboardReducer, sessions, &mounts, open)
+    };
+    let calls = recorded();
+    let sessions = [&calls[1..2], &calls[2..3]];
+    let tag = local::view_tag("local/desk", "desk-gauge");
+    let covered = |double: QualifiedDouble| [double.covers(WRITE_URL), double.covers(&tag)];
+    assert_eq!(covered(qualify(&sessions, 2).unwrap()), [true, true]);
+    assert_eq!(covered(qualify(&sessions[..1], 2).unwrap()), [false, true]);
+    assert_eq!(covered(qualify(&[], 2).unwrap()), [false, true]);
+    assert!(qualify(&sessions, 3).unwrap_err().contains("mismatched properties"));
+}
+
+#[test]
+fn a_local_view_needs_a_matching_record_of_the_mounted_properties() {
+    use exact_module_doubles::{qualify_double_with_views, RecordedMount};
+    use exact_module_schema::{local, ModuleSchema};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    let gauge = "module:\n  view desk-gauge:\n    prop level: number\n";
+    std::fs::create_dir_all(app.join("modules/desk/web")).unwrap();
+    write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
+    write("modules/desk/module.contract", gauge);
+    write("modules/desk/web/index.mjs", "export function mount() {}");
+    write(
+        "app.contract",
+        r#"use desk-gauge as desk-dial from "local/desk"
+component App:
+  view:
+    desk-dial level=2 width=100 height=100
+"#,
+    );
+    let load = || local::load(app, "local/desk", Target::Web).unwrap();
+    let schema = load();
+    let mut mount = RecordedMount {
+        view: "desk-gauge".into(),
+        sent: BTreeMap::from([("level".into(), json!(2))]),
+        received: BTreeMap::from([("level".into(), json!(2))]),
+    };
+    let qualify = |schema: &ModuleSchema, mount: &RecordedMount, reference| {
+        let provider = &schema.providers[0].name;
+        let open = |binding| {
+            let mut grants = SessionGrants::default();
+            grants.capabilities.insert("clipboard.read".into());
+            let mut door =
+                ModuleDoor::new(1, 1, Target::Web, vec![schema.clone()], grants, false).unwrap();
+            door.bind_package(
+                &schema.package_id,
+                provider,
+                if binding == Binding::Fixture { reference } else { binding },
+                BTreeSet::from(["core".into()]),
+                true,
+                PermissionState::Granted,
+            )
+            .unwrap();
+            door
+        };
+        qualify_double_with_views(
+            schema,
+            provider,
+            ClipboardReducer,
+            &[],
+            std::slice::from_ref(mount),
+            open,
+        )
+    };
+    let receipt = |modeled_protocols, platform| {
+        exact_session_verify::verify(
+            app,
+            &Options { depth: 0, modeled_protocols, platform, ..Options::default() },
+            exact_session::built_carrier(),
+            None,
+        )
+        .unwrap()
+    };
+    let unproven = |result: Receipt| {
+        assert!(result.to_string().contains("protocol-coverage: not proven"), "{result}");
+    };
+    unproven(receipt(vec![], None));
+    let double = qualify(&schema, &mount, Binding::Fixture).unwrap();
+    let result = receipt(vec![double.clone()], None);
+    assert!(!result.to_string().contains("protocol-coverage"), "{result}");
+    assert!(result.world().contains(&"verified assuming protocol local/desk@1 (double)".into()));
+    assert!(result.exit_ok(), "{result}");
+    unproven(receipt(vec![double.clone()], Some("ios")));
+
+    for extra in ["    slot", "    command reset() once", "  requires clipboard.read"] {
+        write("modules/desk/module.contract", &format!("{gauge}{extra}\n"));
+        assert!(qualify(&load(), &mount, Binding::Fixture).is_err(), "{extra}");
+    }
+    write("modules/desk/module.contract", &format!("{gauge}    event change()\n"));
+    assert!(qualify(&load(), &mount, Binding::Fixture).is_err());
+    unproven(receipt(vec![double], None));
+    assert!(qualify(&schema, &mount, Binding::Double).is_err());
+
+    mount.received.insert("level".into(), json!(3));
+    assert!(qualify(&schema, &mount, Binding::Fixture).is_err());
+    mount.sent.clear();
+    mount.received.clear();
+    assert!(qualify(&schema, &mount, Binding::Fixture).is_err());
+    mount.sent.insert("level".into(), json!("2"));
+    mount.received = mount.sent.clone();
+    assert!(qualify(&schema, &mount, Binding::Fixture).is_err());
 }

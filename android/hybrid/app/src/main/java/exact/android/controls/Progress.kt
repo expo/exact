@@ -70,7 +70,7 @@ internal fun SceneState.ringVisible(node: SceneNode, width: Float, height: Float
         if (child.id == root) return l < width && r > 0f && t < height && b > 0f
         if (child.isDialogRoot) return false
         val parent = nodeById(child.parentId)
-        val dx = child.shownX + transforms.dx(child) + (columnOf(child.id)?.colX ?: 0f) - (parent?.scrollX ?: 0f)
+        val dx = child.shownX + transforms.dx(child) + (columnOf(child.id)?.colX ?: 0f) - (if (parent == null) 0f else shownScrollX(parent))
         val dy = child.shownY + transforms.dy(child) - (if (parent == null) 0f else shownScrollY(parent))
         l += dx
         r += dx

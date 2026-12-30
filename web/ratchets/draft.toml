@@ -11,7 +11,13 @@
 # A restored page asks last whether it was hidden, so a refused start cannot throw (+2 Brotli, script +18).
 # A page with two buttons checks that a held press ends on the button it began on (LLP 1172.011 E6):
 # document and script +303 raw, +102 / +97 Brotli.
-raw = 9041
-brotli = 2865
-script = 7958
-script_brotli = 2554
+# An edit after no composition reads the field's value once less: document and script +16 raw,
+# +3 / +13 Brotli.
+# New text that extends the letter before the caret keeps the caret behind it: document and script
+# +84 raw, +15 / +20 Brotli.
+# A pen that taps with its side button held keeps the button it pressed: document and script +23 raw,
+# +28 / +17 Brotli.
+raw = 9164
+brotli = 2921
+script = 8081
+script_brotli = 2620

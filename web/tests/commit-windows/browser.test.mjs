@@ -18,7 +18,7 @@ const failures = ['failure-local', 'failure-late', 'failure-kept', 'failure-keye
 const fixtures = ['interaction', 'popover', 'route', 'admitted', 'delivery', 'scalar-delivery', 'handoff', 'handoff-literal',
   'dialog-cache', 'dialog-rows', 'dialog-scope', 'dialog-next', 'dialog-mounted', 'dialog-order', 'dialog-clock', 'leaving',
   'leaving-large', 'leaving-viewport', 'leaving-split', 'leaving-range', 'leaving-window',
-  'leaving-window-viewport', 'leaving-route', 'leaving-media', 'leaving-pane', ...failures];
+  'leaving-window-viewport', 'leaving-shared', 'leaving-route', 'leaving-media', 'leaving-pane', ...failures];
 const sites = new Map();
 const caseIds = new Set();
 let browser, temp;
@@ -28,8 +28,8 @@ beforeAll(async () => {
   temp = mkdtempSync(join(tmpdir(), 'exact-commit-windows-'));
   const publisher = process.env.EXACT_COMMIT_WINDOWS_PUBLISHER ||
     tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
-  const drawing = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-    'commit-window-drawing', '--', '--ignored'], {
+  const drawing = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test', 'all',
+    'commit_window_drawing::', '--', '--ignored'], {
     cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0', EXACT_COMMIT_WINDOWS_DRAWING: join(temp, 'drawing')},
     stdout: 'inherit', stderr: 'inherit',
   });

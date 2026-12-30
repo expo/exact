@@ -33,7 +33,7 @@ impl Parser<'_> {
         while let TokenKind::Ident(word) = self.peek_kind().clone() {
             let clause = self.peek().span;
             self.next();
-            let given = match word.as_str() {
+            let given = match word.as_ref() {
                 "at" | "gain" | "ends" | "playbackRate" | "pan" => {
                     // A pan to the left is a minus and a number.
                     let negative =
@@ -52,7 +52,7 @@ impl Parser<'_> {
                             span: token.span,
                         });
                     };
-                    let slot = match word.as_str() {
+                    let slot = match word.as_ref() {
                         "at" => &mut at,
                         "gain" => &mut gain,
                         "playbackRate" => &mut playback_rate,

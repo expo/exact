@@ -122,6 +122,7 @@ pub use faults::SolidsFault;
 /// A shape as it is drawn: where its indices, as given and reversed, and its
 /// vertices start among every shape's, how many indices it has, and its box.
 struct Held {
+    replacement: Option<GeometryId>,
     first_index: u32,
     reversed: u32,
     count: u32,
@@ -173,6 +174,7 @@ pub struct Solids<M: models::Mode = ()> {
     draw_sky: bool,
     models: Option<(models::Attached<M>, &'static models::Hooks<M>)>,
     shapes: Vec<(Shape, Held)>,
+    stream: Option<Box<ShapeStream>>,
     materials: Vec<(Material, Option<PayloadId>)>,
     drawn: Option<Drawn>,
     /// The lights' payload, once the first sync allocated it.
@@ -219,6 +221,7 @@ impl Solids {
             draw_sky: true,
             models: None,
             shapes: Vec::new(),
+            stream: None,
             materials: Vec::new(),
             drawn: None,
             light: None,
@@ -239,7 +242,118 @@ impl Solids {
     }
 }
 
+/// A replaceable group of shapes. Its stable slots are backed by separate
+/// geometry, so installing a group never reuploads the shared shapes.
+pub struct PreparedShapes {
+    mesh: exact_game_render_core::PreparedMesh,
+    slots: Vec<(ShapeId, Held)>,
+}
+
+impl PreparedShapes {
+    /// Validate, compute bounds and pack both windings off the drawing thread.
+    pub fn new(mut shapes: Vec<(ShapeId, Shape)>) -> Self {
+        shapes.sort_unstable_by_key(|(id, _)| *id);
+        let mut group = Solids::new();
+        let mut keys = Vec::with_capacity(shapes.len());
+        for (key, shape) in shapes {
+            assert!(keys.last() != Some(&key), "give each replacement slot once");
+            keys.push(key);
+            group.shape(shape);
+        }
+        let (vertices, indices) = group.packed_shapes();
+        let mesh = exact_game_render_core::PreparedMesh::new(&LAYOUT, vertices, indices);
+        Self {
+            mesh,
+            slots: keys
+                .into_iter()
+                .zip(group.shapes.into_iter().map(|(_, held)| held))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ShapeStream {
+    geometry: Option<GeometryId>,
+    originals: Vec<(ShapeId, Held)>,
+}
+
 impl<M: models::Mode> Solids<M> {
+    fn packed_shapes(&mut self) -> (Vec<u8>, Vec<u32>) {
+        let forward: usize = self
+            .shapes
+            .iter()
+            .map(|(shape, _)| shape.indices.len())
+            .sum();
+        let size = self
+            .shapes
+            .iter()
+            .map(|(shape, _)| shape.vertices.len() * 28)
+            .sum();
+        let (mut vertices, mut indices) =
+            (Vec::with_capacity(size), Vec::with_capacity(2 * forward));
+        for (shape, held) in &mut self.shapes {
+            held.reversed = forward as u32 + held.first_index;
+            shape.bytes(&mut vertices);
+            indices.extend_from_slice(&shape.indices);
+        }
+        // Mirrored owners draw the same ranges in a second, reversed copy.
+        indices.extend_from_within(..);
+        for triangle in indices[forward..].as_chunks_mut::<3>().0 {
+            triangle.swap(1, 2);
+        }
+        if vertices.is_empty() {
+            vertices.resize(28, 0);
+            indices.extend([0; 3]);
+        }
+        (vertices, indices)
+    }
+
+    /// Reserve a separate mesh for replaceable shapes before registration.
+    pub fn stream_shapes(&mut self) {
+        self.unregistered("shape stream", 0);
+        self.stream = Some(Box::default());
+    }
+
+    /// Revert the previous group to its registered slots, then install the
+    /// next group in one sync. Keep all material and pipeline identities.
+    pub fn replace_shapes(&mut self, out: &mut Records<'_>, group: PreparedShapes) {
+        let stream = self
+            .stream
+            .as_mut()
+            .expect("call stream_shapes before registration");
+        let id = stream.geometry.expect("register shapes first");
+        assert!(
+            group
+                .slots
+                .iter()
+                .all(|(key, _)| (key.0 as usize) < self.shapes.len()),
+            "replace only registered shape slots"
+        );
+        if stream.originals.is_empty() && group.slots.is_empty() {
+            return;
+        }
+        out.replace_prepared(id, group.mesh);
+        let ids = self.shape_order.bounds();
+        if !ids.is_empty() {
+            let bounds: Vec<_> = stream
+                .originals
+                .iter()
+                .chain(&group.slots)
+                .map(|(key, held)| (ids[key.0 as usize], held.bounds.0, held.bounds.1))
+                .collect();
+            out.set_bounds(&bounds);
+        }
+        for (key, original) in stream.originals.drain(..) {
+            self.shapes[key.0 as usize].1 = original;
+        }
+        for (key, mut held) in group.slots {
+            held.replacement = Some(id);
+            let original = std::mem::replace(&mut self.shapes[key.0 as usize].1, held);
+            stream.originals.push((key, original));
+        }
+    }
+
     // Keep the guard inline so a later dither_discard(false) can drop the default shader.
     #[inline(always)]
     pub(crate) fn unregistered(&self, what: &str, id: u32) {
@@ -555,7 +669,7 @@ impl $($generic)* Solids<$mode> {
                 0 => held.first_index,
                 _ => held.reversed,
             };
-            let batch = Batch::new(pipeline, drawn.solids)
+            let batch = Batch::new(pipeline, held.replacement.unwrap_or(drawn.solids))
                 .range(start, held.count)
                 .base_vertex(held.base_vertex)
                 .keys(first..first + (1 << 32));

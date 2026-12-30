@@ -1,0 +1,6 @@
+{
+  "app": { "id": "dev.exact.scan", "name": "Scan" },
+  "packages": ["@exact/media", "@exact/vision"],
+  "grants": ["media.camera"],
+  "apple": { "permissions": { "NSCameraUsageDescription": "Read a label." } }
+}
