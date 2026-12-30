@@ -106,8 +106,8 @@ pub struct View {
     states: Vec<(State, u32)>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
-    /// Whether a part was refreshed since the last [`Self::tidy`].
-    refreshed: bool,
+    /// Whether the page was refreshed or scrolled since the last [`Self::tidy`].
+    moved: bool,
 }
 
 impl Surface {
@@ -214,7 +214,7 @@ impl View {
             looks: vec![],
             states: vec![],
             said: HashSet::new(),
-            refreshed: false,
+            moved: false,
         })
     }
 
@@ -385,6 +385,7 @@ impl View {
     /// Says how far a scroller has scrolled. Whether that asks for a refresh: a view that moves its
     /// content asks for none while the page has the tiles to show.
     pub fn scroll(&mut self, node: u32, to: [f32; 2]) -> bool {
+        self.moved = true;
         let scroller = self.scrollers.entry(node).or_default();
         scroller.by = to;
         if scroller.layer.is_none() {
@@ -437,7 +438,7 @@ impl View {
         self.end_closed();
         let done = self.gpu.poll();
         // A scroll takes back at once what is let go in the middle of it.
-        let moves = std::mem::take(&mut self.refreshed);
+        let moves = std::mem::take(&mut self.moved);
         let mut is_drawing = moves || !self.closing.is_empty();
         for surface in self.surfaces.values_mut() {
             surface.layers.hear(&mut surface.tiles, done);
@@ -489,7 +490,7 @@ impl View {
         if self.scene.header.revision == 0 {
             return Again::No;
         }
-        self.refreshed = true;
+        self.moved = true;
         self.end_closed();
         if self.gpu.show_on(display) {
             for surface in self.surfaces.values() {
@@ -757,6 +758,9 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
     refresh(&mut view);
     view.scroll(1, [0., 10.]);
     while refresh(&mut view) == Again::Next {}
+    assert!(view.tidy());
+    // A step of a scroll is no rest either, though nothing is refreshed for it.
+    view.scroll(1, [0., 11.]);
     assert!(view.tidy());
     assert_eq!(view.gpu.lent.len(), 1, "the page moved a moment ago");
     while view.tidy() {
