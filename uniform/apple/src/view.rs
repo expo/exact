@@ -138,6 +138,24 @@ impl Surface {
 fn looks(scene: &Snapshot) -> Vec<Look> {
     // The scene has no colours for a role of the system's.
     let mut looks = hovered(scene, |_| None);
+    #[cfg(exact_focus_look)]
+    for (row, _) in scene.rows::<exact_scene::FocusFeedback>().values() {
+        use exact_scene::motion::hover_flag;
+        let mut add = |other| {
+            looks.push(Look {
+                node: row.node,
+                state: State::Keyed,
+                element: row.node,
+                other,
+            })
+        };
+        if row.flags & hover_flag::HAS_BG != 0 {
+            add(Other::Background([row.bg_light, row.bg_dark]));
+        }
+        if row.flags & hover_flag::HAS_OPACITY != 0 {
+            add(Other::Opacity(row.opacity));
+        }
+    }
     for (row, _) in scene.rows::<PressFeedback>().values() {
         let mut add = |other| {
             looks.push(Look {
@@ -596,4 +614,62 @@ impl View {
             self.said.insert(why);
         }
     }
+}
+
+#[cfg(all(test, exact_focus_look))]
+#[test]
+fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
+    use exact_scene::{FocusFeedback, Item, Node, Producer, Side, Tables, motion::hover_flag};
+    let mut page = Tables::default();
+    page.roots.push(1);
+    page.items.push(Item {
+        node: Node {
+            node: 1,
+            generation: 1,
+            ..Default::default()
+        },
+        children: vec![],
+    });
+    #[cfg(exact_hover_look)]
+    {
+        use exact_scene::HoverFeedback;
+        let hover = HoverFeedback {
+            node: 1,
+            flags: hover_flag::HAS_OPACITY,
+            opacity: 0.25,
+            ..Default::default()
+        };
+        HoverFeedback::of_mut(&mut page.sides).insert(1, (hover, String::new()));
+    }
+    let focus = FocusFeedback {
+        node: 1,
+        flags: hover_flag::HAS_OPACITY | hover_flag::HAS_BG,
+        opacity: 0.75,
+        bg_light: 0xfacc15ff,
+        bg_dark: 0x854d0eff,
+        ..Default::default()
+    };
+    FocusFeedback::of_mut(&mut page.sides).insert(1, (focus, String::new()));
+    let mut scene = Snapshot::default();
+    scene
+        .apply(&Producer::new(1, 1).unwrap().next(page).unwrap().unwrap())
+        .unwrap();
+    let expected = |state, other| Look {
+        node: 1,
+        element: 1,
+        state,
+        other,
+    };
+    assert_eq!(
+        looks(&scene),
+        [
+            #[cfg(exact_hover_look)]
+            expected(State::Over, Other::Opacity(0.25)),
+            expected(
+                State::Keyed,
+                Other::Background([focus.bg_light, focus.bg_dark])
+            ),
+            expected(State::Keyed, Other::Opacity(0.75)),
+        ]
+    );
 }
