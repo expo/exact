@@ -505,49 +505,30 @@ fn call(
     if takes_nothing(m) {
         return Ok(Vec::new());
     }
-    let take = |given: &mut Vec<(String, Expr)>, f: &Field, wrap: bool| -> Expr {
-        match given.iter().position(|(n, _)| *n == f.name) {
-            Some(i) => {
-                let value = given.remove(i).1;
-                // A written `none` leaves the option out.
-                if wrap && !matches!(value, Expr::None(_)) {
-                    let at = value.span();
-                    Expr::Some(Box::new(value), at)
-                } else {
-                    value
-                }
-            }
-            None => Expr::None(span),
+    let take = |given: &mut Vec<(String, Expr)>, f: &Field, optional: bool| {
+        let mut value = given
+            .iter()
+            .position(|(n, _)| *n == f.name)
+            .map(|i| given.remove(i).1)
+            .unwrap_or(Expr::None(span));
+        if optional {
+            optional_argument(&mut value);
         }
+        Expr::NamedArg(f.name.clone(), Box::new(value), span)
     };
     let mut fields: Vec<Expr> = m
         .options
         .iter()
         .filter(|f| f.name != local::REMINDER_ACTIONS || !known.plain_reminders.contains(&m.name))
-        .map(|f| {
-            let optional = matches!(f.ty, TypeExpr::Option(..));
-            Expr::NamedArg(
-                f.name.clone(),
-                Box::new(take(&mut options, f, optional)),
-                span,
-            )
-        })
+        .map(|f| take(&mut options, f, matches!(f.ty, TypeExpr::Option(..))))
         .collect();
     for w in &m.words {
-        let given = words.iter_mut().find(|(p, _)| *p == w.platform);
-        let value = match given {
-            None => Expr::None(span),
-            Some((_, given)) => {
-                let record = w
-                    .words
-                    .iter()
-                    .map(|f| Expr::NamedArg(f.name.clone(), Box::new(take(given, f, true)), span))
-                    .collect();
-                Expr::Some(
-                    Box::new(Expr::Call(words_record(m, &w.platform), record, span)),
-                    span,
-                )
-            }
+        let value = if let Some((_, given)) = words.iter_mut().find(|(p, _)| *p == w.platform) {
+            let fields = w.words.iter().map(|f| take(given, f, true)).collect();
+            let record = Expr::Call(words_record(m, &w.platform), fields, span);
+            Expr::Some(Box::new(record), span)
+        } else {
+            Expr::None(span)
         };
         fields.push(Expr::NamedArg(w.platform.clone(), Box::new(value), span));
     }
@@ -557,6 +538,28 @@ fn call(
         fields = vec![Expr::NamedArg("text".into(), Box::new(text), span)];
     }
     Ok(vec![Expr::Call(options_record(m), fields, span)])
+}
+
+/// A choice with a `none` arm needs the option conversion before its arms
+/// unify. The parser represents `a ?? b` as a match on `a`.
+fn optional_argument(value: &mut Expr) {
+    match value {
+        Expr::None(_) => return,
+        Expr::Ternary(_, a, b, _)
+        | Expr::Match {
+            some: a, none: b, ..
+        } => {
+            if matches!(**a, Expr::None(_)) {
+                optional_argument(b);
+            } else if matches!(**b, Expr::None(_)) {
+                optional_argument(a);
+            }
+        }
+        _ => {}
+    }
+    let at = value.span();
+    let inner = std::mem::replace(value, Expr::None(at));
+    *value = Expr::Call(contract_types::BUILTIN_SOME.into(), vec![inner], at);
 }
 
 /// A literal outside what the declaration admits for `option` (LLP 1133.013
