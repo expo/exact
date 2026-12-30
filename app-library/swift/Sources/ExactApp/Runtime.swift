@@ -30,6 +30,7 @@ private struct WorkItem {
   let request: UInt64?
   var fields: [Value]
   let body: [UInt8]?
+  let timeout: HTTP.Timeout?
 }
 
 /// O(1) amortized FIFO deque with front push-back for batch overflow.
@@ -203,6 +204,8 @@ internal final class Runtime: @unchecked Sendable {
   var turnFailed = false
 
   fileprivate var calls: [UInt64: Task<Void, Never>] = [:]
+  fileprivate var spawned: [UInt64: Task<Void, Never>] = [:]
+  fileprivate var nextSpawned: UInt64 = 0
   fileprivate var work = WorkQueue()
   fileprivate var keeps: [UInt64] = []
   fileprivate var nextRequest: UInt64 = 0
@@ -252,12 +255,18 @@ internal final class Runtime: @unchecked Sendable {
     }
   }
 
-  func send(method: String, url: String, headers: [HTTP.Header], body: [UInt8]?) async throws
-    -> HTTP.Reply
-  {
+  func send(
+    method: String,
+    url: String,
+    headers: [HTTP.Header],
+    body: [UInt8]?,
+    timeout: HTTP.Timeout
+  ) async throws -> HTTP.Reply {
     let call = CurrentContext.callID
-    guard calls[call] != nil else {
-      throw ExactError.code("E_NETWORK", "the call that sent it was dropped")
+    if call != UInt64(EXACT_SESSION) {
+      guard calls[call] != nil else {
+        throw ExactError.code("E_NETWORK", "the call that sent it was dropped")
+      }
     }
     nextRequest += 1
     let number = nextRequest
@@ -276,7 +285,8 @@ internal final class Runtime: @unchecked Sendable {
           .text(url),
           encodedHeaders,
         ],
-        body: body
+        body: body,
+        timeout: timeout
       )
     )
     return try await waiter.wait()
@@ -314,7 +324,8 @@ internal final class Runtime: @unchecked Sendable {
             .text(code),
             .text(why),
           ],
-          body: nil
+          body: nil,
+          timeout: nil
         )
       )
     }
@@ -324,6 +335,24 @@ internal final class Runtime: @unchecked Sendable {
     if let entry = replies.removeValue(forKey: request) {
       entry.waiter.resolve(result)
     }
+  }
+
+  func startSpawned(_ body: @escaping @Sendable () async -> Void) {
+    nextSpawned += 1
+    let sid = nextSpawned
+    let runtime = self
+    let executor = self.executor
+    let task = CurrentContext.$runtime.withValue(runtime) {
+      CurrentContext.$callID.withValue(UInt64(EXACT_SESSION)) {
+        Task(executorPreference: executor) {
+          _ = executor
+          defer { runtime.spawned.removeValue(forKey: sid) }
+          guard !Task.isCancelled else { return }
+          await body()
+        }
+      }
+    }
+    spawned[sid] = task
   }
 
   fileprivate func startCall(
@@ -376,7 +405,8 @@ internal final class Runtime: @unchecked Sendable {
             .number(Double(id)),
             value,
           ],
-          body: nil
+          body: nil,
+          timeout: nil
         )
       )
     } catch let error as ExactError {
@@ -391,7 +421,8 @@ internal final class Runtime: @unchecked Sendable {
             .text(error.code),
             .text(error.message),
           ],
-          body: nil
+          body: nil,
+          timeout: nil
         )
       )
     } catch is CancellationError {
@@ -407,7 +438,8 @@ internal final class Runtime: @unchecked Sendable {
             .text("E_CANCELLED"),
             .text("the call was cancelled"),
           ],
-          body: nil
+          body: nil,
+          timeout: nil
         )
       )
     } catch {
@@ -497,11 +529,16 @@ internal final class OpenSession {
     outBuffer.freeAll()
     runtime.shared.beginClosing()
 
-    // Cancel every running call and fail all pending continuations so tasks can exit promptly.
+    // Cancel every running call and spawned task and fail all pending continuations.
     do {
       let activeCalls = runtime.calls
       runtime.calls.removeAll()
       for (_, task) in activeCalls {
+        task.cancel()
+      }
+      let activeSpawned = runtime.spawned
+      runtime.spawned.removeAll()
+      for (_, task) in activeSpawned {
         task.cancel()
       }
     }
@@ -707,6 +744,16 @@ internal final class OpenSession {
         let place: Value =
           item.body != nil ? .option(.number(Double(bodies.count))) : .option(nil)
         item.fields.append(place)
+        let encodedTimeout: Value
+        switch item.timeout ?? .idle {
+        case .idle:
+          encodedTimeout = .option(nil)
+        case .none:
+          encodedTimeout = .option(.number(0))
+        case .milliseconds(let ms):
+          encodedTimeout = .option(.number(Double(ms)))
+        }
+        item.fields.append(encodedTimeout)
       }
       if !Value.list(item.fields).tryEncode(into: &recordsScratch, depth: 1) {
         recordsScratch.removeSubrange(start..<recordsScratch.count)
@@ -730,6 +777,7 @@ internal final class OpenSession {
       if count == room || recordsScratch.count + bodyBytesTotal + bodyLength + spare > maxBytes {
         recordsScratch.removeSubrange(start..<recordsScratch.count)
         if item.request != nil {
+          item.fields.removeLast()
           item.fields.removeLast()
         }
         runtime.work.pushFront(item)

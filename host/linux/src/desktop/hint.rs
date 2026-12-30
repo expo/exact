@@ -54,6 +54,10 @@ impl Hints {
             .child(&content)
             .build();
         popover.set_parent(root);
+        let surface = popover.downgrade();
+        native::keep_unread(popover.upcast_ref(), move || {
+            surface.upgrade().is_some_and(|p| p.opacity() == 0.)
+        });
         let hints = Rc::new(Self {
             root: root.clone(),
             tx,
@@ -255,6 +259,11 @@ impl Hints {
         }
     }
 
+    /// Whether the hint is open and no `visibility` hides it. A hidden one has no opacity.
+    pub fn seen(&self) -> bool {
+        self.popover.is_visible() && self.popover.opacity() > 0.
+    }
+
     /// Cancel the delay or close the hint until the pointer or the focus enters a button.
     /// Says whether a hint was visible.
     pub fn dismiss(&self) -> bool {
@@ -271,7 +280,7 @@ impl Hints {
         if asked.is_some() {
             let _ = self.tx.send(Action::Hint(None));
         }
-        let shown = self.popover.is_visible();
+        let shown = self.seen();
         self.popover.popdown();
         // A surface that closes before its first frame keeps its size for the next hint, and GTK
         // closes a popover whose surface is too small.
