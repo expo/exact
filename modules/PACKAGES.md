@@ -945,10 +945,10 @@ can hold. On iOS and Linux the app must still be active when the sanitized PNG
 is ready. On Android the other app reads the picture from a file in
 your app's cache, which stays until the next picture. It can read that file
 only after a person pastes, and cannot change it. Invalid PNG data fails with
-`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. On Linux, so
-does a picture of more than 64 million pixels. The clipboard then keeps what
-it had. On Linux, a later copy wins, and the earlier call fails if its picture
-was not ready.
+`INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. On Linux, a
+picture of more than 64 million pixels fails that way too. After a refusal
+the clipboard keeps what it had. If a later copy starts on Linux before the
+picture is ready, the later one stays and `writePng` fails.
 
 #### Paste a picture
 
