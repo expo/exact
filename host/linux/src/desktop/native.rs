@@ -337,10 +337,15 @@ pub(super) fn spoken(widget: &Widget) -> Widget {
     field.or_else(text).unwrap_or_else(|| widget.clone())
 }
 
-/// The part of a widget that holds the focus: the text in a field, or the label of a paragraph.
+/// The part of a widget that holds the focus: the text in a field, the button of a `select`, the
+/// label of a paragraph, or the first link in a text that the uniform renderer draws.
 pub(super) fn stop(widget: &Widget) -> Option<Widget> {
     let line = || Some(widget.downcast_ref::<Entry>()?.delegate()?.upcast());
-    let part = line().unwrap_or_else(|| spoken(widget));
+    let holds = widget.is::<gtk4::DropDown>();
+    #[cfg(feature = "uniform")]
+    let holds = holds || widget.is::<uniform::Words>();
+    let inner = || widget.first_child().filter(|_| holds);
+    let part = line().or_else(inner).unwrap_or_else(|| spoken(widget));
     (part.is_focusable() && part.is_sensitive() && !concealed(&part)).then_some(part)
 }
 

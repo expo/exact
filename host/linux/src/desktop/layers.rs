@@ -44,10 +44,6 @@ pub(super) struct Stack {
 }
 
 impl Stack {
-    pub fn menu_open(&self) -> bool {
-        !self.bindings.is_empty()
-    }
-
     pub fn hint_open(&self) -> bool {
         self.hint.is_some()
     }
@@ -239,15 +235,27 @@ struct Shown {
 }
 
 impl Shown {
+    /// The menu in front, unless a box around it hides it.
+    fn seen(&self) -> Option<&Layer> {
+        self.layers.last().filter(|l| l.root.is_child_visible())
+    }
+
     fn dismiss(&self, tx: &Sender<Action>, depth: usize) {
         let _ = tx.send(Action::Dismiss(self.stack.active, self.stack.serial, depth));
     }
 
     fn key(&self, tx: &Sender<Action>, key: gdk::Key) -> bool {
-        let Some(top) = self.layers.last() else {
+        let Some(depth) = self.layers.len().checked_sub(1) else {
             return false;
         };
-        let depth = self.layers.len() - 1;
+        // Escape also closes a menu that a box around it hides.
+        let Some(top) = self.seen() else {
+            let closes = key == gdk::Key::Escape;
+            if closes {
+                self.dismiss(tx, depth);
+            }
+            return closes;
+        };
         let at = top.items.iter().position(|(w, _)| w.has_focus());
         let len = top.items.len();
         use gdk::Key as K;
@@ -410,6 +418,12 @@ impl Display {
                 last.replace(layers);
             }
         });
+    }
+
+    /// Whether a menu takes the keys now.
+    pub fn menu_seen(&self) -> impl Fn() -> bool + Clone {
+        let shown = self.shown.clone();
+        move || shown.borrow().seen().is_some()
     }
 
     /// The first button with a hint sets up what a window needs to show one.

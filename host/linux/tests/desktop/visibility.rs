@@ -577,6 +577,13 @@ fn seeded_dialog_gives_its_first_focus_to_the_control_that_a_browser_picks() {
         format!("text \"[Read](https://example.test)\" markup=\"markdown\" testId=\"{id}\" height=30{more}\n")
     };
     let button = |id: &str, more: &str| format!("button \"Go\" testId=\"{id}\" height=30{more}\n");
+    let select = |id: &str, more: &str| {
+        format!("select testId=\"{id}\" value=\"a\" aria-label=\"{id}\" height=30{more}:\n  option \"A\" value=\"a\"\n")
+    };
+    let control = |kind: &str| {
+        let own = format!("input type=\"{kind}\" testId=\"want\" aria-label=\"want\" height=30\n");
+        own + &button("other", "")
+    };
     let (hidden, auto) = (" visibility=\"hidden\"", " autofocus=true");
     let area = "textarea testId=\"want\" value=\"\" aria-label=\"Note\" height=40\n";
     let mut wrong = Vec::new();
@@ -596,6 +603,18 @@ fn seeded_dialog_gives_its_first_focus_to_the_control_that_a_browser_picks() {
         link("other", hidden) + &link("want", ""),
         link("want", "") + &button("other", ""),
         "column testId=\"other\" height=60 overflow-y=\"auto\":\n  button \"Go\" testId=\"want\" height=90\n".into(),
+        select("want", ""),
+        select("want", "") + &button("other", ""),
+        button("other", "") + &select("want", auto),
+        select("other", " disabled=true") + &button("want", ""),
+        select("other", hidden) + &button("want", ""),
+        control("checkbox"),
+        control("checkbox\" role=\"switch"),
+        control("range"),
+        control("date"),
+        control("time"),
+        control("color"),
+        control("file"),
         // The dialog itself takes the focus.
         "text \"Plain\"\n".into(),
         link("other", hidden),
@@ -644,9 +663,10 @@ component App:
   view:
     column width=400 height=300:
       button "Menu" testId="go" popovertarget="menu" height=40
-      column testId="panel" position="relative" {hides}:
-        column id="menu" popover="auto" role="menu" position="absolute":
-          button "One" role="menuitem" testId="one"
+      column testId="panel" {hides}:
+        column position="relative":
+          column id="menu" popover="auto" role="menu" position="absolute":
+            button "One" role="menuitem" testId="one"
 "##
         )
     };

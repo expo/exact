@@ -33,7 +33,6 @@ impl Drop for Watch {
 #[derive(Clone, Copy)]
 struct Scope {
     visit: u64,
-    menu: bool,
     hint: bool,
 }
 
@@ -50,7 +49,6 @@ impl Mount {
             listen: frame.watch_keys,
             scope: Scope {
                 visit: frame.visits[1],
-                menu: frame.layers.menu_open(),
                 hint: frame.layers.hint_open(),
             },
         }
@@ -87,12 +85,13 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
     let serial = focus.clone();
     let changed = move |_: &Window| serial.set(serial.get() + 1);
     let moved = window.connect_focus_widget_notify(changed.clone());
+    let menu = state.layers.menu_seen();
     let target = move || {
         let window = owner
             .upgrade()
             .filter(|w| w.is_active() && w.is_sensitive())?;
         let scope = current.get();
-        if scope.menu {
+        if menu() {
             return None;
         }
         // A page or dialog without focus still takes keys. Leave title bar controls to GTK.
@@ -358,6 +357,58 @@ mod tests {
             hand.focused("More").await;
             hand.0.close();
         });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_menu_in_a_hidden_box_leaves_the_keys_to_the_page() {
+        let source = r#"component App:
+  state keys = ""
+  action key(k: string):
+    keys = keys + k
+  view:
+    column keydown=key:
+      button "More" popovertarget="menu" width=120 height=32
+      column visibility="hidden" position="relative":
+        column id="menu" popover="auto" role="menu" position="absolute":
+          button "Inside" role="menuitem" width=100 height=32
+      text `Log ${keys}`
+"#;
+        /// Whether the window has the menu, also when it does not show.
+        fn has_menu(widget: &Widget) -> bool {
+            let mut inside = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+            widget.accessible_role() == gtk4::AccessibleRole::Menu || inside.any(|w| has_menu(&w))
+        }
+        let name = "keydown::tests::a_menu_in_a_hidden_box_leaves_the_keys_to_the_page";
+        in_app(
+            name,
+            contract::compile(source).unwrap(),
+            async {
+                let hand = Hand::opened("More").await;
+                hand.click("1", "More").await;
+                let turned = async |open: bool| {
+                    for _ in 0..250 {
+                        if has_menu(hand.0.upcast_ref()) == open {
+                            return;
+                        }
+                        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+                    }
+                    panic!("the menu is not {}", if open { "open" } else { "closed" });
+                };
+                turned(true).await;
+                hand.focused("More").await;
+                hand.key("j").await;
+                hand.shows("Log j").await;
+                hand.key("Down").await;
+                hand.shows("Log jArrowDown").await;
+                turned(true).await;
+                hand.key("Escape").await;
+                hand.shows("Log jArrowDownEscape").await;
+                turned(false).await;
+                hand.0.close();
+            },
+            |app, plan| start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
+        );
     }
 
     #[test]
