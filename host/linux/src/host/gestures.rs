@@ -82,7 +82,12 @@ impl<
         Ok(())
     }
 
-    pub fn hover(&mut self, node: u32, bounds: Option<[f32; 4]>) -> Result<(), String> {
+    pub fn hover(
+        &mut self,
+        node: u32,
+        bounds: Option<[f32; 4]>,
+        mouse: Option<&exact_engine_api::Crossing>,
+    ) -> Result<(), String> {
         if self
             .companion
             .nodes
@@ -90,7 +95,7 @@ impl<
             .is_some_and(|m| m.has_hover && !m.pointer_ignored)
             && (bounds.is_none() || !self.inert(node))
         {
-            self.engine.terminal_hover(node, bounds)?;
+            self.engine.terminal_hover(node, bounds, mouse)?;
             self.settle()?;
         }
         Ok(())

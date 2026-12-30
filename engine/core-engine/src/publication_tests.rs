@@ -216,3 +216,31 @@ component App:
     }
     assert!(spared > 40, "{spared} turns projected few rows");
 }
+
+#[cfg(exact_native)]
+#[test]
+fn fixed_reader_dialog() {
+    use exact_core_plan::{PlanRef, StyleColumn};
+    let plan = contract::compile("component App\n  view\n    dialog id=\"sheet\"\n").unwrap();
+    let links = exact_core_link::dynamic(StyleColumn::Ios);
+    let used = links.admit(&plan).unwrap().used;
+    let sites = super::Sites::<{ u32::MAX }>::new(PlanRef::new(plan), &used, links);
+    if exact_core_plan::DIALOG_ROWS {
+        assert!(sites.unwrap().has_dialogs());
+    } else {
+        assert!(matches!(sites, Err(e) if e.contains("dialog rows are missing")));
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn fixed_reader_timeline() {
+    let mut paint = exact_core_plan::paint::PaintInputs::default();
+    paint.timeline.source = 1;
+    let row = crate::carried::keyframe_anim_row(1, Some(&paint));
+    if exact_scene::motion::KEYFRAME_WIRE {
+        assert!(row.unwrap().is_some());
+    } else {
+        assert!(matches!(row, Err(e) if e.contains("KeyframeAnim")));
+    }
+}

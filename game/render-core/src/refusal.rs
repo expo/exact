@@ -89,6 +89,7 @@ refusals! {
     clip_invalid(producer: &'static str) = "E0219": "`{producer}` passed an invalid, stale, foreign, or still-referenced clip: allocate a finite non-negative clip with `Records::alloc_clip`, keep its owner and renderer, and remove referencing records before freeing";
     pose_rule() = "E0220": "pose ordering requires a rule; fix: call Registrar::pose_order before setting a subscribed record";
     pose_key() = "E0221": "pose ordering returned u64::MAX; fix: return a lower sort key";
+    vertex_stride(name: &'static str, stride: u64) = "E0615": "`{name}` registered {stride} bytes per vertex. Reduce the layout to at most 2 MiB per vertex so it fits in one upload";
     geometry_vertices(name: &'static str, bytes: usize, stride: usize) = "E0222": "`{name}` registered geometry of {bytes} bytes of vertices of {stride} bytes each: pass whole vertices of the layout, and at least one";
     geometry_empty_indices(name: &'static str) = "E0223": "`{name}` registered geometry of no index: pass `None` to draw the vertices in order";
     geometry_index(name: &'static str, highest: u32, count: u32) = "E0224": "`{name}` registered geometry of an index {highest} past its {count} vertices: index the vertices given";

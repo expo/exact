@@ -3,7 +3,7 @@ import { pageSeams } from '../pages.mjs';
 import { compile, turns } from './lifecycle-cases.mjs';
 
 export const sources = { host: await readFile('game/web/host.mjs', 'utf8'), worker: await readFile('game/web/worker.mjs', 'utf8') };
-const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, EMBED: false, GAMEPAD: false, OS_TEXT: false };
+const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, EMBED: false, GAMEPAD: false, OS_TEXT: false, MODELS: false };
 
 /** An event target whose listeners a case calls in order, as the page dispatches. */
 function target(extra = {}) {
@@ -46,9 +46,9 @@ export const element = (tag, parent) => target({ parent, tag, isContentEditable:
  * A device page's host (or with `devices` false a keys page's), built as `game/web/pages.mjs` builds one, with `mutate` applied to its source (a seed). The worker
  * boundary checks that posted messages can be cloned. Cases can connect the compiled worker or use a reply double.
  */
-export async function devicePage({ keys, touch, virtual = false, now, actions = ['act'], startText = '{}', pointerLock = false, multiTouch = false, wheel = pointerLock, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true, gamepad = false, browser = {} } = {}) {
+export async function devicePage({ keys, touch, virtual = false, now, actions = ['act'], startText = '{}', pointerLock = false, multiTouch = false, wheel = pointerLock, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true, gamepad = false, shake = false, away, browser = {} } = {}) {
   const built = { './host.mjs': sources.host, './worker.mjs': sources.worker };
-  pageSeams(built, devices ? { name: 'devices', devices, multiTouch, pointerLock, wheel, gamepad, touch: virtual, startText } : { name: 'keys', multiTouch, keys, startText: '{}' });
+  pageSeams(built, devices ? { name: 'devices', devices, multiTouch, pointerLock, wheel, gamepad, shake, away, touch: virtual, startText } : { name: 'keys', multiTouch, keys, startText: '{}' });
   const win = target(browser), doc = target({ hidden: false, querySelector: () => null }), sent = [], errors = [];
   const canvas = element('canvas');
   doc.activeElement = canvas;
@@ -63,7 +63,7 @@ export async function devicePage({ keys, touch, virtual = false, now, actions = 
       structuredClone({ ...data, canvas: undefined });
       sent.push(data);
       if (this.port) return this.port.env.onmessage({data});
-      queueMicrotask(() => this.onmessage({ data: { type: 'reply', id: data.id, result: data.type === 'start' ? {wantsPointer:true} : data.type === 'rebind' ? false : {}, error: '' } }));
+      queueMicrotask(() => this.onmessage({ data: { type: 'reply', id: data.id, result: data.type === 'start' ? {wantsPointer:true, shake} : data.type === 'rebind' ? shake && {pointer:false, shake:false} : {}, error: '' } }));
     }
     terminate() { this.terminated = true; }
   }

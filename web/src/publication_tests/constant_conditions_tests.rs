@@ -13,9 +13,16 @@ fn a_constant_condition_publishes_like_its_arm_written_alone() {
         } else {
             ("", "")
         };
-        let icons = "      Icon(name=\"cart\")\n".repeat(uses) + &"      Badge()\n".repeat(badges);
+        let name = if ty == "Kind" {
+            "Kind.Cart"
+        } else {
+            "\"cart\""
+        };
+        let icons =
+            format!("      Icon(name={name})\n").repeat(uses) + &"      Badge()\n".repeat(badges);
         let source = format!(
-            r#"component App:
+            r#"enum Kind = Cart | Search
+component App:
 {state}  view:
     column:
 {icons}{press}
@@ -54,12 +61,10 @@ component Child:
             if uses == 2 && !shared {
                 continue;
             }
-            let conditions = [
-                ("true", true),
-                ("false", false),
-                ("name == \"cart\"", true),
-                ("name == \"search\"", false),
-            ];
+            let conditions = |ty| match ty {
+                "Kind" => ["true", "false", "name == Kind.Cart", "name == Kind.Search"],
+                _ => ["true", "false", "name == \"cart\"", "name == \"search\""],
+            };
             // A shared body does not know its arguments. On a live page a dead arm can keep a body
             // from being shared.
             let known = match (uses, live) {
@@ -72,13 +77,15 @@ component Child:
                 (0, "string"),
                 (8, "string"),
                 (0, "enum<\"cart\", \"search\">"),
+                (0, "Kind"),
+                (8, "Kind"),
             ] {
                 let page = (uses, live, badges, ty);
                 let publish = |arm: &str| build(page, shape, child, arm);
                 let (alone, without) = (publish("      Child()\n"), publish(""));
-                for (condition, taken) in &conditions[..known] {
+                for (i, condition) in conditions(ty)[..known].iter().enumerate() {
                     let html = publish(&format!("      if {condition}:\n        Child()\n"));
-                    let expected = if *taken { &alone } else { &without };
+                    let expected = if i % 2 == 0 { &alone } else { &without };
                     assert!(html == *expected, "{page:?} if {condition}\n{child}");
                 }
             }

@@ -4,9 +4,9 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::StyleId;
 use exact_plan::{Plan, Value as PlanValue};
-use std::path::PathBuf;
 
 struct NoData;
 impl DataSource for NoData {
@@ -126,7 +126,7 @@ fn a_style_row_reads_a_parameter_by_its_bare_name() {
 /// A `use` line cannot bring a style's parameter, so the check offers none.
 #[test]
 fn an_unknown_name_in_a_style_row_adds_no_use_line() {
-    let app = App::new("style-row-use");
+    let app = Folder::new();
     let source = "style Tile(w: number)\n  width=wide\ncomponent App\n  view\n    text \"x\" style=[Tile(120)]\n";
     let path = app.write("app.contract", source);
     app.write("sizes.contract", "fn wide() -> number = 120\n");
@@ -144,24 +144,9 @@ fn a_timeline_declared_twice_in_one_file_is_refused() {
     assert_eq!(e.id, "syntax-duplicate-declaration");
 }
 
-struct App(PathBuf);
-impl App {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("exact-clock-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-    fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, source).unwrap();
-        path
-    }
-}
-
 #[test]
 fn a_timeline_is_imported_by_name_and_two_files_of_one_name_are_two_timelines() {
-    let app = App::new("imports");
+    let app = Folder::new();
     let spinner = "timeline Pending\nkeyframes p\n  to opacity=0\ncomponent Spinner\n  view\n    text \"…\" animation=\"p 1s infinite\" animation-timeline=Pending\n";
     app.write("lib/spinner.contract", spinner);
     let one = app.write(
@@ -193,7 +178,6 @@ fn a_timeline_is_imported_by_name_and_two_files_of_one_name_are_two_timelines() 
     );
     let e = contract::compile_path(&three).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e:?}");
-    let _ = std::fs::remove_dir_all(&app.0);
 }
 
 #[test]
@@ -216,11 +200,10 @@ fn a_local_binding_of_the_name_shadows_the_timeline() {
 
 #[test]
 fn every_entry_point_sees_the_clock() {
-    let app = App::new("entries");
+    let app = Folder::new();
     let src = "timeline Pending\nkeyframes p\n  to opacity=0\ncomponent App\n  view\n    text \"x\" animation=\"p 1s infinite\" animation-timeline=Pending\n";
     let path = app.write("app.contract", src);
     contract::lean::lean(src, "App").unwrap();
     contract::lean::lean_path(&path, "App").unwrap();
     contract::symbols_json(&path, None).unwrap();
-    let _ = std::fs::remove_dir_all(&app.0);
 }

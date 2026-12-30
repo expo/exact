@@ -463,6 +463,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         sink.pass_serial = core::mem::replace(&mut self.state.pass_serial, base);
         (sink.records, sink.bookmarks, sink.kept) = (records, bookmarks, kept);
         (sink.measured, sink.any_measured) = (measured, any_measured);
+        if let Some(FrameAnswer::Layout(id)) = answer.filter(|_| noted) {
+            sink.measured.push((id, run, true));
+        }
         sink.hands_over = true;
         // Without this the box counts as laid out by an unknown run, and an edit inside it does
         // not stop there.

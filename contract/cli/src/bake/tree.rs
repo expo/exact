@@ -354,6 +354,15 @@ impl<'a> TreeBuilder<'a> {
             }
         }
 
+        // A host reads these to draw the canvas, so the derives in them count as read.
+        if let Some(surface) = row.surface {
+            for arg in self.plan.surface(surface).args.iter() {
+                let _ = self
+                    .eval
+                    .eval_in(self.plan, self.plan.surface_arg(arg).expr, frames);
+            }
+        }
+
         if tuple != parent_tuple && !style_patch.written.has(StyleId::TextColor) {
             style_patch.mask.set(StyleId::TextColor);
             style_patch.written.clear(StyleId::TextColor);

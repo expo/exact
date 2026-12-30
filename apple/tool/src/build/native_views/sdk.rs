@@ -25,6 +25,10 @@ pub(super) struct Graph {
 }
 
 pub(super) fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    directory_entries(dir, false)
+}
+
+fn directory_entries(dir: &Path, packages: bool) -> Result<Vec<PathBuf>, String> {
     reject_if!(dir.is_symlink() => "{} may not be a symlink", dir.display());
     return_if!(!dir.try_exists().map_err(|e| e.to_string())? => Ok(Vec::new()));
     let mut result = Vec::new();
@@ -33,7 +37,10 @@ pub(super) fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
         if path.file_name().unwrap().to_string_lossy().starts_with('.') {
             continue;
         }
-        reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
+        if path.is_symlink() {
+            reject_if!(!packages => "{} may not be a symlink", path.display());
+            exact_module_schema::local::linked::swift_package(&path, None)?;
+        }
         result.push(path);
     }
     result.sort();
@@ -97,7 +104,7 @@ impl Graph {
     }
 
     fn select_packages(&mut self, provider: &Path) -> Result<(), String> {
-        for package in entries(&provider.join("SDK"))? {
+        for package in directory_entries(&provider.join("SDK"), true)? {
             let manifest = package.join("Package.swift");
             let name = package.file_name().unwrap().to_string_lossy();
             reject_if!(!manifest.is_file()
@@ -944,4 +951,124 @@ fn shared_and_destination_products_must_be_distinct() {
     for dir in ["apple", "ios"] {
         assert!(error.contains(&format!("{dir}/SDK/Lexicon")), "{error}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "compiles a linked library and its resources for the iOS Simulator"]
+fn linked_swift_library_rebuilds_with_its_resources() -> crate::Result<()> {
+    if let Some(app) = std::env::var_os("EXACT_TEST_EDITOR") {
+        let app = Path::new(&app);
+        exact_module_schema::local::load(app, "local/kana", exact_module_schema::Target::Ios)?;
+        let root = app.canonicalize()?.ancestors().nth(2).unwrap().to_owned();
+        let mut graph = Graph::default();
+        graph.select(&app.join("modules/kana/ios"))?;
+        let sdk = run(
+            "xcrun",
+            &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+        )?;
+        let ctx = Build {
+            out: &root,
+            cache: &root,
+            resources: &root,
+            sdk: &sdk,
+            sdk_name: "iphonesimulator",
+            triple: "arm64-apple-ios17.0-simulator",
+            has_exact_modules: false,
+        };
+        let mut links = vec![];
+        graph.build(&ctx, &root.join("Package.resolved"), &mut links)?;
+        let symbols = run("xcrun", &strings(&["nm", &links[0]]))?;
+        let version =
+            fs::read_to_string(root.join("Packages/TypingCore/Sources/TypingCore/rules.txt"))?;
+        assert!(symbols.contains(&format!("{version}Rule")));
+        let bundle = graph.bundles.values().next().unwrap();
+        assert_eq!(fs::read_to_string(bundle.join("rules.txt"))?, version);
+        return Ok(());
+    }
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    fs::write(root.join("package.json"), r#"{"workspaces":["apps/*"]}"#)?;
+    let editor = root.join("apps/editor");
+    let provider = editor.join("modules/kana/apple");
+    fs::create_dir_all(provider.join("SDK"))?;
+    let package = root.join("Packages/TypingCore");
+    let sources = package.join("Sources/TypingCore");
+    fs::create_dir_all(&sources)?;
+    std::os::unix::fs::symlink(
+        "../../../../../../Packages/TypingCore",
+        provider.join("SDK/TypingCore"),
+    )?;
+    fs::write(
+        package.join("Package.swift"),
+        r#"// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(
+  name: "TypingCore",
+  products: [.library(name: "TypingCore", targets: ["TypingCore"])],
+  targets: [.target(name: "TypingCore", resources: [.copy("rules.txt")])]
+)
+"#,
+    )?;
+    fs::write(editor.join("app.json"), r#"{"packages":["local/kana"]}"#)?;
+    fs::write(provider.join("Kana.swift"), "import TypingCore")?;
+    fs::write(
+        provider.with_file_name("module.contract"),
+        "module:\n  read level() -> number\n",
+    )?;
+    // Run each build in its own process so other tests keep their working directory.
+    for (cwd, app, version) in [(&root, "apps/editor", "first"), (&editor, ".", "second")] {
+        fs::write(
+            sources.join("Kana.swift"),
+            format!("public func {version}Rule() {{}}"),
+        )?;
+        fs::write(sources.join("rules.txt"), version)?;
+        assert!(std::process::Command::new(std::env::current_exe()?)
+            .current_dir(cwd)
+            .env("EXACT_TEST_EDITOR", app)
+            .args([
+                "linked_swift_library_rebuilds_with_its_resources",
+                "--ignored"
+            ])
+            .status()?
+            .success());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_products_keep_their_provider_paths() -> crate::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    fs::write(root.join("package.json"), r#"{"workspaces":["apps/*"]}"#)?;
+    let app = root.join("apps/editor");
+    let module = app.join("modules/kana");
+    let package = root.join("Packages/TypingCore");
+    fs::create_dir_all(&package)?;
+    fs::write(package.join("Package.swift"), "")?;
+    for dir in ["apple", "ios"] {
+        let sdk = module.join(dir).join("SDK");
+        fs::create_dir_all(&sdk)?;
+        std::os::unix::fs::symlink(&package, sdk.join("TypingCore"))?;
+    }
+    let duplicate = Graph::default().select(&module.join("ios")).unwrap_err();
+    let mut graph = Graph::default();
+    graph.select(&module.join("macos"))?;
+    let refusal = graph
+        .stage_library(
+            &app,
+            &root.join("snapshot"),
+            &app.join("modules/Package.resolved"),
+            |_| unreachable!(),
+        )
+        .unwrap_err();
+    for dir in ["apple", "ios"] {
+        assert!(
+            duplicate.contains(&format!("{dir}/SDK/TypingCore")),
+            "{duplicate}"
+        );
+    }
+    assert!(refusal.contains("linked Swift library"), "{refusal}");
+    Ok(())
 }

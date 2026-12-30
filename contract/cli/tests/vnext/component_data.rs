@@ -1,6 +1,7 @@
 //! A component's body reads the file's `data`, whatever the root declares.
 
 use super::{boot, text_of, view_id, EmptySource, Event, Kernel, Runner};
+use crate::folder::Folder;
 use contract::{compile_at_tier, compile_warned, ComponentTier};
 
 /// `Leaf` reads `items` in a state, a derive, an action, a loop and text, in
@@ -297,12 +298,11 @@ fn lean_with_data(source: &str, data: &str) -> [Result<String, contract::Compile
     use contract::lean::{lean_components_path, lean_path};
     use std::fs;
 
-    let dir = super::llp1223_001::temp_dir("lean-data");
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     fs::write(&path, source).unwrap();
     fs::write(dir.join("data.json"), data).unwrap();
     let programs = [lean_path, lean_components_path].map(|emit| emit(&path, "Page"));
-    fs::remove_dir_all(dir).unwrap();
     programs
 }
 

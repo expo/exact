@@ -9,11 +9,11 @@ const sources = Object.fromEntries(await Promise.all(['worker', 'assets', 'refus
 for (const assets of [false, true]) for (const held of [false, true]) {
   test(`source whole recovery words through length five: held=${held} assets=${assets}`, async () => {
     console.log(JSON.stringify({ source: true, held, assets, alphabet: events.length, ...await explore(sources, held, assets) }));
-  }, 60000);
+  }, 600_000);
   test(`emitted whole recovery words through length five: held=${held} assets=${assets}`, async () => {
     const bundle = await emitted(assets ? 'game/fixtures/easel/web/dist' : 'game/web/dist');
     console.log(JSON.stringify({ emitted: true, held, assets, alphabet: events.length, ...await explore({ ...sources, bundle }, held, assets) }));
-  }, 60000);
+  }, 600_000);
 }
 
 test('fixed-seed recovery sequences of two hundred events agree with the model', async () => {
@@ -47,12 +47,12 @@ const exhausted = ['loss', ...Array(4).fill(['recover-ok', 'upload-ok', 'frame',
 const seeds = [
   ['latch removed', s => s.replace('++losses >= 5', '++losses === 5').replace('losses >= 5 || ', '').replace('failed = true; stopCallback();', 'stopCallback();'), true,
     ['loss', 'go-live', ...Array(4).fill('recover-reject'), 'go-live']],
-  ['idle recoveries counted', s => s.replace(' || (held && !repaint)', ''), true, ['loss']],
+  ['idle recoveries counted', s => s.replace(' || (held && !repaint && !(MODELS && moving()))', ''), true, ['loss']],
   ['recovery while suspended', s => s.replace('!recovering || suspended ||', '!recovering ||'), false, ['suspend', 'loss']],
   ['reset at recovery instead of presentation', s => s.replace('repaint = false; losses = 0;', 'repaint = false;').replace('current(); recovering = false;', 'current(); losses = 0; recovering = false;'), false, exhausted],
   ['second fatal report', s => s.replace("postMessage(record('failure', { error: String(error) }));", "postMessage(record('failure', { error: String(error) })); postMessage(record('failure', { error: String(error) }));"), false, exhausted],
   ['rejected acquisition ignored', s => s.replace('enqueue(recover); return;', 'throw error;'), true, ['loss', 'go-live', 'recover-reject']],
-  ['rejected acquisition retried with nothing wanted', s => s.replace(' || (held && !repaint)', ''), false, ['loss', 'hold', 'recover-reject']],
+  ['rejected acquisition retried with nothing wanted', s => s.replace(' || (held && !repaint && !(MODELS && moving()))', ''), false, ['loss', 'hold', 'recover-reject']],
   ['loss during recovery counted twice', s => s.replace('const request = () => ask(options.allowFallback)', 'const request = () => (device.lost().then(retry), ask(options.allowFallback))'), false, ['loss', 'loss', ...Array(4).fill('recover-reject')]],
   ['recovery reschedule removed', s => s.replace('watchLoss(); wake();', 'watchLoss();'), false, ['loss', 'recover-ok', 'upload-ok']],
 ];

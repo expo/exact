@@ -23,6 +23,9 @@ struct PixelGrid {
   }
 }
 
+@inline(__always) func macTemplateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
+@inline(__always) func hasTemplates<T>(_: T) -> Bool { false }
+
 typealias MacPlacement = (parent: NSView, frame: CGRect, origin: CGPoint, grid: PixelGrid)
 
 extension SessionView {
@@ -48,8 +51,11 @@ extension SessionView {
     var parent: NSView?
     while let pid = UInt32(exactly: at), let pn = snapshot.node(pid) {
       if parent == nil {
-        parent = views[pid].map(containerView)
+        parent = views[pid].map { nativeSlot(self, id, $0, &frame) ?? containerView($0) }
         if parent == nil { frame = frame.offsetBy(dx: CGFloat(pn.x), dy: CGFloat(pn.y)) }
+      }
+      if let scale = macTemplateScale(snapshot, pid) {
+        return (parent ?? self, frame, absOrigin, PixelGrid(scale: scale))
       }
       // New containers mount bottom-up. Their window may still be nil.
       if sheets, let pane = routeOwners.pane(pid, pn.generation) {
@@ -114,7 +120,9 @@ extension SessionView {
         orderedNodes.sort { ($0.1.layer?.zPosition ?? 0) < ($1.1.layer?.zPosition ?? 0) }
       }
       let current = parent.subviews
-      var fullDesired = current.filter { isAppBackdropSubview($0) || MacParagraph.isReader($0) }
+      var fullDesired = current.filter {
+        isAppBackdropSubview($0) || MacParagraph.isReader($0) || isMacSidebarBacking($0)
+      }
       fullDesired.reserveCapacity(orderedNodes.count)
       for (nid, v) in orderedNodes {
         for carrier in appOuterShadowCarriers(self, nid) where carrier.superview === parent {
@@ -171,3 +179,5 @@ extension SessionView {
     return out
   }
 }
+
+@inline(__always) func nativeSlot<T>(_: T, _: UInt32, _: NSView, _: inout CGRect) -> NSView? { nil }

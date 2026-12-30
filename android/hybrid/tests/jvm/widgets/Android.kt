@@ -5,5 +5,6 @@ class DisplayMetrics { @JvmField var density = 2f; @JvmField var densityDpi = 32
 data class SizeF(val width: Float, val height: Float)
 
 object Log {
-    @JvmStatic fun w(tag: String, text: String): Int { println("$tag: $text"); return 0 }
+    val lines = ArrayList<String>()
+    @JvmStatic fun w(tag: String, text: String): Int { println("$tag: $text"); lines.add(text); return 0 }
 }

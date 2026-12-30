@@ -251,10 +251,7 @@ impl Root {
             let mut patch = None;
             if reached(list) {
                 let at = list.at.parent.ok_or(CoreFault::InvalidPlan)?;
-                let own = (writes.iter())
-                    .filter(|(at, _)| list.at.owns(at))
-                    .map(|(at, write)| (at.clone(), write.clone()))
-                    .collect();
+                let own = list.at.writes(writes);
                 let turned =
                     exact_core_regions::template::within(&list.at.frames, scope, |scope| {
                         rows.turn(program, p, turn, at, scope, changed, previous, &own)
@@ -351,13 +348,6 @@ impl List {
 }
 
 impl Nested {
-    /// Whether the write at `address` is under one of the rows.
-    fn owns(&self, address: &str) -> bool {
-        address
-            .strip_prefix(self.rows.path.as_str())
-            .is_some_and(|rest| rest.starts_with(':'))
-    }
-
     /// Find the node that holds a list of the root's at `root`, and the list's row slots.
     fn place(&mut self, turn: &Turn<'_>, root: SlotId) {
         self.parent = if self.node.is_empty() {

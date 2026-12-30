@@ -18,6 +18,7 @@ impl PaintOp {
     scalar!(layout_duration, Transition, Points, optional_float);
     scalar!(fit => object_fit, ObjectFit, Fit, identity);
     scalar!(symbol_rendering, SymbolRendering, Fit, identity);
+    scalar!(symbol_scale, SymbolScale, Fit, identity);
     scalar!(symbol_value, SymbolValue, Fit, identity);
     scalar!(symbol_replace, SymbolEffect, Fit, |n| n != 0);
     scalar!(press_haptic, PressHaptic, Fit, identity);

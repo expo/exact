@@ -15,9 +15,7 @@ import java.util.UUID
 import kotlin.coroutines.suspendCoroutine
 
 /** Owns the movies of a session. A recording starts on the main thread, and the camera thread does the rest. */
-internal class VideoProvider(
-    private val borrow: (suspend (ExactModuleContext, () -> Unit) -> PreviewLease?)? = null,
-) : AutoCloseable {
+internal class VideoProvider : AutoCloseable {
     companion object {
         const val NOT_RECORDING = "NotRecording: start a video recording first"
         const val MAX_DURATION_MS = 10 * 60 * 1000L
@@ -25,7 +23,7 @@ internal class VideoProvider(
 
     private val looper = lazy { HandlerThread("exact-video").apply { start() }.looper }
     private val thread by lazy { Handler(looper.value) }
-    @Volatile private var current: MovieTake? = null
+    @Volatile private var current: Take? = null
 
     /** Whether a movie is being recorded, or waits for [stopVideoRecording]. */
     val busy get() = current.let { it != null && it.failure == null }
@@ -49,7 +47,7 @@ internal class VideoProvider(
             (maxDuration ?: MAX_DURATION_MS).coerceIn(1, MAX_DURATION_MS).toInt(),
         )
         val folder = File(activity.cacheDir, "tmp")
-        val take = MovieTake(context, activity, thread, wish, File(folder, "${UUID.randomUUID()}.mp4"))
+        val take = Take(context, activity, thread, wish, File(folder, "${UUID.randomUUID()}.mp4"))
         check(!busy) { "AlreadyRecording: stop the current video recording first" }
         current = take
         try {
@@ -60,21 +58,27 @@ internal class VideoProvider(
             folder.mkdirs()
             // The screen that asked can go while the camera opens, and nobody would stop the recording.
             context.onStop { thread.post(take::abandon) }
-            val lease = borrow?.invoke(context) { thread.post { take.end() } }
-            take.open(lease)
+            take.open()
         } catch (error: Throwable) {
             onThread { take.end() }
             throw error
         }
     }
 
-    suspend fun stopVideoRecording(context: ExactModuleContext): RecordingOutput = onThread {
-        val take = checkNotNull(current) { NOT_RECORDING }
-        current = null
-        take.end()
-        take.failure?.let { throw it }
-        clips.add(take.file)
-        describe(take.file)
+    suspend fun stopVideoRecording(context: ExactModuleContext): RecordingOutput = suspendCoroutine { reply ->
+        thread.post {
+            val take = current
+            current = null
+            val output = runCatching {
+                checkNotNull(take) { NOT_RECORDING }
+                take.end()
+                take.failure?.let { throw it }
+                clips.add(take.file)
+                describe(take.file)
+            }
+            if (take == null || output.isFailure) reply.resumeWith(output)
+            else take.deliver(reply, output.getOrThrow())
+        }
     }
 
     /** The clips last as long as the session, as on iOS. */

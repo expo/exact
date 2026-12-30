@@ -41,11 +41,48 @@ pub fn module(app: &Path, slug: &str, bound: Option<&Path>) -> Result<PathBuf, S
     if !dir.is_symlink() {
         return child(&modules, slug);
     }
-    let real = |path: &Path| {
-        path.canonicalize()
-            .map_err(|e| format!("{}: {e}", path.display()))
+    let target = real(&dir)?;
+    if in_workspace(app, &target, bound)? {
+        return Ok(dir);
+    }
+    Err(format!(
+        "{}: a module can be a link only to a module in the app's npm workspace, not to {}. List the app in the `workspaces` of a package.json above both, or copy the module here",
+        dir.display(),
+        target.display()
+    ))
+}
+
+/// Resolve a linked SDK product within the same workspace as its provider.
+pub fn swift_package(dir: &Path, bound: Option<&Path>) -> Result<PathBuf, String> {
+    let app = dir
+        .ancestors()
+        .nth(4)
+        .filter(|path| path.ends_with("modules"))
+        .and_then(Path::parent)
+        .ok_or("Link a Swift package under modules/<name>/apple/SDK/<product>.")?;
+    let invalid = || {
+        format!(
+            "{}: link to a Swift package of the same name in the app or its npm workspace",
+            dir.display()
+        )
     };
-    let (app, target) = (real(app)?, real(&dir)?);
+    let target = dir.canonicalize().map_err(|_| invalid())?;
+    if !in_workspace(app, &target, bound)?
+        || dir.file_name() != target.file_name()
+        || !child(&target, "Package.swift").is_ok_and(|path| path.is_file())
+    {
+        return Err(invalid());
+    }
+    Ok(target)
+}
+
+fn real(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn in_workspace(app: &Path, target: &Path, bound: Option<&Path>) -> Result<bool, String> {
+    let app = real(app)?;
     let mut above = app.ancestors().skip(1);
     let workspace = above.find(|root| {
         let member = app.strip_prefix(root).unwrap();
@@ -55,12 +92,5 @@ pub fn module(app: &Path, slug: &str, bound: Option<&Path>) -> Result<PathBuf, S
                 .and_then(|file| serde_json::from_slice(&fs::read(file).ok()?).ok())
                 .is_some_and(|manifest| includes(&manifest, member))
     });
-    if target.starts_with(workspace.unwrap_or(&app)) && !app.starts_with(&target) {
-        return Ok(dir);
-    }
-    Err(format!(
-        "{}: a module can be a link only to a module in the app's npm workspace, not to {}. List the app in the `workspaces` of a package.json above both, or copy the module here",
-        dir.display(),
-        target.display()
-    ))
+    Ok(target.starts_with(workspace.unwrap_or(&app)) && !app.starts_with(target))
 }

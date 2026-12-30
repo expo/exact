@@ -7,6 +7,7 @@ use contract_syntax::{Attr, Expr, Span, TemplatePart};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::style::sides as box_sides;
 use exact_kernel_style::{PropId, StyleId, StyleValue, StyleValueError};
+use std::collections::{HashMap, HashSet};
 use std::{cell::Cell, rc::Rc};
 
 mod prop_syntax;
@@ -18,8 +19,8 @@ pub(crate) use prop_value::{
 };
 use style_syntax::row_syntax;
 pub(crate) use style_syntax::{
-    additional, enum_argument, grid_tokens, safe_area_padding, style_binding, style_input,
-    style_syntax, StyleSyntax,
+    additional, box_words, enum_argument, grid_tokens, run_time_words, safe_area_padding,
+    style_binding, style_input, style_syntax, StyleSyntax,
 };
 
 /// A literal, as an author wrote it, for a message.
@@ -178,6 +179,13 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
             vocab::authored_names(*style).iter().map(|name| format!("{name:?}")).collect::<Vec<_>>().join(", ")
         ),
         StyleValueError::AutoNotAdmitted { .. } => "`auto` is not admitted here".into(),
+        StyleValueError::OutOfRange { style: StyleId::FontWeight } => "a weight is a whole number from 1 to 1000".into(),
+        StyleValueError::OutOfRange { style: StyleId::FontSize } => "a font size is at most 3,355,443 pixels".into(),
+        StyleValueError::OutOfRange {
+            style: StyleId::RowGap | StyleId::ColumnGap | StyleId::LineHeight
+                | StyleId::BorderWidthTop | StyleId::BorderWidthRight
+                | StyleId::BorderWidthBottom | StyleId::BorderWidthLeft,
+        } => "this length is at most 33,554,430 pixels".into(),
         StyleValueError::OutOfRange { .. } => "out of the row's range".into(),
         StyleValueError::BadColor { .. } => "a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal".into(),
         StyleValueError::BadShapeOutside { .. } => "expected none, circle(), ellipse(), inset() with one round radius, or polygon() with at most 64 vertices; lengths are points/px or percentages".into(),
@@ -322,10 +330,10 @@ impl Anchors {
                 "anchor-name" | "position-anchor" => {}
                 _ => continue,
             }
-            if let Some(platform) =
-                platform.filter(|p| !matches!(*p, "web" | "ios" | "macos" | "linux" | "android"))
-            {
-                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux and Android, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            let works =
+                |p: &str| matches!(p, "web" | "ios" | "macos" | "linux" | "android" | "windows");
+            if let Some(platform) = platform.filter(|p| !works(p)) {
+                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux, Android and Windows, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
             }
             if key == "position-anchor" && platform == Some("android") {
                 for a in attrs {
@@ -423,7 +431,66 @@ pub(crate) fn check_paragraph_dirs(tag: &str, attrs: &[Attr]) -> Result<(), Lowe
         a.span,
     )
 }
+
+/// A written literal with no font dependency has the same verdict throughout
+/// one view lowering. A new pass may install a different design.
+#[derive(Default)]
+pub(crate) struct LiteralStyles {
+    numbers: HashSet<(usize, u64)>,
+    strings: HashMap<usize, HashSet<Box<str>>>,
+}
+
 impl crate::Lowerer<'_> {
+    pub(crate) fn check_style_binding(
+        &mut self,
+        a: &Attr,
+        rows: &[StyleId],
+        ty: &Ty,
+        fonts: &[FontUse],
+        scope: &Scope,
+    ) -> Result<(), LowerError> {
+        let check = |lower: &Self| lower.check_style(a, rows, ty, fonts, scope);
+        if !a.written || !fonts.is_empty() || !matches!(a.value, Expr::Number(..) | Expr::Str(..)) {
+            return check(self);
+        }
+        let Some(i) = crate::style_names::position(&a.name) else {
+            return check(self);
+        };
+        // A shorthand can send the same value to different subsets of its rows.
+        if !matches!(crate::style_names::STYLE_NAMES[i].2, tags::AttrTarget::Styles(ids) if ids == rows)
+        {
+            return check(self);
+        }
+        match (&a.value, ty) {
+            (Expr::Str(s, _), Ty::String) => {
+                if !self
+                    .cx
+                    .literals
+                    .strings
+                    .get(&i)
+                    .is_some_and(|set| set.contains(s.as_str()))
+                {
+                    check(self)?;
+                    self.cx
+                        .literals
+                        .strings
+                        .entry(i)
+                        .or_default()
+                        .insert(s.as_str().into());
+                }
+            }
+            (Expr::Number(n, _), Ty::Number) => {
+                let key = (i, n.to_bits());
+                if !self.cx.literals.numbers.contains(&key) {
+                    check(self)?;
+                    self.cx.literals.numbers.insert(key);
+                }
+            }
+            _ => return check(self),
+        }
+        Ok(())
+    }
+
     /// `check_style_value` with this lowering's shapes.
     pub(crate) fn check_style(
         &self,
@@ -605,6 +672,9 @@ fn style_value(
                 pending.push((none, none.span()));
                 pending.push((some, some.span()));
             }
+            Expr::EnumMatch { arms, .. } => {
+                pending.extend(arms.iter().rev().map(|arm| (&arm.body, arm.body.span())));
+            }
             Expr::Let { body, .. } => pending.push((body, body.span())),
             // @ref LLP 1095 D3 — a plan's platform colours are its literals:
             // never built from a template, a concatenation or a call. A
@@ -709,7 +779,7 @@ fn style_value(
             }
             if rows.contains(&StyleId::Transition) {
                 if let Err(reason) = exact_motion::Transitions::parse(v) {
-                    let supported = "translate, scale, rotate, opacity; color, background-color, border-color (and each side), -exact-tint-color, box-shadow; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on admitted height owners; filter and transform on the web";
+                    let supported = "translate, scale, rotate, opacity, visibility; color, background-color, border-color (and each side), -exact-tint-color, box-shadow; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on admitted height owners; filter and transform on the web";
                     let why = match reason {
                         exact_motion::ParseError::UnknownProperty(property) => {
                             crate::motion::layout_property_refusal(&property, supported).unwrap_or_else(|| format!("`{property}` is not a supported transition property: transitions animate {supported}"))
@@ -884,10 +954,13 @@ fn style_value(
                         );
                     }
                     if let Err(e) = cache.check(*row, &v) {
-                        let span = match a.name.as_str() {
-                            "border-width" | "z-index" => value.span(),
-                            _ => span,
-                        };
+                        let ranged = matches!(e, StyleValueError::OutOfRange { .. });
+                        let span =
+                            if ranged || matches!(a.name.as_str(), "border-width" | "z-index") {
+                                value.span()
+                            } else {
+                                span
+                            };
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);

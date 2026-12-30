@@ -119,7 +119,10 @@ internal fun ExactCanvasView.imageBitmap(node: SceneNode, draws: Boolean = true)
     val requestH = (scene.keyboardMotion.imageHeight(node) ?: node.height) * density
     val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
     val ready = scene.pictureFor(node, requestW, requestH) { w, h ->
-        if (UNIFORM && !draws) images.getUnlessGiven(node.imageUrl, w, h, fit) else images.getOrFetch(node.imageUrl, w, h, fit)
+        if (UNIFORM && !draws) {
+            // The scene asks for the size of the box, and only this for the larger one of a zoom.
+            images.getUnlessGiven(node.imageUrl, w, h, fit, asks = SCROLL_ZOOM && w > ceil(requestW))
+        } else images.getOrFetch(node.imageUrl, w, h, fit)
     }
     val sharp = if (SHARED_ELEMENTS) scene.shared.picture(node, ready) else ready
     return if (IMAGE_BLUR) scene.shownImage(node, sharp) else sharp
@@ -365,14 +368,16 @@ internal class CanvasPrimitives(
     ) {
         val caption = scene.buttonCaption(node)
         val symbol = caption.symbol
-        val face = caption.face ?: symbol ?: return
         fun tint(part: SceneNode): Int {
             val color = captionInk(node, part, fallbackInk)
             val alpha = (color ushr 24) * (if (node.isDisabled) 0.38f else 1f)
             return (alpha.roundToInt() shl 24) or (color and 0xffffff)
         }
+        val menu = SELECT_MENUS && scene.isSelect(node.id) && !node.isFieldBare
+        if (menu) canvas.drawArrow(node, wPx, hPx, density, fillPaint.apply { color = tint(node) })
+        val face = caption.face ?: symbol ?: return
         val paint = measurer.drawPaintFor(face, tint(face))
-        val hints = node.fieldHints
+        val hints = if (menu) besideArrow(node) else node.fieldHints
         val packed = hints?.traits ?: 0
         val placement = packed and 7
         val faceFlags = packed ushr 3
@@ -406,7 +411,7 @@ internal class CanvasPrimitives(
                 val y = if (placement == 3) topY + size + spacing else topY
                 val x = alignedX(textWidth)
                 val baseline = y - paint.ascent()
-                canvas.drawInkedLine(face, x, baseline, textWidth, paint) { canvas.drawText(label, x, baseline, paint) }
+                canvas.drawInkedLine(face, x, baseline, textWidth, paint, density) { canvas.drawText(label, x, baseline, paint) }
             }
             if (symbol != null) {
                 val y = if (placement == 3) topY else topY + textHeight + spacing
@@ -430,7 +435,7 @@ internal class CanvasPrimitives(
             if (label.isNotEmpty()) {
                 val x = if (leading) left + size + spacing else left
                 val baseline = midY - (paint.ascent() + paint.descent()) / 2f
-                canvas.drawInkedLine(face, x, baseline, textWidth, paint) { canvas.drawText(label, x, baseline, paint) }
+                canvas.drawInkedLine(face, x, baseline, textWidth, paint, density) { canvas.drawText(label, x, baseline, paint) }
             }
             if (symbol != null) {
                 val x = if (leading) left else left + textWidth + spacing
@@ -761,7 +766,7 @@ internal class CanvasPrimitives(
                 val left = lineLeft(node, wPx)
                 val baseline = leading(node, drawPaint) - drawPaint.ascent()
                 scene.drawInk(node, canvas, drawPaint, density) {
-                    canvas.drawInkedLine(node, left, baseline, node.singleLineWidthPx, drawPaint) {
+                    canvas.drawInkedLine(node, left, baseline, node.singleLineWidthPx, drawPaint, density) {
                         canvas.drawText(node.text, left, baseline, drawPaint)
                     }
                 }
@@ -825,7 +830,7 @@ internal class CanvasPrimitives(
         }
         val source = content()
         val plain = if (source is String) node.layoutText(source) else source
-        val text = node.inked(plain)
+        val text = node.inked(plain, density)
         if (INLINE_CONTROLS) drawPaint.density = density
         // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
         val lineWidth = if (node.cutsLine) {

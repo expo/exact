@@ -122,12 +122,12 @@ fn check(arg: &Expr) -> Result<(), String> {
 
 /// A compiled plan reaches a host without its sources, whose `use` names the package.
 pub(crate) fn target_refusal(plan: &exact_plan::Plan, target: &str) -> Option<CompileError> {
-    let drawn = !matches!(target, "web" | "android")
+    let drawn = !matches!(target, "web" | "android" | "ios" | "macos")
         && (plan.surfaces.iter()).any(|surface| plan.str(surface.name).starts_with(SHADER));
     drawn.then(|| {
         error(
             "contract-module-target-unsupported",
-            format!("`shader` of `@exact/shader` is not supported on `{target}`: a shader canvas draws on the web and Android only"),
+            format!("`shader` of `@exact/shader` is not supported on `{target}`: a shader canvas draws on the web, Android, iOS and macOS. Use an image or a gradient here."),
             Default::default(),
         )
     })

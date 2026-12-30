@@ -1,5 +1,9 @@
 import AppKit
 
+@MainActor func placeMacPage(_ window: ExactWindow, _ page: SessionView) {
+  window.contentView = page
+}
+
 // Drive the windows of one account over a double of its origin: which window opens where, what
 // each shows after a pump, and that every page is gone before the origin may answer.
 
@@ -52,7 +56,7 @@ typealias Bytes = UnsafePointer<UInt8>
 }
 
 let macAppName = "Notes"
-let frame = NSRect(x: 0, y: 0, width: 400, height: 640)
+let windowFrame = NSRect(x: 0, y: 0, width: 400, height: 640)
 
 @MainActor
 final class MacWindowRegistry {
@@ -62,13 +66,24 @@ final class MacWindowRegistry {
   /// Whether opening a window takes out the page that asked.
   var takesOut = false
 
-  func open(_ id: UInt64, _ url: String) -> ExactWindow {
-    let window = ExactWindow(
-      contentRect: frame, styleMask: .titled, backing: .buffered, defer: true)
+  var appHandle: OpaquePointer?
+  func openAuxiliaryWindow(
+    planData: Data, url: String, title: String, size: NSSize, reuse: Bool, epoch: UInt64,
+    present: Bool, restoring window: ExactWindow
+  ) -> ExactWindow {
+    precondition(!present && !reuse && epoch == 0)
+    return open(UInt64(windows.count + 2), url, restoring: window)
+  }
+
+  func open(_ id: UInt64, _ url: String, restoring: ExactWindow? = nil) -> ExactWindow {
+    let window =
+      restoring
+      ?? ExactWindow(
+        contentRect: windowFrame, styleMask: .titled, backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
     window.title = "alpha"
     let page = SessionView(
-      planData: Data(), startURL: url, frame: frame, sessionId: id, isPrimary: id == 1)
+      planData: Data(), startURL: url, frame: windowFrame, sessionId: id, isPrimary: id == 1)
     window.contentView = page
     window.sessionView = page
     windows[id] = window
@@ -92,6 +107,8 @@ final class MacWindowRegistry {
 @main @MainActor
 final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   var windowRegistryStorage: AnyObject?
+  var restored: [Int: Data] = [:]
+  var sessionView: SessionView? { primary }
   private var primary: SessionView?
   func replacePrimarySession(_ view: SessionView) {
     precondition(view.isPrimaryWindow)
@@ -104,6 +121,10 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     app.delegate = delegate
     let registry = MacWindowRegistry()
     delegate.windowRegistryStorage = registry
+    if CommandLine.arguments.contains("restore") {
+      delegate.restore(registry)
+      return
+    }
     let first = registry.open(1, "/")
     guard let shared = registry.page(1).originStartupStorage as? MacAccountWindows,
       let host = shared.host

@@ -4,7 +4,7 @@ import {sourceCases} from './auth-cookie/sources.mjs';
 import {typescriptCases} from './auth-cookie/typescript.mjs';
 import {signOutCases} from './auth-cookie/sign-out.mjs';
 import {publicClient} from "./auth-cookie/public.mjs";
-import {staticSite} from './auth-cookie/static.mjs';
+import {mountedGate, staticSite} from './auth-cookie/static.mjs';
 import {login, session, withLogin} from './auth-cookie/login.mjs';
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
@@ -1286,6 +1286,7 @@ const routedCases = new Set([changing, routed, ...Object.values(generationCases)
 routedCases.delete(plainRedirect);
 routedCases.delete(plainSignOut);
 const cases = {
+  'opens a gated mounted resource only for a signed-in reader': mountedGate({publish, MANIFEST, install, openTab, until, backend}),
   ...sourceCases({channel: CHANNEL, backend, install, openTab, pressed, text, until, held,
     site: (mode, name, source, app) => {
       const manifest = {...MANIFEST};
@@ -1417,7 +1418,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       [], /prior draft at cookie change/],
     'routed sign-in keeps a private draft': [changing, edit('restore(initial);', ''),
       [], /prior draft at cookie change/],
-    'routed sign-in reuses a cached visit': [changing, edit('bindingVersions=bindingVersions.map(v=>v+1);', 'void 0;'),
+    'routed sign-in reuses a cached visit': [changing, edit('$bv=$bv.map(v=>v+1);', 'void 0;'),
       [], /prior visit draft at cookie change/],
     'routed sign-in accepts a stale confirmation': [changing, edit('if(accountWait!==null', 'if(false'),
       [], /stale confirmation reopened the old login/],

@@ -2,7 +2,7 @@
 //! unless the provider marks the source as stateful.
 use crate::key;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Engine, Reply, Work};
-use exact_engine_carrier::{Asked, Carrier, Heard};
+use exact_engine_carrier::{Asked, Carrier, Given, Heard, Need, Nothing, SourceHost};
 use exact_session::{Carries, Issued, ModuleWorker};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
@@ -75,6 +75,15 @@ impl Process {
     }
 }
 
+/// As for a script: every store is empty and keeps no write.
+fn empty(need: Need) -> Given {
+    match need {
+        Need::Read(_) => Given::Secrets(Default::default()),
+        Need::Keep(_) => Given::Kept,
+        Need::Storage(_) => Nothing.give(need),
+    }
+}
+
 impl Answers for Process {
     fn answer(&mut self, source: &str, args: &[u8]) -> Reply {
         self.key += 1;
@@ -90,7 +99,8 @@ impl Answers for Process {
         loop {
             match self.heard.recv_timeout(CALL) {
                 Ok(Heard::Answered(a)) if a.key == key => return a.reply,
-                Ok(Heard::Answered(_)) => continue,
+                Ok(Heard::Answered(_) | Heard::Woke) => continue,
+                Ok(Heard::Needs(_, need)) => drop(self.carrier.give(empty(need))),
                 Ok(Heard::Ended(e) | Heard::WriteFailed(e)) => return failed(e),
                 Err(_) => return failed(format!("no answer within {} s", CALL.as_secs())),
             }
@@ -104,6 +114,8 @@ pub struct World {
     pub(crate) unanswered: BTreeSet<String>,
     /// Sources that native code answers. `answers` runs only the app's own functions.
     pub(crate) module_sources: BTreeSet<String>,
+    /// Answers calls that Contract makes to native code.
+    pub(crate) direct: Option<exact_session::test_driver::DirectAnswers>,
     pub(crate) accounts: std::collections::HashMap<String, Reply>,
     answers: Option<Box<dyn Answers>>,
     /// By source, arguments and, where the reply depends on it, target.
@@ -131,7 +143,7 @@ pub struct CallReleases<C> {
     pub cancelled: BTreeSet<u64>,
     pub cancelled_at_release: BTreeSet<u64>,
     pub held: BTreeSet<u64>,
-    /// Calls that wait for HTTP.
+    /// Calls that wait for HTTP or for native code.
     withheld: BTreeSet<u64>,
     pub earlier: BTreeMap<u64, u64>,
     last_by_target: BTreeMap<String, u64>,
@@ -301,8 +313,7 @@ impl World {
                                     work.calls.answered += 1;
                                 }
                             }
-                            Ok(None) => drop(work.calls.withheld.insert(ticket)),
-                            Err(_) => {}
+                            Ok(None) | Err(_) => drop(work.calls.withheld.insert(ticket)),
                         }
                     }
                 }
@@ -334,6 +345,10 @@ impl World {
         let cache_stateful = false;
         if let Some(reply) = self.accounts.get(&call.source) {
             return Ok(Some(reply.clone()));
+        }
+        let direct = self.direct.as_ref().and_then(|answer| answer(&call.source, &call.args));
+        if direct.is_some() {
+            return Ok(direct);
         }
         let Some(answers) =
             self.answers.as_mut().filter(|_| !self.module_sources.contains(&call.source))

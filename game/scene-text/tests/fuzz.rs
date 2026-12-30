@@ -2,9 +2,7 @@
 //! mutations of the first game's scene and of each refusal fixture end, each
 //! with a verdict and no panic (LLP 1183.004 K13).
 
-mod common;
-
-use common::*;
+use crate::common::*;
 #[cfg(debug_assertions)]
 use exact_game_scene_text::Seed;
 use std::sync::atomic::{AtomicUsize, Ordering};

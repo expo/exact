@@ -35,7 +35,7 @@ LIMIT = 2 * 1024 * 1024
 class Refusal(Exception):
     def __init__(self, field, fix=None):
         super().__init__(field)
-        self.fix = fix or f"Check {field} for this development build."
+        self.fix = fix or f"Check {field} for this build."
 
 
 def require(ok, field, fix=None):
@@ -103,16 +103,14 @@ def allows(allowed, value):
                for v in (value if isinstance(value, list) else [value]))
 
 
-def grants(profile, required, device, now):
-    platforms = profile.get("Platform")
-    require(strings(platforms) and "iOS" in platforms, "Platform")
+def allows_domains(grant, value):
+    return grant == "*" or strings(grant) and all("*" in grant or v in grant for v in value)
+
+
+def profile_fields(profile, now):
     start, end = profile.get("CreationDate"), profile.get("ExpirationDate")
     require(isinstance(start, datetime.datetime) and start <= now, "CreationDate")
     require(isinstance(end, datetime.datetime) and now < end, "ExpirationDate")
-    require(profile.get("ProvisionsAllDevices", False) is False, "ProvisionsAllDevices")
-    devices = profile.get("ProvisionedDevices")
-    require(strings(devices) and (device is None or device.lower() in map(str.lower, devices)),
-            "ProvisionedDevices")
     ids = {}
     for key in ("TeamIdentifier", "ApplicationIdentifierPrefix"):
         values = profile.get(key)
@@ -121,6 +119,17 @@ def grants(profile, required, device, now):
     prefix = ids["ApplicationIdentifierPrefix"] + "."
     allowed = profile.get("Entitlements")
     require(isinstance(allowed, dict), "Entitlements")
+    return ids, prefix, allowed
+
+
+def grants(profile, required, device, now):
+    platforms = profile.get("Platform")
+    require(strings(platforms) and "iOS" in platforms, "Platform")
+    require(profile.get("ProvisionsAllDevices", False) is False, "ProvisionsAllDevices")
+    devices = profile.get("ProvisionedDevices")
+    require(strings(devices) and (device is None or device.lower() in map(str.lower, devices)),
+            "ProvisionedDevices", "Regenerate the profile with the phone in ProvisionedDevices.")
+    ids, prefix, allowed = profile_fields(profile, now)
     require(allowed.get("get-task-allow") is True, "Entitlements.get-task-allow")
     result = {}
     for key, value in required.items():
@@ -156,7 +165,7 @@ def grants(profile, required, device, now):
                         field, "Regenerate the development profile with Keychain Sharing for the "
                         "app's own group and every group in host.ios.keychainGroups.")
             else:
-                require(grant == "*" or strings(grant) and all("*" in grant or v in grant for v in value),
+                require(allows_domains(grant, value),
                         field, "Enable Associated Domains for the App ID and regenerate the development "
                         "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
         elif key == APP_GROUPS:
@@ -182,11 +191,33 @@ def grants(profile, required, device, now):
     return result
 
 
-def select(profile, identity, team, now):
+def identities():
+    listing = run("Keychain", "security", "find-identity", "-v", "-p", "codesigning")
+    return re.findall(r'^\s*\d+\)\s+([A-Fa-f0-9]{40})\s+"([^"\n]+)"', listing.decode(), re.M)
+
+
+def mac_identity(identity, profile):
+    if profile and re.fullmatch(r"[A-Fa-f0-9]{64}", identity):
+        certs = read_profile(profile)[1].get("DeveloperCertificates", [])
+        matches = [c for c in certs if hashlib.sha256(c).hexdigest() == identity.lower()]
+        require(len(matches) == 1, "DeveloperCertificates")
+        identity = hashlib.sha1(matches[0]).hexdigest()
+    matches = [(h, name) for h, name in identities()
+               if h.lower() == identity.lower() or (identity == name if profile else identity in name)]
+    require(len(matches) == 1, "Keychain identity")
+    selector, name = matches[0]
+    return selector, name.startswith("Developer ID Application: ")
+
+
+def developer_id_profile(profile):
+    return profile.get("ProvisionsAllDevices") is True or (
+        profile.get("ProvisionsAllDevices", False) is False and profile.get("ProvisionedDevices", []) == [])
+
+
+def select(profile, identity, team, now, mac=False, store=False):
     certs = profile.get("DeveloperCertificates")
     require(isinstance(certs, list) and all(isinstance(c, bytes) for c in certs), "DeveloperCertificates")
-    listing = run("Keychain", "security", "find-identity", "-v", "-p", "codesigning")
-    rows = re.findall(r'^\s*\d+\)\s+([A-Fa-f0-9]{40})\s+"([^"\n]+)"', listing.decode(), re.M)
+    rows = identities()
     named = not re.fullmatch(r"[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", identity)
     if not named:
         digest = hashlib.sha256 if len(identity) == 64 else hashlib.sha1
@@ -201,8 +232,16 @@ def select(profile, identity, team, now):
     info = run("certificate", "openssl", "x509", "-inform", "der", "-noout", "-dates",
                "-subject", "-nameopt", "sep_multiline,esc_ctrl,utf8", data=leaf).decode()
     names = re.findall(r"^[ \t]*CN=(.*)$", info, re.M)
+    if store:
+        kinds = ("Apple Distribution: ", "3rd Party Mac Developer Application: ")
+    elif mac and developer_id_profile(profile):
+        kinds = ("Developer ID Application: ",)
+    elif mac:
+        kinds = ("Apple Development: ", "Mac Developer: ")
+    else:
+        kinds = ("Apple Development: ", "iPhone Developer: ")
     require(len(names) == 1 and (not named or names == [identity])
-            and names[0].startswith(("Apple Development: ", "iPhone Developer: ")),
+            and names[0].startswith(kinds),
             "certificate.CN")
     require(re.findall(r"^[ \t]*OU=(.*)$", info, re.M) == [team], "certificate.OU")
     for key in ("notBefore", "notAfter"):
@@ -214,7 +253,7 @@ def select(profile, identity, team, now):
     return leaf
 
 
-def prepare(out, unsigned, profile, identity, required, device):
+def prepare(out, unsigned, profiles, identity, required, device, extensions):
     try:
         target = Path(out).resolve()
         reserved = str(Path(unsigned).resolve()).casefold()
@@ -226,25 +265,88 @@ def prepare(out, unsigned, profile, identity, required, device):
                     and json.loads(record.read_bytes()).get("signed") is True, "--out")
     except (OSError, ValueError, AttributeError, RuntimeError):
         raise Refusal("--out")
-    raw, profile = read_profile(profile)
+    targets = {"": required, **{path: ext["entitlements"] for path, ext in extensions.items()}}
+    ids = {path: needs[APP].removeprefix(PREFIX) for path, needs in targets.items()}
+    remedy = ("Supply one --provisioning-profile per bundle. Check the application-identifier "
+              "for " + ", ".join(ids.values()) + ".")
+    require(len(profiles) == len(targets), APP, remedy)
     now = datetime.datetime.utcnow()
-    entitlements = grants(profile, required, device, now)
-    leaf = select(profile, identity, entitlements[TEAM], now)
-    return dict(profile=base64.b64encode(raw).decode(), leaf=base64.b64encode(leaf).decode(),
-                entitlements=entitlements, health_allowed=[key for key in (HEALTH, HEALTH_BACKGROUND)
-                                                           if profile["Entitlements"].get(key) is True])
+    matched = {}
+    for index, file in enumerate(profiles, 1):
+        try:
+            raw, profile = read_profile(file)
+            _, prefix, allowed = profile_fields(profile, now)
+        except Refusal as error:
+            raise Refusal(str(error), f"Profile {index}. {error.fix} {remedy}")
+        grant = allowed.get(APP)
+        paths = [path for path, identifier in ids.items()
+                 if isinstance(grant, str) and permits(grant, prefix + identifier)]
+        require(len(paths) == 1 and paths[0] not in matched, APP, remedy)
+        matched[paths[0]] = raw, profile
+
+    bundles = {}
+    group_prefixes = {}
+    for path, needs in targets.items():
+        raw, profile = matched[path]
+        try:
+            entitlements = grants(profile, needs, device, now)
+            for group in needs.get("keychain-access-groups", []):
+                prefix = profile["ApplicationIdentifierPrefix"][0]
+                require(group_prefixes.setdefault(group, prefix) == prefix,
+                        "ApplicationIdentifierPrefix", "Choose profiles with the same App ID "
+                        "prefix for bundles that share a Keychain group.")
+            if not path:
+                team = entitlements[TEAM]
+                leaf = select(profile, identity, team, now)
+            else:
+                certs = profile.get("DeveloperCertificates")
+                require(entitlements[TEAM] == team and isinstance(certs, list)
+                        and all(isinstance(c, bytes) for c in certs) and certs.count(leaf) == 1,
+                        "DeveloperCertificates", "Choose a profile whose DeveloperCertificates "
+                        "include the app’s signing certificate on the same team.")
+        except Refusal as error:
+            raise Refusal(str(error), f"Bundle {ids[path]}. {error.fix}")
+        bundles[path] = dict(profile=base64.b64encode(raw).decode(), identifier=ids[path],
+                             executable=extensions[path]["executable"] if path else None,
+                             entitlements=entitlements, health_allowed=[
+                                 key for key in (HEALTH, HEALTH_BACKGROUND)
+                                 if profile["Entitlements"].get(key) is True])
+    return dict(leaf=base64.b64encode(leaf).decode(), bundles=bundles)
 
 
 def sign(bundle, frameworks, snapshot):
     app = Path(bundle)
-    profile = base64.b64decode(snapshot["profile"])
     leaf = base64.b64decode(snapshot["leaf"])
+    bundles = snapshot["bundles"]
+    for path, plan in bundles.items():
+        identifier = plan["identifier"]
+        # A missing purpose during linking precedes a missing HealthKit grant.
+        for key, name in ((HEALTH, "HealthKit"), (HEALTH_BACKGROUND, "HealthKit Background Delivery")):
+            require(key not in plan["entitlements"] or key in plan["health_allowed"], key,
+                    f"Bundle {identifier}. Enable {name} for the App ID and regenerate the development profile.")
+        try:
+            info = plistlib.loads((app / path / "Info.plist").read_bytes())
+            actual = info.get("CFBundleIdentifier")
+            require(actual == identifier, APP,
+                    f"Expected {identifier} in {path or 'the app'}, found {actual}. Rebuild the bundles.")
+            if path:
+                require(info.get("CFBundleExecutable") == plan["executable"], "CFBundleExecutable",
+                        f"Rebuild {identifier} with its declared executable.")
+        except (OSError, ValueError, AttributeError, plistlib.InvalidFileException, expat.ExpatError):
+            raise Refusal("Info.plist", f"Rebuild {identifier} with a valid Info.plist.")
+    for path in [p for p in bundles if p] + [""]:
+        plan = bundles[path]
+        try:
+            sign_bundle(app / path, [] if path else frameworks, plan, leaf)
+        except Refusal as error:
+            raise Refusal(str(error), f"Bundle {plan['identifier']}. {error.fix}")
+    return True
+
+
+def sign_bundle(app, frameworks, plan, leaf):
+    profile = base64.b64decode(plan["profile"])
     selector = hashlib.sha1(leaf).hexdigest().upper()
-    expected = snapshot["entitlements"]
-    # The linker checks every provider's purposes before a missing HealthKit capability can refuse signing.
-    for key, name in ((HEALTH, "HealthKit"), (HEALTH_BACKGROUND, "HealthKit Background Delivery")):
-        require(key not in expected or key in snapshot["health_allowed"], key,
-                f"Enable {name} for the App ID and regenerate the development profile.")
+    expected = plan["entitlements"]
     embedded = app / "embedded.mobileprovision"
     with embedded.open("xb") as f:
         f.write(profile)
@@ -270,13 +372,114 @@ def sign(bundle, frameworks, snapshot):
         except (ValueError, plistlib.InvalidFileException, expat.ExpatError):
             raise Refusal("entitlements readback")
         require(embedded.is_file() and embedded.read_bytes() == profile, "embedded.mobileprovision")
-    return True
+
+
+def mac_profile(profiles, identity, identifier, plan, contents, widget_plan=None):
+    app = "com.apple.application-identifier"
+    now = datetime.datetime.utcnow()
+    targets = {identifier: (Path(plan), Path(contents))}
+    if widget_plan:
+        targets[identifier + ".widgets"] = (Path(widget_plan), Path(contents) / "PlugIns/ExactWidgets.appex/Contents")
+    remedy = "Supply one --provisioning-profile per bundle. Check com.apple.application-identifier for " + " and ".join(targets) + "."
+    require(len(profiles) == len(targets), app, remedy)
+    candidates = []
+    team = None
+    for path in profiles:
+        raw, profile = read_profile(path)
+        platforms = profile.get("Platform")
+        require(strings(platforms) and "OSX" in platforms, "Platform")
+        ids, prefix, allowed = profile_fields(profile, now)
+        grant = allowed.get(app)
+        matches = [key for key in targets if isinstance(grant, str) and permits(grant, prefix + key)]
+        candidates.append((matches, (raw, profile, prefix, allowed)))
+        require(team is None or team == ids["TeamIdentifier"], "TeamIdentifier",
+                "Choose profiles from the same signing team for the app and widget.")
+        team = ids["TeamIdentifier"]
+
+    # With at most two bundles, assigning the narrower grant first leaves
+    # exactly one choice for a wildcard or exposes an ambiguous pair.
+    matched = {}
+    for matches, data in sorted(candidates, key=lambda item: len(item[0])):
+        remaining = set(matches) - matched.keys()
+        require(len(remaining) == 1, app, remedy)
+        matched[remaining.pop()] = data
+
+    plans = {key: plistlib.loads(path.read_bytes()) for key, (path, _) in targets.items()}
+    store = plans[identifier].get("com.apple.security.app-sandbox") is True
+    leaf = devices = None
+    checked = []
+    for key, (path, root) in targets.items():
+        raw, profile, prefix, allowed = matched[key]
+        required = plans[key]
+        required[TEAM] = team
+        try:
+            mac_grants(profile, allowed, required, store)
+            cert = select(profile, identity, team, now, mac=True, store=store)
+            require(leaf is None or leaf == cert, "DeveloperCertificates")
+            leaf = cert
+            if not store and not developer_id_profile(profile):
+                current = {d.lower() for d in profile["ProvisionedDevices"]}
+                require(devices is None or devices.intersection(current), "ProvisionedDevices",
+                        "Choose profiles that authorize the same Mac.")
+                devices = current
+        except Refusal as error:
+            raise Refusal(str(error), f"Bundle {key}. {error.fix}") from error
+        required[app] = prefix + key
+        checked.append((root, raw, path, required))
+
+    for root, raw, path, required in checked:
+        root.mkdir(parents=True, exist_ok=True)
+        with (root / "embedded.provisionprofile").open("xb") as embedded:
+            embedded.write(raw)
+        path.write_bytes(plistlib.dumps(required))
+    return hashlib.sha1(leaf).hexdigest().upper(), not store and devices is None
+
+
+def mac_grants(profile, allowed, required, store):
+    team = required[TEAM]
+    if store:
+        require(not profile.get("ProvisionedDevices") and not profile.get("ProvisionsAllDevices")
+                and not allowed.get("com.apple.security.get-task-allow"), "store profile",
+                "Supply a Mac App Store distribution profile.")
+    elif developer_id_profile(profile):
+        require(not profile.get("ProvisionedDevices"), "ProvisionsAllDevices")
+    else:
+        require(profile.get("ProvisionsAllDevices", False) is False, "ProvisionsAllDevices")
+        require(strings(profile.get("ProvisionedDevices")), "ProvisionedDevices",
+                "Supply a Mac development profile with registered devices or a Developer ID profile.")
+    for key, value in required.items():
+        grant = allowed.get(key)
+        if key == APP_GROUPS:
+            ok = all(group.startswith(team + ".") or
+                     (group.startswith("group.") and strings(grant) and group in grant)
+                     for group in value)
+        elif key == "com.apple.developer.applesignin":
+            ok = value == grant == ["Default"]
+        elif key == "com.apple.developer.associated-domains":
+            ok = allows_domains(grant, value)
+        elif key in ("com.apple.security.app-sandbox", "com.apple.security.network.client",
+                     "com.apple.security.network.server", "com.apple.security.files.user-selected.read-write"):
+            # App Sandbox keys are unrestricted on macOS (TN3125).
+            continue
+        elif key.startswith(("com.apple.security.device.", "com.apple.security.personal-information.")):
+            # The hardened runtime checks these privacy keys in the signature alone (TN3125).
+            continue
+        elif key == TEAM or isinstance(value, bool):
+            ok = type(grant) is type(value) and grant == value
+        else:
+            ok = allows(grant, value)
+        require(ok, "Entitlements." + key, f"Choose a Mac profile that permits {key}.")
 
 
 def main():
     try:
         inputs = json.load(sys.stdin)
-        answer = sign(**inputs) if "bundle" in inputs else prepare(**inputs)
+        if "mac_identity" in inputs:
+            answer = mac_identity(inputs["mac_identity"], inputs["profile"])
+        elif "contents" in inputs:
+            answer = mac_profile(**inputs)
+        else:
+            answer = sign(**inputs) if "bundle" in inputs else prepare(**inputs)
     except Refusal as error:
         answer = dict(refused=error.fix)
     except Exception:

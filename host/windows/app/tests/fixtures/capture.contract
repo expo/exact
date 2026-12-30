@@ -1,5 +1,5 @@
 use GlobalShortcut, globalShortcut from "local/global-shortcuts"
-use Snapshot, captureScreens from "local/screen-capture"
+use Snapshot, captureScreens, releaseScreens from "local/screen-capture"
 
 type Size = { width: number }
 type Page = { visibilityState: string }
@@ -9,6 +9,8 @@ component App:
   resource keys = globalShortcut(keys="Control+Shift+F9") as shape GlobalShortcut
   resource window = exactViewport() as shape Size
   resource page = exactPage() as shape Page
+  mutation released as shape bool then dismiss on failed(e):
+    hideWindow()
   mutation taken as shape Snapshot then show
     on failed(e):
       focus()
@@ -22,8 +24,10 @@ component App:
     picked = "Press a pixel"
     focus()
   action pick(left: number, top: number, size: number, e: MouseEvent):
-    picked = `Pixel ${left + floor(e.offsetX * size)}, ${top + floor(e.offsetY * size)}`
+    picked = `Pixel ${left + floor(e.offsetX * size + 0.5)}, ${top + floor(e.offsetY * size + 0.5)}`
   action leave:
+    send released = releaseScreens()
+  action dismiss:
     hideWindow()
   view:
     column position="absolute" inset=0:

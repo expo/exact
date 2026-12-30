@@ -79,12 +79,21 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         module.request = format!("schema:{slice}:{digest}");
         let command = &entry["substitute"]["viewCommand"];
         module.command_view = command["tag"].as_str().map(str::to_owned);
-        if package == webview::PACKAGE_ID && slice == webview::BROWSER {
+        if module.kind == ModuleKind::Event
+            || (package == webview::PACKAGE_ID && slice == webview::BROWSER)
+        {
             module.extension.clone_from(&module.request);
         }
         file.modules.push(module);
         Ok(())
     };
+    for event in json["events"].as_array().into_iter().flatten() {
+        let slice = event["slice"].as_str().ok_or("event missing `slice`")?;
+        if event["event"].as_str().is_none() || json["slices"].get(slice).is_none() {
+            return Err("give the event a name and a declared slice".into());
+        }
+        add(event, slice)?;
+    }
     for op in json["operations"].as_array().into_iter().flatten() {
         let name = op["name"].as_str().ok_or("operation missing `name`")?;
         let slice = op["slice"].as_str().ok_or("operation missing `slice`")?;
@@ -94,10 +103,18 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         } else {
             "send"
         };
-        let entry = json!({
+        let mut entry = json!({
             (kind): name, "options": options, "answers": op["answers"],
             "substitute": { "schemaWire": options, "schemaShapes": json["shapes"] },
         });
+        if local
+            && op["readerArguments"].is_array()
+            && !super::object(options)
+                .values()
+                .any(|v| super::carries_bytes(v, json, &mut Vec::new()))
+        {
+            entry["substitute"]["readerArguments"] = op["readerArguments"].clone();
+        }
         add(&entry, slice)?;
     }
     if package == shader::PACKAGE_ID {
@@ -155,6 +172,15 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             let wire = serde_json::from_value(export[field].clone()).map_err(|e| e.to_string())?;
             let ty = exact_module_schema::export::type_string(&wire, &enums)?;
             let slice = export["slice"].as_str().ok_or("source missing `slice`")?;
+            // The root component hears this one as an attribute.
+            if export["contract"]["kind"] == "event" {
+                let entry = json!({
+                    "event": name, "on": "root", "raised": "emit", "args": [ty],
+                    "hold": export["contract"]["hold"],
+                });
+                add(&entry, slice)?;
+                continue;
+            }
             let options = export.get("options").cloned().unwrap_or_else(|| json!({}));
             let mut descriptor = json!({"schemaWire": options, "schemaShapes":json["shapes"]});
             if group == "streams" {

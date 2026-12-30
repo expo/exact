@@ -33,6 +33,7 @@ private class Keyboards : AutoCloseable {
     /** The inputs the app wants, also while they open. */
     private val wanted = HashMap<String, Any>()
     private var notes = ArrayList<MidiNote>()
+    private var controls = ArrayList<MidiControl>()
     private var missed = 0L
 
     @Synchronized fun open(context: Context): String {
@@ -96,8 +97,9 @@ private class Keyboards : AutoCloseable {
             MidiInput(id = id, name = listOf(name, port.name).filterNot(String?::isNullOrEmpty)
                 .distinct().joinToString(" "), connected = id in connected)
         }
-        val read = MidiRead(inputs = inputs, notes = notes, missed = missed)
+        val read = MidiRead(inputs = inputs, notes = notes, controls = controls, missed = missed)
         notes = ArrayList()
+        controls = ArrayList()
         missed = 0
         return read
     }
@@ -106,11 +108,12 @@ private class Keyboards : AutoCloseable {
         wanted.keys.toList().forEach(::disconnect)
         manager = null
         notes = ArrayList()
+        controls = ArrayList()
         missed = 0
     }
 
     private fun add(input: Input, key: Int, velocity: Int, down: Boolean, nanos: Long) {
-        if (notes.size < 512) notes.add(MidiNote(input = input.id, channel = (key shr 7) + 1L,
+        if (notes.size + controls.size < 512) notes.add(MidiNote(input = input.id, channel = (key shr 7) + 1L,
             note = (key and 127).toLong(), velocity = velocity.toLong(), down = down, clockMs = nanos / 1e6))
         else missed++
     }
@@ -134,16 +137,25 @@ private class Keyboards : AutoCloseable {
             if (byte >= 0x80) {
                 status = if (byte < 0xf0) byte else 0
                 first = -1
-            } else if (status in 0x80..0x9f) {
+            } else if (status in 0x80..0x9f || status in 0xb0..0xbf) {
                 if (first < 0) {
                     first = byte
                     return
                 }
-                val key = (status and 15 shl 7) or first
+                val number = first
+                first = -1
+                val channel = status and 15
+                if (status >= 0xb0) {
+                    if (notes.size + controls.size < 512) controls.add(MidiControl(input = id,
+                        channel = channel + 1L, controller = number.toLong(), value = byte.toLong(),
+                        clockMs = now / 1e6, notesBefore = notes.size.toLong()))
+                    else missed++
+                    return
+                }
+                val key = (channel shl 7) or number
                 val down = status >= 0x90 && byte > 0
                 if (down) held.add(key) else held.remove(key)
                 add(this, key, byte, down, now)
-                first = -1
             }
         }
     }

@@ -634,6 +634,39 @@ fn verify_walks_isolated_origin_and_account_collections() {
 }
 
 #[test]
+fn verify_answers_the_account_fields_that_a_collection_app_declares() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    let notes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/release");
+    std::fs::copy(notes.join("app.json"), dir.0.join("app.json")).unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Note = { id: string }
+type Account = { state: string }
+collection notes: Note key id origin:
+  order (id)
+  partition account keep-sealed
+component App:
+  resource account = exactAccount() as shape Account
+  view:
+    column:
+      text account.state testId="state"
+      list virtualized=true height=200 estimated-item-height=40:
+        for note in notes:
+          text note.id
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        "test \"signed out\":\n  expect text \"state\" == \"signed-out\"\n",
+    )
+    .unwrap();
+    let options = Options { depth: 1, ..Options::default() };
+    let receipt = crate::verify(&dir.0, &options, exact_session::built_carrier(), None).unwrap();
+    assert_eq!(receipt.properties()[0].verdict(), "held", "{receipt:?}");
+}
+
+#[test]
 fn verify_delivers_authored_events_and_limits_its_walk_claim() {
     let dir = replay::Dir(replay::fresh().unwrap());
     std::fs::write(

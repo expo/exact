@@ -121,6 +121,26 @@ enum Conformance {
     _ = try await driver.send(.shown(resized.ack))
     let last = try await driver.send(.press(resized.items[2].target!))!
     precondition(last.items[0].title == "Laps: 0" && !last.items[2].enabled)
+    // A driver that knows the screen's size has its first frame at once. The layout's size
+    // reaches the session when that frame is acknowledged, and then the app takes input.
+    let early = WatchDriver(plan: plan, measure: measureText, size: size)
+    let ready = early.initial!
+    precondition(ready.items.map(\.frame) == initial.items.map(\.frame))
+    let held = try await early.send(.size(WatchSize(width: 202, height: 246, font: 20)))
+    precondition(held == nil)
+    let laid = try await early.send(.shown(ready.ack))!
+    precondition(laid.items[1].frame.width > ready.items[1].frame.width)
+    _ = try await early.send(.shown(laid.ack))
+    let counted = try await early.send(.press(laid.items[1].target!))!
+    precondition(counted.items[0].title == "Laps: 1")
+    // A plan that cannot open gives no first frame. The first size event reports why.
+    let broken = WatchDriver(
+      plan: plan.appendingPathExtension("missing"), measure: measureText, size: size)
+    precondition(broken.initial == nil)
+    do {
+      _ = try await broken.send(.size(size))
+      preconditionFailure("Opened a missing plan")
+    } catch CocoaError.fileReadNoSuchFile {}
     let styled = WatchDriver(
       plan: URL(fileURLWithPath: CommandLine.arguments[2]), measure: measureText)
     let sets = try await styled.send(.size(size))!

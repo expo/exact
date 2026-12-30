@@ -135,6 +135,13 @@ pub(crate) struct Mutation<const F: usize> {
 }
 
 impl<const F: usize> Mutation<F> {
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub(super) fn sends_pending(&self, after: u64, through: u64) -> bool {
+        let belongs = |seq| after < seq && seq <= through;
+        self.active.iter().any(|&(_, seq)| belongs(seq))
+            || self.waiting.iter().any(|send| belongs(send.seq))
+    }
+
     pub(super) fn detach(&mut self) {
         for (_, seq) in &mut self.active {
             *seq = DETACHED;
@@ -469,8 +476,8 @@ impl<
     fn address(&self, mut request: HttpRequest) -> HttpRequest {
         if request.method == "socket" {
             let mut owners = self.resources.iter().filter(|r| r.source == request.url);
-            if let Some(SampleKind::Socket(id)) = owners.next().map(|r| &r.sample) {
-                request.url = alloc::string::ToString::to_string(id);
+            if let Some(SampleKind::Socket(id)) = owners.next().map(|r| r.sample.get()) {
+                request.url = alloc::string::ToString::to_string(&id);
             }
         }
         request

@@ -122,7 +122,7 @@ fn numeric_keys_remain_valid_for_collections_without_reorderdrop() {
 #[test]
 fn grouped_reorder_requires_a_host_that_measures_the_section() {
     let source = include_str!("../../../tests/fixtures/section-reorder.contract");
-    let app = crate::diagnostics::App::new("grouped-reorder");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", source);
     let saved = exact_plan::Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
     let mut session = contract::CompileSession::default();
@@ -160,7 +160,7 @@ fn tile_grid() -> String {
 #[test]
 fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
     let source = tile_grid();
-    let app = crate::diagnostics::App::new("tile-order");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", &source);
     for target in ["ios", "android", "web"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();
@@ -429,5 +429,64 @@ fn only_mac_grips_can_offer_copy_move() {
     }
     for wrong in ["copy", "move", "copyMove\", text=\"x"] {
         assert!(contract::compile(&source.replace("copyMove", wrong)).is_err());
+    }
+}
+
+#[test]
+fn a_virtual_strip_takes_a_keyed_drop_only_on_apple_hosts() {
+    let path = std::path::Path::new("app.contract");
+    for direction in ["ltr", "rtl"] {
+        let source = vertical_list().replace(
+            "virtualized=true",
+            &format!(r#"virtualized=true display="flex" flex-direction="row" width=220 gap=8 estimated-item-width=90 direction="{direction}""#),
+        );
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(path, source.as_str());
+        let saved = contract::compile(&source).unwrap();
+        assert!(exact_core_plan::lists::uses_strip(&saved));
+        let grouped = source.replace("reorderdrop=", "reorderGroup=\"clips\" reorderdrop=");
+        let error = contract::compile(&grouped).unwrap_err();
+        assert_eq!(error.id, "lower-collection-reorder");
+        assert!(error.message.contains("reorderGroup"));
+        let remedy = |message: &str| {
+            [
+                "reorderdrop",
+                "reorderFor",
+                "virtualized",
+                "estimated-item-width",
+                "direction",
+                "iOS or macOS",
+            ]
+            .iter()
+            .all(|word| message.contains(word))
+        };
+        let preview = session
+            .check_target(path, None, &mut Default::default())
+            .err()
+            .expect("preview cannot drag clips");
+        assert!(preview.iter().any(|e| e.id == "lower-collection-reorder"
+            && remedy(&e.message)
+            && e.message.contains("preview")
+            && e.span.line == 7));
+        for host in ["ios", "macos", "web", "linux", "android", "windows"] {
+            for result in [
+                session
+                    .check_target(path, Some(host), &mut Default::default())
+                    .map(|_| ()),
+                contract::check_plan_target(&saved, host, None, path),
+            ] {
+                if matches!(host, "ios" | "macos") {
+                    assert!(result.is_ok(), "{host} {:?}", result.err());
+                } else {
+                    let errors = result.unwrap_err();
+                    assert!(
+                        errors.iter().any(|e| e.id == "lower-collection-reorder"
+                            && e.message.contains(host)
+                            && remedy(&e.message)),
+                        "{host} {errors:?}"
+                    );
+                }
+            }
+        }
     }
 }

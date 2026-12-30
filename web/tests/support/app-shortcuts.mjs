@@ -24,6 +24,21 @@ export async function appShortcuts(build, visit, engine, dev) {
     await press(['Space'], [2,1,0]);
     await press(['Tab','Shift+Tab','Space'], [2,2,0]);
     await field.focus();
+    const scans = await field.evaluate(input => {
+      const query = Element.prototype.querySelectorAll;
+      let scans = 0;
+      Element.prototype.querySelectorAll = function(selector) {
+        if (selector.includes('aria-keyshortcuts')) scans++;
+        return query.call(this, selector);
+      };
+      try {
+        input.dispatchEvent(new KeyboardEvent('keydown', {key:'a', bubbles:true}));
+        return scans;
+      } finally {
+        Element.prototype.querySelectorAll = query;
+      }
+    });
+    expect(scans).toBe(0);
     await page.keyboard.type('a b');
     expect(await field.inputValue()).toBe('a b');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
@@ -195,6 +210,21 @@ export async function explicitLink(build, visit) {
     await page.getByRole('link').evaluate(node => node.onclick = e => { e.preventDefault(); node.textContent += '!'; });
     for (const key of ['Meta+k','/']) await page.keyboard.press(key);
     expect(await page.getByRole('link').textContent()).toBe('Help!!');
+    // A disabled button has the key of the link, and the button between them has another one.
+    expect(await page.getByRole('link').evaluate(link => {
+      const hits = [];
+      link.onclick = e => { e.preventDefault(); hits.push('link'); };
+      for (const [keys, disabled] of [['/', true], ['x', false]]) {
+        const button = document.createElement('button');
+        button.setAttribute('aria-keyshortcuts', keys);
+        button.disabled = disabled;
+        button.textContent = keys;
+        button.onclick = () => hits.push(keys);
+        link.before(button);
+      }
+      document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'/', bubbles:true, cancelable:true}));
+      return hits;
+    })).toEqual(['link']);
   });
 }
 

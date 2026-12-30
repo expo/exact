@@ -1,5 +1,7 @@
 //! Field and document selection on the native event wire (LLP 1258.001 D3.1).
 
+use exact_schema::text::utf16_units;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum RangeMode {
@@ -40,6 +42,23 @@ impl<'a, Fragment> SelectionPayload<'a, Fragment> {
         secure: bool,
         fragment: impl Fn([f64; 4]) -> Fragment,
     ) -> Option<Self> {
+        Self::read(raw, replacing, field, secure, false, fragment)
+    }
+
+    /// A document counts DOM text nodes, including whitespace that Copy collapses.
+    pub fn document(raw: &'a str, fragment: impl Fn([f64; 4]) -> Fragment) -> Option<Self> {
+        Self::read(raw, false, false, false, true, fragment)
+            .filter(|s| !s.text.is_empty() && s.offsets[0] < s.offsets[1])
+    }
+
+    fn read(
+        raw: &'a str,
+        replacing: bool,
+        field: bool,
+        secure: bool,
+        document: bool,
+        fragment: impl Fn([f64; 4]) -> Fragment,
+    ) -> Option<Self> {
         // Only the header is delimited. Both strings can contain newlines.
         let mut held = None;
         let (mut replacement, raw) = if replacing {
@@ -73,18 +92,24 @@ impl<'a, Fragment> SelectionPayload<'a, Fragment> {
                 return None;
             }
         } else if field {
-            // Walk the prefix and range once. A cut through a surrogate pair underflows.
-            let mut chars = text.chars();
-            for mut units in [start, length] {
+            // Each UTF-16 unit needs at least one byte. Take that many bytes
+            // and finish the last scalar. Only a split surrogate can overshoot.
+            let mut rest = text;
+            for mut units in [start as usize, length as usize] {
                 while units > 0 {
-                    units = units.checked_sub(chars.next()?.len_utf16() as u32)?;
+                    if units > rest.len() {
+                        return None;
+                    }
+                    let (prefix, suffix) = rest.split_at(rest.ceil_char_boundary(units));
+                    units = units.checked_sub(utf16_units(prefix))?;
+                    rest = suffix;
                 }
             }
             if let Some(size) = held {
-                let end = text.len() - chars.as_str().len();
+                let end = text.len() - rest.len();
                 replacement = Some(text.get(end.checked_sub(size)?..end)?);
             }
-        } else if text.encode_utf16().count() != length as usize {
+        } else if !document && utf16_units(text) != length as usize {
             return None;
         }
         let mut fragments = Vec::new();
@@ -111,6 +136,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_document_can_copy_fewer_units_than_its_source_range() {
+        let raw = "5 10 none change 1 2 80 18\n漢字";
+        let sample = SelectionPayload::document(raw, |r| r).unwrap();
+        assert_eq!(sample.text, "漢字");
+        assert_eq!(sample.offsets, [5, 10]);
+        assert_eq!(sample.fragments, [[1., 2., 80., 18.]]);
+        assert!(SelectionPayload::decode(raw, false, false, false, |r| r).is_none());
+        for bad in ["5 5 none change\nx", "5 6 none change\n", "6 5 none change\nx"] {
+            assert!(SelectionPayload::document(bad, |r| r).is_none());
+        }
+    }
+
+    #[test]
     fn field_selection_requires_ordered_utf16_boundaries() {
         let selection = |a: u32, b: u32| {
             let raw = format!("{a} {b} none change\nA🌊Z");
@@ -133,6 +171,9 @@ mod tests {
                 .map(|v| v.replacement.unwrap().to_owned())
         };
         assert_eq!(read("4\n🌊3 3 none measure\nA🌊Z").unwrap(), "🌊");
+        let across = "x".repeat(63);
+        assert_eq!(read(&format!("=4\n65 65 none measure\n{across}🌊")).unwrap(), "🌊");
+        assert!(read(&format!("=4\n64 64 none measure\n{across}🌊")).is_none());
         for (raw, data) in [
             ("=4\n3 3 none measure\nA🌊Z", "🌊"),
             ("=5\n1 4 none measure\nA🌊Z", "🌊Z"),

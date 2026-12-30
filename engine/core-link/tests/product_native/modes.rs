@@ -1,4 +1,5 @@
 use super::number_tokens::compile;
+use exact_core_plan::BindingKey;
 use exact_plan::code_links::{DIALS, THEME_MODES};
 
 const DESIGN: &str = "axes
@@ -89,6 +90,36 @@ theme
     assert!(!links.contains(DIALS) && !links.contains("dials::"));
 }
 
+/// A product has the ink of a token that only a canvas passes on, where hex cannot give it.
+#[test]
+fn a_canvas_links_the_values_of_a_token_that_varies() {
+    let page = "component App:\n  view:\n    canvas surface=board(a=color(\"surface.page\"))\n";
+    let dial = "dials
+  hue: number = 295  in 0..360  step=1  runtime
+
+theme
+  surface.page = oklch(0.6 0.1 hue)
+";
+    let wide = DESIGN.replace("#15202b", "oklch(0.3 0.04 250)");
+    for (design, varies, ink) in [
+        (DESIGN, true, None),
+        (&wide, true, Some("ColorPair([4294967295, 506413567])")),
+        (dial, true, Some("Formula { l: 0.6")),
+        ("theme\n  surface.page = #ffffff\n", false, None),
+    ] {
+        let plan = compile(page, design);
+        for links in [
+            exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap(),
+            exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap(),
+            exact_core_link::emit_android(&plan).unwrap(),
+        ] {
+            assert_eq!(links.contains(THEME_MODES), varies);
+            assert_eq!(links.contains("Set(Color"), ink.is_some(), "{links}");
+            assert!(ink.is_none_or(|ink| links.contains(ink)), "{links}");
+        }
+    }
+}
+
 #[test]
 fn an_android_caret_has_the_colour_of_each_mode() {
     let source =
@@ -112,13 +143,13 @@ component App:
   view:
     textarea aria-label="Note" value=note input=edit decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=0, end=1)])
 "#;
-    use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, UIKit};
+    use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, Gtk, UIKit};
     let missing = compile(&source.replace(" input=edit", ""), DESIGN);
     for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
         let message = emit(&missing, false, false, true, false).unwrap_err();
         assert!(message.contains("`input` handler"), "{message}");
     }
-    for host in [UIKit, AppKit, AndroidCanvas] {
+    for host in [UIKit, AppKit, AndroidCanvas, Gtk] {
         let check =
             |source: &str| exact_core_link::check_decorations(&compile(source, DESIGN), host);
         let error = check(source).unwrap_err();
@@ -312,6 +343,40 @@ fn painted() -> Vec<String> {
         "svg width=9 height=9 viewBox=\"0 0 9 9\" aria-label=\"A\":\n        rect width=9 height=9 fill=\"ink.first\" stroke=\"ink.second\"".into(),
     );
     views
+}
+
+#[test]
+fn an_open_line_colour_links_beside_a_token_it_cannot_read() {
+    let source = r##"component App:
+  state ink = "#ff0000"
+  action change(next: string):
+    ink = next
+  view:
+    text "Sale" color="system" text-decoration="underline" text-decoration-color=ink
+"##;
+    let design = "axes
+  tone = calm | loud
+
+theme
+  system = #112233
+    when tone=loud: -exact-label
+  moded = #112233
+    when tone=loud: #445566
+";
+    let plan = compile(source, design);
+    let line = (plan.bindings.iter())
+        .find(|b| b.is_style(exact_kernel_style::StyleId::TextDecorationColor))
+        .unwrap();
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    let arms = |token: &str| {
+        let read = format!("{} if ", line.id);
+        let value = format!("Some({token:?})");
+        (links.lines())
+            .filter(|l| l.contains(&read) && l.contains(&value))
+            .count()
+    };
+    assert!(links.contains("parse_scalar_open_with::<true>"), "{links}");
+    assert_eq!([arms("moded"), arms("system")], [1, 0], "{links}");
 }
 
 /// What each native host refuses of a plan, and what it links for the rest.

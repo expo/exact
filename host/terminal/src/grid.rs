@@ -413,18 +413,31 @@ impl Grid {
     pub fn diff_relative(&self, before: &Grid, out: &mut String) -> usize {
         let mut at_row = 0;
         self.write_changes(before, out, |out, row, col| {
-            if row > at_row {
-                out.push_str("\x1b[");
-                push_usize(out, row - at_row);
-                out.push('B');
-                at_row = row;
-            }
-            out.push_str("\x1b[");
-            push_usize(out, col + 1);
-            out.push('G');
+            push_move(out, row - at_row, 'B');
+            at_row = row;
+            push_move(out, col + 1, 'G');
         });
         out.push_str("\x1b[0m\r");
         at_row
+    }
+
+    /// [`Self::diff_relative`] for a region whose last height can differ. `before` takes the
+    /// height of this grid.
+    pub(crate) fn diff_region(&self, before: &mut Grid, out: &mut String) -> usize {
+        let (old, new) = (before.rows, self.rows);
+        if new > old {
+            // The cursor stops at the bottom of the screen. A line feed scrolls there.
+            push_move(out, old - 1, 'B');
+            out.extend(std::iter::repeat_n('\n', new - old));
+            push_move(out, new - 1, 'A');
+        } else if new < old {
+            push_move(out, new, 'B');
+            out.push_str("\x1b[J");
+            push_move(out, new, 'A');
+        }
+        before.rows = new;
+        before.cells.resize(self.cols * new, Cell::default());
+        self.diff_relative(before, out)
     }
 
     fn write_changes(
@@ -505,6 +518,16 @@ fn push_cup(out: &mut String, row: usize, col: usize) {
     out.push(';');
     push_usize(out, col + 1);
     out.push('H');
+}
+
+/// Move the cursor `n` cells in `direction`. A terminal takes 0 for 1.
+#[inline]
+fn push_move(out: &mut String, n: usize, direction: char) {
+    if n > 0 {
+        out.push_str("\x1b[");
+        push_usize(out, n);
+        out.push(direction);
+    }
 }
 
 #[inline]

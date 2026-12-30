@@ -113,7 +113,7 @@ component App:
     ];
 
     for (tag, src, json, expected_id, expected_ptr) in cases {
-        let app = TempApp::new(tag);
+        let app = TempApp::new();
         let entry = app.write("app.contract", src);
         app.write("items.json", json);
         let err = contract::compile_path(&entry).expect_err(&format!("{tag} must fail"));
@@ -139,7 +139,7 @@ component App:
     assert_eq!(mem_err.id, "data-unresolved-path", "{mem_err}");
 
     // 2. Escape outside app root (`../outside.json`).
-    let outer = TempApp::new("outer");
+    let outer = TempApp::new();
     outer.write("outside.json", r#"{"x": 1}"#);
     let inner_entry = outer.write(
         "app/app.contract",
@@ -155,7 +155,7 @@ component App:
     // 3. Symlink pointing outside app root.
     #[cfg(unix)]
     {
-        let sym_outer = TempApp::new("sym-outer");
+        let sym_outer = TempApp::new();
         let outside = sym_outer.write("secret.json", r#"{"x": 1}"#);
         let app_dir = sym_outer.0.join("app");
         fs::create_dir_all(&app_dir).unwrap();
@@ -173,7 +173,7 @@ component App:
     }
 
     // 4. Absolute path refused.
-    let abs_app = TempApp::new("abs");
+    let abs_app = TempApp::new();
     let abs_entry = abs_app.write(
         "app.contract",
         r#"data doc: string from "/etc/passwd"
@@ -187,7 +187,7 @@ component App:
     );
 
     // 5. Unsupported extension (.ts / .bin).
-    let ext_app = TempApp::new("ext");
+    let ext_app = TempApp::new();
     ext_app.write("helper.ts", "export const x = 1;");
     let ext_entry = ext_app.write(
         "app.contract",
@@ -202,7 +202,7 @@ component App:
     );
 
     // 6. Markdown bound to non-string type refused.
-    let md_app = TempApp::new("md-type");
+    let md_app = TempApp::new();
     md_app.write("guide.md", "# Hello");
     let md_entry = md_app.write(
         "app.contract",
@@ -217,7 +217,7 @@ component App:
     );
 
     // 7. Reassignment to `data` binding refused with `type-assign-const`.
-    let ro_app = TempApp::new("const");
+    let ro_app = TempApp::new();
     ro_app.write("guide.md", "Hello");
     let ro_entry = ro_app.write(
         "app.contract",
@@ -236,7 +236,7 @@ component App:
 
 #[test]
 fn seeded_static_data_root_state_init_never_uses_late_or_load_derive() {
-    let app = TempApp::new("root-state");
+    let app = TempApp::new();
     app.write(
         "products.json",
         r#"[
@@ -308,7 +308,7 @@ component App:
 
 #[test]
 fn seeded_static_data_multifile_use_source_graph_and_1000_record_sharing() {
-    let app = TempApp::new("scale-1000");
+    let app = TempApp::new();
     let records: Vec<String> = (0..1000)
         .map(|i| {
             format!(
@@ -657,7 +657,7 @@ component App:
 
 #[test]
 fn seeded_static_data_respects_workspace_policy_and_answers_contract_why() {
-    let dir = TempApp::new("policy-why");
+    let dir = TempApp::new();
     let ws = dir.0.join("workspace");
     let app = ws.join("app");
     fs::create_dir_all(&app).unwrap();
@@ -798,7 +798,7 @@ component App:
 
 #[test]
 fn seeded_static_data_and_pages_symbols_editor_types_and_partial_recovery() {
-    let dir = TempApp::new("symbols-data-pages");
+    let dir = TempApp::new();
     dir.write(
         "articles.json",
         r#"[{"slug":"intro","title":"Intro"},{"slug":"guide","title":"Guide"}]"#,
@@ -994,7 +994,7 @@ component App:
 /// Check must refuse the same ambiguous URL table as the engine.
 #[test]
 fn check_refuses_siblings_that_overlap_out_of_order() {
-    let app = TempApp::new("routes");
+    let app = TempApp::new();
     let src = "routes nav:\n  home \"/\"\n  today \"/:book/today\"\n  item \"/journal/:id\"\ncomponent App:\n  view:\n    text \"Home\"";
     let path = app.write("app.contract", src);
     let report = contract::check_path(&path);
@@ -1033,7 +1033,7 @@ fn check_refuses_siblings_that_overlap_out_of_order() {
 
 #[test]
 fn web_publication_checks_crossed_captures_with_and_without_a_client_shell() {
-    let app = TempApp::new("crossed-captures");
+    let app = TempApp::new();
     let source = r#"routes nav:
   tab home "/":
     first "/:id/fixed"
@@ -1069,7 +1069,7 @@ component App:
 
 #[test]
 fn tabbed_routes_check_reserved_destinations_before_lowering() {
-    let app = TempApp::new("tabbed-reserved");
+    let app = TempApp::new();
     let source = r#"routes nav:
   tab home "/"
   tab shop "/shop":
@@ -1103,7 +1103,7 @@ component App:
 
 #[test]
 fn field_defaults_match_inline_and_file_backed_records() {
-    let app = TempApp::new("field-defaults");
+    let app = TempApp::new();
     let entry = app.write(
         "app.contract",
         r#"enum Status = "open" | "closed"

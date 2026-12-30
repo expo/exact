@@ -149,6 +149,22 @@ impl Turns {
 }
 
 impl Sides {
+    #[inline(always)]
+    fn draw_cancellation(&self) -> impl Fn() + Send + 'static {
+        #[cfg(feature = "capture")]
+        let pending = self.link.clone();
+        #[cfg(feature = "models")]
+        let status = self.status.clone();
+        move || {
+            #[cfg(feature = "capture")]
+            drop(pending.take_captures());
+            #[cfg(feature = "models")]
+            if let Some(models) = status.models().as_ref() {
+                models.retry_draw();
+            }
+        }
+    }
+
     /// Capture the whole world after a frame changes this value in either
     /// direction. Choose a cheap read of committed state, such as a turn
     /// counter. A directory-backed mount writes the capture asynchronously.
@@ -370,6 +386,23 @@ impl Kept {
     }
 }
 
+impl Status {
+    fn mark_ready(&self, wake: &dyn Fn()) {
+        self.ready.store(true, Ordering::SeqCst);
+        #[cfg(feature = "models")]
+        if self.models().is_some() {
+            wake();
+            return;
+        }
+        // The view may already have drained construction wakes, before input was ready.
+        if self.wants_gamepad.load(Ordering::SeqCst)
+            || self.shake_generation.load(Ordering::SeqCst) % 2 == 1
+        {
+            wake();
+        }
+    }
+}
+
 /// Opens the mount on the frame thread and runs it until it retires. A
 /// construction refusal is stored and announced through the wake.
 fn run<D, H, M>(
@@ -379,6 +412,7 @@ fn run<D, H, M>(
     launch: Launch<'_, M, AppleWindow>,
     status: &Status,
     wake: &(dyn Fn() + Send + Sync),
+    cancel_draw: impl Fn(),
 ) where
     D: exact_gpu_device::Device,
     H: FrameHost<D, Window = AppleWindow>,
@@ -386,13 +420,9 @@ fn run<D, H, M>(
 {
     match Mount::open(host, device, notices, launch) {
         Ok(Some(mut mount)) => {
-            status.ready.store(true, Ordering::SeqCst);
-            // The view may already have drained construction wakes, before input was ready.
-            if status.wants_gamepad.load(Ordering::SeqCst) {
-                wake();
-            }
+            status.mark_ready(wake);
             // A failed turn reaches the host as a refusal before the mount closes.
-            if let Err(failed) = mount.run(REST_BOUND) {
+            if let Err(failed) = mount.run_with_draw_cancellation(REST_BOUND, cancel_draw) {
                 status.report_terminal_fault(&failed.why.0);
             }
         }
@@ -601,6 +631,7 @@ impl WorldSession {
         let clocks = AppleClocks::new();
         #[cfg(feature = "surface")]
         let draw = sides.draw.clone();
+        let cancel_draw = sides.draw_cancellation();
         let status = sides.status;
         status.set_fault_sink(sides.fault_sink.clone());
         let (handle, notices) = channel_on::<AppleDeviceEvent, AppleWindow>(sides.draw);
@@ -643,7 +674,15 @@ impl WorldSession {
                         window: AppleWindow::Headless,
                         facts,
                     };
-                    run(host, NullDevice::new(1), notices, launch, &shared, &*wake);
+                    run(
+                        host,
+                        NullDevice::new(1),
+                        notices,
+                        launch,
+                        &shared,
+                        &*wake,
+                        cancel_draw,
+                    );
                 })
             }
             #[cfg(not(any(feature = "fixture", not(target_vendor = "apple"))))]
@@ -704,12 +743,14 @@ impl WorldSession {
                         window,
                         facts,
                     };
-                    run(host, device, notices, launch, &shared, &*wake);
+                    run(host, device, notices, launch, &shared, &*wake, cancel_draw);
                 })
             }
         };
         // Whatever ended the frame thread, the view is told once it has.
         let ending = (shared, wake);
+        #[cfg(feature = "capture")]
+        let link = sides.link.clone();
         #[cfg(test)]
         let marks = seed != hosted::Seed::SilentEnd;
         #[cfg(not(test))]
@@ -731,6 +772,8 @@ impl WorldSession {
                 ending.0.refuse(Refusal(msg.clone()));
                 ending.0.report_terminal_fault(&msg);
             }
+            #[cfg(feature = "capture")]
+            link.pause_captures(true);
             ending.0.finish_saves();
             ending.0.ended.store(marks, Ordering::SeqCst);
             (ending.1)();
@@ -841,6 +884,27 @@ impl WorldSession {
             .is_ok()
     }
 
+    fn shake_generation(&self) -> u32 {
+        let generation = self.status.shake_generation.load(Ordering::SeqCst);
+        if generation % 2 == 1 && self.ready() && !self.ended() {
+            generation
+        } else {
+            0
+        }
+    }
+
+    fn shake(&self, generation: u32, timestamp_s: f64) -> bool {
+        generation != 0
+            && generation == self.shake_generation()
+            && self
+                .handle()
+                .input(Posted::Device {
+                    at: self.clocks.event_time(timestamp_s),
+                    event: AppleDeviceEvent::Shake(generation),
+                })
+                .is_ok()
+    }
+
     /// Enqueues a logical action press/release with its monotonic UIKit timestamp.
     pub fn action(&self, name: impl Into<String>, down: bool, timestamp_s: f64) -> bool {
         let time = self.clocks.event_time(timestamp_s);
@@ -909,6 +973,10 @@ impl WorldSession {
 
     /// Updates visibility from `didMoveToWindow`.
     pub fn set_visible(&self, visible: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if !visible {
+            self.link.release_keys();
+        }
         if let Some(audio) = self.audio_output() {
             audio.set_pause_bit(exact_game_host::PAUSE_HIDDEN, !visible);
         }
@@ -919,6 +987,10 @@ impl WorldSession {
     /// Suspends or resumes simulation stepping on app lifecycle edges. A
     /// suspension saves (A14).
     pub fn set_suspended(&self, suspended: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if suspended {
+            self.link.release_keys();
+        }
         if let Some(audio) = self.audio_output() {
             audio.set_pause_bit(exact_game_host::PAUSE_INTERRUPTED, suspended);
         }
@@ -933,6 +1005,10 @@ impl WorldSession {
 
     /// Posts a scene or window focus change in device input order.
     pub fn set_focus(&self, focused: bool) -> bool {
+        #[cfg(feature = "surface")]
+        if !focused {
+            self.link.release_keys();
+        }
         let at = self.clocks.monotonic();
         let wall = self.clocks.wall();
         self.handle().focus(at, wall, focused).is_ok()

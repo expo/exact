@@ -1323,7 +1323,8 @@ component Far:
         ".__noop(",
         "place(window",
         "window).scrollTo(",
-        "scrollX!==",
+        "scrollX-left",
+        "scrollY-top",
     ] {
         assert!(!bundle.contains(host), "found {host}");
     }

@@ -1,5 +1,6 @@
 import {expect, test} from 'bun:test';
 import {join, resolve} from 'node:path';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {publishedPage, withBrowserApp} from './support/browser.mjs';
 import {importMap, policyOf} from './route-loading/publication-host.mjs';
 import {
@@ -99,6 +100,33 @@ component Twice:
     expect(await counts()).toEqual([]);
     await press(page, 'Toggle');
     expect(await counts()).toEqual(['0', '0', '0', '0']);
+  });
+
+const meters = 300;
+published('a large action adds to each counter of its own instance',
+  'large-action', `component App:
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        Meter(id=id)
+
+component Meter(id: string):
+${Array.from({length: meters}, (_, i) => `  state n${i} = ${i}`).join('\n')}
+  action add:
+${Array.from({length: meters}, (_, i) => `    n${i} = n${i} + 1`).join('\n')}
+  view:
+    column:
+      button \`Add \${id}\` press=add
+      text \`${Array.from({length: meters}, (_, i) => `\${n${i}}`).join(' ')}\` testId=id
+`, '/',
+  async page => {
+    const counts = async id => (await text(page, id)).split(' ').map(Number);
+    const after = presses => Array.from({length: meters}, (_, i) => i + presses);
+    for (const [name, a, b] of [['a', 1, 0], ['a', 2, 0], ['b', 2, 1], ['a', 3, 1], ['b', 3, 2]]) {
+      await press(page, `Add ${name}`);
+      expect(await counts('a')).toEqual(after(a));
+      expect(await counts('b')).toEqual(after(b));
+    }
   });
 
 published('a text in a grouped list with a changing role follows its state',
@@ -249,6 +277,94 @@ ${counter}`, async page => {
     await page.getByTestId('south').click();
     expect(await text(page, 'north')).toBe('South');
   });
+
+const splitFragment = `routes nav:
+  tab home "/" split width=280 minWidth=600:
+    detail "/detail"
+  tab other "/other" render=request
+component App:
+  state picked = "none"
+  action show:
+    nav = push(nav, "/detail")
+  action pick:
+    picked = "one"
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\`:
+            if visit.name == "home":
+              scroll height=100 testId="list":
+                text "Above" height=60
+                button "Show" press=show
+                text picked testId="picked"
+                text "Below" height=900
+            elif visit.name == "detail":
+              h1 "Detail"
+              button "Pick" press=pick
+              button "Leave" press=leave
+`;
+
+for (const mode of ['release', 'development']) {
+  test(`a fragment opens the detail of a declared split (${mode})`, async () => {
+    const flags = mode === 'release' ? [] : ['--dev'];
+    const {site} = publish('split-fragment', splitFragment, '--fragment', 'mount', ...flags);
+    const html = await Bun.file(join(site, 'index.html')).text();
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      const browser = await suiteBrowser(engine);
+      try {
+        const page = await browser.newPage(), errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        const url = 'https://site.example/';
+        await page.route(url + '**', route => route.fulfill({contentType: 'text/html',
+          body: `<!doctype html><div id="mount">${html}</div>`}));
+        await page.goto(url);
+        const list = page.getByTestId('list');
+        await list.evaluate(node => { node.scrollTop = 50; });
+        const open = async () => {
+          await press(page, 'Show');
+          await page.waitForFunction(() => document.activeElement.matches('h1'), null, {timeout: 5000});
+          expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Detail');
+        };
+        await open();
+        await press(page, 'Pick');
+        await press(page, 'Leave');
+        await page.waitForFunction(() => location.pathname === '/');
+        expect(await text(page, 'picked')).toBe('one');
+        expect(await list.evaluate(node => node.scrollTop)).toBe(50);
+        await open();
+        expect(errors).toEqual([]);
+      } finally { await browser.close(); }
+    }
+    expect(html).not.toContain('routeScrollConfirm');
+  }, 120000);
+}
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`a key goes after new text that extends the letter before it (${engine})`, 'extended-letter', `component App:
+  state draft = "cafe menu"
+  action edit(value: string):
+    draft = value
+  action rewrite:
+    draft = "cafe\u0301s menu"
+  view:
+    column:
+      input value=draft input=edit aria-label="Line"
+      textarea value=draft input=edit aria-label="Text"
+      button "Rewrite" press=rewrite
+`, '/', async page => {
+    for (const name of ['Line', 'Text']) {
+      const field = page.getByLabel(name);
+      await field.fill('cafe menu');
+      await field.evaluate(node => node.setSelectionRange(3, 4));
+      await page.getByRole('button', {name: 'Rewrite'}).evaluate(node => node.click());
+      await page.keyboard.type('x');
+      expect(await field.inputValue(), name).toBe('cafe\u0301sx menu');
+    }
+  }, [], {}, engine);
+}
 
 for (const [kind, field, target] of [
   ['input', 'input aria-label=name', 'input'],
@@ -1077,7 +1193,7 @@ for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
     column width=390:
       list height=100 virtualized=true display="flex" flex-direction="row" align-items="flex-start" gap=8 scroll-snap-type="x proximity" estimated-item-width=guess testId="list":
         for i in range(count) key=i:
-          column testId="row":
+          column testId="row" scroll-snap-align="center":
             button \`Card \${i}\` width=(i == 1 ? 300 : 80) press=more
 `, '/',
     async page => {

@@ -1,4 +1,5 @@
 use super::*;
+use exact_engine_api::DepartureAnswer::{Discard, KeepEditing, Saved};
 
 const NOTES: &str = r#"
 routes nav:
@@ -75,6 +76,48 @@ fn only_replacing_a_dirty_visit_asks() {
 }
 
 #[test]
+fn a_second_move_cannot_replace_the_first_request() {
+    let (mut engine, visit) = editor(NOTES);
+    edit(&mut engine, "Draft");
+    press(&mut engine, "b");
+    let first = engine.departure_ticket().unwrap();
+    assert_eq!(
+        engine.answer_departure(first, KeepEditing),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.back_top_visit(), Some(visit));
+    assert!(engine.departing_visits().is_empty());
+    press(&mut engine, "b");
+    let second = engine.departure_ticket().unwrap();
+    assert_eq!(engine.answer_departure(first, Discard), Verdict::Dropped);
+    send(&mut engine, Event::Back);
+    assert_eq!(engine.departing_visits(), &[visit]);
+    assert_eq!(engine.url(), "/notes/1");
+    assert!(engine.take_revision().unwrap().is_none());
+    assert_eq!(engine.answer_departure(second, Discard), Verdict::Accepted);
+    assert_eq!(engine.url(), "/notes/2");
+    take_and_ack(&mut engine);
+    assert_eq!(engine.answer_departure(second, Discard), Verdict::Dropped);
+    assert!(engine.take_revision().unwrap().is_none());
+}
+
+#[test]
+fn save_rechecks_the_departing_visit() {
+    let (mut engine, visit) = editor(NOTES);
+    edit(&mut engine, "Draft");
+    press(&mut engine, "b");
+    let ticket = engine.departure_ticket().unwrap();
+    assert_eq!(engine.answer_departure(ticket, Saved), Verdict::Accepted);
+    assert_eq!(engine.back_top_visit(), Some(visit));
+    let next = engine.departure_ticket().unwrap();
+    assert_ne!(ticket, next);
+    edit(&mut engine, "");
+    assert_eq!(engine.answer_departure(next, Saved), Verdict::Accepted);
+    assert_eq!(engine.url(), "/notes/2");
+    assert!(engine.departure_ticket().is_none());
+}
+
+#[test]
 fn compact_back_removes_the_editor_but_resize_keeps_it() {
     let (mut engine, visit) = editor(NOTES);
     edit(&mut engine, "Draft");
@@ -84,7 +127,9 @@ fn compact_back_removes_the_editor_but_resize_keeps_it() {
     send(&mut engine, Event::Back);
     assert_eq!(engine.departing_visits(), &[visit]);
     assert_eq!(engine.back_top_visit(), Some(visit));
+    let ticket = engine.departure_ticket().unwrap();
     assert_eq!(engine.reset("/"), Verdict::Accepted);
+    assert_eq!(engine.answer_departure(ticket, Discard), Verdict::Dropped);
     assert!(engine.departing_visits().is_empty());
     assert_eq!(engine.url(), "/");
 }
@@ -170,6 +215,10 @@ fn departure_requires_a_boolean_on_the_routed_root() {
     for &target in contract::MODULE_TARGETS {
         for sites in [Some(&map), None] {
             let result = contract::check_plan_target(&plan, target, sites, path);
+            if matches!(target, "ios" | "macos") {
+                result.unwrap();
+                continue;
+            }
             let errors = result.unwrap_err();
             assert!(
                 errors[0].message.contains("-exact-confirm-leave"),
@@ -316,4 +365,200 @@ source loadItem() -> Item:
     assert_eq!(engine.departing_visits(), &[visit]);
     assert_eq!(engine.resize(host(390.).viewport), Verdict::Accepted);
     assert_eq!(engine.departing_visits(), &[visit]);
+    let ticket = engine.departure_ticket().unwrap();
+    assert_eq!(engine.answer_departure(ticket, Discard), Verdict::Accepted);
+    assert_eq!(engine.url(), "/notes/2");
+}
+
+#[cfg(feature = "app-modules")]
+fn push_host(plan: &Plan, width: f32) -> CoreEngine {
+    let mut host = host(width);
+    host.column = Column::Ios;
+    let mut links = exact_core_link::dynamic(host.column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    CoreEngine::selected(plan, 1, host, links).unwrap()
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn only_a_notification_click_starts_a_user_move() {
+    // Picking another note by hand asks before leaving a draft. A timer or show
+    // follows the app's navigation without starting that user interaction.
+    let source = NOTES.replace(
+        "component App:",
+        r#"component App:
+  action arrived:
+    nav = open(nav, path("note", 2))"#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    let index = plan
+        .actions
+        .iter()
+        .position(|a| plan.str(a.name) == "arrived")
+        .unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    for fixture in ["clicks", "shows"] {
+        let entry = std::path::Path::new("../../modules/packages/notifications/tests")
+            .join(fixture)
+            .join("app.contract");
+        let contract::PortCompiled::Ordinary(reminder, _) =
+            contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+        else {
+            panic!()
+        };
+        let row = &reminder.module_events[0];
+        builder.module_event(
+            (reminder.str(row.extension), reminder.str(row.package)),
+            reminder.str(row.declared),
+            exact_plan::ActionsId(index as u32),
+            reminder.str(row.raised),
+            row.hold,
+            row.budget,
+        );
+    }
+    builder.module_event(
+        ("", exact_core_plan::NOTIFICATIONS_PACKAGE),
+        "pushmessage",
+        exact_plan::ActionsId(index as u32),
+        "wake",
+        1,
+        25_000,
+    );
+    let plan = builder.finish().unwrap();
+    for row in &plan.module_events {
+        let package = plan.str(row.package);
+        let event = plan.str(row.declared);
+        let activated = event == "notificationclick";
+        let expected = if activated { "/notes/1" } else { "/notes/2" };
+        let mut engine = push_host(&plan, 900.);
+        engine.open("/notes/1").unwrap();
+        take_and_ack(&mut engine);
+        edit(&mut engine, "Draft");
+        assert_eq!(
+            engine.set_window_page(false, true, false, 0),
+            Verdict::Accepted
+        );
+        let result = if event == "pushmessage" {
+            for activation in [true, false] {
+                assert_eq!(
+                    engine.module_delivery(package, event, activation, |_, _| None),
+                    Verdict::Dropped
+                );
+            }
+            engine.module_wake(package, event, |_, _| None)
+        } else {
+            if !activated {
+                assert_eq!(
+                    engine.module_delivery(package, event, false, |_, _| None),
+                    Verdict::Dropped
+                );
+                assert_eq!(
+                    engine.set_window_page(true, false, false, 0),
+                    Verdict::Accepted
+                );
+            }
+            engine.module_delivery(package, event, activated, |_, _| None)
+        };
+        assert_eq!(result, Verdict::Accepted);
+        assert_eq!(engine.departing_visits().len(), usize::from(activated));
+        assert_eq!(engine.url(), expected);
+    }
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn a_hidden_push_sends_once_with_the_decoded_payload() {
+    let plan = contract::compile(
+        r#"source answer(id: string) -> string:
+  url "https://example.test/{id}"
+  method "POST"
+component App:
+  mutation result as shape string
+  action receive(id: string):
+    send result = answer(id)
+  view:
+    button "Send" press=receive("manual")
+"#,
+    )
+    .unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    builder.module_event(
+        ("", exact_core_plan::NOTIFICATIONS_PACKAGE),
+        "pushmessage",
+        exact_plan::ActionsId(0),
+        "wake",
+        1,
+        25_000,
+    );
+    let mut engine = push_host(&builder.finish().unwrap(), 390.);
+    engine.open("/").unwrap();
+    assert_eq!(
+        engine.set_window_page(false, true, false, 0),
+        Verdict::Accepted
+    );
+    let wake = |engine: &mut CoreEngine, payload| {
+        engine.module_wake(
+            exact_core_plan::NOTIFICATIONS_PACKAGE,
+            "pushmessage",
+            |_, _| payload,
+        )
+    };
+    let first = engine.send_count();
+    assert_eq!(wake(&mut engine, None), Verdict::AppRefused);
+    assert!(engine.take_work().is_empty());
+    assert_eq!(
+        wake(&mut engine, Some(exact_plan::Value::str("visitor"))),
+        Verdict::Accepted
+    );
+    let work = engine.take_work();
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0].url, "https://example.test/visitor");
+    let end = engine.send_count();
+    assert!(engine.sends_pending(first, end));
+    assert!(!engine.sends_pending(0, first));
+    assert_eq!(
+        engine.deliver(
+            &work[0].capability,
+            Reply::Response {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: br#""ok""#.to_vec(),
+            }
+        ),
+        Verdict::Accepted
+    );
+    assert!(!engine.sends_pending(first, end));
+}
+
+#[test]
+fn compact_back_is_intercepted_before_the_host_pops() {
+    let plan = contract::compile(NOTES).unwrap();
+    assert!(exact_core_plan::back_guards_required(&plan));
+    let mut engine = CoreEngine::new(&plan, 1, host(390.)).unwrap();
+    engine.select_back_guards().unwrap();
+    engine.open("/notes/1").unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    let visit = engine.back_top_visit().unwrap();
+    for draft in ["", "one", "", "two"] {
+        if !scene.entries().is_empty() {
+            let node = find_node(&mut engine, "title");
+            send(
+                &mut engine,
+                Event::Text {
+                    node,
+                    text: draft.into(),
+                },
+            );
+        }
+        apply_entries(&mut scene, &take_and_ack(&mut engine));
+        let entry = sorted_entries(&scene)
+            .into_iter()
+            .find(|e| e.visit == visit)
+            .unwrap();
+        assert_eq!(entry.back_guarded(), !draft.is_empty());
+    }
+    send(&mut engine, Event::Back);
+    let ticket = engine.departure_ticket().unwrap();
+    assert_eq!(engine.answer_departure(ticket, Discard), Verdict::Accepted);
+    assert_eq!(engine.url(), "/");
 }

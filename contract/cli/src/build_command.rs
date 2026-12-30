@@ -348,7 +348,7 @@ fn print_errors(session: &crate::CompileSession, errors: &[crate::CompileError])
 }
 
 /// The warnings as text, in their rank's order (`crate::warning_rank`),
-/// with the SF Symbols only the web draws blank in one line
+/// one with several places once, with the SF Symbols only the web draws blank in one line
 /// (`crate::web_only_line`), and the literal colours that stay one in
 /// dark mode in one line past one (`warning_rank::one_scheme_line`).
 fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileError]) {
@@ -365,7 +365,8 @@ fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileErr
         _ => None,
     };
     let mut said = false;
-    for warning in rest {
+    for places in rest.chunk_by(|a, b| a.same(b)) {
+        let warning = places[0];
         if let Some(line) = one.as_ref().filter(|_| {
             one_scheme_site(&warning.id, &warning.message)
                 || one_scheme_close(&warning.id, &warning.message)
@@ -376,7 +377,7 @@ fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileErr
             }
             continue;
         }
-        eprintln!("{warning}{}", session.excerpt(warning));
+        eprintln!("{}", session.said(places));
     }
     if let Some(first) = web.first() {
         eprintln!("{}", crate::web_only_line(&first.to_string(), web.len()));
@@ -538,8 +539,24 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
             return report_all(session, &[refusal], &warnings, json, 1);
         }
     };
+    let app_code_sources = if target == Some("android") && exact_library_build::file(dir).is_some()
+    {
+        match exact_library_build::sources(dir) {
+            Ok(names) => names,
+            Err(message) => {
+                return report(&error("contract-app-code", message, Some(input)), json, 1)
+            }
+        }
+    } else {
+        Vec::new()
+    };
     let declarations = if has_module || refresh_local || output.is_some() {
-        match source_map.publication_declarations(&plan, has_module || refresh_local, false) {
+        match source_map.publication_declarations_excluding(
+            &plan,
+            has_module || refresh_local,
+            false,
+            &app_code_sources,
+        ) {
             Ok(types) => types,
             Err(message) => return report(&error("contract-types", message, Some(input)), json, 1),
         }
@@ -549,16 +566,24 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     let built_ts = if has_module {
         let declarations = declarations.as_ref().expect("the module has declarations");
         let source_plan = declarations.widget_sources.as_ref().unwrap_or(&plan);
-        match ts::build(
-            options,
-            source_plan,
-            source_map,
-            &module,
-            &declarations.text,
-            exact_core_plan::secret_header_names(&plan),
-        ) {
-            Ok(built) => Some(built),
-            Err(refusal) => return report_all(session, &[refusal], &warnings, json, 1),
+        let all_in_app_code = !app_code_sources.is_empty()
+            && !exact_core_plan::app_source_names(source_plan)
+                .any(|name| !app_code_sources.iter().any(|own| own == name));
+        if all_in_app_code {
+            None
+        } else {
+            match ts::build(
+                options,
+                source_plan,
+                source_map,
+                &module,
+                &declarations.text,
+                exact_core_plan::secret_header_names(&plan),
+                &app_code_sources,
+            ) {
+                Ok(built) => Some(built),
+                Err(refusal) => return report_all(session, &[refusal], &warnings, json, 1),
+            }
         }
     } else {
         None

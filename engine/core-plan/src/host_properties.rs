@@ -47,6 +47,21 @@ pub fn two_states(plan: &Plan) -> bool {
         })
 }
 
+/// Whether an element can be a toolbar or a grid, whose keys a desktop host supplies.
+pub fn key_groups(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        let mut found = false;
+        b.is_prop(crate::vocab::PropId::AccessibilityRole)
+            && (!closed_words(plan, &b, |words| {
+                found |= words.split_ascii_whitespace().any(|word| {
+                    ["toolbar", "grid"]
+                        .iter()
+                        .any(|role| word.eq_ignore_ascii_case(role))
+                });
+            }) || found)
+    })
+}
+
 /// Whether a button or link opens a hint.
 pub fn interest_hints(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Interestfor)
@@ -92,6 +107,21 @@ pub fn focus_looks(plan: &Plan) -> bool {
     draws_look(plan, 2)
 }
 
+/// The focus properties UIKit paints on the control itself.
+pub fn uikit_focus_looks(plan: &Plan) -> bool {
+    use crate::vocab::StyleId as S;
+    plan.looks.iter().any(|look| {
+        look.held() == 2
+            && look.up() == 0
+            && look.bindings.iter().any(|id| {
+                matches!(
+                    plan.binding(id).style_id(),
+                    Some(S::BackgroundColor | S::Opacity | S::Scale | S::OutlineStyle)
+                )
+            })
+    })
+}
+
 /// Whether a block of the state `held` writes something that a native host draws. It draws no
 /// `box-shadow` and no `outline`.
 pub(super) fn draws_look(plan: &Plan, held: u8) -> bool {
@@ -131,6 +161,15 @@ pub fn access_options(plan: &Plan) -> bool {
 /// Whether a keyed list offers a named subset to VoiceOver.
 pub fn list_rotors(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ListRotor)
+}
+
+/// A mounted row inherits its parent's membership test, even if the row is itself a list.
+pub fn window_rotor(binding: &exact_plan::BindingsRow) -> bool {
+    binding.written && binding.is_prop(crate::vocab::PropId::ListRotor)
+}
+
+pub fn window_rotors(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| window_rotor(&b))
 }
 
 /// Whether a button has other names for Voice Control.

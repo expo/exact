@@ -1,30 +1,33 @@
 //! Interned strings by id.
 //!
 //! Static and mapped plans borrow pre-validated UTF-8 spans directly from the
-//! input bytes with compact checkpoints and zero per-lookup UTF-8 revalidation.
+//! input bytes with four-byte string entries and zero per-lookup UTF-8 revalidation.
 //! Owned plans keep the validated text together so looking up an id never scans
 //! an owned string again. Later additions keep their ids.
 
 use crate::{
     bytes::{from_utf8, Reader},
-    PlanError,
+    Opcode, Operand, Plan, PlanError,
 };
-use alloc::{borrow::ToOwned, boxed::Box, string::String, vec::Vec};
+use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, string::String, vec, vec::Vec};
 
-const STATIC_PAGE_SHIFT: usize = 13;
+/// A group of at most 65,536 strings needs at most that many spans.
+/// Even a pool of long strings can keep a four-byte entry per id.
+const IDS_PER_GROUP: usize = u16::MAX as usize + 1;
+
+#[derive(Clone, Copy)]
+struct Word {
+    span: u16,
+    /// An end at or beyond u16::MAX is always the end of the span.
+    end: u16,
+}
 
 #[derive(Clone)]
 struct StaticPool {
-    /// Wire records `[len: u32 LE][utf8]` borrowed directly from the plan bytes.
     raw: &'static [u8],
-    /// Exclusive byte end in `raw` of each record (`[len: u32 LE][utf8]`).
-    ends: Box<[u32]>,
-    /// Pre-validated zero-copy `&'static str` spans covering every string in `raw`.
+    words: Box<[Word]>,
     spans: Box<[&'static str]>,
-    /// Start byte offset in `raw` of each span in `spans`.
-    span_starts: Box<[u32]>,
-    /// Last span index with `span_starts[i] <= page_start` for each 8 KiB page of `raw`.
-    page_spans: Box<[u32]>,
+    groups: Box<[u32]>,
 }
 
 impl StaticPool {
@@ -34,112 +37,69 @@ impl StaticPool {
         whole: &[u8],
         lent: &'static [u8],
     ) -> Result<Self, PlanError> {
-        let start = whole.len() - r.remaining();
-        let mut ends = Vec::with_capacity(r.reserve(n, 4));
-        let mut spans: Vec<&'static str> = Vec::new();
-        let mut span_starts: Vec<u32> = Vec::new();
-        let mut span_start = 0usize;
-        for _ in 0..n {
-            let rec_start = whole.len() - r.remaining() - start;
+        let raw = &lent[whole.len() - r.remaining()..];
+        let mut words = Vec::with_capacity(r.reserve(n, 4));
+        let mut spans = Vec::new();
+        let mut groups = Vec::new();
+        let mut first = 0;
+        let mut base = 0;
+        let mut end = 0;
+        let span = |range| from_utf8(&raw[range]).map_err(|_| PlanError::BadUtf8);
+        for id in 0..n {
             let len = match r.count() {
-                Ok(len) => len,
-                Err(err) => {
-                    if rec_start > span_start
-                        && from_utf8(&lent[start + span_start..start + rec_start]).is_err()
-                    {
-                        return Err(PlanError::BadUtf8);
-                    }
-                    return Err(err);
+                Ok(n) => n,
+                Err(error) => {
+                    // Bad text before a damaged length wins.
+                    span(base..end)?;
+                    return Err(error);
                 }
             };
-            if let Err(err) = r.bytes(len) {
-                if rec_start > span_start
-                    && from_utf8(&lent[start + span_start..start + rec_start]).is_err()
-                {
-                    return Err(PlanError::BadUtf8);
+            r.bytes(len)?;
+            let next = raw.len() - r.remaining();
+            u32::try_from(next).map_err(|_| PlanError::BadCount(u32::MAX))?;
+            // ASCII lengths can stay between the strings. A string too
+            // long for an offset occupies its own span.
+            if id % IDS_PER_GROUP == 0 || len & 0x8080_8080 != 0 || next - base > u16::MAX as usize
+            {
+                if id != 0 {
+                    spans.push(span(base..end)?);
                 }
-                return Err(err);
-            }
-            let rec_end = whole.len() - r.remaining() - start;
-            ends.push(u32::try_from(rec_end).map_err(|_| PlanError::BadCount(u32::MAX))?);
-            // A 4-byte LE length with no high bit set is four ASCII bytes, so the
-            // record stays inside the current valid UTF-8 span without breaking.
-            if (len as u32) & 0x8080_8080 != 0 {
-                if rec_start > span_start {
-                    let s = from_utf8(&lent[start + span_start..start + rec_start])
-                        .map_err(|_| PlanError::BadUtf8)?;
-                    spans.push(s);
-                    span_starts.push(span_start as u32);
+                base = end + 4;
+                if id % IDS_PER_GROUP == 0 {
+                    first = spans.len();
+                    groups.push(first as u32);
                 }
-                let s = from_utf8(&lent[start + rec_start + 4..start + rec_end])
-                    .map_err(|_| PlanError::BadUtf8)?;
-                spans.push(s);
-                span_starts.push((rec_start + 4) as u32);
-                span_start = rec_end;
             }
+            end = next;
+            words.push(Word {
+                span: (spans.len() - first) as u16,
+                end: (end - base).min(u16::MAX as usize) as u16,
+            });
         }
-        let pool_end = whole.len() - r.remaining() - start;
-        if pool_end > span_start {
-            let s = from_utf8(&lent[start + span_start..start + pool_end])
-                .map_err(|_| PlanError::BadUtf8)?;
-            spans.push(s);
-            span_starts.push(span_start as u32);
-        }
-        let page_spans = if spans.len() <= 1 {
-            Box::new([])
-        } else {
-            let pages = (pool_end >> STATIC_PAGE_SHIFT) + 1;
-            let mut dir = Vec::with_capacity(pages);
-            let mut cur = 0usize;
-            for p in 0..pages {
-                let page_off = (p << STATIC_PAGE_SHIFT) as u32;
-                while cur + 1 < span_starts.len() && span_starts[cur + 1] <= page_off {
-                    cur += 1;
-                }
-                dir.push(cur as u32);
-            }
-            dir.into_boxed_slice()
-        };
-        Ok(StaticPool {
-            raw: &lent[start..start + pool_end],
-            ends: ends.into_boxed_slice(),
+        spans.push(span(base..end)?);
+        Ok(Self {
+            raw: &raw[..end],
+            words: words.into_boxed_slice(),
             spans: spans.into_boxed_slice(),
-            span_starts: span_starts.into_boxed_slice(),
-            page_spans,
+            groups: groups.into_boxed_slice(),
         })
     }
 
     #[inline]
-    fn slice_span(&self, text_start: usize, text_end: usize) -> Option<&'static str> {
-        let base0 = self.span_starts[0] as usize;
-        let s0 = self.spans[0];
-        if text_start >= base0 && text_end <= base0 + s0.len() {
-            return s0.get(text_start - base0..text_end - base0);
-        }
-        let p = text_start >> STATIC_PAGE_SHIFT;
-        let lo = *self.page_spans.get(p)? as usize;
-        let idx = if lo + 1 == self.spans.len() || text_start < self.span_starts[lo + 1] as usize {
-            lo
-        } else {
-            let hi = self.page_spans.get(p + 1).map_or(self.spans.len(), |&v| {
-                (v as usize + 1).min(self.spans.len())
-            });
-            let rel = self.span_starts[lo..hi].partition_point(|&off| off as usize <= text_start);
-            lo + rel.checked_sub(1)?
-        };
-        let base = self.span_starts[idx] as usize;
-        self.spans[idx].get(text_start - base..text_end - base)
-    }
-
-    #[inline]
     fn get(&self, id: usize) -> Option<&'static str> {
-        let text_end = *self.ends.get(id)? as usize;
-        let text_start = if id == 0 {
-            4
+        let word = self.words.get(id)?;
+        let text = self.spans[self.groups[id / IDS_PER_GROUP] as usize + word.span as usize];
+        let start = if id % IDS_PER_GROUP != 0 && self.words[id - 1].span == word.span {
+            self.words[id - 1].end as usize + 4
         } else {
-            self.ends[id - 1] as usize + 4
+            0
         };
-        self.slice_span(text_start, text_end)
+        let end = if word.end == u16::MAX {
+            text.len()
+        } else {
+            word.end as usize
+        };
+        text.get(start..end)
     }
 }
 
@@ -237,7 +197,7 @@ impl Strings {
         match &self.pool {
             Pool::Empty => 0,
             Pool::Text { ends, .. } => ends.len(),
-            Pool::Static(pool) => pool.ends.len(),
+            Pool::Static(pool) => pool.words.len(),
         }
     }
 
@@ -267,7 +227,7 @@ impl Strings {
             },
             Pool::Static(pool) => match pool.get(id) {
                 Some(s) => Some(s),
-                None => self.extra.get(id - pool.ends.len()).map(String::as_str),
+                None => self.extra.get(id - pool.words.len()).map(String::as_str),
             },
         }
     }
@@ -323,6 +283,89 @@ impl Strings {
     #[doc(hidden)]
     pub fn is_lent(&self) -> bool {
         matches!(self.pool, Pool::Static(_))
+    }
+}
+
+impl Plan {
+    /// Remove the strings that no table row or instruction names, and keep one copy of equal
+    /// strings. The rest keep their order, so design values stay after the strings of the
+    /// bytecode. A plan with an invalid string id or code range is left as it is.
+    pub fn compact_strings(&mut self) {
+        let mut live = vec![false; self.strings.len()];
+        let mut valid = true;
+        self.each_table_string(&mut |id| match live.get_mut(id.0 as usize) {
+            Some(used) => *used = true,
+            None => valid = false,
+        });
+        let mut code = self.code.to_vec();
+        let Some(operands) = self.code_strings(&code).filter(|_| valid) else {
+            return;
+        };
+        for &(_, id) in &operands {
+            live[id] = true;
+        }
+        let mut ids = vec![0u32; live.len()];
+        let mut first = BTreeMap::new();
+        let mut kept = Strings::default();
+        for (id, text) in self.strings.iter().enumerate().filter(|(id, _)| live[*id]) {
+            ids[id] = *first.entry(text).or_insert_with(|| {
+                kept.push(text);
+                kept.len() as u32 - 1
+            });
+        }
+        if kept.len() == live.len() {
+            return;
+        }
+        self.each_table_string_mut(&mut |id| *id = ids[*id as usize]);
+        for &(at, id) in &operands {
+            code[at..at + 4].copy_from_slice(&ids[id].to_le_bytes());
+        }
+        if !operands.is_empty() {
+            self.replace_code(code);
+        }
+        self.strings = kept;
+    }
+
+    /// The offset and string id of every string operand in `code`, this plan's whole pool.
+    /// `None` if it does not decode, names a string that is not there, or a body starts inside
+    /// an instruction and so could read a string that this scan does not see.
+    pub(crate) fn code_strings(&self, code: &[u8]) -> Option<Vec<(usize, usize)>> {
+        let mut r = Reader::new(code);
+        let mut starts = vec![false; code.len()];
+        let mut found = Vec::new();
+        while !r.is_empty() {
+            starts[r.position()] = true;
+            for operand in Opcode::from_wire(r.u8().ok()?)?.operands() {
+                let at = r.position();
+                match operand {
+                    Operand::U8 | Operand::Enum(_) => {
+                        r.u8().ok()?;
+                    }
+                    Operand::U16 => {
+                        r.u16().ok()?;
+                    }
+                    Operand::U32 | Operand::Idx(_) => {
+                        r.u32().ok()?;
+                    }
+                    Operand::F64 => {
+                        r.f64().ok()?;
+                    }
+                    Operand::Str => {
+                        let id = r.u32().ok()? as usize;
+                        self.strings.get(id)?;
+                        found.push((at, id));
+                    }
+                }
+            }
+        }
+        // Table-only comparisons omit the code pool but retain body offsets.
+        let mut whole = true;
+        if !code.is_empty() {
+            self.each_code(&mut |c| {
+                whole &= c.len == 0 || starts.get(c.offset as usize) == Some(&true);
+            });
+        }
+        whole.then_some(found)
     }
 }
 
@@ -500,6 +543,18 @@ mod tests {
         assert!(strings.iter().eq(refs.iter().copied()));
         assert!(strings.iter().rev().eq(refs.iter().rev().copied()));
         assert_eq!(encoded(&strings.iter().collect::<Vec<_>>()), bytes);
+    }
+
+    #[test]
+    fn mapped_strings_cross_group_and_offset_limits() {
+        let long = "é".repeat(32_769);
+        let mut words = vec![""; IDS_PER_GROUP + 2];
+        words[IDS_PER_GROUP - 1] = "last";
+        words[IDS_PER_GROUP] = &long;
+        words[IDS_PER_GROUP + 1] = "next";
+        let bytes = encoded(&words).leak();
+        let strings = Strings::decode(&mut Reader::new(bytes), bytes, Some(bytes)).unwrap();
+        assert!(strings.iter().eq(words));
     }
 
     #[test]

@@ -10,9 +10,10 @@ internal data class FrameDocument(
     val partition: String = "",
     /** The origins whose pages can send a message, separated by spaces. */
     val origins: String = "",
-    /** The app opens the windows that the tab asks for. */
-    val opens: Boolean = false,
+    private val policy: Int = 0,
 ) {
+    val opens get() = policy and 1 != 0
+    val veto get() = policy and 2 != 0
     val scripts = flags and 1 != 0
     val fits = flags and 128 != 0
     val inline = source.startsWith("data:text/html", ignoreCase = true)

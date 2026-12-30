@@ -221,11 +221,8 @@ component App:
 }
 
 /// The plan of `source` for each target, or the first refusal. One without a target runs in a test.
-pub(super) fn each_target(
-    name: &str,
-    source: &str,
-) -> Vec<(&'static str, Result<exact_plan::Plan, String>)> {
-    let files = crate::diagnostics::App::new(name);
+pub(super) fn each_target(source: &str) -> Vec<(&'static str, Result<exact_plan::Plan, String>)> {
+    let files = crate::diagnostics::App::new();
     let path = files.write("app.contract", source);
     let mut built = vec![("test", contract::compile(source).map_err(|e| e.to_string()))];
     for &host in contract::MODULE_TARGETS {
@@ -258,8 +255,8 @@ fn a_role_shows_its_fallback_title_where_the_system_has_no_words() {
     let fallback = editor(&format!(
         r#"button {rest} -exact-button-role="confirm" -exact-fallback-title=(dirty ? "Wait" : "Done")"#
     ));
-    let (roles, titles) = (each_target("role", &role), each_target("title", &title));
-    for (at, (host, plan)) in each_target("fallback", &fallback).into_iter().enumerate() {
+    let (roles, titles) = (each_target(&role), each_target(&title));
+    for (at, (host, plan)) in each_target(&fallback).into_iter().enumerate() {
         let system = matches!(host, "ios" | "macos");
         let same = if system { &roles } else { &titles };
         let plan = plan.unwrap_or_else(|e| panic!("{host}: {e}"));
@@ -291,12 +288,9 @@ fn a_role_with_a_title_is_an_ordinary_button_elsewhere() {
             .replace(r#"-exact-button-role="cancel""#, "\"Cancel\"")
             .replace(r#"-exact-button-role="close""#, "\"Close\"")
     };
-    let plain = each_target("plain-title", &source(r#"button "Save Deck" press=leave"#));
+    let plain = each_target(&source(r#"button "Save Deck" press=leave"#));
     let role = r#"button "Save Deck" press=leave -exact-button-role="confirm""#;
-    for ((host, plan), (_, plain)) in each_target("titled-role", &source(role))
-        .into_iter()
-        .zip(plain)
-    {
+    for ((host, plan), (_, plain)) in each_target(&source(role)).into_iter().zip(plain) {
         let same = plan.unwrap().encode() == plain.unwrap().encode();
         // A plan without a target can still go to a host with a prominent button.
         assert_eq!(same, !matches!(host, "ios" | "macos" | "test"), "{host}");
@@ -304,7 +298,7 @@ fn a_role_with_a_title_is_an_ordinary_button_elsewhere() {
     let sometimes = source(
         "button press=leave aria-label=\"Save\" -exact-button-role=\"confirm\":\n              if dirty:\n                text \"Save Deck\"",
     );
-    for (host, plan) in each_target("sometimes", &sometimes).into_iter().skip(1) {
+    for (host, plan) in each_target(&sometimes).into_iter().skip(1) {
         assert_eq!(plan.is_ok(), matches!(host, "ios" | "macos"), "{host}");
     }
 }
@@ -337,7 +331,7 @@ fn a_fallback_title_belongs_to_a_role_that_shows_nothing_of_its_own() {
             "`header`",
         ),
     ] {
-        for (host, plan) in each_target("bad-fallback", &bad) {
+        for (host, plan) in each_target(&bad) {
             let error = plan
                 .err()
                 .unwrap_or_else(|| panic!("{host} takes {reason}"));

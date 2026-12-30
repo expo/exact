@@ -26,6 +26,7 @@ class GlyphTextRenderer {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val decoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val fontCache = HashMap<String, Font?>()
+    private val bundled = HashMap<Long, Font?>()
     private val scaledPos = FloatArray(1024)
     private var fontRegistry: ExactFontRegistry? = null
 
@@ -44,7 +45,7 @@ class GlyphTextRenderer {
      */
     fun draws(doc: ExglWire.DecodedDocument, faceKeys: Map<Int, String>): Boolean =
         Build.VERSION.SDK_INT >= 31 && doc.lines.isNotEmpty() && doc.lines.all { line ->
-            line.runs.all { it.glyphIds.isEmpty() || resolveApi31Font(faceKeys[it.faceIndex] ?: "sans-serif") != null }
+            line.runs.all { it.glyphIds.isEmpty() || fontOf(it, faceKeys) != null }
         }
 
     /**
@@ -78,7 +79,7 @@ class GlyphTextRenderer {
                 val count = run.glyphIds.size
                 if (count == 0) continue
                 val fontSizePx = Float.fromBits(run.sizeBits) * density
-                val font = resolveApi31Font(faceKeys[run.faceIndex] ?: "sans-serif") ?: return false
+                val font = fontOf(run, faceKeys) ?: return false
                 paint.textSize = fontSizePx
 
                 val pos = if (count * 2 <= scaledPos.size) scaledPos else FloatArray(count * 2)
@@ -129,7 +130,7 @@ class GlyphTextRenderer {
         }
         if (maxX <= minX) return glyphs()
         val thickness = max(1f, round(fontSizePx / 16f))
-        val uy = baseline + max(1.8f * density, fontSizePx * 0.12f)
+        val uy = baseline + inks.underlineAt(max(1.8f * density, fontSizePx * 0.12f), density)
         val sy = baseline - fontSizePx * 0.30f
         canvas.drawInkedLines(inks, minX, maxX, uy, sy, thickness, paint, glyphs)
         val plain = run.decorations and inks.plain
@@ -180,6 +181,16 @@ class GlyphTextRenderer {
             fillTo(line.originX + line.used)
         }
         decoPaint.isAntiAlias = true
+    }
+
+    /** With the uniform renderer a face is a bundled one, or one of `faceKeys` when it is negative. */
+    private fun fontOf(run: ExglWire.GlyphRun, faceKeys: Map<Int, String>): Font? {
+        if (!UNIFORM || run.faceIndex < 0) {
+            return resolveApi31Font(faceKeys[run.faceIndex and Int.MAX_VALUE] ?: "sans-serif")
+        }
+        return bundled.getOrPut(run.faceIndex.toLong() shl 32 or run.sizeBits.toLong()) {
+            bundledFont(run.faceIndex, Float.fromBits(run.sizeBits))
+        }
     }
 
     internal fun resolveApi31Font(faceKey: String): Font? {

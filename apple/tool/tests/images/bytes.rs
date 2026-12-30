@@ -46,6 +46,20 @@ fn check_image_symbols(name: &str, module: &str, map: &[u8], selected: bool) -> 
     }) {
         failures.push(format!("{name}: linked the image-in-control hit override"));
     }
+    for root in [
+        "PositionedBox",
+        "retained_host_styles",
+        "check_sheet",
+        "Dialogs5apply",
+        "refresh_input_frames",
+        "10WireCursor",
+    ] {
+        if symbols.iter().any(|s| {
+            s.starts_with(b"__R") && s.windows(root.len()).any(|part| part == root.as_bytes())
+        }) {
+            failures.push(format!("{name} linked unused Rust code for {root}"));
+        }
+    }
     if failures.is_empty() {
         Ok(())
     } else {
@@ -108,8 +122,14 @@ fn feature_bytes_follow_the_image_plan() -> Result<()> {
             &path,
         ) {
             Ok(product) => {
-                let result = ledger::product_link_map(&product)
-                    .and_then(|map| check_image_symbols(name, "Images", &map, name == "images"));
+                let result = ledger::product_link_map(&product).and_then(|map| {
+                    check_image_symbols(
+                        name,
+                        exact_apple_stamp::plist::APP_MODULE,
+                        &map,
+                        name == "images",
+                    )
+                });
                 for result in [result, ratchets::check_product(name, &product)] {
                     if let Err(error) = result {
                         errors.push(error.to_string());
@@ -184,6 +204,10 @@ fn unused_image_symbols_are_refused_in_the_live_map() {
         false,
     )
     .unwrap();
+    let live = format!("{map}0x4\t0x4\t[ 1] __RNvNtC1x11check_sheet\n");
+    let error =
+        check_image_symbols("images-control", "ExactHello", live.as_bytes(), false).unwrap_err();
+    assert!(error.to_string().contains("check_sheet"));
     let selected = format!("{map}{roots}");
     check_image_symbols("images", "ExactHello", selected.as_bytes(), true).unwrap();
     let error = check_image_symbols("images-control", "ExactHello", selected.as_bytes(), false)

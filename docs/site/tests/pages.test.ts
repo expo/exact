@@ -4,7 +4,9 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { sections } from '../constants/navigation.ts';
 import { nonPageRules } from '../constants/redirects.ts';
+import { clientSearch, search } from '../constants/search.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_VERSION } from '../constants/versions.ts';
 import pages from '../content/pages.json';
@@ -456,6 +458,13 @@ test('root serves exact.expo.dev OG tags while /docs and /docs/* serve Exact Doc
   ]).toEqual(['Run your first Exact app - Exact Docs', 'Exact Documentation', 'Run your first Exact app', 'Run your first Exact app', 'article']);
 });
 
+test('font preloads are in name order, so every build machine writes the same HTML', async () => {
+  const html = await (await fetch(`${origin}/docs/start`)).text();
+  const fonts = [...html.matchAll(/<link rel="preload" href="\/assets\/fonts\/([^"]+)"/g)].map(m => m[1]);
+  expect(fonts.length).toBeGreaterThan(1);
+  expect(fonts).toEqual([...fonts].sort());
+});
+
 test("content-named scripts and fonts are cached for a year, and unhashed files under /assets/ get the host's default", async () => {
   const files: string[] = Object.values((await Bun.file(resolve(site, 'dist.pages/routes.json')).json()).files);
   const cacheControlOf = async (path: string) => (await fetch(`${origin}/${path}`, { method: 'HEAD' })).headers.get('Cache-Control');
@@ -513,6 +522,16 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(shadows).toStartWith('# Lengths and paint\n## Box shadows\n');
   expect(await textOf(12, 'get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' })).toBe(shadows);
   expect(await textOf(13, 'get_page_markdown', { path: '/docs/learn/games', section: '14-a-page' })).toStartWith('# A page\n');
+  for (const [id, path, section, start] of [
+    [14, '/docs/learn/contract-for-humans', 'records', '# Values and types\n## Records\n'],
+    [15, '/docs/reference/contract-grammar', 'names', '# Lexical rules\n## Names\n'],
+    [16, '/docs/reference/contract-grammar', 'names-1', '# Semantic restrictions\n## Names\n'],
+    [17, '/docs/reference/contract-grammar', 'host-support', '# Contract language reference\n## Host support\n'],
+    [18, '/docs/reference/pitfalls', 'lists-and-scrolling', '# Lists and scrolling\n'],
+    [19, '/docs/reference/pitfalls', 'icons-in-a-row-have-different-heights', '# Layout\n## Icons in a row have different heights\n'],
+  ] as const) {
+    expect(await textOf(id, 'get_page_markdown', { path, section })).toStartWith(start);
+  }
   expect(JSON.parse(await textOf(11, 'list_sections', { area: 'learn', section: 'Games' }))).toContainEqual({ section: 'Games', group: 'Write a game', title: 'A page', path: '/docs/learn/games/a-page' });
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
@@ -525,9 +544,20 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
 });
 
 test('a bookmark that moved from a split guide opens a page with its heading', async () => {
-  const forwarded = pages.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
+  const sources = pages.filter(({ movedHeadings }: { movedHeadings?: [string, { path: string; fragment: string }][] }) => movedHeadings?.length);
+  const forwarded = sources.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
     movedHeadings.map(([anchor, target]) => ({ bookmark: `${path}#${anchor}`, ...target })));
   expect(forwarded.map(({ bookmark }: { bookmark: string }) => bookmark)).toContain('/docs/learn/games#14-a-page');
+  const splitGuides = sections.flatMap(section => section.pages).filter(page => page.split).map(page => page.path);
+  expect(splitGuides).toEqual(expect.arrayContaining(['/docs/learn/contract-for-humans', '/docs/reference/contract-grammar', '/docs/reference/pitfalls']));
+  expect(splitGuides.filter(guide => !forwarded.some(({ bookmark }: { bookmark: string }) => bookmark.startsWith(`${guide}#`)))).toEqual([]);
+  for (const { path, route, movedHeadings = [] } of sources as { path: string; route: string; movedHeadings?: [string, { path: string; fragment: string }][] }[]) {
+    const overviewHtml = await Bun.file(resolve(site, 'dist.pages', `${path.slice(1)}.html`)).text();
+    expect(overviewHtml, path).toContain(`new Map(${JSON.stringify(movedHeadings).replace(/</g, '\\u003c')})`);
+    expect(overviewHtml, path).toContain('location.replace(');
+    const { moved } = await Bun.file(resolve(site, `dist.pages/assets/markdown/tools/${route}.json`)).json();
+    expect(moved, path).toEqual(Object.fromEntries(movedHeadings));
+  }
   for (const { bookmark, path, fragment } of forwarded) {
     const file = Bun.file(resolve(site, 'dist.pages', `${path.slice(1)}.html`));
     expect([bookmark, await file.exists() && (!fragment || (await file.text()).includes(` id="${fragment}"`))]).toEqual([bookmark, true]);
@@ -655,4 +685,72 @@ for (const archived of archivedVersions) test(`${archived.label} serves the arch
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_page_markdown', arguments: { path: `${prefix}/start` } } }),
   });
   expect((await mcpRes.json()).result.content[0].text).toBe(md);
+});
+
+test('the bundled WebMCP script preserves redirect fragments and uses clientSearch without workerKey', async () => {
+  const routes = await Bun.file(resolve(site, 'dist.pages/routes.json')).json();
+  const webmcpFile = Object.values(routes.files as Record<string, string>).find(file => /^webmcp-[^/]+\.js$/.test(file));
+  expect(webmcpFile).toBeDefined();
+  const code = await Bun.file(resolve(site, 'dist.pages', webmcpFile!)).text();
+  expect(code).toContain(clientSearch.appId);
+  expect(code).toContain(clientSearch.searchKey);
+  expect(code).toContain(clientSearch.index);
+  expect(code).not.toContain(search.workerKey);
+
+  const tools = new Map<string, { execute: (input: Record<string, unknown>) => Promise<Record<string, unknown>> }>();
+  const navigated: string[] = [];
+  const searchRequests: { url: string; headers: Record<string, string> }[] = [];
+  const fakeLocation = {
+    href: `${origin}/docs/start`,
+    origin,
+    pathname: '/docs/start',
+    search: '',
+    hash: '',
+    assign(target: string) {
+      navigated.push(target);
+    },
+  };
+  const fakeDocument = {
+    modelContext: {
+      registerTool(tool: { name: string; execute: (input: Record<string, unknown>) => Promise<Record<string, unknown>> }) {
+        tools.set(tool.name, tool);
+        return Promise.resolve();
+      },
+    },
+    getElementById: () => null,
+  };
+  const fakeFetch = async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith('/')) return fetch(`${origin}${url}`, init);
+    searchRequests.push({ url, headers: Object.fromEntries(new Headers(init?.headers).entries()) });
+    return Response.json({ hits: [] });
+  };
+  new Function('document', 'window', 'location', 'fetch', code)(fakeDocument, {}, fakeLocation, fakeFetch);
+
+  const call = (name: string, input: Record<string, unknown>) => tools.get(name)!.execute(input);
+  expect(await call('navigate_page', { path: '/docs/recipes/persisted-setting' })).toEqual({ outcome: 'ok', value: 'Opened /docs/learn/data.' });
+  expect(await call('navigate_page', { path: '/docs/recipes/persisted-setting?utm=1' })).toEqual({ outcome: 'ok', value: 'Opened /docs/learn/data.' });
+  expect(await call('navigate_page', { path: '/docs/recipes/persisted-setting#ignored' })).toEqual({ outcome: 'ok', value: 'Opened /docs/learn/data.' });
+  expect(await call('navigate_page', { path: '/docs/latest/recipes/persisted-setting' })).toEqual({ outcome: 'ok', value: 'Opened /docs/learn/data.' });
+  expect(await call('navigate_page', { path: '/recipes/website#routes-with-parameters' })).toEqual({ outcome: 'ok', value: 'Opened /docs/start-site.' });
+  expect(navigated).toEqual([
+    '/docs/learn/data#save-a-small-value',
+    '/docs/learn/data?utm=1#save-a-small-value',
+    '/docs/learn/data#save-a-small-value',
+    '/docs/learn/data#save-a-small-value',
+    '/docs/start-site#routes-with-parameters',
+  ]);
+
+  const info = await call('get_page_info', { path: '/docs/recipes/persisted-setting' });
+  expect(info.outcome).toBe('ok');
+  expect(JSON.parse(String(info.value))).toMatchObject({ path: '/docs/learn/data' });
+
+  expect(await call('search_docs', { query: 'tabs', limit: 3 })).toEqual({ outcome: 'ok', value: '[]' });
+  expect(searchRequests).toEqual([{
+    url: `https://${clientSearch.appId}-dsn.algolia.net/1/indexes/${clientSearch.index}/query`,
+    headers: {
+      'x-algolia-api-key': clientSearch.searchKey,
+      'x-algolia-application-id': clientSearch.appId,
+    },
+  }]);
 });

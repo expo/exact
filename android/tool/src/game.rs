@@ -15,7 +15,10 @@ use std::{env, fs, path::Path, path::PathBuf, process::Command};
 
 const PACKAGE: &str = "com.exact.game";
 const ACTIVITY: &str = "dev.exact.shell.ExactSurfaceActivity";
-const ACTIVITY_SOURCE: &str = "android/shell/java/dev/exact/shell/ExactSurfaceActivity.java";
+const SOURCES: [&str; 2] = [
+    "android/shell/java/dev/exact/shell/ExactSurfaceActivity.java",
+    "android/shell/java/dev/exact/shell/ExactShake.java",
+];
 pub(crate) const GAME_MANIFEST: &str = "game/Cargo.toml";
 const APK: &str = "game.apk";
 /// The least API of the game host and the API it targets (N12).
@@ -95,8 +98,8 @@ pub fn build_game_with_key(directory: &Path, keystore: &Path) -> Result<GameSize
     let sdk = Sdk::resolve(&workspace, false)?;
     let stage = crate::build::apk_stage(&directory)?;
     let stage = stage.path();
-    let source = workspace.join(ACTIVITY_SOURCE);
-    compile_classes(&sdk, stage, "Exact", &manifest(), &[], &[source], MIN_SDK)?;
+    let sources = SOURCES.map(|source| workspace.join(source));
+    compile_classes(&sdk, stage, "Exact", &manifest(), &[], &sources, MIN_SDK)?;
     run(
         bake(&workspace, &sdk).arg(stage.join("assets")),
         "bake the games' Vulkan bundles",
@@ -401,6 +404,7 @@ pub(crate) fn verify_game(bytes: &[u8], tools: &impl Tools) -> Result<GameSizes>
     let (sizes, library, shaders) = measure(bytes)?;
     let (badge, tree) = tools.inspect()?;
     launchable(&badge, PACKAGE, MIN_SDK, GAME_TARGET_SDK, Some(ACTIVITY))?;
+    crate::verify::debuggable(&badge, false)?;
     if let Some(line) = badge
         .lines()
         .find(|line| line.starts_with("uses-permission"))

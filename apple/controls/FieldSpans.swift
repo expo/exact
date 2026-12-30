@@ -1,7 +1,9 @@
 #if canImport(UIKit)
   import UIKit
+  typealias FieldFace = UIFont
 #else
   import AppKit
+  typealias FieldFace = NSFont
 #endif
 
 func fieldSpans(_ wire: String) -> [ExactSceneFieldSpan]? {
@@ -81,5 +83,100 @@ extension NSTextLayoutManager {
     }
     objc_setAssociatedObject(editor, key, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+}
+
+/// Resolve the weight by family. Copying the descriptor can pin the old PostScript face.
+private func fieldFace(_ base: FieldFace, _ flags: UInt32) -> FieldFace {
+  var font = base as CTFont
+  let weight = flags >> 10
+  if weight != 0 {
+    let weights: [FieldFace.Weight] = [
+      .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black,
+    ]
+    let index = min(8, max(0, CGFloat(weight) / 100 - 1))
+    let low = weights[Int(index)].rawValue
+    let high = weights[min(8, Int(index) + 1)].rawValue
+    let descriptor = CTFontDescriptorCreateWithAttributes(
+      [
+        kCTFontFamilyNameAttribute: CTFontCopyFamilyName(font),
+        kCTFontTraitsAttribute: [kCTFontWeightTrait: low + (high - low) * (index - floor(index))],
+      ] as CFDictionary)
+    font = CTFontCreateWithFontDescriptor(descriptor, base.pointSize, nil)
+  }
+  let style = flags & 768
+  let italic = style == 0 ? CTFontGetSymbolicTraits(base).contains(.traitItalic) : style == 512
+  return
+    (CTFontCreateCopyWithSymbolicTraits(font, 0, nil, italic ? .traitItalic : [], .traitItalic)
+    ?? font) as FieldFace
+}
+
+/// Only a changed font should invalidate a paragraph. Compare against the runs TextKit
+/// moved with the edit, including any characters that inherited the preceding font.
+@MainActor func applyFieldFonts(
+  _ storage: NSTextStorage, _ base: FieldFace, _ spans: [ExactSceneFieldSpan],
+  resolve: (UInt32, UInt32?) -> FieldFace? = { _, _ in nil }
+) {
+  func runFace(_ flags: UInt32) -> FieldFace {
+    let style = (flags >> 8) & 3
+    let weight = flags >> 10
+    let face = resolve(weight, style == 0 ? nil : style - 1) ?? fieldFace(base, flags)
+    // Keep the field's other axes when a face change resets them to their defaults.
+    guard var axes = CTFontCopyVariation(base) as? [NSNumber: NSNumber] else { return face }
+    if weight != 0 { axes.removeValue(forKey: 0x7767_6874) }  // wght
+    if style != 0 {
+      axes.removeValue(forKey: 0x6974_616C)  // ital
+      axes.removeValue(forKey: 0x736C_6E74)  // slnt
+    }
+    guard !axes.isEmpty else { return face }
+    let current = CTFontCopyVariation(face) as? [NSNumber: NSNumber] ?? [:]
+    axes.merge(current) { value, _ in value }
+    let descriptor = CTFontDescriptorCreateWithAttributes(
+      [kCTFontVariationAttribute: axes] as CFDictionary)
+    return CTFontCreateCopyWithAttributes(face, 0, nil, descriptor) as FieldFace
+  }
+
+  var events: [Int: [Int]] = [storage.length: []]
+  for (i, span) in spans.enumerated() where span.flags >= 256 {
+    guard span.start < span.end, Int(span.end) <= storage.length else { continue }
+    events[Int(span.start), default: []].append(i)
+    events[Int(span.end), default: []].append(i)
+  }
+  var styles = IndexSet()
+  var weights = IndexSet()
+  var faces: [UInt32: FieldFace] = [0: base]
+  var start = 0
+  for end in events.keys.sorted() {
+    if end > start {
+      let style = styles.last.map { spans[$0].flags & 768 } ?? 0
+      let weight = weights.last.map { spans[$0].flags & ~1023 } ?? 0
+      let flags = style | weight
+      let face = faces[flags] ?? runFace(flags)
+      faces[flags] = face
+      let range = NSRange(location: start, length: end - start)
+      storage.enumerateAttribute(.font, in: range) { current, part, _ in
+        if current as? FieldFace != face { storage.addAttribute(.font, value: face, range: part) }
+      }
+    }
+    for i in events[end]! {
+      if spans[i].start == end {
+        if spans[i].flags & 768 != 0 { styles.insert(i) }
+        if spans[i].flags >= 1024 { weights.insert(i) }
+      } else {
+        styles.remove(i)
+        weights.remove(i)
+      }
+    }
+    start = end
+  }
+}
+
+extension NSMutableAttributedString {
+  @MainActor func paintSpans(
+    _ spans: [ExactSceneFieldSpan], _ colour: (UInt32, UInt32) -> Any
+  ) {
+    for span in spans where span.start < span.end && Int(span.end) <= length {
+      span.paint(colour) { key, value in addAttribute(key, value: value, range: span.range) }
+    }
   }
 }

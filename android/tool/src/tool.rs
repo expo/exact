@@ -15,6 +15,7 @@ macro_rules! reject_if {
 }
 
 mod activity;
+pub mod app_code;
 mod build;
 mod canvas_capture;
 pub use canvas_capture::canvas_capture;
@@ -145,14 +146,16 @@ pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };
 pub use hybrid_verify::{
-    android_abis, assets::check_videos, check_hybrid_entries, check_play_input, check_secret_owner,
-    draws_uniformly, hybrid_settings, minimum_sdk, parse_verify_hybrid_args, record_icons,
-    stage_icon, validate_abis, verify_hybrid_apk, HybridSizes, HybridVerifyOptions, SECRET_OWNER,
+    android_abis, app_package, assets::check_videos, check_hybrid_entries, check_play_input,
+    check_secret_owner, draws_uniformly, hybrid_settings, minimum_sdk, parse_verify_hybrid_args,
+    record_icons, stage_icon, validate_abis, verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
+    SECRET_OWNER,
 };
 #[cfg(windows)]
 pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};
 pub use native_views::{
-    check_manifests, library::build_rust_modules, stage_android_native_views, stage_hybrid,
+    check_manifests, gradle::missing_gradle, library::build_rust_modules,
+    stage_android_native_views, stage_hybrid,
 };
 pub use world_table::{
     generate_world_table, parse_app_worlds, surfaces, world_stem, Baker, GeneratedWorldTable,

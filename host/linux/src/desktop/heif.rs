@@ -40,9 +40,14 @@ pub(super) type Read = Box<dyn FnOnce() -> Option<Arc<Vec<u8>>> + Send>;
 pub(super) struct Load {
     pub source: String,
     pub serial: u64,
-    /// The device pixels that a large JPEG has to cover.
+    /// The device pixels that the picture has to cover, 0 along a side that is not known.
     pub cover: (u32, u32),
+    /// Whether its box is far from the view, so that only its size is wanted.
+    #[cfg(not(feature = "uniform"))]
+    pub far: bool,
     pub codec: Codec,
+    #[cfg(feature = "providers")]
+    pub decoder: Option<api::providers::Decoder>,
     pub events: Sender<Action>,
 }
 
@@ -54,10 +59,26 @@ impl Load {
             .is_ok()
     }
 
+    /// The app's decoder, if it can get this file.
+    #[cfg(feature = "providers")]
+    fn module(&self, file: &[u8]) -> Option<&api::providers::Decoder> {
+        let source = self.source.trim_start_matches(raster::ICON);
+        self.decoder
+            .as_ref()
+            .filter(|_| api::providers::Saved::accepts(source, file))
+    }
+
     /// Take the bytes on a network worker. A photo leaves it free for the data reads.
     pub fn fetched(self, bytes: Option<Vec<u8>>) {
         let bytes = bytes.map(Arc::new);
-        if !bytes.as_ref().is_some_and(|b| api::heif(b)) {
+        let slow = |file: &Arc<Vec<u8>>| {
+            #[cfg(feature = "providers")]
+            if self.module(file).is_some() {
+                return true;
+            }
+            api::heif(file)
+        };
+        if !bytes.as_ref().is_some_and(slow) {
             return self.decode(bytes, EDGE);
         }
         let (source, serial, events) = (self.source.clone(), self.serial, self.events.clone());
@@ -68,6 +89,10 @@ impl Load {
 
     fn decode(self, bytes: Option<Arc<Vec<u8>>>, edge: u16) {
         let read = bytes.is_some();
+        #[cfg(feature = "providers")]
+        let fallback = bytes
+            .as_ref()
+            .and_then(|file| Some((self.module(file)?.clone(), file.clone())));
         let image = match bytes {
             Some(bytes) if api::heif(&bytes) => match api::heif_fits(&bytes) {
                 Ok(()) => {
@@ -79,23 +104,68 @@ impl Load {
                 }
                 Err(error) => Loaded::Failed(error),
             },
+            #[cfg(feature = "uniform")]
+            Some(bytes) => match api::still_size(&bytes) {
+                Ok(natural) => Loaded::File(bytes, natural),
+                Err(error) => Loaded::Failed(error),
+            },
+            #[cfg(not(feature = "uniform"))]
             Some(bytes) => {
-                #[cfg(feature = "providers")]
-                let still = match api::own_file(self.source.trim_start_matches(raster::ICON)) {
-                    true => api::own_still(&bytes, self.cover),
-                    false => api::still(&bytes, self.cover),
-                };
-                #[cfg(not(feature = "providers"))]
-                let still = api::still(&bytes, self.cover);
-                match still {
-                    Ok(still) => {
-                        let again = still.more.then_some(bytes);
-                        Loaded::Ready(still.raster, still.natural, again)
+                let source = self.source.trim_start_matches(raster::ICON);
+                let own = cfg!(feature = "providers") && api::own_file(source)
+                    || cfg!(feature = "reads") && source.starts_with(api::SOURCE_PICTURE);
+                #[cfg(feature = "clipboard-paste")]
+                let own = own || api::pasted::names(source);
+                let later = self.far && !own;
+                match later.then(|| api::plain_size(&bytes)).flatten() {
+                    Some(natural) => Loaded::Later(bytes, natural),
+                    None => {
+                        let still = match own {
+                            true => api::own_still(&bytes, self.cover),
+                            false => api::still(&bytes, self.cover),
+                        };
+                        match still {
+                            Ok(still) => {
+                                let still = still.fitted(self.cover);
+                                let again = match still.more {
+                                    true => Some((Some(bytes), self.cover)),
+                                    false => (!own).then_some((None, (u32::MAX, u32::MAX))),
+                                };
+                                Loaded::Ready(still.raster, still.natural, again)
+                            }
+                            Err(error) => Loaded::Failed(error),
+                        }
                     }
-                    Err(error) => Loaded::Failed(error),
                 }
             }
             None => Loaded::failed(),
+        };
+        #[cfg(feature = "providers")]
+        let image = match (fallback, &image) {
+            (Some((decode, bytes)), Loaded::Failed(_) | Loaded::Undecoded(_)) => {
+                let _guard = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
+                // The uniform renderer keeps one file for boxes of every size.
+                let known = self.cover.0 > 0 && self.cover.1 > 0;
+                let cover = match known && !cfg!(feature = "uniform") {
+                    true => self.cover,
+                    false => (api::PACKAGED_EDGE.into(), api::PACKAGED_EDGE.into()),
+                };
+                match decode(&bytes, cover) {
+                    #[cfg(feature = "uniform")]
+                    Some(Ok((raster, natural))) => match raster.png() {
+                        Ok(file) => Loaded::File(Arc::new(file), natural),
+                        Err(error) => Loaded::Failed(error),
+                    },
+                    #[cfg(not(feature = "uniform"))]
+                    Some(Ok((raster, natural))) => {
+                        let more = raster.width < natural.0 || raster.height < natural.1;
+                        Loaded::Ready(raster, natural, more.then_some((Some(bytes), cover)))
+                    }
+                    Some(Err(error)) => Loaded::Failed(error),
+                    None => image,
+                }
+            }
+            _ => image,
         };
         if let (true, Loaded::Failed(error) | Loaded::Undecoded(error)) = (read, &image) {
             // What follows the address can be a secret.
@@ -106,6 +176,12 @@ impl Load {
             .events
             .send(Action::Image(self.source, self.serial, image));
     }
+}
+
+/// The upright size of a photo that the installed loaders decode.
+#[cfg(feature = "reads")]
+pub(crate) fn decoded_size(bytes: &[u8]) -> Result<(u32, u32), String> {
+    installed(bytes, 1).map(|(_, natural)| natural)
 }
 
 fn installed(bytes: &[u8], edge: u16) -> Result<(api::Raster, (u32, u32)), String> {
@@ -126,6 +202,7 @@ fn reduced(photo: Pixbuf, edge: u16) -> Result<(api::Raster, (u32, u32)), String
     {
         return Err("the installed decoder gave pixels of an unknown form".into());
     }
+    let profile = photo.option("icc-profile");
     // Some loaders turn the photo. The others leave the turn in an option.
     let photo = photo.apply_embedded_orientation().unwrap_or(photo);
     let natural = (photo.width() as u32, photo.height() as u32);
@@ -155,7 +232,8 @@ fn reduced(photo: Pixbuf, edge: u16) -> Result<(api::Raster, (u32, u32)), String
         height: h,
         rgba,
     };
-    Ok((raster, natural))
+    let profile = profile.map(|text| glib::base64_decode(&text));
+    Ok((raster.in_srgb(profile.as_deref()), natural))
 }
 
 fn pixels(bytes: &[u8]) -> Result<Pixbuf, String> {

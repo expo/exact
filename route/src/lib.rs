@@ -19,6 +19,7 @@
 #![deny(missing_docs)]
 extern crate alloc;
 
+mod covered;
 mod location;
 mod project;
 mod router;
@@ -29,6 +30,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
+pub use covered::covered_visits;
 /// Re-exported pure location table, typed schema, and static redirect primitives (`LLP 1212` D1).
 pub use exact_location as loc;
 pub use location::{
@@ -44,8 +46,8 @@ pub use project::{
 #[cfg(debug_assertions)]
 pub use router::TableWork;
 pub use router::{
-    back, depth, dismiss, dismiss_group, go, open, params, push, replace, replace_entity, reset,
-    root, select, stack, top, validate_restored, CheckedTable,
+    back, depth, dismiss, dismiss_group, go, open, params, push, replace, replace_covered,
+    replace_entity, reset, root, select, stack, top, validate_restored, CheckedTable,
 };
 pub use table::{encode_route_segment, PatternIndex};
 

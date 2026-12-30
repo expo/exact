@@ -217,6 +217,9 @@ mod source_runtime_tests {
     use exact_js_ibex_compile::compile_module;
     use exact_scene::{Kind, Snapshot, Text};
 
+    #[cfg(exact_rust_sources)]
+    mod queries;
+
     const NOTES_CONTRACT: &str = r#"
 type Summary = {
   title: string,
@@ -512,9 +515,9 @@ component App:
             let (notify, wakes) = std::sync::mpsc::channel();
             let inputs = exact_android::BootInputs::default().with_linked_sources(
                 (&["articles"], |wake| {
-                    Box::new(exact_android::query_worker(wake, || {
+                    Box::new(exact_android::query_worker(wake, |_| {
                         let mut count = 0;
-                        move |source, args| {
+                        move |source, args, _| {
                             count += 1;
                             assert_eq!(source, "articles");
                             assert_eq!(
@@ -590,8 +593,8 @@ component App:
         let (notify, wakes) = std::sync::mpsc::channel();
         let inputs = exact_android::BootInputs::default().with_linked_sources(
             (&["articles"], |wake| {
-                Box::new(exact_android::query_worker(wake, || {
-                    |source, args| {
+                Box::new(exact_android::query_worker(wake, |_| {
+                    |source, args, _| {
                         assert_eq!(source, "articles");
                         let args = Value::from_bytes(args).unwrap();
                         Reply::Called(Ok(Value::from(format!("read {args:?}")).to_bytes()))
@@ -1016,101 +1019,6 @@ export function greet(seed: string): { value: string } {
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
             );
         }
-    }
-
-    #[cfg(exact_rust_sources)]
-    #[test]
-    fn linked_names_follow_plan_order_and_a_mistyped_reply_spends_only_its_call() {
-        use exact_engine_api::Verdict;
-        use exact_plan::Value;
-        let plan = contract::compile(
-            r#"component App:
-  resource a = greet() as shape string
-  resource b = farewell() as shape string
-  view:
-    text `${a} / ${b}`
-"#,
-        )
-        .unwrap()
-        .encode();
-        assert!(open_linked(&plan, &["greet", "farewell"])
-            .err()
-            .unwrap()
-            .contains("sources differ"));
-        let open = || open_linked(&plan, &["farewell", "greet"]).unwrap();
-        let stale = open().take_source_calls(1).remove(0).capability;
-        let mut session = open();
-        let [first, second]: [_; 2] = session.take_source_calls(1).try_into().unwrap();
-        assert_eq!(stale.ticket(), first.capability.ticket());
-        assert_eq!(
-            session.complete_source(&stale, Ok(Vec::new()), 2),
-            Verdict::StaleGeneration
-        );
-        let mut answer =
-            |call, value: Value| session.complete_source(call, Ok(value.to_bytes()), 2);
-        assert_eq!(
-            answer(&second.capability, Value::str("bye")),
-            Verdict::Accepted
-        );
-        assert_eq!(
-            answer(&first.capability, Value::Bool(true)),
-            Verdict::ReplyRefused
-        );
-        assert_eq!(
-            answer(&first.capability, Value::str("hi")),
-            Verdict::Consumed
-        );
-        assert!(session.take_source_cancels().is_empty());
-    }
-
-    #[cfg(exact_rust_sources)]
-    #[test]
-    fn a_page_change_revokes_a_query_queued_behind_another_read() {
-        use exact_engine_api::Reply;
-        use exact_plan::Value;
-        let plan = contract::compile(
-            r#"component App:
-  state page = 1
-  action next:
-    page = page + 1
-  resource first = read(0) as shape string
-  resource current = read(page) as shape string
-  view:
-    column:
-      text `${first} / ${current}`
-      button "Next" press=next
-"#,
-        )
-        .unwrap()
-        .encode();
-        let mut session = open_linked(&plan, &["read"]).unwrap();
-        // Hold the worker at the first wake until the owner has changed page.
-        let (notify, wakes) = std::sync::mpsc::sync_channel(0);
-        let mut pump = exact_android::query_worker(
-            std::sync::Arc::new(move || {
-                let _ = notify.send(());
-            }),
-            || {
-                let mut count = 0;
-                move |_, _| {
-                    count += 1;
-                    Reply::Called(Ok(Value::from(format!("read {count}")).to_bytes()))
-                }
-            },
-        );
-        pump(&mut session, 1);
-        session.take_and_acknowledge_delta();
-        let (button, generation) = button_id_and_gen(session.snapshot());
-        assert!(session.press(session.snapshot().header.revision, button, generation, 2));
-        for now in 3..=4 {
-            wakes
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .unwrap();
-            pump(&mut session, now);
-        }
-        session.take_and_acknowledge_delta();
-        let texts = scene_texts(session.snapshot());
-        assert!(texts.iter().any(|s| s == "read 1 / read 2"), "{texts:?}");
     }
 
     #[cfg(exact_rust_sources)]

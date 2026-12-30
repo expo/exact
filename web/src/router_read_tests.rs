@@ -257,7 +257,11 @@ component About(visitId: string):
                 "{file}\n{source}"
             );
             // The visit that owns a node is read from its frame, or from the pane that is one.
-            let frame = ["'data-route-frame':k", "node.matches('[data-route-pane]')"];
+            let frame = [
+                "'data-route-frame':k",
+                "node.matches('[data-route-pane]')",
+                "routeOwner=node=>node.closest('[data-route-pane]')",
+            ];
             assert!(frame.iter().any(|f| html.contains(f)), "{file}\n{source}");
         }
     }
@@ -671,6 +675,9 @@ fn cold_visits(rows: &str, urls: &[&str], expected: &[(usize, bool)]) {
             visit != urls.len().to_string(),
             None,
             &[],
+            false,
+            None,
+            false,
             &mut attrs,
         );
         let column = format!(r#"data-route-col="{col}""#);
@@ -884,5 +891,87 @@ press('Other');
 assert.deepEqual(lines(), ['home 0', 'home 0']);
 "#,
         );
+    }
+}
+
+/// The first button only calculates a router and must not write the focused element to browser
+/// history. A second button navigates and must write it once.
+fn preview_then_visit(actions: &str, buttons: &str) {
+    let app = format!(
+        r#"routes nav:
+  tab home "/" render=build
+  tab about "/about" render=build
+component App:
+  state title = ""
+{actions}
+  view:
+    column:
+{buttons}
+      text title
+"#
+    );
+    let script = page(&app, "/", false).replace(
+        "replaceState(){}",
+        "replaceState(state){if(state.focus)globalThis.captures++;}",
+    );
+    component_dom::run(
+        &script,
+        r#"
+const assert = require('node:assert/strict');
+globalThis.captures=0;
+document.activeElement={dataset:{k:"preview"},blur(){}};
+const [preview,visit]=buttons(root);
+preview.onclick(ev());
+assert.equal(walk(root).at(-1),'about');
+assert.equal(address.pathname,'/');
+assert.equal(captures,0);
+if(visit){
+  visit.onclick(ev());
+  assert.equal(address.pathname,'/about');
+  assert.equal(captures,1);
+}
+"#,
+    );
+}
+
+const PREVIEW: &str = r#"  action preview:
+    title = top(select(nav, "about")).name
+"#;
+const PREVIEW_AND_VISIT: &str = r#"      button "Preview" press=preview
+      button "Visit" press=visit"#;
+
+#[test]
+fn previewing_another_tab_leaves_history_to_the_navigation_write() {
+    let visit = r#"  action visit:
+    nav = go(select(nav, "about"), "/about")"#;
+    preview_then_visit(&format!("{PREVIEW}{visit}"), PREVIEW_AND_VISIT);
+}
+
+#[test]
+fn previewing_without_an_action_that_navigates_leaves_history_alone() {
+    preview_then_visit(PREVIEW, r#"      button "Preview" press=preview"#);
+}
+
+#[test]
+fn an_action_that_previews_and_navigates_saves_one_entry() {
+    let step = r#"  action step(leave: bool):
+    title = top(select(nav, "about")).name
+    if leave:
+      nav = push(nav, "/about")"#;
+    let buttons = r#"      button "Preview" press=step(false)
+      button "Visit" press=step(true)"#;
+    preview_then_visit(step, buttons);
+}
+
+#[test]
+fn a_conditional_navigation_keeps_the_direct_calls() {
+    for other in ["back(nav)", "nav"] {
+        let app = source("\"visible\"").replace(
+            "    shown = true",
+            &format!(r#"    nav = shown ? {other} : push(nav, "/about")"#),
+        );
+        let script = script(&app, "/", false);
+        assert!(script.contains("function routeMove("));
+        assert!(!script.contains("routeNext"), "{other}");
     }
 }

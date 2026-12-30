@@ -1,4 +1,5 @@
-# run: cargo test --locked -p exact-layout --lib box_children_restarts_a_text_scan_after_replacement
+# test: exact-layout lib style::tests::box_children_restarts_a_text_scan_after_replacement
+# expect: left: Some(None)
 --- a/layout/api/src/style.rs
 +++ b/layout/api/src/style.rs
 @@ -735,7 +735,7 @@

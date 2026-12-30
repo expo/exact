@@ -7,6 +7,7 @@ import AppKit
 
   /// Runs after a revision, or after a dialog opened or closed without one.
   mutating func applied(_ host: SessionView, _ revision: Revision? = nil) {
+    refreshListActions(host, revision)
     if let revision { owners.formUnion(revision.access_actions.map(\.node)) }
     guard !owners.isEmpty, let scene = host.snapshot else { return }
     var next: [UInt32: (element: NSAccessibilityProtocol, actions: [ElementAction])] = [:]

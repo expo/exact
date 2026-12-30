@@ -10,15 +10,16 @@ use crate::thermal::{start_frame, Thermal};
 use crate::view_reports::insets_entry;
 use crate::{events, FrameHandle, LaunchClock, Lifecycle, ShellCrossing};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
-use jni::objects::{Global, JClass, JObject, JString};
+use jni::objects::{Global, JClass, JObject, JString, JValue};
 use jni::strings::JNIStr;
 use jni::sys::{jboolean, jint, jlong};
-use jni::{jni_str, EnvUnowned, JavaVM, NativeMethod};
+use jni::{jni_sig, jni_str, Env, EnvUnowned, JavaVM, NativeMethod};
 use ndk::asset::AssetManager;
 use ndk_sys::AAssetManager_fromJava;
 use std::ffi::{c_void, CStr};
 use std::path::PathBuf;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 pub use crate::boundary::handlers::LaunchStatus;
 pub use jni::sys::JavaVM as RawJavaVm;
@@ -32,6 +33,8 @@ pub(crate) fn symbol(name: &CStr) -> Option<NonNull<c_void>> {
     // SAFETY: The name is terminated, and this library links the libraries it searches.
     NonNull::new(unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) })
 }
+
+pub type ShakeWanted = Arc<dyn Fn(bool) + Send + Sync>;
 
 pub struct Boot {
     pub game: Option<String>,
@@ -49,6 +52,8 @@ pub struct Boot {
     pub record: Option<RecordSink>,
     /// Optional bounded haptic queue drained by `ExactWorldSurface` (`LLP 1226.002 D3`).
     pub haptics: Option<HapticInbox>,
+    /// Starts and stops the Activity's shake recognizer. It calls the main thread.
+    pub shake: ShakeWanted,
     /// Optional session-scoped OS text shaping & glyph rasterization callbacks
     /// backed by `ExactWorldSurface` (`TextRunShaper` + `Canvas.drawGlyphs`).
     pub os_text: Option<OsTextCallbacks>,
@@ -61,6 +66,25 @@ impl Boot {
     pub fn assets(&self) -> &AssetManager {
         &self.assets
     }
+}
+
+fn shake_to(env: &Env<'_>, host: &JObject<'_>) -> Result<ShakeWanted> {
+    let vm = env.get_java_vm()?;
+    let host = env.new_weak_ref(host)?;
+    Ok(Arc::new(move |wanted| {
+        let _ = vm.attach_current_thread_for_scope(|env| -> Result<()> {
+            let Some(host) = host.upgrade_local(env)? else {
+                return Ok(());
+            };
+            env.call_method(
+                &host,
+                jni_str!("onNativeShakeWanted"),
+                jni_sig!("(Z)V"),
+                &[JValue::Bool(wanted)],
+            )?;
+            Ok(())
+        });
+    }))
 }
 
 pub trait Product {
@@ -133,6 +157,7 @@ macro_rules! adapt {
     };
     ($name:ident, mount($handler:ident)) => {
         entry!($name<P>(env, activity: JObject<'local>, game: JString<'local>, assets: JObject<'local>, files: JString<'local>) -> jlong {
+            let shake = shake_to(env, &activity)?;
             let report = report_to(env, activity)?;
             let clock = LaunchClock::for_activity();
             let (main, frame) = ShellCrossing::new().split();
@@ -152,6 +177,7 @@ macro_rules! adapt {
                     posts: PostInbox::new(),
                     record: None,
                     haptics: None,
+                    shake,
                     os_text: None,
                     #[cfg(feature = "surfaces")]
                     drawn: None,
@@ -200,6 +226,12 @@ macro_rules! adapt {
         entry!($name(_env, activity $(, $arg: $ty)?) -> () {
             let (wall, input) = activity.clock.stamps();
             activity.surface.main.$handler($edge, wall, input);
+            Ok(())
+        });
+    };
+    ($name:ident, post($handler:ident, $input:ident)) => {
+        entry!($name(_env, activity) -> () {
+            activity.surface.main.$handler(crate::Input::$input { at_ns: crate::monotonic_ns() });
             Ok(())
         });
     };

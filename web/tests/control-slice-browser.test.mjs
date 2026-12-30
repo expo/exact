@@ -8,7 +8,7 @@ const seedFailures=[];
 function once(s,a,b){const count=s.split(a).length-1;if(count!==1){seedFailures.push({anchor:a,count});throw Error('seed needs one anchor: '+a)}return s.replace(a,b)}
 beforeAll(async()=>{
  temp=mkdtempSync(resolve(tmpdir(),'exact-control-slice-'));
- const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','control_slice'],{env:{...process.env,EXACT_NATIVE_CONTROLS:temp},stdout:'inherit',stderr:'inherit'});
+ const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','control_slice::'],{env:{...process.env,EXACT_NATIVE_CONTROLS:temp},stdout:'inherit',stderr:'inherit'});
  expect(await child.exited).toBe(0);
  server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async request=>{const path=new URL(request.url).pathname;if(path==='/options')return Response.json([{id:'a'+(++optionRequests),value:'a'},{id:'b'+optionRequests,value:'b'}]);if(path==='/typing-choices')return Response.json([{name:'Choice'}]);if(path==='/leave')return new Response('<!doctype html><title>Away</title>',{headers:{'content-type':'text/html'}});if(path==='/activation.js'){if(assetGate)await assetGate;return new Response(activationCode,{headers:{'content-type':'text/javascript'}})}if(path.endsWith('.js'))return new Response(Bun.file(resolve(site,'.'+path)),{headers:{'content-type':'text/javascript'}});return new Response(html,{headers:{'content-type':'text/html'}})}});
  browser=await turnBrowser({needs:['bfcache']});
@@ -123,7 +123,7 @@ for (const mode of ['release', 'development']) {
 // editor; two fields on one slot are outside admission and publish the ordinary editor.
 const cancellations = {
  single: ['n.oninput=e=>{if(n.composing&&!e.isComposing)return finish(e);', anchor => 'n.onbeforeinput=()=>false;' + anchor],
- shared: ['n.onbeforeinput??=()=>{n._ending=false;};', () => 'n.onbeforeinput??=()=>n._ending=false;'],
+ shared: ['n.onbeforeinput??=()=>{n._ending=null;};', () => 'n.onbeforeinput??=()=>{n._ending=null;return false;};'],
 };
 for (const count of ['single', 'shared']) {
  test(`release typing-${count} detects a missing paste guard`, async () => {
@@ -198,7 +198,7 @@ for(const mode of ['release','development']){
  test(`${mode} a wrong live min fails range parity`,async()=>{await expect(page('range-base',mode,async e=>{expect(await e(`Number(document.querySelector('input').value)`)).toBe(3)},s=>once(s,'min:0,','min:2,'))).rejects.toThrow()});
 }
 for(const mode of ['release','development'])for(const kind of ['checkbox','switch','range','select'])test(`${mode} lone press on ${kind} is one click and paints the model`,()=>page('click-'+kind,mode,async(e,send)=>{const selector=kind==='select'?'select':'input';await pointer(e,send,selector,.8);if(kind==='select')await key(send,'Escape','Escape',27);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1');expect(await e(`(()=>{const n=document.querySelector('${selector}');return n.type==='checkbox'?n.checked:n.value})()`)).toBe(kind==='range'?'2':kind==='select'?'b':false);await e(`document.querySelector('${selector}').dispatchEvent(new Event('input',{bubbles:true}))`);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1')}));
-for(const mode of ['release','development'])for(const kind of ['checkbox','switch','range','select'])test(`${mode} missing click metadata fails ${kind} press delivery`,async()=>{await expect(page('click-'+kind,mode,async(e,send)=>{const selector=kind==='select'?'select':'input';await pointer(e,send,selector,.8);if(kind==='select')await key(send,'Escape','Escape',27);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1');await e(`document.querySelector('${selector}').dispatchEvent(new Event('input',{bubbles:true}))`);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1')},s=>once(s,',event:["click","Listener"]',''))).rejects.toThrow()});
+for(const mode of ['release','development'])for(const kind of ['checkbox','switch','range','select'])test(`${mode} missing click metadata fails ${kind} press delivery`,async()=>{await expect(page('click-'+kind,mode,async(e,send)=>{const selector=kind==='select'?'select':'input';await pointer(e,send,selector,.8);if(kind==='select')await key(send,'Escape','Escape',27);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1');await e(`document.querySelector('${selector}').dispatchEvent(new Event('input',{bubbles:true}))`);expect(await e(`document.querySelector('[data-testid=count]').textContent`)).toBe('1')},s=>once(s,',event:["click"]',''))).rejects.toThrow()});
 // Counts belong to the acceptance document; emitted release artifacts contain none.
 function workProbe(s,seed=''){
  if(seed==='double')s=once(s,'n.selectedIndex=i;n._shown=null;','n.selectedIndex=i;n.selectedIndex=i;n._shown=null;');

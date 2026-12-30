@@ -142,6 +142,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Value::Str(current) = columns.get(PropId::Src as u16)? else {
             return None;
         };
+        #[cfg(exact_reader_fetch)]
+        return crate::carried::reader_source(columns.as_ref(), current).ok();
+        #[cfg(not(exact_reader_fetch))]
         current.try_string().ok()
     }
 
@@ -214,7 +217,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Result<(), String> {
         if self.webview_current(session, target, resource, source) {
             let record = crate::input::frames::navigation(state, texts);
-            self.companion_event(target.node, event, Some(record))?;
+            let done = self.companion_event(target.node, event, Some(record));
+            // The host has already decided where the page goes, so no later event hears this.
+            if let Some(session) = self.session.as_mut() {
+                session.drain_named_commands("preventDefault");
+            }
+            done?;
         }
         Ok(())
     }

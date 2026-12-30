@@ -65,10 +65,10 @@ impl<T, I: SliceIndex<[T]>> IndexMut<I> for Entries<T> {
 
 /// The position table's entries are copied by a full index clone.
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct Positions(super::HashMap<super::Rc<str>, usize>);
+pub(super) struct Positions(super::FastMap<super::Rc<str>, usize>);
 
-impl From<super::HashMap<super::Rc<str>, usize>> for Positions {
-    fn from(map: super::HashMap<super::Rc<str>, usize>) -> Self {
+impl From<super::FastMap<super::Rc<str>, usize>> for Positions {
+    fn from(map: super::FastMap<super::Rc<str>, usize>) -> Self {
         Self(map)
     }
 }
@@ -79,7 +79,7 @@ impl Clone for Positions {
     }
 }
 impl Deref for Positions {
-    type Target = super::HashMap<super::Rc<str>, usize>;
+    type Target = super::FastMap<super::Rc<str>, usize>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
@@ -518,8 +518,68 @@ fn a_gap_follows_a_displayed_row_without_a_size() {
         .unwrap());
     index.set_gap(20.).unwrap();
     assert_eq!(index.prefix(3), Some(108.));
+    index.set_spacing(14., 100.).unwrap();
+    assert_eq!(index.total_height(), 242.);
+    assert!(index.range_measured(2..3));
     index.rollback();
+    assert_eq!(index.estimated_size(), 48.);
     index.set_gap(0.).unwrap();
     assert_eq!(index.total_height(), 96.);
     assert_eq!(mounted(&index), [0..1, 3..4]);
+}
+
+#[test]
+fn filtering_keeps_the_next_key_without_visiting_every_removed_row() {
+    let mut index = super::SizeIndex::new(20.).unwrap();
+    let keys: Vec<_> = (0..1024).map(|i| i.to_string()).collect();
+    index
+        .replace_key_strs(keys.iter().map(String::as_str), None)
+        .unwrap();
+    for (kept, expected) in [
+        (["850", "9", "901"], 850),
+        (["15", "30", "9"], 30),
+        (["900", "512", "15"], 512),
+    ] {
+        let mut anchor = index.capture_anchor(512. * 20., 40., false).unwrap();
+        index.arm();
+        let before = entries();
+        index
+            .replace_key_strs(kept.into_iter(), Some(&mut anchor))
+            .unwrap();
+        let visited = entries() - before;
+        assert_eq!(anchor.row, Some(expected));
+        assert!(visited < 64, "visited {visited} entries to keep three rows");
+        index.rollback();
+    }
+}
+
+#[test]
+fn replace_unique_rc_keys_reuses_rc_and_supports_lookup_push_replace_and_rollback() {
+    let mut index = super::SizeIndex::new(40.).unwrap();
+    let keys: Vec<super::Rc<str>> = (0..64).map(|i| super::Rc::from(format!("n:{i}"))).collect();
+    index
+        .replace_unique_rc_keys(keys.iter().cloned(), None)
+        .unwrap();
+    assert_eq!(index.len(), 64);
+    assert_eq!(index.total_height(), 64. * 40.);
+    // Reuses the caller's Rc<str> allocation without duplicating key strings.
+    assert!(super::Rc::ptr_eq(&index.held_key(42).unwrap(), &keys[42]));
+    assert_eq!(index.position("n:42"), Some(42));
+    // Push, pop, replace, and rollback preserve exact membership.
+    let before = index.fingerprint();
+    index.arm();
+    index.push_front(super::Rc::from("n:-1")).unwrap();
+    assert_eq!(index.position("n:-1"), Some(0));
+    assert_eq!(index.position("n:0"), Some(1));
+    index.pop(true);
+    let next: Vec<super::Rc<str>> = (32..96)
+        .map(|i| super::Rc::from(format!("n:{i}")))
+        .collect();
+    let summary = index
+        .replace_unique_rc_keys(next.iter().cloned(), None)
+        .unwrap();
+    assert_eq!(summary.survived, 32);
+    assert_eq!(index.position("n:64"), Some(32));
+    index.rollback();
+    assert_eq!(index.fingerprint(), before);
 }

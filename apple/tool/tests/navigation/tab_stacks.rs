@@ -5,6 +5,48 @@ use super::{acquire_simulator, compile_tab_bar_host, repo_root, run_on_sim, tab_
 const TAB_STACK_PROBE_SWIFT: &str = include_str!("TabStackProbe.swift");
 
 #[test]
+fn each_ipad_window_reads_its_visible_tab_presentation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let compile = |src: &str, name: &str| {
+        compile_tab_bar_host(
+            tmp.path(),
+            src,
+            super::TAB_SWITCH_PROBE_SWIFT,
+            name,
+            &["NAVIGATION", "VIEWPORT"],
+        )
+    };
+    let source = super::tab_switch_source();
+    let bin = compile(&source, "sidebars");
+    let Some(pad) = super::own_simulator::create(std::path::Path::new("xcrun"), "iPad") else {
+        eprintln!("no iPad simulator runtime; verified compilation only");
+        return;
+    };
+    let result = run_on_sim(&pad, &bin);
+    let output = String::from_utf8_lossy(&result.stdout);
+    if output.contains("TAB_SWITCH_SKIPPED") {
+        eprintln!("{output}");
+        return;
+    }
+    assert!(
+        result.status.success() && output.contains("SIDEBARS_PASSED"),
+        "{result:?}"
+    );
+    let availability = source.replace(
+        "!tabs.sidebar.isHidden",
+        "({ if #available(iOS 27, *) { return tabs.sidebar.isAvailable }; return true })()",
+    );
+    let seed = compile(&availability, "available_sidebar");
+    let result = run_on_sim(&pad, &seed);
+    assert!(
+        !result.status.success()
+            && String::from_utf8_lossy(&result.stderr)
+                .contains("hidden sidebar still shows groups"),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
     let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
@@ -465,6 +507,52 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
 }
 
 #[test]
+fn tab_layout_builds_without_owner_viewports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stubs = tmp.path().join("Stubs.swift");
+    let source = include_str!("TabBarHostStubs.swift").replace(
+        "func usesOwnerViewport(_: SessionView) -> Bool { ownerViewport }",
+        "",
+    );
+    assert!(!source.contains("usesOwnerViewport"));
+    fs::write(&stubs, source).unwrap();
+    let sdk = super::sim_sdk();
+    let target = super::sim_target();
+    for viewport in [false, true] {
+        let mut command = std::process::Command::new("xcrun");
+        command.current_dir(repo_root().join("apple/tabs")).args([
+            "swiftc",
+            "-typecheck",
+            "-sdk",
+            &sdk,
+            "-target",
+            &target,
+            "-D",
+            "NAVIGATION",
+            "-D",
+            "NATIVE_HINTS",
+        ]);
+        if viewport {
+            command.args(["-D", "VIEWPORT"]);
+        }
+        let result = command
+            .args([
+                "TabBarHost.swift",
+                "TabBarLayout.swift",
+                "TabAccessory.swift",
+            ])
+            .arg(&stubs)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[test]
 fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
     let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
@@ -535,9 +623,27 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "moves-inner-tabs",
-            "target === session ? keyboardCover(session) : 0",
-            "keyboardCover(session)",
+            "fills ? cover : 0",
+            "cover",
             "the inner tabs end at",
+        ),
+        (
+            "resizes-with-session",
+            "tbc.view.autoresizingMask = []",
+            "",
+            "times the keyboard resized the tabs",
+        ),
+        (
+            "waits-for-mount",
+            "filledHeight.map { matches(frame.height, $0) } == true",
+            "false",
+            "before the mount the page is",
+        ),
+        (
+            "waits-during-drag",
+            "(cover > 0 || underKeyboard > 0)",
+            "UIView.inheritedAnimationDuration > 0 && (cover > 0 || underKeyboard > 0)",
+            "during a drag the tabs end at",
         ),
         (
             "stretches-on-sync",
@@ -547,19 +653,31 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "forgets-hidden-tabs",
-            "for slot in slotControllers where slot !== container && slot !== split {",
-            "for slot in slotControllers where slot === container {",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers where slot === adoptedNav?.parent {",
             "beside a page a hidden tab gives up",
         ),
         (
             "forgets-tabs-beside-columns",
-            "for slot in slotControllers where slot !== container && slot !== split {",
-            "for slot in slotControllers\n        where slot !== container && session.splitColumnCount(outletNode) < 2 {",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers\n        where slot !== adoptedNav?.parent && session.splitColumnCount(outletNode) < 2 {",
             "beside columns a hidden tab gives up",
         ),
         (
+            "uses-launch-size",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers {",
+            "the incoming stack measures",
+        ),
+        (
+            "skips-outgoing-page",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers where slot !== container && slot !== adoptedNav?.parent {",
+            "before selection the old page ends at",
+        ),
+        (
             "widens-column",
-            "for slot in slotControllers where slot !== container && slot !== split {",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
             "for slot in slotControllers where slot !== container {",
             "before its tab is selected a column is as wide as",
         ),
@@ -571,7 +689,7 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "covers-page",
-            "max(0, frame.height - underKeyboard)",
+            "max(0, frame.height - covered)",
             "frame.height",
             "above the keyboard the page ends at",
         ),
@@ -580,6 +698,18 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
             "if page.window != nil {",
             "if true {",
             "animations that move a hidden tab",
+        ),
+        (
+            "omits-tab-clearance",
+            "whole.size.height += max(0, slot.bounds.maxY",
+            "whole.size.height += 0 * max(0, slot.bounds.maxY",
+            "with a route toolbar the content ends at",
+        ),
+        (
+            "counts-keyboard-twice",
+            "slot.bounds.maxY - underKeyboard - nav.view.frame.maxY",
+            "slot.bounds.maxY - nav.view.frame.maxY",
+            "with a route toolbar the content ends at",
         ),
         (
             "covers-columns",
@@ -617,10 +747,47 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
     }
 }
 
+#[test]
+fn compact_tabs_move_one_retained_stack() {
+    let probe = concat!(
+        include_str!("../../../tabs/TabPages.swift"),
+        include_str!("../../../tabs/CompactTabs.swift"),
+        include_str!("TabStackProbe.swift"),
+    );
+    check_seeded(
+        probe,
+        "COMPACT",
+        &[
+            (
+                "all",
+                "tabs.compactTabIdentifiers = filter",
+                "_ = filter",
+                "wrong compact set",
+            ),
+            (
+                "logical",
+                "destination = roots[parent]",
+                "destination = root",
+                "wrong highlight",
+            ),
+            (
+                "orphan",
+                "mountSlot(host.slotControllers[index], in: page)",
+                "_ = page",
+                "wrong History owner",
+            ),
+        ],
+    );
+}
+
 const SIDEBAR_PROBE_SWIFT: &str = concat!(
     include_str!("../../../tabs/SidebarTabs.swift"),
     include_str!("../../../tabs/InertTabs.swift"),
+    include_str!("../../../tabs/TabPages.swift"),
     include_str!("../../../tabs/SidebarSections.swift"),
+    include_str!("../../../tabs/SidebarDelegate.swift"),
+    include_str!("../../../tabs/SidebarVisibility.swift"),
+    include_str!("../../../tabs/SidebarContent.swift"),
     include_str!("SidebarProbe.swift"),
 );
 
@@ -631,6 +798,10 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
     let tmp = tempfile::tempdir().unwrap();
     let compile = |tabs: &str, probe: &str, name: &str| {
         let mut defines = vec!["NAVIGATION", "NATIVE_HINTS"];
+        if word == "COMPACT" {
+            defines.push("COMPACT");
+            defines.push("TEST_IDENTIFIERS");
+        }
         if word == "SIDEBAR" {
             defines.push("TEST_IDENTIFIERS");
         }
@@ -689,6 +860,24 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
 fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
     let seeds = [
         (
+            "painted-box",
+            "node = UInt32(exactly: scene.parent(current))",
+            "node = UInt32(exactly: scene.parent(current))\n    if let node, host.views[node] != nil { break }",
+            "mounted through painted box",
+        ),
+        (
+            "hidden-controller",
+            "view.window != nil, !view.isHidden",
+            "view.window != nil",
+            "hidden controller accepts sidebar input",
+        ),
+        (
+            "sidebar-visibility",
+            "func tabBarController(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "func ignored(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "closed sidebar kept the toolbar",
+        ),
+        (
             "wrapper",
             "return child\n}",
             "return page\n}",
@@ -744,7 +933,7 @@ fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
         ),
         (
             "old-index",
-            "currentItems.firstIndex { $0.node == nextItems[next].node }",
+            "currentItems.firstIndex { $0.sameDestination(as: nextItems[next]) }",
             "Optional(next)",
             "Stats took over the stack of another tab",
         ),
@@ -1073,4 +1262,80 @@ fn the_bar_fades_with_the_pages() {
             ),
         ],
     );
+}
+
+fn customization_probe(dir: &std::path::Path) -> std::path::PathBuf {
+    let probe = concat!(
+        include_str!("../../../tabs/SidebarTabs.swift"),
+        include_str!("../../../tabs/CustomizableTabs.swift"),
+        include_str!("CustomizationProbe.swift"),
+    );
+    compile_tab_bar_host(
+        dir,
+        &tab_bar_source(),
+        probe,
+        "custom",
+        &["NAVIGATION", "NATIVE_HINTS", "CUSTOMIZABLE_TABS"],
+    )
+}
+
+#[test]
+fn customization_uses_destination_keys_and_reserves_system_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = customization_probe(tmp.path());
+    let sim = super::own_simulator::create(std::path::Path::new("xcrun"), "iPad")
+        .expect("iPadOS 18 or later");
+    for version in ["v1", "v2"] {
+        let result = std::process::Command::new("xcrun")
+            .args(["simctl", "spawn", &sim.udid])
+            .arg(&bin)
+            .arg(version)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success()
+                && String::from_utf8_lossy(&result.stdout).contains("CUSTOMIZATION_PASSED"),
+            "{version}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[path = "../navigation_forms/observer.rs"]
+mod observer;
+
+#[test]
+#[ignore = "drags a tab in the system editor, relaunches and resets on an owned iPad"]
+fn customization_survives_an_update_and_resets_to_the_new_defaults() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = customization_probe(tmp.path());
+    let bundle = tmp.path().join("Editor.app");
+    fs::create_dir(&bundle).unwrap();
+    fs::copy(bin, bundle.join("custom")).unwrap();
+    fs::write(
+        bundle.join("Info.plist"),
+        r#"<plist version="1.0"><dict>
+      <key>CFBundleExecutable</key><string>custom</string>
+      <key>CFBundleIdentifier</key><string>org.exact.customizable</string>
+      <key>CFBundlePackageType</key><string>APPL</string>
+      <key>CFBundleVersion</key><string>1</string>
+      <key>UIDeviceFamily</key><array><integer>2</integer></array>
+      <key>UILaunchScreen</key><dict/>
+      <key>UIApplicationSceneManifest</key><dict><key>UISceneConfigurations</key><dict/></dict>
+    </dict></plist>"#,
+    )
+    .unwrap();
+    let sim = super::own_simulator::create(std::path::Path::new("xcrun"), "iPad Pro 13-inch (M5)")
+        .unwrap();
+    observer::install(&sim.udid, &bundle).unwrap();
+    let log = observer::observe(
+        &sim.udid,
+        tmp.path(),
+        include_str!("CustomizationEditor.swift"),
+        "Test Case",
+    )
+    .unwrap();
+    assert!(log
+        .lines()
+        .any(|line| line.contains("testEdit") && line.contains("passed")));
 }

@@ -4,21 +4,8 @@
 //! it, folded with the design, checked (kind, reach, range, controls),
 //! retained as any token, and listed in the IR's `components` block.
 
+use crate::folder::Folder;
 use exact_plan::Plan;
-use std::path::PathBuf;
-
-/// An app in a fresh directory: its files, `app.contract` first.
-fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-params-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for (file, text) in files {
-        let path = dir.join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-    dir.join("app.contract")
-}
 
 fn theme(plan: &Plan) -> Vec<(String, String)> {
     plan.theme
@@ -34,14 +21,11 @@ const BUTTON: &str = "component PostButton\n  props\n    label: string\n  params
 #[test]
 fn a_param_is_a_token_its_component_owns() {
     let root = "use PostButton as Btn from \"./post.contract\"\n\ncomponent App\n  view\n    column\n      Btn(label=\"One\")\n      Btn(label=\"Two\")\n";
-    let path = app(
-        "owned",
-        &[
-            ("app.contract", root),
-            ("post.contract", BUTTON),
-            ("app.forma", DESIGN),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.contract", root),
+        ("post.contract", BUTTON),
+        ("app.forma", DESIGN),
+    ]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let rows = theme(&plan);
     // One token a param, by the declaring file's identity, the import's
@@ -105,14 +89,11 @@ fn a_short_name_two_components_share_is_ambiguous() {
     let root = "use Card from \"./a.contract\"\nuse Card as Other from \"./b/c.contract\"\n\ncomponent App\n  view\n    column\n      Card()\n      Other()\n";
     let a = card("a");
     let b = card("b");
-    let path = app(
-        "ambiguous",
-        &[
-            ("app.contract", root),
-            ("a.contract", &a),
-            ("b/c.contract", &b),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.contract", root),
+        ("a.contract", &a),
+        ("b/c.contract", &b),
+    ]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let params = contract::forma_params::params_of(&path);
     assert_eq!(params.tokens.len(), 2);
@@ -139,11 +120,11 @@ fn a_short_name_two_components_share_is_ambiguous() {
 
 #[test]
 fn a_param_that_would_not_hold_is_refused_named_in_full() {
-    let refused = |name: &str, params: &str, row: &str, design: &str| {
+    let refused = |params: &str, row: &str, design: &str| {
         let src = format!(
             "component App\n  params\n{params}  view\n    column {row}\n      text \"x\"\n"
         );
-        let path = app(name, &[("app.contract", &src), ("app.forma", design)]);
+        let path = Folder::app(&[("app.contract", &src), ("app.forma", design)]);
         let e = contract::compile_path(&path).unwrap_err();
         assert!(
             !e.message.contains("param.f"),
@@ -152,35 +133,27 @@ fn a_param_that_would_not_hold_is_refused_named_in_full() {
         );
         (e.id, e.message)
     };
-    let (id, m) = refused("unused", "    lonely: length = \"4px\"\n", "", DESIGN);
+    let (id, m) = refused("    lonely: length = \"4px\"\n", "", DESIGN);
     assert_eq!(id, "forma-param-unused");
     assert!(
         m.contains("app.contract#App.lonely") && m.contains("a state part's row"),
         "{m}"
     );
-    let (id, _) = refused(
-        "unknown",
-        "    a: length = \"4px\"\n",
-        "padding=\"param.b\"",
-        DESIGN,
-    );
+    let (id, _) = refused("    a: length = \"4px\"\n", "padding=\"param.b\"", DESIGN);
     assert_eq!(id, "forma-param-unknown");
     let (id, _) = refused(
-        "kind",
         "    a: colour = \"#fff\"\n",
         "background-color=\"param.a\"",
         DESIGN,
     );
     assert_eq!(id, "forma-param-kind");
     let (id, _) = refused(
-        "rowkind",
         "    a: length = \"4px\"\n",
         "background-color=\"param.a\"",
         DESIGN,
     );
     assert_eq!(id, "forma-kind");
     let (id, _) = refused(
-        "rem",
         "    a: length = \"1rem\"  range=\"0..40\"\n",
         "padding=\"param.a\"",
         DESIGN,
@@ -189,7 +162,6 @@ fn a_param_that_would_not_hold_is_refused_named_in_full() {
     // The default, folded for every tuple, inside its range: `space.row` is
     // 30px when compact.
     let (id, m) = refused(
-        "range",
         "    a: length = \"space.row\"  range=\"0..20\"\n",
         "padding=\"param.a\"",
         DESIGN,
@@ -197,21 +169,18 @@ fn a_param_that_would_not_hold_is_refused_named_in_full() {
     assert_eq!(id, "forma-param-range");
     assert!(m.contains("30px"), "{m}");
     let (id, _) = refused(
-        "control",
         "    a: number = \"0.5\"  control=\"color\"\n",
         "opacity=\"param.a\"",
         DESIGN,
     );
     assert_eq!(id, "forma-param-control");
     let (id, _) = refused(
-        "select",
         "    a: length = \"4px\"  control=\"select\"\n",
         "padding=\"param.a\"",
         DESIGN,
     );
     assert_eq!(id, "forma-param-control");
     let (id, m) = refused(
-        "options",
         "    a: length = \"4px\"  control=\"select\"  options=\"radius.md|accent.fill\"\n",
         "padding=\"param.a\"",
         DESIGN,
@@ -222,21 +191,18 @@ fn a_param_that_would_not_hold_is_refused_named_in_full() {
         "{m}"
     );
     let (id, _) = refused(
-        "priority",
         "    a: length = \"4px\"  priority=4\n",
         "padding=\"param.a\"",
         DESIGN,
     );
     assert_eq!(id, "forma-param-priority");
     let (id, _) = refused(
-        "step",
         "    a: length = \"4px\"  step=0\n",
         "padding=\"param.a\"",
         DESIGN,
     );
     assert_eq!(id, "forma-param-step");
     let (id, _) = refused(
-        "name",
         "    a: length = \"4px\"\n",
         "padding=\"param.a\"",
         "forma t\n\ntheme\n  param.x = 4px\n",
@@ -244,10 +210,7 @@ fn a_param_that_would_not_hold_is_refused_named_in_full() {
     assert_eq!(id, "forma-param-name");
     // A select's options of its kind are accepted.
     let src = "component App\n  params\n    a: length = \"radius.md\"  control=\"select\"  options=\"radius.md|space.row\"\n  view\n    column padding=\"param.a\"\n      text \"x\"\n";
-    let path = app(
-        "options-ok",
-        &[("app.contract", src), ("app.forma", DESIGN)],
-    );
+    let path = Folder::app(&[("app.contract", src), ("app.forma", DESIGN)]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
 }
 

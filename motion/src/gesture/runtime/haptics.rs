@@ -1,6 +1,6 @@
-//! The cues of a drag, and a swipe that takes another choice of cues while it is held.
+//! The cues of a drag and changes to a swipe while it is held.
 use super::{GestureRuntime, RegisteredProgram, SwipeHaptic};
-use crate::gesture::dsl::{parse_clauses, GestureClause, GestureDsl};
+use crate::gesture::dsl::{parse_clauses, GestureClause};
 use crate::gesture::program::{
     CrossingDirection, GestureProgram, GestureProgramEvent, HapticCue, HapticThreshold, ReleaseRule,
 };
@@ -105,10 +105,8 @@ impl SchmittTracker {
 }
 
 impl GestureRuntime {
-    /// Give the swipes of `node`, registered from `from`, the cues of `to`. Returns `false` and
-    /// changes nothing when the two declarations differ in more than the cues of a swipe.
-    ///
-    /// A held swipe goes on, and only what it crosses from here on plays a cue.
+    /// Update swipes without releasing a contact. Return false before changing anything if
+    /// the recognizers must change or the new swipe excludes the held direction.
     pub fn retune(&mut self, node: u64, from: &str, to: &str) -> bool {
         self.retune_with_default(node, from, to, SwipeHaptic::Outward)
     }
@@ -121,55 +119,94 @@ impl GestureRuntime {
         to: &str,
         default: SwipeHaptic,
     ) -> bool {
+        self.retune_at_width(node, from, to, default, None)
+    }
+
+    /// A host that kept the width locally can send it with the change instead of at touch-down.
+    pub fn retune_at_width(
+        &mut self,
+        node: u64,
+        from: &str,
+        to: &str,
+        default: SwipeHaptic,
+        contact_width: Option<f64>,
+    ) -> bool {
         let (Ok(from), Ok(to)) = (parse_clauses(from, default), parse_clauses(to, default)) else {
             return false;
         };
-        if without_swipe_cues(from) != without_swipe_cues(to.clone()) {
+        if from.relations != to.relations || from.clauses.len() != to.clauses.len() {
             return false;
         }
-        let mut cues = to.clauses.into_iter().filter_map(|clause| match clause {
-            GestureClause::Program(program) => swipe_cues(program),
-            GestureClause::Recognizer { .. } => None,
+        // The programs of one declaration are registered in clause order. Check the
+        // whole declaration before changing the first swipe.
+        let mut registered = super::programs_on(&self.by_gesture, node).filter_map(|&pid| {
+            match &self.programs[&pid] {
+                RegisteredProgram::Single {
+                    program,
+                    active,
+                    width,
+                    ..
+                } if program.is_swipe() => Some((pid, active, *width)),
+                _ => None,
+            }
         });
-        // Programs stand in the order of their clauses.
-        for registered in self.programs.values_mut() {
-            let RegisteredProgram::Single { program, .. } = registered else {
-                continue;
+        let mut updates = Vec::new();
+        for (old, new) in from.clauses.into_iter().zip(to.clauses) {
+            use GestureClause::Program;
+            use GestureProgram::Single;
+            let (old, mut next) = match (old, new) {
+                (Program(Single(a)), Program(Single(b))) if a.is_swipe() && b.is_swipe() => (a, b),
+                (a, b) if a == b => continue,
+                _ => return false,
             };
-            if program.node != node
-                || !matches!(program.release, ReleaseRule::CommitThreshold { .. })
-            {
-                continue;
+            let Some((pid, active, width)) = registered.next() else {
+                return false;
+            };
+            if old.scroll != next.scroll {
+                return false;
             }
-            // The distance stays: a knee in percent has measured its element.
-            for (kept, new) in program
-                .haptics
-                .iter_mut()
-                .zip(cues.next().into_iter().flatten())
-            {
-                (kept.kind, kept.direction) = (new.kind, new.direction);
+            if let Some(hold) = active {
+                // A one-way swipe can already be stretched the other way.
+                let allows = |rule: &ReleaseRule| {
+                    matches!(rule, ReleaseRule::CommitThreshold { direction, .. }
+                        if direction.commits(hold.last_presented_scalar, 0.))
+                };
+                if allows(&old.release) && !allows(&next.release) {
+                    return false;
+                }
             }
+            next.node = node;
+            next.measure(contact_width.unwrap_or(width));
+            updates.push((pid, next));
+        }
+        for (pid, next) in updates {
+            let Some(RegisteredProgram::Single {
+                gesture_id,
+                program,
+                active,
+                ..
+            }) = self.programs.get_mut(&pid)
+            else {
+                unreachable!()
+            };
+            if let Some(hold) = active {
+                let x = hold.last_presented_scalar;
+                if next.bounds != program.bounds {
+                    let caught = self
+                        .swiped
+                        .get(&node)
+                        .map_or(0., |[_, origin]| hold.caught_value.x - origin);
+                    hold.began_input = self.arena.pan_translation(*gesture_id);
+                    hold.caught_scalar = x;
+                    (hold.origin_scalar, hold.dyn_clamp_min, hold.dyn_clamp_max) =
+                        next.hold_origin(x, caught);
+                }
+                if next.haptics != program.haptics {
+                    hold.haptics = SchmittTracker::new(&next.haptics, x);
+                }
+            }
+            *program = next;
         }
         true
     }
-}
-
-fn swipe_cues(program: GestureProgram) -> Option<Vec<HapticThreshold>> {
-    match program {
-        GestureProgram::Single(p) if matches!(p.release, ReleaseRule::CommitThreshold { .. }) => {
-            Some(p.haptics)
-        }
-        _ => None,
-    }
-}
-
-fn without_swipe_cues(mut dsl: GestureDsl) -> GestureDsl {
-    for clause in &mut dsl.clauses {
-        if let GestureClause::Program(GestureProgram::Single(p)) = clause {
-            if matches!(p.release, ReleaseRule::CommitThreshold { .. }) {
-                p.haptics.clear();
-            }
-        }
-    }
-    dsl
 }

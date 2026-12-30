@@ -1,0 +1,17 @@
+component App:
+  state mode = 0
+  state result = ""
+  action set(n: number):
+    mode = n
+  action note(mark: string):
+    result = result + mark
+  view:
+    column:
+      box testId="card" width=320 height=100:
+        gesture=(mode == 0 ? "swipe(both, knee=64)" : mode == 1 ? "swipe(both, knee=40)" : "swipe(left, knee=40)")
+        swipeleft=note("L") swiperight=note("R")
+        text "Drag"
+      button "Shorten" press=set(1) testId="short"
+      button "Left only" press=set(2) testId="left"
+      button "Reset" press=set(0) testId="reset"
+      text result testId="result"

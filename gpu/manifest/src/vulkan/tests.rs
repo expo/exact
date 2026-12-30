@@ -149,6 +149,7 @@ fn f16_spirv_capabilities_are_admitted_and_detected() {
         a.modules[0].extend([2 << 16 | 17, cap]);
         a.manifest_sha256 = a.digest();
         a.verify().expect("f16 capability admitted");
+        assert_eq!(spirv_uses_half_buffers(&a.modules[0]), cap != 9);
         assert!(a.requires_shader_f16(), "cap {cap} must be detected");
     }
 }

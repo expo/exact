@@ -1,5 +1,6 @@
 //! A pan on content that scrolls, and a pan that is turned off while a finger holds it.
 
+#[cfg(exact_native)]
 use super::*;
 
 #[cfg(exact_native)]

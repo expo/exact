@@ -478,6 +478,25 @@ fn the_guide_reads_an_amount_of_money_as_one_sum_or_refuses_it() {
 }
 
 #[test]
+fn the_guide_formats_a_markdown_draft_with_a_toolbar() {
+    let guide = include_str!("../../../docs/site/pages/controls.md");
+    let (_, section) = guide
+        .split_once("### Format a Markdown draft with a toolbar\n")
+        .expect("toolbar section");
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Draft","app":{"name":"Draft","id":"org.example.draft"}}"#,
+        ),
+        ("app.contract", block(section, "contract")),
+    ]);
+    for host in ["web", "linux"] {
+        let out = exact_cli::run(&["check".into(), host.into(), "--strict".into()], &app.0);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn the_controls_guide_lists_the_set_roles_that_ios_refuses() {
     let guide = include_str!("../../../docs/site/pages/controls.md");
     let (_, table) = guide.split_once("| Roles | Refused on |\n").unwrap();
@@ -502,6 +521,9 @@ fn the_controls_guide_lists_the_set_roles_that_ios_refuses() {
         ("option", false, vec![button("option"), row("option")]),
         ("treeitem", false, vec![button("treeitem"), row("treeitem")]),
         ("listbox", false, vec![group]),
+        ("gridcell", false, vec![button("gridcell")]),
+        ("columnheader", true, vec![button("columnheader")]),
+        ("rowheader", true, vec![button("rowheader")]),
     ] {
         let named = refused.iter().any(|row| row.contains(&format!("`{role}`")));
         assert_eq!(named, listed, "{role}");

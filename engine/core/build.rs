@@ -8,6 +8,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 mod product;
 
 fn main() {
+    product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
     println!(
         "cargo:rustc-env=EXACT_BUTTON_SPINNER={}",
         exact_schema::BUTTON_SPINNER
@@ -76,6 +77,10 @@ fn main() {
         _ => panic!("heading weight must be numeric or unset"),
     });
     let [ios, mac] = [Ios, Mac].map(metrics::column_index);
+    let body = exact_schema::TEXT_STYLES
+        .iter()
+        .position(|row| row.name == "body")
+        .unwrap();
     let (w, h) = metrics::BUTTON_DEFAULT_SIZE;
     let button = [(w * 64.) as i32, (h * 64.) as i32];
     let to_u = |v: f32| (v * 64. + 0.5) as i32;
@@ -111,6 +116,8 @@ fn main() {
 const IOS_COLUMN: usize = {ios};
 #[cfg(all(target_vendor = \"apple\", not(exact_no_system_spacing)))]
 const MAC_COLUMN: usize = {mac};
+#[cfg(all(target_vendor = \"apple\", not(exact_no_system_spacing), not(exact_host_appkit)))]
+const BODY_PITCHES: [f32; BODY_COUNT] = ROWS[{body}].ios_pitches;
 pub(crate) const BUTTON_SIZE: [i32; 2] = {button:?};
 pub(crate) const CONTROL_SIZES: [[i32; 2]; 10] = {controls:?};
 pub(crate) const INSET_SHADES: [(u32, u32); 4] = {shades:?};

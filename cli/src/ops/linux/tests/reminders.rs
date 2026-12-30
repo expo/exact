@@ -53,6 +53,46 @@ fn seeded_collection_reminder_can_handle_external_navigation() {
     assert!(reason.contains("Navigate"), "{reason}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn seeded_an_app_that_hears_reminder_clicks_starts_from_the_desktop() {
+    let hearing = COLLECTION_REMINDER
+        .replace(
+            "use scheduleLocal as post",
+            "use notificationclick, NotificationEvent, scheduleLocal as post",
+        )
+        .replace(", tapUrl=path(\"note\", \"42\")", "")
+        .replace(
+            "follow(url: string):\n    nav = go(nav, url)",
+            "hear(e: NotificationEvent):\n    nav = go(nav, path(\"note\", e.id))",
+        )
+        .replace("navigate=follow", "notificationclick=hear");
+    let silent = hearing.replace(" notificationclick=hear", "");
+    for (source, starts) in [(hearing, true), (silent, false)] {
+        let dir = reminder_app();
+        let root = dir.path();
+        std::fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = compile(root, false, None).unwrap();
+        assert_eq!(app.provider(&plan), api::Provider::Providers);
+        let depends = super::super::debian_dependencies(&app, &plan, false);
+        assert_eq!(depends.contains("xdg-desktop-portal (>= 1.20)"), starts);
+        for file in ["app", "app.exact"] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        let package = super::super::debian(root, &app, "1", &depends, &plan).unwrap();
+        let list = std::process::Command::new("dpkg-deb")
+            .arg("--contents")
+            .arg(package)
+            .output()
+            .unwrap();
+        let service = "/usr/share/dbus-1/services/org.example.notes.service";
+        assert_eq!(
+            String::from_utf8_lossy(&list.stdout).contains(service),
+            starts
+        );
+    }
+}
+
 #[test]
 fn seeded_collection_reminder_checks_menus_and_shortcuts() {
     let with = |control: &str| {
@@ -174,10 +214,6 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
                 "commands",
                 source.replace("press=remind", "press=remind title=\"Post\""),
             ),
-            (
-                "copyText",
-                source.replace("  action remind:", "  action remind:\n    copyText(\"42\")"),
-            ),
             ("exactPage", source.replace("component Notes:", page)),
             ("network", source.replace("component Notes:", network)),
         ] {
@@ -191,14 +227,14 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
                 "{lock} with {part} gave {reason:?}"
             );
         }
-        // A press reads the clipboard beside a reminder.
+        // A press copies a text and reads the clipboard beside a reminder.
         fs::write(
             root.join("app.json"),
             r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","@exact/notifications"],"grants":["notifications.deliver","clipboard.read","clipboard.write"]}"#,
         )
         .unwrap();
         let reading = source
-            .replace("component Notes:", "component Notes:\n  mutation pasted as shape ClipboardText\n  action paste:\n    send pasted = readText()")
+            .replace("component Notes:", "component Notes:\n  mutation pasted as shape ClipboardText\n  action paste:\n    copyText(\"42\")\n    send pasted = readText()")
             .replace("button \"Remind\"", "button \"Paste\" press=paste\n      button \"Remind\"");
         let reading = format!("use readText, ClipboardText from \"@exact/clipboard\"\n{reading}");
         if !script || exact_js_ts_build::Tools::resolve().is_ok() {

@@ -859,9 +859,8 @@ fn an_item_over_rows_as_high_as_their_content_grows_the_flexible_one() {
 }
 
 /// An item across flexible columns shares its least width among them by their factors (CSS Grid 2
-/// §12.5), however wide another item makes one of them. The boxes are Chromium's: Firefox lets
-/// the grid keep its width. Factors that sum to less than 1 share only that part of it and leave
-/// the rest to the columns alike, which neither browser does.
+/// §12.5), however wide another item makes one of them, and also where these sum to less than 1.
+/// The boxes are Chromium's: Firefox lets the grid keep its width.
 #[test]
 fn an_item_across_flexible_columns_shares_its_least_width_by_their_factors() {
     use GridTrackSize::{Auto, Fr};
@@ -877,7 +876,7 @@ fn an_item_across_flexible_columns_shares_its_least_width_by_their_factors() {
         (vec![Fr(1.), Fr(2.)], [third, third, 60.]),
         (vec![Fr(1.), Fr(2.), Auto], [third, third, 60.]),
         (vec![Fr(1.), Fr(2.), Fr(1.)], [third; 3]),
-        (vec![Fr(0.2), Fr(0.4)], [48. + 1. / 64.; 3]),
+        (vec![Fr(0.2), Fr(0.4)], [third; 3]),
         (vec![Fr(2.), Fr(1.)], [40., 51., 60.]),
         (vec![Fr(1.), Fr(1.)], [40., 51., 60.]),
     ];
@@ -900,21 +899,50 @@ fn an_item_across_flexible_columns_shares_its_least_width_by_their_factors() {
         }
     }
 
-    // The columns have 20px and 40px of these 100px, but the shares of 60px are 24px and 36px. The
-    // factor 0.2 is rounded, which moves a unit.
+    // The second column takes 2/3 of 32px, which is more than half of the 40px that are left.
     let mut grid = style(Display::Grid);
-    grid.size[0] = px(100.);
-    grid.grid.columns = vec![Fr(0.2), Fr(0.4)];
-    let items = vec![item([1, 3], 60.), item([1, 2], 0.), item([2, 3], 0.)];
+    grid.size[0] = px(240.);
+    grid.grid.columns = vec![Fr(0.25), Fr(0.5), Auto];
+    let items = vec![item([1, 2], 200.), item([1, 3], 32.), item([2, 3], 0.)];
+    let second = 1366. / 64.;
     assert_boxes(
         node(grid, items),
         &[
-            [0., 0., 100., 20.],
-            [0., 0., 60., 10.],
-            [0., 10., 24. - 1. / 64., 10.],
-            [24. - 1. / 64., 10., 36. + 1. / 64., 10.],
+            [0., 0., 240., 30.],
+            [0., 0., 200., 10.],
+            [0., 10., 200. + second, 10.],
+            [200., 20., second, 10.],
         ],
     );
+
+    let rows = [
+        ([0.5, 0.], [120., 0.]),
+        ([0.25, 0.5], [40., 80.]),
+        ([0., 0.], [60., 60.]),
+    ];
+    for (factors, [first, second]) in rows {
+        let mut grid = style(Display::Grid);
+        grid.grid.columns = vec![GridTrackSize::Length(px(50.)); 2];
+        grid.grid.rows = factors.map(Fr).to_vec();
+        let mut tall = style(Display::Block);
+        tall.grid_item.placement[1] = [GridLine::Span(2), GridLine::Auto];
+        tall.size[1] = px(120.);
+        let beside = |row| {
+            let mut beside = style(Display::Block);
+            beside.grid_item.placement =
+                [2, row].map(|line| [GridLine::Line(line), GridLine::Auto]);
+            node(beside, vec![])
+        };
+        assert_boxes(
+            node(grid, vec![node(tall, vec![]), beside(1), beside(2)]),
+            &[
+                [0., 0., 320., 120.],
+                [0., 0., 50., 120.],
+                [50., 0., 50., first],
+                [50., first, 50., second],
+            ],
+        );
+    }
 }
 
 /// An item can need all that the columns have, so that a share is as wide as its column. The

@@ -22,17 +22,41 @@ mod interface;
 pub(super) mod tests;
 
 impl Package {
-    /// `file` is beside the program. No other folder can supply it. `window` finds the app's
-    /// window, for a provider that asks for it.
+    /// `file` names a library beside the program or its verified absolute cache path.
+    /// `window` finds the app's window for a provider that asks for it.
     pub fn library(
         bytes: &[u8],
-        file: &str,
+        file: impl AsRef<Path>,
         build: u64,
         window: Option<extern "C" fn() -> *mut c_void>,
     ) -> Result<Self, String> {
-        let program = std::env::current_exe().map_err(|e| e.to_string())?;
-        let path = program.with_file_name(file);
-        Self::linked(bytes, move || Box::new(Library::new(path, build, window)))
+        let file = file.as_ref();
+        let path = if file.is_absolute() {
+            file.to_owned()
+        } else {
+            std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name(file)
+        };
+        let library = Some((path.clone(), build));
+        let open = move || Box::new(Library::new(path, build, window)) as _;
+        Ok(Self {
+            library,
+            ..Self::linked(bytes, open)?
+        })
+    }
+
+    /// The same for a library without a decoder, which no picture then loads.
+    pub fn library_without_decoder(
+        bytes: &[u8],
+        file: impl AsRef<Path>,
+        build: u64,
+        window: Option<extern "C" fn() -> *mut c_void>,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            library: None,
+            ..Self::library(bytes, file, build, window)?
+        })
     }
 }
 
@@ -62,24 +86,44 @@ impl Service for Library {
         args: &Fields,
     ) -> Result<Json, String> {
         if self.module.is_none() {
-            let entry = entry(&self.path).map_err(|reason| {
-                format!(
-                    "{} did not load. Install the app again. ({reason})",
-                    self.path.display()
-                )
-            })?;
-            // SAFETY: this is the entry of a module's library.
-            let module = unsafe { Module::open(entry(), self.build) };
-            let refused = || {
-                format!(
-                    "{} belongs to another build of the app. Open the app again, or install it again.",
-                    self.path.display()
-                )
-            };
-            self.module = Some(module.ok_or_else(refused)?);
+            let interface = load(&self.path)?;
+            // SAFETY: a module's library gave this interface.
+            let module = unsafe { Module::open(interface, self.build) };
+            self.module = Some(module.ok_or_else(|| refused(&self.path))?);
         }
         let module = self.module.as_mut().ok_or("the module is not open")?;
         module.call(context, operation, args, self.window)
+    }
+}
+
+fn load(path: &Path) -> Result<*const Interface, String> {
+    let entry = entry(path).map_err(|reason| {
+        format!(
+            "{} did not load. Install the app again. ({reason})",
+            path.display()
+        )
+    })?;
+    // SAFETY: this is the entry of a module's library.
+    Ok(unsafe { entry() })
+}
+
+fn refused(path: &Path) -> String {
+    format!(
+        "{} belongs to another build of the app. Open the app again, or install it again.",
+        path.display()
+    )
+}
+
+/// The interface, unless its library is of another version or `build`.
+///
+/// # Safety
+/// `interface` leads to the interface of a library, in any version.
+unsafe fn checked(interface: *const Interface, build: u64) -> Option<&'static Interface> {
+    unsafe {
+        let same = !interface.is_null()
+            && (&raw const (*interface).version).read() == VERSION
+            && (*interface).build == build;
+        same.then(|| &*interface)
     }
 }
 
@@ -99,13 +143,7 @@ impl Module {
     /// `interface` leads to the interface of a library, in any version.
     unsafe fn open(interface: *const Interface, build: u64) -> Option<Self> {
         unsafe {
-            if interface.is_null()
-                || (&raw const (*interface).version).read() != VERSION
-                || (*interface).build != build
-            {
-                return None;
-            }
-            let interface = &*interface;
+            let interface = checked(interface, build)?;
             let provider = (interface.open)();
             Some(Self {
                 interface,
@@ -315,5 +353,134 @@ fn entry(path: &Path) -> Result<Entry, String> {
             return Err(Error::last_os_error().to_string());
         }
         Ok(std::mem::transmute::<*mut c_void, Entry>(entry))
+    }
+}
+
+#[cfg(feature = "provider-images")]
+use interface::Decode;
+
+/// The decoder in a module's library. A page can need it before it calls the module, so the
+/// first picture loads the library too, without opening the provider.
+#[cfg(feature = "provider-images")]
+pub(super) struct Decoder {
+    library: (PathBuf, u64),
+    decode: std::sync::OnceLock<Option<Decode>>,
+}
+
+#[cfg(feature = "provider-images")]
+impl Decoder {
+    pub fn new(library: (PathBuf, u64)) -> Self {
+        Self {
+            library,
+            decode: Default::default(),
+        }
+    }
+
+    /// After a failure the next picture tries again.
+    fn get(&self) -> Result<Option<Decode>, String> {
+        if let Some(decode) = self.decode.get() {
+            return Ok(*decode);
+        }
+        let (path, build) = &self.library;
+        // SAFETY: a module's library gave this interface.
+        let interface = unsafe { checked(load(path)?, *build) };
+        let decode = interface.ok_or_else(|| refused(path))?.decode;
+        Ok(*self.decode.get_or_init(|| decode))
+    }
+}
+
+#[cfg(feature = "provider-images")]
+impl super::Services {
+    #[cfg(feature = "providers")]
+    pub(crate) fn install_decoders(&self, images: &mut exact_linux_api::Images) {
+        let Some(files) = &mut images.folder else {
+            return;
+        };
+        self.add_decoders(&mut files.decoders, |_| true);
+    }
+
+    /// The image worker borrows each decoder only while the session owns its module.
+    pub fn add_decoders(
+        &self,
+        decoders: &mut std::collections::BTreeMap<String, exact_linux_api::providers::Decoder>,
+        selected: impl Fn(&str) -> bool,
+    ) {
+        for export in self.gate.exports.values() {
+            let Ok(slug) = exact_module_schema::local::slug(&export.package) else {
+                continue;
+            };
+            if !selected(slug) {
+                continue;
+            }
+            let Some(decoder) = &export.decoder else {
+                continue;
+            };
+            decoders.entry(slug.into()).or_insert_with(|| {
+                let decoder = Arc::downgrade(decoder);
+                Arc::new(move |bytes, cover| match decoder.upgrade()?.get() {
+                    Ok(decode) => picture(decode?, bytes, cover),
+                    Err(reason) => Some(Err(reason)),
+                })
+            });
+        }
+    }
+}
+
+#[cfg(feature = "provider-images")]
+fn picture(
+    decode: Decode,
+    bytes: &[u8],
+    cover: (u32, u32),
+) -> Option<Result<(exact_linux_api::Raster, (u32, u32)), String>> {
+    use exact_linux_api::{own_dimensions, Raster};
+    type Answer = Option<Result<(Raster, (u32, u32)), String>>;
+    unsafe extern "C" fn give(
+        owner: *mut c_void,
+        w: u32,
+        h: u32,
+        width: u32,
+        height: u32,
+        rgba: *const u8,
+        len: usize,
+    ) {
+        let pixels = || {
+            own_dimensions(w, h)?;
+            own_dimensions(width, height)?;
+            if width > w || height > h || len != (width * height * 4) as usize {
+                return Err("the module returned the wrong size for its picture".into());
+            }
+            // SAFETY: the module lends its Vec only until give returns.
+            let rgba = unsafe { std::slice::from_raw_parts(rgba, len) }.to_vec();
+            Ok((
+                Raster {
+                    width,
+                    height,
+                    rgba,
+                },
+                (w, h),
+            ))
+        };
+        unsafe { *owner.cast::<Answer>() = Some(pixels()) };
+    }
+    unsafe extern "C" fn refuse(owner: *mut c_void, reason: Text) {
+        // SAFETY: the module lends the reason only until refuse returns.
+        unsafe { *owner.cast::<Answer>() = Some(Err(reason.get().into())) };
+    }
+    let mut answer: Answer = None;
+    // SAFETY: both the input and the answer live across the synchronous call.
+    if unsafe {
+        decode(
+            bytes.as_ptr(),
+            bytes.len(),
+            cover.0,
+            cover.1,
+            (&raw mut answer).cast(),
+            give,
+            refuse,
+        )
+    } {
+        answer
+    } else {
+        Some(Err("the decoder of the module panicked".into()))
     }
 }

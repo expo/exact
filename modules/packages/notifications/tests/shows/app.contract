@@ -1,0 +1,11 @@
+use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action receive(e: NotificationEvent):
+    heard = `${heard}${e.id}${e.title}${e.body}${e.action}${e.reply}${e.data}`
+  action post:
+    scheduleLocal(id="gate", title="Visitor", at=1800000000000)
+  view:
+    column notificationshow=receive:
+      text heard
+      button "Post" press=post

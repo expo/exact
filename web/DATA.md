@@ -86,6 +86,8 @@ On account pages, avoid the name `then` for trusted sources. JavaScript calls th
 
 Avoid background work that outlives a named `app.ts` call. Named exports have no cleanup hook. If a source needs one, return a `destroy()` method from `implementation()` in `modules/web/index.mjs`. Use it to clear timers, unregister listeners, terminate workers and abort pending work when Exact retires the instance.
 
+To keep a client with sockets and timers between calls, name its sources in [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-the-web). A navigation reset then ends the client.
+
 ```ts
 export async function queueNote(text: string) {
   const { fs } = import.meta.storage
@@ -98,7 +100,7 @@ export async function queueNote(text: string) {
 
 Use one filename directly under `fs.directories.data` or `fs.directories.cache`. Both directories persist across reloads. To read an attachment, call `await fs.readFile(path)` for an `ArrayBuffer`. A missing file rejects with `NotFoundError`. Use `readdir(directory)` for sorted names and `rm(path)` to remove a file.
 
-`writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts a `Blob` (including a picked `File`), `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
+`writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts a `Blob` (including a picked `File`), `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted, and a private window drops its files when it closes. If a write fails, the call rejects. Catch the error in `pickFiles` to tell the person, because no change event follows a `pickFiles` that throws. Keep credentials out of them.
 
 To upload a file in parts, save the `File` directly in `pickFiles`. This example keeps one file. Give each upload its own path if several can run at once.
 
@@ -127,6 +129,91 @@ Call `sendPart` from a mutation. The browser sends bytes from `start` up to but 
 
 The web import supports file uploads and returns a browser `Response`. It sends no cookies. Grant `net.fetch self` for the page origin or name an exact HTTP or HTTPS origin per line. The browser follows redirects and replays the part on 307 and 308. Exact checks the initial and final origins. Use a trusted endpoint because the browser can send the body before Exact sees the final URL.
 
+#### Send the parts from Rust
+
+A [Rust data crate](../docs/site/pages/rust-data.md) can answer sources in the same app. Keep `"modules": ["app-sources"]` in `app.json`, name the crate with `"rust": {"module": {"package": "upload-logic"}}` and put it in `logic/`. The sources that `app.ts` exports by name stay in TypeScript, and the crate answers the others. The build refuses `export *` in `app.ts` then, because it hides the names. It compiles the crate to a WebAssembly module. The page loads it at the first call to a Rust source and runs it in a worker, so a slow source leaves the page responsive.
+
+`app.ts` keeps `pickFiles`, which needs the browser, and the `grants` for both languages:
+
+```ts
+export const grants = "net.fetch self\nfs.read app:/data/clip"
+
+export async function pickFiles(files: File[]) {
+  const path = "app:/data/clip"
+  const [file] = files
+  if (!file) return []
+  await import.meta.storage.fs.writeFile(path, file)
+  return [{path, name: file.name, type: file.type, size: file.size}]
+}
+```
+
+`logic/Cargo.toml` takes two crates from a clone of the Exact repository, here beside the app:
+
+```toml
+[package]
+name = "upload-logic"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+exact-data-seam = { path = "../../exact/data/seam" }
+exact-logic-abi = { path = "../../exact/logic/abi" }
+```
+
+`logic/src/lib.rs` returns the request from `answer` and reads the reply in `parse`:
+
+```rust
+use exact_data_seam::{Answer, DataError, DataSource, Outcome, Request, Store, Value};
+
+struct Upload;
+
+impl DataSource for Upload {
+    fn query(&mut self, source: &str, _args: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+
+    fn answer(&mut self, _: &mut Store, source: &str, args: &[Value]) -> Result<Answer, DataError> {
+        let ("sendPart", [path, start, end]) = (source, args) else {
+            return self.query(source, args).map(Answer::Now);
+        };
+        let (Some(path), Some(start), Some(end)) = (path.as_str(), start.as_number(), end.as_number()) else {
+            return Err(DataError::BadArguments("expected a path and two offsets".into()));
+        };
+        let mut request = Request::post_json(&format!("/part?start={start}"), "")
+            .body_from(path)
+            .body_range(start as u64, end as u64);
+        request.method = "PUT".into();
+        request.headers.clear();
+        Ok(Answer::Later(request))
+    }
+
+    fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+        match outcome {
+            Outcome::Response(reply) => Ok(Answer::Now(Value::Number(reply.status.into()))),
+            Outcome::Failed { message, .. } => Err(DataError::Unavailable(message)),
+            _ => Err(DataError::Unavailable("unexpected reply".into())),
+        }
+    }
+}
+
+exact_logic_abi::export!(Upload, Upload);
+```
+
+Declare it in Contract as you would a TypeScript source: `mutation sent as shape number`, then `send sent = sendPart(path, start, end)`. The checks, the redirects and the retry are those of the TypeScript sender above. A path without a grant or a range past the end of the file reaches `parse` as `Outcome::Failed`. A range that ends before it starts or a path outside `app:/` fails the call before `parse`. Neither sends anything.
+
+- **Use the compiler of the clone.** Run `cp ../exact/rust-toolchain.toml .` in the app folder. It also names the `wasm32-unknown-unknown` target, which the build needs. The build runs `cargo` in `logic/`. The code can be in that crate, as here, or in one that it depends on, as in [live queries](../docs/site/pages/rust-data.md#live-queries).
+- **A Rust source can answer at once or ask for an ordinary HTTP request.** `Request::get` and a body in memory work too. `CacheMode::OnlyIfCached` finds replies from the page's own origin. A stream, a WebSocket, a long poll, storage, a kept secret, a preload and an upload's progress fail with a message that names them.
+- **Requests go out one at a time** in the order that they were asked. To send parts side by side, set `request.http` to `HttpScheduling::Independent` with the largest reply to accept, from 1 byte to 64 MiB.
+- **A reply holds up to 16 MiB,** less its headers and the source's arguments. A larger one reaches `parse` as `Outcome::Failed`.
+- **Exact calls `activate`, `answer` and `parse`,** one call at a time. It never calls `bind`. It calls `grants` before `answer` and `parse`, but the page takes its permissions from `app.ts`. The source keeps its fields until the page reloads.
+- **A panic ends the module,** and so does an error from `activate` or a call that takes 60 seconds while the page shows. That call and the later ones fail until the page reloads. Return a `DataError` for a problem that the app can recover from.
+- **The crate gets no browser functions** and at most 256 MiB of memory. The build refuses a module that imports anything, so turn off a dependency's `js` feature.
+- **Test it with `exact test web`.** `exact test` runs without a page and needs every source in `app.ts`.
+- **On the web only.** Android, iOS, Linux, macOS and Windows do not make the HTTP requests of a Rust source. Send the part there with [`exactBodyFrom` in `app.ts`](../docs/site/pages/typescript.md#send-an-app-file).
+
 To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles`, `saveFile` and `shareFiles` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
 
 To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The browser passes the chosen files to `pickFiles` as an array of `File` objects. Return one picked record per file in order, or a promise of them. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
@@ -139,7 +226,7 @@ For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `inpu
 
 While the promise from `pickFiles` is pending, the action has not run. It never runs if its element leaves the page or the login changes first.
 
-To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
+To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. If `pickFiles` in `app.ts` stored the file with `import.meta.storage.fs`, it can return the `app:` path instead. The page then shows the stored file until it closes or the login changes. A page opened later refuses that path. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 
 Set `fn.pure = true` on a source method only if it computes its result from its arguments and has no side effects. Once the app module loads, the host can run an ordinary marked read before commit and discard its result on rollback. Paged reads and mutations still start after commit. For all three calls the host rejects streams and promises from marked methods before decoding the reply. Unmarked methods may return promises.
 
@@ -306,7 +393,7 @@ For a feed that needs a subscription on open, [declare a WebSocket source](../co
 
 The web, iOS, macOS, Android, Linux and Windows read server-sent events, [NDJSON](#read-a-json-value-from-each-line) and WebSocket streams. An app with a stream needs its own [Linux presenters](../docs/site/pages/platforms/linux.md#install-the-tools) or [Windows program](../docs/site/pages/platforms/windows.md#install-the-tools).
 
-The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In an iOS or macOS app, use a full URL and a standalone build. In an Android app, use a full URL and build on macOS or Linux. An Exact checkout on Windows also builds the stream if it can build the rest of the app. In a Linux or Windows app, use a full `https:` URL, or `http://127.0.0.1` with a port for a server on the same computer. `exact check` refuses a stream with `origin serving` for all of these apps. If only the web page of an iOS, macOS or Android app follows the stream, keep the path and gate the resource with `when page.platform == "web"`. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. Read the stream in a root resource of a standalone page without routes. The source is a GET without a body. It sets an `Accept` header only to read NDJSON. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
+The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In an iOS or macOS app, use a full URL and a standalone build. In an Android app, use a full URL and build on macOS or Linux. An Exact checkout on Windows also builds the stream if it can build the rest of the app. In a Linux or Windows app, use a full `https:` URL, or `http://127.0.0.1` with a port for a server on the same computer. `exact check` refuses a request or a stream with `origin serving` for all of these apps. If only the web page of an app follows the stream, keep the path and gate the resource with `when page.platform == "web"`. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. Read the stream in a root resource of a standalone page without routes. The source is a GET without a body. It sets an `Accept` header only to read NDJSON. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
 
 For the example, send HTTP 200 with Content-Type `text/event-stream`. End each record with a blank line.
 
@@ -591,7 +678,9 @@ Each shortcut or menu action swaps the block containing the caret or selection w
 
 On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On both, a result longer than `maxlength` leaves the field unchanged. If a block move does not fit, only iOS announces that the limit stopped it.
 
-In a standalone Android app, the field styles headings, bold, italic, code, strikethrough, links and quotes, and shows the Markdown marks in paler ink. Each `format` command that changes the text is one step of Undo. A block moves only in the field that has the focus, and TalkBack hears which block it passed.
+In a standalone Android app, the field styles headings, bold, italic, code, strikethrough, links and quotes. While it has the focus, it shows the Markdown marks in paler ink in the blocks that the caret or the selection touches. In the other blocks, and throughout the field when it does not have the focus, it hides most marks and draws bullets, task boxes, quote bars and rules in place of their marks. [Show a long value on several lines](../docs/site/pages/controls.md#show-a-long-value-on-several-lines) lists the marks that stay visible on Android.
+
+On Android, each `format` command that changes the text is one step of Undo. A block moves only in the field that has the focus, and TalkBack hears which block it passed.
 
 On Android, a command that does not apply, or whose result is longer than `maxlength`, leaves the text unchanged and writes the reason to the log. Unless it moves a block, such a command can still give the field the focus.
 
@@ -601,6 +690,12 @@ On Android, a command that does not apply, or whose result is longer than `maxle
 - `atoms` and `atomFaces`. Remove both to keep the Markdown styles, or remove `markup` to keep the pills of `prefix` tokens. [Atoms](../docs/site/pages/contract-grammar.md#atoms) lists the other limits.
 
 With `-exact-block-handles=true` on iOS and macOS, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
+
+On iOS and macOS, a `textarea` with `markup="markdown"` shows a checkbox in place of the `- [ ]` or `- [x]` of each task, with or without block handles. A press changes only the character between the brackets and keeps the focus and the selection. One Undo restores it. VoiceOver reads the words of the task's first line and whether it is checked. A `readonly` or `disabled` field shows the boxes and ignores a press. So does a field whose source is longer than its `maxlength`.
+
+In a standalone Android app, a task shows an empty or checked box, except while the field has the focus and the caret or the selection touches the task's paragraph. There the field shows the source. To tick or clear a task in an editable field, move the caret into it and change the character between the brackets.
+
+Windows refuses `markup="markdown"` on both `textarea` and `text`. Leave it out there, and both show the source.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. The field formats up to 64 KiB of UTF-8. The lines after the last one that fits show their source and stay editable. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 

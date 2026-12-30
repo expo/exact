@@ -1,48 +1,12 @@
 //! Regression tests covering Contract compiler audit fixes across syntax,
 //! types, analyze, lower, validate, certify, and CLI passes.
 
+use crate::folder::Folder;
 use contract_syntax::fmt_slate::format_slate;
 use contract_syntax::{parse, parse_source_partial_raw};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "exact3-contract-audit-{tag}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn write(&self, rel: &str, body: &str) -> PathBuf {
-        let path = self.0.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(&path, body).unwrap();
-        path
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn assert_invalid_json_string(json: &str) {
-    let dir = TempDir::new("json-escape");
+    let dir = Folder::new();
     dir.write("bad.json", json);
     let entry = dir.write(
         "app.contract",
@@ -66,9 +30,9 @@ fn static_data_json_unicode_escape_refuses_a_sign() {
 #[test]
 fn static_data_symlink_changing_format_category_returns_unsupported_format() {
     use std::os::unix::fs::symlink;
-    let dir = TempDir::new("symlink-ext");
+    let dir = Folder::new();
     dir.write("real.txt", "hello");
-    symlink(dir.path().join("real.txt"), dir.path().join("link.json")).unwrap();
+    symlink(dir.join("real.txt"), dir.join("link.json")).unwrap();
     let entry = dir.write(
         "app.contract",
         "data s: string from \"./link.json\"\ncomponent App:\n  view:\n    text s\n",
@@ -717,13 +681,16 @@ component Files(kinds: string, zip: bool):
 "#
         )
     };
-    let dir = TempDir::new("composed-accept");
-    // Whether iOS refuses the source, and whether it refuses the plan without its source.
+    let dir = Folder::new();
+    // A target without computed filters must give the same answer for a saved plan.
     let refused = |source: &str| {
         let input = dir.write("app.contract", source);
         let (plan, map) = contract::compile_path_mapped(&input).unwrap();
         [Some(&map), None].map(|map| {
-            let errors = contract::check_plan_target(&plan, "ios", map, &input).err();
+            for target in ["android", "windows"] {
+                contract::check_plan_target(&plan, target, map, &input).unwrap();
+            }
+            let errors = contract::check_plan_target(&plan, "tvos", map, &input).err();
             let errors = errors.unwrap_or_default();
             assert!(
                 errors

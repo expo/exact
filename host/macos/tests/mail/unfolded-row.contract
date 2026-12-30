@@ -1,0 +1,21 @@
+// Row 12 unfolds into two more rows. A page can also arrive in front of the list.
+component App:
+  state expanded = false
+  state before = 0
+  derive rows = range(before + 60).map(i => i - before).map(i => (expanded && i == 12) ? [`${i}`, "a", "b"] : [`${i}`]).flat()
+
+  action toggle:
+    expanded = !expanded
+
+  action page:
+    before = 5
+
+  view:
+    column width="100%" height="100%":
+      button "Page" press=page testId="page"
+      list id="items" virtualized=true listStyle="none" flex=1 min-height=0 estimated-item-height=96 testId="items":
+        for r in rows key=r:
+          row height=96 background-color="#0a84ff20" testId=`row-${r}`:
+            text r
+            if r == "12":
+              button (expanded ? "Fold" : "Unfold") press=toggle testId="toggle"

@@ -83,6 +83,10 @@ fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {
     });
 }
 
+fn open(path: &str) -> notifications::Tap {
+    notifications::Tap::Open(path.into())
+}
+
 fn queue(
     services: &mut Services,
     key: u64,
@@ -266,6 +270,7 @@ component App:
         let (id, fields) = args.get::<(String, BTreeMap<String, Variant>)>().unwrap();
         assert_eq!(fields["title"].str(), Some(title));
         assert_eq!(fields.get("body").map(|v| v.str().unwrap()), body);
+        assert!(!fields.contains_key("default-action"));
         id
     };
     let post = |package| {
@@ -380,7 +385,7 @@ component App:
         let take = |token: &str, session: &str| notifications::consume(root, token, Some(session));
         assert_eq!(take(&old, &id), None);
         assert_eq!(take(&token, "other"), None);
-        assert_eq!(take(&token, &id).as_deref(), Some("/notes/42#cards"));
+        assert_eq!(take(&token, &id), Some(open("/notes/42#cards")));
         assert_eq!(take(&token, &id), None);
         assert_eq!(take("../other", &id), None);
         let (_, withdrawn) = routed(3);
@@ -399,14 +404,53 @@ component App:
             "#/notes/42",
         ] {
             let args = Fields::from([("id".into(), "one".into()), ("tapUrl".into(), bad.into())]);
-            assert!(
-                notifications::validate(&args, Some(&plan)).is_err(),
-                "{bad}"
-            );
+            assert!(reminders::validate(&args, Some(&plan)).is_err(), "{bad}");
         }
         Ok(())
     })
     .unwrap();
+    // Beside a handler, a reminder without a path carries what the handler receives.
+    let hearing = compile(
+        &source
+            .replace(
+                "scheduleLocal as post",
+                "notificationclick, NotificationEvent, scheduleLocal as post",
+            )
+            .replace(
+                "component App:\n",
+                "component App:\n  action hear(e: NotificationEvent):\n    dismiss(id=e.id)\n",
+            )
+            .replace("    column:\n", "    column notificationclick=hear:\n"),
+    );
+    Package::with_reminders(&bytes, |package| {
+        let mut session = serve(&hearing, package);
+        for (key, body, url) in [
+            (1, None, None),
+            (2, Some("Door"), None),
+            (3, None, Some("/notes/42")),
+        ] {
+            let result = submit(&mut session, key, "gate", "Visitor", body, url);
+            session.flush_reminders();
+            result()?;
+            let (id, fields) = next("AddNotification")
+                .get::<(String, BTreeMap<String, Variant>)>()
+                .unwrap();
+            assert_eq!(fields["default-action"].str(), Some("open-reminder"));
+            let token = fields["default-action-target"].str().unwrap();
+            let run = || {
+                notifications::Tap::Run(serde_json::json!({
+                    "id": "gate", "title": "Visitor", "body": body.unwrap_or_default(),
+                    "action": "", "reply": "", "data": "{}",
+                }))
+            };
+            let take = || notifications::consume(root, token, Some(&id));
+            assert_eq!(take(), Some(url.map_or_else(run, open)));
+            assert_eq!(take(), None);
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(removed().ends_with(".gate"));
     let mut first = String::new();
     Package::with_reminders(&bytes, |package| {
         let (_host, id) = post(package);
@@ -542,14 +586,14 @@ fn retained_tickets(root: &Path, post: impl FnOnce() -> Variant) {
     let token = fields["default-action-target"].str().unwrap();
     let active = live.file_name().unwrap().to_str().unwrap();
     assert_eq!(
-        notifications::consume(root, active, Some("old")).as_deref(),
-        Some("/notes/1")
+        notifications::consume(root, active, Some("old")),
+        Some(open("/notes/1"))
     );
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 128);
     assert!(!oldest.exists());
     assert_eq!(
-        notifications::consume(root, token, None).as_deref(),
-        Some("/notes/42")
+        notifications::consume(root, token, None),
+        Some(open("/notes/42"))
     );
     let stale = seed(8 * 86400);
     let token = stale.file_name().unwrap().to_str().unwrap();

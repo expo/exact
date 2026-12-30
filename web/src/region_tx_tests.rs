@@ -503,16 +503,13 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
         !super::check_eligible(&plan, &opts, &census, true, false, false),
         "snapshot builds must remain excluded from tx_split"
     );
-    // Seeded refusal 2: an unresolved session helper in a closed module is caught fail-closed.
-    let missing = crate::chunk_api::missing_session_helpers(
-        "export default $c=>{return controlEditor(1)+kept('k',[],()=>2);}",
+    let missing = super::missing_route_bindings(
+        "export default $c=>{const {d0}=$c;return controlEditor(1)+kept('k',[],()=>d0()+d1());}",
         &["kept", "controlEditor", "controlPublish"],
+        2,
     )
     .unwrap();
-    assert_eq!(
-        missing,
-        vec!["controlEditor".to_string(), "kept".to_string()]
-    );
+    assert_eq!(missing, ["controlEditor", "d1", "kept"]);
 }
 
 #[test]
@@ -1102,6 +1099,52 @@ fn split_routes_keep_the_helpers_their_mutations_call() {
             crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "urlEncode"])
                 .unwrap();
         assert!(missing.is_empty(), "unbound helpers {missing:?}");
+    }
+}
+
+#[test]
+fn split_routes_keep_the_segment_encoder_they_call() {
+    let manifest = r#"{"app":{"id":"test.encode","name":"Encode"}}"#;
+    let source = two_pages(
+        "",
+        "fn encode(key: string) -> string = encodeRouteSegment(key)\n",
+        "  state key = \"A B\"\n  action edit(value: string):\n    key = value\n",
+        r#"        input value=key input=edit aria-label="Key"
+        text encode(key)
+        text encode(key + "!")
+"#,
+    );
+    let second = "  second \"/second\"\n";
+    let routes = |rows: &str| source.replace(second, &format!("{second}{rows}"));
+    let requested = source.replace(second, "  second \"/second\" render=request\n");
+    for (source, own) in [
+        (source.clone(), true),
+        (routes("  notfound render=build\n"), true),
+        // Every document of this app defines the encoder and hands it to the template.
+        (routes("  item \"/item/:id\"\n"), false),
+        // The continuation defines it for the templates of a page rendered for a request.
+        (requested, false),
+    ] {
+        let (dir, built) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let template = built.result["regions"]["templates"]["second"]
+            .as_str()
+            .expect("a split route");
+        let template = dir
+            .path()
+            .join("out")
+            .join(template.trim_start_matches('/'));
+        let template = std::fs::read_to_string(template).unwrap();
+        let missing =
+            |js: &str| crate::chunk_api::missing_session_helpers(js, &["urlEncode"]).unwrap();
+        assert!(template.contains("urlEncode("));
+        assert!(missing(&template).is_empty());
+        let definition = "const urlEncode=";
+        assert_eq!(template.matches(definition).count(), usize::from(own));
+        if own {
+            let seeded = template.replace(definition, "const unused=");
+            assert_eq!(missing(&seeded), ["urlEncode"]);
+        }
     }
 }
 

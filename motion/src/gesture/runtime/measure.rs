@@ -3,8 +3,8 @@ use super::{GestureRuntime, RegisteredProgram};
 use crate::gesture::program::{GestureProgram, ReleaseRule, SingleProgram, TransferBounds};
 
 impl GestureRuntime {
-    // A mouse can cross the whole card in one event. Count the part beyond
-    // slop for the winning swipe without feeding another sample to the arena.
+    // The arena waits for slop before choosing a swipe. Its knee measures
+    // the full distance from mouse-down, even for a single drag event.
     #[cfg(exact_mac_swipes)]
     pub(super) fn begin_mouse_swipe(
         &mut self,
@@ -22,13 +22,13 @@ impl GestureRuntime {
             ..
         }) = self
             .by_gesture
-            .get(&event.gesture_id)
+            .get(&(event.node, event.gesture_id))
             .and_then(|pid| self.programs.get_mut(pid))
         else {
             return Ok(());
         };
         if program.is_swipe() {
-            hold.began_input[0] -= self.arena.swipe_overflow(event.gesture_id);
+            hold.began_input[0] -= self.arena.initial_swipe_dx(event.gesture_id);
             event.kind = GestureEventKind::Changed;
             self.apply_arena_event(event, engine, out)?;
         }
@@ -38,14 +38,16 @@ impl GestureRuntime {
     /// Give the layout width of `node`, before a contact begins on it. A knee in percent keeps
     /// the distance of that width while a contact belongs to its recognizer.
     pub fn measure(&mut self, node: u64, width: f64) {
-        for registered in self.programs.values_mut() {
-            if let RegisteredProgram::Single {
+        for pid in super::programs_on(&self.by_gesture, node) {
+            if let Some(RegisteredProgram::Single {
                 gesture_id,
                 program,
+                width: measured,
                 ..
-            } = registered
+            }) = self.programs.get_mut(pid)
             {
-                if program.node == node && !self.arena.holds_contact(*gesture_id) {
+                if !self.arena.holds_contact(*gesture_id) {
+                    *measured = width;
                     program.measure(width);
                 }
             }
@@ -55,7 +57,7 @@ impl GestureRuntime {
 
 impl SingleProgram {
     /// Take the knee of a swipe from the layout width that the element has now.
-    fn measure(&mut self, width: f64) {
+    pub(super) fn measure(&mut self, width: f64) {
         let (
             Some(percent),
             ReleaseRule::CommitThreshold {

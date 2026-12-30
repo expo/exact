@@ -1,22 +1,88 @@
 use super::*;
+#[cfg(not(exact_core_no_std))]
+use exact_core_plan::SurfaceColour;
+
+/// Keep the capability with its canvas until the host drains the turn.
+pub(crate) enum SurfaceCommand {
+    Post(SurfaceMessage),
+    #[cfg(exact_world_motion)]
+    Motion {
+        canvas: Option<(u32, u32)>,
+        capability: Box<Capability>,
+    },
+}
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
-    pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
-        core::mem::take(&mut self.window.surface_messages)
+    fn posts(&mut self) -> impl Iterator<Item = SurfaceMessage> + '_ {
+        self.window
+            .surface_messages
+            .extract_if(.., |c| matches!(c, SurfaceCommand::Post(_)))
+            .map(|command| match command {
+                SurfaceCommand::Post(message) => message,
+                #[cfg(exact_world_motion)]
+                SurfaceCommand::Motion { .. } => unreachable!(),
+            })
+    }
+
+    /// Drains queued `postMessage(text, target)` commands in FIFO order (LLP 1221.000 D4.3).
+    pub fn take_surface_messages(&mut self) -> Vec<SurfaceMessage> {
+        self.posts().collect()
     }
 
     /// The arguments that a mounted canvas passes its surface now: for each its name, its type
     /// and its value, each a little-endian `u32` length and that many bytes.
     #[cfg(not(exact_core_no_std))]
     pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        self.surface_args_with(node, generation, &mut |_| None)
+    }
+
+    /// Resolve each colour at this canvas, after checking its generation.
+    #[cfg(not(exact_core_no_std))]
+    fn surface_args_with(
+        &self,
+        node: u32,
+        generation: u32,
+        colour: &mut dyn FnMut(SurfaceColour<'_>) -> Option<[u8; 4]>,
+    ) -> Option<Vec<u8>> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
         let shown = session.evaluate_canvas_surfaces(&[slot], &self.surface_names());
         let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
-        self.surface_fields(slot, &names, &values, &mut |_| None)
+        self.surface_fields(slot, &names, &values, colour)
+    }
+
+    /// The arguments with each colour resolved by what `read` answers for the canvas's place:
+    /// for 0 whether it is dark, for `u32::MAX` a local accent, and for any other key the scene
+    /// role of that number. A colour is RGBA, and a larger number stands for none.
+    #[cfg(not(exact_core_no_std))]
+    pub fn placed_surface_args(
+        &self,
+        node: u32,
+        generation: u32,
+        mut read: impl FnMut(u32) -> u64,
+    ) -> Option<Vec<u8>> {
+        self.surface_args_with(node, generation, &mut |colour| {
+            if colour.value.eq_ignore_ascii_case("AccentColor") {
+                if let Ok(accent) = u32::try_from(read(u32::MAX)) {
+                    return Some(accent.to_be_bytes());
+                }
+            }
+            let value = colour.own.as_ref().unwrap_or(&colour.value);
+            let dark = read(0) != 0;
+            if let Some(rgba) = exact_core_plan::scheme_colour(value, dark) {
+                return Some(rgba.to_be_bytes());
+            }
+            let id = exact_core_plan::surface_role(value)?;
+            let role = &exact_schema::COLOR_ROLES[id];
+            let fallback = if dark { role.dark } else { role.light };
+            Some(
+                u32::try_from(read(id as u32 + 1))
+                    .unwrap_or(fallback)
+                    .to_be_bytes(),
+            )
+        })
     }
 
     #[cfg(not(exact_core_no_std))]
@@ -33,12 +99,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// [`shown_surfaces`](Self::shown_surfaces) for a plan that passes colours. `colour` answers
-    /// the sRGB red, green, blue and alpha of a text at a node. A canvas is left out while one of
-    /// its colours has no answer.
+    /// the sRGB red, green, blue and alpha of a colour at a node. A canvas is left out while one
+    /// of its colours has no answer.
     #[cfg(not(exact_core_no_std))]
     pub fn shown_surfaces_with(
         &self,
-        mut colour: impl FnMut(u32, &str) -> Option<[u8; 4]>,
+        mut colour: impl FnMut(u32, SurfaceColour<'_>) -> Option<[u8; 4]>,
     ) -> Vec<(u32, u32, String, Vec<u8>)> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
@@ -50,11 +116,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let held = self.view.numbers.held(slot);
             let node = held.or_else(|| reader.number(slot))?;
             let generation = self.node_generation(node)?;
-            let args =
-                self.surface_fields(slot, &names, &values, &mut |text| colour(node, text))?;
+            let args = self.surface_fields(slot, &names, &values, &mut |c| colour(node, c))?;
             Some((node, generation, name, args))
         });
         rows.collect()
+    }
+
+    /// The colour that `text` names, with the dials and the modes of the canvas in `slot`.
+    #[cfg(not(exact_core_no_std))]
+    fn surface_colour<'a>(&'a self, slot: SlotId, text: &'a str) -> Option<SurfaceColour<'a>> {
+        exact_core_plan::surface_colour_value(&self.plan, text, |at| {
+            #[cfg(exact_theme_modes)]
+            {
+                let core = self.session.as_ref()?.core();
+                let mode = core.mode_at(slot)?;
+                exact_core_plan::modes::shown(&self.plan, core.modes(), mode, at)
+            }
+            #[cfg(not(exact_theme_modes))]
+            {
+                let _ = (slot, at);
+                None
+            }
+        })
     }
 
     #[cfg(not(exact_core_no_std))]
@@ -63,7 +146,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         slot: SlotId,
         names: &[String],
         values: &[Value],
-        colour: &mut dyn FnMut(&str) -> Option<[u8; 4]>,
+        colour: &mut dyn FnMut(SurfaceColour<'_>) -> Option<[u8; 4]>,
     ) -> Option<Vec<u8>> {
         let site = self.session.as_ref()?.node_site(slot)?;
         let args = self.plan.surface(self.plan.node(site).surface?).args;
@@ -73,7 +156,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let list: Vec<u8>;
             let (kind, value): (&str, &[u8]) = match value {
                 value if self.plan.is_surface_color(arg) => {
-                    rgba = colour(value.as_str()?)?;
+                    rgba = colour(self.surface_colour(slot, value.as_str()?)?)?;
                     ("color", &rgba)
                 }
                 Value::Number(n) => {
@@ -118,6 +201,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// mounted canvas: 1 for left and right, plus 2 for up and down.
     #[cfg(not(exact_core_no_std))]
     pub fn surface_pans(&self, node: u32, generation: u32) -> Option<u32> {
+        let open = self.surface_pan_directions(node, generation)?;
+        if !cfg!(exact_android_canvas) && !matches!(open, 3 | 12 | 15) {
+            return None;
+        }
+        Some(u32::from(open & 3 != 0) | u32::from(open & 12 != 0) << 1)
+    }
+
+    /// Page directions allowed on this canvas, in the bit order of `presentation::open_pans`.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_pan_directions(&self, node: u32, generation: u32) -> Option<u32> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
         let bindings = self.plan.node(session.node_site(slot)?).bindings;
@@ -126,25 +219,76 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 && b.id == exact_core_plan::vocab::StyleId::TouchAction as u16
         })?;
         match exact_core_plan::literal_value(&self.plan, &action)?.as_str()? {
-            "auto" => Some(3),
-            "pan-x" => Some(1),
-            "pan-y" => Some(2),
-            // The canvas around the surface knows the direction.
-            action if cfg!(exact_android_canvas) => {
-                let open = exact_core_plan::presentation::open_pans(action)?;
-                Some(u32::from(open & 3 != 0) | u32::from(open & 12 != 0) << 1)
-            }
-            _ => None,
+            "auto" | "manipulation" => Some(15),
+            word => exact_core_plan::presentation::open_pans(word).filter(|&o| o != 0),
         }
     }
 
     /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
     pub fn pop_surface_message(&mut self) -> Option<crate::SurfaceMessage> {
-        if self.window.surface_messages.is_empty() {
-            None
-        } else {
-            Some(self.window.surface_messages.remove(0))
+        self.posts().next()
+    }
+
+    #[cfg(exact_world_motion)]
+    pub(crate) fn collect_motion(&mut self) {
+        if !DATA || self.authored_test() {
+            return;
         }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        for issued in session.take_calls_to(exact_plan::PERMISSION_SEND) {
+            let canvas = match Value::from_bytes(&issued.call.args) {
+                Ok(Value::List(args)) => args.get(1).and_then(Value::as_str).and_then(|name| {
+                    self.shown_surfaces()
+                        .into_iter()
+                        .find(|row| row.2 == name)
+                        .map(|(node, generation, _, _)| (node, generation))
+                }),
+                _ => None,
+            };
+            let capability = Box::new(self.capability(issued.capability));
+            self.window
+                .surface_messages
+                .push(SurfaceCommand::Motion { canvas, capability });
+        }
+    }
+
+    /// The next request and its live canvas. A missing canvas still needs a failure reply.
+    #[cfg(exact_world_motion)]
+    pub fn motion_target(&self) -> Option<Option<u32>> {
+        self.window.surface_messages.iter().find_map(|command| {
+            let SurfaceCommand::Motion { canvas, .. } = command else {
+                return None;
+            };
+            Some(canvas.and_then(|(node, generation)| {
+                (self.node_generation(node) == Some(generation)).then_some(node)
+            }))
+        })
+    }
+
+    /// Called synchronously by the world host. Only the browser can return a denial.
+    #[cfg(exact_world_motion)]
+    pub fn answer_motion(&mut self, available: Option<bool>) -> bool {
+        let Some(target) = self.motion_target() else {
+            return false;
+        };
+        let request = self
+            .window
+            .surface_messages
+            .extract_if(.., |c| matches!(c, SurfaceCommand::Motion { .. }))
+            .next();
+        let Some(SurfaceCommand::Motion { capability, .. }) = request else {
+            unreachable!()
+        };
+        let result = match target.and(available) {
+            Some(found) => Ok(Value::str(if found { "granted" } else { "unavailable" }).to_bytes()),
+            None => Err(CallFailure::new(
+                CallFailureKind::Unavailable,
+                "The game canvas is not mounted.",
+            )),
+        };
+        self.deliver(&capability, Reply::Called(result)) == Verdict::Accepted
     }
 
     /// Update or clear one `exactSurface(name)` JSON record.
@@ -167,19 +311,43 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !exact_core_plan::host_facts::plan_reads_surface(self.plan.as_ref(), name) {
             return Verdict::Accepted;
         }
+        let current = self
+            .host
+            .facts
+            .as_deref()
+            .or_else(|| self.session.as_ref()?.host_facts());
+        if current
+            .and_then(|f| f.surfaces.get(name))
+            .map(String::as_str)
+            == json
+        {
+            return Verdict::Accepted;
+        }
         if let Some(text) = json {
             if !exact_core_plan::host_facts::validate_surface_record(self.plan.as_ref(), name, text)
             {
                 return Verdict::AppRefused;
             }
         }
-        self.update_host_facts(|facts| match json {
-            Some(text) => {
-                facts.surfaces.insert(name.into(), text.into());
-            }
-            None => {
-                facts.surfaces.remove(name);
-            }
-        })
+        // Preserve the other facts from boot without refreshing their readers.
+        let initial = current
+            .filter(|_| self.host.facts.is_none())
+            .cloned()
+            .map(Box::new);
+        let changed = match self.session.as_mut() {
+            Some(session) => match session.set_surface_record(name, json) {
+                Ok(changed) => changed,
+                Err(_) => return Verdict::CommitRefused,
+            },
+            None => false,
+        };
+        self.host
+            .facts
+            .get_or_insert_with(|| initial.unwrap_or_default())
+            .replace_surface(name, json.map(String::from));
+        if changed {
+            self.publish_turn(false);
+        }
+        Verdict::Accepted
     }
 }

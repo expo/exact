@@ -17,8 +17,12 @@ struct GapRun {
   let text: String
   var family: UInt32 = 8
   var size: Float = 64
+  var button = false
 }
 @MainActor var gapRuns: [GapRun] = []
+private func atomRun<T>(_ run: T) -> T { run }
+private func roomRun<T>(_ run: T, _: Int) -> T { run }
+private func placeRooms<T>(_ text: T) -> T { text }
 // Build the label's paragraph as the inline host does.
 @MainActor func inlineParagraph(
   _: SessionView, _: UInt32, _ label: UILabel?, _ height: CGFloat?,
@@ -27,14 +31,13 @@ struct GapRun {
   guard gapRuns.count > 1, let label else { return nil }
   let content = NSMutableAttributedString()
   for run in gapRuns {
-    content.append(
-      NSAttributedString(
-        string: run.text,
-        attributes: lineAttributes(
-          gapFont(run.family, CGFloat(run.size)), height, .natural, label.lineBreakMode, 0,
-          direction)))
+    var attributes = lineAttributes(
+      gapFont(run.family, CGFloat(run.size)), height, .natural, label.lineBreakMode, 0, direction)
+    if run.button { attributes[NSAttributedString.Key("ExactInlineTarget")] = 2 }
+    let word = NSAttributedString(string: run.text, attributes: attributes)
+    content.append(atomRun(roomRun(word, content.length)))
   }
-  return paragraphText(content, white)
+  return placeRooms(paragraphText(content, white))
 }
 
 extension MultilineLineHeightMain {

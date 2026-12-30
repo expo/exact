@@ -7,6 +7,7 @@
 //! so a warning that changes the app is never the one the cap drops.
 
 use crate::LowerError;
+use std::collections::HashMap;
 
 /// The warning `id`, saying `message`, by its rank: 0 first.
 pub fn rank(id: &str, message: &str) -> u8 {
@@ -43,6 +44,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-delete-row"
         | "lower-row-motion"
         | "lower-byte-bound"
+        | "lower-fixed-text"
         | "lower-saved-size"
         | "lower-live-page"
         | "lower-lowest-param"
@@ -51,6 +53,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-signed-out-answer"
         | "lower-sound-undeclared"
         | "lower-stale-answer"
+        | "lower-surface-unknown"
         | "lower-symbol-tint"
         | "lower-unheard-failure"
         | "lower-unshown-app"
@@ -87,21 +90,32 @@ pub fn information(id: &str) -> bool {
     id == "forma-unreachable" || id == "style-undrawn"
 }
 
-/// The line that counts the warnings past [`crate::MAX_WARNINGS`].
+/// The line that counts the warnings past the first [`crate::MAX_WARNINGS`] causes.
 const MORE: &str = "lower-more-warnings";
 
-/// The first [`crate::MAX_WARNINGS`] of `out` by rank, source order kept
-/// within one, then one that counts the rest by id, at the first of them.
+/// The first [`crate::MAX_WARNINGS`] causes in `out` by rank, source order kept within one, then
+/// one that counts the other warnings by id, at the first of them. A cause is an id and a message.
+/// Its places follow one another and count once, so one repeated cause does not hide the others.
 pub(crate) fn keep_first(out: &mut Vec<LowerError>) {
-    *out = crate::error::distinct_errors(std::mem::take(out));
-    out.sort_by_key(|w| rank(w.id, &w.message));
-    let left = out.split_off(out.len().min(crate::MAX_WARNINGS));
-    let Some(first) = left.first() else {
+    let mut all = crate::error::distinct_errors(std::mem::take(out));
+    all.sort_by_key(|w| rank(w.id, &w.message));
+    let mut causes = HashMap::new();
+    let mut numbered: Vec<(usize, LowerError)> = (all.into_iter())
+        .map(|w| {
+            let next = causes.len();
+            (*causes.entry((w.id, w.message.clone())).or_insert(next), w)
+        })
+        .collect();
+    numbered.sort_by_key(|&(cause, _)| cause);
+    let kept = numbered.partition_point(|&(cause, _)| cause < crate::MAX_WARNINGS);
+    let left = numbered.split_off(kept);
+    out.extend(numbered.into_iter().map(|(_, w)| w));
+    let Some((_, first)) = left.first() else {
         return;
     };
     out.push(LowerError {
         id: MORE,
-        message: not_listed("warning", left.iter().map(|w| (w.id, 1))),
+        message: not_listed("warning", left.iter().map(|(_, w)| (w.id, 1))),
         span: first.span,
     });
 }

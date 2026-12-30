@@ -439,6 +439,23 @@ impl AppDirectories {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(error(e)),
             _ => {}
         }
+        // Other tools can leave names that an app cannot open or even decode.
+        let _ = parent.visit_entries(|units| {
+            if units.len() != ".exact-".len() + 48 + ".partial".len() {
+                return Ok(());
+            }
+            let Ok(name) = String::from_utf16(units) else {
+                return Ok(());
+            };
+            let digits = name
+                .strip_prefix(".exact-")
+                .and_then(|s| s.strip_suffix(".partial"));
+            if digits.is_some_and(|s| s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+                // A sharing violation can wait for the next download.
+                let _ = parent.remove_if_idle(&name);
+            }
+            Ok(())
+        });
         let temp = format!(".exact-{}.partial", token().map_err(error)?);
         let file = parent
             .file(&temp, OPEN_WRONLY | OPEN_CREAT | OPEN_EXCL)

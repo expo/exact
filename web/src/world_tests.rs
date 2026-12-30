@@ -27,6 +27,24 @@ fn seeded_world_runtime_hooks_require_exact_anchors() {
 }
 
 #[test]
+fn a_slot_that_a_mounted_canvas_receives_redraws_the_view() {
+    let compiled = contract::compile(
+        "component App:\n  state word = \"a\"\n  action next:\n    word = `${word}b`\n  view:\n    column:\n      button \"Next\" press=next\n      canvas surface=world(word) width=40 height=40\n      for i in range(3) key=i:\n        text word\n",
+    )
+    .unwrap();
+    for live in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.binding_graph.set(true);
+        if live {
+            let word = plan.surface_args[0].expr;
+            let values = vec![("word".into(), word)];
+            plan.facts.worlds.live.insert(0, values);
+        }
+        assert_eq!(crate::leaf_updates::enabled(&plan), !live);
+    }
+}
+
+#[test]
 fn reading_a_host_record_requires_a_provider_in_a_live_document() {
     let source = "type Pick = { word: string }\ncomponent App:\n  resource pick = exactSurface(\"pick\") as shape Pick\n  view:\n    text pick.word\n";
     let compiled = contract::compile(source).unwrap();
