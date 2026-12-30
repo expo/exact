@@ -108,6 +108,7 @@ pub(super) struct CheckerWork {
     pub(super) http: bool,
     pub(super) runtime_http: bool,
     pub(super) reader: bool,
+    pub(super) convex: bool,
     pub(super) secrets: bool,
     /// Whether a file imports more than types from `exact:secrets`.
     pub(super) keeps: bool,
@@ -567,6 +568,7 @@ impl Stager<'_> {
             }
             for (spec, runtime) in refs.specifiers {
                 self.work.reader |= runtime && spec == "exact:fetch";
+                self.work.convex |= runtime && spec == exact_js_admit::CONVEX;
                 self.work.http |= spec == "exact:fetch" || spec == crate::HTTP_CAPABILITY;
                 self.work.runtime_http |= runtime && spec == crate::HTTP_CAPABILITY;
                 self.work.keeps |= runtime && spec == exact_js_admit::secrets::IMPORT;
@@ -584,7 +586,9 @@ impl Stager<'_> {
                 {
                     continue;
                 }
-                if crate::local::generated(&spec) {
+                if let Some(source) = crate::local::written(&spec) {
+                    self.stage_written(&spec, source)?;
+                } else if crate::local::generated(&spec) {
                     *self.locals.entry(spec).or_default() |= runtime;
                 } else if spec.starts_with('.') {
                     self.resolve_relative(dir, &spec)?;
@@ -595,6 +599,35 @@ impl Stager<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Stage a package written in TypeScript where its bare imports find the app's own packages.
+    fn stage_written(&mut self, id: &str, source: &str) -> Result<(), BuildError> {
+        let rel = PathBuf::from(format!("node_modules/{id}.ts"));
+        if !self.staged.insert(rel.clone()) {
+            return Ok(());
+        }
+        let mut text = source.to_owned();
+        self.arena.reset();
+        let refs = scan_module(&self.arena, &mut text, SourceType::ts())?;
+        for (spec, _) in &refs.specifiers {
+            let (package, _) = split_package_specifier(spec);
+            if !self.is_existing_dir(&Path::new("node_modules").join(package)) {
+                return Err(bundle_error(format!(
+                    "`{id}` uses the `{package}` package of the app. Run `bun add {package}` in the app's folder."
+                )));
+            }
+        }
+        let dest = self.stage.join(&rel);
+        fs::create_dir_all(dest.parent().expect("a package has a scope"))?;
+        fs::write(dest, &text)?;
+        if let Some(digests) = &mut self.digests {
+            digests.insert(rel.clone(), Sha256::digest(text.as_bytes()).into());
+        }
+        self.work.account(text.len());
+        self.work.expands_types |= refs.expands_types;
+        self.queue.push_back((rel, refs));
         Ok(())
     }
 

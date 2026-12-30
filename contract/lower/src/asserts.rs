@@ -47,6 +47,7 @@ pub fn compile_assert_plan(
         .collect();
 
     let mut l = Lowerer {
+        held: Default::default(),
         saves_events: Default::default(),
         file,
         authored_choices: None,
@@ -243,6 +244,7 @@ pub fn compile_route_pages_plan(
         .collect();
 
     let mut l = Lowerer {
+        held: Default::default(),
         saves_events: Default::default(),
         file,
         authored_choices: None,

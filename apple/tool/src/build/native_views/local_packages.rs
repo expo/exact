@@ -126,8 +126,8 @@ pub(super) fn resolve_packages(
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.optional_purposes);
         result.purposes.extend(access.purposes);
-        if access.background_modes.iter().any(|mode| mode == "voip") {
-            transport = Some(module.clone());
+        if local::app_owned(id) && access.background_modes.iter().any(|mode| mode == "voip") {
+            transport = Some((module.clone(), schema.package_id.clone()));
         }
         result.background_modes.extend(access.background_modes);
         result.flags.extend(access.flags);
@@ -331,7 +331,7 @@ pub(super) fn resolve_packages(
         }
         #[cfg(test)]
         if schema.package_id == local::calls::PACKAGE_ID
-            && app == root().join("modules/packages/calls/tests/ios")
+            && app.starts_with(root().join("modules/packages/calls/tests/ios"))
         {
             let tests = root().join("modules/packages/calls/tests");
             provider.sources.push(tests.join("Doubles.swift"));
@@ -351,13 +351,14 @@ pub(super) fn resolve_packages(
         }
     }
     if result.has_module("ExactCalls") {
-        let transport =
+        let (transport, id) =
             transport.ok_or_else(|| "Keep device.calls on the iOS transport.".to_owned())?;
+        result.call_transport = Some(id);
         writeln!(
             result.call_launch,
             r#"  if let module = resolve(ExactCallsProvider()) {{
-    configureCallReceiver(module, open: {{ [weak host] in
-      openCallSession(host)
+    configureCallReceiver(module, open: {{ [weak host] failed in
+      openCallSession(host, failed: failed)
     }}, audio: {{ [weak host] session, active in
       let transport = host?.module({transport}Provider()) as? ExactCallAudio
       transport?.callAudio(session, active: active)
@@ -366,10 +367,20 @@ pub(super) fn resolve_packages(
         )
         .unwrap();
         #[cfg(test)]
-        if app == root().join("modules/packages/calls/tests/ios") {
+        if app.starts_with(root().join("modules/packages/calls/tests/ios")) {
             result
                 .call_launch
-                .push_str("  simulateCall(resolve(ExactCallsProvider())!)\n");
+                .push_str("  simulateCall(resolve(ExactCallsProvider())!)");
+            if app != root().join("modules/packages/calls/tests/ios") {
+                result.call_launch.push_str(
+                    r#" { window in
+    let startup = connectingOrigin(OriginStartup())
+    startup.window = window
+    window.rootViewController = startup
+  }"#,
+                );
+            }
+            result.call_launch.push('\n');
         }
     }
     result.calls |= !result.operations.is_empty() || !result.commands.is_empty();
