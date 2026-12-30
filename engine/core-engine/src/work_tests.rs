@@ -1182,3 +1182,32 @@ component App
         host.apply(&Op::Press("next"));
     }
 }
+
+#[test]
+fn shared_reply_bytes_still_need_the_declared_type() {
+    let plan = contract::compile(
+        r#"component App:
+  resource a = firstRows() as shape number[] else empty()
+  resource b = nextRows() as shape number[] else empty()
+  resource c = labels() as shape string[] else empty()
+  view:
+    text `${a.length} ${b.length} ${c.length}`
+"#,
+    )
+    .unwrap();
+    let mut engine = grid_engine(&plan, 7, 640.);
+    engine.open("/").unwrap();
+    let calls = engine.take_calls();
+    let cap = |name| &calls.iter().find(|c| c.source == name).unwrap().capability;
+    let reply = Reply::Called(Ok(Value::list(vec![Value::Number(7.); 256]).to_bytes()));
+    for name in ["firstRows", "nextRows"] {
+        assert_eq!(engine.deliver(cap(name), reply.clone()), Verdict::Accepted);
+    }
+    let list = |name| match engine.resource_by_name(name).unwrap() {
+        Value::List(rows) => rows,
+        _ => panic!("expected rows"),
+    };
+    assert!(exact_plan::Items::ptr_eq(list("a"), list("b")));
+    assert_eq!(engine.deliver(cap("labels"), reply), Verdict::ReplyRefused);
+    assert!(engine.call_refusal(cap("labels").ticket()).is_some());
+}

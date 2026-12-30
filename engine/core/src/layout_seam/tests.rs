@@ -1357,3 +1357,42 @@ fn shrinking_plain_text_needs_no_extra_layout_record() {
     assert_eq!(session.layout.style(id).unwrap().text_fit(), Some(75.));
     assert_eq!(session.reader().extended(id), None);
 }
+
+#[test]
+fn report_axis_changes_with_overflow_at_fixed_bounds() {
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = session
+        .turn(|t| {
+            t.layout_node(
+                "",
+                None,
+                LayoutKind::Scroll,
+                Constraints::new(200 * 64, 50 * 64),
+                StyleSite::default(),
+            )
+        })
+        .unwrap();
+    let mut row = session.layout.row(id).unwrap().clone();
+    row.interior = Some(Box::new([LayoutInterior::Scroll(ScrollBounds {
+        width: 200 * 64,
+        height: 50 * 64,
+        overflow_width: 320 * 64,
+        overflow_height: 50 * 64,
+        ..Default::default()
+    })]));
+    let mut style = ComputedStyle::default();
+    style.display = crate::style_ir::Display::Flex;
+    style.flex_direction = crate::style_ir::FlexDirection::Column;
+    let projected = [3, 4, 3].map(|x| {
+        style.overflow = [x, 3];
+        row.extended_with_style(&style, None, &session.layout)
+            .unwrap()
+    });
+    assert_ne!(projected[0], projected[1]);
+    assert_eq!(projected[0], projected[2]);
+    assert_eq!(
+        projected.map(|e| e.horizontal_scroll()),
+        [true, false, true]
+    );
+}
