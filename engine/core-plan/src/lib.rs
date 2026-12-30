@@ -733,7 +733,7 @@ impl Links {
             .is_some_and(|tables| tables.windows_display.is_some())
     }
 
-    fn windows_forms(self) -> bool {
+    pub fn windows_forms(self) -> bool {
         self.native
             .is_some_and(|tables| tables.windows_display == Some(true))
     }
@@ -959,7 +959,9 @@ impl Links {
             if windows_fields
                 && matches!(
                     key,
-                    "command.setSelectionRange" | "handlers.event.compositionstart"
+                    "command.setSelectionRange"
+                        | "command.setRangeText"
+                        | "handlers.event.compositionstart"
                 )
             {
                 return Some(Lower::Metadata);

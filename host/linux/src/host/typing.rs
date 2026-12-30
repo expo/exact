@@ -58,12 +58,15 @@ impl<
         }
     }
 
-    pub(super) fn record_text(&mut self, field: u32, text: &str) -> bool {
+    pub(super) fn accepts_text(&self, field: u32) -> bool {
         let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
-        if !self.enabled(field)
-            || self.inert(field)
-            || self.companion.node(field).is_some_and(read_only)
-        {
+        self.enabled(field)
+            && !self.inert(field)
+            && !self.companion.node(field).is_some_and(read_only)
+    }
+
+    pub(super) fn record_text(&mut self, field: u32, text: &str) -> bool {
+        if !self.accepts_text(field) {
             return false;
         }
         if let Some(e) = self
