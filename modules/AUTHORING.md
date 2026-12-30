@@ -1724,6 +1724,17 @@ component App:
 - For `highlightColor`, use a CSS hex color or two of them in
   `light-dark(#ffe08a, #6b5200)`. The web also takes other CSS colors.
   The default is the view's accent color at a quarter of its strength.
+- Set `lang`, `font-family`, `font-size` and `color` directly on the view.
+  List installed families in order, separated by commas. Empty entries
+  are skipped. Use names such as `Hiragino Sans`. Generic families such as
+  `serif` are refused. Apple uses the first installed face for the whole
+  text, or the system font at the requested size if none is available.
+  The web uses the browser’s font fallback list. Use a positive decimal
+  size such as `21px` or `-exact-scaled(21px, -exact-headline)`. The latter
+  follows the headline size curve on iOS and stays at 21 on macOS and
+  the web. For `color`, use `-exact-label`, `-exact-secondary-label`, a hex
+  color or two hex colors in `light-dark()`. With no overrides, Apple uses
+  the body font and label color.
 - `scale` is the size of a reading relative to its base, above 0 and up
   to 1. The default is 0.5.
 - `spans` marks the parts of a base that a person can press. `start` and
@@ -1746,7 +1757,7 @@ accessible name. Let the label shrink so the count keeps its space.
 ```contract
 button press=visit aria-label="東京駅から新宿駅まで" appearance="none" width="100%" height="3.5rem":
   row width="100%" gap=8 pointer-events="none":
-    reading-text runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
+    reading-text lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label" runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
     text "12"
 ```
 
@@ -2463,6 +2474,9 @@ must be listed. An import used only for its type brings in no provider.
   iOS and macOS refuse it from a timer, a `focus`, a `blur` or the `input`
   of a `range` during a drag. A development build logs the refused call and
   the name of its action.
+  Exact also refuses the call with `busy` while its window is hidden, the app
+  is not active, or a sheet or another call's screen is in the way. The app's
+  log says which.
 - Read a published value or a stream as a Contract resource, for example
   `resource last = samples() when shown as shape string else empty()`.
   Closing the gate retires the request. Stop the producer on cancellation.

@@ -146,7 +146,7 @@ extension SessionView {
     var readers: [() -> Void] = []
     let grid = PixelGrid(scale: textScale)
     let newScale = grid.scale != placementScale
-    let hasSurfaces = routeOwners.hasMounts || appHasDialogSurfaces(self)
+    let hasSurfaces = hasTemplates(snapshot) || routeOwners.hasMounts || appHasDialogSurfaces(self)
     var resnapRoots: [UInt32] = []
     func markScrollAncestors(_ ids: some Sequence<UInt32>) {
       var seen = Set<UInt32>()
@@ -474,6 +474,7 @@ extension SessionView {
           || macDrawsTextAlone(self, snapshot, node)
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
+          || macTemplateScale(snapshot, id) != nil
           ? .view : snapshot.tier(node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
@@ -592,6 +593,12 @@ extension SessionView {
     for id in placementIds {
       guard let view = views[id], let node = snapshot.node(id) else { continue }
       placedCount += 1
+      // Descendants use this container for placement, even under a hidden ancestor.
+      if macTemplateScale(snapshot, id) != nil {
+        view.removeFromSuperview()
+        view.frame = CGRect(origin: .zero, size: node.frame.size)
+        continue
+      }
       let z = mountedRank(node, snapshot)
       if z != 0 { inOrder = false }
       if let layer = view.layer, layer.zPosition != z {

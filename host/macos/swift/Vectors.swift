@@ -39,6 +39,7 @@ private struct VectorDrawing: Hashable {
   let size: CGSize
   let scale: CGFloat
   let dark: Bool
+  let srgb: Bool
   let tint: MacVectorInk.Visible?
   let system: CGColor?
   let rows: [MacVectorInk.Visible?]
@@ -364,8 +365,9 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     let (dark, scale) = (macAppearanceIsDark(appearance), rasterScale)
     let tint = current?.visible(dark, in: self)
     let rows = rowColors.map { $0?.visible(dark, in: self) }
+    let space = macTemplateSpace(self)
     var key = VectorDrawing(
-      site: site, size: bounds.size, scale: scale, dark: dark, tint: tint,
+      site: site, size: bounds.size, scale: scale, dark: dark, srgb: space != nil, tint: tint,
       system: tint == nil || rows.contains(nil) ? macLabelInk(appearance) : nil, rows: rows)
     #if VECTOR_SYSTEM_COLOURS
       key.appearance = appearance.name
@@ -431,7 +433,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
       (1...64).contains(w), (1...64).contains(h)
     else { return }
     let image: CGImage? = autoreleasepool {
-      guard let ctx = macBitmapContext(w, h) else { return nil }
+      guard let ctx = macBitmapContext(w, h, 1, space ?? macDeviceRGB) else { return nil }
       ctx.translateBy(x: 0, y: CGFloat(h))
       ctx.scaleBy(x: scale, y: -scale)
       root.render(in: ctx)
