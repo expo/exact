@@ -123,4 +123,5 @@ export function fetches(rows) {
     p.call = call;
     return p;
   };
+  if (!globalThis.__exactProduction) for (const name of Object.keys(rows)) reserved[name].faultable = true;
 }

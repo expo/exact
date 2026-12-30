@@ -395,33 +395,38 @@ shape Note
 source note(id: string) as shape Note
   url "https://api.example.test/notes/{id}"
 
+source exactNote(id: string) as shape Note
+  url "https://api.example.test/notes/{id}"
+
 component App
   resource status = inAppBrowserStatus() as shape InAppBrowserStatus else empty()
   resource first = note("1") as shape Note else empty()
+  resource second = exactNote("2") as shape Note else empty()
   mutation opened as shape BrowserResult
   action open
     send opened = openBrowser(url="https://example.test/")
   view
     column
       button "Open" testId="open" press=open
-      text \`\${failed(status)} \${failed(first)} \${failed(opened)}\` testId="failed"
+      text \`\${failed(status)} \${failed(first)} \${failed(second)} \${failed(opened)}\` testId="failed"
 `);
     writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'FailPackage', app: { name: 'FailPackage', id: 'dev.exact.failpackage' } }));
     writeFileSync(file, `answer fetch "https://api.example.test/notes/" with 200 {"title": "Milk"}
 
 test "none fails unarmed"
   clock data
-  expect text "failed" == "false false false"
+  expect text "failed" == "false false false false"
 
 test "each fails when armed"
   fail source inAppBrowserStatus
   fail source note "offline" times 1
+  fail source exactNote "offline" times 1
   fail source openBrowser "blocked" times 1
   clock data
-  expect text "failed" == "true true false"
+  expect text "failed" == "true true true false"
   tap "open"
   clock data
-  expect text "failed" == "true true true"
+  expect text "failed" == "true true true true"
 `);
     const { spawnSync } = await import('node:child_process');
     const built = spawnSync(process.execPath, ['host/web/build.mjs', '--render', 'none'], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });

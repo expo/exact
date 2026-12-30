@@ -1100,6 +1100,7 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
       // commit that read it: a source absent on the web shows its `else` (LLP 1133.025 D14).
       return errorCode(d.now) ? Promise.resolve().then(() => answer(row, d.now, name)) : answer(row, d.now, name);
     };
+    if (!globalThis.__exactProduction) reserved[row.source].faultable = true;
   }
   // `allow` sets the status fields the app's grant line names (its approximate grant reads `approximate`).
   const allow = name => {
@@ -1199,7 +1200,6 @@ export function modules(rows, bound = {}, views = {}, events = {}) {
         const e = out[extension] ??= { bound: !clock.agent && !!bound[extension], preferred: {}, readers: {}, held: [] };
         if (route(row) === "agent") e.agent = true;
         if (row.sub.owner) (e.names ??= {})[declared] = { owner: row.sub.owner, route: route(row) };
-        // Each permission by name; `permission` too where it has one.
         for (const p of permissionsOf(row)) (e.permissions ??= {})[p.name] = stateOf(p.name);
         const names = Object.keys(e.permissions ?? {});
         if (names.length === 1) e.permission = e.permissions[names[0]]; else delete e.permission;

@@ -301,9 +301,9 @@ function ask(source, args, name, mutation, forced, owner = mutation, send) {
   if (!globalThis.__exactProduction) {
     const answered = takeSourceAnswer(source, name);
     if (answered !== null) return { v: answered.value, sourceFault: true };
-    // `data.reserved` also holds packages' names and declared fetches, which can fail as on native. The runner's own
-    // facts, each named `exact…`, cannot.
-    if (!data.reserved?.[source] || !source.startsWith('exact')) {
+    // A package's name or a declared fetch (`faultable`: modules.js, fetches.js) fails as on native; a runner's fact
+    // does not.
+    if (!data.reserved?.[source] || data.reserved[source].faultable) {
       const fault = takeSourceFault(source);
       if (fault !== null) throw Object.assign(new Error(fault), { code: 'error', reason: '', sourceFault: true });
     }
