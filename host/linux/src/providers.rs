@@ -26,8 +26,6 @@ use std::{
 };
 
 struct Folders {
-    #[cfg(feature = "provider-images")]
-    decoder: Mutex<Option<library::Decode>>,
     app: PathBuf,
     package: PathBuf,
 }
@@ -121,6 +119,9 @@ pub trait Service: Send {
 pub struct Package {
     pub(crate) schema: ModuleSchema,
     pub(crate) open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
+    /// The path and the build of a library that has a decoder for pictures. On Windows any
+    /// library is here, and the program names those with a decoder.
+    pub(crate) library: Option<(PathBuf, u64)>,
 }
 
 impl Package {
@@ -132,6 +133,7 @@ impl Package {
         Ok(Self {
             schema,
             open: Box::new(open),
+            library: None,
         })
     }
 }
@@ -166,6 +168,8 @@ pub use stream::Sender;
 
 struct Export {
     folders: Option<Arc<Folders>>,
+    #[cfg(feature = "provider-images")]
+    decoder: Option<Arc<library::Decoder>>,
     package: String,
     operation: String,
     access: LinuxAccess,
@@ -659,7 +663,12 @@ impl Services {
         let mut methods = BTreeMap::new();
         let mut workers = BTreeMap::new();
         let mut schemas = Vec::new();
-        for Package { mut schema, open } in packages {
+        for Package {
+            mut schema,
+            open,
+            library: _library,
+        } in packages
+        {
             let package = &schema.package_id;
             let access = match target {
                 Target::Linux => linux_access(&schema)?,
@@ -681,8 +690,6 @@ impl Services {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "provider-images")]
-                        decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.join("modules").join(slug),
                     })
@@ -690,8 +697,6 @@ impl Services {
             } else if package == NOTIFICATIONS {
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "provider-images")]
-                        decoder: Mutex::default(),
                         app: dir.into(),
                         package: dir.into(),
                     })
@@ -699,6 +704,8 @@ impl Services {
             } else {
                 None
             };
+            #[cfg(feature = "provider-images")]
+            let decoder = _library.map(|library| Arc::new(library::Decoder::new(library)));
             if workers.contains_key(package) {
                 return Err(format!("invalid module {package}"));
             }
@@ -735,6 +742,8 @@ impl Services {
                     source.to_string(),
                     Export {
                         folders: folders.clone(),
+                        #[cfg(feature = "provider-images")]
+                        decoder: decoder.clone(),
                         package: package.clone(),
                         operation: op.name.clone(),
                         access,

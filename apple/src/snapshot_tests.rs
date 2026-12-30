@@ -1010,8 +1010,9 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         let _ = exact_snapshot_order(snap, &mut ord_len);
         assert_eq!(ord_len, 301);
         let mut name_len = 0usize;
-        let _ = exact_snapshot_name(snap, 3, &mut name_len);
+        let name = exact_snapshot_name(snap, 3, &mut name_len);
         assert_eq!(name_len, 1024);
+        assert_eq!(name, exact_snapshot_text(snap, 3, &mut name_len));
         let mut ent_len = 0usize;
         let ent_ptr = exact_snapshot_entries(snap, &mut ent_len);
         let burst_entries = core::slice::from_raw_parts(ent_ptr, ent_len).to_vec();

@@ -738,6 +738,25 @@ component ContactRow(contact: Contact, toggle: action(string), compact: bool = f
 - A child can have its own `state`, `derive` and `action`. Under a `for`, each row has its own copy, which stays with the row's key when the list changes order and goes away with the row.
 - To show one card at a time, write `Card(id=selected, title=title) key=selected`. Editing the title keeps the child's state and the deadline of a `mount` task. Changing `selected` starts the whole subtree afresh, even when you return to a previous card. Use a string, finite number or Boolean for the key.
 
+An action can pass a prop to another action in the same component. Each pad reads its own `gain`. Press the first button and its label changes to 6. The second stays at 0 until you press it, then shows 15.
+
+```contract
+component App:
+  view:
+    column:
+      Pad(gain=2, tag="left")
+      Pad(gain=5, tag="right")
+
+component Pad(gain: number, tag: string):
+  state n = 0
+  action move(v0: number):
+    n = v0
+  action run:
+    move(3 * gain)
+  view:
+    button `${n}` press=run testId=tag
+```
+
 ### provide and inject
 
 `provide` makes a value available to every component in the providing component's view, without a prop at each use. A component reads it with `inject` and its type. Repeat a list's maximum there, as in `rows: Row[50]`. With `rows: Row[]` the component's actions read a list without a limit, which [`lower-termination-bound`](../../@main/diag/REFERENCE.md#lower-termination-bound) warns about. The nearest providing component wins.

@@ -118,8 +118,6 @@ fn context(folder: Option<&Path>) -> Context {
         },
         folders: folder.map(|dir| {
             Arc::new(super::super::Folders {
-                #[cfg(feature = "provider-images")]
-                decoder: Default::default(),
                 app: dir.into(),
                 package: dir.into(),
             })
