@@ -183,6 +183,13 @@ impl Session {
             super::KIND_VIDEO
         } else {
             match n.kind {
+                // Picture capture needs the scene's surface even when no texture mounted.
+                #[cfg(all(exact_native, exact_android_surfaces, exact_android_share_pictures))]
+                k if k == Kind::Canvas as u32
+                    && self.engine.surface_name(id, n.generation).is_some() =>
+                {
+                    15
+                }
                 k if k == Kind::Box as u32 => 0,
                 k if k == Kind::Text as u32 => 1,
                 k if k == Kind::Pressable as u32 => 2,
