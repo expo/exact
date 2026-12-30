@@ -219,7 +219,7 @@ than the beta still needs that reason answered.
   ratification. It authorizes the Apple toolchain to sign a separate
   development build on macOS with an explicitly supplied identity and
   profile. The owner waiver of 2026-12-23 releases one development profile
-  per bundle for apps with WidgetKit and share extensions. It also releases
+  per bundle for WidgetKit, share and compiled iOS extensions. It also releases
   installation, launch and live Contract saves for `exact dev ios --phone`
   on a registered development device (LLP 1199 D3). Shop’s native modules
   are the beta consumer. Physical iPhone verification is pending. Account
