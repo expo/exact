@@ -59,6 +59,19 @@ impl AppLibraryState {
     pub(crate) fn http_next(&self) -> Arc<AtomicU64> {
         self.http_next.clone()
     }
+
+    #[cfg(all(
+        exact_app_http,
+        exact_app_direct,
+        feature = "ibex-carrier",
+        exact_local_calls
+    ))]
+    pub(crate) fn direct_libraries(&self) -> Vec<exact_library_session::Library> {
+        match &self.state {
+            State::Ready(libraries) => libraries.libraries(),
+            State::Pending(_) => Vec::new(),
+        }
+    }
 }
 
 #[cfg(not(exact_local_calls))]
@@ -112,6 +125,11 @@ impl Session {
         libraries.install(app, platform, |_| {
             Ok((exact_library_session::NoNetwork, ()))
         })?;
+        libraries.set_plan(self.engine.plan());
+        #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
+        if let Some(ibex) = self.ibex.take() {
+            self.ibex = Some(ibex.with_direct_libraries(libraries.libraries())?);
+        }
 
         let queued = match std::mem::replace(&mut self.app_libraries.state, State::Ready(libraries))
         {
@@ -184,13 +202,9 @@ impl Session {
                 None
             }
             State::Ready(libraries) => {
-                let ticket = call.capability.info().ticket;
-                if libraries.owner(&call.source).is_some() {
-                    let _ = libraries.ask(ticket, call.capability, &call.source, call.args);
-                    None
-                } else {
-                    Some(call)
-                }
+                let mut one = vec![call];
+                libraries.take(&mut one, |cap| cap.info().ticket);
+                one.pop()
             }
         }
     }

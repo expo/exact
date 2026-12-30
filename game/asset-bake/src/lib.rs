@@ -1,13 +1,12 @@
 //! The bake's asset part (LLP 1183.006 B2, B4, B8): it reads a game's `assets/`
 //! directory and the description its logic build exported, checks every name
-//! against the files, decodes each PNG and WAV it names, lays out and places each
-//! picture, and writes one record a file, the catalogue, the facts asked for and
-//! a ledger. A native tool: no game links it, and `scene-check` runs it.
+//! against the files, decodes pictures and sounds, and lays out each picture.
+//! It writes the records, catalogue, requested facts and ledger. Embedded model
+//! pictures have their own records. Only the native tool links the bake.
 //!
 //! [`bake`] is a function of its inputs: the same files, settings and tool give
 //! the same bytes from any directory and on any machine. [`Memo`] holds what an
-//! earlier bake made, keyed by the digest of each file's bytes, its settings and
-//! its kind's version, so a bake after one file changed decodes one file.
+//! earlier bake made, keyed by the source bytes, settings and format version.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::result_large_err)]
@@ -24,6 +23,7 @@ mod gltf_animation;
 mod gltf_document;
 mod gltf_json;
 mod gltf_motion;
+mod gltf_primitive;
 pub mod inflate;
 pub mod layout;
 pub mod model_picture;

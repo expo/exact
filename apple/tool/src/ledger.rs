@@ -257,7 +257,7 @@ pub fn of_link_map_for_module(
             if fields.next() == Some(b"__DATA")
                 && matches!(
                     fields.next(),
-                    Some(b"__bss" | b"__common" | b"__thread_bss")
+                    Some(b"__bss" | b"__common" | b"__thread_bss" | b"__noptrbss")
                 )
             {
                 if let (Some(start), Some(size)) = (start, size) {

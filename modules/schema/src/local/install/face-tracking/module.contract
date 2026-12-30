@@ -1,0 +1,4 @@
+module:
+  requires media.camera
+  present startFaceTracking() -> bool
+  async stopFaceTracking() -> unit

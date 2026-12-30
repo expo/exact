@@ -31,6 +31,7 @@ pub(super) struct VerifiedModule<'a> {
     /// The `net.websocket` lines, for a session actor that names `WebSocket`.
     pub(super) sockets: Vec<String>,
     pub(super) secrets: Vec<String>,
+    pub(super) direct: Vec<u8>,
 }
 
 pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, RuntimeFault> {
@@ -58,6 +59,7 @@ pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, Runtim
         fetch,
         sockets,
         secrets: trailer.secrets,
+        direct: trailer.direct,
     })
 }
 
@@ -141,6 +143,11 @@ pub fn socket_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
 /// The `secret.keep` grant lines a verified module carries for `exact:secrets`.
 pub fn secret_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.secrets)
+}
+
+/// Whether a verified module carries an `XD01` direct-function/table trailer (`exact:app`).
+pub fn has_direct_trailer(bytes: &[u8]) -> Result<bool, RuntimeFault> {
+    verified_module(bytes).map(|module| !module.direct.is_empty())
 }
 
 /// Whether the grants of a module let it send plain HTTP, to this device or to one on the local

@@ -145,7 +145,7 @@
       "options": {
         "items": {
           "optional": false,
-          "type": "ClipboardItem[]",
+          "type": "ClipboardItem[256]",
           "wire": {
             "item": {
               "kind": "named",

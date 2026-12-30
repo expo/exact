@@ -92,6 +92,47 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
     }, [], files, engine);
 }
 
+const referring = `component App:
+  state said = ""
+  action say(what: string):
+    said = what
+  action open:
+    showModal("panel")
+  view:
+    column:
+      text said testId="said"
+      button "Open" press=open
+      dialog id="panel" aria-labelledby="first-name":
+        Title(name="first")
+        Title(name="second")
+        column id="menu" popover="auto":
+          text "Menu"
+        Item(label="Save", press=say("save"))
+        Item(label="Apply", press=say("apply"))
+        Item(label="More", menu="menu", press=say("more"))
+component Title(name: string):
+  view:
+    column:
+      text name id=\`\${name}-name\`
+component Item(label: string, menu: string = "", press: action()):
+  view:
+    column:
+      button press=press popovertarget=menu appearance="none":
+        text label
+`;
+// The calls that name no menu share a body, and so do the titles, whose ids the dialog reads.
+published('a dialog finds the ids in the bodies that its calls share', 'referring', referring, '/', async page => {
+  await press(page, 'Open');
+  await page.getByRole('dialog', {name: 'first', exact: true}).waitFor();
+  const targets = () => page.locator('dialog button').evaluateAll(all => all.map(b => b.popoverTargetElement?.id));
+  expect(await targets()).toEqual([undefined, undefined, 'menu']);
+  for (const name of ['Save', 'Apply', 'More']) {
+    await press(page, name);
+    expect(await text(page, 'said')).toBe(name.toLowerCase());
+    expect(await page.locator('[popover]:popover-open').count()).toBe(name === 'More' ? 1 : 0);
+  }
+}, [], {'app.json': JSON.stringify({...hello, web_mounted_references: true})});
+
 const opens = (action, body) => `component App:
   action ${action}:
     showModal("panel")
