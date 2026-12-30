@@ -8,6 +8,8 @@
 //! what it still reads, so a frame keeps nothing here but its readbacks and its fence.
 //!
 //! ```no_run
+//! # #[cfg(any(target_os = "android", target_os = "linux"))]
+//! # mod example {
 //! use exact_gpu_device::{Device, Frame, SubmissionId};
 //!
 //! # fn draw(bundle: &[u8], frame: &Frame) -> Result<(), String> {
@@ -19,6 +21,7 @@
 //!     println!("{:?}", reply.body);
 //! }
 //! # Ok(())
+//! # }
 //! # }
 //! ```
 #![cfg(any(target_os = "android", target_os = "linux"))]

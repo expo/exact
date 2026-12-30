@@ -874,6 +874,11 @@ impl ModelAssets {
             .map(|m| (m.entry.handle, m.entry.size[0]))
             .collect()
     }
+    /// Each model's morph weights and their device words, in handle order.
+    pub(crate) fn targets(&self) -> Vec<[u32; 2]> {
+        let s = self.0.borrow();
+        s.models.iter().map(|m| m.entry.origin).collect()
+    }
     fn extension(&self) {}
 }
 impl<M: Moving> ModelAssets<M> {

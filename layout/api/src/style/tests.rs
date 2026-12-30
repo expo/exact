@@ -878,7 +878,7 @@ fn styles_that_differ_in_one_field_are_unequal() {
             ..Default::default()
         },
         absolute_clearance: sides,
-        inset_credit: 1,
+        positioned_flags: BoxStyle::ROW_CONTAINS[0],
         resolved_deps: SubtreeDeps { viewport: 1, ..Default::default() },
     }
 }

@@ -780,11 +780,9 @@ fn an_edit_of_app_rs_starts_the_same_program_with_the_new_library() {
     let app = tempfile::tempdir().unwrap();
     let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
     let code = |text: &str| {
-        let call = "fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering";
         format!(
-            "use exact_app::{{Answering, App, Table, Value}};\nuse std::rc::Rc;\n\nstruct Kept;\n\n\
-             exact_app::export!(Kept: greeting);\n\nimpl App for Kept {{\n    fn open(_: bool) -> Self {{\n        Kept\n    }}\n\n    \
-             {call} {{\n        Box::pin(async {{ Ok(Value::Text({text}.into())) }})\n    }}\n}}\n"
+            "use exact_app::Error;\n\n#[derive(Default)]\nstruct Kept;\n\n\
+             exact_app::export!(Kept: greeting);\n\nimpl Kept {{\n    async fn greeting(&self) -> Result<String, Error> {{\n        Ok({text}.into())\n    }}\n}}\n"
         )
     };
     let view = "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
@@ -809,7 +807,7 @@ fn an_edit_of_app_rs_starts_the_same_program_with_the_new_library() {
 
     write("app.rs", &code("missing"));
     let error = runner.reload(&mut inputs).unwrap_err().to_string();
-    assert!(error.contains("app.rs:14:"), "{error}");
+    assert!(error.contains("app.rs:10:"), "{error}");
     assert_eq!(running(&runner).0, first.0);
 
     write("app.rs", &code("\"second\""));
@@ -825,6 +823,19 @@ fn an_edit_of_app_rs_starts_the_same_program_with_the_new_library() {
     );
     runner.reload(&mut inputs).unwrap();
     assert_ne!(running(&runner).1, first.1);
+
+    // Changing a Contract type rebuilds app.rs and surfaces the rustc type mismatch.
+    write(
+        "app.contract",
+        &view
+            .replace("as shape string", "as shape number")
+            .replace("text greeting", "text \"Num\""),
+    );
+    let type_err = runner.reload(&mut inputs).unwrap_err().to_string();
+    assert!(
+        type_err.contains("app.rs") && type_err.contains("f64"),
+        "expected type mismatch naming app.rs and f64: {type_err}"
+    );
 
     let still = view.replace("  resource greeting = greeting() as shape string\n", "");
     let still = still.replace("text greeting", "text \"Still\"");
