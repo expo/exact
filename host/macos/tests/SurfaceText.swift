@@ -1,6 +1,17 @@
 import AppKit
 
+private final class Conversion: NSTextInputContext {
+  override func handleEvent(_ event: NSEvent) -> Bool {
+    guard event.keyCode == 38 else { return false }
+    client.insertText("字", replacementRange: NSRange(location: NSNotFound, length: 0))
+    return true
+  }
+}
+
 class SurfaceView: NSView {
+  var conversion: NSTextInputContext?
+  override var inputContext: NSTextInputContext? { conversion ?? super.inputContext }
+
   var edits = [String]()
   var wantsText = true
 
@@ -35,6 +46,13 @@ class SurfaceView: NSView {
   precondition(
     client.firstRect(forCharacterRange: NSRange(0..<0), actualRange: nil)
       == window.convertToScreen(rect))
+  var actual = none
+  _ = client.firstRect(forCharacterRange: NSRange(1..<2), actualRange: &actual)
+  let subrange = actual == NSRange(1..<2)
+  view.setFrameSize(NSSize(width: 15, height: 30))
+  let visible = window.convertToScreen(view.convert(view.bounds, to: nil))
+  let inside = visible.contains(
+    client.firstRect(forCharacterRange: NSRange(1..<2), actualRange: nil))
   client.insertText("日本", replacementRange: none)
   client.unmarkText()
   precondition(!client.hasMarkedText())
@@ -66,13 +84,28 @@ class SurfaceView: NSView {
   precondition(window.makeFirstResponder(view))
   client.setMarkedText("a𐐀", selectedRange: NSRange(3..<3), replacementRange: none)
   client.insertText("b", replacementRange: NSRange(1..<3))
+  client.setMarkedText("にほん", selectedRange: NSRange(3..<3), replacementRange: none)
+  client.insertText("日本", replacementRange: NSRange(0..<0))
+  client.setMarkedText("a𐐀", selectedRange: NSRange(3..<3), replacementRange: none)
+  client.insertText("b", replacementRange: NSRange(0..<1))
+  client.setMarkedText("にほん", selectedRange: NSRange(3..<3), replacementRange: none)
+  client.setMarkedText("𐐀a", selectedRange: NSRange(3..<3), replacementRange: NSRange(1..<2))
+  client.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+  let marked = client.markedRange() == NSRange(1..<3)
+  client.insertText("本", replacementRange: none)
+  view.conversion = Conversion(client: client)
+  client.setMarkedText("じ", selectedRange: NSRange(1..<1), replacementRange: none)
+  press(.control, 38, "\u{a}")
+  press(.control, 38, "\u{a}")
+  view.conversion = nil
   client.setMarkedText("か", selectedRange: NSRange(1..<1), replacementRange: none)
   view.wantsText = false
   view.turned()
   press([])
   let expected = [
     "~に", "~にほん", "+日本", "~にほん", "~にん", "~ん", "+ん", "~拼", "+拼", "+a", "key", "key", "back",
-    "forward", "~未", "+", "~é", "+", "~a𐐀", "+ab", "~か", "+", "key",
+    "forward", "~未", "+", "~é", "+", "~a𐐀", "+ab", "~にほん", "+日本にほん",
+    "~a𐐀", "+b𐐀", "~にほん", "~[1,4]に𐐀aん", "~[1,3]に𐐀ん", "+に本ん", "~じ", "+字", "key", "~か", "+", "key",
   ]
-  return view.edits == expected
+  return subrange && inside && marked && view.edits == expected
 }

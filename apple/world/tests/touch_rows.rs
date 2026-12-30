@@ -120,9 +120,9 @@ fn each_visible_row_is_an_element_that_keeps_its_place() {
     for (name, from, to, failure) in [
         ("Editor", "", "", ""),
         (
-            "DoubleOffset",
-            "marked: NSRange(0..<0)",
-            "marked: NSRange(location: range.location, length: 0)",
+            "EndAfterCut",
+            "selection = NSRange(location: range.location, length: 0)",
+            "selection = NSRange(location: draft.length, length: 0)",
             "middle caret",
         ),
         ("NoBlur", "delegate?.textDidChange(self)", "", "window blur"),
@@ -155,6 +155,12 @@ fn each_visible_row_is_an_element_that_keeps_its_place() {
             "removeGestureRecognizer(tap)",
             "_ = resignFirstResponder()",
             "key focus",
+        ),
+        (
+            "SwallowedReturn",
+            "if draft.length > 0 { return false }",
+            "if draft.length > 0 || key.keyCode == .keyboardReturnOrEnter { return false }",
+            "physical command",
         ),
         (
             "CandidateKey",

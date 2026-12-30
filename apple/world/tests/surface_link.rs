@@ -410,16 +410,22 @@ fn a_canvas_hears_text_and_shortcuts() {
             c"a".as_ptr(),
         )
     };
-    let text =
-        |s: &str, marked| unsafe { exact_world_surface_text(handle, s.as_ptr(), s.len(), marked) };
-    assert!(text("あ🦀", true));
+    let text = |s: &str, start, end| unsafe {
+        exact_world_surface_text(handle, s.as_ptr(), s.len(), start, end)
+    };
+    assert!(!press(false));
+    assert!(text("あ🦀", 0, 3));
+    assert!(text("に𐐀ん", 1, 3));
     assert!(press(true));
-    assert!(text("日本", false));
+    assert!(text("日本", 0, 0));
     assert!(press(false));
     assert!(unsafe { exact_world_surface_delete(handle, false) });
     assert!(unsafe { exact_world_surface_delete(handle, true) });
-    assert!(text("", false));
+    assert!(text("", 0, 0));
     assert_eq!(next(), r#"Compose { text: "あ🦀", marked: [0, 3] }"#);
+    assert_eq!(next(), r#"Compose { text: "に𐐀ん", marked: [1, 3] }"#);
+    assert!(!text("あ", 0, 2));
+    assert!(!text("あ", 1, 0));
     assert_eq!(next(), format!("KeyA a Some(\"a\") {none:?} true false"));
     assert_eq!(next(), r#"Commit("日本")"#);
     assert_eq!(next(), format!("KeyA a None {none:?} false false"));
@@ -430,7 +436,7 @@ fn a_canvas_hears_text_and_shortcuts() {
         );
     }
     assert_eq!(next(), r#"Commit("")"#);
-    assert!(!text(&"x".repeat(65537), false));
+    assert!(!text(&"x".repeat(65537), 0, 0));
     let mut cursor = [0.; 3];
     assert!(unsafe { exact_world_surface_cursor(handle, cursor.as_mut_ptr()) });
     assert_eq!(cursor, [20., 40., 18.]);

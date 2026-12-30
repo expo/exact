@@ -80,9 +80,12 @@ private final class Observer: NSObject, UITextInputDelegate {
   ] {
     check(!physical(usage), "dead key \(usage.rawValue)")
   }
-  check(physical(.keyboardLeftArrow), "navigation")
+  let commands: [UIKeyboardHIDUsage] = [
+    .keyboardReturnOrEnter, .keypadEnter, .keyboardDeleteOrBackspace, .keyboardLeftArrow,
+  ]
+  for command in commands { check(physical(command), "physical command") }
   client.setMarkedText("に", selectedRange: NSRange(1..<1))
-  check(!physical(.keyboardLeftArrow), "candidate selection")
+  for command in commands { check(!physical(command), "candidate selection") }
   client.setMarkedText("にほん", selectedRange: NSRange(3..<3))
   precondition(client.text(in: client.markedTextRange!) == "にほん")
   view.drainWorldOutputs()
@@ -121,6 +124,7 @@ private final class Observer: NSObject, UITextInputDelegate {
   next.windowScene = NSObject()
   view.willMove(toWindow: next)
   client.setMarkedText("か", selectedRange: NSRange(1..<1))
+  center.post(name: UIWindow.didResignKeyNotification, object: window)
   center.post(name: UIScene.willDeactivateNotification, object: scene)
   check(client.markedTextRange != nil, "old scene")
   observer.marked = []

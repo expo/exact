@@ -690,16 +690,20 @@ live_world! {
     /// # Safety
     /// The handle must be live or null. The text must be readable for len bytes.
     #[cfg(feature = "editor")]
-    unsafe fn exact_world_surface_text(&session, text: *const u8, len: usize, marked: bool) -> bool {
+    unsafe fn exact_world_surface_text(
+        &session, text: *const u8, len: usize, start: usize, end: usize
+    ) -> bool {
         use exact_gpu_surface::{Edit, MAX_MESSAGE_BYTES};
-        if len > MAX_MESSAGE_BYTES || marked && len == 0 {
+        if len > MAX_MESSAGE_BYTES {
             return false;
         }
         let send = |s: &str| {
-            session.edit(if marked {
-                Edit::Compose { text: s.into(), marked: [0, s.encode_utf16().count() as u32] }
-            } else {
+            session.edit(if (start, end) == (0, 0) {
                 Edit::Commit(s.into())
+            } else if start < end && end <= s.encode_utf16().count() {
+                Edit::Compose { text: s.into(), marked: [start as u32, end as u32] }
+            } else {
+                return false;
             })
         };
         if len == 0 {

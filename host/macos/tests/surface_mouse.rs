@@ -112,8 +112,20 @@ fn mac_editor_interprets_surface_keys_and_cancels_its_mark_on_blur() {
         ),
         (
             "LostShortcut",
-            "if active, event.modifierFlags",
-            "if active, !event.modifierFlags",
+            "hasMarkedText() || event.modifierFlags.intersection([.control, .command]).isEmpty",
+            "true",
+        ),
+        ("LostConversion", "hasMarkedText() || ", ""),
+        ("WrongRange", "withinDraft(range) ?? selection", "selection"),
+        (
+            "OffscreenCaret",
+            "convert(caret, to: nil)",
+            "convert(cursor, to: nil)",
+        ),
+        (
+            "WholeMark",
+            "hasMarkedText() ? mark :",
+            "hasMarkedText() ? NSRange(0..<draft.length) :",
         ),
         (
             "WrongDelete",

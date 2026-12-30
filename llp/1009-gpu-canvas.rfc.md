@@ -215,10 +215,13 @@ canvas while the keyboard moves. Vulkan resizes once when the motion ends.
 
 On macOS the focused text surface gives the key to `NSTextInputContext` first. Its
 `NSTextInputClient` takes marked text, insertions and deletions. On iOS the surface is
-a `UITextInput`. Both leave shortcuts to the physical key path. A key that yields an edit
-produces no second character. `Waker::set_text_cursor` gives the top of the caret and the
+a `UITextInput`. Shortcuts take the physical key path except when the Mac input method
+uses one during composition. AppKit can mark part of the draft. Its next replacement
+without an explicit range replaces only that part. A key that yields an edit produces
+no second character. `Waker::set_text_cursor` gives the top of the caret and the
 line height in canvas points. AppKit needs the rectangle in screen coordinates and UIKit
-in the view's coordinates. Only the latest position matters. When the drawer moves the
+in the view's coordinates. AppKit keeps the candidate anchor inside the canvas during
+a resize. Only the latest position matters. When the drawer moves the
 caret, the focused surface invalidates AppKit's coordinates or tells UIKit's input
 delegate that the selection moved. UIKit also hears when the host cancels marked text.
 Switching to `inputmode="none"` on iOS leaves the surface with physical key focus.

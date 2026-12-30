@@ -459,6 +459,8 @@ it matches the final text, only the commit goes into the document.
 
 - `Edit::Compose { text, marked: [start, end] }` replaces the draft. Underline the
   marked part of `text`. The offsets count UTF-16 units and exclude the end.
+  On macOS, the input method can mark just one part of a word and use Control
+  shortcuts to convert it. Keep the whole draft visible until the commit.
 - `Edit::Commit(text)` clears the draft and inserts the string once. An empty string
   cancels the draft. Losing focus or setting `inputmode="none"` cancels a pending draft.
   On iOS, switching to `none` hides the software keyboard and keeps hardware key focus.

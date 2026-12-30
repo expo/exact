@@ -10,10 +10,12 @@ extension SurfaceView {
 }
 
 @MainActor func exact_world_surface_text(
-  _ handle: OpaquePointer, _ text: UnsafePointer<UInt8>?, _ length: Int, _ marked: Bool
+  _ handle: OpaquePointer, _ text: UnsafePointer<UInt8>?, _ length: Int, _ start: Int, _ end: Int
 ) -> Bool {
   let value = String(decoding: UnsafeBufferPointer(start: text, count: length), as: UTF8.self)
-  canvas(handle).edits.append((marked ? "~" : "+") + value)
+  let prefix =
+    end == 0 ? "+" : (start == 0 && end == value.utf16.count ? "~" : "~[\(start),\(end)]")
+  canvas(handle).edits.append(prefix + value)
   return true
 }
 

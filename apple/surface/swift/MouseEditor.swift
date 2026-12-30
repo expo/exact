@@ -30,7 +30,7 @@ final class WritingSurface: EditingSurface, NSTextInputClient {
 
   override func keyDown(with event: NSEvent) {
     command = false
-    if active, event.modifierFlags.intersection([.control, .command]).isEmpty,
+    if active, hasMarkedText() || event.modifierFlags.intersection([.control, .command]).isEmpty,
       inputContext?.handleEvent(event) == true, !command
     {
       return
@@ -63,7 +63,7 @@ final class WritingSurface: EditingSurface, NSTextInputClient {
   }
   func hasMarkedText() -> Bool { draft.length > 0 }
   func markedRange() -> NSRange {
-    NSRange(location: hasMarkedText() ? 0 : NSNotFound, length: draft.length)
+    hasMarkedText() ? mark : NSRange(location: NSNotFound, length: 0)
   }
   func selectedRange() -> NSRange { selection }
   func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
@@ -75,8 +75,15 @@ final class WritingSurface: EditingSurface, NSTextInputClient {
     return NSAttributedString(string: draft.substring(with: kept))
   }
   func firstRect(forCharacterRange range: NSRange, actualRange actual: NSRangePointer?) -> NSRect {
-    actual?.pointee = selection
-    return window?.convertToScreen(convert(cursor, to: nil)) ?? .zero
+    actual?.pointee = withinDraft(range) ?? selection
+    guard let window, !bounds.isEmpty else { return .zero }
+    // The canvas can shrink before its next frame reports the new caret.
+    var caret = cursor
+    caret.size.width = min(caret.width, bounds.width)
+    caret.size.height = min(caret.height, bounds.height)
+    caret.origin.x = min(max(bounds.minX, caret.minX), bounds.maxX - caret.width)
+    caret.origin.y = min(max(bounds.minY, caret.minY), bounds.maxY - caret.height)
+    return window.convertToScreen(convert(caret, to: nil))
   }
   func characterIndex(for point: NSPoint) -> Int { NSNotFound }
 }

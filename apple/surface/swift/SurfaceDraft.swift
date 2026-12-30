@@ -1,10 +1,11 @@
 import Foundation
 
-/// Only marked text belongs to the input method. All ranges are UTF-16 offsets in it.
+/// All ranges are UTF-16 offsets in the draft. The drawer owns the document outside it.
 @MainActor
 class EditingSurface: SurfaceView {
   private(set) var editing = false
   private(set) var draft: NSString = ""
+  private(set) var mark = NSRange(0..<0)
   var selection = NSRange(0..<0)
   private(set) var cursor = CGRect(x: 0, y: 0, width: 1, height: 16)
 
@@ -32,7 +33,7 @@ class EditingSurface: SurfaceView {
   @objc func lostFocus(_ notification: Notification) { cancelDraft() }
 
   func cancelDraft() {
-    if draft.length != 0 { send("", marked: false) }
+    if draft.length != 0 { send("") }
   }
 
   override func resignFirstResponder() -> Bool {
@@ -53,34 +54,45 @@ class EditingSurface: SurfaceView {
     return NSRange(boundary(range.location)..<boundary(range.upperBound))
   }
 
-  func write(_ text: String, replacing range: NSRange? = nil, marked: NSRange? = nil) {
+  func write(
+    _ text: String, replacing range: NSRange? = nil, marked selectionInMark: NSRange? = nil
+  ) {
     var next = text
     var offset = 0
-    if let range, range.location != NSNotFound {
-      guard let replace = withinDraft(range) else { return }
+    if let range {
+      // AppKit uses NSNotFound for the current mark. A zero-length range inserts beside it.
+      guard let replace = withinDraft(range.location == NSNotFound ? mark : range) else { return }
       offset = replace.location
       next = draft.replacingCharacters(in: replace, with: text)
     }
-    let composing = marked != nil && !next.isEmpty
-    guard send(next, marked: composing), composing, let marked else { return }
-    selection = NSRange(location: draft.length, length: 0)
-    if marked.location >= 0, marked.location <= draft.length - offset {
-      let range = NSRange(location: offset + marked.location, length: marked.length)
+    guard let selected = selectionInMark, !text.isEmpty else {
+      if draft.length > 0 || !next.isEmpty { send(next) }
+      return
+    }
+    guard send(next, marking: NSRange(location: offset, length: text.utf16.count)) else { return }
+    selection = NSRange(location: mark.upperBound, length: 0)
+    if selected.location >= 0, selected.location <= mark.length,
+      selected.length <= mark.length - selected.location
+    {
+      let range = NSRange(location: offset + selected.location, length: selected.length)
       if let kept = withinDraft(range) { selection = kept }
     }
   }
 
-  @discardableResult private func send(_ text: String, marked: Bool) -> Bool {
+  @discardableResult private func send(_ text: String, marking range: NSRange = NSRange(0..<0))
+    -> Bool
+  {
     guard let handle else { return false }
     var value = text
     let accepted = value.withUTF8 {
-      exact_world_surface_text(handle, $0.baseAddress, $0.count, marked)
+      exact_world_surface_text(handle, $0.baseAddress, $0.count, range.location, range.upperBound)
     }
     guard accepted else {
       onRefusal?("Canvas input is full. Send up to 64 KiB per frame.")
       return false
     }
-    draft = marked ? text as NSString : ""
+    mark = range
+    draft = range.length == 0 ? "" : text as NSString
     selection = NSRange(0..<0)
     return true
   }
@@ -99,6 +111,15 @@ class EditingSurface: SurfaceView {
       guard (0..<draft.length).contains(index) else { return }
       range = draft.rangeOfComposedCharacterSequence(at: index)
     }
-    write("", replacing: range, marked: NSRange(0..<0))
+    func afterCut(_ offset: Int) -> Int {
+      offset - min(range.length, max(0, offset - range.location))
+    }
+    let remaining = NSRange(afterCut(mark.location)..<afterCut(mark.upperBound))
+    let next = draft.replacingCharacters(in: range, with: "")
+    if remaining.length == 0 {
+      send(next)
+    } else if send(next, marking: remaining) {
+      selection = NSRange(location: range.location, length: 0)
+    }
   }
 }
