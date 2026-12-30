@@ -58,6 +58,23 @@ pub(crate) fn filters(desc: &SamplerDesc) -> bool {
     linear && desc.compare.is_none()
 }
 
+/// Refuses a base vertex that needs the driver's own draw from one, when it has none. The others
+/// go to the offsets of the vertex buffers.
+fn base_vertex(base: i32, counts: bool, driver: bool) -> Result<(), String> {
+    let why = match base {
+        0 => return Ok(()),
+        ..0 => "the base vertex is negative",
+        _ if counts => "the shader reads the number of a vertex drawn from a base",
+        _ => return Ok(()),
+    };
+    require(
+        driver,
+        format_args!(
+            "GL_EXT_draw_elements_base_vertex is missing, and {why}; fix: use the Vulkan device"
+        ),
+    )
+}
+
 const EMPTY: &str = "#version 310 es\nprecision highp float;\nvoid main() {}\n";
 
 impl<'a> Preflight<'a> {
@@ -111,9 +128,11 @@ impl<'a> Preflight<'a> {
 
     fn buffer(&self, desc: &BufferDesc) -> Result<(), String> {
         let texels = u64::from(STORAGE_ROW) * u64::from(self.device.cx.limits.side) * 16;
+        // The store is rounded up to whole texels, and a 32-bit driver takes its size as signed.
+        let whole = i32::MAX as u64 & !15;
         let most = match desc.usage.contains(BufferUsage::STORAGE) {
-            true => texels.min(i32::MAX as u64),
-            false => i32::MAX as u64,
+            true => texels.min(whole),
+            false => whole,
         };
         require(
             desc.usage.0 & BufferUsage::INDIRECT.0 == 0,
@@ -330,9 +349,10 @@ impl<'a> Preflight<'a> {
         )?;
         let base = base.unwrap_or_default();
         require(
-            base == 0 || (base > 0 && !plan.counts) || self.device.cx.draws_from_base_vertex(),
-            "GL_EXT_draw_elements_base_vertex is missing, and the shader reads the number of a vertex drawn from a base; fix: use the Vulkan device",
-        )
+            base <= 0 || (base as u64) < vertices,
+            "draw starts past a bound vertex slice; fix: bind more or lower the base vertex",
+        )?;
+        base_vertex(base, plan.counts, self.device.cx.draws_from_base_vertex())
     }
 
     pub fn command(&mut self, c: &Command, view: ValidationView<'_, '_>) -> Result<(), String> {
@@ -454,6 +474,27 @@ impl<'a> Preflight<'a> {
                     "OpenGL ES device has no {name}; fix: use the Vulkan device"
                 ))
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_base_vertex_that_the_driver_must_add_is_refused_with_its_reason() {
+        for (base, counts, why) in [
+            (-1, false, "the base vertex is negative"),
+            (-1, true, "the base vertex is negative"),
+            (1, true, "the shader reads the number of a vertex"),
+        ] {
+            let refused = base_vertex(base, counts, false).unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+            assert_eq!(base_vertex(base, counts, true), Ok(()));
+        }
+        for (base, counts) in [(0, true), (0, false), (1, false)] {
+            assert_eq!(base_vertex(base, counts, false), Ok(()));
         }
     }
 }

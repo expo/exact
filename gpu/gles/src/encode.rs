@@ -359,10 +359,13 @@ fn set_pipeline(cx: &Context, pipeline: &Pipeline) {
     if let Some(depth) = &desc.depth {
         cx.glDepthFunc(convert::compare(depth.compare));
         cx.glDepthMask(depth.write.into());
-        let (slope, constant) = (depth.bias_slope.value(), depth.bias_constant as f32);
-        switch(cx, gl::POLYGON_OFFSET_FILL, (slope, constant) != (0.0, 0.0));
-        cx.glPolygonOffset(slope, constant);
     }
+    // The offset moves the depth that a fragment shader reads, even without a depth test.
+    let bias = desc.depth.as_ref();
+    let bias = bias.map(|depth| (depth.bias_slope.value(), depth.bias_constant as f32));
+    let (slope, constant) = bias.unwrap_or_default();
+    switch(cx, gl::POLYGON_OFFSET_FILL, (slope, constant) != (0.0, 0.0));
+    cx.glPolygonOffset(slope, constant);
     if let Some(target) = desc.targets.first() {
         let mask = [1, 2, 4, 8].map(|bit| u8::from(target.write_mask & bit != 0));
         cx.glColorMask(mask[0], mask[1], mask[2], mask[3]);

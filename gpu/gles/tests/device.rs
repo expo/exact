@@ -310,6 +310,16 @@ fn what_the_device_does_not_do_is_refused_by_name() {
         scene.frame.commands.push(create);
     };
     refused(wide, triangles(3), "pixels a side");
+    // Its store, rounded up to whole texels, would be larger than a 32-bit driver takes.
+    let huge = |scene: &mut Scene| {
+        let desc = BufferDesc {
+            size: i32::MAX as u64,
+            usage: BufferUsage::VERTEX,
+        };
+        let create = Command::CreateBuffer(handle(1), desc);
+        scene.frame.commands.push(create);
+    };
+    refused(huge, triangles(3), "buffer above 2147483632 bytes");
     let half = Viewport {
         x: Scalar::new(0.5),
         y: Scalar::new(0.0),
@@ -540,4 +550,97 @@ fn a_draw_starts_at_its_base_vertex_and_first_instance() {
     ]);
     let refused = submit(&mut device(&shader(false), &layouts), &frame).unwrap_err();
     assert!(refused.contains("reads past a bound vertex"), "{refused}");
+
+    // The first vertex after the slice, and one whose offset does not fit 32 bits.
+    for base in [8, i32::MAX] {
+        let mut scene = Scene::new(&shader(false));
+        scene.pipeline.vertices = layouts.to_vec();
+        scene.buffer(0, BufferUsage::VERTEX, &floats(&vertices));
+        scene.buffer(1, BufferUsage::INDEX, &[0; 8]);
+        let frame = scene.draw(vec![
+            Command::SetVertexBuffer(0, handle(0), 0, 64),
+            Command::SetVertexBuffer(1, handle(0), 0, 8),
+            Command::SetIndexBuffer(handle(1), IndexFormat::Uint16, 0, 8),
+            Command::DrawIndexed(span(0, 3), base, span(0, 1)),
+        ]);
+        let refused = submit(&mut device(&shader(false), &layouts), &frame).unwrap_err();
+        assert!(refused.contains("starts past a bound vertex"), "{refused}");
+    }
+}
+
+/// A pipeline with a depth bias leaves the depth of a later pipeline's pixels alone.
+#[test]
+#[ignore = "needs Mesa's EGL and OpenGL ES libraries"]
+fn a_depth_bias_ends_with_its_pipeline() {
+    let wgsl = full(
+        "@fragment fn fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
+            return vec4f(at.z, 0, 0, 1);
+        }",
+    );
+    let mut frame = Scene::new(&wgsl).draw(triangles(3));
+    let at = |frame: &Frame, found: fn(&Command) -> bool| frame.commands.iter().position(found);
+    let begin = at(&frame, |c| matches!(c, Command::BeginRenderPass(_))).unwrap();
+    let end = at(&frame, |c| matches!(c, Command::EndRenderPass)).unwrap();
+    let mut first = frame.commands[begin..=end].to_vec();
+    let Command::BeginRenderPass(pass) = &mut first[0] else {
+        unreachable!()
+    };
+    pass.depth = Some(DepthAttachment {
+        view: handle(1),
+        load: DepthLoad::Clear(Scalar::new(1.0)),
+        store: Store::Discard,
+    });
+    first[1] = Command::SetPipeline(handle(1));
+    let Command::CreateRenderPipeline(_, desc) = &frame.commands[begin - 1] else {
+        unreachable!()
+    };
+    let mut desc = desc.clone();
+    desc.depth = Some(DepthState {
+        format: Format::Depth32Float,
+        write: true,
+        compare: Compare::Less,
+        bias_constant: 1 << 22,
+        bias_slope: Scalar::new(0.0),
+        stencil: StencilState::default(),
+    });
+    let side = Size {
+        width: SIDE,
+        height: SIDE,
+    };
+    let depth = TextureDesc {
+        size: side,
+        format: Format::Depth32Float,
+        usage: TextureUsage::RENDER_ATTACHMENT,
+        samples: SampleCount::One,
+        layers: 0,
+    };
+    let made = [
+        Command::CreateTexture(handle(1), depth),
+        Command::CreateTextureView(handle(1), handle(1)),
+        Command::CreateRenderPipeline(handle(1), desc),
+    ];
+    frame
+        .commands
+        .splice(begin..begin, made.into_iter().chain(first));
+    let pixels = drawn(&wgsl, &frame);
+    assert!((127..=128).contains(&pixels[0][0]), "{:?}", pixels[0]);
+}
+
+#[test]
+#[ignore = "needs Mesa's EGL and OpenGL ES libraries"]
+fn an_srgb_target_reads_back_encoded() {
+    let wgsl =
+        full("@fragment fn fragment() -> @location(0) vec4f { return vec4f(0.25, 0, 1, 0.5); }");
+    let mut scene = Scene::new(&wgsl);
+    let Command::CreateTexture(_, desc) = &mut scene.frame.commands[0] else {
+        unreachable!()
+    };
+    desc.format = Format::Rgba8UnormSrgb;
+    scene.pipeline.targets[0].format = Format::Rgba8UnormSrgb;
+    let pixels = drawn(&wgsl, &scene.draw(triangles(3)));
+    assert!(
+        pixels.iter().all(|pixel| *pixel == [137, 0, 255, 128]),
+        "{:?}",
+        pixels[0]
+    );
 }
