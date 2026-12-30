@@ -13,7 +13,7 @@
     public <init>(boolean);
     public static byte[] encodedExports();
 }
--keep class **.ExactAppEntry {
+-keep class ExactAppEntry {
     public <init>(boolean);
     public static byte[] encodedExports();
 }

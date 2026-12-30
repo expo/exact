@@ -270,24 +270,38 @@ fn jni_shim_lifecycle_visibility_concurrency_and_platform() {
         ));
     }
 
-    // 5. Finding 2.8: `take_platform` must accept `{ NULL, loader }` and never overwrite
-    //    `g_class_loader` with `NULL` on a later `{ vm, NULL }` call.
+    // 5. `take_platform` takes the first loader, accepts the same loader and `{ vm, NULL }`, and
+    //    refuses any different class loader by returning NULL.
     let loader = unsafe { kotlin_test_make_counting_loader() };
-    assert!(!loader.is_null());
+    let loader2 = unsafe { kotlin_test_make_counting_loader() };
+    assert!(!loader.is_null() && !loader2.is_null());
     let vm = unsafe { kotlin_test_get_java_vm() };
     assert!(!vm.is_null());
     let p_loader_only = abi::Platform {
         java_vm: std::ptr::null_mut(),
         class_loader: loader,
     };
+    let p_other_loader = abi::Platform {
+        java_vm: vm,
+        class_loader: loader2,
+    };
     let p_vm_only = abi::Platform {
         java_vm: vm,
         class_loader: std::ptr::null_mut(),
     };
-    let lib_after = unsafe {
+    let (lib_after, lib_same, lib_diff) = unsafe {
         let _ = exact_library_notes_kotlin(&p_loader_only);
-        exact_library_notes_kotlin(&p_vm_only)
+        (
+            exact_library_notes_kotlin(&p_vm_only),
+            exact_library_notes_kotlin(&p_loader_only),
+            exact_library_notes_kotlin(&p_other_loader),
+        )
     };
+    if lib_after.is_null() || lib_same != lib_after || !lib_diff.is_null() {
+        failures.push(format!(
+            "2.8 take_platform loader binding mismatch: after={lib_after:p} same={lib_same:p} diff={lib_diff:p}"
+        ));
+    }
     let c = Carrier::start(unsafe { Library::new(lib_after) }.unwrap(), |_| Offline);
     assert_eq!(
         ask_sync(&c, "count", vec![], vec![]),

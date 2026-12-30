@@ -338,15 +338,6 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("other") || err.contains("notes"), "{err}");
 
-        // Expected subset that omits an exported source refuses the unexpected export.
-        let mut libs: Libraries<u64> = Libraries::new(|| {});
-        let err = unsafe {
-            let only_other = AppLibraries::linked_with_sources(&ENTRIES, "", "other");
-            libs.install(&only_other, &abi::Platform::NONE, |_| Ok((NoNetwork, ())))
-        }
-        .unwrap_err();
-        assert!(err.contains("other"), "{err}");
-
         // Library exporting an extra source not in expected list is caught directly.
         static TWO_EXPORTS: &[u8] = &[
             6, 2, 0, 0, 0, // List(2)

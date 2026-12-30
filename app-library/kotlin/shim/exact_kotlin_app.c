@@ -125,38 +125,55 @@ typedef struct {
     pthread_mutex_t lock;
     JavaVM *vm;
     jobject class_loader;
+    bool bound;
 } kotlin_library_slot_t;
 
-#define KOTLIN_LIBRARY_SLOT_INIT {PTHREAD_MUTEX_INITIALIZER, NULL, NULL}
+#define KOTLIN_LIBRARY_SLOT_INIT {PTHREAD_MUTEX_INITIALIZER, NULL, NULL, false}
 
-static void kotlin_slot_take_platform(kotlin_library_slot_t *slot, const exact_platform *platform) {
-    if (slot == NULL || platform == NULL) return;
+static bool same_loader(JNIEnv *env, jobject a, jobject b) {
+    if (a == NULL && b == NULL) return true;
+    if (a == NULL || b == NULL) return false;
+    return env != NULL && !(*env)->ExceptionCheck(env) && (*env)->IsSameObject(env, a, b);
+}
+
+static void slot_record_vm(kotlin_library_slot_t *slot, const exact_platform *platform) {
+    if (platform == NULL || platform->java_vm == NULL) return;
+    if (slot->vm == NULL) slot->vm = (JavaVM *)platform->java_vm;
+    JavaVM *expected = NULL;
+    atomic_compare_exchange_strong_explicit(
+        &g_loaded_vm, &expected, (JavaVM *)platform->java_vm, memory_order_release,
+        memory_order_relaxed
+    );
+}
+
+static bool slot_bind_loader(kotlin_library_slot_t *slot, JNIEnv *env, jobject incoming) {
+    if (incoming == NULL) return true;
+    if (env == NULL || (*env)->ExceptionCheck(env)) return false;
+    jobject ref = (*env)->NewGlobalRef(env, incoming);
+    if (clear_if_exception(env) || ref == NULL) return false;
+    slot->class_loader = ref;
+    return true;
+}
+
+#ifdef EXACT_KOTLIN_SHIM_CORE_ONLY
+/* Fixture libraries take the first non-null class loader and refuse any different one. */
+static bool kotlin_slot_take_platform(kotlin_library_slot_t *slot, const exact_platform *platform) {
+    if (slot == NULL || platform == NULL) return true;
+    bool ok = true;
     pthread_mutex_lock(&slot->lock);
-    if (platform->java_vm != NULL) {
-        slot->vm = (JavaVM *)platform->java_vm;
-        JavaVM *expected = NULL;
-        atomic_compare_exchange_strong_explicit(
-            &g_loaded_vm, &expected, slot->vm, memory_order_release, memory_order_relaxed
-        );
-    }
+    slot_record_vm(slot, platform);
     if (platform->class_loader != NULL) {
         JavaVM *vm = slot->vm != NULL ? slot->vm : get_default_vm();
         JNIEnv *env = ensure_thread_attached(vm);
-        if (env != NULL && !(*env)->ExceptionCheck(env)) {
-            jobject incoming = (jobject)platform->class_loader;
-            if (slot->class_loader == NULL || !(*env)->IsSameObject(env, slot->class_loader, incoming)) {
-                jobject ref = (*env)->NewGlobalRef(env, incoming);
-                if (!clear_if_exception(env) && ref != NULL) {
-                    if (slot->class_loader != NULL) {
-                        (*env)->DeleteGlobalRef(env, slot->class_loader);
-                    }
-                    slot->class_loader = ref;
-                }
-            }
-        }
+        jobject incoming = (jobject)platform->class_loader;
+        ok = (slot->class_loader != NULL)
+            ? same_loader(env, slot->class_loader, incoming)
+            : slot_bind_loader(slot, env, incoming);
     }
     pthread_mutex_unlock(&slot->lock);
+    return ok;
 }
+#endif
 
 static JavaVM *kotlin_slot_vm(kotlin_library_slot_t *slot) {
     JavaVM *vm = NULL;
@@ -495,13 +512,11 @@ static void kotlin_close(void *open) {
 
 #ifndef EXACT_KOTLIN_SHIM_CORE_ONLY
 
-extern const char *const exact_kotlin_app_class;
-
 static kotlin_library_slot_t g_app_slot = KOTLIN_LIBRARY_SLOT_INIT;
 static const uint8_t g_empty_exports[5] = {EXACT_LIST, 0, 0, 0, 0};
 
 static void *kotlin_open(const exact_host *host) {
-    return kotlin_open_impl(&g_app_slot, host, exact_kotlin_app_class, false);
+    return kotlin_open_impl(&g_app_slot, host, "ExactAppEntry", false);
 }
 
 static exact_library g_library = {
@@ -516,55 +531,51 @@ static exact_library g_library = {
     kotlin_close,
 };
 
-static bool load_compiled_exports(kotlin_library_slot_t *slot, exact_bytes *out) {
-    JNIEnv *env = ensure_thread_attached(kotlin_slot_vm(slot));
-    if (env == NULL || (*env)->ExceptionCheck(env)) return false;
+static void load_compiled_exports_once(JNIEnv *env, jobject loader, exact_bytes *out) {
+    if (env == NULL || (*env)->ExceptionCheck(env)) return;
     if ((*env)->PushLocalFrame(env, 16) < 0) {
         clear_if_exception(env);
-        return false;
+        return;
     }
-
-    bool ok = false;
-    jobject loader = kotlin_slot_local_loader(slot, env);
-    size_t name_len = strlen(exact_kotlin_app_class);
-    char *slash = (char *)malloc(name_len + 1);
-    if (slash != NULL) {
-        for (size_t i = 0; i <= name_len; i++) {
-            slash[i] = exact_kotlin_app_class[i] == '.' ? '/' : exact_kotlin_app_class[i];
-        }
-        jclass entry_cls = find_app_class(env, loader, slash, exact_kotlin_app_class);
-        free(slash);
-        jmethodID mid = get_static_method_id(env, entry_cls, "encodedExports", "()[B");
-        jbyteArray arr = mid ? (jbyteArray)(*env)->CallStaticObjectMethod(env, entry_cls, mid) : NULL;
-        if (!clear_if_exception(env) && arr != NULL) {
-            jsize len = (*env)->GetArrayLength(env, arr);
-            if (len > 0 && (size_t)len <= EXACT_BYTES) {
-                uint8_t *copy = (uint8_t *)malloc((size_t)len);
-                if (copy != NULL) {
-                    (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte *)copy);
-                    if (!clear_if_exception(env)) {
-                        out->data = copy;
-                        out->length = (size_t)len;
-                        ok = true;
-                    } else {
-                        free(copy);
-                    }
+    jclass entry_cls = find_app_class(env, loader, "ExactAppEntry", "ExactAppEntry");
+    jmethodID mid = get_static_method_id(env, entry_cls, "encodedExports", "()[B");
+    jbyteArray arr = mid ? (jbyteArray)(*env)->CallStaticObjectMethod(env, entry_cls, mid) : NULL;
+    if (!clear_if_exception(env) && arr != NULL) {
+        jsize len = (*env)->GetArrayLength(env, arr);
+        if (len > 0 && (size_t)len <= EXACT_BYTES) {
+            uint8_t *copy = (uint8_t *)malloc((size_t)len);
+            if (copy != NULL) {
+                (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte *)copy);
+                if (!clear_if_exception(env)) {
+                    out->data = copy;
+                    out->length = (size_t)len;
+                } else {
+                    free(copy);
                 }
             }
         }
     }
     (*env)->PopLocalFrame(env, NULL);
-    return ok;
 }
 
+/* The process has one Kotlin class loader because an edit restarts the app. Take the first
+ * loader, encode exports once, and refuse any later call with a different loader. */
 const exact_library *exact_library_app(const exact_platform *platform) {
-    kotlin_slot_take_platform(&g_app_slot, platform);
-    exact_bytes loaded = {g_empty_exports, sizeof(g_empty_exports)};
-    (void)load_compiled_exports(&g_app_slot, &loaded);
+    jobject incoming = platform ? (jobject)platform->class_loader : NULL;
+    const exact_library *result = NULL;
     pthread_mutex_lock(&g_app_slot.lock);
-    g_library.exports = loaded;
+    slot_record_vm(&g_app_slot, platform);
+    JavaVM *vm = g_app_slot.vm != NULL ? g_app_slot.vm : get_default_vm();
+    JNIEnv *env = ensure_thread_attached(vm);
+    if (g_app_slot.bound) {
+        if (same_loader(env, g_app_slot.class_loader, incoming)) result = &g_library;
+    } else if (slot_bind_loader(&g_app_slot, env, incoming)) {
+        load_compiled_exports_once(env, g_app_slot.class_loader, &g_library.exports);
+        g_app_slot.bound = true;
+        result = &g_library;
+    }
     pthread_mutex_unlock(&g_app_slot.lock);
-    return &g_library;
+    return result;
 }
 
 #endif

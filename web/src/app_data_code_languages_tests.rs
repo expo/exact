@@ -119,18 +119,8 @@ class SimpleKt(private val afterFailure: Boolean) : App {
 val exactApp = exactExport(::SimpleKt, "greeting")
 "#;
 
-fn has_kotlin_wasm_tools() -> bool {
-    let Some(kh) = std::env::var_os("EXACT_KOTLIN_HOME") else {
-        return false;
-    };
-    let kh = std::path::PathBuf::from(kh);
-    exact_library_build::check_kotlin_tools().is_ok()
-        && kh.join("bin/kotlinc-js").is_file()
-        && kh.join("lib/kotlin-stdlib-wasm-js.klib").is_file()
-}
-
 #[test]
-fn app_c_builds_runs_and_refuses_undeclared_or_mismatched_exports_on_web() {
+fn app_c_builds_runs_and_handles_extra_sources_zero_sources_export_star_and_mismatched_wasm() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     let manifest = json!({
@@ -147,38 +137,74 @@ fn app_c_builds_runs_and_refuses_undeclared_or_mismatched_exports_on_web() {
     fs::write(app.join("app.json"), &manifest).unwrap();
     fs::write(app.join("app.contract"), SIMPLE_CONTRACT).unwrap();
 
-    // 1. Source exported by app.c but undeclared in app.contract is refused in check and build.
-    fs::write(
-        app.join("app.c"),
-        SIMPLE_APP_C.replace(
-            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");",
-            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\", \"typo\");",
-        ),
-    )
-    .unwrap();
-    let extra_check = first_message(&check_diagnostics(&app));
-    assert!(
-        extra_check.contains("typo") && extra_check.contains("app.contract"),
-        "{extra_check}"
-    );
-    let extra_build = crate::build(&Build {
-        app: app.clone(),
-        out: temp.path().join("out-extra"),
-        development: true,
-        fragment: None,
-    });
-    assert_eq!(extra_build.verdict, Verdict::Findings);
-    assert!(first_message(&extra_build.findings).contains("typo"));
-
-    // 2. check_kotlin_wasm refuses invalid wasm and missing exports.
+    // 1. check_kotlin_wasm refuses invalid wasm and missing exports.
     assert!(check_kotlin_wasm(b"not wasm").is_err());
     let empty_wasm = b"\x00asm\x01\x00\x00\x00";
     let err = check_kotlin_wasm(empty_wasm).unwrap_err();
     assert!(err.contains("does not export `exact_library`"), "{err}");
 
-    // 3. Standalone app.c builds in release and executes its source via carrier.mjs; swapping in a
-    // Wasm module whose compiled exports differ is refused on open naming the source.
+    // 2. An app with zero web sources does not build or emit a wasm asset even when app.c exists.
     fs::write(app.join("app.c"), SIMPLE_APP_C).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"static\"\n",
+    )
+    .unwrap();
+    let zero_out = temp.path().join("out-zero");
+    let zero_built = crate::build(&Build {
+        app: app.clone(),
+        out: zero_out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(zero_built.verdict, Verdict::Pass, "{zero_built:?}");
+    let has_wasm = fs::read_dir(zero_out.join("assets"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.path().extension().is_some_and(|x| x == "wasm"));
+    assert!(!has_wasm, "zero web sources must not emit wasm");
+
+    // 3. When app.ts owns every web source (and app.c exports only a native-only source), web
+    // builds app.ts alone without emitting wasm.
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  resource h = helper() as shape string\n  view:\n    text h\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.ts"),
+        "export function helper(): string { return 'from ts'; }\n",
+    )
+    .unwrap();
+    let ts_only_out = temp.path().join("out-ts-only");
+    let ts_only_built = crate::build(&Build {
+        app: app.clone(),
+        out: ts_only_out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(ts_only_built.verdict, Verdict::Pass, "{ts_only_built:?}");
+    let ts_only_wasm = fs::read_dir(ts_only_out.join("assets"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.path().extension().is_some_and(|x| x == "wasm"));
+    assert!(
+        !ts_only_wasm,
+        "app.ts owning all web sources must not emit wasm"
+    );
+    fs::remove_file(app.join("app.ts")).unwrap();
+
+    // 4. Extra source exported by app.c for another host (`iosOnly`) is allowed and opens cleanly
+    // on web because `$check(c)` compares against what app.c offers; swapping in a Wasm module
+    // whose exports differ from `rust_offered` is refused naming the source.
+    fs::write(app.join("app.contract"), SIMPLE_CONTRACT).unwrap();
+    let app_c_with_extra = SIMPLE_APP_C.replace(
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");",
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\", \"iosOnly\");",
+    );
+    fs::write(app.join("app.c"), &app_c_with_extra).unwrap();
     let diags = check_diagnostics(&app);
     if diags
         .iter()
@@ -211,8 +237,6 @@ fn app_c_builds_runs_and_refuses_undeclared_or_mismatched_exports_on_web() {
         .find(|p| p.extension().is_some_and(|e| e == "wasm"))
         .unwrap();
 
-    // Build a second Wasm exporting "other" (missing "greeting") and a third exporting
-    // "greeting" + "extra" (unexpected extra export) to verify both directions of open-time check.
     let other_app = temp.path().join("other-app");
     fs::create_dir_all(&other_app).unwrap();
     fs::write(
@@ -224,7 +248,11 @@ fn app_c_builds_runs_and_refuses_undeclared_or_mismatched_exports_on_web() {
     )
     .unwrap();
     let mut dummy_resolve = |p: &Path| Ok(p.to_path_buf());
-    let other_wasm = compile_wasm(&other_app, false, None, &mut dummy_resolve).unwrap();
+    let CompiledCode::Plain(other_wasm) =
+        compile_code(&other_app, false, None, &mut dummy_resolve).unwrap()
+    else {
+        panic!("expected plain wasm");
+    };
     let other_wasm_path = temp.path().join("other.wasm");
     fs::write(&other_wasm_path, other_wasm).unwrap();
 
@@ -234,11 +262,15 @@ fn app_c_builds_runs_and_refuses_undeclared_or_mismatched_exports_on_web() {
         extra_app.join("app.c"),
         SIMPLE_APP_C.replace(
             "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");",
-            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\", \"extra\");",
+            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\", \"iosOnly\", \"extra\");",
         ),
     )
     .unwrap();
-    let extra_wasm = compile_wasm(&extra_app, false, None, &mut dummy_resolve).unwrap();
+    let CompiledCode::Plain(extra_wasm) =
+        compile_code(&extra_app, false, None, &mut dummy_resolve).unwrap()
+    else {
+        panic!("expected plain wasm");
+    };
     let extra_wasm_path = temp.path().join("extra.wasm");
     fs::write(&extra_wasm_path, extra_wasm).unwrap();
 
@@ -278,7 +310,7 @@ try {{
 
 #[test]
 fn app_kt_builds_browser_wasm_module_in_dev_and_release_and_coexists_with_app_ts() {
-    if !has_kotlin_wasm_tools() {
+    if exact_library_build::check_kotlin_wasm_tools().is_err() {
         return;
     }
     let temp = tempfile::tempdir().unwrap();
@@ -383,7 +415,7 @@ fn app_kt_builds_browser_wasm_module_in_dev_and_release_and_coexists_with_app_ts
 
 #[test]
 fn app_kt_refuses_user_js_interop_and_wasm_import_on_web() {
-    if !has_kotlin_wasm_tools() {
+    if exact_library_build::check_kotlin_wasm_tools().is_err() {
         return;
     }
     let temp = tempfile::tempdir().unwrap();
@@ -392,6 +424,60 @@ fn app_kt_refuses_user_js_interop_and_wasm_import_on_web() {
     fs::create_dir_all(&app).unwrap();
     fs::write(app.join("app.json"), &manifest).unwrap();
     fs::write(app.join("app.contract"), SIMPLE_CONTRACT).unwrap();
+
+    // 0a. Portable Kotlin stdlib (`kotlin.uuid.Uuid.random()`) passes `check_kotlin_wasm` because
+    // `kotlin.` js_code imports are allowed.
+    fs::write(
+        app.join("app.kt"),
+        r#"@file:OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+import exact.app.*
+import kotlin.uuid.Uuid
+class WithUuid(private val afterFailure: Boolean) : App {
+    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
+        Value.Text(Uuid.random().toString())
+}
+val exactApp = exactExport(::WithUuid, "greeting")
+"#,
+    )
+    .unwrap();
+    let uuid_diags = check_diagnostics(&app);
+    assert!(uuid_diags.is_empty(), "{uuid_diags:?}");
+
+    // 0b. `kotlinc-js` itself refuses `package kotlin.*` to authors, so allowing `kotlin.`
+    // js_code imports cannot be spoofed by author code.
+    let kh = std::path::PathBuf::from(std::env::var_os("EXACT_KOTLIN_HOME").unwrap());
+    let spoof = temp.path().join("spoof.kt");
+    fs::write(
+        &spoof,
+        "@file:OptIn(kotlin.js.ExperimentalWasmJsInterop::class)\n\
+         package kotlin.evil\n\
+         fun hijack(): Int = js(\"1\")\n",
+    )
+    .unwrap();
+    let mut kc = std::process::Command::new(kh.join("bin/kotlinc-js"));
+    if let Some(jh) = std::env::var_os("EXACT_JAVA_HOME") {
+        kc.env("JAVA_HOME", jh);
+    }
+    let spoof_out = kc
+        .args([
+            "-Xwasm",
+            "-Xwasm-target=wasm-js",
+            "-Xir-produce-klib-dir",
+            "-libraries",
+        ])
+        .arg(kh.join("lib/kotlin-stdlib-wasm-js.klib"))
+        .args(["-ir-output-dir"])
+        .arg(temp.path().join("spoof-out"))
+        .args(["-ir-output-name", "spoof"])
+        .arg(&spoof)
+        .output()
+        .unwrap();
+    let spoof_err = String::from_utf8_lossy(&spoof_out.stderr);
+    assert!(
+        !spoof_out.status.success() && spoof_err.contains("kotlin"),
+        "kotlinc-js must refuse package kotlin.*: status={:?}\nstderr={spoof_err}",
+        spoof_out.status
+    );
 
     // 1. Author `js("...")` is refused in check and build with one sentence.
     fs::write(

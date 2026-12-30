@@ -213,7 +213,8 @@ fn an_error_in_app_rs_is_the_compilers_own() {
         target: &format!("{}-apple-darwin", std::env::consts::ARCH),
         minimum: "14.0",
     };
-    let error = build.cargo(false).err().unwrap();
+    let lock = exact_library_build::lock_work(&build.work).unwrap();
+    let error = build.compile(false, &lock).err().unwrap();
     assert!(
         error.starts_with("compile app.rs:\nerror[E0425]"),
         "{error}"
@@ -300,16 +301,22 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
     );
     fs::remove_file(dir.path().join("delivery.json")).unwrap();
 
-    // Source not declared by app.contract is refused.
+    // Extra source exported for another host or preview is allowed, and `uses_any` tells whether
+    // this plan needs the compiled file.
     let small_plan = contract::compile(
         "component App:\n  resource a = notes() as shape string\n  view:\n    text a\n",
     )
     .unwrap();
-    let undeclared = check_ios(dir.path(), &small_plan, &plain, false, false).unwrap_err();
-    assert!(
-        undeclared.contains("addNote") && undeclared.contains("app.contract"),
-        "{undeclared}"
+    assert_eq!(
+        check_ios(dir.path(), &small_plan, &plain, false, false).unwrap(),
+        ["notes", "addNote"]
     );
+    assert!(uses_any(dir.path(), &small_plan));
+    let unused_plan = contract::compile(
+        "component App:\n  resource a = other() as shape string\n  view:\n    text a\n",
+    )
+    .unwrap();
+    assert!(!uses_any(dir.path(), &unused_plan));
 
     // Overlap with app.ts is refused.
     fs::write(
@@ -522,7 +529,7 @@ fn ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn resident_preflight_accepts_app_swift_as_compiled_app_code_not_loose_swift() {
+fn resident_preflight_and_check_enforce_app_swift_minimum_os_and_stamp_plist() {
     use crate::build::resident::{InteractiveHost, Resident};
     let dir = tempfile::tempdir().unwrap();
     fs::write(
@@ -530,17 +537,49 @@ fn resident_preflight_accepts_app_swift_as_compiled_app_code_not_loose_swift() {
         "component App:\n  resource greeting = notes() as shape string\n  resource extra = addNote() as shape string\n  view:\n    text greeting\n",
     )
     .unwrap();
+    fs::write(dir.path().join("app.swift"), APP_SWIFT).unwrap();
+
+    // Resident::check and Resident::preflight refuse app.swift without host.ios.minimumOS >= 18.0.
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.swift.resident","name":"SwiftResident"}}"#,
+    )
+    .unwrap();
+    let check_err = Resident::check("test-swift", dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        check_err.contains("host.ios.minimumOS") && check_err.contains("18.0"),
+        "Resident::check should refuse app.swift below iOS 18.0: {check_err}"
+    );
+    let preflight_err = Resident::preflight_interactive("test-swift", dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        preflight_err.contains("host.ios.minimumOS") && preflight_err.contains("18.0"),
+        "Resident::preflight should refuse app.swift below iOS 18.0: {preflight_err}"
+    );
+
     fs::write(
         dir.path().join("app.json"),
         r#"{"app":{"id":"dev.exact.swift.resident","name":"SwiftResident"},"host":{"ios":{"minimumOS":"18.0"}}}"#,
     )
     .unwrap();
-    fs::write(dir.path().join("app.swift"), APP_SWIFT).unwrap();
+    Resident::check("test-swift", dir.path()).unwrap();
     let preview = Resident::preflight_interactive("test-swift", dir.path()).unwrap();
     assert!(
         matches!(preview.host, InteractiveHost::Resident),
         "expected Resident host for app.swift, got {:?}",
         preview.host
+    );
+    let manifest = contract::Manifest::read(dir.path()).unwrap();
+    assert_eq!(
+        exact_apple_stamp::plist::minimum_os(
+            &manifest,
+            Some(exact_apple_stamp::plist::LINKED_MINIMUM),
+        )
+        .unwrap(),
+        "18.0"
     );
 
     // A second `.swift` file directly beside `app.swift` is refused with one sentence.

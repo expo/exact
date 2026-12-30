@@ -1,8 +1,8 @@
 //! Kotlin compilation for `app.kt` on Android/JVM and browser WebAssembly.
 //! Reuses cached `exact-app.jar` and `wasm-klib` so edits recompile only `app.kt` and its entry.
 use crate::{
-    collect_ext, copy_atomic, fingerprint, rename_dir_contents, run, run_atomic_file, sibling_temp,
-    unique_tag, write_atomic, write_changed, write_depfile, Built, Language, Package,
+    collect_ext, fingerprint, lock_work, run, write_changed, write_depfile, Built, Language,
+    Package,
 };
 use std::{
     env, fs,
@@ -12,6 +12,30 @@ use std::{
 };
 
 const CP_SEP: &str = if cfg!(windows) { ";" } else { ":" };
+
+const ENTRY_KT: &str = "\
+class ExactAppEntry(afterFailure: Boolean) : exact.app.App by exactApp.makeApp(afterFailure) {
+    companion object {
+        @JvmStatic fun encodedExports(): ByteArray = exactApp.encodedExports()
+    }
+}
+";
+
+const WASM_ENTRY_KT: &str = "\
+@file:OptIn(kotlin.wasm.ExperimentalWasmInterop::class)
+import exact.app.WasmLibrary
+import kotlin.wasm.WasmExport
+
+private val exactWasmLib: WasmLibrary by lazy {
+    WasmLibrary(exportsBytes = exactApp.encodedExports(), functionCount = 0, makeApp = exactApp.makeApp)
+}
+@WasmExport(\"exact_library\") fun exactLibrary(): Int = exactWasmLib.library()
+@WasmExport(\"exact_reserve\") fun exactReserve(length: Int): Int = exactWasmLib.reserve(length)
+@WasmExport(\"exact_open\") fun exactOpen(hostPtr: Int): Int = exactWasmLib.open(hostPtr)
+@WasmExport(\"exact_turn\") fun exactTurn(app: Int, eventsPtr: Int, workPtr: Int): Int = exactWasmLib.turn(app, eventsPtr, workPtr)
+@WasmExport(\"exact_release\") fun exactRelease(app: Int) = exactWasmLib.release(app)
+@WasmExport(\"exact_close\") fun exactClose(app: Int) = exactWasmLib.close(app)
+";
 
 pub(crate) struct KotlinTools {
     pub(crate) java_home: PathBuf,
@@ -77,7 +101,7 @@ pub fn check_kotlin_tools() -> Result<(), String> {
 }
 
 /// Verifies `EXACT_JAVA_HOME` and `EXACT_KOTLIN_HOME` have Kotlin/Wasm web tools.
-pub(crate) fn check_kotlin_wasm_tools() -> Result<(), String> {
+pub fn check_kotlin_wasm_tools() -> Result<(), String> {
     let tools = find_kotlin_tools()?;
     if !tools.kotlinc_js.is_file() || !tools.stdlib_wasm_klib.is_file() {
         let dir = tools
@@ -93,130 +117,6 @@ pub(crate) fn check_kotlin_wasm_tools() -> Result<(), String> {
     Ok(())
 }
 
-fn skip_ws_comments(b: &[u8], mut i: usize) -> usize {
-    loop {
-        while i < b.len() && b[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if b.get(i..i + 2) == Some(b"//") {
-            i += 2;
-            while i < b.len() && b[i] != b'\n' {
-                i += 1;
-            }
-        } else if b.get(i..i + 2) == Some(b"/*") {
-            i += 2;
-            let mut depth = 1usize;
-            while i + 1 < b.len() && depth > 0 {
-                match &b[i..i + 2] {
-                    b"/*" => {
-                        depth += 1;
-                        i += 2;
-                    }
-                    b"*/" => {
-                        depth -= 1;
-                        i += 2;
-                    }
-                    _ => i += 1,
-                }
-            }
-        } else {
-            return i;
-        }
-    }
-}
-
-fn skip_balanced(b: &[u8], mut i: usize, open: u8, close: u8) -> Option<usize> {
-    if b.get(i) != Some(&open) {
-        return Some(i);
-    }
-    i += 1;
-    let mut depth = 1usize;
-    while i < b.len() && depth > 0 {
-        if b[i] == b'"' || b[i] == b'\'' {
-            let q = b[i];
-            i += 1;
-            while i < b.len() && b[i] != q {
-                i += if b[i] == b'\\' && i + 1 < b.len() {
-                    2
-                } else {
-                    1
-                };
-            }
-            i = (i + 1).min(b.len());
-        } else {
-            if b[i] == open {
-                depth += 1;
-            } else if b[i] == close {
-                depth -= 1;
-            }
-            i += 1;
-        }
-    }
-    (depth == 0).then_some(i)
-}
-
-/// Extracts the optional `package foo.bar` name declared at the top of `app.kt`, skipping UTF-8
-/// BOM, comments (including nested `/* ... */`), and `@file:` annotations.
-pub(crate) fn kotlin_package(text: &str) -> Option<String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let b = text.as_bytes();
-    let mut i = skip_ws_comments(b, 0);
-    while text[i..].starts_with("@file") {
-        let after = skip_ws_comments(b, i + "@file".len());
-        if b.get(after) != Some(&b':') {
-            break;
-        }
-        i = skip_ws_comments(b, after + 1);
-        if b.get(i) == Some(&b'[') {
-            i = skip_balanced(b, i, b'[', b']')?;
-        } else {
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'.') {
-                i += 1;
-            }
-            let after_name = skip_ws_comments(b, i);
-            if b.get(after_name) == Some(&b'(') {
-                i = skip_balanced(b, after_name, b'(', b')')?;
-            }
-        }
-        i = skip_ws_comments(b, i);
-    }
-    let rest = text[i..].strip_prefix("package")?;
-    if !rest.chars().next().is_some_and(char::is_whitespace) {
-        return None;
-    }
-    let start = skip_ws_comments(b, i + "package".len());
-    let mut end = start;
-    while end < b.len() && (b[end].is_ascii_alphanumeric() || matches!(b[end], b'_' | b'.' | b'`'))
-    {
-        end += 1;
-    }
-    let pkg = text[start..end].trim_matches('.');
-    (!pkg.is_empty()).then(|| pkg.to_owned())
-}
-
-/// Fully qualified JVM class name of the generated entry class for `app.kt`.
-pub fn kotlin_entry_class(app: &Path) -> Result<String, String> {
-    let path = app.join(Language::Kotlin.file_name());
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(match kotlin_package(&text) {
-        Some(pkg) => format!("{pkg}.ExactAppEntry"),
-        None => "ExactAppEntry".to_owned(),
-    })
-}
-
-fn write_kotlin_entry(out_dir: &Path, text: &str) -> Result<(PathBuf, String), String> {
-    let (header, class_name) = match kotlin_package(text) {
-        Some(pkg) => (format!("package {pkg}\n\n"), format!("{pkg}.ExactAppEntry")),
-        None => (String::new(), "ExactAppEntry".to_owned()),
-    };
-    let entry_kt = format!(
-        "{header}class ExactAppEntry(afterFailure: Boolean) : exact.app.App by exactApp.makeApp(afterFailure) {{\n    companion object {{\n        @JvmStatic fun encodedExports(): ByteArray = exactApp.encodedExports()\n    }}\n}}\n"
-    );
-    let path = out_dir.join("ExactEntry.kt");
-    write_changed(&path, &entry_kt)?;
-    Ok((path, class_name))
-}
-
 fn run_kotlinc_jvm(
     tools: &KotlinTools,
     cp: &str,
@@ -225,7 +125,6 @@ fn run_kotlinc_jvm(
     sources: &[PathBuf],
     what: &str,
 ) -> Result<(), String> {
-    let tmp_jar = out_jar.with_file_name(format!(".exact-{}.jar", unique_tag()));
     let mut cmd = Command::new(&tools.java);
     cmd.args([
         "-XX:TieredStopAtLevel=1",
@@ -243,9 +142,9 @@ fn run_kotlinc_jvm(
     ])
     .args(extra)
     .args(["-cp", cp, "-d"])
-    .arg(&tmp_jar)
+    .arg(out_jar)
     .args(sources);
-    run_atomic_file(cmd, what, &tmp_jar, out_jar)
+    run(cmd, what)
 }
 
 pub(crate) fn ensure_exact_app_jar(
@@ -272,6 +171,7 @@ pub(crate) fn ensure_exact_app_jar(
         return Ok(sdk_jar);
     }
 
+    let _ = fs::remove_file(&stamp_path);
     run_kotlinc_jvm(
         tools,
         &tools.stdlib_jar.to_string_lossy(),
@@ -280,7 +180,8 @@ pub(crate) fn ensure_exact_app_jar(
         &sources,
         "compile exact.app (Kotlin)",
     )?;
-    write_atomic(&stamp_path, stamp.as_bytes())?;
+    fs::write(&stamp_path, stamp.as_bytes())
+        .map_err(|e| format!("{}: {e}", stamp_path.display()))?;
     Ok(sdk_jar)
 }
 
@@ -301,7 +202,8 @@ impl Package<'_> {
         let _ = Language::Kotlin.sources_in(&text)?;
 
         let sdk_jar = ensure_exact_app_jar(self.root, self.work, &tools)?;
-        let (entry_kt, entry_class) = write_kotlin_entry(&out_dir, &text)?;
+        let entry_kt = out_dir.join("ExactEntry.kt");
+        write_changed(&entry_kt, ENTRY_KT)?;
         let app_jar = out_dir.join("app.jar");
         let cp = format!(
             "{}{CP_SEP}{}",
@@ -318,15 +220,9 @@ impl Package<'_> {
         )?;
 
         let stage_dir = self.work.join("kotlin");
-        copy_atomic(&sdk_jar, &stage_dir.join("exact-app.jar"))?;
-        copy_atomic(&app_jar, &stage_dir.join("app.jar"))?;
-
-        let escaped = entry_class.replace('\\', "\\\\").replace('"', "\\\"");
-        let sources_c_path = out_dir.join("kotlin_sources.c");
-        write_changed(
-            &sources_c_path,
-            &format!("const char *const exact_kotlin_app_class = \"{escaped}\";\n"),
-        )?;
+        fs::copy(&sdk_jar, stage_dir.join("exact-app.jar"))
+            .map_err(|e| format!("copy exact-app.jar: {e}"))?;
+        fs::copy(&app_jar, stage_dir.join("app.jar")).map_err(|e| format!("copy app.jar: {e}"))?;
 
         let shim_c = self.root.join("app-library/kotlin/shim/exact_kotlin_app.c");
         let abi_include = self.root.join("app-library/abi/include");
@@ -334,41 +230,34 @@ impl Package<'_> {
         let cc_bin = self.env_value(&format!("CC_{lower}")).unwrap_or("clang");
         let ar_bin = self.env_value(&format!("AR_{lower}")).unwrap_or("ar");
 
-        let (shim_o, sources_o) = (
-            out_dir.join("exact_kotlin_app.o"),
-            out_dir.join("kotlin_sources.o"),
-        );
-        let compile_c = |src: &Path, obj: &Path, what: &str| {
-            let mut cc = Command::new(cc_bin);
-            cc.args([
-                "-std=c11",
-                "-fPIC",
-                "-ffunction-sections",
-                "-fdata-sections",
-            ])
-            .arg(if release { "-O2" } else { "-O0" })
-            .arg("-I")
-            .arg(&abi_include);
-            if !self.target.contains("android") {
-                let jni_inc = tools.java_home.join("include");
-                let md = if cfg!(target_os = "macos") {
-                    "darwin"
-                } else {
-                    "linux"
-                };
-                cc.arg("-I").arg(&jni_inc).arg("-I").arg(jni_inc.join(md));
-            }
-            cc.arg("-c").arg(src).arg("-o").arg(obj);
-            run(cc, what)
-        };
-        compile_c(&shim_c, &shim_o, "compile Kotlin JNI shim")?;
-        compile_c(&sources_c_path, &sources_o, "compile Kotlin export table")?;
+        let shim_o = out_dir.join("exact_kotlin_app.o");
+        let mut cc = Command::new(cc_bin);
+        cc.args([
+            "-std=c11",
+            "-fPIC",
+            "-ffunction-sections",
+            "-fdata-sections",
+        ])
+        .arg(if release { "-O2" } else { "-O0" })
+        .arg("-I")
+        .arg(&abi_include);
+        if !self.target.contains("android") {
+            let jni_inc = tools.java_home.join("include");
+            let md = if cfg!(target_os = "macos") {
+                "darwin"
+            } else {
+                "linux"
+            };
+            cc.arg("-I").arg(&jni_inc).arg("-I").arg(jni_inc.join(md));
+        }
+        cc.arg("-c").arg(&shim_c).arg("-o").arg(&shim_o);
+        run(cc, "compile Kotlin JNI shim")?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
-        let tmp_lib = sibling_temp(&library, "a");
+        let _ = fs::remove_file(&library);
         let mut ar = Command::new(ar_bin);
-        ar.arg("rcs").arg(&tmp_lib).arg(&shim_o).arg(&sources_o);
-        run_atomic_file(ar, "archive app.kt shim", &tmp_lib, &library)?;
+        ar.arg("rcs").arg(&library).arg(&shim_o);
+        run(ar, "archive app.kt shim")?;
 
         write_depfile(&library, [source.as_path()])?;
         self.built_in("kotlin", release)
@@ -390,26 +279,8 @@ impl Package<'_> {
         let _ = Language::Kotlin.sources_in(&text)?;
 
         let sdk_klib_dir = ensure_exact_app_wasm_klib(self.root, self.work, &tools)?;
-        let pkg_header = kotlin_package(&text)
-            .map(|pkg| format!("package {pkg}\n\n"))
-            .unwrap_or_default();
-        let entry_kt = format!(
-            "@file:OptIn(kotlin.wasm.ExperimentalWasmInterop::class)\n\
-             {pkg_header}\
-             import exact.app.WasmLibrary\n\
-             import kotlin.wasm.WasmExport\n\n\
-             private val exactWasmLib: WasmLibrary by lazy {{\n\
-                 WasmLibrary(exportsBytes = exactApp.encodedExports(), functionCount = 0, makeApp = exactApp.makeApp)\n\
-             }}\n\
-             @WasmExport(\"exact_library\") fun exactLibrary(): Int = exactWasmLib.library()\n\
-             @WasmExport(\"exact_reserve\") fun exactReserve(length: Int): Int = exactWasmLib.reserve(length)\n\
-             @WasmExport(\"exact_open\") fun exactOpen(hostPtr: Int): Int = exactWasmLib.open(hostPtr)\n\
-             @WasmExport(\"exact_turn\") fun exactTurn(app: Int, eventsPtr: Int, workPtr: Int): Int = exactWasmLib.turn(app, eventsPtr, workPtr)\n\
-             @WasmExport(\"exact_release\") fun exactRelease(app: Int) = exactWasmLib.release(app)\n\
-             @WasmExport(\"exact_close\") fun exactClose(app: Int) = exactWasmLib.close(app)\n"
-        );
         let entry_path = out_dir.join("ExactWasmEntry.kt");
-        write_changed(&entry_path, &entry_kt)?;
+        write_changed(&entry_path, WASM_ENTRY_KT)?;
 
         let libs = format!(
             "{}{CP_SEP}{}",
@@ -471,9 +342,9 @@ fn ensure_exact_app_wasm_klib(
     tools: &KotlinTools,
 ) -> Result<PathBuf, String> {
     let sdk_root = work.join("kotlin-sdk");
-    fs::create_dir_all(&sdk_root).map_err(|e| format!("{}: {e}", sdk_root.display()))?;
     let sdk_out = sdk_root.join("wasm-klib");
     let stamp_path = sdk_root.join("wasm.stamp");
+    fs::create_dir_all(&sdk_out).map_err(|e| format!("{}: {e}", sdk_out.display()))?;
 
     let kotlin_root = root.join("app-library/kotlin");
     let mut sources = collect_ext(&kotlin_root.join("src/common"), "kt")?;
@@ -495,14 +366,15 @@ fn ensure_exact_app_wasm_klib(
         return Ok(sdk_out);
     }
 
-    let tmp_out = sdk_root.join(format!(".wasm-klib-{}", unique_tag()));
-    fs::create_dir_all(&tmp_out).map_err(|e| format!("{}: {e}", tmp_out.display()))?;
+    let _ = fs::remove_file(&stamp_path);
+    let _ = fs::remove_dir_all(&sdk_out);
+    fs::create_dir_all(&sdk_out).map_err(|e| format!("{}: {e}", sdk_out.display()))?;
     let mut cmd = Command::new(&tools.kotlinc_js);
     cmd.env("JAVA_HOME", &tools.java_home)
         .args(["-Xwasm", "-Xwasm-target=wasm-js", "-libraries"])
         .arg(&tools.stdlib_wasm_klib)
         .arg("-ir-output-dir")
-        .arg(&tmp_out)
+        .arg(&sdk_out)
         .args([
             "-ir-output-name",
             "exact_app_wasm",
@@ -510,21 +382,9 @@ fn ensure_exact_app_wasm_klib(
             "-Xir-module-name=exact_app_wasm",
         ])
         .args(&sources);
-    if let Err(err) = run(cmd, "compile exact.app (Kotlin/Wasm)") {
-        let _ = fs::remove_dir_all(&tmp_out);
-        return Err(err);
-    }
-    let old_out = sdk_root.join(format!(".wasm-klib-old-{}", unique_tag()));
-    if sdk_out.exists() {
-        let _ = fs::rename(&sdk_out, &old_out);
-    }
-    if let Err(err) = fs::rename(&tmp_out, &sdk_out) {
-        let _ = fs::remove_dir_all(&tmp_out);
-        let _ = fs::rename(&old_out, &sdk_out);
-        return Err(format!("rename wasm-klib: {err}"));
-    }
-    let _ = fs::remove_dir_all(&old_out);
-    write_atomic(&stamp_path, stamp.as_bytes())?;
+    run(cmd, "compile exact.app (Kotlin/Wasm)")?;
+    fs::write(&stamp_path, stamp.as_bytes())
+        .map_err(|e| format!("{}: {e}", stamp_path.display()))?;
     Ok(sdk_out)
 }
 
@@ -548,37 +408,36 @@ public final class ExactKotlinDevWorker {
         K2JVMCompiler compiler = new K2JVMCompiler();
         for (String line; (line = in.readLine()) != null; ) {
             if (line.isEmpty()) continue;
-            String[] p = line.split("\t");
-            String cp = p[0] + File.pathSeparator + p[1];
-            List<String> kargs = new ArrayList<>(Arrays.asList(
-                "-no-stdlib", "-no-reflect", "-jvm-target", "17", "-cp", cp, "-d", p[3]
-            ));
-            kargs.addAll(Arrays.asList(p).subList(6, p.length));
-
             ByteArrayOutputStream toolBuf = new ByteArrayOutputStream();
             PrintStream toolPs = new PrintStream(toolBuf, true, StandardCharsets.UTF_8);
             System.setOut(toolPs);
             System.setErr(toolPs);
-
-            if (compiler.exec(toolPs, kargs.toArray(new String[0])) != ExitCode.OK) {
-                toolPs.flush();
-                proto.println("ERR\t" + encode(toolBuf.toString(StandardCharsets.UTF_8)));
-                proto.flush();
-                continue;
-            }
-
             final StringBuilder d8Errors = new StringBuilder();
-            DiagnosticsHandler handler = new DiagnosticsHandler() {
-                @Override public void error(Diagnostic d) {
-                    if (d8Errors.length() > 0) d8Errors.append('\n');
-                    if (d.getOrigin() != null) d8Errors.append(d.getOrigin()).append(": ");
-                    d8Errors.append(d.getDiagnosticMessage());
-                }
-                @Override public void warning(Diagnostic d) {}
-                @Override public void info(Diagnostic d) {}
-            };
-
             try {
+                String[] p = line.split("\t");
+                String cp = p[0] + File.pathSeparator + p[1];
+                List<String> kargs = new ArrayList<>(Arrays.asList(
+                    "-no-stdlib", "-no-reflect", "-jvm-target", "17", "-cp", cp, "-d", p[3]
+                ));
+                kargs.addAll(Arrays.asList(p).subList(6, p.length));
+
+                if (compiler.exec(toolPs, kargs.toArray(new String[0])) != ExitCode.OK) {
+                    toolPs.flush();
+                    proto.println("ERR\t" + encode(toolBuf.toString(StandardCharsets.UTF_8)));
+                    proto.flush();
+                    continue;
+                }
+
+                DiagnosticsHandler handler = new DiagnosticsHandler() {
+                    @Override public void error(Diagnostic d) {
+                        if (d8Errors.length() > 0) d8Errors.append('\n');
+                        if (d.getOrigin() != null) d8Errors.append(d.getOrigin()).append(": ");
+                        d8Errors.append(d.getDiagnosticMessage());
+                    }
+                    @Override public void warning(Diagnostic d) {}
+                    @Override public void info(Diagnostic d) {}
+                };
+
                 D8.run(D8Command.builder(handler)
                     .setMinApiLevel(Integer.parseInt(p[5]))
                     .addLibraryFiles(Paths.get(p[2]))
@@ -627,6 +486,7 @@ impl KotlinDevCompiler {
         d8_jar: &Path,
         android_jar: &Path,
     ) -> Result<Self, String> {
+        let _lock = lock_work(work)?;
         let tools = find_kotlin_tools()?;
         let sdk_jar = ensure_exact_app_jar(root, work, &tools)?;
         let (child, stdin, stdout) = Self::spawn_worker(work, d8_jar, &tools)?;
@@ -661,22 +521,22 @@ impl KotlinDevCompiler {
         if !class_file.is_file()
             || fs::read_to_string(&stamp_path).ok().as_deref() != Some(stamp.as_str())
         {
-            write_atomic(&java_src, WORKER_JAVA.as_bytes())?;
-            let tmp_dir = worker_dir.join(format!(".tmp-{}", unique_tag()));
-            fs::create_dir_all(&tmp_dir).map_err(|e| format!("{}: {e}", tmp_dir.display()))?;
+            let _ = fs::remove_file(&stamp_path);
+            fs::write(&java_src, WORKER_JAVA.as_bytes())
+                .map_err(|e| format!("{}: {e}", java_src.display()))?;
             let cp = format!(
                 "{}{CP_SEP}{}",
                 tools.compiler_jar.display(),
                 d8_jar.display()
             );
             let mut javac = Command::new(&tools.javac);
-            javac.args(["-cp", &cp, "-d"]).arg(&tmp_dir).arg(&java_src);
-            if let Err(err) = run(javac, "compile Kotlin dev worker") {
-                let _ = fs::remove_dir_all(&tmp_dir);
-                return Err(err);
-            }
-            rename_dir_contents(&tmp_dir, &worker_dir)?;
-            write_atomic(&stamp_path, stamp.as_bytes())?;
+            javac
+                .args(["-cp", &cp, "-d"])
+                .arg(&worker_dir)
+                .arg(&java_src);
+            run(javac, "compile Kotlin dev worker")?;
+            fs::write(&stamp_path, stamp.as_bytes())
+                .map_err(|e| format!("{}: {e}", stamp_path.display()))?;
         }
 
         let cp = format!(
@@ -761,6 +621,7 @@ impl KotlinDevCompiler {
         min_api: u32,
         dex_dir: &Path,
     ) -> Result<(PathBuf, Vec<PathBuf>), String> {
+        let _lock = lock_work(&self.work)?;
         let source = app
             .join(Language::Kotlin.file_name())
             .canonicalize()
@@ -771,13 +632,12 @@ impl KotlinDevCompiler {
         self.sdk_jar = ensure_exact_app_jar(&self.root, &self.work, &tools)?;
 
         let out_dir = self.work.join("kotlin-dev-edit");
-        let tag = unique_tag();
-        let app_jar = out_dir.join(format!(".app-{tag}.jar"));
-        let dex_tmp = dex_dir.join(format!(".dex-{tag}"));
-        for dir in [&out_dir, dex_dir, &dex_tmp] {
+        for dir in [&out_dir, dex_dir] {
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        let (entry_kt, _) = write_kotlin_entry(&out_dir, &text)?;
+        let entry_kt = out_dir.join("ExactEntry.kt");
+        write_changed(&entry_kt, ENTRY_KT)?;
+        let app_jar = out_dir.join("app.jar");
 
         let line = format!(
             "{}\t{}\t{}\t{}\t{}\t{min_api}\t{}\t{}\n",
@@ -785,7 +645,7 @@ impl KotlinDevCompiler {
             self.stdlib_jar.display(),
             self.android_jar.display(),
             app_jar.display(),
-            dex_tmp.display(),
+            dex_dir.display(),
             source.display(),
             entry_kt.display()
         );
@@ -794,24 +654,17 @@ impl KotlinDevCompiler {
             self.restart()?;
             outcome = self.send_request(&line);
         }
-        let _ = fs::remove_file(&app_jar);
-        let result = match outcome {
+        match outcome {
             WorkerOutcome::Ok => {
-                let tmp_dex = dex_tmp.join("classes.dex");
                 let dex = dex_dir.join("classes.dex");
-                if !tmp_dex.is_file() {
-                    Err("compile app.kt:\nD8 produced no classes.dex".into())
-                } else {
-                    fs::rename(&tmp_dex, &dex)
-                        .map(|()| (dex, vec![source]))
-                        .map_err(|e| format!("rename classes.dex: {e}"))
+                if !dex.is_file() {
+                    return Err("compile app.kt:\nD8 produced no classes.dex".into());
                 }
+                Ok((dex, vec![source]))
             }
             WorkerOutcome::CompileError(err) => Err(err),
             WorkerOutcome::Crashed(err) => Err(format!("compile app.kt:\n{err}")),
-        };
-        let _ = fs::remove_dir_all(&dex_tmp);
-        result
+        }
     }
 }
 

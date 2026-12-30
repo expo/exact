@@ -945,8 +945,14 @@ fn verify_folder(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
-        let app_code_sources =
-            app_code::check(options, &entries, &dex_classes, &android_exports, tools)?;
+        let app_code_sources = app_code::check(
+            options,
+            plan,
+            &entries,
+            &dex_classes,
+            &android_exports,
+            tools,
+        )?;
         let needs_ibc = match &app_code_sources {
             Some(sources) if options.app_dir.is_some() => exact_core_plan::app_source_names(plan)
                 .any(|name| !sources.iter().any(|own| own == name)),

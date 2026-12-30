@@ -345,14 +345,14 @@ fn specialize_app_code(
         }
         let ts_bytes = esm::read_module(&ts_path, MODULE)
             .map_err(|why| refuse(diagnostic::INPUT, why, "Check app.ts"))?;
-        let ts_text = std::str::from_utf8(&ts_bytes).map_err(|_| {
-            refuse(
+        if std::str::from_utf8(&ts_bytes).is_err() {
+            return Err(refuse(
                 diagnostic::INPUT,
                 "app.ts must be valid UTF-8.".into(),
                 "Save app.ts as UTF-8",
-            )
-        })?;
-        let ts_exports = exact_library_build::ts_exported_names(ts_text)
+            ));
+        }
+        let ts_exports = exact_library_build::ts_exported_names_in(app)
             .map_err(|why| refuse(diagnostic::INPUT, why, "Check syntax in app.ts"))?;
         for name in names {
             if rust_offered.iter().any(|s| s == name) {
@@ -429,6 +429,7 @@ fn specialize_app_code(
         let module = code::build_code_module(
             compiled,
             &rust_sources,
+            &rust_offered,
             compiled_code,
             &grants,
             account,
@@ -465,6 +466,7 @@ fn specialize_app_code(
     let rs_module = code::build_code_module(
         compiled,
         &rust_sources,
+        &rust_offered,
         compiled_code,
         &grants,
         account && !ts_module.local_imports,

@@ -3,10 +3,11 @@
 //! A release links it.
 use super::*;
 use exact_library_build::{
-    apple_target, apple_triple, grants, run, write_entry, xcrun_sdk_path, Built, CrateType, Package,
+    apple_target, apple_triple, grants, lock_work, run, write_entry, xcrun_sdk_path, Built,
+    CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    c_watch_files, check_sources, detect, detect_for, file, sends, sources, Host, Language,
+    check_sources, detect, detect_for, file, sends, sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -53,6 +54,33 @@ pub fn no_press(file: &str) -> String {
 
 pub fn no_background_tasks(file: &str) -> String {
     format!("Remove background_tasks from app.json when using {file}.")
+}
+
+pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
+    let Ok(own) = sources(app) else {
+        return false;
+    };
+    exact_core_plan::app_source_names(plan).any(|name| own.iter().any(|source| source == name))
+}
+
+pub fn c_headers(app: &Path, target: &str, minimum: &str) -> Vec<PathBuf> {
+    let Ok(apple) = apple_target(target) else {
+        return Vec::new();
+    };
+    exact_library_build::c_headers(app, &root(), target, &[(apple.min_env, minimum)])
+}
+
+pub fn c_headers_ios(app: &Path) -> Vec<PathBuf> {
+    let min = contract::Manifest::read(app)
+        .ok()
+        .and_then(|m| {
+            m.json
+                .pointer("/host/ios/minimumOS")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "16.0".to_owned());
+    c_headers(app, catalogue::target(true), &min)
 }
 
 pub fn file_name_in(app: &Path) -> &'static str {
@@ -161,9 +189,10 @@ impl<'a> Build<'a> {
 
     /// The library of a development app. The linker signs it.
     pub fn compile_bundle(&self) -> Result<Built, String> {
+        let lock = lock_work(&self.work)?;
         let lang = self.language()?;
         let expected = sources(self.app)?;
-        let built = self.compile(false)?;
+        let built = self.compile(false, &lock)?;
         let library = self.work.join("AppCode.dylib");
         let mut link = self.clang()?;
         link.args(["-dynamiclib", "-O1"])
@@ -202,9 +231,10 @@ impl<'a> Build<'a> {
 
     /// The objects for a link into the app. The compiled library hides every name except its entry.
     pub fn objects(&self, release: bool) -> Result<[PathBuf; 2], String> {
+        let lock = lock_work(&self.work)?;
         let lang = self.language()?;
         let expected = sources(self.app)?;
-        let archive = self.compile(release)?.library;
+        let archive = self.compile(release, &lock)?.library;
         let entry = self.work.join("entry.o");
         let mut compile = self.clang()?;
         compile
@@ -217,7 +247,7 @@ impl<'a> Build<'a> {
         )?;
         let object = self.work.join("AppCode.o");
         let calls = ["_exact_library_app".to_owned()];
-        native_views::library::isolate_library(
+        native_views::library::isolate(
             &archive,
             self.target,
             self.minimum,
@@ -252,13 +282,8 @@ impl<'a> Build<'a> {
         Ok(clang)
     }
 
-    fn compile(&self, release: bool) -> Result<Built, String> {
-        self.package(|package| package.build(release))
-    }
-
-    #[cfg(test)]
-    fn cargo(&self, release: bool) -> Result<Built, String> {
-        self.compile(release)
+    fn compile(&self, release: bool, lock: &WorkLock) -> Result<Built, String> {
+        self.package(|package| package.build_with_lock(release, lock))
     }
 
     /// The files that the last development library was compiled from.

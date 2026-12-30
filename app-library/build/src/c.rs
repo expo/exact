@@ -1,11 +1,47 @@
 //! C compilation for `app.c` across Apple, Android/host, and freestanding `wasm32` targets.
-use crate::{apple_target, apple_triple, rename_or_remove, run, sibling_temp, unique_tag, Package};
+use crate::{apple_target, apple_triple, depends, lock_work, run, Package};
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::BTreeSet,
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
 };
+
+fn env_lookup<'a>(env: &'a [(&'a str, &'a str)], key: &str) -> Option<&'a str> {
+    env.iter().rev().find_map(|&(k, v)| (k == key).then_some(v))
+}
+
+fn c_compiler(
+    target: &str,
+    env: &[(&str, &str)],
+    scratch: &Path,
+) -> Result<(Command, Option<Command>), String> {
+    if target.starts_with("wasm32") {
+        let mut cc = Command::new(find_wasm_clang(scratch)?);
+        cc.args(["--target=wasm32", "-nostdlib", "-std=c11"]);
+        return Ok((cc, None));
+    }
+    if target.contains("-apple-") {
+        let apple = apple_target(target)?;
+        let min = env_lookup(env, apple.min_env).unwrap_or(apple.default_min);
+        let triple = apple_triple(target, apple.clang_system, min, apple.simulator);
+        let mut cc = Command::new("xcrun");
+        cc.args(["--sdk", apple.sdk, "clang", "-target", &triple, "-std=c11"]);
+        let mut ar = Command::new("xcrun");
+        ar.arg("ar");
+        return Ok((cc, Some(ar)));
+    }
+    let lower = target.replace('-', "_");
+    let mut cc = Command::new(env_lookup(env, &format!("CC_{lower}")).unwrap_or("clang"));
+    cc.args([
+        "-std=c11",
+        "-fPIC",
+        "-ffunction-sections",
+        "-fdata-sections",
+    ]);
+    let ar = Command::new(env_lookup(env, &format!("AR_{lower}")).unwrap_or("ar"));
+    Ok((cc, Some(ar)))
+}
 
 impl Package<'_> {
     pub(crate) fn build_c(&self, release: bool, source: &Path) -> Result<crate::Built, String> {
@@ -13,93 +49,61 @@ impl Package<'_> {
         let out_dir = self.work.join("c").join(self.target).join(mode);
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
         let library = out_dir.join(self.crate_type.artifact(self.target));
-        let tmp_lib = sibling_temp(&library, "out");
         let depfile = library.with_extension("d");
-        let tmp_dep = sibling_temp(&depfile, "d");
         let abi_include = self.root.join("app-library/abi/include");
         let c_include = self.root.join("app-library/c");
         let source = source
             .canonicalize()
             .map_err(|e| format!("{}: {e}", source.display()))?;
 
-        if self.target.starts_with("wasm32") {
-            let clang = find_wasm_clang(&out_dir)?;
-            let mut cmd = Command::new(&clang);
-            cmd.args(["--target=wasm32", "-nostdlib", "-std=c11"])
-                .arg(if release { "-O2" } else { "-O0" })
-                .args(["-I", &abi_include.to_string_lossy()])
-                .args(["-I", &c_include.to_string_lossy()])
-                .args(["-Wl,--no-entry", "-Wl,--gc-sections"])
-                .args(release.then_some("-Wl,--strip-all"))
-                .args(["-MMD", "-MF"])
-                .arg(&tmp_dep)
-                .arg(&source)
-                .arg("-o")
-                .arg(&tmp_lib);
-            if let Err(err) = run(cmd, "compile app.c") {
-                let _ = fs::remove_file(&tmp_lib);
-                let _ = fs::remove_file(&tmp_dep);
-                return Err(err);
-            }
-            rename_or_remove(&tmp_dep, &depfile)?;
-            rename_or_remove(&tmp_lib, &library)?;
-            return self.built_in("c", release);
-        }
-
-        let obj = sibling_temp(&out_dir.join("app_c.o"), "o");
-        let (mut cc, mut ar) = if self.target.contains("-apple-") {
-            let apple = apple_target(self.target)?;
-            let min = self.env_value(apple.min_env).unwrap_or(apple.default_min);
-            let triple = apple_triple(self.target, apple.clang_system, min, apple.simulator);
-            let mut cc = Command::new("xcrun");
-            cc.args(["--sdk", apple.sdk, "clang", "-target", &triple]);
-            let mut ar = Command::new("xcrun");
-            ar.arg("ar");
-            (cc, ar)
-        } else {
-            let lower = self.target.replace('-', "_");
-            let mut cc = Command::new(self.env_value(&format!("CC_{lower}")).unwrap_or("clang"));
-            cc.args(["-fPIC", "-ffunction-sections", "-fdata-sections"]);
-            let ar = Command::new(self.env_value(&format!("AR_{lower}")).unwrap_or("ar"));
-            (cc, ar)
-        };
-        cc.arg("-std=c11")
-            .args(if release {
-                &["-O2"][..]
-            } else {
-                &["-O0", "-gline-tables-only"][..]
-            })
-            .arg("-I")
+        let (mut cc, ar) = c_compiler(self.target, self.env, &out_dir)?;
+        cc.arg("-I")
             .arg(&abi_include)
             .arg("-I")
             .arg(&c_include)
             .args(["-MMD", "-MF"])
-            .arg(&tmp_dep)
+            .arg(&depfile);
+
+        if let Some(mut ar) = ar {
+            let obj = out_dir.join("app_c.o");
+            cc.args(if release {
+                &["-O2"][..]
+            } else {
+                &["-O0", "-gline-tables-only"][..]
+            })
             .arg("-c")
             .arg(&source)
             .arg("-o")
             .arg(&obj);
-        if let Err(err) = run(cc, "compile app.c") {
-            let _ = fs::remove_file(&obj);
-            let _ = fs::remove_file(&tmp_dep);
-            return Err(err);
+            run(cc, "compile app.c")?;
+            let _ = fs::remove_file(&library);
+            ar.arg("rcs").arg(&library).arg(&obj);
+            run(ar, "archive app.c")?;
+        } else {
+            cc.arg(if release { "-O2" } else { "-O0" })
+                .args(["-Wl,--no-entry", "-Wl,--gc-sections"])
+                .args(release.then_some("-Wl,--strip-all"))
+                .arg(&source)
+                .arg("-o")
+                .arg(&library);
+            run(cc, "compile app.c")?;
         }
-        ar.arg("rcs").arg(&tmp_lib).arg(&obj);
-        let archived = run(ar, "archive app.c");
-        let _ = fs::remove_file(&obj);
-        if let Err(err) = archived {
-            let _ = fs::remove_file(&tmp_lib);
-            let _ = fs::remove_file(&tmp_dep);
-            return Err(err);
-        }
-        rename_or_remove(&tmp_dep, &depfile)?;
-        rename_or_remove(&tmp_lib, &library)?;
-        self.built_in("c", release)
+        let record =
+            fs::read_to_string(&depfile).map_err(|e| format!("{}: {e}", depfile.display()))?;
+        let app_abs = self
+            .app
+            .canonicalize()
+            .unwrap_or_else(|_| self.app.to_path_buf());
+        Ok(crate::Built {
+            library,
+            files: collect_c_deps(&record, &app_abs),
+        })
     }
 }
 
 /// Finds an installed `clang` that can emit freestanding `wasm32` WebAssembly without downloading.
 pub(crate) fn find_wasm_clang(scratch: &Path) -> Result<PathBuf, String> {
+    let _lock = lock_work(scratch)?;
     let mut candidates = Vec::new();
     if let Ok(out) = Command::new("xcrun").args(["--find", "clang"]).output() {
         let p = String::from_utf8_lossy(&out.stdout).trim().to_owned();
@@ -127,10 +131,8 @@ pub(crate) fn find_wasm_clang(scratch: &Path) -> Result<PathBuf, String> {
         }
     }
 
-    fs::create_dir_all(scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
-    let tag = unique_tag();
-    let probe_src = scratch.join(format!(".exact-wasm-probe-{tag}.c"));
-    let probe_out = scratch.join(format!(".exact-wasm-probe-{tag}.wasm"));
+    let probe_src = scratch.join(".exact-wasm-probe.c");
+    let probe_out = scratch.join(".exact-wasm-probe.wasm");
     let _ = fs::write(&probe_src, "int exact_probe(void) { return 1; }\n");
 
     let found = candidates.into_iter().find(|clang| {
@@ -159,46 +161,78 @@ pub(crate) fn find_wasm_clang(scratch: &Path) -> Result<PathBuf, String> {
     })
 }
 
-/// Returns `app.c` and every existing local header reached through `#include "..."` directives
-/// (including headers outside the app folder) so dev watchers observe them even after a failed
-/// first compile that produced no `.d` depfile.
-pub fn c_watch_files(app: &Path) -> Vec<PathBuf> {
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp);
+                }
+            }
+            _ => out.push(comp),
+        }
+    }
+    out
+}
+
+fn collect_c_deps(record: &str, base: &Path) -> Vec<PathBuf> {
+    let mut watched = BTreeSet::new();
+    for dep in depends(record) {
+        let resolved = if dep.is_absolute() {
+            normalize_lexical(&dep)
+        } else {
+            normalize_lexical(&base.join(&dep))
+        };
+        if resolved.file_name().and_then(|n| n.to_str()) == Some("SDKSettings.json")
+            || ["/Applications/", "/System/", "/usr/", "/Library/"]
+                .iter()
+                .any(|p| resolved.starts_with(p))
+        {
+            continue;
+        }
+        if let Ok(meta) = fs::symlink_metadata(&resolved) {
+            if meta.file_type().is_symlink() {
+                if let Ok(target_path) = fs::canonicalize(&resolved) {
+                    watched.insert(target_path);
+                }
+            }
+        }
+        watched.insert(resolved);
+    }
+    watched.into_iter().collect()
+}
+
+/// Asks clang (`-MM -MG` with the target's own flags) for `app.c` and every user header it
+/// reaches, including missing headers and symlink paths, so dev watchers observe them even after a
+/// failed first build.
+pub fn c_headers(app: &Path, root: &Path, target: &str, env: &[(&str, &str)]) -> Vec<PathBuf> {
     let entry = app.join("app.c");
     if !entry.is_file() {
         return Vec::new();
     }
-    let mut visited = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    let start = entry.canonicalize().unwrap_or(entry);
-    visited.insert(start.clone());
-    queue.push_back((start, 0usize));
-    while let Some((file, depth)) = queue.pop_front() {
-        let (Ok(text), Some(dir)) = (fs::read_to_string(&file), file.parent()) else {
-            continue;
-        };
-        if depth >= 32 {
-            continue;
-        }
-        for line in text.lines() {
-            let Some(rel) = line
-                .trim_start()
-                .strip_prefix('#')
-                .and_then(|s| s.trim_start().strip_prefix("include"))
-                .and_then(|s| s.trim_start().strip_prefix('"'))
-                .and_then(|s| s.split_once('"'))
-                .map(|(rel, _)| rel)
-                .filter(|rel| !rel.is_empty())
-            else {
-                continue;
-            };
-            let candidate = dir.join(rel);
-            if candidate.is_file() {
-                let canon = candidate.canonicalize().unwrap_or(candidate);
-                if visited.insert(canon.clone()) {
-                    queue.push_back((canon, depth + 1));
-                }
-            }
-        }
-    }
-    visited.into_iter().collect()
+    let app_abs = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
+    let entry_abs = app_abs.join("app.c");
+    let scratch = std::env::temp_dir().join("exact-wasm-probe");
+    let Ok((mut cc, _)) = c_compiler(target, env, &scratch) else {
+        return vec![entry_abs];
+    };
+    let Ok(out) = cc
+        .arg("-I")
+        .arg(root.join("app-library/abi/include"))
+        .arg("-I")
+        .arg(root.join("app-library/c"))
+        .args(["-MM", "-MG"])
+        .arg(&entry_abs)
+        .output()
+    else {
+        return vec![entry_abs];
+    };
+    let mut watched: BTreeSet<PathBuf> =
+        collect_c_deps(&String::from_utf8_lossy(&out.stdout), &app_abs)
+            .into_iter()
+            .collect();
+    watched.insert(entry_abs);
+    watched.into_iter().collect()
 }

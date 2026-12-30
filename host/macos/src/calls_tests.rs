@@ -90,7 +90,8 @@ fn only_an_app_with_app_rs_links_a_library() {
 }
 
 #[test]
-fn app_c_and_swift_coexist_with_app_ts_and_enforce_minimum_os_and_declared_sources() {
+fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
+    // 1. app.c and app.swift coexist with app.ts and enforce host.macos.minimumOS for Swift.
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
     write(
@@ -99,28 +100,32 @@ fn app_c_and_swift_coexist_with_app_ts_and_enforce_minimum_os_and_declared_sourc
     );
     write(
         "app.c",
-        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"quick\");\n",
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"quick\", \"iosOnly\");\n",
     );
     write(
-        "app.ts",
+        "helpers.ts",
         "export function script(n: number): string { return `${n}`; }\n",
     );
+    write("app.ts", "export * from './helpers';\n");
     let plan = crate::build::compile_app_plan(dir.path()).unwrap().0;
     let config = MacosAppConfig::load(dir.path()).unwrap();
     assert!(config.app_code);
-    assert!(compile(&plan, dir.path(), &config, false, false)
-        .unwrap()
-        .is_some());
+    let provider = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+    assert!(provider.ibc.is_some() && provider.uses_app_code);
 
-    // Source exported by app.c but absent from app.contract is refused.
+    // Duplicate exported through `export *` in app.ts is refused.
     write(
-        "app.c",
-        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"quick\", \"typo\");\n",
+        "helpers.ts",
+        "export function quick(n: number): string { return `${n}`; }\nexport function script(n: number): string { return `${n}`; }\n",
     );
-    let extra = compile(&plan, dir.path(), &config, false, false).unwrap_err();
-    assert!(
-        extra.contains("typo") && extra.contains("app.contract"),
-        "{extra}"
+    let dup = compile(&plan, dir.path(), &config, false, false).unwrap_err();
+    assert_eq!(
+        dup,
+        "app.c and app.ts both answer `quick`. Remove it from one of them."
+    );
+    write(
+        "helpers.ts",
+        "export function script(n: number): string { return `${n}`; }\n",
     );
     fs::remove_file(dir.path().join("app.c")).unwrap();
 
@@ -130,7 +135,6 @@ fn app_c_and_swift_coexist_with_app_ts_and_enforce_minimum_os_and_declared_sourc
         "let exactApp = exactExport(Notes.self, \"quick\")\n",
     );
     let config_14 = MacosAppConfig::load(dir.path()).unwrap();
-    assert!(config_14.app_code);
     let min_err = compile(&plan, dir.path(), &config_14, false, false).unwrap_err();
     assert!(
         min_err.contains("host.macos.minimumOS") && min_err.contains("15.0"),
@@ -141,10 +145,140 @@ fn app_c_and_swift_coexist_with_app_ts_and_enforce_minimum_os_and_declared_sourc
         r#"{"app":{"id":"dev.exact.swift","name":"Swift"},"host":{"macos":{"minimumOS":"15.0"}}}"#,
     );
     let config_15 = MacosAppConfig::load(dir.path()).unwrap();
-    assert!(config_15.app_code);
     assert!(compile(&plan, dir.path(), &config_15, false, false)
         .unwrap()
         .is_some());
+
+    // 2. Parity group for apps that built on main: app.rs alone, app.ts alone, both, platform
+    // condition, preview (unused compiled code sets `uses_app_code = false`), and macOS widget.
+    let parity = tempfile::tempdir().unwrap();
+    let pwrite = |name: &str, text: &str| fs::write(parity.path().join(name), text).unwrap();
+    pwrite(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.parity","name":"Parity"}}"#,
+    );
+    pwrite(
+        "app.contract",
+        "component App:\n  resource fast = quick(2) as shape string\n  resource slow = script(3) as shape string\n  view:\n    column:\n      text fast\n      text slow\n\ncomponent StaticPreview:\n  view:\n    text \"preview\"\n",
+    );
+    // app.ts alone (with `export *`)
+    pwrite(
+        "helpers.ts",
+        "export function quick(n: number): string { return `${n}`; }\nexport function script(n: number): string { return `${n}`; }\n",
+    );
+    pwrite("app.ts", "export * from './helpers';\n");
+    let full_plan = crate::build::compile_app_plan(parity.path()).unwrap().0;
+    let ts_only_cfg = MacosAppConfig::load(parity.path()).unwrap();
+    let ts_only = compile_mapped(
+        &full_plan,
+        parity.path(),
+        None,
+        &ts_only_cfg,
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    assert!(ts_only.ibc.is_some() && !ts_only.uses_app_code);
+
+    // app.rs alone (also declaring extra `iosOnly` and `widgetFeed` sources)
+    fs::remove_file(parity.path().join("app.ts")).unwrap();
+    pwrite(
+        "app.rs",
+        "struct A;\nexact_app::export!(A: quick, script, iosOnly, widgetFeed);\n",
+    );
+    let rs_only_cfg = MacosAppConfig::load(parity.path()).unwrap();
+    let rs_only = compile_mapped(
+        &full_plan,
+        parity.path(),
+        None,
+        &rs_only_cfg,
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    assert!(rs_only.ibc.is_none() && rs_only.uses_app_code);
+
+    // Preview using zero app sources: passes AND `uses_app_code == false` (not built/linked).
+    let preview_plan =
+        contract::compile("component StaticPreview:\n  view:\n    text \"preview\"\n").unwrap();
+    let preview_res = compile_mapped(
+        &preview_plan,
+        parity.path(),
+        None,
+        &rs_only_cfg,
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    assert!(preview_res.ibc.is_none() && !preview_res.uses_app_code);
+
+    // Platform-conditioned contract where macOS calls only `script` (in app.ts) while `app.rs`
+    // only exports `iosOnly`: passes AND `uses_app_code == false`.
+    pwrite("app.rs", "struct A;\nexact_app::export!(A: iosOnly);\n");
+    pwrite(
+        "app.ts",
+        "export function script(n: number): string { return `${n}`; }\n",
+    );
+    let mac_subset = contract::compile(
+        "component App:\n  resource slow = script(3) as shape string\n  view:\n    text slow\n",
+    )
+    .unwrap();
+    let subset_res = compile_mapped(
+        &mac_subset,
+        parity.path(),
+        None,
+        &rs_only_cfg,
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    assert!(subset_res.ibc.is_some() && !subset_res.uses_app_code);
+
+    // macOS widget with a refresh source beside app.rs + app.ts.
+    pwrite(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.parity","name":"Parity"},"widgets":[{"kind":"reading","families":["systemSmall"],"component":"Reading","props":"Props","refresh":"entries","preview":{"title":""}}]}"#,
+    );
+    pwrite(
+        "app.rs",
+        "struct A;\nexact_app::export!(A: quick, iosOnly);\n",
+    );
+    pwrite(
+        "app.ts",
+        "export function entries() { return [{ date: 1, props: { title: 'w' } }]; }\n",
+    );
+    pwrite(
+        "app.contract",
+        r#"type Props = { title: string }
+component App:
+  resource fast = quick(2) as shape string
+  view:
+    text fast
+component Reading:
+  props:
+    title: string
+  view:
+    text title
+"#,
+    );
+    let widget_plan = crate::build::compile_app_plan(parity.path()).unwrap().0;
+    let widgets = exact_apple_tool::mac_widgets::select(parity.path(), &widget_plan).unwrap();
+    assert!(widgets.as_ref().is_some_and(|w| w.has_refresh()));
+    let widget_res = compile_mapped(
+        &widget_plan,
+        parity.path(),
+        None,
+        &rs_only_cfg,
+        false,
+        false,
+        widgets.as_ref(),
+    )
+    .unwrap();
+    assert!(widget_res.uses_app_code);
 }
 
 #[cfg(target_os = "macos")]
@@ -187,10 +321,9 @@ EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
         minimum: "14.0",
     };
 
-    // 1. Broken external header fails the first build, yet `inputs` already records it.
-    let mut inputs = Vec::new();
-    let first =
-        crate::build::bundle_app_code(Some(make_code()), &app_dir, &bundle, Some(&mut inputs));
+    // 1. Broken external header fails the first build, yet `c_headers` already records it.
+    let mut inputs = app_code::c_headers(&app_dir, &target, "14.0");
+    let first = crate::build::bundle_app_code(Some(make_code()), &bundle, Some(&mut inputs));
     assert!(
         first.is_err(),
         "broken external header must fail first build"
@@ -204,7 +337,7 @@ EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
     // 2. Fixing the external header lets the next build succeed and continues watching it.
     fs::write(&header, "#define BROKEN 42\n").unwrap();
     inputs.clear();
-    crate::build::bundle_app_code(Some(make_code()), &app_dir, &bundle, Some(&mut inputs)).unwrap();
+    crate::build::bundle_app_code(Some(make_code()), &bundle, Some(&mut inputs)).unwrap();
     assert!(bundle.join(app_code::BUNDLED).is_file());
     assert!(
         inputs.iter().any(|p| p == &canon_header),

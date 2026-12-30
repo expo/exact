@@ -30,8 +30,6 @@ struct Installed {
     language: app_code::Language,
     /// What compiled app code answers there. The rest of the app was built for these.
     sources: Vec<String>,
-    /// Fully qualified JVM entry class for `app.kt` (a changed `package` line needs a full build).
-    entry_class: Option<String>,
 }
 
 pub(super) struct AndroidRunner {
@@ -75,6 +73,9 @@ impl AndroidRunner {
             session.compile_path_ported_for_target(&entry, "android")
         });
         paths.extend_from_slice(&self.code_files);
+        let target = self.device.as_ref().map(Device::target);
+        let min = self.installed.as_ref().map_or(29, |i| i.minimum);
+        paths.extend(app_code::c_headers(&self.app, target, min));
         inputs.observe(SourceTarget::Android, paths, built.is_ok());
     }
 
@@ -150,11 +151,6 @@ impl AndroidRunner {
         let minimum = installed.minimum;
 
         let (artifact, ext) = if lang == app_code::Language::Kotlin {
-            match app_code::kotlin_entry_class(&self.app) {
-                Ok(class) if installed.entry_class.as_deref() == Some(class.as_str()) => {}
-                Ok(_) => return None,
-                Err(why) => return Some(Err(why)),
-            }
             let app = self.app.clone();
             let compiled = self
                 .ensure_kotlin_compiler(&code)
@@ -219,22 +215,18 @@ impl AndroidRunner {
                 .map_err(refusal)?;
             let code_work = work.join("app-code");
             self.code_files = app_code::files(&self.app, &code_work, device.target());
-            let entry_class = if language == app_code::Language::Kotlin {
+            if language == app_code::Language::Kotlin {
                 let app = self.app.clone();
                 if let Ok(worker) = self.ensure_kotlin_compiler(&code_work) {
                     // Warm the JIT once so the first edit stays well under 2 s.
                     let _ = worker.compile_dex(&app, minimum, &work.join("kotlin-dex-warm"));
                 }
-                Some(app_code::kotlin_entry_class(&self.app).map_err(refusal)?)
-            } else {
-                None
-            };
+            }
             self.installed = Some(Installed {
                 package,
                 minimum,
                 language,
                 sources: app_code::sources(&self.app).map_err(refusal)?,
-                entry_class,
             });
         } else {
             self.kotlin_compiler = None;
@@ -469,35 +461,5 @@ mod tests {
         let old = r#","host":{"android":{"abis":["armeabi-v7a"]}}"#;
         assert_eq!(found(old).unwrap(), ["armeabi-v7a"]);
         assert!(found(&old.replace("armeabi-v7a", "x86")).is_err());
-    }
-
-    #[test]
-    fn changing_kotlin_package_requests_a_full_rebuild() {
-        let app = tempfile::tempdir().unwrap();
-        fs::write(
-            app.path().join("app.kt"),
-            "package old.pkg\nval exactApp = exactExport(::Notes, \"greeting\")\n",
-        )
-        .unwrap();
-        let mut runner = AndroidRunner::new(app.path().to_owned());
-        runner.device = Some(Device {
-            adb: PathBuf::from("adb"),
-            serial: "emulator-5554".into(),
-            abi: "arm64-v8a",
-        });
-        runner.installed = Some(Installed {
-            package: "dev.exact.x".into(),
-            minimum: 29,
-            language: app_code::Language::Kotlin,
-            sources: vec!["greeting".into()],
-            entry_class: Some("old.pkg.ExactAppEntry".into()),
-        });
-        // Changing `package` in app.kt must return None so `build_again` performs a full APK build.
-        fs::write(
-            app.path().join("app.kt"),
-            "package new.pkg\nval exactApp = exactExport(::Notes, \"greeting\")\n",
-        )
-        .unwrap();
-        assert!(runner.reload_app_code().is_none());
     }
 }

@@ -365,7 +365,7 @@ static void init_notes_exports(void) {
 }
 
 const exact_library *exact_library_notes_kotlin(const exact_platform *platform) {
-    kotlin_slot_take_platform(&g_notes_slot, platform);
+    if (!kotlin_slot_take_platform(&g_notes_slot, platform)) return NULL;
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, init_notes_exports);
     return &g_notes_library;
@@ -398,12 +398,10 @@ static const exact_library g_waiting_library = {
 };
 
 const exact_library *exact_library_careless_kotlin(const exact_platform *platform) {
-    kotlin_slot_take_platform(&g_careless_slot, platform);
-    return &g_careless_library;
+    return kotlin_slot_take_platform(&g_careless_slot, platform) ? &g_careless_library : NULL;
 }
 const exact_library *exact_library_waiting_kotlin(const exact_platform *platform) {
-    kotlin_slot_take_platform(&g_waiting_slot, platform);
-    return &g_waiting_library;
+    return kotlin_slot_take_platform(&g_waiting_slot, platform) ? &g_waiting_library : NULL;
 }
 
 /* ---------------- Test probes (Careless, Waiting, Value codec, faults) ---------------- */

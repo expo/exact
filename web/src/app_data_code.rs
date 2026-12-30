@@ -365,16 +365,24 @@ pub(crate) fn compile_code(
             return Ok(last.code.clone());
         }
     }
+    let root = exact_root();
+    if lang == Language::C {
+        for file in exact_library_build::c_headers(app, &root, TARGET, &[]) {
+            let _ = resolve(&file);
+        }
+    }
+    let work = work_dir(app);
+    let lock = exact_library_build::lock_work(&work)?;
     let began = SystemTime::now();
     let built = Package {
         app,
-        root: &exact_root(),
-        work: &work_dir(app),
+        root: &root,
+        work: &work,
         target: TARGET,
         crate_type: CrateType::Cdylib,
         env: &[],
     }
-    .build(release)?;
+    .build_with_lock(release, &lock)?;
     for file in &built.files {
         let _ = resolve(file);
     }
@@ -415,25 +423,7 @@ pub(crate) fn compile_code(
     Ok(code)
 }
 
-#[cfg(test)]
-pub(crate) fn compile_wasm(
-    app: &Path,
-    release: bool,
-    cache: Option<&mut Cache>,
-    resolve: &mut crate::ResolveInput,
-) -> Result<Vec<u8>, String> {
-    match compile_code(app, release, cache, resolve)? {
-        CompiledCode::Plain(wasm) | CompiledCode::KotlinBrowser { wasm, .. } => Ok(wasm),
-    }
-}
-
-/// Validates that a compiled `app.rs` WebAssembly module fits the plain web carrier ABI.
-#[cfg(test)]
-pub(crate) fn check_wasm(module: &[u8]) -> Result<(), String> {
-    check_plain_wasm(module, Language::Rust)
-}
-
-fn check_plain_wasm(module: &[u8], lang: Language) -> Result<(), String> {
+pub(crate) fn check_plain_wasm(module: &[u8], lang: Language) -> Result<(), String> {
     let file = lang.file_name();
     Validator::new()
         .validate_all(module)
@@ -526,13 +516,11 @@ pub(crate) fn check_kotlin_wasm(module: &[u8]) -> Result<(), String> {
                                     && matches!(import.ty, wasmparser::TypeRef::Tag(_)))
                         }
                         "js_code" => {
-                            let stdlib_js = import.name == "kotlin.createJsError"
-                                || import.name.starts_with("kotlin.wasm.")
-                                || import.name.starts_with("kotlin.js.")
-                                || import.name.starts_with("kotlin.random.")
-                                || import.name.starts_with("kotlin.io.")
-                                || import.name.starts_with("kotlin.time.");
-                            if !stdlib_js || !matches!(import.ty, wasmparser::TypeRef::Func(_)) {
+                            // The Kotlin compiler forbids user code from declaring `package kotlin.*`,
+                            // so `kotlin.*` `js_code` keys come exclusively from the Kotlin stdlib.
+                            if !import.name.starts_with("kotlin.")
+                                || !matches!(import.ty, wasmparser::TypeRef::Func(_))
+                            {
                                 return Err(format!(
                                     "app.kt uses `{}` via JavaScript interop (`js(...)` or `external`), which Exact does not allow on the web; keep app logic in portable Kotlin.",
                                     import.name
@@ -592,9 +580,12 @@ fn hash12(bytes: &[u8]) -> String {
 }
 
 /// Generates the ES module for compiled app code sources alongside content-addressed assets.
+/// `rust_sources` are the exports exposed to the web plan; `rust_offered` are every source the
+/// compiled file exports, verified when the library opens.
 pub(crate) fn build_code_module(
     plan: &Plan,
     rust_sources: &[String],
+    rust_offered: &[String],
     code: CompiledCode,
     grants: &FetchGrants,
     account: bool,
@@ -670,6 +661,7 @@ pub(crate) fn build_code_module(
     let js = generate_esm(
         plan,
         rust_sources,
+        rust_offered,
         &wasm_file,
         &carrier_file,
         kotlin_files
@@ -694,26 +686,6 @@ pub(crate) fn build_code_module(
         fetch_origins: grants.csp_origins.clone(),
         ..AppModule::default()
     })
-}
-
-/// Generates the ES module for plain WebAssembly app code (used by existing tests).
-#[cfg(test)]
-pub(crate) fn build_module(
-    plan: &Plan,
-    rust_sources: &[String],
-    wasm_bytes: Vec<u8>,
-    grants: &FetchGrants,
-    account: bool,
-    module_prefix: &str,
-) -> Result<AppModule, String> {
-    build_code_module(
-        plan,
-        rust_sources,
-        CompiledCode::Plain(wasm_bytes),
-        grants,
-        account,
-        module_prefix,
-    )
 }
 
 /// Combines a prepared `app.ts` `AppModule` with an `app.rs` `AppModule` into one ES module.
@@ -840,9 +812,11 @@ pub(crate) fn combine_modules(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn generate_esm(
     plan: &Plan,
     rust_sources: &[String],
+    rust_offered: &[String],
     wasm_file: &str,
     carrier_file: &str,
     kotlin: Option<(&str, &str)>,
@@ -887,7 +861,7 @@ fn generate_esm(
         )
         .unwrap();
     }
-    let expected_list = rust_sources
+    let expected_list = rust_offered
         .iter()
         .map(|s| quote(s))
         .collect::<Vec<_>>()

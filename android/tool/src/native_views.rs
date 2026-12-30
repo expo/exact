@@ -484,7 +484,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     let tabs = webkit::used(plan);
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
-    let app_code_present = crate::app_code::present(app);
+    let app_code_present = crate::app_code::uses_any(app, plan);
     let app_code_sends = crate::app_code::sends_http(app, &config);
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;

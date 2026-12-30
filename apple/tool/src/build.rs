@@ -123,7 +123,10 @@ fn build_at(
     // A shared host links both before it has seen an app's code.
     let resident_live = resident.is_some_and(|(_, _, recipe)| recipe.live);
     let live = own.module_host || resident_live;
-    let app_code_present = !shared_host && app_code::file(app_dir).is_some();
+    let app_code_present = !shared_host
+        && compiled
+            .as_ref()
+            .is_some_and(|((plan, _), ..)| app_code::uses_any(app_dir, plan));
     let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_http = live

@@ -245,7 +245,14 @@ impl Library {
             .map_err(|e| format!("{}: {e}", ctx.cache.display()))?;
         let (archive, libraries) = self.archive(module, &cache, target, minimum)?;
         let object = ctx.out.join(format!("{module}Rust.o"));
-        isolate(&archive, target, minimum, &self.calls(module), &object)?;
+        isolate(
+            &archive,
+            target,
+            minimum,
+            &self.calls(module),
+            true,
+            &object,
+        )?;
         let mut link = vec![object.display().to_string()];
         // A library name such as -language-mode can also be a Swift driver option.
         link.extend(swift_args("-Xlinker", libraries.split_whitespace()));
@@ -327,17 +334,6 @@ pub(in crate::build) fn isolate(
     target: &str,
     minimum: &str,
     calls: &[String],
-    object: &Path,
-) -> Result<(), String> {
-    isolate_library(archive, target, minimum, calls, true, object)
-}
-
-#[cfg(target_os = "macos")]
-pub(in crate::build) fn isolate_library(
-    archive: &Path,
-    target: &str,
-    minimum: &str,
-    calls: &[String],
     rust_unwinder: bool,
     object: &Path,
 ) -> Result<(), String> {
@@ -400,17 +396,6 @@ fn yield_unwinder(object: &mut [u8]) -> Option<()> {
 
 #[cfg(not(target_os = "macos"))]
 pub(in crate::build) fn isolate(
-    archive: &Path,
-    target: &str,
-    minimum: &str,
-    calls: &[String],
-    object: &Path,
-) -> Result<(), String> {
-    isolate_library(archive, target, minimum, calls, true, object)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(in crate::build) fn isolate_library(
     archive: &Path,
     _: &str,
     _: &str,

@@ -1,9 +1,8 @@
 //! Swift compilation for `app.swift` on Apple targets, caching the `ExactApp` module so edits
 //! recompile only `app.swift` and its entry shim.
 use crate::{
-    apple_target, apple_triple, collect_ext, depends, fingerprint, rename_dir_contents, run,
-    run_atomic_file, sibling_temp, unique_tag, write_atomic, write_changed, write_depfile,
-    xcrun_sdk_path, Built, Package,
+    apple_target, apple_triple, collect_ext, depends, fingerprint, run, write_changed,
+    write_depfile, xcrun_sdk_path, Built, Package,
 };
 use std::{
     collections::BTreeSet,
@@ -65,7 +64,7 @@ impl Package<'_> {
         let entry_swift = out_dir.join("ExactEntry.swift");
         write_changed(&entry_swift, ENTRY_SWIFT)?;
 
-        let app_obj = sibling_temp(&out_dir.join("app_swift.o"), "o");
+        let app_obj = out_dir.join("app_swift.o");
         let mut cmd = Command::new("xcrun");
         cmd.args(["swiftc", "-swift-version", "6", "-sdk"])
             .arg(&sdk_path)
@@ -89,22 +88,16 @@ impl Package<'_> {
             .arg(&app_obj)
             .arg(&source)
             .arg(&entry_swift);
-        if let Err(err) = run(cmd, "compile app.swift") {
-            let _ = fs::remove_file(&app_obj);
-            return Err(err);
-        }
+        run(cmd, "compile app.swift")?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
-        let tmp_lib = sibling_temp(&library, "a");
         let mut libtool = Command::new("xcrun");
         libtool
             .args(["libtool", "-static", "-o"])
-            .arg(&tmp_lib)
+            .arg(&library)
             .arg(&app_obj)
             .arg(&sdk_lib);
-        let archived = run_atomic_file(libtool, "archive app.swift", &tmp_lib, &library);
-        let _ = fs::remove_file(&app_obj);
-        archived?;
+        run(libtool, "archive app.swift")?;
 
         // Keep only non-system, non-generated sources in the depfile for dev watchers.
         let work_canon = self
@@ -186,8 +179,7 @@ fn ensure_exact_app_sdk(
         return Ok(archive_path);
     }
 
-    let tmp_dir = sdk_out.join(format!(".exact-sdk-{}", unique_tag()));
-    fs::create_dir_all(&tmp_dir).map_err(|e| format!("{}: {e}", tmp_dir.display()))?;
+    let _ = fs::remove_file(&stamp_path);
     let mut cmd = Command::new("xcrun");
     cmd.args([
         "swiftc",
@@ -210,21 +202,18 @@ fn ensure_exact_app_sdk(
     ])
     .arg(c_include)
     .arg("-emit-module-path")
-    .arg(tmp_dir.join("ExactApp.swiftmodule"))
+    .arg(&module_path)
     .arg("-o")
-    .arg(tmp_dir.join("libExactApp.a"))
+    .arg(&archive_path)
     .args(if release {
         &["-O", "-whole-module-optimization"][..]
     } else {
         &["-Onone", "-gline-tables-only"][..]
     })
     .args(sdk_sources);
-    if let Err(err) = run(cmd, "compile ExactApp") {
-        let _ = fs::remove_dir_all(&tmp_dir);
-        return Err(err);
-    }
-    rename_dir_contents(&tmp_dir, sdk_out)?;
-    write_atomic(&stamp_path, stamp.as_bytes())?;
+    run(cmd, "compile ExactApp")?;
+    fs::write(&stamp_path, stamp.as_bytes())
+        .map_err(|e| format!("{}: {e}", stamp_path.display()))?;
     Ok(archive_path)
 }
 

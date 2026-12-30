@@ -53,6 +53,7 @@ impl Resident {
     pub fn check(session: &str, app: &Path) -> Result<()> {
         Self::validate(session, app)?;
         let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
+        app_code::check_ios(app, &plan, &manifest, false, false).map_err(Failure::check)?;
         check_swift(app, &manifest, &plan, &map, true)
     }
     pub(super) fn validate(session: &str, app: &Path) -> Result<()> {
@@ -67,6 +68,7 @@ impl Resident {
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
         Self::validate(session, app)?;
         let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
+        app_code::check_ios(app, &plan, &manifest, false, false).map_err(Failure::check)?;
         check_swift(app, &manifest, &plan, &map, true)?;
         let (_, mut admission) = Self::admission(app, &manifest, &plan, &map, false)?;
         let names = exact_core_plan::app_sources(&plan);

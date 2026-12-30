@@ -61,6 +61,7 @@ fn root() -> PathBuf {
 
 #[test]
 fn the_export_line_names_the_sources_of_app_rs() {
+    let sources_in = |text: &str| Language::Rust.sources_in(text);
     assert_eq!(sources_in(APP).unwrap(), ["notes", "addNote"]);
     let wrapped = APP.replace("notes, addNote", "\n    notes,\n    addNote,\n");
     assert_eq!(sources_in(&wrapped).unwrap(), ["notes", "addNote"]);
@@ -198,49 +199,49 @@ fn export_lines_parse_and_validate_c_swift_and_kotlin() {
 }
 
 #[test]
-fn kotlin_package_skips_file_annotations_bom_and_nested_comments() {
-    let text = "\u{feff}/* outer /* inner */ */\n\
-                @file:Suppress(\"UNUSED_PARAMETER\", \"UNCHECKED_CAST\")\n\
-                @file:[JvmName(\"Notes\") OptIn(kotlin.ExperimentalStdlibApi::class)]\n\
-                package demo.notes; import exact.app.*\n\
-                val exactApp = exactExport(::Notes, \"notes\")\n";
-    assert_eq!(kotlin::kotlin_package(text).as_deref(), Some("demo.notes"));
-    assert_eq!(
-        kotlin::kotlin_package("@file:Suppress(\"X\")\nimport exact.app.*\n"),
-        None
-    );
+fn kotlin_refuses_package_line_and_keeps_file_annotations() {
+    let with_pkg = "@file:Suppress(\"UNUSED_PARAMETER\")\n\
+                    package demo.notes\n\
+                    import exact.app.*\n\
+                    val exactApp = exactExport(::Notes, \"notes\")\n";
+    let err = Language::Kotlin.sources_in(with_pkg).unwrap_err();
+    assert!(err.contains("package"), "{err}");
+
+    let annotated = "\u{feff}@file:Suppress(\"UNUSED_PARAMETER\")\n\
+                     import exact.app.*\n\
+                     val exactApp = exactExport(::Notes, \"notes\")\n";
+    assert_eq!(Language::Kotlin.sources_in(annotated).unwrap(), ["notes"]);
 }
 
 #[test]
-fn check_sources_refuses_undeclared_or_overlapping_sources() {
+fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     let dir = tempfile::tempdir().unwrap();
+    let declared = vec!["greeting".to_owned(), "other".to_owned()];
+
+    // Extra sources exported for another host, preview, or widget are allowed.
     fs::write(
         dir.path().join("app.c"),
-        "EXACT_EXPORT(a, b, c, d, \"greeting\", \"typo\");\n",
+        "EXACT_EXPORT(a, b, c, d, \"greeting\", \"iosOnly\");\n",
     )
     .unwrap();
-    let declared = vec!["greeting".to_owned(), "other".to_owned()];
-    let undeclared = check_sources(dir.path(), Language::C, &declared).unwrap_err();
-    assert!(
-        undeclared.contains("typo") && undeclared.contains("app.contract"),
-        "{undeclared}"
+    assert_eq!(
+        check_sources(dir.path(), Language::C, &declared).unwrap(),
+        ["greeting", "iosOnly"]
     );
 
+    // Overlap with app.ts on a plan source is refused, including through `export *`.
     fs::write(
-        dir.path().join("app.c"),
-        "EXACT_EXPORT(a, b, c, d, \"greeting\");\n",
+        dir.path().join("helpers.ts"),
+        "export function greeting() { return 'ts'; }\n",
     )
     .unwrap();
-    fs::write(
-        dir.path().join("app.ts"),
-        "export type Unused = string;\nexport function greeting() { return 'ts'; }\n",
-    )
-    .unwrap();
-    let overlap = check_sources(dir.path(), Language::C, &declared).unwrap_err();
+    fs::write(dir.path().join("app.ts"), "export * from './helpers';\n").unwrap();
+    let star_overlap = check_sources(dir.path(), Language::C, &declared).unwrap_err();
     assert_eq!(
-        overlap,
+        star_overlap,
         "app.c and app.ts both answer `greeting`. Remove it from one of them."
     );
+    fs::remove_file(dir.path().join("helpers.ts")).unwrap();
 
     fs::write(
         dir.path().join("app.ts"),
@@ -249,7 +250,7 @@ fn check_sources_refuses_undeclared_or_overlapping_sources() {
     .unwrap();
     assert_eq!(
         check_sources(dir.path(), Language::C, &declared).unwrap(),
-        ["greeting"]
+        ["greeting", "iosOnly"]
     );
 
     // Sibling `.swift` or `.kt` file directly beside `app.swift` / `app.kt` is refused in one sentence.
@@ -290,22 +291,55 @@ fn check_sources_refuses_undeclared_or_overlapping_sources() {
         ["greeting"]
     );
 
-    // `c_watch_files` finds external `#include "../shared/h.h"` even without compiling.
-    let outer = tempfile::tempdir().unwrap();
-    let shared = outer.path().join("shared");
-    let app_dir = outer.path().join("app");
-    fs::create_dir_all(&shared).unwrap();
-    fs::create_dir_all(&app_dir).unwrap();
-    let header = shared.join("h.h");
-    fs::write(&header, "SYNTAX ERROR\n").unwrap();
-    fs::write(
-        app_dir.join("app.c"),
-        "#include \"../shared/h.h\"\nEXACT_EXPORT(a, b, c, d, \"greeting\");\n",
-    )
-    .unwrap();
-    let watched = c_watch_files(&app_dir);
-    let canon_header = header.canonicalize().unwrap();
-    assert!(watched.contains(&canon_header), "{watched:?}");
+    // `c_headers` asks clang (`-MM -MG`), returning existing, missing, and symlinked headers even
+    // when app.c has a syntax error, while ignoring commented-out `#include` lines.
+    #[cfg(target_os = "macos")]
+    {
+        let outer = tempfile::tempdir().unwrap();
+        let shared = outer.path().join("shared");
+        let app_dir = outer.path().join("app");
+        fs::create_dir_all(&shared).unwrap();
+        fs::create_dir_all(&app_dir).unwrap();
+        let real = shared.join("real.h");
+        fs::write(&real, "#define OK 1\n").unwrap();
+        let link = shared.join("link.h");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let ignored = shared.join("ignored.h");
+        fs::write(&ignored, "#define IGNORED 1\n").unwrap();
+        fs::write(
+            app_dir.join("app.c"),
+            "/* #include \"../shared/ignored.h\" */\n\
+             #include /* comment */ \"../shared/link.h\"\n\
+             #include \"../shared/missing.h\"\n\
+             int broken( { ;;;\n\
+             EXACT_EXPORT(a, b, c, d, \"greeting\");\n",
+        )
+        .unwrap();
+        let target = format!("{}-apple-darwin", std::env::consts::ARCH);
+        let watched = c_headers(
+            &app_dir,
+            &root(),
+            &target,
+            &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+        );
+        let canon_real = real.canonicalize().unwrap();
+        let canon_ignored = ignored.canonicalize().unwrap();
+        let canon_shared = shared.canonicalize().unwrap();
+        assert!(watched.contains(&canon_real), "missing target: {watched:?}");
+        assert!(
+            watched.contains(&canon_shared.join("link.h")) || watched.contains(&link),
+            "missing symlink path: {watched:?}"
+        );
+        assert!(
+            watched.contains(&canon_shared.join("missing.h"))
+                || watched.contains(&shared.join("missing.h")),
+            "missing nonexistent header: {watched:?}"
+        );
+        assert!(
+            !watched.contains(&canon_ignored),
+            "commented #include should be ignored: {watched:?}"
+        );
+    }
 }
 
 #[test]
@@ -332,6 +366,39 @@ fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
             .collect();
         for h in handles {
             assert!(h.join().unwrap().is_ok());
+        }
+    }
+
+    // Two concurrent Package::build calls sharing one work folder serialize cleanly via lock_work.
+    #[cfg(target_os = "macos")]
+    {
+        let app = tempfile::tempdir().unwrap();
+        fs::write(app.path().join("app.c"), APP_C).unwrap();
+        let shared_work = tempfile::tempdir().unwrap();
+        let root_dir = root();
+        let target = format!("{}-apple-darwin", std::env::consts::ARCH);
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let app_path = app.path().to_path_buf();
+                let work_path = shared_work.path().to_path_buf();
+                let root_path = root_dir.clone();
+                let target = target.clone();
+                std::thread::spawn(move || {
+                    let pkg = Package {
+                        app: &app_path,
+                        root: &root_path,
+                        work: &work_path,
+                        target: &target,
+                        crate_type: CrateType::StaticLib,
+                        env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+                    };
+                    pkg.build(false)
+                })
+            })
+            .collect();
+        for h in handles {
+            let built = h.join().unwrap().unwrap();
+            assert!(built.library.is_file());
         }
     }
 }
@@ -711,16 +778,113 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     let after = fs::metadata(&sdk_jar).unwrap().modified().unwrap();
     assert_eq!(before, after, "exact-app.jar should be reused on edit");
 
-    // `@file:` annotations before `package` compile with the generated ExactEntry.kt.
-    let annotated_kt =
-        format!("@file:Suppress(\"UNUSED_PARAMETER\")\npackage demo.notes\n{app_kt}");
+    // `@file:` annotations compile cleanly in the default package (`ExactAppEntry`), while a
+    // `package` line is refused with one sentence.
+    let annotated_kt = format!("@file:Suppress(\"UNUSED_PARAMETER\")\n{app_kt}");
     fs::write(app.path().join("app.kt"), &annotated_kt).unwrap();
     let annotated = pkg.build(false).unwrap();
     assert!(annotated.library.is_file());
-    assert_eq!(
-        kotlin_entry_class(app.path()).unwrap(),
-        "demo.notes.ExactAppEntry"
-    );
+    fs::write(
+        app.path().join("app.kt"),
+        format!("package demo.notes\n{app_kt}"),
+    )
+    .unwrap();
+    let pkg_err = pkg.build(false).err().unwrap();
+    assert!(pkg_err.contains("package"), "{pkg_err}");
+
+    // Production `exact_library_app` takes the first class loader, encodes exports once, and
+    // refuses any different loader or NULL loader afterwards.
+    #[cfg(target_os = "macos")]
+    {
+        let tools = kotlin::find_kotlin_tools().unwrap();
+        let harness_c = work.path().join("loader_harness.c");
+        fs::write(
+            &harness_c,
+            r#"#include "exact_library.h"
+#include <jni.h>
+#include <stdio.h>
+#include <string.h>
+extern const exact_library *exact_library_app(const exact_platform *);
+static jobject make_loader(JNIEnv *env, const char *jar_a, const char *jar_b, const char *jar_c) {
+    jclass file_cls = (*env)->FindClass(env, "java/io/File");
+    jmethodID file_init = (*env)->GetMethodID(env, file_cls, "<init>", "(Ljava/lang/String;)V");
+    jmethodID to_uri = (*env)->GetMethodID(env, file_cls, "toURI", "()Ljava/net/URI;");
+    jclass uri_cls = (*env)->FindClass(env, "java/net/URI");
+    jmethodID to_url = (*env)->GetMethodID(env, uri_cls, "toURL", "()Ljava/net/URL;");
+    jclass url_cls = (*env)->FindClass(env, "java/net/URL");
+    jobjectArray urls = (*env)->NewObjectArray(env, 3, url_cls, NULL);
+    const char *jars[3] = {jar_a, jar_b, jar_c};
+    for (int i = 0; i < 3; i++) {
+        jobject f = (*env)->NewObject(env, file_cls, file_init, (*env)->NewStringUTF(env, jars[i]));
+        if ((*env)->ExceptionCheck(env)) return NULL;
+        jobject uri = (*env)->CallObjectMethod(env, f, to_uri);
+        if ((*env)->ExceptionCheck(env)) return NULL;
+        jobject u = (*env)->CallObjectMethod(env, uri, to_url);
+        if ((*env)->ExceptionCheck(env)) return NULL;
+        (*env)->SetObjectArrayElement(env, urls, i, u);
+        if ((*env)->ExceptionCheck(env)) return NULL;
+    }
+    jclass ucl = (*env)->FindClass(env, "java/net/URLClassLoader");
+    jmethodID ucl_init = (*env)->GetMethodID(env, ucl, "<init>", "([Ljava/net/URL;Ljava/lang/ClassLoader;)V");
+    jobject res = (*env)->NewObject(env, ucl, ucl_init, urls, NULL);
+    return (*env)->ExceptionCheck(env) ? NULL : res;
+}
+int main(int argc, char **argv) {
+    if (argc < 4) return 10;
+    JavaVM *vm = NULL; JNIEnv *env = NULL;
+    JavaVMOption opts[1] = { {"-Xcheck:jni", NULL} };
+    JavaVMInitArgs args = { JNI_VERSION_1_6, 1, opts, JNI_FALSE };
+    if (JNI_CreateJavaVM(&vm, (void **)&env, &args) != JNI_OK) return 11;
+    jobject l1 = make_loader(env, argv[1], argv[2], argv[3]);
+    jobject l2 = make_loader(env, argv[1], argv[2], argv[3]);
+    if (!l1 || !l2) return 12;
+    exact_platform p1 = { vm, l1 };
+    exact_platform p2 = { vm, l2 };
+    exact_platform pnull = { vm, NULL };
+    const exact_library *lib1 = exact_library_app(&p1);
+    if (!lib1 || lib1->exports.length <= 5) return 13;
+    const uint8_t *exp_ptr = lib1->exports.data;
+    const exact_library *lib1_again = exact_library_app(&p1);
+    if (lib1_again != lib1 || lib1_again->exports.data != exp_ptr) return 14;
+    if (exact_library_app(&p2) != NULL) return 15;
+    if (exact_library_app(&pnull) != NULL) return 16;
+    printf("EXACT_LIBRARY_APP_OK\n");
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let harness_bin = work.path().join("loader_harness");
+        let jvm_lib_dir = tools.java_home.join("lib/server");
+        let mut cc = Command::new("xcrun");
+        cc.args(["clang", "-std=c11", "-I"])
+            .arg(root.join("app-library/abi/include"))
+            .arg("-I")
+            .arg(tools.java_home.join("include"))
+            .arg("-I")
+            .arg(tools.java_home.join("include/darwin"))
+            .arg(&harness_c)
+            .arg(&annotated.library)
+            .arg(format!("-L{}", jvm_lib_dir.display()))
+            .arg(format!("-Wl,-rpath,{}", jvm_lib_dir.display()))
+            .args(["-ljvm", "-o"])
+            .arg(&harness_bin);
+        run(cc, "link exact_library_app loader harness").unwrap();
+        let out = Command::new(&harness_bin)
+            .arg(work.path().join("kotlin/exact-app.jar"))
+            .arg(work.path().join("kotlin/app.jar"))
+            .arg(&tools.stdlib_jar)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success()
+                && String::from_utf8_lossy(&out.stdout).trim() == "EXACT_LIBRARY_APP_OK",
+            "loader harness failed: status={:?} stdout={} stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 
     // Compile error reports app.kt.
     fs::write(
@@ -826,9 +990,9 @@ fn kotlin_dev_worker_desugars_templates_and_lambdas_reports_d8_errors_and_restar
         return;
     };
 
-    // Exercises string templates (`"Hello, $who!"`), SAM lambda (`Runnable`), Kotlin lambda
-    // (`.map { ... }`), AND a user class inside `package exact.app`.
-    let app_kt = r#"package exact.app
+    // Exercises string templates (`"Hello, $who!"`), SAM lambda (`Runnable`), and Kotlin lambda
+    // (`.map { ... }`) in the default package (`ExactAppEntry`).
+    let app_kt = r#"import exact.app.*
 
 class UserHelper {
     fun format(who: String): String {
@@ -884,9 +1048,8 @@ val exactApp = exactExport(::Notes, "greeting")
         );
     }
 
-    // 2. Verify AppCodeKotlinDev.kt's `dexClassNames` + `ChildFirstDexParent` load user classes
-    // (even in `package exact.app` and synthetic lambdas) child-first while delegating APK /
-    // framework / org.w3c.dom classes without any prefix allowlist.
+    // 2. Verify AppCodeKotlinDev.kt compiles against android.jar with ChildFirstDexLoader
+    // subclassing PathClassLoader and overriding loadClass(String, Boolean).
     let tools = kotlin::find_kotlin_tools().unwrap();
     let loader_dir = work.path().join("loader-test");
     fs::create_dir_all(&loader_dir).unwrap();
@@ -898,18 +1061,6 @@ import android.content.Context
 class AuthFenceWaker
 object AppCodeNative { fun install(h: Long, p: String?, cl: ClassLoader, w: AuthFenceWaker, t: Long) = true }
 fun editedAppCode(context: Context): String? = null
-fun main(args: Array<String>) {
-    val names = dexClassNames(java.io.File(args[0]).readBytes())
-    check("exact.app.UserHelper" in names) { "missing UserHelper: $names" }
-    check("exact.app.ExactAppEntry" in names) { "missing ExactAppEntry: $names" }
-    check(names.any { it.startsWith("exact.app.UserHelper$") }) { "missing desugared lambda class: $names" }
-    val parent = ChildFirstDexParent(names, ClassLoader.getSystemClassLoader())
-    val helperBlocked = try { parent.loadClass("exact.app.UserHelper"); false } catch (_: ClassNotFoundException) { true }
-    check(helperBlocked) { "UserHelper must load from edited DEX, not parent" }
-    val domLoaded = parent.loadClass("org.w3c.dom.Document")
-    check(domLoaded.name == "org.w3c.dom.Document")
-    println("DEX_LOADER_OK")
-}
 "#,
     )
     .unwrap();
@@ -935,26 +1086,25 @@ fun main(args: Array<String>) {
         .arg(&loader_jar)
         .arg(&kt_dev)
         .arg(&stubs_kt);
-    run(kc, "compile AppCodeKotlinDev test").unwrap();
-    let out = Command::new(&tools.java)
-        .args([
-            "-cp",
-            &format!(
-                "{}{sep}{}{sep}{}",
-                loader_jar.display(),
-                tools.stdlib_jar.display(),
-                android_jar.display()
-            ),
-            "exact.android.StubsKt",
-        ])
-        .arg(&dex)
+    run(kc, "compile AppCodeKotlinDev against android.jar").unwrap();
+    let javap = tools.java_home.join("bin/javap");
+    let inspect = Command::new(&javap)
+        .args(["-p", "-cp"])
+        .arg(format!(
+            "{}{sep}{}",
+            loader_jar.display(),
+            android_jar.display()
+        ))
+        .arg("exact.android.ChildFirstDexLoader")
         .output()
         .unwrap();
+    let sig = String::from_utf8_lossy(&inspect.stdout);
     assert!(
-        out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "DEX_LOADER_OK",
-        "stdout={} stderr={}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        inspect.status.success()
+            && sig.contains("extends dalvik.system.PathClassLoader")
+            && sig.contains("loadClass(java.lang.String, boolean)"),
+        "unexpected ChildFirstDexLoader signature:\nstdout={sig}\nstderr={}",
+        String::from_utf8_lossy(&inspect.stderr)
     );
 
     // 3. D8's own diagnostic reaches the caller (min_api = 0 triggers D8's DiagnosticsHandler).

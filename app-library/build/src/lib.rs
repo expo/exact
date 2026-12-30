@@ -6,19 +6,18 @@ mod swift;
 #[cfg(test)]
 mod tests;
 
-pub use c::c_watch_files;
-pub use kotlin::{check_kotlin_tools, kotlin_entry_class, KotlinDevCompiler};
+pub use c::c_headers;
+pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser as OxcParser;
 use oxc_span::SourceType;
 use std::{
-    collections::{hash_map::DefaultHasher, BTreeSet},
+    collections::BTreeSet,
     fs,
-    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::UNIX_EPOCH,
 };
 
 pub const FILE: &str = "app.rs";
@@ -126,6 +125,9 @@ impl Language {
         let form = self.export_form();
         let file = self.file_name();
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        if self == Self::Kotlin && text.lines().any(|line| line.starts_with("package ")) {
+            return Err("app.kt cannot declare a package; remove the `package` line.".into());
+        }
 
         let mut start = None;
         let mut offset = 0;
@@ -133,7 +135,7 @@ impl Language {
             if line.starts_with(form.prefix) {
                 if start.is_some() {
                     return Err(format!(
-                        "{file} has more than one {} line; keep only one.",
+                        "{file} has more than one {} line starting in column 1; keep only one (indent or remove any other, including in comments).",
                         form.form
                     ));
                 }
@@ -378,19 +380,32 @@ pub fn sources(app: &Path) -> Result<Vec<String>, String> {
     lang.sources_in(&text)
 }
 
-#[cfg(test)]
-fn sources_in(text: &str) -> Result<Vec<String>, String> {
-    Language::Rust.sources_in(text)
+/// Value export names declared by `app.ts`, following relative `export * from '...'` re-exports
+/// inside `app`.
+pub fn ts_exported_names_in(app: &Path) -> Result<BTreeSet<String>, String> {
+    let mut visited = BTreeSet::new();
+    let mut exports = BTreeSet::new();
+    collect_ts_exports(app, &app.join("app.ts"), &mut visited, &mut exports)?;
+    Ok(exports)
 }
 
-/// Value export names declared by a TypeScript `app.ts` file.
-pub fn ts_exported_names(source: &str) -> Result<BTreeSet<String>, String> {
-    let allocator = Allocator::default();
-    let parsed = OxcParser::new(&allocator, source, SourceType::ts()).parse();
-    if let Some(error) = parsed.diagnostics.first() {
-        return Err(format!("app.ts failed to parse: {error}"));
+fn collect_ts_exports(
+    root: &Path,
+    file: &Path,
+    visited: &mut BTreeSet<PathBuf>,
+    exports: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let key = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    if !visited.insert(key) {
+        return Ok(());
     }
-    let mut exports = BTreeSet::new();
+    let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let allocator = Allocator::default();
+    let st = SourceType::from_path(file).unwrap_or_else(|_| SourceType::ts());
+    let parsed = OxcParser::new(&allocator, &source, st).parse();
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(format!("{} failed to parse: {error}", file.display()));
+    }
     for entry in parsed
         .module_record
         .local_export_entries
@@ -400,22 +415,68 @@ pub fn ts_exported_names(source: &str) -> Result<BTreeSet<String>, String> {
         if !entry.is_type {
             if let Some(span) = entry.export_name.span() {
                 exports.insert(
-                    span.source_text(source)
+                    span.source_text(&source)
                         .trim_matches(['"', '\''])
                         .to_owned(),
                 );
             }
         }
     }
-    Ok(exports)
+    let Some(dir) = file.parent() else {
+        return Ok(());
+    };
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    for star in &parsed.module_record.star_export_entries {
+        let Some(req) = &star.module_request else {
+            continue;
+        };
+        let spec = req.name.as_str();
+        if !(spec.starts_with("./") || spec.starts_with("../")) {
+            continue;
+        }
+        if let Some(target) = resolve_local_ts(dir, spec) {
+            let canon = target.canonicalize().unwrap_or_else(|_| target.clone());
+            if canon.starts_with(&root_canon) {
+                collect_ts_exports(root, &target, visited, exports)?;
+            }
+        }
+    }
+    Ok(())
 }
 
-/// Shared source-ownership check for all hosts: every source exported by `app.<lang>` must be
-/// declared by `app.contract` and must not also be exported by `app.ts`.
+fn resolve_local_ts(dir: &Path, spec: &str) -> Option<PathBuf> {
+    let base = dir.join(spec);
+    if base.is_file() {
+        return Some(base);
+    }
+    for ext in ["ts", "tsx", "mts", "js", "mjs"] {
+        let p = base.with_extension(ext);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    for idx in [
+        "index.ts",
+        "index.tsx",
+        "index.mts",
+        "index.js",
+        "index.mjs",
+    ] {
+        let p = base.join(idx);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Shared source-ownership check for all hosts: refuses sibling `.swift`/`.kt` files and refuses
+/// any source in `plan_sources` that both `app.<lang>` and `app.ts` export. Extra sources exported
+/// by `app.<lang>` for another host, preview, or widget are allowed.
 pub fn check_sources(
     app: &Path,
     lang: Language,
-    contract_sources: &[String],
+    plan_sources: &[String],
 ) -> Result<Vec<String>, String> {
     let file = lang.file_name();
     if matches!(lang, Language::Swift | Language::Kotlin) {
@@ -446,18 +507,12 @@ pub fn check_sources(
     let path = app.join(file);
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let exported = lang.sources_in(&text)?;
-    for name in &exported {
-        if !contract_sources.iter().any(|declared| declared == name) {
-            return Err(format!(
-                "{file} exports `{name}`, which app.contract does not declare; declare `{name}` in app.contract or remove it from {file}."
-            ));
-        }
-    }
-    let ts_path = app.join("app.ts");
-    if ts_path.is_file() {
-        let ts_text = fs::read_to_string(&ts_path).map_err(|e| format!("app.ts: {e}"))?;
-        let ts_exports = ts_exported_names(&ts_text)?;
-        if let Some(name) = exported.iter().find(|name| ts_exports.contains(*name)) {
+    if !plan_sources.is_empty() && app.join("app.ts").is_file() {
+        let ts_exports = ts_exported_names_in(app)?;
+        if let Some(name) = plan_sources
+            .iter()
+            .find(|name| exported.contains(name) && ts_exports.contains(name.as_str()))
+        {
             return Err(format!(
                 "{file} and app.ts both answer `{name}`. Remove it from one of them."
             ));
@@ -650,79 +705,21 @@ pub(crate) fn fingerprint(
     Ok(format!("{hash:016x}\n"))
 }
 
-/// Unique suffix for temporary files beside shared outputs, holding no process-wide mutable state.
-pub(crate) fn unique_tag() -> String {
-    let mut hasher = DefaultHasher::new();
-    std::thread::current().id().hash(&mut hasher);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0u128, |d| d.as_nanos());
-    format!("{}-{:x}-{nanos}", std::process::id(), hasher.finish())
-}
+/// Exclusive lock on a work folder (`.exact.lock`), serializing concurrent builds in one folder.
+pub struct WorkLock(#[allow(dead_code)] fs::File);
 
-pub(crate) fn sibling_temp(target: &Path, label: &str) -> PathBuf {
-    let name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("exact");
-    target.with_file_name(format!(".{name}.{label}.{}.tmp", unique_tag()))
-}
-
-pub(crate) fn write_atomic(file: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = sibling_temp(file, "w");
-    fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    rename_or_remove(&tmp, file)
-}
-
-pub(crate) fn copy_atomic(from: &Path, to: &Path) -> Result<(), String> {
-    let tmp = sibling_temp(to, "cp");
-    fs::copy(from, &tmp)
-        .map_err(|e| format!("copy {} -> {}: {e}", from.display(), tmp.display()))?;
-    rename_or_remove(&tmp, to)
-}
-
-pub(crate) fn rename_or_remove(tmp: &Path, dest: &Path) -> Result<(), String> {
-    if let Err(e) = fs::rename(tmp, dest) {
-        let _ = fs::remove_file(tmp);
-        return Err(format!(
-            "rename {} -> {}: {e}",
-            tmp.display(),
-            dest.display()
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn run_atomic_file(
-    cmd: Command,
-    what: &str,
-    tmp: &Path,
-    dest: &Path,
-) -> Result<(), String> {
-    if let Err(err) = run(cmd, what) {
-        let _ = fs::remove_file(tmp);
-        return Err(err);
-    }
-    rename_or_remove(tmp, dest)
-}
-
-pub(crate) fn rename_dir_contents(from: &Path, to: &Path) -> Result<(), String> {
-    if let Ok(entries) = fs::read_dir(from) {
-        for entry in entries.flatten() {
-            let src = entry.path();
-            let dst = to.join(entry.file_name());
-            if let Err(err) = fs::rename(&src, &dst) {
-                let _ = fs::remove_dir_all(from);
-                return Err(format!(
-                    "rename {} -> {}: {err}",
-                    src.display(),
-                    dst.display()
-                ));
-            }
-        }
-    }
-    let _ = fs::remove_dir_all(from);
-    Ok(())
+pub fn lock_work(dir: &Path) -> Result<WorkLock, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(".exact.lock");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    file.lock()
+        .map_err(|e| format!("lock {}: {e}", path.display()))?;
+    Ok(WorkLock(file))
 }
 
 pub(crate) fn collect_ext(dir: &Path, ext: &str) -> Result<Vec<PathBuf>, String> {
@@ -749,7 +746,8 @@ pub(crate) fn write_depfile<'a>(
         line.push_str(&esc(path));
     }
     line.push('\n');
-    write_atomic(&library.with_extension("d"), line.as_bytes())
+    let dep = library.with_extension("d");
+    fs::write(&dep, line.as_bytes()).map_err(|e| format!("{}: {e}", dep.display()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -796,6 +794,11 @@ pub struct Built {
 
 impl Package<'_> {
     pub fn build(&self, release: bool) -> Result<Built, String> {
+        let lock = lock_work(self.work)?;
+        self.build_with_lock(release, &lock)
+    }
+
+    pub fn build_with_lock(&self, release: bool, _lock: &WorkLock) -> Result<Built, String> {
         let Some((lang, source)) = detect(self.app)? else {
             return Err(format!(
                 "no compiled app code file in {}",
@@ -914,7 +917,7 @@ pub fn write_changed(file: &Path, text: &str) -> Result<(), String> {
     if fs::read(file).ok().as_deref() == Some(text.as_bytes()) {
         return Ok(());
     }
-    write_atomic(file, text.as_bytes())
+    fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 pub fn run(mut command: Command, what: &str) -> Result<(), String> {

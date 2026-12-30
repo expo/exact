@@ -5,7 +5,7 @@
 
 use crate::Result;
 pub use exact_library_build::{
-    check_kotlin_tools, detect, detect_for, kotlin_entry_class, Host, KotlinDevCompiler, Language,
+    check_kotlin_tools, detect, detect_for, Host, KotlinDevCompiler, Language,
 };
 use exact_library_build::{CrateType, Package};
 use exact_plan::Plan;
@@ -29,6 +29,13 @@ pub const JNI_EXPORT_PREFIX: &str = "Java_exact_android_AppCodeNative_";
 
 pub fn present(app: &Path) -> bool {
     exact_library_build::file(app).is_some()
+}
+
+pub fn uses_any(app: &Path, plan: &Plan) -> bool {
+    let Ok(exported) = sources(app) else {
+        return false;
+    };
+    exact_core_plan::app_source_names(plan).any(|name| exported.iter().any(|own| own == name))
 }
 
 pub fn sources(app: &Path) -> Result<Vec<String>> {
@@ -115,7 +122,8 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     check_android(app, plan, has_collection, has_pack)?;
     let config = crate::hybrid_verify::app_config(app)?;
     let exported = sources(app)?;
-    let has_app_code = !exported.is_empty();
+    let has_app_code =
+        exact_core_plan::app_source_names(plan).any(|name| exported.iter().any(|own| own == name));
     let needs_ts =
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
     Ok(Info {
@@ -127,17 +135,28 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     })
 }
 
-/// Locates `d8.jar` inside the installed Android SDK build-tools for Kotlin dev reloads.
+fn version_key(name: &str) -> Vec<u32> {
+    name.split(|c: char| !c.is_ascii_digit())
+        .filter_map(|p| p.parse().ok())
+        .collect()
+}
+
+/// Locates `d8.jar` inside the highest installed Android SDK build-tools for Kotlin dev reloads.
 pub fn find_d8_jar() -> Result<PathBuf> {
     let sdk = exact_toolchain_api::android_sdk::root()
         .ok_or("Android SDK is missing; set ANDROID_HOME to the SDK directory")?;
-    let mut jars: Vec<PathBuf> = fs::read_dir(sdk.join("build-tools"))
+    let mut jars: Vec<(Vec<u32>, PathBuf)> = fs::read_dir(sdk.join("build-tools"))
         .map_err(|e| format!("read build-tools: {e}"))?
-        .filter_map(|e| e.ok().map(|e| e.path().join("lib/d8.jar")))
-        .filter(|p| p.is_file())
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let jar = e.path().join("lib/d8.jar");
+            jar.is_file()
+                .then(|| (version_key(&e.file_name().to_string_lossy()), jar))
+        })
         .collect();
-    jars.sort();
+    jars.sort_by(|(a, _), (b, _)| a.cmp(b));
     jars.pop()
+        .map(|(_, jar)| jar)
         .ok_or_else(|| format!("missing build-tools/*/lib/d8.jar under {}", sdk.display()))
 }
 
@@ -145,21 +164,18 @@ pub fn find_d8_jar() -> Result<PathBuf> {
 pub fn find_android_jar() -> Result<PathBuf> {
     let sdk = exact_toolchain_api::android_sdk::root()
         .ok_or("Android SDK is missing; set ANDROID_HOME to the SDK directory")?;
-    let mut jars: Vec<((u32, u32), PathBuf)> = fs::read_dir(sdk.join("platforms"))
+    let mut jars: Vec<(Vec<u32>, PathBuf)> = fs::read_dir(sdk.join("platforms"))
         .map_err(|e| format!("read platforms: {e}"))?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let name = e.file_name();
             let ver = name.to_str()?.strip_prefix("android-")?;
-            let (maj, min) = match ver.split_once('.') {
-                Some((a, b)) => (a.parse::<u32>().ok()?, b.parse::<u32>().ok()?),
-                None => (ver.parse::<u32>().ok()?, 0),
-            };
+            let key = version_key(ver);
             let jar = e.path().join("android.jar");
-            jar.is_file().then_some(((maj, min), jar))
+            (!key.is_empty() && jar.is_file()).then_some((key, jar))
         })
         .collect();
-    jars.sort_by_key(|(ver, _)| *ver);
+    jars.sort_by(|(a, _), (b, _)| a.cmp(b));
     jars.pop().map(|(_, jar)| jar).ok_or_else(|| {
         format!(
             "missing platforms/android-*/android.jar under {}",
@@ -213,6 +229,31 @@ fn ndk_bin() -> Result<PathBuf> {
 /// Compiles app code into a stripped shared library at `out_so` exporting only
 /// `exact_app_libraries`, and returns the files that it was compiled from. Does not compile any part
 /// of the Android host.
+pub fn c_headers(app: &Path, target: Option<&str>, api_level: u32) -> Vec<PathBuf> {
+    if !app.join("app.c").is_file() {
+        return Vec::new();
+    }
+    let Ok(root) = crate::workspace() else {
+        return Vec::new();
+    };
+    let target = target.unwrap_or("aarch64-linux-android");
+    let lower = target.replace('-', "_");
+    let mut env_owned = Vec::new();
+    let prefix = match target {
+        "aarch64-linux-android" => Some("aarch64-linux-android"),
+        "armv7-linux-androideabi" => Some("armv7a-linux-androideabi"),
+        _ => None,
+    };
+    if let (Some(prefix), Ok(bin)) = (prefix, ndk_bin()) {
+        let clang = bin.join(format!("{prefix}{api_level}-clang"));
+        if let Some(s) = clang.is_file().then(|| clang.to_str()).flatten() {
+            env_owned.push((format!("CC_{lower}"), s.to_owned()));
+        }
+    }
+    let env: Vec<_> = env_owned.iter().map(|(k, v)| (&k[..], &v[..])).collect();
+    exact_library_build::c_headers(app, &root, target, &env)
+}
+
 pub fn build(
     app: &Path,
     work: &Path,
@@ -221,6 +262,7 @@ pub fn build(
     release: bool,
     out_so: &Path,
 ) -> Result<Vec<PathBuf>> {
+    let lock = exact_library_build::lock_work(work)?;
     let Some((lang, _)) = detect_for(app, Host::Android)? else {
         return Err(format!("compiled app code is missing in {}", app.display()));
     };
@@ -283,7 +325,7 @@ pub fn build(
         crate_type: CrateType::StaticLib,
         env: &env,
     }
-    .build(release)?;
+    .build_with_lock(release, &lock)?;
     let archive = built.library;
 
     let unstripped = work.join(format!("unstripped-{target}.so"));
@@ -403,26 +445,27 @@ mod tests {
         .unwrap();
         check_android(dir.path(), &two, false, false).unwrap();
 
-        // Source not declared in app.contract is refused.
+        // Extra source not declared in Android's plan is allowed, and `info()` skips building or
+        // linking compiled app code when Android's plan uses none of its sources.
         let one =
             plan("component App:\n  resource b = other() as shape string\n  view:\n    text b\n");
-        let extra = check_android(dir.path(), &one, false, false).unwrap_err();
-        assert!(
-            extra.contains("greeting") && extra.contains("app.contract"),
-            "{extra}"
-        );
+        check_android(dir.path(), &one, false, false).unwrap();
+        let unused = info(dir.path(), &one, false, false).unwrap();
+        assert!(!unused.has_app_code && unused.needs_ts);
 
-        // Source exported by both app.rs and app.ts is refused.
+        // Source exported by both app.rs and app.ts (including via `export *`) is refused.
         fs::write(
-            dir.path().join("app.ts"),
+            dir.path().join("helpers.ts"),
             "export function greeting() { return \"ts\"; }\nexport function other() { return \"ok\"; }\n",
         )
         .unwrap();
+        fs::write(dir.path().join("app.ts"), "export * from './helpers';\n").unwrap();
         let overlap = check_android(dir.path(), &two, false, false).unwrap_err();
         assert!(
             overlap.contains("greeting") && overlap.contains("both"),
             "{overlap}"
         );
+        fs::remove_file(dir.path().join("helpers.ts")).unwrap();
         fs::write(
             dir.path().join("app.ts"),
             "export function other() { return \"ok\"; }\n",
@@ -437,6 +480,11 @@ mod tests {
         )
         .unwrap();
         check_android(dir.path(), &two, false, false).unwrap();
+
+        // SDK and build-tools versions compare numerically.
+        assert!(version_key("36.1.0") > version_key("9.0.0"));
+        assert!(version_key("android-36-ext17") > version_key("android-36.1"));
+        assert!(version_key("android-36.1") > version_key("android-35"));
     }
 
     #[test]

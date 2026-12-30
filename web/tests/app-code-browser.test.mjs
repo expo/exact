@@ -509,6 +509,44 @@ impl App for ErrApp {
   }
 }, 90000);
 
+async function startDevWeb(app, port) {
+  let log = '';
+  const logWaiters = [];
+  const waitForLog = (needle, ms = 60000) => {
+    if (log.includes(needle)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`timed out waiting for dev log ${JSON.stringify(needle)}; got:\n${log.slice(-1500)}`)),
+        ms,
+      );
+      logWaiters.push({ needle, resolve: () => { clearTimeout(timer); resolve(); } });
+    });
+  };
+  const onData = (chunk) => {
+    log += chunk.toString();
+    for (let i = logWaiters.length - 1; i >= 0; i--) {
+      if (log.includes(logWaiters[i].needle)) logWaiters.splice(i, 1)[0].resolve();
+    }
+  };
+  const dev = spawn(EXACT_BIN, ['dev', 'web', '--port', String(port)], {
+    cwd: app,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '6' },
+  });
+  dev.stdout.on('data', onData);
+  dev.stderr.on('data', onData);
+  const stop = async () => {
+    if (!dev.pid) return;
+    try { process.kill(dev.pid, 'SIGTERM'); } catch {}
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => { try { process.kill(dev.pid, 'SIGKILL'); } catch {} resolve(); }, 3000);
+      dev.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+  };
+  await waitForLog(`http://127.0.0.1:${port}`);
+  return { waitForLog, stop };
+}
+
 test('exact dev web reloads on app.rs edit and keeps running app on app.rs compile error', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-appcode-devloop-'));
   const app = join(work, 'app');
@@ -521,40 +559,7 @@ test('exact dev web reloads on app.rs edit and keeps running app on app.rs compi
     writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT);
     writeFileSync(join(app, 'app.rs'), notesAppRs(api.origin, 'edit 0'));
 
-    let log = '';
-    const logWaiters = [];
-    const waitForLog = (needle, ms = 30000) => {
-      if (log.includes(needle)) return Promise.resolve();
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`timed out waiting for dev log ${JSON.stringify(needle)}; got:\n${log.slice(-1500)}`)), ms);
-        logWaiters.push({
-          needle,
-          resolve: () => {
-            clearTimeout(timer);
-            resolve();
-          },
-        });
-      });
-    };
-    const onData = (chunk) => {
-      log += chunk.toString();
-      for (let i = logWaiters.length - 1; i >= 0; i--) {
-        if (log.includes(logWaiters[i].needle)) {
-          logWaiters.splice(i, 1)[0].resolve();
-        }
-      }
-    };
-
-    dev = spawn(EXACT_BIN, ['dev', 'web', '--port', String(port)], {
-      cwd: app,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '6' },
-    });
-    dev.stdout.on('data', onData);
-    dev.stderr.on('data', onData);
-
-    await waitForLog(`http://127.0.0.1:${port}`);
-
+    dev = await startDevWeb(app, port);
     browser = await suiteBrowser();
     const page = await browser.newPage();
     try {
@@ -572,7 +577,7 @@ test('exact dev web reloads on app.rs edit and keeps running app on app.rs compi
         join(app, 'app.rs'),
         'exact_app::export!(Notes: greeting, addNote, crash);\nfn broken() { let x: u32 = "nope"; }\n',
       );
-      await waitForLog('compile app.rs');
+      await dev.waitForLog('compile app.rs');
       expect(await page.getByTestId('greeting').textContent()).toBe('edit 1');
       const res = await fetch(`http://127.0.0.1:${port}/`);
       expect(res.status).toBe(200);
@@ -588,19 +593,7 @@ test('exact dev web reloads on app.rs edit and keeps running app on app.rs compi
     }
   } finally {
     await browser?.close();
-    if (dev?.pid) {
-      try { process.kill(dev.pid, 'SIGTERM'); } catch {}
-      await new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          try { process.kill(dev.pid, 'SIGKILL'); } catch {}
-          resolve();
-        }, 3000);
-        dev.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
+    await dev?.stop();
     api.stop();
     rmSync(work, { recursive: true, force: true });
   }
@@ -964,33 +957,8 @@ async function runLanguageWebLifecycle(fileName, makeSource, brokenSource, expec
     writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT);
     rmSync(join(app, 'app.ts'), { force: true });
     const port = await freePort();
-    let log = '';
-    const logWaiters = [];
-    const waitForLog = (needle, ms = 60000) => {
-      if (log.includes(needle)) return Promise.resolve();
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error(`timed out waiting for dev log ${JSON.stringify(needle)}; got:\n${log.slice(-1500)}`)),
-          ms,
-        );
-        logWaiters.push({ needle, resolve: () => { clearTimeout(timer); resolve(); } });
-      });
-    };
-    const onData = (chunk) => {
-      log += chunk.toString();
-      for (let i = logWaiters.length - 1; i >= 0; i--) {
-        if (log.includes(logWaiters[i].needle)) logWaiters.splice(i, 1)[0].resolve();
-      }
-    };
-    const dev = spawn(EXACT_BIN, ['dev', 'web', '--port', String(port)], {
-      cwd: app,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, CARGO_INCREMENTAL: '0', CARGO_BUILD_JOBS: '6' },
-    });
-    dev.stdout.on('data', onData);
-    dev.stderr.on('data', onData);
+    const dev = await startDevWeb(app, port);
     try {
-      await waitForLog(`http://127.0.0.1:${port}`);
       const page = await browser.newPage();
       try {
         await page.goto(`http://127.0.0.1:${port}/`);
@@ -1001,7 +969,7 @@ async function runLanguageWebLifecycle(fileName, makeSource, brokenSource, expec
         await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'edit 1');
 
         writeFileSync(join(app, fileName), brokenSource);
-        await waitForLog(expectedCompileNeedle);
+        await dev.waitForLog(expectedCompileNeedle);
         expect(await page.getByTestId('greeting').textContent()).toBe('edit 1');
         expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
         await page.getByTestId('add').click();
@@ -1014,13 +982,7 @@ async function runLanguageWebLifecycle(fileName, makeSource, brokenSource, expec
         await page.context().close();
       }
     } finally {
-      if (dev.pid) {
-        try { process.kill(dev.pid, 'SIGTERM'); } catch {}
-        await new Promise((resolve) => {
-          const timer = setTimeout(() => { try { process.kill(dev.pid, 'SIGKILL'); } catch {} resolve(); }, 3000);
-          dev.once('exit', () => { clearTimeout(timer); resolve(); });
-        });
-      }
+      await dev.stop();
     }
   } finally {
     await browser?.close();

@@ -207,16 +207,12 @@ fn code_of<'a>(
 
 pub(crate) fn bundle_app_code(
     code: Option<app_code::Build<'_>>,
-    app_dir: &Path,
     bundle: &Path,
-    mut inputs: Option<&mut Vec<PathBuf>>,
+    inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<(), String> {
     let Some(code) = code else {
         return Ok(());
     };
-    if let Some(inputs) = inputs.as_deref_mut() {
-        inputs.extend(app_code::c_watch_files(app_dir));
-    }
     let files = code.bundle(bundle)?;
     if let Some(inputs) = inputs {
         inputs.extend(files);
@@ -537,7 +533,11 @@ fn build_compiled(
     if !matches!(product, Product::Update) {
         plan::check_groups(&groups, options, &compiled.packages)?;
     }
-    let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
+    let crate::calls::Provider {
+        ibc,
+        queries,
+        uses_app_code,
+    } = crate::calls::compile_mapped(
         plan,
         app_dir,
         Some(&compiled.map),
@@ -546,6 +546,7 @@ fn build_compiled(
         options.release,
         compiled.packages.declared_widgets(),
     )?;
+    config.app_code &= uses_app_code;
     if plan::app_store(options) {
         plan::store_category(&mut config, &manifest)
             .map_err(|reason| BuildError::Admission(reason.into()))?;
@@ -987,7 +988,7 @@ fn build_compiled(
         )?;
     }
     if !options.release {
-        bundle_app_code(code, app_dir, &stage_bundle, inputs.as_deref_mut())?;
+        bundle_app_code(code, &stage_bundle, inputs.as_deref_mut())?;
     }
     if let Some(profile) = release.notary.as_ref() {
         package::notarize(&stage_bundle, profile).map_err(BuildError::Signing)?;
@@ -1167,7 +1168,11 @@ pub fn build_dev_selection(
     let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
     if config.app_code {
         if let Some(inputs) = inputs.as_deref_mut() {
-            inputs.extend(app_code::c_watch_files(&app_dir));
+            inputs.extend(app_code::c_headers(
+                &app_dir,
+                macos_target_triple(),
+                &config.minimum_os,
+            ));
         }
     }
     config.check_containers(&app_dir)?;
