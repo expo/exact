@@ -121,19 +121,18 @@ for (const [specifier, directory] of [
   });
 }
 
-test('the engine refuses an imported write without moving the selection', async () => {
+test('a style edit writes the imported file and keeps the selection', async () => {
   const root = 'use Part from "./part.contract"\ncomponent App\n  view\n    Part()\n';
-  await withApp(root, async (run, write, call) => {
+  await withApp(root, async (run, write) => {
     write('component Part\n  view\n    text "Imported" testId="imported"\n', 'part.contract');
     await run('open', '/');
     const picked = await run('select', 'imported');
-    const { answer } = await call('set-style', 'imported', '--property', 'opacity', '--value', '0.5');
-    assert.notEqual(answer.verdict, 'pass');
-    assert.match(answer.findings[0].message, /declaration is in part\.contract.*replay/);
-    const current = await run('show');
-    assert.equal(current.checkpoint, picked.checkpoint);
-    assert.deepEqual(current.selection, picked.selection);
     assert.equal(picked.selection.place.file, 'part.contract');
-    assert.match((await run('inspect')).text, /text "Imported" testId="imported"$/);
+    await run('set-style', 'imported', '--property', 'opacity', '--value', '0.5');
+    const current = await run('show');
+    assert.notEqual(current.checkpoint, picked.checkpoint);
+    assert.equal(current.selection.node.test_id, 'imported');
+    assert.equal(current.selection.place.file, 'part.contract');
+    assert.match((await run('inspect')).text, /text "Imported" testId="imported" opacity=0\.5$/);
   });
 });

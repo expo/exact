@@ -1501,6 +1501,36 @@ assert.deepEqual(walk(root), ['Move','Playing C','A','B']);
 }
 
 #[test]
+fn numeric_tests_keep_the_boundary_until_another_read_needs_the_value() {
+    let raw = contract::compile(
+        r#"component App:
+  state stock = 9
+  state enabled = true
+  view:
+    column:
+      text (stock <= 5 ? "Low" : "Ready")
+      text (enabled && stock <= 5 ? "Order" : "Wait")
+      text (stock > 8 ? "Full" : "Refill")
+      text `${stock}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let reads: Vec<_> = plan
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::Text as u16
+        })
+        .map(|b| b.expr)
+        .collect();
+    let keys = |a, b| inputs(&plan, vec![reads[a], reads[b]], &Scope::default()).unwrap();
+    assert_eq!(keys(0, 1), ["s0<=5", "s1"]);
+    assert_eq!(keys(0, 2), ["s0"]);
+    assert_eq!(keys(0, 3), ["s0"]);
+}
+
 fn identical_rows_share_the_reader_and_keep_distinct_keys() {
     let compiled = contract::compile(
         r#"component App:

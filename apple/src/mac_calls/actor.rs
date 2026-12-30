@@ -381,10 +381,9 @@ impl Actor {
 }
 
 #[cfg(any(exact_app_http, test))]
-use exact_js_ibex::{
-    actor::http::{Fetch, FetchReply},
-    capsec_carriers::HttpCalls,
-};
+use exact_js_ibex::actor::http::{Fetch, FetchReply};
+#[cfg(any(exact_app_http, test))]
+use exact_service_http::HttpCalls;
 
 #[cfg(any(exact_app_http, test))]
 impl Actor {

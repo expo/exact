@@ -43,6 +43,15 @@ extension NSView {
 
 final class MacBoxContent: SceneIdentifiedView {
   weak var owner: SceneBoxView?
+
+  override func setFrameSize(_ size: NSSize) {
+    // AppKit fits glass content in window points even when the box is scaled.
+    if let owner, owner.paintSurface === owner, superview !== owner {
+      super.setFrameSize(owner.bounds.size)
+    } else {
+      super.setFrameSize(size)
+    }
+  }
 }
 
 /// Layer-backed box view (`wantsUpdateLayer = true` for uniform backgrounds, borders, and continuous
@@ -387,22 +396,53 @@ class SceneBoxView: SceneLayerNode {
     return MacBoxBorder(p: p, dark: false).path(in: rect, inner: true)
   }
 
+  private var clipsInsideBorder: Bool {
+    paint.map { max($0.top, $0.right, $0.bottom, $0.left) > 0 } ?? false
+  }
+
+  // An effect or edge extension can share the padding clip's container.
+  // Keep that view (and its mask) when only its native parent changes.
+  @discardableResult
+  func syncContent(
+    clipped: Bool? = nil, mount: ((MacBoxContent) -> Void)? = nil
+  ) -> NSView {
+    let surface = paintSurface
+    if clipped != nil, let childContainer, childContainer.superview !== surface {
+      return childContainer
+    }
+    let innerClip = (clipped ?? (clipMaskLayer != nil)) && clipsInsideBorder
+    let previous = childContainer
+    let parent: NSView
+    if let mount {
+      let content = makeContent()
+      content.translatesAutoresizingMaskIntoConstraints = true
+      mount(content)
+      parent = content
+    } else if surface !== self || innerClip {
+      let content = makeContent()
+      content.translatesAutoresizingMaskIntoConstraints = surface !== self
+      if content.superview !== surface { surface.addSubview(content) }
+      parent = content
+    } else {
+      parent = self
+      childContainer = nil
+    }
+    if previous !== childContainer {
+      let source: NSView = previous ?? self
+      for child in source.subviews where child !== parent && !isAppBackdropSubview(child) {
+        parent.addSubview(child)
+      }
+      previous?.removeFromSuperview()
+    }
+    return parent
+  }
+
   func applyClip(_ clip: ExactSceneClipRect?) {
     guard clip != nil || clipMaskLayer != nil || childContainer != nil else { return }
     let face = paintSurface
     guard let layer = face.layer else { return }
-    var masked: NSView = self
-    // Keep the clip inside an extension and off a painted border.
-    if face !== self, let childContainer {
-      masked = childContainer
-    } else if clip != nil, let p = paint, max(p.top, p.right, p.bottom, p.left) > 0 {
-      if childContainer == nil { addSubview(makeContent()) }
-      masked = makeContent()
-    } else if let content = childContainer, content.superview === self {
-      for child in content.subviews { addSubview(child) }
-      content.removeFromSuperview()
-      childContainer = nil
-    }
+    let parent = syncContent(clipped: clip != nil)
+    let masked = face !== self || clipsInsideBorder ? parent : self
     if layer.masksToBounds != (clip != nil) {
       layer.masksToBounds = clip != nil
       painted = nil
@@ -479,10 +519,11 @@ class SceneBoxView: SceneLayerNode {
   override func layout() {
     super.layout()
     // Autoresizing follows the frame. A scaled box has bounds of another size.
-    if let content = childContainer, content.superview === self,
-      content.frame.size != bounds.size
-    {
-      content.setFrameSize(bounds.size)
+    if let content = childContainer, paintSurface === self {
+      if content.superview !== self, let backdrop = subviews.first, backdrop.frame != bounds {
+        backdrop.frame = bounds
+      }
+      if content.frame.size != bounds.size { content.setFrameSize(bounds.size) }
     }
     if let mask = clipMaskLayer, mask.frame != bounds { mask.frame = bounds }
     guard paintedBounds != bounds else { return }
@@ -615,6 +656,10 @@ let macButtonSamples = MainActor.assumeIsolated {
 /// AppKit owns caption layout and highlighting. The enclosing control stays
 /// the only hit target, responder and accessibility element.
 final class MacButtonFace: SceneBitmapView {
+  var control: SceneControlView? {
+    (superview as? MacBoxContent)?.owner as? SceneControlView ?? superview as? SceneControlView
+  }
+
   let cell = newMacButtonCell()
   var reported: (UInt32, UInt32, String, NSSize)?
   var selectedBezel = false
@@ -767,7 +812,7 @@ class SceneControlView: MacInterestControl {
       return face
     }
     if face == nil {
-      addSubview(view)
+      (childContainer ?? self).addSubview(view)
       face = view
     }
     let cell = view.cell

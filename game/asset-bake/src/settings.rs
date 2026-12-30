@@ -3,7 +3,7 @@
 //! one setting a line, words and quoted strings, `//` to the end of a line. An
 //! unknown setting is refused with the nearest known one.
 
-use crate::Fault;
+use crate::{Fault, Placed};
 use exact_game_asset::model_picture::Encoding;
 use exact_game_asset::Sampling;
 
