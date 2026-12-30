@@ -141,6 +141,9 @@ struct State {
     theme: Option<crate::theme::SessionTheme>,
     /// The carried columns' link, in a product whose plan sets a carried property.
     columns: Option<&'static crate::ColumnLink>,
+    /// Whether the product leaves out the grid solver. A store or a reply can still hold `grid`
+    /// for a choice of other `display` words.
+    no_grid: bool,
     now_ms: f64,
     settled_ms: f64,
     change_key: Option<f64>,
@@ -241,7 +244,7 @@ impl State {
     // A scalar such as `auto` can name a theme token. Let the publisher look it up.
     fn row_literals<const SELECT: u32>(&self) -> Option<exact_core::keyed::tree::StyleOf<Value>> {
         let plan = self.plan.as_ref()?;
-        crate::baked::row_literals::<SELECT>().filter(|_| plan.theme.is_empty())
+        crate::baked::row_literals::<SELECT>(self.no_grid).filter(|_| plan.theme.is_empty())
     }
 
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
