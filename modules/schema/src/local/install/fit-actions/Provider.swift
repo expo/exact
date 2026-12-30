@@ -114,6 +114,9 @@ private final class ActionRow: ExactNativeView {
   private func updateAvailability() {
     for (item, button) in zip(items, buttons) {
       button.isEnabled = !item.disabled
+      #if os(iOS)
+        button.accessibilityTraits = item.disabled ? [.button, .notEnabled] : .button
+      #endif
     }
   }
 

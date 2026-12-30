@@ -50,12 +50,14 @@ import UIKit
     let frames = buttons.map(\.frame)
     try instance.update(.init(items: grades(disabled: true), spacing: 8))
     for button in buttons {
-      precondition(!button.isEnabled && button.accessibilityTraits.contains(.notEnabled))
+      precondition(!button.isEnabled)
+      precondition(button.accessibilityTraits.contains(.notEnabled))
       _ = row.perform(NSSelectorFromString(action), with: button)
     }
     precondition(events.isEmpty && buttons.map(\.frame) == frames)
     try instance.update(.init(items: items, spacing: 8))
-    precondition(buttons.allSatisfy { $0.isEnabled })
+    precondition(
+      buttons.allSatisfy { $0.isEnabled && !$0.accessibilityTraits.contains(.notEnabled) })
     _ = row.perform(NSSelectorFromString(action), with: buttons[1])
     precondition(events.count == 1 && events[0].contains("activated") && events[0].contains("easy"))
     precondition(check(600, 0) == initial)
