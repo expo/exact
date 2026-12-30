@@ -22,12 +22,19 @@ class AvatarVideo(context: Context, receive: (Double, FloatArray?) -> Unit) : Au
     private var closed = false
 
     /** Takes ownership of the bitmap, including after stop. */
+    @Synchronized
     fun accept(bitmap: Bitmap, timestampMs: Long) {
-        BitmapImageBuilder(bitmap).build().use {
-            frames.accept(timestampMs) { tracker.detectForVideo(it, timestampMs) }
+        try {
+            if (closed) return
+            frames.accept(timestampMs) {
+                BitmapImageBuilder(bitmap).build().use { tracker.detectForVideo(it, timestampMs) }
+            }
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 
+    @Synchronized
     override fun close() {
         if (closed) return
         closed = true
