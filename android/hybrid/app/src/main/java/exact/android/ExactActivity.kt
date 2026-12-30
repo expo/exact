@@ -732,6 +732,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (::images.isInitialized) {
             images.onTrimMemory(level)
         }
+        if (UNIFORM && level >= TRIM_MEMORY_RUNNING_LOW) scene.uniform.trim()
         worldHost.onTrimMemory(level)
     }
 
