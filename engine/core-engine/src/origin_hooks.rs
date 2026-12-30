@@ -315,7 +315,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !exact_core_plan::EVENT_FACTS {
             return record;
         }
-        let [left, top] = view.scene.snapshot().padding_edge(node);
+        let [left, top] = Self::padding_edge(view, session, node);
         let point = at.map(|[x, y]| [x + left, y + top]);
         match Self::event_target(view, session, node, point) {
             Some(inner) => {
@@ -344,6 +344,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         slot(inner).or_else(|| slot(node))
     }
 
+    /// The padding edge of an element in its border box. Native widgets take their borders from the
+    /// styles, so the scene of their window has no paint to read.
+    fn padding_edge(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+    ) -> [f64; 2] {
+        if cfg!(feature = "placed-boxes") {
+            let id = view.numbers.resolve(&session.reader(), node);
+            let row = id.and_then(|id| session.core().reader_extended(id));
+            let [top, _, _, left] = row.map_or([0; 4], |row| row.border.widths);
+            return [left, top].map(|width| f32::from_bits(width).into());
+        }
+        view.scene.snapshot().padding_edge(node)
+    }
+
     /// The place of a pointer in the padding box of an element.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) fn release_offset(
@@ -352,13 +368,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         node: u32,
         release: exact_engine_api::MouseRelease,
     ) -> [f64; 2] {
-        let scene = view.scene.snapshot();
         if let Some([u, v]) = release.border {
-            let [left, top] = scene.padding_edge(node);
+            let [left, top] = Self::padding_edge(view, session, node);
             [f64::from(u) - left, f64::from(v) - top]
         } else {
             let reader = session.reader();
-            scene
+            view.scene
+                .snapshot()
                 .press_offset(node, release.client.map(f64::from), |port| {
                     view.numbers
                         .resolve(&reader, port)

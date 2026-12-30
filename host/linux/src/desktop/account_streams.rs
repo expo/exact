@@ -136,6 +136,7 @@ fn a_stop_cancels_a_start_waiting_for_the_store() {
     let window = WindowState {
         size: (540, 480),
         facts: WindowFacts::default(),
+        hours: None,
     };
     let opener = opener(font, Rc::new(Cell::new(window)), rows.into());
     let mut door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();

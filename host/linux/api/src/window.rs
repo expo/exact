@@ -47,7 +47,7 @@ pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     let commands = presenter::commands(plan);
     let mut collection_commands = commands.editor
         || presenter::shows_picker(plan)
-        || exact_core_plan::pointer_events(plan)
+        || presenter::takes_pointers(plan)
         || presenter::text_selection(plan);
     let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
