@@ -29,7 +29,7 @@ contract = { path = "../../contract/cli", optional = true, default-features = fa
 exact-painted = { path = "../../painted", optional = true }
 exact-origin-state = { path = "../../engine/origin-state", optional = true }
 exact-text = { path = "../../text/engine", optional = true }
-exact-core-layout = { path = "../../engine/core-layout", features = ["field-insets"], optional = true }
+exact-core-layout = { path = "../../engine/core-layout", features = ["field-insets"] }
 exact-linux-api = { path = "api", optional = true }
 serde_json = { version = "1", optional = true }
 exact-module-door = { path = "../../modules/door", optional = true }
@@ -155,7 +155,7 @@ sized-buttons = []
 # Give a plain dialog a surface, the focus and its `closedby` rule.
 dialogs = ["exact-core-engine/dialog-facts"]
 # Fields for a window whose one native editor covers the focused text (LLP 1271.002).
-native-fields = ["dep:exact-text", "dep:exact-core-layout"]
+native-fields = ["dep:exact-text"]
 # The place and document of each `iframe`, for a window that shows them in web views (LLP 1271.009).
 pages = ["native-fields", "exact-core-engine/document-reader", "exact-core-link/frame-moves", "dep:base64"]
 bitmap-wrap = ["dep:exact-text"]
@@ -276,7 +276,7 @@ documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["full-screen", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-core-layout", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 picture-cache = ["web-reads", "exact-linux-api/picture-cache", "dep:ring"]
