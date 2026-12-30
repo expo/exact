@@ -90,7 +90,9 @@ impl SwiftHooks {
         );
         let textarea = self.field && enabled(selection::textarea);
         config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
-        sources.swift(config.editor_find, "keyboard/TextAreaFind");
+        if config.editor_find {
+            sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
+        }
         self.field_decorations = config.field_decorations;
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
         if simulator {
@@ -187,6 +189,8 @@ fn editor_find_links_only_for_the_opt_in_or_reload() {
         let linked = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("TextAreaFind.swift"));
         assert_eq!(config.editor_find, expected);
         assert_eq!(linked(&sources), expected);
+        let escape = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("FindEscape.swift"));
+        assert_eq!(escape(&sources), expected);
         if !reloadable {
             let host = crate::build::native_session::Host::default()
                 .field()
@@ -198,6 +202,7 @@ fn editor_find_links_only_for_the_opt_in_or_reload() {
                 .emit(&plan)
                 .unwrap();
             assert_eq!(linked(&host.required_sources), expected);
+            assert!(!escape(&host.required_sources));
             assert_eq!(host.required_cfgs.contains(&"exact_editor_find"), expected);
         }
     }

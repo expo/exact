@@ -136,8 +136,9 @@ fn find_in_a_note_returns_the_selection_and_undo_to_the_editor() -> Result<()> {
     observer::install(&device.id, &product.bundle)?;
     let out = build::product_directory("ui-tests").join("textarea-find");
     let log = observer::observe(&device.id, &out, &test, "Test Case")?;
-    assert!(log
-        .lines()
-        .any(|line| line.contains("testFind") && line.contains("passed")));
+    for name in ["testFind", "testFindComposition", "testFindOnRoute"] {
+        let passed = |line: &str| line.contains(&format!("{name}]")) && line.contains("passed");
+        assert!(log.lines().any(passed), "{name}");
+    }
     device.delete()
 }

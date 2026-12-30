@@ -81,13 +81,21 @@ fn find_and_undo_buttons_link_only_their_own_menu_actions() {
         ))
         .unwrap();
         let mut hooks = super::super::SwiftHooks::default();
-        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
+        hooks.configure_window_hosts(&plan, true, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
-        (
-            source.contains("override func find("),
-            source.contains("class UndoButtons: UndoManager"),
-        )
+        let find = source.contains("override func find(");
+        let undo = source.contains("class UndoButtons: UndoManager");
+        assert_eq!(
+            source.matches("override func canPerformAction(").count(),
+            usize::from(find || undo),
+            "{keys}"
+        );
+        assert_eq!(
+            source.contains("soleSession?.modals.presentedWindow"),
+            find || undo
+        );
+        (find, undo)
     };
     for (keys, find, undo) in [
         ("", false, false),

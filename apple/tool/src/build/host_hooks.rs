@@ -46,8 +46,8 @@ impl SwiftHooks {
             );
         }
         // A fullscreen route takes the host out of the window. These still work above it.
-        let covered =
-            self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
+        let covered = self.window_host
+            && (self.menu_commands || self.find_button || self.undo_button || self.pad_buttons);
         let collection = self.local_collection || self.account_view;
         let quick_actions = self.icon_rows || self.icon_items;
         swift_sources! { out;
@@ -94,6 +94,12 @@ impl SwiftHooks {
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
                 " }\n"
+            ];
+            self.shortcuts && (self.find_button || self.undo_button) => [
+                "extension ScreenController {\n  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {\n",
+                swift(self.find_button, "    if action == #selector(find(_:)) { return findButton != nil }\n", ""),
+                swift(self.undo_button, "    if action == #selector(undo(_:)) { return undoButtons?.canUndo == true }\n    if action == #selector(redo(_:)) { return undoButtons?.canRedo == true }\n", ""),
+                "    return super.canPerformAction(action, withSender: sender)\n  }\n}\n"
             ];
             quick_actions && !collection => ["typealias IconScreen = ScreenController\n", include_str!("../../../quick-actions/Launch.swift")];
             quick_actions && collection => [
