@@ -258,6 +258,68 @@ fn seeded_an_element_reveal_follows_its_options() {
             }
             press(&hand, "Turn");
             rests(&hand, &port, "Target", 160).await;
+            // Without system animations a smooth reveal is one move.
+            port.settings().set_gtk_enable_animations(false);
+            down.set_value(0.);
+            steps.set(0);
+            press(&hand, "Glide");
+            rests(&hand, &port, "Target", 0).await;
+            assert_eq!(steps.get(), 1);
+            hand.0.close();
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_reveal_in_a_right_to_left_scroller_starts_at_the_right() {
+    let page = r#"component App
+  action start
+    scrollIntoView("target", inline="start")
+  action end
+    scrollIntoView("target", inline="end")
+  action near
+    scrollIntoView("target")
+  view
+    column width=300
+      row
+        button "Start" press=start
+        button "End" press=end
+        button "Near" press=near
+      scroll height=100 width=200
+        column width=1200
+          scroll height=60 width=300 margin-left=250 direction="rtl"
+            column width=900
+              text "Target" id="target" height=40 width=100 margin-right=250
+"#;
+    in_window(
+        "scroll::keyed_tests::seeded_a_reveal_in_a_right_to_left_scroller_starts_at_the_right",
+        contract::compile(page).unwrap(),
+        async {
+            let hand = Hand::opened("Target").await;
+            let inner = port_of(&hand, "Target");
+            let outer = inner.parent().unwrap();
+            let outer = outer.ancestor(ScrolledWindow::static_type());
+            let outer = outer.and_downcast::<ScrolledWindow>().unwrap();
+            let across = [inner.hadjustment(), outer.hadjustment()];
+            let place = || [across[0].value(), across[1].value()];
+            // The target is 550 from the left of 900, and the inner scroller 250 from the left.
+            assert_eq!(place(), [600., 0.], "opens at the right end");
+            for (command, rests) in [
+                ("Near", [550., 150.]),
+                ("Start", [350., 450.]),
+                ("Near", [350., 450.]),
+                ("End", [550., 150.]),
+            ] {
+                press(&hand, command);
+                for _ in 0..50 {
+                    glib::timeout_future(std::time::Duration::from_millis(20)).await;
+                    if place() == rests {
+                        break;
+                    }
+                }
+                assert_eq!(place(), rests, "{command}");
+            }
             hand.0.close();
         },
     );

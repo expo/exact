@@ -160,18 +160,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             let wanted = rest(align.map(|a| a.block), top - up, height, offset, port);
             #[cfg(feature = "pointing")]
             {
-                use reveal::Edge::{End, Start};
                 let across = self.offset_across(scroller);
                 let (from, port) = (_x + clip.x, clip.width);
                 let leftward = self
                     .snapshot
                     .item(scroller)
                     .is_some_and(|item| item.node.flags & exact_scene::flag::LAYOUTRTL != 0);
-                let inline = align.map(|a| match a.inline {
-                    Start if leftward => End,
-                    End if leftward => Start,
-                    edge => edge,
-                });
+                let inline = align.map(|a| a.across(leftward));
                 let wanted = rest(inline, _left - from, _width, across, port);
                 self.pan_to(scroller, wanted);
                 _left -= self.offset_across(scroller);

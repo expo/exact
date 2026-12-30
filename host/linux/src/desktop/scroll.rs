@@ -969,20 +969,9 @@ fn align_area(mut child: Widget, mut area: graphene::Rect, how: Align) {
             [start - to, start - to + length].map(|edge| edge.clamp(0., page) as f32)
         };
         let [top, bottom] = rest(&down, at.y(), area.height(), how.block);
-        // A right-to-left port counts from its right end.
-        let leftward = port.direction() == gtk4::TextDirection::Rtl;
-        let from = if leftward {
-            across.upper() as f32 - at.x() - area.width()
-        } else {
-            at.x()
-        };
-        let [near, far] = rest(&across, from, area.width(), how.inline);
-        let left = if leftward {
-            across.page_size() as f32 - far
-        } else {
-            near
-        };
-        area = graphene::Rect::new(left, top, far - near, bottom - top);
+        let inline = how.across(port.direction() == gtk4::TextDirection::Rtl);
+        let [left, right] = rest(&across, at.x(), area.width(), inline);
+        area = graphene::Rect::new(left, top, right - left, bottom - top);
         child = port.upcast();
     }
 }

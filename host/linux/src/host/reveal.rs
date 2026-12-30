@@ -63,6 +63,15 @@ impl Align {
         ..Self::FRAGMENT
     };
 
+    /// The edge along the width, for offsets that count from the left end.
+    pub fn across(self, leftward: bool) -> Edge {
+        match self.inline {
+            Edge::Start if leftward => Edge::End,
+            Edge::End if leftward => Edge::Start,
+            edge => edge,
+        }
+    }
+
     /// Read `block`, `inline` and `behavior`, with the defaults of CSSOM View.
     pub(crate) fn read(options: &[Value]) -> Self {
         Self {

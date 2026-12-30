@@ -1150,6 +1150,9 @@ impl Model {
             .map(|p| &self.frame.controls[p.index]);
         let ports = around.filter(|c| c.port.is_some()).map(|c| c.target);
         for port in ports.collect::<Vec<_>>() {
+            if edge.is_some() {
+                self.stop_fling(port);
+            }
             let ends = self.placement(target).zip(self.placement(port));
             let Some((field, p)) = ends else { return };
             let [from, to] = part.unwrap_or([0, field.rect.h]);
