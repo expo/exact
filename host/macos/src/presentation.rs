@@ -181,6 +181,9 @@ impl PresentedApp {
         let write = |name: &str, bytes: &[u8]| {
             fs::write(dir.join(name), bytes).map_err(|e| format!("write {name}: {e}"))
         };
+        if let Some(now) = self.map.preview_launch().and_then(|sample| sample.now) {
+            write("preview.now", now.to_string().as_bytes())?;
+        }
         match &self.origin_envelope {
             Some(envelope) => write("origin.plan", envelope)?,
             None => write("plan.bin", &self.plan_bytes)?,

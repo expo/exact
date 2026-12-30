@@ -84,15 +84,6 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
         optional(!tokens, "@MainActor func makeMacSearch(_ host: SessionView, _ node: ExactSceneNode, _: Snapshot) -> MacHeaderSearch { MacHeaderSearch(host, node) }\n\
              @inline(__always) func matchesMacSearch(_: MacHeaderSearch, _: Snapshot, _: UInt32) -> Bool { true }\n\
              @inline(__always) func applySearchTokens(_: MacHeaderSearch, _: Snapshot) {}\n"),
-        optional(selected.archive_plan.bar_placement, r#"
-// Even copying the live search item for the palette can detach its field editor.
-@MainActor func macSearchPreview(_ item: NSToolbarItem) -> NSToolbarItem {
-  let preview = NSSearchToolbarItem(itemIdentifier: item.itemIdentifier)
-  preview.label = item.label
-  preview.paletteLabel = item.label
-  return preview
-}
-"#),
         include_str!("../swift/ToolbarSearchItem.swift")
     ]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
