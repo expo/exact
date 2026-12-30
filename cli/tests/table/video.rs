@@ -240,7 +240,61 @@ fn linux(player: &str) -> Envelope {
 }
 
 #[test]
-fn desktop_video_refusals_name_the_part_and_its_remedy() {
+fn windows_plays_parts_of_a_packaged_video() {
+    let page = br#"component App:
+  state start = 0
+  state stop = 2.5
+  action next:
+    start = 2.5
+    stop = 4
+  action jump:
+    fastSeek("clip", 3)
+  view:
+    column:
+      video "assets/numbers.mp4" id="clip" muted=true autoplay=true startTime=start endTime=stop ended=next width=128 height=32
+      button "Jump" press=jump
+"#;
+    let files: &[(&str, &[u8])] = &[
+        ("app.contract", page),
+        (
+            "assets/numbers.mp4",
+            include_bytes!("../../../web/tests/fixtures/video-part/assets/numbers.mp4"),
+        ),
+    ];
+    let out = run("exact check windows --strict", files).0;
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
+fn windows_refuses_a_picture_cache_beside_a_video() {
+    let page = br#"source thumb(id: string, token: string) -> Image:
+  url "https://example.com/{id}"
+  header "Authorization" "Bearer {token}"
+component App:
+  state userId = "one"
+  resource cover = thumb("a", "demo")
+  view:
+    column:
+      video "assets/clip.mp4"
+      text cover.src
+"#;
+    let app = br#"{"app":{"id":"org.example.player","name":"Player"},"host":{"windows":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#;
+    let files: &[(&str, &[u8])] = &[
+        ("app.contract", page),
+        ("app.json", app),
+        ("assets/clip.mp4", b"clip"),
+    ];
+    let out = run("exact check windows --strict", files).0;
+    let mut messages = out.findings.iter().map(|f| f.message.as_str());
+    assert!(
+        messages.any(|m| m.contains("Remove pictureCache")),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
+fn linux_video_refusals_name_what_to_change() {
     let refused = |out: Envelope, name: &str, line: usize| {
         let found = out.findings.iter().any(|f| {
             f.message.contains(name)
@@ -249,9 +303,6 @@ fn desktop_video_refusals_name_the_part_and_its_remedy() {
         });
         assert!(found, "{name}: {:?}", out.findings);
     };
-    for (name, line) in [("startTime", 5), ("endTime", 6)] {
-        refused(check("windows", &["startTime=1", "endTime=2"]), name, line);
-    }
     let out = check("linux", &["startTime=1"]);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let part = r#"video "assets/clip.mp4" startTime=1 endTime=2 loop=true timeupdate=tick"#;

@@ -289,7 +289,7 @@ On macOS, the buttons stay separate if the row contains a link, a button with `c
 
 Inside a native `role="menu"`, use the same named row without `toolbarPlacement` to [make a submenu](interactions.md#open-a-submenu).
 
-The other hosts refuse `toolbarPlacement="menu"`. On Android, Linux and the web, use a button with a `popovertarget` that opens a menu. Windows refuses that menu too, so keep the buttons in the group without `toolbarPlacement` there.
+The other hosts refuse `toolbarPlacement="menu"`. On Android, Linux, Windows and the web, use a button with a `popovertarget` that opens a menu.
 
 On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
 
