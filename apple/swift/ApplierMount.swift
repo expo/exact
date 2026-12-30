@@ -355,15 +355,6 @@ extension SessionView {
       id, ordering: ordering, tail: false, framing: framing,
       lastView: &lv, lastLayer: &ll)
   }
-  #if NAVIGATION
-    /// Frames a page again after its bar moved. False while a revision is being applied.
-    func framePage(_ id: UInt32) -> Bool {
-      guard !applyingRevision else { return false }
-      UIView.performWithoutAnimation { mount(id, ordering: false) }
-      // A page without a view of its own.
-      return views[id] != nil || snapshot?.children(id).allSatisfy(framePage) != false
-    }
-  #endif
   @discardableResult func mount(
     _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
     lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]

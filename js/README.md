@@ -1,4 +1,5 @@
 - Exact 3 runs TypeScript and JavaScript app logic on `ibex3` behind `js/api` (`js/ibex`, `js/ibex-compile`, `js/ts-build`, `js/admit`, `js/value`, `js/intl*`, LLP 1208).
+- Engine-free session authority (`services/authority`) and HTTP request rules (`services/http`) sit outside `js/`; `js/ibex` adapts them for JavaScript while compiled app code uses them without linking `ibex3` (LLP 1279.000 D4).
 - The standalone `js/test262` harness runs Test262 against `ibex3` (`cargo run --manifest-path js/test262/Cargo.toml --release --bin test262-ibex3 -- run`).
 - The earlier LLP 1189 custom VM prototype (`js/vm`, `js/builtins`, `js/syntax`, `js/compile`, `js/bridge`, `js/conformance`, `js/bench`) and the W3 interim QuickJS-NG engine (`js/runtime`) were retired; the pinned SDK matrix fixtures live in `js/ibex/sdk-matrix/`.
 

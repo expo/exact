@@ -8,5 +8,7 @@ paths = [
     "engine/core-engine/src/data/event_decoder.rs",
     "engine/core-engine/src/data/events.rs",
     "js/ibex",
+    "services/authority",
+    "services/http",
 ]
 reason = "Checks that a mutation which an action sends requests once through the client of the host, that it sends a part of an app file from its start each time, that a whole 2xx reply takes the place of an app file, that no other call can request, and that closing the session ends a waiting request (LLP 1209.001 D1). The last step checks the commands and inputs of a declared stream: one connection, a turn for each event or NDJSON line in order, a growing wait after silence, a new connection for a new argument or account, and the messages of a WebSocket in both directions (LLP 1016.000 D12, D15)."
