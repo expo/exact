@@ -275,6 +275,8 @@ fn menu_action(menu: &[SwipeButton], id: &str, at: Span) -> Result<Node, LowerEr
         s("justify-content", "center", at),
         s("display", "flex", at),
         s("min-width", "5rem", at),
+        // VoiceOver presses the menu original so it can act on the selection.
+        implied("aria-hidden", Expr::Bool(true, at), at),
     ];
     let destructive =
         last(attrs, "destructive").filter(|a| !matches!(a.value, Expr::Bool(false, _)));
