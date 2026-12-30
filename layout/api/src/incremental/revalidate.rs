@@ -71,6 +71,17 @@ impl LayoutJob {
         inside.len() > FEW
     }
 
+    /// Whether a box in the wrapping column `node` can take its width from its height. The hint
+    /// counts the column itself, and leaves out an image of a given height, which has another
+    /// width once the column makes it grow or shrink.
+    fn holds_width_by_height(&self, node: NodeKey) -> bool {
+        self.tree.hints(node).intrinsic_depends_on_block > 1
+            || self.tree.children(node).iter().any(|&child| {
+                let s = self.tree.style(child);
+                s.leaf_sizing.is_replaced() && s.size[0].is_auto_or_intrinsic()
+            })
+    }
+
     /// Whether `node`, or a box around it, no longer stands at its content height, where the parent
     /// kept that layout at the same height, once definite, and now asks again; or no longer keeps
     /// its content width at the height that the parent gave it. A column stands there with an item
@@ -448,11 +459,10 @@ impl LayoutJob {
                             && obs.asked_at_several_widths(&self.state.arena)
                             && self.is_large(node)
                         // Before a wrapping column has a width, the general solver only measures it
-                        // and leaves out what the height of an item gives its width. The column
-                        // counts as one such box itself.
+                        // and leaves out what the height of an item gives its width.
                         || wraps_as_column(self.tree.style(node))
-                            && self.tree.hints(node).intrinsic_depends_on_block > 1
-                            && obs.asked_before_its_width(&self.state.arena);
+                            && obs.asked_before_its_width(&self.state.arena)
+                            && self.holds_width_by_height(node);
                     debug_assert!(
                         walked.is_none() || self.asked_by_accepted_layout(node, obs, true)
                     );

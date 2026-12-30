@@ -313,6 +313,101 @@ component App:
 }
 
 #[test]
+fn midi_operations_require_an_authored_session_and_replay() {
+    use api::TestMidi;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("strings")).unwrap();
+    let entry = dir.path().join("app.contract");
+    for (path, text) in [
+        (
+            entry.clone(),
+            r#"type Step = {
+  beat: number, src: string, gain: number, group: string, note: number,
+  velocity: number, channel: number, duration: number, haptic: string,
+}
+type Track = { beats: number, loops: number, offset: number, output: string, steps: Step[] }
+type Position = { state: string }
+component App:
+  state playing = false
+  state tracks: Track[] = []
+  resource position = exactTransport() as shape Position
+  action start:
+    playing = true
+  sequence click when playing:
+    play(tracks, bpm=120, clock="keys")
+  view:
+    column:
+      text position.state
+      button "Start" press=start testId="start"
+"#,
+        ),
+        (
+            dir.path().join("app.ts"),
+            r#"export const grants = "device.midi purpose.midi";"#,
+        ),
+        (
+            dir.path().join("strings/en.json"),
+            r#"{"purpose.midi":"Follow a clock"}"#,
+        ),
+    ] {
+        std::fs::write(path, text).unwrap();
+    }
+    let app = exact_core_engine::Compiled::new(&entry).unwrap();
+    let make = move || exact_core_engine::CoreEngine::compiled_for_test(&app, 7, false);
+    let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
+    state.handle(Op::Open("/".into())).unwrap();
+    let prefer = TestMidi::Prefer {
+        state: Some("granted".into()),
+        inputs: Some(vec!["keys".into()]),
+        outputs: None,
+    };
+    let midi = |state: &mut State<exact_core_engine::CoreEngine>, action| {
+        let Answer::TestMidi(answer) = state.handle(Op::TestMidi(action)).unwrap() else {
+            panic!("no MIDI answer")
+        };
+        answer
+    };
+    let initial = state.checkpoint();
+    assert!(midi(&mut state, prefer.clone()).is_err());
+    assert_eq!(state.checkpoint(), initial);
+    state.test_work = Some(Vec::new());
+    assert_eq!(midi(&mut state, prefer), Ok(true));
+    let node = state.test_node("start").unwrap();
+    let press = Op::Input(exact_engine_api::Event::Press { node });
+    assert_eq!(wired_verdict(&mut state, press), Verdict::Accepted);
+    let screen = |state: &State<exact_core_engine::CoreEngine>| state.engine.screen().unwrap();
+    assert_eq!(screen(&state)[0], "waiting");
+    let waiting = state.checkpoint();
+    let receive = TestMidi::Receive {
+        input: "keys".into(),
+        packets: vec![(0., vec![0xfa]), (0., vec![0xf8])],
+    };
+    assert_eq!(midi(&mut state, receive), Ok(true));
+    assert_eq!(screen(&state)[0], "playing");
+    let playing = state.checkpoint();
+    // The step is refused after it has stopped the sequence.
+    let unplug = TestMidi::Prefer {
+        state: None,
+        inputs: Some(Vec::new()),
+        outputs: None,
+    };
+    assert!(midi(&mut state, unplug).is_err());
+    assert_eq!(screen(&state)[0], "stopped");
+    let stopped = state.checkpoint();
+    for (id, text) in [
+        (stopped, "stopped"),
+        (playing, "playing"),
+        (waiting, "waiting"),
+    ] {
+        assert!(matches!(
+            state.handle(Op::Reopen(id)).unwrap(),
+            Answer::Url(_)
+        ));
+        assert_eq!(screen(&state)[0], text);
+    }
+}
+
+#[test]
 fn input_replies_leave_state_writes_in_the_session() {
     use crate::api::selection::{Query, Selection, Target};
     use crate::cli::{clock, press, scroll};

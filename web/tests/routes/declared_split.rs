@@ -207,6 +207,18 @@ fn declared_split_regression_publication() {
         "split-composition" => composition(),
         "split-composition-switch" => composition().replace("push(nav,", "push(go(nav, \"/\"),"),
         "split-composition-range" => with_viewport(composition()).replace("text \"List extent\"", "text `${viewport.width}`"),
+        "split-composition-window" => windowed_composition(),
+        // An ID and a key that reads state build every row with the list.
+        "split-composition-window-built" => windowed_composition()
+            .replace("column height=48", "column id=row height=48")
+            .replace("key=row", "key=`${row}${label}`"),
+        // The row gains a text with the detail, and the blur removes the row.
+        "filter-windowed-readonly" => windowed_composition()
+            .replace("input autofocus", "input readonly=(top(nav).name != \"home\") autofocus")
+            .replace("  state saves = 0\n", "  state saves = 0\n  state rows = [\"filter\", \"one\", \"two\"]\n")
+            .replace("saves = saves + 1\n", "saves = saves + 1\n    rows = [\"one\", \"two\"]\n")
+            .replace(r#"["filter", "one", "two", "three", "four", "five", "six", "seven"]"#, "rows")
+            .replace("                  text row\n", "                  text row\n                  if top(nav).name != \"home\":\n                    text `${row} ${filter}`\n"),
         "filter-removed" => composition().replace("input autofocus", "if top(nav).name == \"home\":\n              input autofocus"),
         "filter-unfocused" => composition().replace("autofocus=true", "autofocus=(top(nav).name == \"home\")"),
         "filter-disabled" => composition().replace("input autofocus", "input disabled=(top(nav).name != \"home\") autofocus"),
@@ -396,6 +408,8 @@ fn declared_split_regression_publication() {
         assert!(!html.contains("routeBlur.retry"), "no deferred module");
         assert_eq!(html.contains("routeSplitKeepsField"), tracked);
         assert_eq!(html.contains("findRow"), name == "split-composition-range");
+        let windowed = name.starts_with("split-composition-window");
+        assert_eq!(html.contains("window-rail"), windowed);
     }
 }
 
@@ -405,6 +419,19 @@ fn composition() -> String {
         .replace(" navigationSplit=280", "")
         .replace("  action rename:", "  state saves = 0\n  state filter = \"\"\n  action edit(value: string):\n    filter = value\n  action save:\n    saves = saves + 1\n  action rename:")
         .replace("            if label ==", "            input autofocus=true value=filter input=edit aria-label=\"Filter\" blur=save\n            text `${saves}` testId=\"saves\"\n            if label ==")
+}
+
+/// The filter in a row of a virtualized list.
+fn windowed_composition() -> String {
+    composition().replace(
+        "            input autofocus",
+        r#"            list virtualized=true estimated-item-height=48 listStyle="none" height=96 overflow-y="auto":
+              for row in ["filter", "one", "two", "three", "four", "five", "six", "seven"] key=row:
+                column height=48:
+                  text row
+                  if row == "filter":
+                    input autofocus"#,
+    )
 }
 
 fn fixture(directory: &Path, name: &str, source: &str) {
