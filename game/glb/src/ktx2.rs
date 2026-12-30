@@ -1,7 +1,7 @@
 //! KTX2 pictures that glTF's `KHR_texture_basisu` allows: one 2D picture in
-//! ETC1S under BasisLZ, or in UASTC, plain or under Zstandard. Every size,
-//! offset and length that KTX2 states is checked against the file before memory
-//! for texels is allocated.
+//! ETC1S under BasisLZ, or in UASTC, plain or under Zstandard. The
+//! sizes, offsets and lengths of the header and of the level to be decoded are
+//! checked against the file before memory for texels is allocated.
 
 use crate::etc1s::{self, Codebooks};
 use crate::{png, uastc, zstd, Fault};
@@ -140,7 +140,7 @@ impl<'a> Texture<'a> {
         let long = |at: usize| u64::from_le_bytes(row[at..at + 8].try_into().expect("eight bytes"));
         let data = part(self.bytes, long(0), long(8))?;
         let blocks = self.side(level).map(|n| n.div_ceil(4) as usize);
-        let whole = blocks[0] as u64 * blocks[1] as u64 * 16;
+        let whole = whole(blocks);
         let plain = self.scheme == Scheme::Plain;
         if self.scheme != Scheme::BasisLz && long(16) != whole
             || plain && data.len() as u64 != whole
@@ -192,7 +192,7 @@ impl<'a> Texture<'a> {
             Scheme::Plain => self.uastc(blocks[0], data, out()?)?,
             Scheme::Zstandard => {
                 let out = out()?;
-                let mut held = vec![0; blocks[0] * blocks[1] * 16];
+                let mut held = filled(whole(blocks), 0)?;
                 zstd::frame(data, &mut held)?;
                 self.uastc(blocks[0], &held, out)?
             }
@@ -251,6 +251,21 @@ impl<'a> Texture<'a> {
     }
 }
 
+/// The bytes of a level's blocks.
+fn whole([across, down]: [usize; 2]) -> u64 {
+    across as u64 * down as u64 * 16
+}
+
+/// `length` bytes of `value`, or a refusal where memory has no room for them.
+fn filled(length: u64, value: u8) -> Result<Vec<u8>> {
+    const FULL: &str = "it has more pixels than memory has room for";
+    let length = usize::try_from(length).map_err(|_| FULL)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(length).map_err(|_| FULL)?;
+    bytes.resize(length, value);
+    Ok(bytes)
+}
+
 struct Out {
     width: usize,
     height: usize,
@@ -259,11 +274,7 @@ struct Out {
 
 impl Out {
     fn new(width: u32, height: u32) -> Result<Self> {
-        let mut rgba = Vec::new();
-        let bytes = usize::try_from(u64::from(width) * u64::from(height) * 4).ok();
-        bytes
-            .and_then(|n| rgba.try_reserve_exact(n).ok().map(|()| rgba.resize(n, 255)))
-            .ok_or("it has more pixels than memory has room for")?;
+        let rgba = filled(u64::from(width) * u64::from(height) * 4, 255)?;
         let [width, height] = [width, height].map(|n| n as usize);
         Ok(Self {
             width,

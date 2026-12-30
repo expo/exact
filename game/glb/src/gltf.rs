@@ -436,13 +436,14 @@ fn texture(file: File, info: &Json, srgb: bool, pictures: &mut Pictures) -> Loca
     let place = format!("textures[{index}]");
     let texture = json.get("textures").at(index).within(&place)?;
     // A texture may name a PNG or JPEG beside its KTX2. That one has lost less.
-    let basisu = texture.get("extensions").get(BASISU);
-    let source = if texture.get("source").absent() && !basisu.absent() {
-        let source = basisu.get("source").index();
-        source.within(format_args!("{place}.extensions.{BASISU}.source"))?
-    } else {
-        (texture.get("source").index()).within(format_args!("{place}.source"))?
-    };
+    let (mut source, mut field) = (texture.get("source"), "source");
+    if source.absent() {
+        let basisu = texture.get("extensions").get(BASISU);
+        if !basisu.absent() {
+            (source, field) = (basisu.get("source"), "extensions.KHR_texture_basisu.source");
+        }
+    }
+    let source = source.index().within(format_args!("{place}.{field}"))?;
     let name = picture_source(file, source, srgb).within(format_args!("images[{source}]"))?;
     let index = pictures.index(name);
     let (sampler, place) = match texture.get("sampler") {

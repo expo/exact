@@ -18,6 +18,14 @@ const MOST: usize = 1 << 30;
 thread_local! {
     static HELD: Cell<isize> = const { Cell::new(0) };
     static PEAK: Cell<isize> = const { Cell::new(0) };
+    /// The most bytes the thread may hold.
+    static ROOM: Cell<isize> = const { Cell::new(isize::MAX) };
+}
+
+fn refuses(layout: Layout) -> bool {
+    let after = HELD.try_with(|held| held.get() + layout.size() as isize);
+    let room = ROOM.try_with(Cell::get);
+    layout.size() > MOST || after.is_ok_and(|after| after > room.unwrap_or(isize::MAX))
 }
 
 fn count(bytes: isize) {
@@ -31,7 +39,7 @@ fn count(bytes: isize) {
 // `realloc` is left to the trait, which holds the old and the new block at once.
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.size() > MOST {
+        if refuses(layout) {
             return std::ptr::null_mut();
         }
         count(layout.size() as isize);
@@ -39,7 +47,7 @@ unsafe impl GlobalAlloc for Counted {
         unsafe { System.alloc(layout) }
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if layout.size() > MOST {
+        if refuses(layout) {
             return std::ptr::null_mut();
         }
         count(layout.size() as isize);
@@ -442,6 +450,18 @@ fn a_ktx2_past_the_memory_there_is_is_refused() {
         fault.message,
         "images[0]: KTX2: it has more pixels than memory has room for"
     );
+}
+
+/// The texels fit, and the blocks that a Zstandard frame unpacks to do not.
+#[test]
+fn a_ktx2_whose_blocks_do_not_fit_beside_its_texels_is_refused() {
+    let bytes = files::uastc_runs(2048, 2048);
+    let texture = exact_game_glb::ktx2::Texture::read(&bytes).unwrap();
+    let texels = 2048 * 2048 * 4;
+    ROOM.with(|room| room.set(HELD.with(Cell::get) + texels + (1 << 20)));
+    let refused = texture.decode(0).err();
+    ROOM.with(|room| room.set(isize::MAX));
+    assert_eq!(refused, Some("it has more pixels than memory has room for"));
 }
 
 /// A KTX2 states its sizes and lengths itself. Whatever it says, and wherever it

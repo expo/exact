@@ -130,10 +130,7 @@ fn texture(bytes: &[u8]) -> Result<Texture<'_>, Fault> {
 }
 
 /// Reads a picture's header.
-pub(crate) fn header<const KTX2: bool>(
-    bytes: &[u8],
-    seeds: Seeds,
-) -> Result<Header, Fault> {
+pub(crate) fn header<const KTX2: bool>(bytes: &[u8], seeds: Seeds) -> Result<Header, Fault> {
     if bytes.starts_with(&ktx2::SIGNATURE) {
         if !KTX2 {
             return Err(Fault::new(
@@ -167,11 +164,7 @@ pub(crate) fn decoding<const KTX2: bool>(
     Ok(header.decoding)
 }
 
-fn decode<const KTX2: bool>(
-    bytes: &[u8],
-    side: u32,
-    seeds: Seeds,
-) -> Result<png::Image, Fault> {
+fn decode<const KTX2: bool>(bytes: &[u8], side: u32, seeds: Seeds) -> Result<png::Image, Fault> {
     if KTX2 && bytes.starts_with(&ktx2::SIGNATURE) {
         let texture = texture(bytes)?;
         let image = texture.decode(texture.level_for(side));
