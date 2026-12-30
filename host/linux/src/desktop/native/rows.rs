@@ -8,6 +8,7 @@ pub(in crate::desktop) struct Mounts {
     pub(in crate::desktop) focus: std::cell::OnceCell<gtk4::CssProvider>,
     pub(super) clear: std::cell::OnceCell<Rc<fields::PendingClear>>,
     rows: RefCell<Vec<(Target, Widget)>>,
+    pub(super) pointer: std::cell::OnceCell<Box<crossing::Pointer>>,
     #[cfg(feature = "reader")]
     pub(in crate::desktop) pages: std::rc::Rc<super::reader::App>,
     #[cfg(feature = "surfaces")]

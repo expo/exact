@@ -1057,6 +1057,12 @@ impl Native for Labels {
     }
 
     #[cfg(all(windows, feature = "uniform"))]
+    fn hovers(&self, id: u32) -> bool {
+        let uniform = self.uniform.as_ref();
+        uniform.is_some_and(|uniform| uniform.hovers(id))
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
     fn waits(&self, area: Rect) -> bool {
         let mut inks = self.pending.iter();
         inks.any(|ink| !ink.bounds.intersect(area).is_empty())

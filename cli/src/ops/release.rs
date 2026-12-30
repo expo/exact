@@ -224,9 +224,30 @@ pub(super) fn check_host_pack(request: &Request, app: &Path, pack: &str) -> Vec<
     }
 }
 
+fn development_driver(_request: &Request) -> impl Fn() -> std::process::Command + 'static {
+    #[cfg(not(test))]
+    return sign::development_driver;
+    #[cfg(test)]
+    tests::development_driver(&_request.cwd)
+}
+
 /// Links the whole app from the checkout.
 fn link_whole(request: &Request) -> Outcome {
-    exact_apple_tool::build::actor::link(request).unwrap_or_else(|err| {
+    if request.string("sign-identity").is_some() && !cfg!(target_os = "macos") {
+        return Outcome::refused(vec![signing_unavailable(current_target().tag())]);
+    }
+    let prepare = |out: &Path, app: &_, extensions| {
+        sign::prepare(
+            request,
+            SdkTarget::Device,
+            true,
+            out,
+            (app, extensions),
+            exact_toolchain::payload::unsigned_ios_file,
+            development_driver(request),
+        )
+    };
+    exact_apple_tool::build::actor::link(request, prepare).unwrap_or_else(|err| {
         if let exact_apple_tool::Failure::Internal(log) = &err {
             if let Some(d) = crate::module_error(&request.cwd, log, &request.argv) {
                 return Outcome::refused(vec![d]);
@@ -433,12 +454,9 @@ fn build_ios(
             sdk,
             module_link,
             &out_dir,
-            entitlements,
+            (entitlements, Default::default()),
             exact_toolchain::payload::unsigned_ios_file,
-            #[cfg(not(test))]
-            sign::development_driver,
-            #[cfg(test)]
-            tests::development_driver(&request.cwd),
+            development_driver(request),
         )
     };
     let stamped = match assemble(
