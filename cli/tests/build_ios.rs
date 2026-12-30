@@ -502,6 +502,10 @@ fn release_plan_derives_metadata_without_opening_a_development_pack() {
 }
 
 fn mobile(app: &Path, args: &str, sdk: bool) -> serde_json::Value {
+    mobile_with_text(app, args, sdk).0
+}
+
+fn mobile_with_text(app: &Path, args: &str, sdk: bool) -> (serde_json::Value, String) {
     let mut command = Command::new(exact_bin());
     command
         .current_dir(app)
@@ -539,7 +543,7 @@ fn mobile(app: &Path, args: &str, sdk: bool) -> serde_json::Value {
     assert_eq!(env["artifacts"], serde_json::json!([]), "{args}: {env}");
     assert!(!app.join(".exact").exists());
     assert!(!app.join("output").exists());
-    env
+    (env, text)
 }
 
 #[cfg(windows)]
@@ -794,4 +798,85 @@ fn only_a_successful_stamp_warns_about_a_missing_split_presenter() {
         }
         assert_eq!(log.contains("pack-dev-device"), !plan && !reader, "{log}");
     }
+}
+
+#[test]
+fn ios_app_groups_follow_the_planned_bundle_id() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    make_app(dir);
+    let mut manifest = serde_json::json!({
+        "app":{"id":"org.example.editor","name":"Editor"},
+        "host":{"ios":{"minimumOS":"17.0","appGroups":["group.example.editor"]}}
+    });
+    let write = |doc: &serde_json::Value| fs::write(dir.join("app.json"), doc.to_string()).unwrap();
+    write(&manifest);
+    let (plan, text) =
+        mobile_with_text(dir, "build ios --plan --bundle-id org.example.other", false);
+    assert_eq!(
+        plan["result"]["app_groups"],
+        serde_json::json!({"org.example.other":["group.example.editor"]}),
+        "{plan}"
+    );
+    assert!(
+        text.lines()
+            .any(|line| line == "App Groups for org.example.other  group.example.editor"),
+        "{text}"
+    );
+
+    fs::write(
+        dir.join("watch.contract"),
+        "component Wrist\n  view\n    text \"Notes\"\n",
+    )
+    .unwrap();
+    manifest["watch"] =
+        serde_json::json!({"source":"watch.contract","component":"Wrist","bundleIdSuffix":"wrist"});
+    write(&manifest);
+    for args in [
+        "check ios",
+        "build ios --plan",
+        "build ios --release --plan --profile app-store",
+    ] {
+        let (report, text) = mobile_with_text(dir, args, false);
+        assert_eq!(
+            report["result"]["app_groups"],
+            serde_json::json!({
+                "org.example.editor":["group.example.editor"], "org.example.editor.wrist":[]
+            }),
+            "{args}: {report}"
+        );
+        let lines: Vec<_> = text
+            .lines()
+            .filter(|line| line.starts_with("App Groups for "))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "App Groups for org.example.editor  group.example.editor",
+                "App Groups for org.example.editor.wrist  none"
+            ],
+            "{args}: {text}"
+        );
+    }
+}
+
+#[test]
+fn ios_app_groups_start_on_the_first_line_with_a_warning() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    fs::write(
+        app.path().join("app.json"),
+        r#"{
+        "app":{"id":"org.example.editor","name":"Editor"},
+        "host":{"ios":{"minimumOS":"17.0","appGroups":["group.example.editor"]}},
+        "file_handlers":[{"action":"/read","accept":{"application/epub+zip":[".epub"]}}]
+    }"#,
+    )
+    .unwrap();
+    let (report, text) = mobile_with_text(app.path(), "check ios", false);
+    assert_eq!(report["findings"][0]["id"], "check.warning", "{report}");
+    assert!(
+        text.starts_with("App Groups for org.example.editor  group.example.editor"),
+        "{text:?}"
+    );
 }

@@ -20,6 +20,16 @@ pub struct Converted {
     pub clips: Vec<Clip>,
 }
 
+impl Converted {
+    /// Every record by the digest that [`catalogue`](crate::catalogue()) names it
+    /// by: what a server stores, and what a running renderer loads.
+    pub fn records(self) -> Vec<(u64, Vec<u8>)> {
+        let pictures = self.pictures.into_iter().map(|p| p.record);
+        let records = std::iter::once(self.model).chain(pictures);
+        records.map(|r| (crate::digest(&r), r)).collect()
+    }
+}
+
 /// A converted picture.
 #[derive(Clone, Debug)]
 pub struct Picture {
