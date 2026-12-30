@@ -387,9 +387,7 @@ pub fn check_linked(
     let script = app.script && exact_core_plan::has_app_sources(&plan);
     // The worker of the modules runs app.ts too, so that it can call them. It has no HTTP client.
     #[cfg(all(feature = "modules", feature = "script"))]
-    let joined = script
-        && app.providers.is_some()
-        && !exact_windows_api::sends(&app.module);
+    let joined = script && app.providers.is_some() && !exact_windows_api::sends(&app.module);
     #[cfg(all(not(feature = "modules"), feature = "script"))]
     let joined = false;
     let mut page = Standard {
