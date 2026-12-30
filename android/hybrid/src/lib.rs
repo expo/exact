@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(exact_activities)]
 mod activities;
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
 pub mod app_http;
 #[cfg(exact_app_library)]
 pub mod app_library;
@@ -71,6 +71,8 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_app_secrets))]
 mod kept_secrets;
+#[cfg(all(exact_app_library, exact_app_http))]
+pub mod library_http;
 #[cfg(all(exact_app_secrets, exact_rust_sources))]
 pub use kept_secrets::query_secrets;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion, exact_page_keyframes))]

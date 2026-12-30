@@ -10,6 +10,9 @@
 
 #define EXACT_LIBRARY_VERSION 1
 
+/* Cause of a request that belongs to the library rather than to a single call (LLP 1279.000 D3). */
+#define EXACT_SESSION 0
+
 /* The most that one batch of work holds. More ends the library, so split it with EXACT_AGAIN. */
 #define EXACT_RECORDS 4096
 #define EXACT_BYTES (16 << 20) /* of the records and all views together */
@@ -72,7 +75,7 @@ enum {
 enum {
     EXACT_ANSWER = 1,  /* call, value */
     EXACT_FAIL = 2,    /* call, code, message */
-    EXACT_SEND = 3,    /* call, request, method, url, headers (list of [name, value]), place of the body or none */
+    EXACT_SEND = 3,    /* call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), place of the body or none, timeout in ms or none (0 means no limit) */
     EXACT_KEEP = 4,    /* a handle from this turn's events */
     EXACT_RELEASE = 5, /* handle, once however often it was kept */
     EXACT_AGAIN = 6,   /* another turn, after the events that wait */

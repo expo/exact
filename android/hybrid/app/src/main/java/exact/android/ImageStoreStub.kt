@@ -51,7 +51,7 @@ class ImageStore(
         @Suppress("UNUSED_PARAMETER") asks: Boolean,
     ): Bitmap? = null
     fun looking(@Suppress("UNUSED_PARAMETER") block: () -> Unit) {}
-    fun evicted(): String? = null
+    fun evicted(@Suppress("UNUSED_PARAMETER") free: (String) -> Boolean) {}
     fun give(@Suppress("UNUSED_PARAMETER") url: String) {}
     fun takeBack(@Suppress("UNUSED_PARAMETER") url: String) {}
     fun shutdown() {}
