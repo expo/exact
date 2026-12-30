@@ -1,6 +1,5 @@
-mod common;
-use common::script::{Aim, Focus};
-use common::*;
+use crate::common::script::{Aim, Focus};
+use crate::common::*;
 use exact_game_camera::*;
 use exact_game_core::math::Vec2;
 use exact_game_core::Lens;

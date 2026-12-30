@@ -4,7 +4,7 @@
 //! the bake refuses a declaration that names it, and a saved component draws
 //! its placeholder.
 
-mod support;
+use crate::support;
 
 use exact_game_2d::{Atlas, Sprite, Sprites};
 use exact_game_asset::{assets, Rectangle, Shelf};

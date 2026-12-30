@@ -60,6 +60,8 @@ pub struct GlesDevice {
     objects: Objects,
     framebuffers: Framebuffers,
     flight: VecDeque<Flight>,
+    #[cfg(target_os = "android")]
+    window: Option<ffi::Window>,
     cx: Rc<ffi::Context>,
     table: ResourceTable,
     shaders: BTreeMap<ShaderKey, Rc<BakedPlatformShader>>,
@@ -85,6 +87,8 @@ impl GlesDevice {
             table: ResourceTable::new(1, Capabilities::BASE_INSTANCE).with_adapter(adapter),
             shaders: BTreeMap::new(),
             replies: vec![],
+            #[cfg(target_os = "android")]
+            window: None,
             lost: false,
         })
     }
@@ -207,11 +211,15 @@ impl GlesDevice {
         self.table.commit(changes);
         let mut encoder = Encoder {
             cx: &self.cx,
+            #[cfg(target_os = "android")]
+            window: self.window.as_ref(),
             objects: &self.objects,
             framebuffers: &mut self.framebuffers,
             frame,
+            presentation: Presentation::PresentSkipped,
         };
         let encoded = encoder.run();
+        let presentation = encoder.presentation;
         for c in &frame.commands {
             match c {
                 Command::Destroy(kind, h) => {
@@ -233,7 +241,7 @@ impl GlesDevice {
         }
         self.reply(id, ReplyBody::Committed);
         if frame.picture().is_some() {
-            self.reply(id, ReplyBody::Presentation(Presentation::NotReported));
+            self.reply(id, ReplyBody::Presentation(presentation));
         }
         match encoded {
             Ok(None) => {}

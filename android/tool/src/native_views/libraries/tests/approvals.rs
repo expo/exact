@@ -40,7 +40,7 @@ fn an_app_keeps_what_its_manifest_says_beside_a_standard_package() {
         read(&mut libs, "sdk.library", &library);
         libs.approvals.complete(keys);
         libs.check("example.app").unwrap();
-        let base = crate::hybrid_verify::hybrid_manifest(29);
+        let base = crate::hybrid_verify::hybrid_manifest(29, crate::TARGET_SDK);
         exact_module_schema::android::assemble_android_manifest(&base, &libs.approvals.selected)
             .unwrap()
     };

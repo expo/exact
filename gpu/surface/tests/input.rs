@@ -233,6 +233,9 @@ fn a_held_key_repeats_and_its_release_has_its_name() {
         heard(&[key(true), key(true), key(false), key(true)]),
         expected
     );
+    // A host need not name a release.
+    let plain = Some(Input::Key(Key::new("KeyE", false)));
+    assert_eq!(heard(&[key(true), plain]), [(false, true), (false, true)]);
     let lost = heard(&[key(true), Some(Input::Focus(false)), key(true), key(false)]);
     assert_eq!(lost, [(false, true), (false, true), (false, false)]);
 }
