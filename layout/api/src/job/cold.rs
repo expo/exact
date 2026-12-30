@@ -717,6 +717,12 @@ impl<'a> ColdContext<'a> {
             && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
     }
 
+    /// Whether the rows of `node` are saved, for the general solver to go on from.
+    #[inline]
+    pub fn has_rows(&self, node: NodeKey) -> bool {
+        self.state.bookmarks.get(&node).is_some()
+    }
+
     /// Whether the general solver places the rows of a long scrolled list as they are.
     pub fn keeps_rows(
         &self,

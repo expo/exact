@@ -69,6 +69,58 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
     result
 }
 
+/// Opens the windows of an app with Rust queries that needs commands. Each window has a session of
+/// its own, and so a worker.
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+pub fn run_query_windows() -> Result<(), String> {
+    let provider = api::Provider::QueryCommands;
+    let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
+        return Ok(());
+    };
+    let file = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name(api::live::FILE);
+    let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
+    if dev && !app.dev {
+        return Err("wrong Linux query launch mode".into());
+    }
+    entry.admit(&plan)?;
+    let Some(entry) = entry.first(&plan, dev)? else {
+        return Ok(());
+    };
+    query_windows(app, plan, entry, dev, file)
+}
+
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+pub(super) fn query_windows(
+    mut app: api::App,
+    plan: exact_plan::Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    file: std::path::PathBuf,
+) -> Result<(), String> {
+    let supervisors = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let started = supervisors.clone();
+    // What a worker may ask for does not depend on the pictures, which can be large.
+    let images = std::mem::take(&mut app.images);
+    let asks = app.clone();
+    app.images = images;
+    let result = windows::run::<false, _>(app, plan, entry, dev, move |_| {
+        let needs = query_needs(&asks)?;
+        let (calls, supervisor) = crate::live::Queries::start(file.clone(), needs)?;
+        let mut started = started.lock().unwrap();
+        started.retain(|s: &std::thread::JoinHandle<()>| !s.is_finished());
+        started.push(supervisor);
+        Ok(calls)
+    });
+    for supervisor in supervisors.lock().unwrap().drain(..) {
+        supervisor
+            .join()
+            .map_err(|_| "Linux query supervisor failed")?;
+    }
+    result
+}
+
 /// What the live queries of `app` may ask for.
 #[cfg(feature = "queries")]
 fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {

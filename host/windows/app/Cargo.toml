@@ -84,7 +84,7 @@ web = ["script", "exact-windows/web"]
 streams = ["web", "exact-windows/event-streams"]
 # Open the WebSocket sources among them (LLP 1016.000 D14).
 sockets = ["streams", "exact-windows/socket-streams"]
-standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/scales", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
+standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/forms", "exact-windows/hints", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
 [dependencies]
 exact-engine-carrier = { path = "../../../engine/carrier", optional = true }
@@ -104,6 +104,7 @@ sha2 = { version = "0.10", optional = true }
 windows-sys = { version = "0.61", optional = true }
 
 [dev-dependencies]
+exact-motion = { path = "../../../motion" }
 base64 = "0.23"
 ring = "0.17"
 contract = { path = "../../../contract/cli" }

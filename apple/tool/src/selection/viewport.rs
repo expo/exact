@@ -105,11 +105,7 @@ pub fn viewport_preferences(plan: &Plan) -> bool {
 
 pub use super::inset_readers::glass_availability;
 
-pub(crate) fn screen_turn(plan: &Plan) -> bool {
-    plan.resources
-        .iter()
-        .any(|row| exact_core_plan::reads_orientation(plan, &row))
-}
+pub(crate) use super::inset_readers::screen_turn;
 
 /// Opt-in foldable posture & layout-region sampling selection (LLP 1245.000 S1, P9).
 pub fn fold_env(plan: &Plan) -> bool {

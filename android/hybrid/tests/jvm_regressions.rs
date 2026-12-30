@@ -25,12 +25,9 @@ mod tools;
 #[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
 mod shown;
 
-#[cfg(any(
-    exact_orientationlock,
-    exact_window_requests,
-    all(exact_android_share, exact_android_haptics)
-))]
 mod wire;
+#[path = "jvm/world.rs"]
+mod world;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,6 +35,9 @@ use std::process::Command;
 
 #[path = "jvm/links.rs"]
 mod links;
+#[cfg(all(exact_reminder_clicks, exact_local_calls))]
+#[path = "jvm/reminders.rs"]
+mod reminders;
 
 #[path = "jvm/account.rs"]
 mod account;

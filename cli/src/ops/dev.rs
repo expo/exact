@@ -855,16 +855,28 @@ impl IosRunner {
             }
         })?;
         self.code_files = ios::code_files(&self.app, &self.run_root, publication.is_none());
-        let built = bundle_digest(&bundle);
+        let display = setup
+            .as_ref()
+            .map(|_| fs::read(bundle.join("preview.json")))
+            .transpose()?;
+        let built = if setup.is_some() {
+            ios::setup_digest(&bundle)
+        } else {
+            bundle_digest(&bundle)
+        };
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
-        if candidate.is_none() && open.is_some() && built.is_some() && built == self.running {
-            eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
+        if candidate.is_none()
+            && open.is_some()
+            && built.is_some()
+            && built == self.running
+            && self.keep_display(display.as_deref())
+        {
             self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
             // `exact close ios` can have let the app go.
-            if let Some(sharing) = self.sharing.as_mut().filter(|_| !saving) {
-                sharing.opened(listener_socket(&self.listener));
+            if !saving {
+                self.share_current();
             }
             return Ok(());
         }
@@ -917,7 +929,7 @@ impl IosRunner {
         }
         let listener = make_listener(
             cfg!(unix)
-                && publication.is_some()
+                && (publication.is_some() || setup.is_some())
                 && Resident::live_server(
                     self.preview.is_some(),
                     bundle.join("canvas-drawers.json").is_file(),
@@ -926,7 +938,13 @@ impl IosRunner {
         )?;
         let socket = listener_socket(&listener);
         let (pid, accepts_edits) = if let Some(store) = store {
-            let pid = interactive::launch_preview(&sim, &bundle, &identifier, store.folder.path())?;
+            let pid = interactive::launch_preview(
+                &sim,
+                &bundle,
+                &identifier,
+                store.folder.path(),
+                socket.as_deref(),
+            )?;
             (pid, false)
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
@@ -942,6 +960,9 @@ impl IosRunner {
         };
         if candidate.is_some() {
             self.store = candidate;
+        }
+        if let Some(store) = &mut self.store {
+            store.display = display;
         }
         self.listener = listener;
         self.accepts_edits = accepts_edits;
@@ -976,11 +997,42 @@ impl IosRunner {
             self.restart_logs()?;
         }
         eprintln!("{}", running_ios(&identifier, &sim, pid));
-        if let Some(sharing) = &mut self.sharing {
-            sharing.opened(socket);
-        }
+        self.share_current();
         self.follow_watch(&sim, &bundle);
         Ok(())
+    }
+
+    fn keep_display(&mut self, display: Option<&[u8]>) -> bool {
+        let change = self
+            .store
+            .as_mut()
+            .zip(display)
+            .filter(|(store, next)| store.display.as_deref() != Some(*next));
+        let Some((store, next)) = change else {
+            eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
+            return true;
+        };
+        let Some(dir) = &self.listener else {
+            return false;
+        };
+        if let Err(why) = ios::publish_display(dir.path(), next) {
+            eprintln!("exact dev (iOS): {why} Reopening the selected preview.");
+            return false;
+        }
+        store.display = Some(next.to_vec());
+        eprintln!("exact dev (iOS): updated the open preview");
+        true
+    }
+
+    fn share_current(&mut self) {
+        if let Some(sharing) = &mut self.sharing {
+            // Only the resident host accepts session commands.
+            sharing.opened(
+                self.current
+                    .as_ref()
+                    .and_then(|_| listener_socket(&self.listener)),
+            );
+        }
     }
 
     fn follow_watch(&mut self, sim: &HumanSimulator, phone: &Path) {

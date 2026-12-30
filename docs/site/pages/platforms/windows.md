@@ -474,12 +474,12 @@ $to.Dispose(); $copy.Dispose()
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline and line limits | `text-transform`, and a `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date, time and color inputs |
-| Files | `input type="file"` with `accept` and `multiple` | `webkitdirectory` and `showPicker` |
+| Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory` | `showPicker` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
-| Motion | `transition="none"`, `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. Changes appear at once. | Animations, other transitions, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
+| Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
@@ -487,15 +487,31 @@ $to.Dispose(); $copy.Dispose()
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, `color(…)` arguments, a `canvas` in a transformed box or in an app with `"renderer": "uniform"` or `host.windows.pictureCache`, and `captureScreenshot` or `capture` without a Rust surface |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), and apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
 
-To hang an awning from its top edge, set the origin there. The stretch and shear leave that edge in place and move the bottom edge about 4.4 pixels to the left.
+### Move an awning
+
+To hang an awning from its top edge, set the origin there. The stretch and shear leave that edge in place and move the bottom edge about 4.4 pixels to the left. This one sways as the window opens, and then leans when a person presses the button.
 
 ```contract
+keyframes awningSway:
+  0% transform="skewX(-3deg) scaleY(1.06)"
+  35% transform="skewX(2deg) scaleY(1)"
+  65% transform="skewX(-1deg) scaleY(1)"
+  100% transform="skewX(0deg) scaleY(1)"
+
 component App:
+  state leans = false
+  action lean:
+    leans = !leans
   view:
-    box width=200 height=80 background-color="red" transform="skewX(-3deg) scaleY(1.06)" transform-origin="50% 0"
+    column align-items="start" gap=24 padding=24:
+      box animation="awningSway 1500ms ease-out" transform-origin="50% 0":
+        box width=200 height=80 background-color="AccentColor" transform=(leans ? "skewX(-3deg) scaleY(1.06)" : "none") transform-origin="50% 0" transition="transform 300ms ease"
+      button "Lean" press=lean
 ```
 
-The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate` and `transform-origin`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. For a conditional rotation, test a boolean or compare a number in state, as in `rotate=(open ? 45 : 0)`. To turn inline text, transform the box around the paragraph. Keep text fields, sliders, `iframe`, `canvas`, scroll views, lists and sticky or fixed boxes outside the transformed box. For a dialog, transform a box inside it.
+A change in the middle of a transition turns around from what the window shows. Write `transition` and `animation` as a literal or a choice of literals. With Animation effects off in the system's settings, the window shows the end at once. A window at rest draws no frames.
+
+The transform moves text, pictures, vectors, children and clips together. Presses and hover follow the drawn shape. For `translate` and `transform-origin`, use a literal or a choice of literals such as `translate=(open ? "12px 0" : "0 0")`. For a conditional rotation, test a boolean or compare a number in state, as in `rotate=(open ? 45 : 0)`. To turn inline text, transform the box around the paragraph. Keep text fields, sliders, `iframe`, `canvas`, scroll views, lists and sticky or fixed boxes outside the transformed box. For a dialog, transform a box inside it. A `dialog` itself can play `opacity` and `background-color` when it has a literal `background-color` that is not transparent.
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
 
@@ -521,7 +537,7 @@ component Import:
       text problem
 ```
 
-Cancel keeps the previous selection. If any copy fails, only `error` runs. Choose up to 64 files at once. The window keeps up to 10,000 files or 512 MiB in all. To [send a file](../typescript.md#send-an-app-file), use the `path` of its [`Picked` record](../contract-grammar.md#records-and-lists) in the same window.
+Cancel keeps the previous selection. If any copy fails, only `error` runs. Choose up to 64 files at once. The window keeps up to 10,000 files or 512 MiB in all. To [send a file](../typescript.md#send-an-app-file), use the `path` of its [`Picked` record](../contract-grammar.md#records-and-lists) in the same window. A file input can also [take a whole folder](#choose-a-folder).
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
@@ -551,11 +567,38 @@ export function cover(token: string): string {
 
 Show the returned path in an `image`. Here `7` identifies the account. Give each account and picture version its own path, since changing a file under the same name does not update a visible picture. When the token changes, keep showing the same path. Each call downloads the file again. Remove the picture from the page on sign-out. The file stays on disk.
 
+## Choose a folder
+
+With `webkitdirectory=true` the button opens the system's folder dialog. `change` receives every file in the folder and its subfolders that `accept` takes:
+
+```contract
+component Album:
+  state count = 0
+  state photos = ""
+  state problem = ""
+  action picked(files: Picked[]):
+    count = files.length
+    photos = files.slice(0, 20).map(f => f.relativePath).join(", ")
+    problem = ""
+  action failed(message: string):
+    problem = message == "too-many-files" ? "Choose a folder with at most 10,000 photos." : "Could not read the folder."
+  view:
+    column:
+      input type="file" webkitdirectory=true accept="image/*" change=picked error=failed aria-label="Import album" testId="album"
+      text `${count} ${count == 1 ? "photo" : "photos"}`
+      text photos
+      text problem
+```
+
+Windows skips symbolic links and junctions, so nothing outside the folder is read. It also skips a file that the person may not read or that another program has locked. Choose a folder inside a drive: a whole drive such as `D:\` has no name for `relativePath` to begin with and fails with `"copy-failed"`.
+
+A file that is only in the cloud, for example in OneDrive, counts as part of the folder. Windows downloads each one that matches `accept` when the app copies it, so a large folder can take a while. If a download fails, the app gets no files and `error` receives `"copy-failed"`.
+
 ## Show large photos
 
-An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. Windows reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded. A PNG or a WebP with an EXIF orientation is turned too.
+An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. The window decodes a picture when it is in the view or less than one view away, into the pixels that its box shows, and decodes it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded. A PNG or a WebP with an EXIF orientation is turned too.
 
-For network photos, the window shares 32 MiB between downloaded files and decoded pictures. When a reduced picture and its file fit together, the window can show more detail as the box grows without downloading the file again. To make room, it drops older files first, then older pictures. If the pair alone exceeds the budget, the window keeps the picture and downloads the file again when it needs more detail.
+A network picture downloads when the page mounts it. Its `load` action runs once the file is there, also for a picture that waits for the view to be decoded. The window keeps up to 64 MiB of the downloaded files, so it can decode them later and show more detail as a box grows. It drops the oldest file first and downloads that again when it needs it.
 
 | Picture | Largest file | Most pixels |
 | --- | --- | --- |
@@ -603,7 +646,7 @@ component App:
 
 With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
-The check refuses `opacity`, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
+The check refuses `opacity`, keyframes of it, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
 
 Tab goes into a document and, past its last link, on to the next control of the page. While a document has the keyboard, the app's [shortcuts](#add-a-menu-bar) with Ctrl or a function key work. Escape, keys that type, and Ctrl with A, C, V, X, Y or Z, also with Shift, belong to the document.
 
@@ -832,7 +875,7 @@ The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and h
 
 `exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder or the zip file that `--release` writes. With `--release --out App.exe`, share just `App.exe`. With `--release`, File Explorer shows `app.version` and the largest square PNG in `icons` of `app.json` on the program.
 
-An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it.
+An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it. `exact build windows --release` runs the same check on the finished program and makes no zip file or `App.exe` if it fails.
 
 ### Open a dialog over the app's window
 

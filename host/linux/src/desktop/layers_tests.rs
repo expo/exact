@@ -123,20 +123,25 @@ const WINDOW: &str = r#"component App:
 pub(in crate::desktop) struct Hand(pub Window);
 
 impl Hand {
-    /// Wait for the window that says `text`.
+    /// Wait for the window that says `text`, and give it the focus.
     pub async fn opened(text: &str) -> Self {
-        loop {
-            glib::timeout_future(Duration::from_millis(20)).await;
-            let window = Window::list_toplevels().pop().and_downcast::<Window>();
-            if let Some(window) = window.filter(|w| labelled(w.upcast_ref(), text).is_some()) {
+        for _ in 0..1000 {
+            // A test that failed in this process can have left its window.
+            let windows = Window::list_toplevels().into_iter().rev();
+            let mut windows = windows.filter_map(|w| w.downcast::<Window>().ok());
+            if let Some(window) = windows.find(|w| labelled(w.upcast_ref(), text).is_some()) {
                 let hand = Self(window);
                 // A test that failed during a press left the button of the display down.
                 xdotool(&["mouseup", "1"]).await;
                 hand.run(&["windowmove", "%1", "0", "0", "windowfocus", "--sync", "%1"])
                     .await;
+                // The display knows of the focus before GTK does.
+                hand.eventually(|window| window.is_active()).await;
                 return hand;
             }
+            glib::timeout_future(Duration::from_millis(20)).await;
         }
+        panic!("no window says {text}");
     }
 
     pub async fn run(&self, args: &[&str]) {
@@ -145,7 +150,9 @@ impl Hand {
         xdotool(&[&window, args].concat()).await;
     }
 
+    /// Click what says `text`, once it shows.
     pub async fn click(&self, button: &str, text: &str) {
+        self.shows(text).await;
         let widget = labelled(self.0.upcast_ref(), text).unwrap();
         self.click_in(button, &widget, 0.5).await;
     }
@@ -710,7 +717,7 @@ pub(in crate::desktop) fn in_app(
     });
 }
 
-/// `run` gets the name of the window.
+/// `run` gets the name of the window. The app must end after the last step of `hand`, not before.
 pub(in crate::desktop) fn alone(
     name: &str,
     hand: impl std::future::Future<Output = ()> + 'static,
@@ -737,6 +744,8 @@ pub(in crate::desktop) fn alone(
     glib::MainContext::default().spawn_local(async move {
         hand.await;
         end.set(true);
+        glib::timeout_future(Duration::from_secs(10)).await;
+        panic!("the app goes on after the test");
     });
     run(format!("Menus-{}", std::process::id())).unwrap();
     assert!(finished.get(), "the window closed before the test ended");
@@ -844,6 +853,91 @@ component App:
             let catalogue = vector::decode(&app).unwrap();
             let entry = LaunchUrl::default();
             facts::resource_window(app, plan.clone(), entry, false, catalogue, pages)
+        });
+    }
+
+    /// The worker in the test answers once, and notes that it started.
+    #[cfg(all(feature = "query-clock", feature = "commands"))]
+    const PANE: &str = r#"routes nav:
+  home "/"
+component App:
+  state pointer = "none"
+  state chosen = 0
+  resource title = title() as shape string
+  action down(e: PointerEvent):
+    pointer = e.pointerType
+  action choose(s: Selection):
+    chosen = s.text.length
+  action open:
+    openWindow(path("home"), reuse=false)
+  view:
+    column width=300 height=300:
+      text title user-select="text" selectionchange=choose
+      column width=200 height=40 pointerdown=down:
+        text "Pad"
+      button "Open" press=open width=80
+      text `Pointer ${pointer}`
+      text `Chosen ${chosen}`
+"#;
+
+    #[cfg(all(feature = "query-clock", feature = "commands"))]
+    async fn use_pane() {
+        let hand = Hand::opened("Harbor").await;
+        hand.click("1", "Pad").await;
+        hand.shows("Pointer mouse").await;
+        let title = labelled(hand.0.upcast_ref(), "Harbor").unwrap();
+        let twice = ["click", "--repeat", "2", "--delay", "50", "1"];
+        hand.over(&title, 0.1, &twice).await;
+        hand.shows("Chosen 6").await;
+        hand.click("1", "Open").await;
+        for _ in 0..250 {
+            let windows = Window::list_toplevels();
+            let answered = |w: &&Widget| labelled(w, "Harbor").is_some();
+            if windows.iter().filter(answered).count() == 2 {
+                for window in windows {
+                    window.downcast::<Window>().unwrap().close();
+                }
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("the second window shows no answer");
+    }
+
+    #[cfg(all(feature = "query-clock", feature = "commands"))]
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn windows_with_rust_queries_hear_the_pointer_and_the_selection() {
+        use std::os::unix::fs::PermissionsExt;
+        let name =
+            "layers::tests::queried::windows_with_rust_queries_hear_the_pointer_and_the_selection";
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| root.path().join(name);
+        let named = r#"{"app":{"id":"org.example.pane","name":"Pane"}}"#;
+        std::fs::write(path("app.json"), named).unwrap();
+        std::fs::write(path("app.contract"), PANE).unwrap();
+        let plan = contract::compile_path(&path("app.contract")).unwrap();
+        let answer = exact_engine_carrier::Answered {
+            key: 1,
+            reply: exact_engine_api::Reply::Called(Ok(Value::str("Harbor").to_bytes())),
+        };
+        let answer = serde_json::to_string(&answer).unwrap();
+        let (worker, starts) = (path("worker"), path("starts"));
+        let script = format!(
+            "#!/bin/sh\necho start >> '{}'\nread call\necho 'exact-carrier {answer}'\nread call\n",
+            starts.display()
+        );
+        std::fs::write(&worker, script).unwrap();
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        alone(name, use_pane(), |name| {
+            let mut app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
+            assert_eq!(app.provider(&plan), api::Provider::QueryCommands);
+            app.name = name;
+            let entry = LaunchUrl::default();
+            start::query_windows(app, plan.clone(), entry, false, worker)?;
+            let starts = std::fs::read_to_string(starts).unwrap();
+            assert_eq!(starts.lines().count(), 2, "each window has a worker");
+            Ok(())
         });
     }
 }

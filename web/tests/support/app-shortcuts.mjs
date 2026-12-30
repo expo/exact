@@ -210,6 +210,21 @@ export async function explicitLink(build, visit) {
     await page.getByRole('link').evaluate(node => node.onclick = e => { e.preventDefault(); node.textContent += '!'; });
     for (const key of ['Meta+k','/']) await page.keyboard.press(key);
     expect(await page.getByRole('link').textContent()).toBe('Help!!');
+    // A disabled button has the key of the link, and the button between them has another one.
+    expect(await page.getByRole('link').evaluate(link => {
+      const hits = [];
+      link.onclick = e => { e.preventDefault(); hits.push('link'); };
+      for (const [keys, disabled] of [['/', true], ['x', false]]) {
+        const button = document.createElement('button');
+        button.setAttribute('aria-keyshortcuts', keys);
+        button.disabled = disabled;
+        button.textContent = keys;
+        button.onclick = () => hits.push(keys);
+        link.before(button);
+      }
+      document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'/', bubbles:true, cancelable:true}));
+      return hits;
+    })).toEqual(['link']);
   });
 }
 

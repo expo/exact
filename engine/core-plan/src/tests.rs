@@ -1018,9 +1018,23 @@ fn image_errors_require_a_provider_and_an_image_target() {
         let refused = links.admit_on(host, &image, |_, _| {}).unwrap();
         assert_eq!(refused.missing.get("handlers.event.error"), Some(&1));
     }
-    // A picker or player can bring the event to an Android app without images.
+    #[cfg(exact_file_error)]
+    {
+        let target = source.replace(
+            "image \"https://example.com/photo.png\" error=failed",
+            "column dropAccept=\"image/*\" drop=receive error=failed:\n        text \"Drop here\"",
+        ).replace("  view:", "  action receive(e: DragEvent):\n    result = e.files.length.toString()\n  view:");
+        let drop = contract::compile(&target).unwrap();
+        for plan in [&file, &drop] {
+            let android = DYNAMIC
+                .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
+                .unwrap();
+            assert!(!android.missing.contains_key("handlers.event.error"));
+        }
+    }
+    // A player brings the event to an app without images.
     let player = contract::compile(&source.replace("image \"", "video \"")).unwrap();
-    for (plan, refused) in [(&image, !IMAGE_NODES), (&player, false), (&file, false)] {
+    for (plan, refused) in [(&image, !IMAGE_NODES), (&player, false)] {
         let android = DYNAMIC
             .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
             .unwrap();

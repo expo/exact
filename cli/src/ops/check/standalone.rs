@@ -18,7 +18,7 @@ pub(super) fn check_standalone(
     host: &str,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
-    groups: &mut Value,
+    bundles: &mut Option<exact_apple_tool::build::extensions::Bundles>,
 ) -> Result<Option<Diagnostic>, String> {
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     // A check that names no host pack also serves the store build of such an app.
@@ -55,40 +55,47 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
-    if host == "ios" {
-        let mut compiled = Vec::new();
-        if let Some((manifest, _)) = map
-            .admitted_manifest()
-            .filter(|(m, _)| m.json.pointer("/host/ios/extensions").is_some())
-        {
-            if !source_ios {
-                return Err(format!("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs. {STANDALONE_BUILD}"));
-            }
-            let id = exact_apple_stamp::plist::declared_bundle_id(manifest)
-                .ok_or("Set app.id before using host.ios.extensions.")?;
-            let sdk = if request.verb == "build" {
+    if let Some((manifest, _)) = map.admitted_manifest().filter(|_| host == "ios") {
+        use exact_apple_stamp::{plist, SdkTarget};
+        use exact_apple_tool::build::extensions;
+        let has_products = manifest.json.pointer("/host/ios/extensions").is_some();
+        if has_products && !source_ios {
+            return Err(format!("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs. {STANDALONE_BUILD}"));
+        }
+        let report = request.verb == "check" || flag("plan") || extensions::scoped_groups(manifest);
+        if has_products || report {
+            let sdk = if has_products && request.verb == "build" {
                 exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?
             } else {
-                exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
-                    .map_err(|error| error.message)?
+                let default = if arg("host-pack").is_some() {
+                    "device"
+                } else {
+                    "simulator"
+                };
+                SdkTarget::parse(arg("sdk").unwrap_or(default)).map_err(|e| e.message)?
             };
-            compiled = exact_apple_tool::build::extensions::check(
-                root,
-                manifest,
-                id,
-                sdk == exact_apple_stamp::SdkTarget::Simulator,
-            )
-            .map_err(|error| error.to_string())?;
-        }
-        if request.verb == "check" || flag("plan") {
-            if let Some((manifest, _)) = map.admitted_manifest() {
-                let id =
-                    exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
-                let bundles =
-                    exact_apple_tool::build::extensions::app_groups(manifest, id, compiled);
-                if !bundles.is_empty() {
-                    *groups = json!(bundles);
-                }
+            let id = arg("bundle-id")
+                .or_else(|| plist::bundle_id_override(manifest))
+                .unwrap_or(&manifest.id);
+            let compiled = if has_products {
+                let id = plist::declared_bundle_id(manifest)
+                    .ok_or("Set app.id before using host.ios.extensions.")?;
+                extensions::check(root, manifest, id, sdk == SdkTarget::Simulator)
+                    .map_err(|e| e.to_string())?
+            } else {
+                Vec::new()
+            };
+            if report {
+                let alarm = exact_module_schema::local::alarm_countdown(root, plan)?;
+                *bundles = Some(extensions::Bundles::new(
+                    manifest,
+                    id,
+                    sdk,
+                    compiled,
+                    alarm,
+                    plan,
+                    map.collection_source().is_some(),
+                ));
             }
         }
     }
@@ -245,7 +252,7 @@ pub(super) fn check_standalone(
                 || (flag("plan") || check_collection)
                     && exact_js_ts_build::Tools::resolve().is_ok());
         if kept || actor && (!windows_build || flag("plan")) {
-            if let Err(why) = exact_apple_tool::build::actor::check_module(plan, map, release) {
+            if let Err(why) = admit::check_module(plan, map, release, bundles.as_mut()) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
                     return Ok(Some(Diagnostic::new(ids::CHECK_FINDING, why)));
                 }

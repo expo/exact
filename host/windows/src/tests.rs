@@ -1,12 +1,20 @@
 #[path = "../../linux/tests/photos/large.rs"]
 mod large;
 use super::{
-    detail::Detail,
+    detail::{Cover, Detail, Held},
     picture::{still, Codec, Decode, Decodes, File},
     web_pictures, Program,
 };
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
+
+fn place(width: i32, height: i32) -> display::frame::Place {
+    display::frame::Place {
+        size: (width, height),
+        fit: 0,
+        scale: (1., 1.),
+    }
+}
 
 #[test]
 fn seeded_picture_alone_keeps_the_window_notifier() {
@@ -27,14 +35,30 @@ fn seeded_picture_alone_keeps_the_window_notifier() {
 #[test]
 fn seeded_the_apps_own_jpeg_starts_small_and_can_become_whole() {
     let photo = large::jpeg(4000, 3000);
-    let own = |cover| still(&photo, File::Saved, &Default::default(), cover).unwrap();
-    let first = own(None);
-    assert_eq!(
-        (first.picture.width, first.held),
-        (2000, Some((2000, 1500)))
-    );
-    let whole = own(Some((4000, 3000)));
-    assert_eq!((whole.picture.width, whole.held), (4000, None));
+    let own = |cover| still(&photo, File::Saved, &Default::default(), &cover).unwrap();
+    let first = own(Cover::Unknown);
+    assert_eq!(first.held().unwrap().pixels, (2000, 1500));
+    let boxed = |w, h| {
+        let detail = Detail::told((1, 1), (1, 1));
+        detail.drawn("photo", place(w, h));
+        own(detail.cover("photo", false))
+    };
+    let whole = boxed(4000, 3000);
+    assert_eq!((whole.picture.width, whole.held()), (4000, None));
+    let small = boxed(300, 100);
+    assert_eq!(small.held().unwrap().pixels, (300, 100));
+}
+
+#[test]
+fn a_picture_that_the_page_does_not_need_yet_has_its_size_and_no_pixels() {
+    let photo = large::jpeg(900, 1200);
+    let later = |bytes: &[u8]| {
+        let shown = still(bytes, File::Named, &Default::default(), &Cover::Later);
+        shown.map(|shown| (shown.natural, shown.picture.pixels.len()))
+    };
+    assert_eq!(later(&photo).unwrap(), ((900., 1200.), 0));
+    // A file that cannot show says so at once.
+    assert!(later(&photo[..100]).is_err());
 }
 
 #[test]
@@ -82,8 +106,14 @@ fn seeded_a_photo_that_only_the_page_still_holds_asks_once_for_more() {
     // Nothing listens on this port.
     let url = "http://127.0.0.1:1/photo.jpg";
     let detail = Detail::default();
-    detail.drawn(url, (800, 600));
-    detail.holds(url, Some((500, 375)));
+    detail.drawn(url, place(800, 600));
+    let natural = (1600, 1200);
+    let held = Held {
+        pixels: (500, 375),
+        natural,
+        most: natural,
+    };
+    detail.holds(url, Some(held));
     assert!(detail.wants(url));
     let (send, woken) = mpsc::channel();
     let wake = Arc::new(move || send.send(()).unwrap());

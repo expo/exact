@@ -2,18 +2,12 @@ package exact.android
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.ClipDescription
 import android.content.ContentResolver
 import android.content.Intent
-import android.net.Uri
-import android.os.Process
-import android.provider.OpenableColumns
-import android.webkit.MimeTypeMap
 import android.widget.Toast
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.util.UUID
 import kotlin.concurrent.thread
 
 internal const val FILE_INPUTS = true
@@ -29,7 +23,6 @@ private const val FILE_FOLDERS = FOLDER != 0
 internal const val PICKED_INPUT = 19
 internal const val PICKED_CHANGE = 20
 internal const val FILE_CANCEL = 48
-internal const val FILE_ERROR = 73
 
 internal class FileInput(
     val generation: Int,
@@ -39,8 +32,7 @@ internal class FileInput(
     val folder: Boolean = false,
 )
 
-// Only products with a file input add this state to the scene.
-open class FileInputHost : SelectHost() {
+open class FileInputHost : DropHost() {
     internal val fileInputs = HashMap<Int, FileInput>()
 }
 
@@ -76,97 +68,14 @@ private fun SceneState.canChoose(id: Int, generation: Int): Boolean {
     return node.generation == generation && !node.isDisabled && !node.inert
 }
 
-/** The files that an `accept` lets a person choose. */
-internal class FileAccept(accept: String) {
-    private val tokens = accept.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-    private val types = tokens.map {
-        if (it.startsWith(".")) MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.substring(1)) else it
-    }
-
-    /** The system picker takes only MIME types. It offers every file when an extension has none. */
-    private val unfiltered = null in types
-
-    fun intent(multiple: Boolean): Intent {
-        val offered = if (unfiltered || "*/*" in types) emptyList() else types.filterNotNull().distinct()
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(offered.singleOrNull() ?: "*/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
-        if (offered.size > 1) intent.putExtra(Intent.EXTRA_MIME_TYPES, offered.toTypedArray())
-        return intent
-    }
-
-    fun takes(name: String, mime: String): Boolean {
-        val type = Intent.normalizeMimeType(mime)
-        return tokens.isEmpty() || tokens.indices.any { i ->
-            val token = tokens[i]
-            (token.startsWith(".") && name.endsWith(token, ignoreCase = true)) ||
-                types[i]?.let { ClipDescription.compareMimeTypes(type, it) } == true
-        }
-    }
-}
-
-/** A provider chooses the name, so this takes the part after any folder, without control characters. */
-internal fun leaf(name: String?): String? {
-    val leaf = name.orEmpty().substringAfterLast('/').filterNot(Char::isISOControl).trim()
-    // Half a surrogate pair cannot reach the session. Encoding replaces it.
-    return if (leaf in setOf("", ".", "..")) null else leaf.encodeToByteArray().decodeToString()
-}
-
-/** A name for the copy that `app:` URLs can hold. The index keeps two files of one name apart. */
-private fun copyName(index: Int, name: String): String {
-    val extension = name.substringAfterLast('.', "").take(16)
-    val stem = name.removeSuffix(".$extension").take(48)
-    val short = if (extension.isEmpty()) stem else "$stem.$extension"
-    return "$index-${short.replace(Regex("[%\\\\]"), "_")}".encodeToByteArray().decodeToString()
-}
-
-private class PickedFiles(val directory: File?, val caption: String, val value: String) {
-    fun discard() {
-        if (directory != null) thread(name = "ExactFiles") { directory.deleteRecursively() }
-    }
-}
-
-internal class PickSource(val uri: Uri, val path: String, val mime: String)
-
-internal fun ContentResolver.displayName(uri: Uri): String? =
-    query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
-        if (row.moveToFirst()) row.getString(0) else null
-    }
-
-private fun ContentResolver.sources(files: List<Uri>, asked: FileRequest): List<PickSource> {
-    // Another app can answer the intent. A file URI could name the app's own files.
-    if (files.any { it.scheme != ContentResolver.SCHEME_CONTENT }) throw IOException("Missing provider")
-    if (FILE_FOLDERS && asked.folder) return folderFiles(files.single(), asked.accept)
-    return files.map { uri ->
-        val name = leaf(displayName(uri)) ?: "file"
-        val mime = getType(uri).orEmpty().ifEmpty { "application/octet-stream" }
-        if (!asked.accept.takes(name, mime)) throw IOException("The input does not take this file")
-        PickSource(uri, name, mime)
-    }
-}
-
-/** Copies every file, or throws and leaves none. [root] is the folder `app:/tmp/picked`. */
-private fun ContentResolver.copyFiles(files: List<PickSource>, root: File): PickedFiles {
-    if (FILE_FOLDERS && files.isEmpty()) return PickedFiles(null, "0 files", "\u0000")
-    val process = "${Process.myPid()}-"
-    // What a process left that Android ended before its window closed.
-    root.listFiles()?.forEach { if (!it.name.startsWith(process)) it.deleteRecursively() }
-    val directory = File(root, process + UUID.randomUUID())
-    try {
-        if (!directory.mkdirs()) throw IOException("Cannot make a folder for the files")
-        val fields = files.flatMapIndexed { index, file ->
-            val copy = File(directory, copyName(index, file.path.substringAfterLast('/')))
-            val input = openInputStream(file.uri) ?: throw IOException("The provider has no file")
-            val size = input.use { from -> copy.outputStream().use { from.copyTo(it) } }
-            listOf("app:/tmp/picked/${directory.name}/${copy.name}", file.path, file.mime, size.toString())
-        }
-        val caption = files.singleOrNull()?.path?.substringAfterLast('/') ?: "${files.size} files"
-        return PickedFiles(directory, caption, fields.joinToString("\u0000"))
-    } catch (failure: Throwable) {
-        directory.deleteRecursively()
-        throw failure
-    }
+private fun FileAccept.intent(multiple: Boolean): Intent {
+    val offered = if (null in types || "*/*" in types) emptyList() else types.filterNotNull().distinct()
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType(offered.singleOrNull() ?: "*/*")
+        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+    if (offered.size > 1) intent.putExtra(Intent.EXTRA_MIME_TYPES, offered.toTypedArray())
+    return intent
 }
 
 internal class FileRequest(
@@ -228,7 +137,15 @@ internal class FilePicker(
         val resolver = activity.applicationContext.contentResolver
         val root = File(activity.cacheDir, "tmp/picked")
         thread(name = "ExactFiles") {
-            val copied = runCatching { resolver.copyFiles(resolver.sources(files, asked), root) }
+            val copied = runCatching {
+                if (FILE_FOLDERS && asked.folder) {
+                    val tree = files.single()
+                    if (tree.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("Missing provider")
+                    val sources = resolver.folderFiles(tree, asked.accept)
+                    if (sources.isEmpty()) PickedFiles(null, "0 files", "\u0000")
+                    else resolver.copySources(sources, root)
+                } else resolver.copyFiles(files, asked.accept, root)
+            }
             activity.runOnUiThread { deliver(asked, copied) }
         }
     }

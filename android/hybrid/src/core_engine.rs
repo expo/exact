@@ -260,6 +260,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "aria-keyshortcuts requires --cfg exact_native --cfg exact_android_shortcuts"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date and time inputs require --cfg exact_native --cfg exact_date_input"
+    } else if !(native && cfg!(exact_android_file_drops)) && exact_core_plan::needs_file_drops(plan)
+    {
+        "file drops require --cfg exact_native --cfg exact_android_file_drops"
     } else if !(native && cfg!(all(exact_file_input, exact_file_cancel, exact_file_error)))
         && exact_core_plan::needs_file_picker(plan)
     {

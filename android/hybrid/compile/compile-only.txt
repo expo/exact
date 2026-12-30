@@ -50,6 +50,7 @@ FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
 FileFoldersStubKt.class
+FileDropsStubKt.class
 FilePickerStubKt.class
 FocusGroupsStubKt.class
 FocusPairsStubKt.class
@@ -109,6 +110,7 @@ ProgressStubKt.class
 PullRefreshStubKt.class
 QueryFoldersStubKt.class
 RefusalsStubKt.class
+ReminderClicksStubKt.class
 RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class

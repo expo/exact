@@ -33,7 +33,7 @@ pub(crate) fn name_sends(file: &mut File) {
     }
 }
 
-/// One refusal for each such `send` that can run on a host other than the web.
+/// Refuse a reachable game request when the target has no host to answer it.
 pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
     if target == "web" {
         return Vec::new();
@@ -52,6 +52,7 @@ fn refused(
     map: Option<&SourceMap>,
     send: &'static str,
 ) -> Vec<CompileError> {
+    let mobile_motion = send == PERMISSION_SEND && matches!(target, "ios" | "android");
     let mut calls = Vec::new();
     for (id, action) in plan.actions.iter().enumerate() {
         let body = plan.code_at(action.body);
@@ -60,30 +61,33 @@ fn refused(
             .collect();
         calls.extend(ops.iter().enumerate().filter_map(|(at, op)| {
             let sends = op.op == Opcode::Send && plan.str(StrId(op.args[1] as u32)) == send;
-            (sends && !skips_command(plan, &ops, at, target))
-                .then_some((ActionsId(id as u32), op.pc))
+            let action = ActionsId(id as u32);
+            if !sends || skips_command(plan, &ops, at, target) {
+                return None;
+            }
+            if mobile_motion && map.is_some_and(|map| map.motion_game(action, op.pc)) {
+                return None;
+            }
+            Some((action, op.pc))
         }));
     }
     if calls.is_empty() {
         return Vec::new();
     }
     let sites = calls.iter().filter_map(|&(id, pc)| map?.command(id, pc));
-    let (id, what) = if send == PERMISSION_SEND {
-        (
-            "permission-target",
-            "does not answer `requestPermission(\"accelerometer\", …)`, which a browser needs before a game can take a shake".into(),
-        )
-    } else {
-        (
-            "model-target",
+    if send == PERMISSION_SEND {
+        let message = if mobile_motion {
+            r#"For `requestPermission("accelerometer", …)`, declare the canvas name under `worlds` in app.json with the game's package."#.to_owned()
+        } else {
             format!(
-                "does not answer `{}` yet: only the web hands a model to a running game",
-                &send[1..]
-            ),
-        )
-    };
+                r#"`{target}` does not answer `requestPermission("accelerometer", …)`. Use the `platform` field of `exactPage()` to call it only on `"web"`, `"ios"` or `"android"`."#
+            )
+        };
+        return refused_at(sites, "permission-target", &message);
+    }
     let message = format!(
-        "`{target}` {what}. Call it only where the `platform` field of `exactPage()` is `\"web\"`."
+        r#"`{target}` does not answer `{}` yet: only the web hands a model to a running game. Call it only where the `platform` field of `exactPage()` is `"web"`."#,
+        &send[1..]
     );
-    refused_at(sites, id, &message)
+    refused_at(sites, "model-target", &message)
 }
