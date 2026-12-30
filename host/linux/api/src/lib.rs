@@ -63,7 +63,7 @@ pub use images::{
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, picture_headers, read_url,
+    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
     request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
