@@ -229,6 +229,9 @@ impl Report<'_> {
                     message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
                 } else if style == StyleId::TextUnderlineOffset {
                     message.push_str(" Remove it from the Windows entry. The underline is where the font puts it.");
+                } else if style == StyleId::AnimationStartTime {
+                    message
+                        .push_str(" Remove `-exact-animation-start-time` from the Windows entry.");
                 } else if style == StyleId::SymbolEffect {
                     message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }

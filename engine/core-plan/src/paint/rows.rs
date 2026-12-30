@@ -190,6 +190,14 @@ impl PaintRows {
             let Value::Number(n) = value else { return None };
             return degrees(*n).map(f32::to_bits);
         }
+        // Every start of a take would add a number to the intern table.
+        if id == crate::vocab::StyleId::AnimationStartTime as u16 {
+            return match value {
+                Value::Number(n) => super::session_ms(*n),
+                Value::Option(None) => Some(u32::MAX),
+                _ => None,
+            };
+        }
         if id == crate::vocab::StyleId::SymbolValue as u16 {
             return match value {
                 Value::Number(n) if (0.0..=1.0).contains(n) => Some(super::symbol_level(*n as f32)),

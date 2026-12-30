@@ -51,7 +51,7 @@ final class MotionHost: NSObject {
     var keys: [String] = []
     var completedSpecs: Set<Int> = []
     var pendingDelayedSpecs: Set<Int> = []
-    // Every spec starts at attachedAt until it resumes from a pause.
+    // Every spec starts at attachedAt, which can be in the future, until it resumes from a pause.
     var specStartTimes: [Int: CFTimeInterval] = [:]
     var pausedTimes: [Int: Double] = [:]
     var committedPose = MotionPose()
@@ -1053,11 +1053,12 @@ final class MotionHost: NSObject {
 
   private func syncKeyframes(_ id: UInt32, on session: SessionView) {
     guard let snapshot = session.snapshot,
-      snapshot.row(id, .keyframeanim) as ExactSceneKeyframeAnim? != nil
+      let row: ExactSceneKeyframeAnim = snapshot.row(id, .keyframeanim)
     else {
       retireKeyframes(id, departing: false, on: session)
       return
     }
+    let startsAt = animationStart(row)
     let wire = stringBytes {
       exact_snapshot_side_text(snapshot.raw, SceneTable.keyframeanim.rawValue, UInt64(id), $0)
     }
@@ -1173,8 +1174,10 @@ final class MotionHost: NSObject {
             Self.sameSpecIgnoringPaused($0, $1)
           })
 
+      // The start is in whole milliseconds, so two readings of one start differ by up to two.
+      let sameStart = startsAt.map { abs($0 - existing.attachedAt) < 0.003 } ?? true
       // A view can gain or lose a sibling paint layer without starting a new entry.
-      if existing.generation == gen, existing.lastViewLayerId == viewLayerId,
+      if sameStart, existing.generation == gen, existing.lastViewLayerId == viewLayerId,
         view != nil || paintUnchanged, sameSpecsModuloPaused, existing.reducedMotion == reduced
       {
         // A list track includes the box's own transform in every sample.
@@ -1241,7 +1244,7 @@ final class MotionHost: NSObject {
             for (idx, newSpec) in enterSpecs.enumerated() {
               let oldSpec = oldSpecs[idx]
               if !oldSpec.paused && newSpec.paused {
-                let elapsed = max(now - (existing.specStartTimes[idx] ?? existing.attachedAt), 0.0)
+                let elapsed = now - (existing.specStartTimes[idx] ?? existing.attachedAt)
                 existing.pausedTimes[idx] = elapsed
                 existing.pendingDelayedSpecs.remove(idx)
                 clearSupersededIfNotOverridden(specIndex: idx, spec: newSpec, in: &existing)
@@ -1253,12 +1256,13 @@ final class MotionHost: NSObject {
                   existing.keys.removeAll { $0.hasPrefix(prefix) }
                 }
               } else if oldSpec.paused && !newSpec.paused {
-                let resumedAt = existing.pausedTimes.removeValue(forKey: idx) ?? 0.0
+                let pausedAt = existing.pausedTimes.removeValue(forKey: idx) ?? 0.0
+                let resumedAt = startsAt.map { now - $0 } ?? pausedAt
                 existing.specStartTimes[idx] = now - resumedAt
                 toAttach.append((idx, resumedAt))
               } else if reattachRunning && !newSpec.paused && !existing.completedSpecs.contains(idx)
               {
-                let elapsed = max(now - (existing.specStartTimes[idx] ?? existing.attachedAt), 0.0)
+                let elapsed = now - (existing.specStartTimes[idx] ?? existing.attachedAt)
                 toAttach.append((idx, elapsed))
               }
             }
@@ -1302,7 +1306,7 @@ final class MotionHost: NSObject {
 
     var state = AnimState(
       generation: gen, parentId: parentId, runToken: nextRunToken,
-      attachedAt: CACurrentMediaTime(), lastWire: wire, enterSpecs: enterSpecs,
+      attachedAt: startsAt ?? CACurrentMediaTime(), lastWire: wire, enterSpecs: enterSpecs,
       exitSpecs: exitSpecs, hasPercentTranslate: hasPct, hasBackgroundTrack: hasBgTrack,
       lastSize: size, lastViewLayerId: viewLayerId, lastPaintLayerId: paintLayerId,
       lastRestingEffect: restEffect, lastRestingBg: restBgPair, lastRestingTransform: resting,
@@ -1319,7 +1323,8 @@ final class MotionHost: NSObject {
       let background = restingBackgroundColor(for: id, view: view, on: session)
       for idx in enterSpecs.indices {
         _ = attach(
-          idx, at: 0, to: &state, layers: layers, backgroundLayer: primaryBg,
+          idx, at: startsAt.map { CACurrentMediaTime() - $0 } ?? 0, to: &state, layers: layers,
+          backgroundLayer: primaryBg,
           basis: rest, background: background)
       }
     }

@@ -376,6 +376,13 @@ pub(super) fn open(
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
     }
+    if node.style.mask.has(StyleId::AnimationStartTime) {
+        let (name, start) = (
+            crate::animation_start::ATTRIBUTE,
+            node.style.animation_start_time,
+        );
+        attrs.push_str(&format!(" {name}=\"{start}\""));
+    }
     if plan.facts.motion.scopes_drags(plan, site) {
         attrs.push_str(" data-exact-scope");
     }

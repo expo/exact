@@ -27,7 +27,8 @@
   },
   "anim_flags": {
     "has_enter": 1,
-    "has_exit": 2
+    "has_exit": 2,
+    "has_start": 4
   },
   "entry_flags": {
     "infinite": 1,

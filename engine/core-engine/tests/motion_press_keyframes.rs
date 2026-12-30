@@ -218,7 +218,9 @@ mod native_projection {
     use super::compile;
     use exact_core_engine::{CoreEngine, HostInputs};
     use exact_core_plan::StyleColumn;
-    use exact_engine_api::{Answered, Engine, Event, Question, StyledPlatform, Verdict, Viewport};
+    use exact_engine_api::{
+        Answered, Deadlines, Engine, Event, Question, StyledPlatform, Verdict, Viewport,
+    };
     use exact_scene::{
         motion::{anim_flag, press_flag},
         Acknowledgement, KeyframeAnim, Metrics, PressFeedback, Snapshot,
@@ -718,6 +720,75 @@ component App:
         assert_eq!(source.name, card.consumer);
         assert_eq!(source.name, child.consumer);
         assert_eq!((card.percent_mask, child.percent_mask), (75, 111));
+    }
+
+    #[test]
+    fn a_start_time_reaches_the_host_and_leaves_the_session_idle() {
+        // Later than 2^32 ms, where the row wraps and an f32 would lose half a second.
+        let plan = compile(
+            r#"type Note = { at: number }
+keyframes pass:
+  from translate="200px 0px"
+  to translate="-200px 0px"
+component App:
+  state start: number? = none
+  state notes = [Note(at=1000), Note(at=60000)]
+  action play:
+    start = some(4294968296.25)
+  action before:
+    start = some(-500)
+  action stop:
+    start = none
+  view:
+    column:
+      button "Play" press=play testId="play"
+      button "Before" press=before testId="before"
+      button "Stop" press=stop testId="stop"
+      box testId="fixed" animation="pass 2s linear both" -exact-animation-start-time=250
+      box testId="still" -exact-animation-start-time=start
+      for note in notes key=note.at:
+        box testId=`note-${note.at}` animation="pass 2s linear both" -exact-animation-start-time=(start == none ? none : some((start ?? 0) + note.at - 1000))
+"#,
+        );
+        let admission = exact_core_link::admit_ios(&plan, false).unwrap();
+        assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+        let host = HostInputs {
+            viewport: exact_engine_api::DEFAULT_VIEWPORT,
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Ios,
+        };
+        let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+        let mut snapshot = Snapshot::default();
+        engine.open("/").unwrap();
+        apply_next(&mut engine, &mut snapshot);
+        let boxes = ["fixed", "note-1000", "note-60000"].map(|id| find_by_test_id(&mut engine, id));
+        let still = find_by_test_id(&mut engine, "still");
+        let timed = anim_flag::HAS_ENTER | anim_flag::HAS_START;
+        let at = |start| (timed, start);
+        let unset = (anim_flag::HAS_ENTER, 0);
+        for (press, notes) in [
+            (None, [unset; 2]),
+            (Some("play"), [at(1000), at(60_000)]),
+            (Some("before"), [at(500_u32.wrapping_neg()), at(58_500)]),
+            (Some("stop"), [unset; 2]),
+        ] {
+            if let Some(press) = press {
+                let node = find_by_test_id(&mut engine, press);
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                apply_next(&mut engine, &mut snapshot);
+            }
+            let rows = boxes.map(|node| {
+                let (row, _) = snapshot.row::<KeyframeAnim>(node).unwrap();
+                (row.flags, row.start)
+            });
+            assert_eq!(rows, [at(250), notes[0], notes[1]], "{press:?}");
+            // A start without an animation asks the host for nothing.
+            assert!(snapshot.row::<KeyframeAnim>(still).is_none());
+            // The host moves the notes, so the session arms no turn for them.
+            assert!(engine.armed_deadline().is_none(), "{press:?}");
+            assert!(engine.take_revision().unwrap().is_none(), "{press:?}");
+        }
     }
 
     #[test]

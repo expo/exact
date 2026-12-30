@@ -309,6 +309,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::VectorMetric(i), V::Points(n)) => format!("vector_metric({i},{n})"),
                         (F::Opacity, V::Opacity(bits)) => format!("opacity({bits})"),
                         (F::SymbolValue, V::Fit(i)) => format!("symbol_value({i})"),
+                        (F::AnimationStart, V::Fit(ms)) => format!("animation_start({ms})"),
                         (F::SymbolEffect, V::Fit(i)) => format!("symbol_replace({i})"),
                         (F::SymbolRendering, V::Fit(i)) => format!("symbol_rendering({i})"),
                         (F::SymbolScale, V::Fit(i)) => format!("symbol_scale({i})"),
@@ -673,8 +674,11 @@ pub(super) fn style_entries<const EMIT: bool>(
                     bound_paint = true;
                     open_paint = true;
                     root_paint |= matches!(field, Some(F::Corner(_)));
-                    // The mounted row holds angles and symbol levels directly.
-                    open_scalar |= !matches!(id, StyleId::Rotate | StyleId::SymbolValue);
+                    // The mounted row holds angles, symbol levels and start times directly.
+                    open_scalar |= !matches!(
+                        id,
+                        StyleId::Rotate | StyleId::SymbolValue | StyleId::AnimationStartTime
+                    );
                 } else if paint {
                     paint_gaps.push((COMPUTED, AdmissionSite::Binding(binding)));
                 } else if operand.is_some_and(exact_core_plan::open_style_supported) {

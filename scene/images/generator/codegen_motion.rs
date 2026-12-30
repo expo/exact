@@ -19,6 +19,7 @@ struct MotionSpec {
     press_follows_controls: u32,
     anim_has_enter: u32,
     anim_has_exit: u32,
+    anim_has_start: u32,
     entry_infinite: u8,
     transforms: u8,
     max_samples: usize,
@@ -124,6 +125,7 @@ fn parse_spec(table: &Value) -> MotionSpec {
         press_follows_controls: table["press_flags"]["follows_controls"].as_u64().unwrap() as u32,
         anim_has_enter: table["anim_flags"]["has_enter"].as_u64().unwrap() as u32,
         anim_has_exit: table["anim_flags"]["has_exit"].as_u64().unwrap() as u32,
+        anim_has_start: table["anim_flags"]["has_start"].as_u64().unwrap() as u32,
         entry_infinite: table["entry_flags"]["infinite"].as_u64().unwrap() as u8,
         transforms: table["entry_flags"]["transforms"].as_u64().unwrap() as u8,
         max_samples: table["max_transform_samples"].as_u64().unwrap() as usize,
@@ -193,6 +195,7 @@ pub mod press_flag {{
 pub mod anim_flag {{
     pub const HAS_ENTER: u32 = {anim_has_enter};
     pub const HAS_EXIT: u32 = {anim_has_exit};
+    pub const HAS_START: u32 = {anim_has_start};
 }}
 
 /// Whether the scene can carry the EXKA payload.
@@ -881,6 +884,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
         press_follows_controls = s.press_follows_controls,
         anim_has_enter = s.anim_has_enter,
         anim_has_exit = s.anim_has_exit,
+        anim_has_start = s.anim_has_start,
         entry_infinite = s.entry_infinite,
         transforms = s.transforms,
         max_samples = s.max_samples,
@@ -988,6 +992,7 @@ enum MotionPressFlag {{
 enum MotionAnimFlag {{
   static let hasEnter: UInt32 = {anim_has_enter}
   static let hasExit: UInt32 = {anim_has_exit}
+  static let hasStart: UInt32 = {anim_has_start}
 }}
 
 enum MotionEasingSpec: Equatable {{
@@ -1309,6 +1314,7 @@ enum MotionWire {{
         press_follows_controls = s.press_follows_controls,
         anim_has_enter = s.anim_has_enter,
         anim_has_exit = s.anim_has_exit,
+        anim_has_start = s.anim_has_start,
         entry_infinite = s.entry_infinite,
         entry_paused = s.entry_paused,
         timeline_version = s.timeline_version,

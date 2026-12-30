@@ -102,7 +102,10 @@ struct ExactScenePressFeedback {
 struct ExactSceneKeyframeAnim {
   var node: UInt32
   var flags: UInt32
+  var start: UInt32 = 0
 }
+
+func hostNow() -> Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000 }
 
 struct ExactSceneRemoval {
   var key: UInt64

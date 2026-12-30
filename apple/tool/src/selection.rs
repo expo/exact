@@ -1213,6 +1213,10 @@ pub fn symbol_value(plan: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::SymbolValue))
 }
 
+pub fn animation_start(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::AnimationStartTime)
+}
+
 pub fn symbol_scale(plan: &Plan) -> bool {
     selects_style(plan, |style| style == StyleId::SymbolScale)
 }

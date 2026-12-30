@@ -765,6 +765,9 @@ fn parse_row(
         (F::SymbolValue, RowValue::Number(n)) => Some(PaintOp::symbol_value(
             exact_core_plan::paint::symbol_level(n as f32),
         )),
+        (F::AnimationStart, RowValue::Number(n)) => Some(PaintOp::animation_start(
+            exact_core_plan::paint::session_ms(n)?,
+        )),
         (F::SymbolEffect, RowValue::Enum("replace")) => Some(PaintOp::symbol_replace(1)),
         (F::SymbolEffect, RowValue::Enum("none")) => Some(PaintOp::symbol_replace(0)),
         (F::SymbolRendering, RowValue::Enum(_)) => {

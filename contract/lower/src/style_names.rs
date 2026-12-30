@@ -281,6 +281,8 @@ define_style_names! {
     ("-exact-drag-timeline", "exact LLP 1057.003", AttrTarget::Styles(&[StyleId::DragTimeline])),
     ("animation-timeline", "css CSS Scroll Animations 1", AttrTarget::Styles(&[StyleId::AnimationTimeline])),
     ("animation-range", "css CSS Scroll Animations 1", AttrTarget::Styles(&[StyleId::AnimationRange])),
+    // @ref LLP 1055.003 D1 — Web Animations' `startTime`, on the clock of `performanceNow()`.
+    ("-exact-animation-start-time", "exact LLP 1055.003", AttrTarget::Styles(&[StyleId::AnimationStartTime])),
     // @ref LLP 1055 D13 — when a list row's animations start.
     ("-exact-animation-trigger", "exact LLP 1055", AttrTarget::Styles(&[StyleId::AnimationTrigger])),
     // @ref LLP 1057.003 D4 — CSS `timeline-scope`.

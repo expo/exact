@@ -168,6 +168,7 @@ pub(crate) fn has_colour(field: F) -> bool {
         | F::ExitAnimation
         | F::AnimationTimeline
         | F::AnimationRange
+        | F::AnimationStart
         | F::TimelineScope
         | F::ScrollTimelineName
         | F::ScrollTimelineAxis

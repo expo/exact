@@ -800,6 +800,36 @@ fn gestures_select_measurement_and_feedback_independently() {
 }
 
 #[test]
+fn only_a_start_time_links_the_clock_of_animations() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    for (style, reloadable, expected) in [
+        ("", false, false),
+        (" -exact-animation-start-time=500", false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "keyframes fade:\n  from opacity=0\ncomponent App:\n  view:\n    box animation=\"fade 1s\"{style}\n"
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        let hooks = select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        assert!(hooks.motion);
+        assert_eq!(hooks.animation_start, expected);
+        let linked = |path: &std::path::PathBuf| path.ends_with("AnimationStart.swift");
+        assert_eq!(sources.iter().any(linked), expected);
+    }
+}
+
+#[test]
 fn only_a_shared_background_links_descendant_tracking() {
     use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
     for (state, reloadable, expected) in [

@@ -120,7 +120,13 @@ impl PaintRows {
                     let filters = self.filters.get();
                     choice.and_then(|at| filters?.ops.get(at))
                 }
-                Source::Dynamic(field) if field == StyleId::Rotate as u16 => None,
+                Source::Dynamic(field)
+                    if [StyleId::Rotate, StyleId::AnimationStartTime]
+                        .iter()
+                        .any(|&own| field == own as u16) =>
+                {
+                    None
+                }
                 Source::Dynamic(field) => {
                     let choice = properties.style_choice(field);
                     choice.and_then(|at| self.dynamic_ops.get(at))

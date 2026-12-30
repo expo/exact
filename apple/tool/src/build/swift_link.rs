@@ -628,6 +628,8 @@ pub(super) fn select_opt_in_hosts(
         sources.group("motion", &tracks);
         hooks.shared_press = reloadable || plan.looks.iter().any(|look| look.follows_controls());
         sources.swift(hooks.shared_press, "motion/SharedPress");
+        hooks.animation_start = reloadable || selection::animation_start(plan);
+        sources.swift(hooks.animation_start, "motion/AnimationStart");
         let (named, view) = if reloadable {
             (true, true)
         } else if animations {

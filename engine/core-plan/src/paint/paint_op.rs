@@ -20,6 +20,7 @@ impl PaintOp {
     scalar!(symbol_rendering, SymbolRendering, Fit, identity);
     scalar!(symbol_scale, SymbolScale, Fit, identity);
     scalar!(symbol_value, SymbolValue, Fit, identity);
+    scalar!(animation_start, AnimationStart, Fit, Some);
     scalar!(symbol_replace, SymbolEffect, Fit, |n| n != 0);
     scalar!(press_haptic, PressHaptic, Fit, identity);
     #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]

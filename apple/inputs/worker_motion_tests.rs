@@ -173,3 +173,50 @@ fn interleaved_wheels_replace_only_the_identity_at_the_reused_sequence() {
         post(b, shown) && replaced
     });
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_start_time_of_the_session_reaches_the_host_as_uptime() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  state start: number? = none
+  action play:
+    start = some(performanceNow() - 100)
+  view:
+    button "Play" press=play animation="fade 1s linear both" -exact-animation-start-time=start
+"#;
+    // The verifier's engine admits what iOS does.
+    let worker = WorkerSession::start(
+        move |_| {
+            let (plan, map) =
+                contract::compile_path_source_mapped("app.contract".as_ref(), source)
+                    .map_err(|e| e.to_string())?;
+            let app = exact_core_engine::Compiled::mapped(plan, &map, ".")?;
+            CoreEngine::compiled_for_verification(&app, 7)
+        },
+        true,
+        700.,
+    );
+    unsafe {
+        let raw = Box::into_raw(Box::new(worker)).cast();
+        assert!(exact_worker_live_clock(raw, test_fixed_uptime));
+        let wake = attach_wake(raw);
+        let first = wait_revision(raw, &wake);
+        assert_eq!(first.keyframe_anims[0].start, 0);
+        let button = first
+            .nodes
+            .iter()
+            .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        let target = Target::new(first.header.revision, button.node, button.generation);
+        let mut queued = false;
+        assert!(exact_worker_press(raw, &target, ptr::null(), &mut queued) && queued);
+        let played = wait_revision(raw, &wake);
+        let start = f64::from(played.keyframe_anims[0].start);
+        let wanted = (test_fixed_uptime() - 100.) % 2_f64.powi(32);
+        assert!((start - wanted).abs() <= 2., "{start} is not {wanted}");
+        exact_worker_free(raw);
+    }
+}

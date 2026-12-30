@@ -602,7 +602,15 @@ impl<E: Engine> SessionState<E> {
 
     pub fn take(&mut self) -> Option<Revision> {
         match self.engine().and_then(Engine::take_revision) {
+            #[cfg(not(exact_native))]
             Ok(r) => r,
+            #[cfg(exact_native)]
+            Ok(mut r) => {
+                if let Some(r) = &mut r {
+                    start_on_uptime(r, self.uptime_at_zero());
+                }
+                r
+            }
             Err(e) => {
                 self.error = e;
                 None
@@ -616,6 +624,20 @@ impl<E: Engine> SessionState<E> {
             v => Err(format!("post {v:?}; retry input when the queue has room")),
         });
         self.record(r)
+    }
+}
+
+/// Move the start times of keyframe animations from the clock of `performanceNow()` to the uptime
+/// that the presenter reads, whose value at the session's zero is `origin`.
+#[cfg(exact_native)]
+pub fn start_on_uptime(revision: &mut Revision, origin: f64) {
+    use exact_scene::motion::{anim_flag::HAS_START, KEYFRAME_WIRE};
+    if KEYFRAME_WIRE {
+        for row in &mut revision.keyframe_anims {
+            if row.flags & HAS_START != 0 {
+                row.start = row.start.wrapping_add(origin as u64 as u32);
+            }
+        }
     }
 }
 

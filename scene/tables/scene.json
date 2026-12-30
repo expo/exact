@@ -4557,8 +4557,12 @@
           "u32",
           [
             0,
-            3
+            7
           ]
+        ],
+        [
+          "start",
+          "u32"
         ],
         [
           "wire",
@@ -4571,7 +4575,8 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_enter, bit 1 has_exit. Base64 EXKA carries keyframes in v1 and adds a timeline in v2."
+        "flags": "bit 0 has_enter, bit 1 has_exit, bit 2 has_start. Base64 EXKA carries keyframes in v1 and adds a timeline in v2.",
+        "start": "With has_start, when the enter animations start, in milliseconds that wrap at 2^32. The engine writes the clock of `performanceNow()`. The Apple session turns it into the clock of the device before the host reads the row."
       }
     },
     {
@@ -7155,6 +7160,7 @@
     "animation_timeline": "keyframe_anim",
     "animation_range": "keyframe_anim",
     "animation": "keyframe_anim",
+    "animation_start_time": "keyframe_anim",
     "exit_animation": "keyframe_anim"
   },
   "appearance_sources": {

@@ -1285,6 +1285,7 @@ func runProbe() {{
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
   {axis_scale_checks}
   checkContrastBackground(session, snap, r4ElapsedOpBgWire)
+  checkAnimationStart(session, snap, pauseToggleRunningWire, pauseTogglePausedWire)
   checkNamedChild(session, snap)
   checkSharedBackground(session, snap)
 
@@ -1404,6 +1405,14 @@ MainActor.assumeIsolated {{ runProbe() }}
             shadows.to_str().unwrap(),
             motion_keyframes.to_str().unwrap(),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/SharedPress.swift"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../motion/AnimationStart.swift"
+            ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/motion_ios/StartTimes.swift"
+            ),
             repo_root()
                 .join("apple/motion/GroupedMotion.swift")
                 .to_str()

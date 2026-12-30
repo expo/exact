@@ -312,7 +312,7 @@ component App:
 - On Android, keep text fields, `select` menus, checkboxes, switches, sliders, date and time pickers (including `datetime-local`), file inputs, native views, videos and iframes outside a box that animates a `transform` list. Even one choice of `animation` that moves them this way fails `exact check android` (`host.android.animation.transform`). A `button` or `progress` can be inside. If you omit the first or last stop, the list starts or ends at the box’s resting `transform`.
 - On Android, `rotate` and `scale` keyframes share the list's `transform-origin` when the box has a list at rest or in every choice of `animation`. You can also animate `translate` on that box. A choice of `"none"` supplies no list, and neither does a `transform` that Exact splits into individual properties. Without a list to carry the origin, use `transform-origin` for `scale` alone. Put `rotate` or `translate` keyframes and `translate` transitions on a surrounding box.
 - On iOS, `animation="spinStep 900ms steps(9) infinite"` with `from rotate=0` and `to rotate=360` holds each angle for 100 ms. It starts at 0°, jumps to 40° at 100 ms and starts over at 900 ms. The default is `jump-end` (`end`). Use `jump-start` (`start`) for a jump at the beginning, `jump-both` for both ends or `jump-none` for neither. Native keyframes take 1 to 1,024 steps, with at least 2 for `jump-none`.
-- A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
+- A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host. On iOS and the web, give each row [a start time](#start-with-a-sound) instead.
 - Android plays `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
 - macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
@@ -342,6 +342,47 @@ component App:
 ```
 
 Write a duration, such as `1s`, even though the scroll position sets the pace. Without one the animation has no length, so the text shows its final position and never moves.
+
+### Start with a sound
+
+On iOS and the web, `-exact-animation-start-time` starts the animations of an element at a time of `performanceNow()`, in milliseconds. In this take, each note reaches the line in the middle at its own time:
+
+```contract
+type Note = { atMs: number, name: string }
+
+keyframes pass:
+  from translate="160px 0px"
+  to translate="-160px 0px"
+
+component Take:
+  state start: number? = none
+  state notes = [Note(atMs=1000, name="C"), Note(atMs=2000, name="E"), Note(atMs=3000, name="G")]
+  action play:
+    start = some(performanceNow())
+  view:
+    column padding=16 gap=12:
+      button "Play" press=play
+      view position="relative" width=320 height=40 overflow="hidden":
+        view position="absolute" left=159 width=2 height=40 background-color="AccentColor"
+        match start:
+          some(at):
+            for note in notes key=note.atMs:
+              text note.name position="absolute" left=150 width="1.25rem" text-align="center" animation="pass 2s linear both" -exact-animation-start-time=(at + note.atMs - 1000)
+          none:
+            text "Ready"
+```
+
+A note is halfway through its two seconds when it reaches the line, so its animation starts one second before its time.
+
+- A start in the past begins part way through. A note that mounts late, such as a row that scrolls into view, is where it would have been.
+- A start in the future waits. Until then the note shows its first keyframe with a fill of `both` or `backwards`, and its own style otherwise.
+- A new start plays the animations again from there. Without a value, or with `none`, they start when the element appears. An `animation-delay` counts from the start.
+- An animation that was paused with `animation-play-state` catches up with the clock when it goes on.
+- Loops with the same start stay in step, whenever they appear.
+- The clock of `playSound(at=)` is the same one. For a backing track from the audio module, [convert its start](../../@main/modules/AUTHORING.md#schedule-short-sounds) first.
+- The browser or Core Animation moves the note, so the app does no work for each frame.
+- With Reduce Motion on, iOS finishes the animation at once. On the web, turn it off as [`Progress`](#follow-one-scroller-or-one-element) does.
+- Android, macOS, Linux and Windows refuse it. On the first three, put the element under an `if` that becomes true when its animation should start.
 
 ### Follow one scroller or one element
 

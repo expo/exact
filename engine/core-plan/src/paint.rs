@@ -82,6 +82,12 @@ pub fn rotates(b: &BindingsRow) -> bool {
         && (b.id == StyleId::Rotate as u16 || b.id == StyleId::RotateAxis as u16)
 }
 
+/// A time of the session clock in milliseconds that wrap at 2^32, so a session of any age keeps
+/// them whole. Two times less than 24 days apart still compare. `u32::MAX` marks a cleared style.
+pub fn session_ms(at: f64) -> Option<u32> {
+    at.is_finite().then(|| (at as i64 as u32).min(u32::MAX - 1))
+}
+
 pub fn symbol_level(value: f32) -> u32 {
     if value < 0. {
         0
@@ -291,6 +297,8 @@ pub struct PaintInputs<'a> {
     pub press_owner: Option<u32>,
     /// Enter and exit tracks borrow the selected operation, including dynamic choices.
     pub animations: [&'a [AnimEntry]; 2],
+    /// When the enter tracks start, as [`session_ms`].
+    pub animation_start: Option<u32>,
     pub timeline: TimelineInputs<'a>,
     pub scroll_edge_effect: u16,
     pub scroll_edge_hidden: u8,
@@ -914,6 +922,12 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             }
             Source::Dynamic(o) if DYNAMIC && o == crate::vocab::StyleId::SymbolValue as u16 => {
                 out.symbol_value = props.style_choice(o).unwrap_or_default();
+                continue;
+            }
+            Source::Dynamic(o)
+                if DYNAMIC && o == crate::vocab::StyleId::AnimationStartTime as u16 =>
+            {
+                out.animation_start = props.style_choice(o).filter(|&ms| ms != u32::MAX);
                 continue;
             }
             Source::Dynamic(o) if DYNAMIC && o == crate::vocab::StyleId::Rotate as u16 => {

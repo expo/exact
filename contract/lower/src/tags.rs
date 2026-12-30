@@ -1115,6 +1115,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         // LLP 1081 D2: the names Exact invents are spelled `-exact-`.
         "tint-color" => "-exact-tint-color",
         "exit-animation" => "-exact-exit-animation",
+        "animation-start-time" => "-exact-animation-start-time",
         "layout-transition" => "-exact-layout-transition",
         "-exact-press-scale" | "press-scale" => ":active scale",
         "symbol-rendering" => "-exact-symbol-rendering",

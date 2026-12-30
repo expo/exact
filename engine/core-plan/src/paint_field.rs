@@ -93,6 +93,7 @@ paint_fields! {
     "exit_animation" => ExitAnimation(closed),
     "animation_timeline" => AnimationTimeline(closed),
     "animation_range" => AnimationRange(closed),
+    "animation_start_time" => AnimationStart(open),
     "timeline_scope" => TimelineScope(closed),
     "scroll_timeline_name" => ScrollTimelineName(closed),
     "scroll_timeline_axis" => ScrollTimelineAxis(closed),
