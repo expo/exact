@@ -371,13 +371,6 @@ mod tests {
         }
     }
 
-    fn value(answer: &AnswerValue) -> exact_plan::Value {
-        let AnswerValue::Bytes(bytes) = answer else {
-            panic!("expected a value, got a table")
-        };
-        exact_plan::Value::from_bytes(bytes).unwrap()
-    }
-
     #[test]
     fn two_hundred_requests_are_all_in_flight_at_once_on_one_client_and_closed_with_opening() {
         let pool = Arc::new(MockPoolState::default());
@@ -417,18 +410,18 @@ mod tests {
                                     ok += 1;
                                 }
                             }
-                            Ok(exact_app::__private::Value::Number(ok as f64).into())
+                            Ok(exact_app::__private::Value::Number(ok as f64))
                         }
                         "big" => {
                             let reply = exact_app::http::get("https://api.example.test/big")
                                 .no_timeout()
                                 .send()
                                 .await?;
-                            Ok(exact_app::__private::Value::Number(reply.body.len() as f64).into())
+                            Ok(exact_app::__private::Value::Number(reply.body.len() as f64))
                         }
                         "reopen" => {
                             exact_app::reopen();
-                            Ok(exact_app::__private::Value::Unit.into())
+                            Ok(exact_app::__private::Value::Unit)
                         }
                         _ => Err(exact_app::Error::code("E_UNKNOWN", source)),
                     }
@@ -489,7 +482,10 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        assert_eq!(value(&ans), exact_plan::Value::Number(200.0));
+        assert_eq!(
+            exact_plan::Value::from_bytes(&ans).unwrap(),
+            exact_plan::Value::Number(200.0)
+        );
 
         // Reply larger than 16 MiB succeeds on native hosts.
         let (tx2, rx2) = mpsc::channel();
@@ -518,7 +514,10 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        assert_eq!(value(&ans), exact_plan::Value::Number(big_size as f64));
+        assert_eq!(
+            exact_plan::Value::from_bytes(&ans).unwrap(),
+            exact_plan::Value::Number(big_size as f64)
+        );
 
         // Reopening closes opening 1's client.
         let (tx3, rx3) = mpsc::channel();
@@ -610,7 +609,7 @@ mod tests {
                             let _ = exact_app::http::get("https://a.example.test/fg")
                                 .send()
                                 .await?;
-                            Ok(exact_app::__private::Value::Unit.into())
+                            Ok(exact_app::__private::Value::Unit)
                         }
                         _ => Err(exact_app::Error::code("E_UNKNOWN", source)),
                     }
@@ -689,7 +688,10 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        assert_eq!(value(&ans), exact_plan::Value::str("arrived"));
+        assert_eq!(
+            exact_plan::Value::from_bytes(&ans).unwrap(),
+            exact_plan::Value::str("arrived")
+        );
 
         // 2. Redirect to an ungranted origin fails with outside_grant without starting hop 2.
         let (tx, rx) = mpsc::channel();
@@ -711,7 +713,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        let val = value(&ans);
+        let val = exact_plan::Value::from_bytes(&ans).unwrap();
         assert!(
             val.text().starts_with("E_NETWORK:") && val.text().contains("outside grants"),
             "unexpected error: {}",
@@ -739,7 +741,7 @@ mod tests {
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap()
                 .unwrap();
-            let val = value(&ans);
+            let val = exact_plan::Value::from_bytes(&ans).unwrap();
             assert!(
                 val.text().starts_with("E_NETWORK:") && val.text().contains("outside grants"),
                 "failed for {bad}: {}",

@@ -38,6 +38,33 @@ final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDelegate, 
     }
   }
 
+  func selects(_ range: NSRange) -> Bool {
+    guard isFirstResponder else { return false }
+    if #available(iOS 26, *) { return selectedRanges == [range] }
+    return selectedRange == range
+  }
+
+  func textViewDidChangeSelection(_ textView: UITextView) {
+    owner?.selectionVersion &+= 1
+  }
+
+  @available(iOS 26, *)
+  func textView(
+    _ view: UITextView, editMenuForTextInRanges ranges: [NSValue], suggestedActions: [UIMenuElement]
+  ) -> UIMenu? {
+    guard ranges.count == 1 else { return nil }
+    return textView(
+      view, editMenuForTextIn: ranges[0].rangeValue, suggestedActions: suggestedActions)
+  }
+
+  func textView(
+    _ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
+  ) -> UIMenu? {
+    guard let owner, let choose = owner.readingAction(range) else { return nil }
+    let action = UIAction(title: owner.editReadingTitle) { _ in choose() }
+    return UIMenu(children: suggestedActions + [action])
+  }
+
   func setReturnKey(_ key: ReadingReturnKey) {
     let type: UIReturnKeyType = key == .next ? .next : .default
     guard returnKey != key || returnKeyType != type else { return }

@@ -52,8 +52,8 @@ import AppKit
     lists.removeAll()
   }
 
-  func updateFocus() {
-    for column in columns.values { column.updateFocus() }
+  func updateFocus(_ focused: UInt32? = nil) {
+    for (id, column) in columns { column.updateFocus(id == focused) }
   }
 
   func column(_ scroll: UInt32) -> MacSidebarColumn? { columns[scroll] }
@@ -140,7 +140,13 @@ import AppKit
   private var backing: MacSidebarBacking?
   private let plate = MacSidebarPlate(.selection)
 
-  fileprivate func updateFocus() { plate.update() }
+  private var prefix = ""
+  private var typedAt: TimeInterval = 0
+
+  fileprivate func updateFocus(_ focused: Bool) {
+    plate.update()
+    if !focused { prefix = "" }
+  }
 
   fileprivate func clear() {
     backing?.removeFromSuperview()
@@ -207,8 +213,31 @@ import AppKit
     if plate.frame != row.frame { plate.frame = row.frame }
   }
 
-  /// Presses the row above or below, or the first or last one. Returns the view to bring in sight.
-  func move(_ host: SessionView, up: Bool, toEnd: Bool, at time: TimeInterval) -> NSView? {
+  func typedText(_ event: NSEvent) -> String? {
+    guard event.specialKey == nil, event.modifierFlags.isDisjoint(with: [.command, .control]),
+      let text = event.characters, !text.isEmpty,
+      text.rangeOfCharacter(from: .controlCharacters) == nil
+    else { return nil }
+    if event.timestamp - typedAt > 1 { prefix = "" }
+    if prefix.isEmpty && text.first?.isWhitespace == true { return nil }
+    return text
+  }
+
+  private func matches(_ scene: Snapshot, _ id: UInt32) -> Bool {
+    // The accessible name can include the count or replace the visible title.
+    for child in scene.subtree([id]) {
+      let title = scene.text(child)
+      if title.isEmpty { continue }
+      return title.range(
+        of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive], locale: .current
+      ) != nil
+    }
+    return false
+  }
+
+  func move(_ host: SessionView, event: NSEvent, text: String?) -> NSView? {
+    let time = event.timestamp
+    let up = event.specialKey == .upArrow
     guard let scene = host.snapshot else { return nil }
     // A refused visit brings no revision. A table would not wait for one either.
     if let last = pressed, time - last.time > 1 { pressed = nil }
@@ -218,13 +247,19 @@ import AppKit
     }
     let from = pressed?.row ?? selected
     var target = up ? open.last : open.first
-    if toEnd {
+    if text == nil { prefix = "" }
+    if let text {
+      prefix += text
+      typedAt = time
+      target = open.first { matches(scene, $0) }
+    } else if event.modifierFlags.contains(.option) {
       target = up ? open.first : open.last
     } else if let from, let at = open.firstIndex(of: from) {
       let next = at + (up ? -1 : 1)
       target = open.indices.contains(next) ? open[next] : nil
     }
-    guard let target, target != from, let view = host.views[target] else { return nil }
+    guard let target, let view = host.views[target] else { return nil }
+    if target == from { return text == nil ? nil : view }
     pressed = (target, time)
     _ = host.performAccessiblePress(target)
     return view
@@ -312,5 +347,5 @@ private final class MacSidebarPlate: MacSidebarBacking {
 @inline(__always) func isMacSidebarBacking(_ view: NSView) -> Bool { view is MacSidebarBacking }
 
 @MainActor func syncMacSidebarFocus(_ window: ExactWindow) {
-  window.sessionView?.sidebarLists.updateFocus()
+  window.sessionView?.sidebarLists.updateFocus(macListKeyNode(window.firstResponder))
 }
