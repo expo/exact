@@ -81,23 +81,27 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         let out = check(host, "webkitdirectory=false");
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    for (attribute, message) in [
-        ("webkitdirectory=true", "cannot choose a folder"),
-        ("accept=kinds", "cannot read a computed `accept`"),
-    ] {
-        for host in ["linux", "ios", "macos"] {
+    for host in ["linux", "ios", "macos", "android", "windows"] {
+        for (attribute, message) in [
+            (
+                "webkitdirectory=true",
+                "cannot choose a folder in a file input. On Android",
+            ),
+            (
+                "accept=kinds",
+                "cannot read a computed `accept` in a file input. Remove the file input",
+            ),
+        ] {
             let out = check(host, attribute);
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-        }
-        for host in ["android", "windows"] {
-            let out = check(host, attribute);
-            // Windows has no file input to fall back to.
-            let message = format!("{message} in a file input. On Android");
-            assert!(
-                out.findings.iter().any(|f| f.message.contains(&message)),
-                "{host}: {:?}",
-                out.findings
-            );
+            if host == "windows" || (host == "android" && attribute == "webkitdirectory=true") {
+                assert!(
+                    out.findings.iter().any(|f| f.message.contains(message)),
+                    "{host}: {:?}",
+                    out.findings
+                );
+            } else {
+                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+            }
         }
     }
 }
@@ -1063,7 +1067,12 @@ fn windows_links_the_reader_and_names_unserved_grants() {
         "{:?}",
         pack.findings
     );
-    for grant in ["secret.keep reader.token", "fs.read app:/data/"] {
+    for (grant, allowed) in [
+        ("secret.keep reader.token", true),
+        ("fs.read app:/data/", true),
+        ("secret.keep reader.token\nfs.read app:/data", true),
+        ("fs.read app:/outside", false),
+    ] {
         let source = format!("impl DataSource for Queries {{\n    fn grants(&self) -> &str {{\n        {grant:?}\n    }}\n}}\n");
         let mut files = files.clone();
         files
@@ -1071,6 +1080,11 @@ fn windows_links_the_reader_and_names_unserved_grants() {
             .find(|(path, _)| *path == "data/src/lib.rs")
             .unwrap()
             .1 = source.as_bytes();
+        if allowed {
+            let (answer, _) = run("exact check windows", &files);
+            assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
+            continue;
+        }
         let manifest = br#"{"start_url":"/missing","app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}}}"#;
         files
             .iter_mut()

@@ -718,12 +718,13 @@ component Files(kinds: string, zip: bool):
         )
     };
     let dir = TempDir::new("composed-accept");
-    // Android checks the same list in the source and in a saved plan.
+    // Windows refuses computed lists in both the source and a saved plan.
     let refused = |source: &str| {
         let input = dir.write("app.contract", source);
         let (plan, map) = contract::compile_path_mapped(&input).unwrap();
         [Some(&map), None].map(|map| {
-            let errors = contract::check_plan_target(&plan, "android", map, &input).err();
+            contract::check_plan_target(&plan, "android", map, &input).unwrap();
+            let errors = contract::check_plan_target(&plan, "windows", map, &input).err();
             let errors = errors.unwrap_or_default();
             assert!(
                 errors

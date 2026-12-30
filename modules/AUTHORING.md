@@ -1344,7 +1344,7 @@ component App:
 ```
 
 Run `exact check ios --strict` and
-[build and install both apps](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#an-apple-watch-app).
+[build and install both apps](https://exact.expo.dev/docs/reference/app-json/system-integration#an-apple-watch-app).
 Use a standalone iPhone app and its paired companion on an arm64 watch running
 watchOS 26 or later. Simulators can run the views. Check authorization and
 sensor readings on a physical pair with HealthKit in the watch profile.
@@ -3475,7 +3475,7 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
 
-The product that [`host.ios.widgetBundle`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+The product that [`host.ios.widgetBundle`](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget
 a product without one.
 
@@ -3973,7 +3973,7 @@ and the entry to add. Native code runs with every permission of the app.
 An app with native code from a library or a
 [Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
 refuses that code when it builds for `armeabi-v7a`. Leave out
-[`host.android.abis`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#identity-and-install),
+[`host.android.abis`](https://exact.expo.dev/docs/reference/app-json/identity-and-install),
 or set it to the default, `["arm64-v8a"]`.
 
 The builder skips a library's files for other processors, and `prefab/`,
@@ -7240,16 +7240,118 @@ for the target OS and accessory setup. A pending subscription needs a
 matching event. After a restart, unlock the phone once before testing.
 The grants alone cannot guarantee a wake. This example covers system
 termination under memory pressure and excludes a user force-quit.
+To build it, [restore one accessory and read a buffered batch](#restore-one-accessory-and-read-a-buffered-batch-on-ios).
 
-<details>
-<summary>Restore one accessory and read a buffered batch on iOS</summary>
+Changing a selected purpose requires a new native release. An update that only
+changes an optional text is accepted, but the installed app keeps its old one.
 
-Add this to the provider alongside its generated operation methods. In a
-foreground operation, after opt-in and Bluetooth authorization, call
-`try enable(peripheral.identifier)` for a known accessory. Keep the
-restoration identifier stable across builds. The manager delivers callbacks
-on the main queue. Reattach the peripheral delegate immediately in
-`willRestoreState` and wait for `.poweredOn` before issuing commands.
+If an SDK asks for another `Info.plist` key,
+[set it in `app.json`](https://github.com/expo/exact/blob/main/docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for).
+
+Run `exact check ios` to see which keys in `apple.permissions` the selected
+providers leave out of `Info.plist`. Use `--strict` to fail the check on a
+warning.
+
+On Apple, use `self.context.present(call)` to receive the presenter and
+a single-use reply. Use `withSDKResult` for a dedicated callback channel.
+Return cleanup code that unregisters the callback or dismisses the view.
+
+`ExactAudioHold` is available only on iOS. In a Swift provider that imports
+`ExactModules`, guard its use when sharing code with other Apple platforms.
+
+```swift
+#if os(iOS)
+let hold = try ExactAudioHold(.voicePrompt)
+#endif
+```
+
+Keep one hold per player or utterance. Use `.voicePrompt` for a spoken
+prompt and `.ambient` for autoplay that follows the silent switch. Stop the player
+before calling `hold.end()` in cancellation and completion callbacks. Capture
+that player's hold in each callback so a late reply cannot end the next one.
+Dropping the last reference also ends the hold.
+
+Equal policies share the session. A conflicting policy, including an active
+media recording, throws `ModuleCallError.busy`. Skip autoplay in that case.
+The last release notifies other apps and restores the previous category,
+mode and options. If another player has changed these settings directly,
+the release leaves them alone.
+
+On iOS, an Attach button inside a Contract sheet can use the same
+`try await self.context.present(context) { presenter, reply in … }` as a
+button on the main page. Present the picker from `presenter` and dismiss
+only the picker before sending the reply. The pending state can disable
+the button or replace its row with a progress indicator. The same action
+can also make the button's screen `inert`, for example to open a recorder
+over it. The picker stays with the nearest container from the press that
+is still mounted. Give each draft its own mounted container so replacing
+the draft dismisses the picker and discards its reply.
+
+The same action can also open or close a `dialog`, an alert, a popover or
+a menu. The call waits for that first. The picker then appears in front
+of a dialog that the action opened and leaves with that dialog, not with
+the container of the button. After a dialog closes, the picker appears over
+the screen behind it. A second call during the wait fails with `busy`, as
+does a wait longer than two seconds.
+
+If a modal route closes before presentation, another page or sheet covers
+the button's page or the sheet is in transition, `failure(result)` reports
+the code `busy` for a send named `result`. The action must not push a page
+or open a modal route in the same turn. Start the call from a button in
+the page, a native bar, a dialog, an alert or a menu.
+
+For browser authentication, declare `requires auth.redirect` and register
+a dedicated callback scheme in `host.ios.urlSchemes` or
+`host.macos.urlSchemes`. Use
+`self.context.authenticate(call, start: url, callback: redirect)`.
+The selected provider reserves those schemes for outstanding requests.
+If a Mac app uses this grant and omits `host.macos.urlSchemes`, its
+custom protocol handlers serve as callbacks for compatibility.
+
+To find out why `authenticate` rejected a response, catch
+`ModuleCallError.declaredRefusal(let reason)` in your Swift provider.
+If the host gets no URL it can read, the reason is
+`Missing authorization response`. For a URL that fails validation,
+the host returns a fixed code without the URL or any parameter values.
+
+- `CallbackFragment` means the URL contains a fragment, even if the
+  service put `state` there. Exact expects `state` in the query.
+- `StateMismatch` means the query has a missing or incorrect `state`.
+  `DuplicateState` means it has more than one `state` parameter.
+- After removing the query, the host requires the exact callback URL.
+  A difference of one trailing slash gives `CallbackTrailingSlashMismatch`.
+  Other address differences give `CallbackMismatch`.
+
+On Android, `context.present(intent)` returns an `ExactActivityResult`
+with a result code and optional data. If the screen with the pressed button
+goes away, the call ends and its activity finishes. Use `context.onStop` to
+release observers. For a widget with a separate drawing surface, declare
+`separateSurface = true` on the factory. See the
+[scanner trial](../android/hybrid/tests/fixtures/scanner/DEVICE.md)
+for the tested placements and the retry behavior.
+
+A web `present` operation receives the calling document and an abort signal
+in its second argument. Use the document's window for UI. Each live root
+owns its pending presentation. A second presentation while the first is
+outstanding returns a busy error.
+
+On Linux, a `present` operation in `Presentations` returns `Editor` for a
+modal GTK dialog, `WriteText` for `clipboard.write` or `RequestCamera` for
+`media.camera` (re-exported from `super::api`). After camera access is
+granted, the module's view calls `events.camera(mode, receive)` to stream
+frames or scan barcodes. A second presentation while one is pending returns
+a busy error.
+
+### Restore one accessory and read a buffered batch on iOS
+
+Give the heart rate module in [Ask for access](#ask-for-access) its two
+Bluetooth grants and `app.launch`. Add this to its provider alongside the
+generated operation methods. In a foreground operation, after opt-in and
+Bluetooth authorization, call `try enable(peripheral.identifier)` for a known
+accessory. Keep the restoration identifier stable across builds. The manager
+delivers callbacks on the main queue. Reattach the peripheral delegate
+immediately in `willRestoreState` and wait for `.poweredOn` before issuing
+commands.
 
 Replace the example service and characteristic UUIDs with the accessory's.
 Here the accessory holds one batch at a time. It signals on `FF01` and
@@ -7411,108 +7513,6 @@ restoration callback, successful write and first window with timestamps
 without logging the payload. Verify that the write precedes the first
 window, that opening the app shows one row and that a second signal
 causes one read and adds one row.
-
-</details>
-
-Changing a selected purpose requires a new native release. An update that only
-changes an optional text is accepted, but the installed app keeps its old one.
-
-If an SDK asks for another `Info.plist` key,
-[set it in `app.json`](https://github.com/expo/exact/blob/main/docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for).
-
-Run `exact check ios` to see which keys in `apple.permissions` the selected
-providers leave out of `Info.plist`. Use `--strict` to fail the check on a
-warning.
-
-On Apple, use `self.context.present(call)` to receive the presenter and
-a single-use reply. Use `withSDKResult` for a dedicated callback channel.
-Return cleanup code that unregisters the callback or dismisses the view.
-
-`ExactAudioHold` is available only on iOS. In a Swift provider that imports
-`ExactModules`, guard its use when sharing code with other Apple platforms.
-
-```swift
-#if os(iOS)
-let hold = try ExactAudioHold(.voicePrompt)
-#endif
-```
-
-Keep one hold per player or utterance. Use `.voicePrompt` for a spoken
-prompt and `.ambient` for autoplay that follows the silent switch. Stop the player
-before calling `hold.end()` in cancellation and completion callbacks. Capture
-that player's hold in each callback so a late reply cannot end the next one.
-Dropping the last reference also ends the hold.
-
-Equal policies share the session. A conflicting policy, including an active
-media recording, throws `ModuleCallError.busy`. Skip autoplay in that case.
-The last release notifies other apps and restores the previous category,
-mode and options. If another player has changed these settings directly,
-the release leaves them alone.
-
-On iOS, an Attach button inside a Contract sheet can use the same
-`try await self.context.present(context) { presenter, reply in … }` as a
-button on the main page. Present the picker from `presenter` and dismiss
-only the picker before sending the reply. The pending state can disable
-the button or replace its row with a progress indicator. The same action
-can also make the button's screen `inert`, for example to open a recorder
-over it. The picker stays with the nearest container from the press that
-is still mounted. Give each draft its own mounted container so replacing
-the draft dismisses the picker and discards its reply.
-
-The same action can also open or close a `dialog`, an alert, a popover or
-a menu. The call waits for that first. The picker then appears in front
-of a dialog that the action opened and leaves with that dialog, not with
-the container of the button. After a dialog closes, the picker appears over
-the screen behind it. A second call during the wait fails with `busy`, as
-does a wait longer than two seconds.
-
-If a modal route closes before presentation, another page or sheet covers
-the button's page or the sheet is in transition, `failure(result)` reports
-the code `busy` for a send named `result`. The action must not push a page
-or open a modal route in the same turn. Start the call from a button in
-the page, a native bar, a dialog, an alert or a menu.
-
-For browser authentication, declare `requires auth.redirect` and register
-a dedicated callback scheme in `host.ios.urlSchemes` or
-`host.macos.urlSchemes`. Use
-`self.context.authenticate(call, start: url, callback: redirect)`.
-The selected provider reserves those schemes for outstanding requests.
-If a Mac app uses this grant and omits `host.macos.urlSchemes`, its
-custom protocol handlers serve as callbacks for compatibility.
-
-To find out why `authenticate` rejected a response, catch
-`ModuleCallError.declaredRefusal(let reason)` in your Swift provider.
-If the host gets no URL it can read, the reason is
-`Missing authorization response`. For a URL that fails validation,
-the host returns a fixed code without the URL or any parameter values.
-
-- `CallbackFragment` means the URL contains a fragment, even if the
-  service put `state` there. Exact expects `state` in the query.
-- `StateMismatch` means the query has a missing or incorrect `state`.
-  `DuplicateState` means it has more than one `state` parameter.
-- After removing the query, the host requires the exact callback URL.
-  A difference of one trailing slash gives `CallbackTrailingSlashMismatch`.
-  Other address differences give `CallbackMismatch`.
-
-On Android, `context.present(intent)` returns an `ExactActivityResult`
-with a result code and optional data. If the screen with the pressed button
-goes away, the call ends and its activity finishes. Use `context.onStop` to
-release observers. For a widget with a separate drawing surface, declare
-`separateSurface = true` on the factory. See the
-[scanner trial](../android/hybrid/tests/fixtures/scanner/DEVICE.md)
-for the tested placements and the retry behavior.
-
-A web `present` operation receives the calling document and an abort signal
-in its second argument. Use the document's window for UI. Each live root
-owns its pending presentation. A second presentation while the first is
-outstanding returns a busy error.
-
-On Linux, a `present` operation in `Presentations` returns `Editor` for a
-modal GTK dialog, `WriteText` for `clipboard.write` or `RequestCamera` for
-`media.camera` (re-exported from `super::api`). After camera access is
-granted, the module's view calls `events.camera(mode, receive)` to stream
-frames or scan barcodes. A second presentation while one is pending returns
-a busy error.
 
 ### Present an AppKit or SwiftUI sheet from a provider
 
