@@ -85,24 +85,6 @@ pub(crate) fn has_app_rs(app: &Path) -> bool {
     exact_library_build::file(app).is_some()
 }
 
-pub(crate) fn ts_imports_direct(app: &Path) -> bool {
-    let Ok(text) = fs::read_to_string(app.join("app.ts")) else {
-        return false;
-    };
-    let alloc = Allocator::default();
-    let parsed = OxcParser::new(&alloc, &text, SourceType::ts()).parse();
-    parsed.program.body.iter().any(|stmt| {
-        matches!(
-            stmt,
-            ast::Statement::ImportDeclaration(decl)
-                if matches!(
-                    decl.source.value.as_str(),
-                    Some("exact:app") | Some("exact:table")
-                )
-        )
-    })
-}
-
 pub(crate) fn read_and_parse_sources(app: &Path) -> Result<(Vec<u8>, Vec<String>), String> {
     let path = app.join(FILE);
     let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -466,6 +448,141 @@ fn hash12(bytes: &[u8]) -> String {
     hex[..12].to_owned()
 }
 
+/// Generates `assets/exact-direct.<hash>.mjs` for `exact:app` and `exact:table`, sharing the
+/// compiled `.wasm` and `carrier.mjs` on the main thread (LLP 1279 D1, D4).
+pub(crate) fn build_direct_module(
+    surface: &exact_js_ts_build::direct::DirectSurface,
+    imported_fns: &BTreeSet<String>,
+    uses_table: bool,
+    wasm_bytes: &[u8],
+) -> Result<(String, BTreeMap<String, Vec<u8>>, String), String> {
+    let wasm_hash = hash12(wasm_bytes);
+    let wasm_file = format!("app.{wasm_hash}.wasm");
+    let wasm_path = format!("assets/{wasm_file}");
+
+    let carrier_hash = hash12(CARRIER_JS);
+    let carrier_file = format!("exact-library.{carrier_hash}.mjs");
+    let carrier_path = format!("assets/{carrier_file}");
+
+    let mut imports_spec = Vec::with_capacity(imported_fns.len());
+    let mut fn_exports = String::new();
+    for name in imported_fns {
+        let func = surface
+            .functions
+            .iter()
+            .find(|f| f.name == *name)
+            .ok_or_else(|| {
+                format!("app.ts imports direct function `{name}`, which app.rs does not offer.")
+            })?;
+        imports_spec.push(format!("[{},{}]", quote(&func.name), quote(&func.digest())));
+        let params: Vec<String> = func
+            .params
+            .iter()
+            .map(|p| match p {
+                exact_js_api::direct::DirectParam::Table(schema) => {
+                    let layout = schema.row_layout();
+                    format!(
+                        "['T',{},{}]",
+                        layout.schema_id as u32,
+                        (layout.schema_id >> 32) as u32
+                    )
+                }
+                exact_js_api::direct::DirectParam::Number => "['N']".into(),
+                exact_js_api::direct::DirectParam::Bool => "['B']".into(),
+                exact_js_api::direct::DirectParam::String => "['S']".into(),
+            })
+            .collect();
+        let ret = match &func.ret {
+            exact_js_api::direct::DirectReturn::Number => "'N'".into(),
+            exact_js_api::direct::DirectReturn::Bool => "'B'".into(),
+            exact_js_api::direct::DirectReturn::Record { fields, .. } => {
+                let c = func.ret.c_layout();
+                let list: Vec<String> = fields
+                    .iter()
+                    .zip(&c.field_offsets)
+                    .map(|(f, off)| {
+                        let k = match f.kind {
+                            exact_js_api::direct::ReturnScalar::Number => "'N'",
+                            exact_js_api::direct::ReturnScalar::Bool => "'B'",
+                        };
+                        format!("[{},{k},{off}]", quote(&f.name))
+                    })
+                    .collect();
+                format!("{{size:{},fields:[{}]}}", c.size, list.join(","))
+            }
+        };
+        writeln!(
+            fn_exports,
+            "export const {name}=$d.bind({},[{}],{ret});",
+            quote(name),
+            params.join(","),
+        )
+        .unwrap();
+    }
+
+    let mut js = String::new();
+    writeln!(
+        js,
+        "import {{openDirect}} from {};",
+        quote(&format!("./{carrier_file}"))
+    )
+    .unwrap();
+    writeln!(
+        js,
+        "const $W=new URL({},import.meta.url),$m=await WebAssembly.compileStreaming(fetch($W)),$d=openDirect($m,[{}]);",
+        quote(&format!("./{wasm_file}")),
+        imports_spec.join(","),
+    )
+    .unwrap();
+    if uses_table {
+        let mut entries = Vec::with_capacity(surface.tables.len());
+        for schema in &surface.tables {
+            let layout = schema.row_layout();
+            let cols: Vec<String> = schema
+                .columns
+                .iter()
+                .zip(&layout.cols)
+                .map(|(col, laid)| {
+                    format!(
+                        "[{},{},{},{}]",
+                        quote(&col.name),
+                        laid.kind as u8,
+                        u8::from(laid.nullable),
+                        laid.offset
+                    )
+                })
+                .collect();
+            entries.push(format!(
+                "[{}]:r=>$d.makeTable({},{},{},{},[{}],r)",
+                quote(&schema.name),
+                layout.schema_id as u32,
+                (layout.schema_id >> 32) as u32,
+                layout.stride,
+                u8::from(layout.has_null_mask),
+                cols.join(","),
+            ));
+        }
+        writeln!(
+            js,
+            "export const table=Object.freeze({{{}}});",
+            entries.join(",")
+        )
+        .unwrap();
+    }
+    js.push_str(&fn_exports);
+    verify_esm(&js)?;
+
+    let direct_hash = hash12(js.as_bytes());
+    let direct_file = format!("exact-direct.{direct_hash}.mjs");
+    let direct_path = format!("assets/{direct_file}");
+
+    let mut assets = BTreeMap::new();
+    assets.insert(direct_path, js.into_bytes());
+    assets.insert(carrier_path, CARRIER_JS.to_vec());
+    assets.insert(wasm_path.clone(), wasm_bytes.to_vec());
+    Ok((direct_file, assets, wasm_path))
+}
+
 /// Generates the ES module for `rust_sources` alongside the content-addressed `.wasm` and carrier.
 pub(crate) fn build_module(
     plan: &Plan,
@@ -713,12 +830,21 @@ fn generate_esm(
     }
 
     let mut js = String::new();
-    writeln!(
-        js,
-        "import {{start}} from {};",
-        quote(&format!("./{carrier_file}"))
-    )
-    .unwrap();
+    if needs_ibsl {
+        writeln!(
+            js,
+            "import {{start,encodeIbsl as $ibsl}} from {};",
+            quote(&format!("./{carrier_file}"))
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            js,
+            "import {{start}} from {};",
+            quote(&format!("./{carrier_file}"))
+        )
+        .unwrap();
+    }
     writeln!(
         js,
         "const $W=new URL({},import.meta.url),$d=new TextDecoder('utf-8',{{fatal:true,ignoreBOM:true}}),$K=['a number','a bool','a string','unit','null','an option','an array','an object'];",
@@ -728,14 +854,9 @@ fn generate_esm(
     if needs_empty_args {
         writeln!(js, "const $A0=new Uint8Array([6,0,0,0,0]);").unwrap();
     }
-    if needs_writer || needs_ibsl {
-        js.push_str("const $e=new TextEncoder();\n");
-    }
     if needs_writer {
+        js.push_str("const $e=new TextEncoder();\n");
         js.push_str(WRITER_JS);
-    }
-    if needs_ibsl {
-        js.push_str(IBSL_JS);
     }
     js.push_str(READER_JS);
     if grants.rules.is_empty() {
@@ -1037,56 +1158,6 @@ q(x,f){if(x==null){this.g(1);this.b[this.n++]=4;}else{this.g(1);this.b[this.n++]
 c(t,k){this.g(5);this.b[this.n++]=t;this.v.setUint32(this.n,k,true);this.n+=4;}\n\
 l(a,f){this.c(6,a.length);for(const x of a)f(x);}\n\
 out(){return this.b.subarray(0,this.n);}\n\
-}\n";
-
-const IBSL_JS: &str = "\
-function $ibsl(rows,sLo,sHi,stride,hasNull,cols){\n\
-if(!Array.isArray(rows))throw TypeError('expected an array of rows');\n\
-const n=rows.length,cLen=cols.length;\n\
-let poolLen=0,ascii=1,enc=null,hasStr=false;\n\
-for(let c=0;c<cLen;c++)if(cols[c][1]===5){hasStr=true;break;}\n\
-if(hasStr){\n\
-for(let r=0;r<n;r++){\n\
-const row=rows[r];if(row==null||typeof row!=='object')throw TypeError('expected record row');\n\
-for(let c=0;c<cLen;c++){\n\
-const col=cols[c];if(col[1]!==5)continue;\n\
-const v=row[col[0]];\n\
-if(v==null){if(!col[2])throw TypeError('missing required field '+col[0]);continue;}\n\
-if(typeof v!=='string')throw TypeError('expected string for '+col[0]);\n\
-let a=true;for(let k=0;k<v.length;k++)if(v.charCodeAt(k)>=128){a=false;break;}\n\
-if(a){poolLen+=v.length;}else{ascii=0;const u=$e.encode(v);(enc??=new Map()).set(r*cLen+c,u);poolLen+=u.byteLength;}\n\
-}\n\
-}\n\
-}\n\
-const rowsOff=64+n*24,poolOff=rowsOff+n*stride,total=Math.ceil((poolOff+poolLen)/8)*8;\n\
-if(!Number.isFinite(total)||total>16777216)throw RangeError('table exceeds 16 MiB limit');\n\
-const out=new Uint8Array(total),dv=new DataView(out.buffer);\n\
-dv.setUint32(0,0x4c534249,true);dv.setUint32(4,1,true);\n\
-dv.setUint32(8,sLo,true);dv.setUint32(12,sHi,true);\n\
-dv.setUint32(16,1,true);dv.setUint32(24,n,true);dv.setUint32(28,stride,true);\n\
-dv.setUint32(32,ascii|(hasNull?4:0),true);dv.setUint32(36,64,true);\n\
-dv.setUint32(40,rowsOff,true);dv.setUint32(44,poolOff,true);\n\
-dv.setUint32(48,poolLen,true);dv.setUint32(56,total,true);\n\
-let pAt=0;\n\
-for(let r=0;r<n;r++){\n\
-dv.setUint32(64+r*24+8,1,true);\n\
-const row=rows[r];if(row==null||typeof row!=='object')throw TypeError('expected record row');\n\
-const base=rowsOff+r*stride;let nLo=0,nHi=0;\n\
-for(let c=0;c<cLen;c++){\n\
-const [name,kind,nullable,off]=cols[c],v=row[name];\n\
-if(kind===6){if(nullable&&v===null){if(c<32)nLo|=1<<c;else nHi|=1<<(c-32);}continue;}\n\
-if(v==null){if(!nullable)throw TypeError('missing required field '+name);if(c<32)nLo|=1<<c;else nHi|=1<<(c-32);continue;}\n\
-if(kind===1){if(typeof v!=='number'||!Number.isFinite(v))throw TypeError('expected finite number for '+name);dv.setFloat64(base+off,v,true);}\n\
-else if(kind===4){if(typeof v!=='boolean')throw TypeError('expected bool for '+name);dv.setUint32(base+off,v?1:0,true);}\n\
-else if(kind===5){\n\
-const u=enc?.get(r*cLen+c);\n\
-if(u!==undefined){const len=u.byteLength;dv.setUint32(base+off,pAt,true);dv.setUint32(base+off+4,len,true);out.set(u,poolOff+pAt);pAt+=len;}\n\
-else{const len=v.length;dv.setUint32(base+off,pAt,true);dv.setUint32(base+off+4,len,true);const dst=poolOff+pAt;for(let k=0;k<len;k++)out[dst+k]=v.charCodeAt(k);pAt+=len;}\n\
-}\n\
-}\n\
-if(hasNull){dv.setUint32(base,nLo>>>0,true);dv.setUint32(base+4,nHi>>>0,true);}\n\
-}\n\
-return out;\n\
 }\n";
 
 const READER_JS: &str = "\

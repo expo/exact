@@ -11,6 +11,17 @@ pub fn check_collected(
     contract_dts: &str,
     expected_sources: &[String],
 ) -> Result<(), BuildError> {
+    check_collected_with_direct(tools, modules, contract_dts, expected_sources, None)
+}
+
+/// As [`check_collected`], also declaring `exact:app` and `exact:table` when `direct` is present.
+pub fn check_collected_with_direct(
+    tools: &Tools,
+    modules: &BTreeMap<String, Vec<u8>>,
+    contract_dts: &str,
+    expected_sources: &[String],
+    direct: Option<&crate::direct::DirectSurface>,
+) -> Result<(), BuildError> {
     let dir = tempfile::tempdir()?;
     let stage = dir.path().canonicalize()?;
     let mut work = CheckerWork::default();
@@ -30,12 +41,29 @@ pub fn check_collected(
         fs::write(dest, bytes)?;
         work.account(bytes.len());
     }
-    fs::write(stage.join("app.contract.d.ts"), contract_dts)?;
+    let mut contract_text = contract_dts.to_owned();
+    if let Some(surface) = direct {
+        if !surface.tables.is_empty() {
+            fs::write(
+                stage.join("exact-table.d.ts"),
+                crate::direct::render_table_dts(&surface.tables),
+            )?;
+            contract_text.insert_str(0, "/// <reference path=\"./exact-table.d.ts\" />\n");
+        }
+        if !surface.functions.is_empty() {
+            fs::write(
+                stage.join("exact-app.d.ts"),
+                crate::direct::render_app_dts(&surface.functions),
+            )?;
+            contract_text.insert_str(0, "/// <reference path=\"./exact-app.d.ts\" />\n");
+        }
+    }
+    fs::write(stage.join("app.contract.d.ts"), &contract_text)?;
     let source = fs::read_to_string(stage.join("app.ts"))?;
     let req = BuildRequest {
         app_dir: Path::new(""),
         entry_file: "app.ts",
-        contract_dts,
+        contract_dts: &contract_text,
         expected_sources,
         dep_root: None,
         grants: Default::default(),

@@ -172,8 +172,21 @@ fn relative_module(
     })
 }
 
+/// Direct-function linking context passed to [`prepare_with_direct`].
+pub(crate) struct DirectLink<'a> {
+    pub(crate) surface: &'a exact_js_ts_build::direct::DirectSurface,
+    pub(crate) build: Box<
+        dyn FnOnce(
+                &BTreeSet<String>,
+                bool,
+            ) -> Result<(String, BTreeMap<String, Vec<u8>>, String), String>
+            + 'a,
+    >,
+}
+
 /// Link native ESM imports by module index. Hashing the linked group allows
 /// shared and cyclic imports to retain their ordinary browser module identity.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare(
     root: &Path,
     entry: &Path,
@@ -184,6 +197,32 @@ pub(crate) fn prepare(
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
 ) -> Result<(Inputs, AppModule), Refused> {
+    prepare_with_direct(
+        root,
+        entry,
+        entry_bytes,
+        required_exports,
+        client,
+        plan,
+        resolve,
+        private,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_with_direct(
+    root: &Path,
+    entry: &Path,
+    entry_bytes: Vec<u8>,
+    required_exports: &[String],
+    client: Option<Client>,
+    plan: &exact_plan::Plan,
+    resolve: &mut crate::ResolveInput,
+    private: Option<&mut PrivateMaps>,
+    direct: Option<DirectLink<'_>>,
+) -> Result<(Inputs, AppModule), Refused> {
+    const DIRECT_SENTINEL: &str = "__EXACT_DIRECT_MODULE__";
     let mut files = vec![entry.to_owned()];
     let mut indices = BTreeMap::from([(entry.to_owned(), 0usize)]);
     let mut entry_bytes = Some(entry_bytes);
@@ -192,9 +231,12 @@ pub(crate) fn prepare(
     let mut maps = private.as_ref().map(|_| Vec::new());
     let mut grants = GrantedCapabilities::default();
     let mut local = false;
+    let mut direct_fns = BTreeSet::new();
+    let mut direct_table = false;
     let mut required = vec![(0, required_exports.to_vec())];
     // Finish the runtime graph first. A file reached both ways still gets one ESM index.
     let mut types = BTreeSet::new();
+    let direct_surface = direct.as_ref().map(|d| d.surface);
     while let Some(file) = files
         .get(modules.len())
         .cloned()
@@ -235,6 +277,33 @@ pub(crate) fn prepare(
         let mut imports = parsed.module_record.requested_modules;
         let link = |specifier: &str, names: Vec<String>| {
             imports.remove(specifier);
+            if specifier == "exact:app" {
+                for fn_name in &names {
+                    let offered = direct_surface
+                        .is_some_and(|s| s.functions.iter().any(|f| f.name == *fn_name));
+                    if !offered {
+                        return Err(format!(
+                            "app.ts imports direct function `{fn_name}`, which app.rs does not offer."
+                        ));
+                    }
+                    direct_fns.insert(fn_name.clone());
+                }
+                return Ok(DIRECT_SENTINEL.to_owned());
+            }
+            if specifier == "exact:table" {
+                let Some(_) = direct_surface else {
+                    return Err("exact:table requires app.rs in the app directory".to_owned());
+                };
+                for imported in &names {
+                    if imported != "table" {
+                        return Err(format!(
+                            "exact:table only exports `table`, not `{imported}`"
+                        ));
+                    }
+                }
+                direct_table = true;
+                return Ok(DIRECT_SENTINEL.to_owned());
+            }
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
@@ -345,6 +414,33 @@ pub(crate) fn prepare(
         modules.truncate(1);
         modules[0].0 = String::from_utf8(bundle).map_err(|e| e.to_string())?;
     }
+    let mut direct_assets = BTreeMap::new();
+    let mut direct_extra_modules = Vec::new();
+    let mut direct_wasm_path = None;
+    if !direct_fns.is_empty() || direct_table {
+        let Some(direct) = direct else {
+            return Err("exact:app requires app.rs in the app directory".into());
+        };
+        let (direct_file, extra, wasm_path) =
+            (direct.build)(&direct_fns, direct_table).map_err(Refused::from)?;
+        let rel = if grouped {
+            format!("../{direct_file}")
+        } else {
+            format!("./{direct_file}")
+        };
+        for (js, _) in &mut modules {
+            if js.contains(DIRECT_SENTINEL) {
+                *js = js.replace(DIRECT_SENTINEL, &rel);
+            }
+        }
+        for path in extra.keys() {
+            if path.ends_with(".mjs") {
+                direct_extra_modules.push(path.clone());
+            }
+        }
+        direct_assets = extra;
+        direct_wasm_path = Some(wasm_path);
+    }
     let mut digest = Sha256::new();
     for (js, _) in &modules {
         if grouped {
@@ -369,6 +465,12 @@ pub(crate) fn prepare(
             private.insert(path(i), serde_json::json!({ "sha256": sha256, "map": map }));
         }
     }
+    let mut assets: BTreeMap<String, Vec<u8>> = modules
+        .into_iter()
+        .enumerate()
+        .map(|(i, (js, _))| (path(i), js.into_bytes()))
+        .collect();
+    assets.extend(direct_assets);
     Ok((
         inputs,
         AppModule {
@@ -376,11 +478,9 @@ pub(crate) fn prepare(
             local_imports: local,
             client,
             exports: required_exports.iter().cloned().collect(),
-            assets: modules
-                .into_iter()
-                .enumerate()
-                .map(|(i, (js, _))| (path(i), js.into_bytes()))
-                .collect(),
+            assets,
+            wasm_path: direct_wasm_path,
+            extra_modules: direct_extra_modules,
             ..AppModule::default()
         },
     ))
@@ -389,7 +489,11 @@ pub(crate) fn prepare(
 /// The names of the consts declared above, each checked already.
 type Known = BTreeSet<String>;
 
-fn check_pure_top_const_init(expr: &ast::Expression<'_>, known: &Known) -> Result<(), String> {
+fn check_pure_top_const_init(
+    expr: &ast::Expression<'_>,
+    known: &Known,
+    table_bindings: &Known,
+) -> Result<(), String> {
     let expr = expr.get_inner_expression();
     match expr {
         ast::Expression::BooleanLiteral(_)
@@ -402,16 +506,16 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>, known: &Known) -> Resul
         | ast::Expression::FunctionExpression(_) => Ok(()),
         ast::Expression::Identifier(id) if id.name == "undefined" || known.contains(id.name.as_str()) => Ok(()),
         ast::Expression::Identifier(id) => Err(format!("a top-level const in app.ts reads `{}`, which is not a const declared above it in this file; declare it above, or compute the value inside a function", id.name)),
-        ast::Expression::TemplateLiteral(tpl) => tpl.expressions.iter().try_for_each(|e| check_pure_top_const_init(e, known)),
-        ast::Expression::UnaryExpression(u) => check_pure_top_const_init(&u.argument, known),
+        ast::Expression::TemplateLiteral(tpl) => tpl.expressions.iter().try_for_each(|e| check_pure_top_const_init(e, known, table_bindings)),
+        ast::Expression::UnaryExpression(u) => check_pure_top_const_init(&u.argument, known, table_bindings),
         ast::Expression::BinaryExpression(b) => {
-            check_pure_top_const_init(&b.left, known)?;
-            check_pure_top_const_init(&b.right, known)
+            check_pure_top_const_init(&b.left, known, table_bindings)?;
+            check_pure_top_const_init(&b.right, known, table_bindings)
         }
         ast::Expression::ConditionalExpression(c) => {
-            check_pure_top_const_init(&c.test, known)?;
-            check_pure_top_const_init(&c.consequent, known)?;
-            check_pure_top_const_init(&c.alternate, known)
+            check_pure_top_const_init(&c.test, known, table_bindings)?;
+            check_pure_top_const_init(&c.consequent, known, table_bindings)?;
+            check_pure_top_const_init(&c.alternate, known, table_bindings)
         }
         ast::Expression::CallExpression(call) => {
             if let ast::Expression::StaticMemberExpression(m) = call.callee.get_inner_expression() {
@@ -420,8 +524,14 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>, known: &Known) -> Resul
                     && call.arguments.len() == 1
                 {
                     if let Some(arg) = call.arguments[0].as_expression() {
-                        return check_frozen_literal(arg, known);
+                        return check_frozen_literal(arg, known, table_bindings);
                     }
+                }
+                if matches!(m.object.get_inner_expression(), ast::Expression::Identifier(id) if table_bindings.contains(id.name.as_str()))
+                    && call.arguments.len() == 1
+                {
+                    // `table.<Record>(rows)` seals an immutable table handle.
+                    return Ok(());
                 }
             }
             Err("top-level mutable or stateful initializer is forbidden in app.ts; use primitives, pure functions, or Object.freeze(...) literals".into())
@@ -430,7 +540,11 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>, known: &Known) -> Resul
     }
 }
 
-fn check_frozen_literal(expr: &ast::Expression<'_>, known: &Known) -> Result<(), String> {
+fn check_frozen_literal(
+    expr: &ast::Expression<'_>,
+    known: &Known,
+    table_bindings: &Known,
+) -> Result<(), String> {
     const SPREAD: &str = "spread inside top-level Object.freeze literal is forbidden in app.ts";
     match expr.get_inner_expression() {
         ast::Expression::ArrayExpression(arr) => {
@@ -439,7 +553,7 @@ fn check_frozen_literal(expr: &ast::Expression<'_>, known: &Known) -> Result<(),
                     return Err(SPREAD.into());
                 }
                 if let Some(e) = elem.as_expression() {
-                    check_pure_top_const_init(e, known)?;
+                    check_pure_top_const_init(e, known, table_bindings)?;
                 }
             }
         }
@@ -457,10 +571,10 @@ fn check_frozen_literal(expr: &ast::Expression<'_>, known: &Known) -> Result<(),
                             .into(),
                     );
                 }
-                check_pure_top_const_init(&p.value, known)?;
+                check_pure_top_const_init(&p.value, known, table_bindings)?;
             }
         }
-        other => return check_pure_top_const_init(other, known),
+        other => return check_pure_top_const_init(other, known, table_bindings),
     }
     Ok(())
 }
@@ -468,6 +582,7 @@ fn check_frozen_literal(expr: &ast::Expression<'_>, known: &Known) -> Result<(),
 fn check_top_const_decls(
     v: &ast::VariableDeclaration<'_>,
     known: &mut Known,
+    table_bindings: &Known,
 ) -> Result<(), String> {
     if v.kind != ast::VariableDeclarationKind::Const {
         return Err("top-level mutable state (`let`/`var`) is forbidden in app.ts".into());
@@ -477,7 +592,7 @@ fn check_top_const_decls(
             .init
             .as_ref()
             .ok_or_else(|| "top-level const in app.ts needs an initializer".to_owned())?;
-        check_pure_top_const_init(init, known)?;
+        check_pure_top_const_init(init, known, table_bindings)?;
         if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
             known.insert(id.name.to_string());
         }
@@ -575,7 +690,24 @@ fn transpile_and_admit(
     {
         return Err("app.ts reads `import.meta`; add \"modules\": [\"app-sources\"] to app.json, which runs app.ts in the page".into());
     }
-    let (mut exports, mut consts) = (BTreeSet::new(), BTreeSet::new());
+    let (mut exports, mut consts, mut table_bindings) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for stmt in &semantic.nodes().program().body {
+        if let ast::Statement::ImportDeclaration(import) = stmt {
+            if !import.import_kind.is_type() && import.source.value.as_str() == Some("exact:table")
+            {
+                if let Some(specs) = &import.specifiers {
+                    for spec in specs {
+                        if let ast::ImportDeclarationSpecifier::ImportSpecifier(spec) = spec {
+                            if !spec.import_kind.is_type() && spec.imported.name() == "table" {
+                                table_bindings.insert(spec.local.name.as_str().to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut edits = Vec::new();
 
     for stmt in &semantic.nodes().program().body {
@@ -622,7 +754,7 @@ fn transpile_and_admit(
             }
             ast::Statement::VariableDeclaration(_) if client => {}
             ast::Statement::VariableDeclaration(decl) => {
-                check_top_const_decls(decl, &mut consts)?;
+                check_top_const_decls(decl, &mut consts, &table_bindings)?;
             }
             ast::Statement::ExportDeclaration(decl) => match &decl.declaration {
                 ast::Declaration::TSTypeAliasDeclaration(_)
@@ -640,7 +772,7 @@ fn transpile_and_admit(
                         // Its value has been read, so it is constant.
                         consts.insert("grants".to_owned());
                     } else if !client {
-                        check_top_const_decls(v, &mut consts)?;
+                        check_top_const_decls(v, &mut consts, &table_bindings)?;
                     }
                     for d in &v.declarations {
                         if let ast::BindingPattern::BindingIdentifier(id) = &d.id {

@@ -32,6 +32,7 @@ pub(crate) enum Input {
         ts_inputs: esm::Inputs,
         ts_sources: Vec<String>,
         app_rs: Vec<u8>,
+        direct: Option<exact_js_ts_build::direct::DirectSurface>,
         module: esm::AppModule,
     },
     Owned(esm::AppModule),
@@ -111,29 +112,8 @@ pub(crate) fn specialize(
     resolve: &mut crate::ResolveInput,
     private: Option<&mut esm::PrivateMaps>,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
-    const NO_DIRECT_WEB: &str = "Direct functions in app.rs are not supported on the web yet.";
-    if code::ts_imports_direct(app) {
-        return Err(Box::new(diagnostic::refusal(
-            diagnostic::APP_CODE,
-            NO_DIRECT_WEB,
-            "Remove exact:app and exact:table imports from app.ts or target macOS",
-        )));
-    }
     let names = source_names(compiled);
     if code::has_app_rs(app) {
-        if exact_library_build::direct::has_direct_functions(app).map_err(|why| {
-            Box::new(diagnostic::refusal(
-                diagnostic::APP_CODE,
-                why,
-                "Check exact_app::export! in app.rs",
-            ))
-        })? {
-            return Err(Box::new(diagnostic::refusal(
-                diagnostic::APP_CODE,
-                NO_DIRECT_WEB,
-                "Remove direct functions from exact_app::export! in app.rs or target macOS",
-            )));
-        }
         let _ = resolve(&app.join(exact_library_build::FILE));
         return specialize_app_code(
             compiled,
@@ -408,7 +388,22 @@ fn specialize_app_code(
         .map_err(|why| refuse(diagnostic::STATIC, why, "Check resource declarations"))?;
 
     let account = crate::admission::auth::declared(compiled);
-    if rust_sources.is_empty() {
+    let direct_surface = exact_library_build::direct::inspect(app)
+        .map_err(|why| {
+            refuse(
+                diagnostic::APP_CODE,
+                why,
+                "Check exact_app::export! in app.rs",
+            )
+        })
+        .map(|s| exact_js_ts_build::direct::DirectSurface {
+            tables: s.tables,
+            functions: s.functions,
+        })?;
+    let has_direct = !direct_surface.functions.is_empty();
+    let release = !development && !check_only;
+
+    if rust_sources.is_empty() && !has_direct {
         let (ts_path, ts_bytes) = ts_entry.expect("app.ts owns all sources");
         let (ts_inputs, ts_module) = esm::prepare(
             app,
@@ -425,11 +420,11 @@ fn specialize_app_code(
             ts_inputs,
             ts_sources,
             app_rs: app_rs_bytes,
+            direct: None,
             module: ts_module,
         }));
     }
 
-    let release = !development && !check_only;
     let wasm = code::compile_wasm(app, release, code_cache, resolve).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,
@@ -445,12 +440,19 @@ fn specialize_app_code(
             ts_inputs: esm::Inputs::new(),
             ts_sources,
             app_rs: app_rs_bytes,
+            direct: None,
             module,
         }));
     }
 
     let (ts_path, ts_bytes) = ts_entry.expect("app.ts present");
-    let (ts_inputs, ts_module) = esm::prepare(
+    let direct_link = has_direct.then(|| esm::DirectLink {
+        surface: &direct_surface,
+        build: Box::new(|imported_fns, uses_table| {
+            code::build_direct_module(&direct_surface, imported_fns, uses_table, &wasm)
+        }),
+    });
+    let (ts_inputs, ts_module) = esm::prepare_with_direct(
         app,
         &ts_path,
         ts_bytes,
@@ -459,8 +461,21 @@ fn specialize_app_code(
         compiled,
         resolve,
         private,
+        direct_link,
     )
     .map_err(|refused| refused.report(|why| refuse(diagnostic::INPUT, why, "Check app.ts")))?;
+    let direct_for_check = has_direct.then_some(direct_surface);
+
+    if rust_sources.is_empty() {
+        return Ok(Some(Input::AppCode {
+            ts_inputs,
+            ts_sources,
+            app_rs: app_rs_bytes,
+            direct: direct_for_check,
+            module: ts_module,
+        }));
+    }
+
     let rs_module = code::build_module(
         compiled,
         &rust_sources,
@@ -476,6 +491,7 @@ fn specialize_app_code(
         ts_inputs,
         ts_sources,
         app_rs: app_rs_bytes,
+        direct: direct_for_check,
         module,
     }))
 }

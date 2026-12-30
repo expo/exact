@@ -18,7 +18,7 @@ pub use native::{
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
-pub use collected::check_collected;
+pub use collected::{check_collected, check_collected_with_direct};
 pub use define::{define_args, PublicEnv};
 use exact_js_admit::secrets;
 /// The names the account door keeps, which `exact:secrets` cannot take, and the refusal of a

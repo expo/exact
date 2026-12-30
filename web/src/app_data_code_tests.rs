@@ -1113,11 +1113,17 @@ fn flat_record_list_matches_golden_bytes_and_calls_app_rs_table_view() {
         ("name", exact_slab::ColKind::Str, false),
     ])
     .unwrap();
+    let carrier = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("app-library/web/carrier.mjs");
     let golden_js = format!(
-        "const $e=new TextEncoder();\n{IBSL_JS}\n\
-         const got=$ibsl([{{price:12.5,active:true,name:'hi'}},{{price:4.0,active:false,name:'ok'}}],\
+        "import {{ pathToFileURL }} from 'node:url';\n\
+         const {{ encodeIbsl }} = await import(pathToFileURL({}).href);\n\
+         const got = encodeIbsl([{{price:12.5,active:true,name:'hi'}},{{price:4.0,active:false,name:'ok'}}],\
          {},{},{},{},[['price',1,0,{}],['active',4,0,{}],['name',5,0,{}]]);\n\
          console.log(Buffer.from(got).toString('hex'));",
+        serde_json::to_string(&carrier.to_string_lossy().as_ref()).unwrap(),
         layout.schema_id as u32,
         (layout.schema_id >> 32) as u32,
         layout.stride,
@@ -1221,4 +1227,156 @@ console.log(String(total));
     );
     let got = crate::tests::run_js(&call_js);
     assert_eq!(String::from_utf8_lossy(&got).trim(), "79");
+}
+
+#[test]
+fn web_direct_functions_run_survive_memory_grow_and_refuse_mismatched_wasm_on_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("direct-web");
+    let contract = r#"type Order = { price: number, quantity: number, active: bool, name: string }
+type Summary = { total: number, matched: number }
+component App:
+  state cart: Order[] = [
+    Order(price=12.5, quantity=2, active=true, name="coffee"),
+    Order(price=18.0, quantity=3, active=true, name="beans"),
+  ]
+  resource summary = scoreCatalog(10) as shape Summary
+  resource total = sumScreen(cart, 10) as shape number
+  view:
+    text `${summary.total} ${total}`
+"#;
+    let app_rs = r#"use exact_app::{Answering, App, Error, Rows, Table, Value};
+use exact_types::{Order, Summary};
+use std::rc::Rc;
+
+struct Orders;
+exact_app::export!(Orders: sumScreen; best);
+
+impl App for Orders {
+    fn open(_: bool) -> Self { Orders }
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move {
+            match (source.as_str(), &args[..]) {
+                ("sumScreen", [Value::Number(min_price)]) => {
+                    let table = tables.first().ok_or_else(|| Error::code("E_TABLE", "missing"))?;
+                    let sum = table.rows::<Order, _>(|rows| {
+                        rows.iter()
+                            .filter(|r| r.active() && r.price() >= *min_price)
+                            .map(|r| r.price() * r.quantity())
+                            .sum::<f64>()
+                    })?;
+                    Ok(Value::Number(sum))
+                }
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }
+        })
+    }
+}
+
+fn best(orders: Rows<'_, Order>, min_price: f64) -> Summary {
+    let (mut total, mut matched) = (0.0, 0.0);
+    for row in orders {
+        if row.active() && row.price() >= min_price {
+            total += row.price() * row.quantity();
+            matched += 1.0;
+        }
+    }
+    Summary { total, matched }
+}
+"#;
+    let app_ts = r#"import { best } from "exact:app";
+import { table } from "exact:table";
+
+const catalog = table.Order([
+  { price: 12.5, quantity: 2, active: true, name: "coffee" },
+  { price: 4.0, quantity: 5, active: true, name: "tea" },
+  { price: 18.0, quantity: 3, active: true, name: "beans" },
+]);
+
+export function scoreCatalog(minPrice: number) {
+  return best(catalog, minPrice);
+}
+"#;
+    write_app(&app, SIMPLE_MANIFEST, contract, Some(app_rs), Some(app_ts));
+    let out = temp.path().join("out");
+    let built = crate::build(&Build {
+        app,
+        out: out.clone(),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Pass, "{built:?}");
+
+    let assets = out.join("assets");
+    let find = |prefix: &str, suffix: &str| {
+        fs::read_dir(&assets)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                let n = p.file_name().unwrap().to_str().unwrap();
+                n.starts_with(prefix) && n.ends_with(suffix)
+            })
+            .unwrap()
+    };
+    let wasm = find("app.", ".wasm");
+    let carrier = find("exact-library.", ".mjs");
+    let direct_entry = find("exact-direct.", ".mjs");
+
+    let script = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const {{ openDirect }} = await import(pathToFileURL({carrier_path}).href);
+const direct = await import(pathToFileURL({direct_path}).href);
+const t = direct.table.Order([
+  {{ price: 12.5, quantity: 2, active: true, name: 'coffee' }},
+  {{ price: 18.0, quantity: 3, active: true, name: 'beans' }},
+]);
+const first = direct.best(t, 10);
+if (first.total !== 79 || first.matched !== 2) throw new Error('unexpected first: ' + JSON.stringify(first));
+
+const mod = new WebAssembly.Module(wasmBytes);
+const d = openDirect(mod, []);
+const bestInfo = d.exports.find((e) => e.function && e.name === 'best');
+d.close();
+
+let missingErr = '';
+try {{ openDirect(mod, [['absent', bestInfo.digest]]); }} catch (e) {{ missingErr = e.message; }}
+if (missingErr !== 'app.ts imports direct function `absent`, which app.rs does not offer.') {{
+  throw new Error('wrong missing sentence: ' + missingErr);
+}}
+
+let mismatchErr = '';
+try {{ openDirect(mod, [['best', 'wrong-digest']]); }} catch (e) {{ mismatchErr = e.message; }}
+if (mismatchErr !== 'app.ts imports direct function `best` with other types than app.rs offers.') {{
+  throw new Error('wrong mismatch sentence: ' + mismatchErr);
+}}
+
+// Grow Wasm memory to detach old ArrayBuffer and verify calls still succeed.
+const d2 = openDirect(mod, [['best', bestInfo.digest]]);
+const directSrc = readFileSync({direct_path}, 'utf8');
+const m = directSrc.match(/makeTable\((\d+),(\d+),(\d+),(\d+),(\[[^\]]+(?:\],\[[^\]]+)*\]\])/);
+const cols = JSON.parse(m[5].replace(/'/g, '"'));
+const t2 = d2.makeTable(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), cols, [
+  {{ price: 12.5, quantity: 2, active: true, name: 'coffee' }},
+  {{ price: 18.0, quantity: 3, active: true, name: 'beans' }},
+]);
+const bound = d2.bind('best', [['T', Number(m[1]), Number(m[2])], ['N']], {{ size: 16, fields: [['total', 'N', 0], ['matched', 'N', 8]] }});
+const oldBuf = d2.memory.buffer;
+d2.memory.grow(4);
+if (oldBuf.byteLength !== 0) throw new Error('expected old buffer to detach on memory.grow');
+const after = bound(t2, 10);
+if (after.total !== 79 || after.matched !== 2) throw new Error('unexpected after grow: ' + JSON.stringify(after));
+d2.close();
+console.log('WEB_DIRECT_OK');
+"#,
+        wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
+        carrier_path = serde_json::to_string(&carrier.to_string_lossy().as_ref()).unwrap(),
+        direct_path = serde_json::to_string(&direct_entry.to_string_lossy().as_ref()).unwrap(),
+    );
+    let output = crate::tests::run_js(&script);
+    assert_eq!(String::from_utf8_lossy(&output).trim(), "WEB_DIRECT_OK");
 }

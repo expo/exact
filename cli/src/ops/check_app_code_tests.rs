@@ -196,7 +196,7 @@ impl App for CheckApp {
 }
 
 #[test]
-fn ios_android_and_web_refuse_direct_functions_with_one_sentence() {
+fn all_hosts_accept_direct_functions_in_check() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
@@ -235,24 +235,8 @@ export function score(): number {
 "#,
     );
 
-    for (target, expected) in [(
-        "web",
-        "Direct functions in app.rs are not supported on the web yet.",
-    )] {
-        let out = crate::run(&["check".into(), target.into()], root);
-        assert_ne!(
-            out.exit_code, 0,
-            "exact check {target} must refuse direct functions"
-        );
-        assert!(
-            out.findings.iter().any(|f| f.message.contains(expected)),
-            "exact check {target}: expected {expected:?}, got {:?}",
-            out.findings
-        );
-    }
-
-    // macOS, iOS, and Android accept the exact same app cleanly.
-    for target in ["macos", "ios", "android"] {
+    // macOS, iOS, Android, and Web accept the exact same app cleanly.
+    for target in ["macos", "ios", "android", "web"] {
         let ok = crate::run(&["check".into(), target.into()], root);
         assert_eq!(
             ok.exit_code, 0,
