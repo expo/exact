@@ -50,13 +50,15 @@ fn morph(at: &str, why: impl Into<Why>) -> Fault {
 /// Whether a mesh that one of these nodes draws has targets. The geometry
 /// refuses what is malformed.
 pub(crate) fn any(json: &Json, nodes: impl IntoIterator<Item = usize>) -> bool {
-    let primitives = |node| {
-        let mesh = json.get("nodes").at(node)?.get("mesh").index()?;
-        json.get("meshes").at(mesh)?.get("primitives").list()
-    };
+    // A scene can draw one large mesh thousands of times before admission.
+    let mut seen = std::collections::BTreeSet::new();
+    let mesh = |node| json.get("nodes").at(node)?.get("mesh").index();
     nodes
         .into_iter()
-        .filter_map(|node| primitives(node).ok())
+        .filter_map(|node| mesh(node).ok())
+        .filter(|&index| seen.insert(index))
+        .filter_map(|index| json.get("meshes").at(index).ok())
+        .filter_map(|mesh| mesh.get("primitives").list().ok())
         .flatten()
         .any(|p| !p.get("targets").absent())
 }

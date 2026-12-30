@@ -210,6 +210,8 @@ pub(super) fn project<const MOTION: bool>(
     // A compiled list draws its rows' captions itself.
     let mut compiled = false;
     let blends = std::cell::Cell::new(false);
+    #[cfg(feature = "surfaces")]
+    let window = palette;
     let mut native = |node: u32, kind: Kind, mut rect: crate::Rect, palette: paint::Palette| {
         blends.set(false);
         if kind == Kind::Canvas && canvas == Some(rect) {
@@ -625,7 +627,7 @@ pub(super) fn project<const MOTION: bool>(
             #[cfg(feature = "surfaces")]
             Kind::Canvas if photo.is_none() => {
                 let holds = !item.children.is_empty();
-                drawn = surface::Packet::read(host.engine, item.node, [holds, clips]);
+                drawn = surface::Packet::read(host, window, item.node, [holds, clips]);
                 if drawn.is_none() {
                     unsupported = Some(kind);
                     return false;

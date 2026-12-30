@@ -74,7 +74,8 @@ struct MacPickerFocus {
 "#);
     swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
         else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
-    let restoration = selected.archive_plan.restoration_state && !selected.origin;
+    let windows = selected.multi_window && !selected.origin;
+    let restoration = selected.archive_plan.restoration_state && selected.account.is_none();
     if restoration {
         swift_sources!(swift; selected.archive_plan.development => ["let macRestoreWindows = Bundle.main.object(forInfoDictionaryKey: \"ExactRestoreWindows\") as? Bool == true\n"]
             else "let macRestoreWindows = true\n");
@@ -87,8 +88,10 @@ struct MacPickerFocus {
             swift.push_str("let restoreMacRecord = exact_worker_restore_window\n");
             swift.push_str(include_str!("../swift/WorkerRecord.swift"));
         } else {
-            let prefix = selected.session_prefix();
-            if selected.captured.is_some() && !(selected.router || selected.multi_window) {
+            let prefix = selected.view_prefix();
+            if selected.origin
+                || selected.captured.is_some() && !(selected.router || selected.multi_window)
+            {
                 writeln!(header, "const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);").unwrap();
             }
             writeln!(swift, "let restoreMacRecord = {prefix}restore_nav\nlet exportMacRecord = {prefix}export_nav").unwrap();
@@ -104,7 +107,7 @@ struct MacPickerFocus {
 "#,
             );
         }
-        swift_sources!(swift; selected.multi_window => [r#"@MainActor func reopenMacWindow(_ app: ExactMacAppDelegate, _ window: ExactWindow) {
+        swift_sources!(swift; windows => [r#"@MainActor func reopenMacWindow(_ app: ExactMacAppDelegate, _ window: ExactWindow) {
   guard let handle = app.appHandle else { return }
   let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
   app.windowRegistryStorage = registry
@@ -175,7 +178,6 @@ struct MacPickerFocus {
     // A child can save its initial viewport. Defer both the URL and the default route.
     let opens = !selected.worker_engine && !selected.viewport;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
-    let windows = selected.multi_window && !selected.origin;
     if windows && (selected.protocol_handlers || selected.embedded_routes) {
         header.push_str(
             "typedef struct { uint64_t id; const char *opening; } ExactWindowCandidate;\n\
@@ -814,19 +816,22 @@ struct MacPointerInput {
     }
 "#]);
     swift_sources!(swift; selected.app_region => ["    if startsRegionDrag(event) { return }\n"]);
+    let page = selected.opens_page_menus();
     let keys = replay_keys
         || selected.editor_keys
         || selected.shortcuts
         || selected.archive_plan.editor_find;
     // A Control-click opens a context menu before a control takes it as a press.
     let menus = (selected.context_menus || selected.external_links) && selected.native_hints;
-    swift_sources!(swift; keys || selected.pointer || selected.hover || menus => [
+    swift_sources!(swift; keys || selected.pointer || selected.hover || menus || page => [
         "    if let host = sessionView, host.session != nil {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
         optional(selected.archive_plan.editor_find, "      if event.type == .keyDown, macEditorFind(host, event) { return }\n"),
         optional(selected.shortcuts, "      if dispatchAppChord(host, event) { return }\n"),
         r#"      if host.shortcutInput.hold(event, host) { return }
-      if host.routePointer(event, from: self) { return }
+    "#,
+        optional(page, "      if beginPageMenu(host, self, event, send: { super.sendEvent(event) }) { return }\n"),
+        r#"      if host.routePointer(event, from: self) { return }
       if routeAppEditorKey(host, self, event) { return }
     }
 "#

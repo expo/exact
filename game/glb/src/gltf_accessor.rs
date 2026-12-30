@@ -6,7 +6,9 @@ fn word(b: &[u8]) -> u32 {
     u32::from_le_bytes(b[..4].try_into().expect("checked word"))
 }
 
-pub(crate) fn chunks(bytes: &[u8]) -> Located<(Json, &[u8])> {
+/// The declaration and the binary buffer of a GLB. The parsed declaration holds
+/// at most `room` bytes.
+pub(crate) fn chunks(bytes: &[u8], room: usize) -> Located<(Json, &[u8])> {
     if bytes.len() < 20 || bytes.len() > 128 << 20 {
         return Err("GLB length outside 20 bytes to 128 MiB".into());
     }
@@ -27,7 +29,9 @@ pub(crate) fn chunks(bytes: &[u8]) -> Located<(Json, &[u8])> {
         let end = at.checked_add(size).ok_or("chunk length overflow")?;
         let chunk = bytes.get(at..end).ok_or("truncated chunk")?;
         match &header[4..8] {
-            b"JSON" if json.is_none() && at == 20 => json = Some(crate::gltf_json::parse(chunk)?),
+            b"JSON" if json.is_none() && at == 20 => {
+                json = Some(crate::gltf_json::parse_within(chunk, room)?)
+            }
             b"BIN\0" if json.is_some() && bin.is_none() => bin = Some(chunk),
             b"JSON" | b"BIN\0" => return Err("duplicate or misplaced chunk".into()),
             _ if json.is_none() => return Err("JSON must be the first chunk".into()),

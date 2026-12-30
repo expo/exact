@@ -312,8 +312,6 @@ fn each_host_windows_the_strips_that_it_presents() {
 "#;
     let plan = contract::compile(source).unwrap();
     for (host, column, expected) in [
-        (Host::AppKit, Column::Mac, Some(1)),
-        (Host::UIKit, Column::Ios, None),
         // GTK windows the strip without a drop handler.
         (Host::Gtk, Column::Web, Some(1)),
         (Host::Portable, Column::Web, Some(2)),
@@ -325,6 +323,26 @@ fn each_host_windows_the_strips_that_it_presents() {
             .missing;
         assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
         assert!(!gaps.contains_key("list.window-policy"));
+    }
+    for (source, expected) in [
+        (source.to_owned(), None),
+        (
+            source.replace("column:", r#"column direction="rtl":"#),
+            Some(1),
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        for (host, column) in [(Host::AppKit, Column::Mac), (Host::UIKit, Column::Ios)] {
+            let gaps = exact_core_link::DYNAMIC
+                .in_column(column)
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing;
+            assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
+            if expected.is_none() {
+                assert!(!gaps.contains_key("list.window-policy"));
+            }
+        }
     }
     let strip = |view: &str| {
         let source = format!("component App:\n  view:\n    column{view}:\n      list virtualized=true height=72 display=\"flex\" gap=8 estimated-item-width=90:\n        for i in range(2000) key=i:\n          text `${{i}}` width=90\n");
