@@ -163,6 +163,9 @@ fn parts(e: &Entry) -> u32 {
 
 impl State {
     fn late_place(&self, place: Model) -> Result<usize, LoadRefused> {
+        if !self.registered {
+            return Err(Refused::Place.into());
+        }
         self.models
             .binary_search_by_key(&place.0, |m| m.entry.handle)
             .ok()
@@ -301,7 +304,9 @@ impl ModelAssets {
         bound: u32,
     ) -> Result<ModelLoad, LoadRefused> {
         let given = (catalogue, records, bound);
-        begin(self, renderer, place, given, Arrival::record, |_, _| Ok(()))
+        begin(self, renderer, place, given, Arrival::record, |_, _, _| {
+            Ok(())
+        })
     }
 }
 
@@ -329,20 +334,17 @@ impl<M: Mode> ModelAssets<M> {
 type Records = Vec<(u64, Vec<u8>)>;
 
 /// Checks a model against its place, then takes the place for it. `fits` is
-/// given the place's index and the model's record.
+/// given the place's index, and the model's entry and record.
 pub(crate) fn begin<M: Mode>(
     assets: &ModelAssets<M>,
     renderer: &mut Renderer,
     place: Model,
     (catalogue, mut records, bound): (&[u8], Records, u32),
     admit: impl Fn(&mut Arrival, u64, Vec<u8>) -> Result<(), Missed>,
-    fits: impl FnOnce(usize, &[u8]) -> Result<(), LoadRefused>,
+    fits: impl FnOnce(usize, &Entry, &[u8]) -> Result<(), LoadRefused>,
 ) -> Result<ModelLoad<M>, LoadRefused> {
     let mut s = assets.0.borrow_mut();
     let at = s.late_place(place)?;
-    if !s.registered {
-        return Err(Refused::Place.into());
-    }
     let c = Catalogue::read(catalogue)?;
     let entries = (0..c.len()).filter_map(|i| c.entry(i));
     let (models, mut entries): (Vec<_>, Vec<_>) = entries
@@ -367,7 +369,7 @@ pub(crate) fn begin<M: Mode>(
     let shelf = Shelf::default();
     let mut arrival = Arrival::models(&shelf, catalogue, model.group, bound)?;
     let record = records.iter().find(|r| r.0 == model.digest);
-    fits(at, &record.ok_or(Refused::Absent)?.1)?;
+    fits(at, &model, &record.ok_or(Refused::Absent)?.1)?;
     // The model's record names the pictures to ask for next.
     loop {
         let next = arrival.wanted().next();
@@ -386,7 +388,7 @@ pub(crate) fn begin<M: Mode>(
         s.resident[pool as usize][layer as usize / 64] &= !(1 << (layer % 64));
     }
     let late = s.late.as_mut().expect("a reservation");
-    for [pool, layer] in layers {
+    for &[pool, layer] in &layers {
         let (first, holders) = &mut late.layers[pool as usize];
         holders[(layer - *first) as usize] = Some(at);
     }
@@ -396,6 +398,7 @@ pub(crate) fn begin<M: Mode>(
     Ok(ModelLoad {
         arrival: ModelArrival::of(assets.clone(), shelf, arrival, bound),
         place: at,
+        layers,
         turn,
         shown: false,
     })
@@ -408,6 +411,8 @@ pub(crate) fn begin<M: Mode>(
 pub struct ModelLoad<M: Mode = ()> {
     arrival: ModelArrival<M>,
     place: usize,
+    /// The pool and layer of each of its pictures.
+    layers: Vec<[u32; 2]>,
     turn: u32,
     shown: bool,
 }
@@ -427,8 +432,15 @@ macro_rules! load {
                 }
                 let written = self.arrival.step(renderer)?;
                 if written && !self.shown {
-                    self.shown = !POOLS.iter().any(|pool| renderer.writing_layers(pool));
-                    assets.0.borrow_mut().models[self.place].ready = self.shown;
+                    let waits = |&[pool, layer]: &[u32; 2]| {
+                        renderer.writing_layer(POOLS[pool as usize], layer)
+                    };
+                    self.shown = !self.layers.iter().any(waits);
+                    let model = &mut assets.0.borrow_mut().models[self.place];
+                    model.ready = self.shown;
+                    if let Some(motion) = assets.1.motion().filter(|_| self.shown) {
+                        motion.borrow_mut().shown(model.entry.handle);
+                    }
                     renderer.asset_ready();
                 }
                 Ok(self.shown)

@@ -397,12 +397,12 @@ impl Renderer {
     }
 
     /// Whether rows given to [`Self::write_layer`] or [`Self::write_layer_mip`]
-    /// for the array `name` still wait for a frame.
-    pub fn writing_layers(&self, name: &str) -> bool {
-        self.gpu
-            .writes
-            .iter()
-            .any(|w| self.slots[w.slot as usize].registered.arrays[w.array as usize].name == name)
+    /// for this layer of the array `name` still wait for a frame.
+    pub fn writing_layer(&self, name: &str, layer: u32) -> bool {
+        let array =
+            |w: &LayerWrite| &self.slots[w.slot as usize].registered.arrays[w.array as usize];
+        let mut writes = self.gpu.writes.iter();
+        writes.any(|w| w.layer == layer && array(w).name == name)
     }
 
     /// The writes the queue of layer writes has room for, for a check that it does

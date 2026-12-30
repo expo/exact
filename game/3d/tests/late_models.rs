@@ -6,7 +6,8 @@ use crate::device;
 use crate::model_scene::files as models;
 use crate::morphs::face;
 use exact_game_3d::*;
-use exact_game_asset::{Model, Refused, Shelf};
+use exact_game_asset::catalogue::write;
+use exact_game_asset::{Catalogue, Model, Refused, Shelf};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing, ONE};
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
@@ -22,6 +23,8 @@ const LEFT: &str = "uploads/left.glb";
 const RIGHT: &str = "uploads/right.glb";
 /// The bytes a step writes: a picture of 256 pixels takes several.
 const BOUND: u32 = 1 << 17;
+/// Too few bytes a step for any model here.
+const PART: u32 = 256;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
 struct Plan {
@@ -218,7 +221,8 @@ impl Run {
             Models::Rigid(assets) => arrive!(assets),
             Models::Moving(state) => arrive!(state.assets()),
         }
-        while run.renderer.writing_layers("models.colour.256") {
+        let waits = |r: &Renderer| (0..2).any(|i| r.writing_layer("models.colour.256", i));
+        while waits(&run.renderer) {
             run.frames.push(run.renderer.upload());
         }
         run
@@ -277,6 +281,12 @@ impl Run {
             Models::Rigid(m) => Load::Rigid(m.load(r, place, listed, records, BOUND)?),
             Models::Moving(m) => Load::Moving(m.load(r, place, listed, records, BOUND)?),
         })
+    }
+    /// Steps with frames that draw nothing, until the place shows the model.
+    fn fill(&mut self, load: &mut Load) {
+        while !self.step(load).unwrap() {
+            self.frames.push(self.renderer.upload());
+        }
     }
     fn step(&mut self, load: &mut Load) -> Result<bool, LoadRefused> {
         match load {
@@ -375,6 +385,73 @@ fn a_loaded_model_draws_as_in_a_renderer_made_with_it() {
     same(pictures.last().unwrap(), &both, "both places");
 }
 
+/// A device that takes less than one row of the picture in a frame.
+#[test]
+fn a_picture_row_wider_than_a_frames_bound_is_split() {
+    let mut run = Run::late(Plan::default());
+    run.renderer.layer_bound(512);
+    let mut load = run.start(LEFT, &painted(LEFT, 0)).unwrap();
+    run.fill(&mut load);
+    run.shoot();
+    let expected = made(Plan::default(), &[painted(LEFT, 0)]);
+    same(run.pictures().last().unwrap(), &expected, "split rows");
+}
+
+/// A model waits for its own picture and for no other place's.
+#[test]
+fn a_load_does_not_wait_for_another() {
+    let mut run = Run::late(Plan::default());
+    run.renderer.layer_bound(BOUND / 4);
+    let mut slow = run.start(RIGHT, &painted(RIGHT, 0)).unwrap();
+    assert!(!run.step(&mut slow).unwrap());
+    assert_eq!(run.load(LEFT, &plain(LEFT)), 1);
+    let alone = run.last();
+    run.fill(&mut slow);
+    run.shoot();
+    let pictures = run.pictures();
+    let left = made(Plan::default(), &[plain(LEFT)]);
+    same(&pictures[alone], &left, "the model without a picture");
+    let both = made(Plan::default(), &[plain(LEFT), painted(RIGHT, 0)]);
+    same(pictures.last().unwrap(), &both, "both places");
+}
+
+/// What is attached to a model shows with it, and not while the model is on its
+/// way or after its load was dropped.
+#[test]
+fn an_attached_model_waits_for_its_host() {
+    let plan = Plan {
+        moving: true,
+        ..Plan::default()
+    };
+    let (held, host) = (plain(RIGHT), arm(LEFT));
+    let mut run = Run::late(plan);
+    run.load(RIGHT, &held);
+    for whole in [false, true] {
+        let mut load = run.start(LEFT, &host).unwrap();
+        let Load::Moving(moving) = &mut load else {
+            unreachable!()
+        };
+        moving.bound(PART);
+        assert!(!run.step(&mut load).unwrap());
+        run.shoot();
+        while whole && !run.step(&mut load).unwrap() {
+            run.shoot();
+        }
+        drop(load);
+        run.shoot();
+    }
+    let mut pictures = run.pictures();
+    let shown = pictures.pop().unwrap();
+    same(
+        &shown,
+        &made(plan, &[host, held]),
+        "the host and what it holds",
+    );
+    for (frame, picture) in pictures.iter().enumerate() {
+        assert_eq!(lit(picture), 0, "frame {frame} shows a part of the host");
+    }
+}
+
 /// Every refusal names what is short, and the next frame is the one before it.
 #[test]
 fn a_load_that_does_not_fit_leaves_the_old_model() {
@@ -446,6 +523,25 @@ fn a_load_that_does_not_fit_leaves_the_old_model() {
     records.truncate(1);
     let lost = run.give(LEFT, &listed, records).err();
     assert_eq!(lost, Some(Refused::Absent.into()));
+    run.shoot();
+    assert!(run.frames.last() == Some(&before));
+
+    // A catalogue that says less of the morph targets than the record has.
+    let mut run = Run::late(Plan {
+        moving: true,
+        ..Plan::default()
+    });
+    run.load(LEFT, &painted(LEFT, 0));
+    run.shoot();
+    let before = run.frames.last().unwrap().clone();
+    let sent = smiling(LEFT);
+    let listed = catalogue(None, std::slice::from_ref(&sent)).unwrap();
+    let listed = Catalogue::read(&listed).unwrap();
+    let mut entry = listed.entry(0).unwrap();
+    entry.origin = [0; 2];
+    let listed = write(listed.layer, [0; 2], &[entry], &[]);
+    let unlike = run.give(LEFT, &listed, sent.records()).err();
+    assert_eq!(unlike, Some(Refused::Unlike.into()));
     run.shoot();
     assert!(run.frames.last() == Some(&before));
 
@@ -617,4 +713,15 @@ fn a_reservation_is_checked_before_the_renderer_is_made() {
         assert_eq!(reserve(&[], with(edit)), Some(why));
     }
     assert_eq!(reserve(&[plain(LEFT)], room()), Some(Refused::Order));
+
+    // An unload before the producer is added is refused and gives nothing away.
+    let empty = catalogue(None, &[]).unwrap();
+    let assets = ModelAssets::new(Shelf::default(), &empty).unwrap();
+    let assets = assets.reserve(room()).unwrap();
+    let mut renderer = Renderer::new(Default::default(), 1, 1);
+    let early = assets.unload(&mut renderer, Model::named(LEFT));
+    let mut run = Run::of(Plan::default(), assets);
+    run.shoot();
+    run.load(LEFT, &plain(LEFT));
+    assert_eq!(early, Err(Refused::Place.into()));
 }

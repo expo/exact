@@ -27,8 +27,12 @@ impl<L: Layer> AnimationState<L> {
             place,
             (catalogue, records, bound),
             |arrival, digest, bytes| self.0.borrow().turns.admit(arrival, digest, bytes),
-            |at, record| {
+            |at, entry, record| {
                 found = (at, self.0.borrow_mut().fits(record)?);
+                // The place was checked for what the catalogue says.
+                if found.1 != entry.origin {
+                    return Err(Refused::Unlike.into());
+                }
                 Ok(())
             },
         )?;

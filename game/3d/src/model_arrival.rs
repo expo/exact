@@ -94,10 +94,12 @@ impl $($generic)* ModelArrival<$mode> {
             let blocks_per_row = side.div_ceil(bs);
             let bx = self.at as u32 % blocks_per_row;
             let by = self.at as u32 / blocks_per_row;
+            // The renderer takes no rectangle with a row over its own bound.
+            let widest = (renderer.layer_bound_now() / bpb).min(blocks_per_row - bx);
             // From a row's start, the whole rows that fit; none from its middle.
             let rows = (room / bpb / blocks_per_row).min(blocks_per_row - by);
-            let rows = rows * u32::from(bx == 0 && whole);
-            let count = (room / bpb).min(blocks_per_row - bx).max(rows * blocks_per_row);
+            let rows = rows * u32::from(widest == blocks_per_row && whole);
+            let count = (room / bpb).min(widest).max(rows * blocks_per_row);
             if count == 0 {
                 return Ok(false);
             }

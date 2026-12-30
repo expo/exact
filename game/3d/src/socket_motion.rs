@@ -42,6 +42,9 @@ pub(super) struct Sockets<L, const ENABLED: bool> {
     views: Vec<SocketView>,
     geometry: Vec<(u64, Vec<u8>)>,
     blended: Vec<u64>,
+    /// Late places that show no model. Nothing is drawn at a joint there, also
+    /// once the next model's skeleton has come.
+    empty: Vec<u64>,
     pipelines: Vec<(PipelineId, PipelineId)>,
 }
 fn insert<T: Ord>(rows: &mut Vec<T>, value: T) {
@@ -65,6 +68,7 @@ impl<L: Layer, const ENABLED: bool> Sockets<L, ENABLED> {
             views: vec![],
             geometry: vec![],
             blended: vec![],
+            empty: vec![],
             pipelines: vec![],
         }
     }
@@ -246,7 +250,11 @@ impl<L: Layer, const ENABLED: bool> Sockets<L, ENABLED> {
         #[cfg(debug_assertions)]
         let mut resolved = false;
         let mut error = error;
-        if let Some(n) = found.filter(|_| error.is_none()) {
+        let shown = |n: &usize| {
+            let model = p.instances[*n].as_ref().expect("host instance").model;
+            self.empty.binary_search(&p.models[model].handle).is_err()
+        };
+        if let Some(n) = found.filter(|n| error.is_none() && shown(n)) {
             p.evaluate(n, time);
             let instance = p.instances[n].as_ref().expect("host instance");
             let model = &p.models[instance.model];
@@ -358,6 +366,11 @@ impl<L: Layer, const ENABLED: bool> Motion for Sockets<L, ENABLED> {
         self.palettes.borrow_mut().close(handle);
         self.blended.retain(|h| *h != handle);
         self.geometry.retain(|g| g.0 != handle);
+        insert(&mut self.empty, handle);
+        self.replaced(handle);
+    }
+    fn shown(&mut self, handle: u64) {
+        self.empty.retain(|h| *h != handle);
         self.replaced(handle);
     }
     fn material(&self, handle: u64, part: usize, bytes: &mut [u8]) {

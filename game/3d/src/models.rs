@@ -124,6 +124,8 @@ pub trait Motion {
     fn open(&mut self, handle: u64, bytes: Vec<u8>) -> Result<Vec<u8>, Refused>;
     /// Lets go of the model that arrived at a place.
     fn close(&mut self, handle: u64);
+    /// Tells that the place, closed before, shows its next model.
+    fn shown(&mut self, _handle: u64) {}
     fn material(&self, handle: u64, part: usize, bytes: &mut [u8]);
     fn register(&mut self, r: &mut Registrar<'_>);
     fn pipeline(&mut self, r: &mut Registrar<'_>, p: Pipeline) -> PipelineId;
