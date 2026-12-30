@@ -935,7 +935,7 @@ macro_rules! window_entries {
             let shown = s.engine().ok().map_or((None, None), |loaded| {
                 let engine = &loaded.engine;
                 (
-                    engine.apple_surface_args(node, generation, |role| colour(view, role)),
+                    engine.placed_surface_args(node, generation, |role| colour(view, role)),
                     engine.surface_pan_directions(node, generation),
                 )
             });

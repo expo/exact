@@ -1,6 +1,7 @@
 //! Canvases of the app's own types.
-use super::super::close_tests::page_worker;
+use super::super::close_tests::{page_worker, plan_worker};
 use super::super::origin::tests::{device, target, Pages};
+use super::super::{appearance, Background};
 use super::*;
 use crate::desktop::wait_tests::wait;
 
@@ -293,6 +294,103 @@ fn seeded_a_message_waits_for_its_canvas_in_a_plain_window() {
             window.shows(&format!("Turn 1, heard {text}"));
             assert!(window.next().is_none());
             assert_eq!(window.heard(), [format!("right heard {text}")]);
+        }
+    });
+}
+
+/// Each canvas has the colour of the box before it, which names the same token.
+#[test]
+fn seeded_a_canvas_gets_the_colour_of_the_box_beside_it() {
+    let design = "forma t
+
+theme
+  AccentColor = light-dark(#0055cc, #66aaff)
+  board = light-dark(#fafafa, oklch(0.3 0.04 250))
+";
+    let source = r#"component App:
+  action scheme(name: string):
+    setScheme(name)
+  view:
+    column:
+      button "Dark" press=scheme("dark")
+      button "System" press=scheme("system")
+      Pairs()
+      column color-scheme="dark" accent-color="light-dark(#123456, #987654)":
+        Pairs()
+
+component Pairs:
+  view:
+    column:
+      box width=20 height=10 background-color="board"
+      canvas surface=left(tint=color("board")) width=20 height=10
+      box width=20 height=10 background-color="LinkText"
+      canvas surface=left(tint=color("LinkText")) width=20 height=10
+      box width=20 height=10 background-color="AccentColor"
+      canvas surface=left(tint=color("AccentColor")) width=20 height=10
+"#;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("app.forma"), design).unwrap();
+    let entry = root.path().join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    plan_worker(contract::compile_path(&entry).unwrap(), |input, pages| {
+        let mut window = Window {
+            input,
+            pages,
+            page: Frame::default(),
+            passed: Vec::new(),
+        };
+        let boxes = |page: &Frame| match &page.background {
+            Some(Background::Fills(fills)) => fills
+                .iter()
+                .filter(|q| (q.rect.w, q.rect.h) == (20, 10))
+                .map(|q| q.rgba)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let colour = |args: &[u8]| u32::from_be_bytes(*args.last_chunk().unwrap());
+        window.shows("Dark");
+        let first: Vec<u32> = boxes(&window.page);
+        let packets = window.page.controls.iter().filter_map(|c| c.drawn.as_ref());
+        let drawn: Vec<_> = packets.map(|packet| colour(&packet.args)).collect();
+        assert_eq!(drawn[..5], first[..5]);
+        assert_eq!(
+            [first[0], first[3], first[4]],
+            [0xfafafaff, 0x1e2f41ff, 0x987654ff]
+        );
+        // The nearest `accent-color` comes before the design's own `AccentColor`. A box does not
+        // follow it yet.
+        assert_eq!([drawn[5], first[5]], [0x987654ff, 0x66aaffff]);
+
+        // The canvases of the page hear each new scheme once. Those that are always dark hear nothing.
+        let page: Vec<_> = window.canvases()[..3].iter().map(|(key, _)| *key).collect();
+        let system = |dark| {
+            Action::Appearance(appearance::System {
+                dark,
+                ..Default::default()
+            })
+        };
+        let press = |window: &Window, name| Action::Press(target(&window.page, name).unwrap());
+        for (action, board) in [
+            (press(&window, "Dark"), 0x1e2f41ff),
+            (press(&window, "System"), 0xfafafaff),
+            (system(true), 0x1e2f41ff),
+            (system(false), 0xfafafaff),
+        ] {
+            window.input.send(action).unwrap();
+            window.until(|page| !boxes(page).is_empty());
+            assert!(window.next().is_none());
+            let passed = std::mem::take(&mut window.passed).into_iter();
+            let (keys, drawn): (Vec<_>, Vec<_>) = passed
+                .map(|pass| match pass {
+                    Pass::Args(key, args) => (key, colour(&args)),
+                    _ => panic!("only colours changed"),
+                })
+                .unzip();
+            let shown = boxes(&window.page);
+            assert_eq!(keys, page);
+            assert_eq!(drawn, shown[..3]);
+            assert_eq!(drawn[0], board);
+            assert_eq!(shown[3..], first[3..]);
         }
     });
 }

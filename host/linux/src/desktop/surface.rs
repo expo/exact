@@ -13,6 +13,8 @@ use super::{
     worker::Frame,
     Action, Control,
 };
+use crate::paint::Palette;
+use exact_scene::ColourRole;
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures_util::StreamExt;
 use gtk4::{
@@ -20,7 +22,7 @@ use gtk4::{
     Widget, Window,
 };
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, LazyCell, OnceCell, RefCell},
     rc::Rc,
     sync::{mpsc::Sender, Arc},
 };
@@ -75,16 +77,34 @@ pub(super) struct Packet {
     /// Whether the app clips those elements.
     clips: bool,
 }
+
+/// The arguments of a canvas, with the colours that a box in its place shows.
+fn args(surface: &Surface, palette: Palette, (node, generation): Key) -> Option<Vec<u8>> {
+    let view = &surface.view;
+    let place = LazyCell::new(|| palette.at(view.snapshot, view.companion, Some(node)));
+    let read = |key| {
+        let colour = match key {
+            0 => return place.dark.into(),
+            u32::MAX => place.accent.map(|pair| place.pick(pair)),
+            role => ColourRole::of(role).and_then(|role| place.role(role)),
+        };
+        colour.map_or(u64::MAX, u64::from)
+    };
+    surface.engine.placed_surface_args(node, generation, read)
+}
+
 impl Packet {
     pub fn read(
-        engine: &exact_core_engine::CoreEngine,
+        surface: &Surface,
+        palette: Palette,
         node: exact_scene::Node,
         [holds, clips]: [bool; 2],
     ) -> Option<Box<Self>> {
         let (node, generation) = (node.node, node.generation);
+        let engine = surface.engine;
         Some(Box::new(Self {
             name: engine.surface_name(node, generation)?.into(),
-            args: engine.surface_args(node, generation)?,
+            args: args(surface, palette, (node, generation))?,
             pans: engine.surface_pans(node, generation).unwrap_or(0),
             holds,
             clips,
@@ -134,7 +154,7 @@ impl Told {
 
     /// What the window has yet to pass on. `postMessage` waits while the page of the same turn
     /// has yet to go out, which can show the canvas that it names.
-    pub fn turn(&mut self, host: &mut impl Backend) -> Option<Frame> {
+    pub fn turn(&mut self, host: &mut impl Backend, palette: Palette) -> Option<Frame> {
         let messages = if host.stale() {
             Vec::new()
         } else {
@@ -142,10 +162,10 @@ impl Told {
         };
         let surface = host.surface();
         let mut drawn = self.retire(&surface);
-        for (key, args) in &mut self.0 {
-            if let Some(new) = surface.engine.surface_args(key.0, key.1) {
-                if new != *args {
-                    args.clone_from(&new);
+        for (key, told) in &mut self.0 {
+            if let Some(new) = args(&surface, palette, *key) {
+                if new != *told {
+                    told.clone_from(&new);
                     drawn.push(Pass::Args(*key, new));
                 }
             }

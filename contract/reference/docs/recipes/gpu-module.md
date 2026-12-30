@@ -357,7 +357,7 @@ small events such as a new title or an ended session.
 
 ### Pass a colour of the design
 
-On the web, Android, iOS and macOS a canvas can pass a colour with `color("…")`, which takes a token of
+On the web, Android, iOS, macOS and Linux a canvas can pass a colour with `color("…")`, which takes a token of
 `app.forma`, a colour role such as `-exact-label`, or a CSS colour:
 
 ```text
@@ -378,14 +378,16 @@ The app resolves the token at the canvas. `light-dark()`, the nearest `color-sch
 with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
 is the nearest `accent-color`, else the design's colour for it, else the system's. On macOS a
 surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
-blue instead. Give both an explicit token to match them.
+blue instead. Give both an explicit token to match them. On Android and Linux, a box whose design sets
+`AccentColor` keeps that colour inside an `accent-color`, while the surface takes the nearest
+`accent-color`.
 
 `color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
 meaning. A token that follows a mode or a run-time dial is refused.
 
-`exact check` refuses `color(…)` for Linux and Windows. Keep the colours in the crate
-there, and pass a boolean that picks one.
+`exact check` refuses `color(…)` for Windows. Keep the colours in the crate there, and pass a boolean
+that picks one.
 
 ## Hear fingers, the mouse and keys
 
@@ -659,7 +661,7 @@ that `device` makes everything again.
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | ``color("board.dt")`: `board.dt` is no colour token …` | Correct the name. The message ends with the nearest one. |
-| ``dot=color(…)` passes a colour to a surface, which macos does not do yet. …` | Pass a boolean or a number for that host. |
+| ``dot=color(…)` passes a colour to a surface, which windows does not do yet. …` | Pass a boolean or a number for that host. |
 | `surface "garden" takes no color(…). …` | Only a type under `surfaces` gets a colour, not a game, a shader or a 2D drawer. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |
