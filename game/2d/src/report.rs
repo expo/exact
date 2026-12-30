@@ -14,6 +14,9 @@ pub enum DrawnKind {
     Capsule,
     Glyph(char),
     TextGlyph,
+    /// A part of a [`Mesh2d`](crate::Mesh2d), and how it is blended. Its rectangle
+    /// is around its points, and its colour is its picture's first texel, tinted.
+    MeshPart(MeshBlend),
 }
 
 /// Decoded look-report metadata for a record drawn by [`Sprites`].
@@ -36,6 +39,17 @@ pub fn describe(seen: &Seen) -> Option<Reported2d> {
         return None;
     }
     let meta = seen.record.words[1];
+    if let Some(blend) = meshes::blend_of(&seen.record) {
+        return Some(Reported2d {
+            rect: seen.placed.rect,
+            depth: seen.placed.depth,
+            layer: (meta >> 16) as u16 as i16,
+            order: sort::decode_order(seen.record.sort),
+            blend: Blend::Alpha,
+            kind: DrawnKind::MeshPart(blend),
+            colour: seen.placed.tint,
+        });
+    }
     let kind = match meta & 0xF {
         KIND_SPRITE | layers::KIND_NEAREST | layers::KIND_LINEAR => DrawnKind::Sprite,
         #[cfg(debug_assertions)]

@@ -16,11 +16,13 @@ pub(super) struct Watch {
     signals: Option<[glib::SignalHandlerId; 2]>,
     task: glib::JoinHandle<()>,
     scope: Rc<Cell<Scope>>,
+    groups: Rc<groups::Groups>,
 }
 
 impl Drop for Watch {
     fn drop(&mut self) {
         self.task.abort();
+        self.groups.heard.set(false);
         if let (Some(window), Some(signals)) = (self.keys.widget(), self.signals.take()) {
             window.remove_controller(&self.keys);
             for signal in signals {
@@ -78,6 +80,8 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
     let window = &state.window;
     let editors = state.editors.clone();
     let input = state.input.clone();
+    let groups = state.groups.groups.clone();
+    groups.heard.set(true);
     let scope = Rc::new(Cell::new(initial));
     let current = scope.clone();
     let owner = window.downgrade();
@@ -165,6 +169,8 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
     });
     // Intercept before the window's other controllers so they see a permitted key once.
     window.add_controller(keys.clone());
+    let inside = groups.clone();
+    let weak = window.downgrade();
     // A release must not overtake its press. Run GTK's default before offering the
     // next press to the worker so a field's edit reaches the app first.
     let task = glib::spawn_future_local(async move {
@@ -174,6 +180,20 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
             if let Some((owner, stroke)) = press {
                 if !stroke.repeat {
                     replayed.remove(&code);
+                }
+                // An action around a toolbar or a grid hears its keys after the focus has moved.
+                let moves = || {
+                    let key = event.downcast_ref::<gdk::KeyEvent>()?;
+                    let window = weak.upgrade()?;
+                    let same = target().is_some_and(|(visit, ..)| visit == owner.0);
+                    Some(same && inside.press(&window, key.keyval(), event.modifier_state()))
+                };
+                if moves() == Some(true) {
+                    if let Some((visit, node, _)) = target() {
+                        let (answer, _) = oneshot::channel();
+                        let _ = input.send(Action::Key(visit, node, stroke, answer));
+                    }
+                    continue;
                 }
                 if target() != Some(owner) {
                     continue;
@@ -208,6 +228,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: Scope) -> Wa
         signals: Some([moved, active]),
         task,
         scope,
+        groups,
     }
 }
 

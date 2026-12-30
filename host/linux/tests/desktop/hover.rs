@@ -34,7 +34,7 @@ const PAGE: &str = r##"component App:
 "##;
 
 pub(super) struct Page {
-    state: WindowState,
+    pub(super) state: WindowState,
     targets: Vec<(&'static str, Target)>,
     /// What the window shows after each press.
     frames: std::vec::IntoIter<Frame>,

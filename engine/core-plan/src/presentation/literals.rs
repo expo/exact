@@ -105,7 +105,7 @@ pub struct Edit {
 
 fn addresses(plan: &Plan) -> Vec<exact_plan::Code> {
     let mut refs = Vec::new();
-    plan.clone().each_code_mut(&mut |code| refs.push(*code));
+    plan.each_code(&mut |code| refs.push(code));
     refs
 }
 

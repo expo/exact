@@ -947,9 +947,11 @@ component App:
     visits = visits + 1
   view:
     column:
-      button press=visit aria-label="東京" appearance="none" width=150 height=60:
-        reading-text runs=runs revealed=["station"] singleLine=true width=150 height=40
-      reading-text runs=runs revealed=["station"] width=150 height=40
+      button testId="station" press=visit aria-label="東京" appearance="none" width=150 height=60:
+        reading-text runs=runs revealed=["station"] singleLine=true width=150 height=40 lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      reading-text runs=runs revealed=["station"] width=150 height=40 lang="ja" font-family="Missing Reading Face" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      text "東京" testId="face" width=150 lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      text "東京" testId="fallback" width=150 lang="ja" font-family="Missing Reading Face" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
       text `Visits: ${visits}` testId="visits"
 "#,
     )

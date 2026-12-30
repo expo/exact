@@ -346,6 +346,9 @@ pub(super) fn add_sources(
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
+                    if slug == "face-tracking" && schema.operations.iter().any(|op| op.name == "startFaceTracking") {
+                        return "local/face-tracking requires iOS. Import the component that calls startFaceTracking by platform and provide manual controls here.".into();
+                    }
                     if slug == "global-pointer" && schema.streams.iter().any(|s| s.name == "presses") {
                         let why = match target {
                             Target::Linux => "Wayland does not let an app observe clicks outside its windows.",

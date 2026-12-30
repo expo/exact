@@ -27,7 +27,7 @@ the fixture that attached a pixel view. An unnamed module is refused.
 | Pixel clear | `PixelArt::attach` | each sprite selection with pixel placement attaches a view |
 
 Each renderer type's public methods are held to the list in `tests/corpus/axes.rs`, each
-classified: swept, probed, data, asset, query or development. A method the engine adds,
+classified: swept, probed, data, asset, unrecorded, query or development. A method the engine adds,
 or one it removes, fails every census row until it is classified. A method classified as
 data is asserted in the sweep to leave the assembled text unchanged where it can be: a
 cascade's side, a layer array's count and size, a glyph set, particle options, the particle

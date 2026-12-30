@@ -4,6 +4,7 @@
 //! ends when none can.
 pub mod http;
 mod runtime;
+pub mod slab;
 mod table;
 mod value;
 
@@ -13,6 +14,7 @@ pub use runtime::thread;
 #[cfg(target_arch = "wasm32")]
 pub use runtime::wasm;
 pub use runtime::{library, Function};
+pub use slab::{Row, Rows};
 use std::{future::Future, pin::Pin, rc::Rc};
 pub use table::{Kept, Table};
 pub use value::Value;
@@ -30,6 +32,16 @@ macro_rules! export_wasm {
         #[no_mangle]
         pub extern "C" fn exact_reserve(length: usize) -> *mut u8 {
             $crate::wasm::reserve(length)
+        }
+
+        #[no_mangle]
+        pub extern "C" fn exact_alloc(length: usize) -> *mut u8 {
+            $crate::wasm::alloc(length)
+        }
+
+        #[no_mangle]
+        pub unsafe extern "C" fn exact_free(ptr: *mut u8, length: usize) {
+            unsafe { $crate::wasm::free(ptr, length) }
         }
 
         #[no_mangle]
@@ -90,10 +102,18 @@ pub fn reopen() {
     runtime::current(|runtime| runtime.reopen());
 }
 
-/// Makes `app.rs` the library of its app: `exact_app::export!(Notes: notes, addNote);` names the
-/// type that has the [`App`] trait, and each source that it answers.
+/// Makes `app.rs` the library of its app:
+/// - `exact_app::export!(Notes: notes, addNote);` exports sources,
+/// - `exact_app::export!(Notes: notes; best);` exports sources and direct functions,
+/// - `exact_app::export!(direct: best);` exports only direct functions.
 #[macro_export]
 macro_rules! export {
+    (direct: $($direct:ident),+ $(,)?) => {
+        include!(env!("EXACT_APP_DIRECT"));
+    };
+    ($app:ty: $($source:ident),* ; $($direct:ident),+ $(,)?) => {
+        include!(env!("EXACT_APP_DIRECT"));
+    };
     ($app:ty: $($source:ident),+ $(,)?) => {
         fn exact_app_library() -> *const $crate::abi::Library {
             static LIBRARY: std::sync::OnceLock<$crate::abi::Library> = std::sync::OnceLock::new();
@@ -113,17 +133,43 @@ macro_rules! export {
     };
 }
 
+/// Empty `App` implementation used when `app.rs` exports only direct functions.
+#[doc(hidden)]
+pub struct DirectOnly;
+
+impl App for DirectOnly {
+    fn open(_: bool) -> Self {
+        DirectOnly
+    }
+
+    fn call(self: Rc<Self>, source: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move { Err(Error::code("E_UNKNOWN", source)) })
+    }
+}
+
 #[doc(hidden)]
 pub fn exports(sources: &[&str]) -> &'static [u8] {
-    // No digest names the types yet. The app and its library come from one build.
-    let source = |name: &&str| {
+    exports_with_functions(sources, &[])
+}
+
+#[doc(hidden)]
+pub fn exports_with_functions(sources: &[&str], functions: &[(&str, &str)]) -> &'static [u8] {
+    let entry = |kind: u8, name: &str, digest: &str| {
         Value::List(vec![
-            Value::Number(f64::from(abi::export::SOURCE)),
-            (*name).into(),
-            "".into(),
+            Value::Number(f64::from(kind)),
+            name.into(),
+            digest.into(),
         ])
     };
+    let mut items = Vec::with_capacity(sources.len() + functions.len());
+    for &name in sources {
+        items.push(entry(abi::export::SOURCE, name, ""));
+    }
+    for &(name, digest) in functions {
+        items.push(entry(abi::export::FUNCTION, name, digest));
+    }
     let mut exports = Vec::new();
-    Value::List(sources.iter().map(source).collect()).encode(&mut exports);
+    Value::List(items).encode(&mut exports);
     exports.leak()
 }

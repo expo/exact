@@ -29,10 +29,13 @@ mod artifact;
 use artifact::{check_profile, verified_module, VerifiedModule};
 #[cfg(feature = "vm")]
 pub use artifact::{
-    fetch_grants, grants_plain_http, secret_grants, socket_grants, verify_ibc_bytes,
+    fetch_grants, grants_plain_http, has_direct_trailer, secret_grants, socket_grants,
+    verify_ibc_bytes,
 };
 pub mod capsec;
 pub mod capsec_carriers;
+#[cfg(feature = "direct")]
+pub mod capsec_direct;
 #[cfg(feature = "vm")]
 mod capsec_disclosure;
 #[cfg(feature = "vm")]
