@@ -565,7 +565,7 @@ impl ClipboardService {
                     Ok(data::decode(units, true, MAX_READ_BYTES))
                 })
                 .map_err(|_| UNAVAILABLE)?
-                .map(Some)
+                .map(|text| (!text.is_empty()).then_some(text))
             })?;
         if !active() {
             return Err(denied.into());

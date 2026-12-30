@@ -248,6 +248,8 @@ fn a_bitmap_keeps_row_and_channel_order_and_survives_a_bad_copy() -> Result<()> 
 #[cfg(all(feature = "clipboard-read-text", feature = "clipboard-rich"))]
 unsafe fn text_formats(window: HWND, service: &mut ClipboardService) -> Result<()> {
     use exact_windows_editor::{tsf::Store, AfterReplacement, Document, Field};
+    clipboard::write(window, std::iter::once(""))?;
+    assert!(service.read_text(window, || true).unwrap()["text"].is_null());
     let html = "<b>Thé 🍵</b>";
     let fields = [
         (
