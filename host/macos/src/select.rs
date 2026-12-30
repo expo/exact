@@ -629,6 +629,10 @@ selection_flags! {
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
+        fullscreen_toolbar: true derived(base.hidden_title && config.window.traffic_lights && base.hidden_bars
+            && (plan.routes.iter().any(|r| r.presentation == exact_plan::RoutePresentation::FullScreen)
+                || plan.bindings.iter().any(|b| b.is_prop(PropId::NavigationPresentation)
+                    && !exact_apple_stamp::popovers::all_closed_words(plan, &b, |s| s != "fullscreen")))),
         wordmark: true from selection::headers::controls(plan).wordmark,
         header_select: true from selection::headers::controls(plan).select,
         header_subtitle: true from selection::header_subtitle(plan),
