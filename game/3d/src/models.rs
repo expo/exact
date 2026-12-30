@@ -16,6 +16,9 @@ mod arrival;
 pub use arrival::{ArrivalFault, ModelArrival};
 #[path = "model_draw.rs"]
 mod draw;
+#[path = "model_late.rs"]
+pub(crate) mod late;
+pub use late::{LateModels, LoadRefused, ModelLoad};
 #[path = "model_look.rs"]
 mod look;
 pub use look::ModelLook;
@@ -52,6 +55,9 @@ struct HeldModel {
     kinds: Vec<usize>,
     nodes: Vec<Node>,
     ready: bool,
+    /// Its place is [`LateModels`]'s: nothing but a stand-in is drawn of it until
+    /// it is ready, and `parts` may be fewer than `payloads`.
+    late: bool,
     /// The owners drawing its parts, across `[plain, stood, no_cast, stood|no_cast]`
     /// and `[unmirrored, mirrored]`: a class and winding no owner has is not drawn.
     drawn: [[u32; 2]; 4],
@@ -67,6 +73,8 @@ pub(super) struct State {
     /// The side of the arrays of 2,048 px pictures: 1,024 past the device's limit,
     /// and 0 without such a picture.
     large: u32,
+    /// The device bytes that the models' geometry and pictures may take.
+    most: u64,
     /// Pixel/block encoding for each texture pool, inferred from the catalogue.
     encodings: [Encoding; POOLS],
     /// Empty pools whose white texels still need the first group upload.
@@ -76,6 +84,7 @@ pub(super) struct State {
     /// Development counts: batches given to passes, and owners visited at sync.
     work: [std::cell::Cell<u64>; 2],
     registered: bool,
+    late: Option<Box<late::Late>>,
 }
 
 impl State {
@@ -125,6 +134,10 @@ pub trait Motion {
         bytes: Vec<u8>,
     ) -> Result<(), exact_game_asset::Missed>;
     fn open(&mut self, handle: u64, bytes: Vec<u8>) -> Result<Vec<u8>, Refused>;
+    /// Lets go of the model that arrived at a place.
+    fn close(&mut self, handle: u64);
+    /// Tells that the place, closed before, shows its next model.
+    fn shown(&mut self, _handle: u64) {}
     fn material(&self, handle: u64, part: usize, bytes: &mut [u8]);
     fn register(&mut self, r: &mut Registrar<'_>);
     fn pipeline(&mut self, r: &mut Registrar<'_>, p: Pipeline) -> PipelineId;
@@ -209,6 +222,42 @@ fn pool_shape(i: usize, count: u32, encoding: Encoding, large: u32) -> (u32, u32
     }
 }
 
+/// Device bytes of a model's vertices and of its triangles in both windings.
+fn geometry_bytes(e: &Entry) -> u64 {
+    u64::from(e.size[0]) * 36 + u64::from(e.size[1]) * 8
+}
+
+/// The side of the arrays of 2,048 px pictures with which `geometry` and the
+/// pictures take at most `most` device bytes: 0 without such a picture.
+fn large_side(
+    layers: &[u32; POOLS],
+    encodings: &[Encoding; POOLS],
+    geometry: u64,
+    most: u64,
+) -> Result<u32, Refused> {
+    let fits = |large: u32| {
+        let pictures: u64 = (0..pools(large))
+            .map(|i| {
+                let (_, layers, length) = pool_shape(i, layers[i], encodings[i], large);
+                u64::from(layers) * u64::from(length)
+            })
+            .sum();
+        pictures + geometry <= most
+    };
+    let sides: &[u32] = match layers[COMMON..] {
+        [0, 0] => &[0],
+        _ => &[LARGE, USUAL],
+    };
+    let large = sides.iter().copied().find(|side| fits(*side));
+    large.ok_or(Refused::Bound)
+}
+
+/// The registered arrays without a layer, which hold white: a bit for each.
+fn placeholders(layers: &[u32; POOLS], large: u32) -> u8 {
+    let empty = |mask, (i, &n): (usize, &u32)| mask | (u8::from(n == 0) << i);
+    layers[..pools(large)].iter().enumerate().fold(0, empty)
+}
+
 /// GPU texture format for a model pool's encoding and colour space.
 fn pool_format(encoding: Encoding, colour: bool) -> Format {
     match (encoding, colour) {
@@ -288,7 +337,7 @@ impl ModelAssets {
         for i in 0..c.len() {
             let e = c.entry(i).ok_or(Refused::Index)?;
             if e.kind == Kind::Model {
-                geometry_bytes += u64::from(e.size[0]) * 36 + u64::from(e.size[1]) * 8;
+                geometry_bytes += self::geometry_bytes(&e);
                 if e.bytes as usize > exact_game_asset::model::MAX_BYTES || geometry_bytes > most {
                     return Err(Refused::Bound);
                 }
@@ -331,21 +380,7 @@ impl ModelAssets {
         {
             return Err(Refused::UnsupportedEncoding);
         }
-        let fits = |large: u32| {
-            let pictures: u64 = (0..pools(large))
-                .map(|i| {
-                    let (_, layers, length) = pool_shape(i, layers[i], encodings[i], large);
-                    u64::from(layers) * u64::from(length)
-                })
-                .sum();
-            pictures + geometry_bytes <= most
-        };
-        let sides: &[u32] = match layers[COMMON..] {
-            [0, 0] => &[0],
-            _ => &[LARGE, USUAL],
-        };
-        let large = sides.iter().copied().find(|side| fits(*side));
-        let large = large.ok_or(Refused::Bound)?;
+        let large = large_side(&layers, &encodings, geometry_bytes, most)?;
         let _ = Arrival::models(&shelf, catalogue.to_vec(), 0, 256)?;
         let mut models = Vec::new();
         let mut first = 0;
@@ -365,6 +400,7 @@ impl ModelAssets {
                 kinds: vec![0; parts as usize],
                 nodes: Vec::new(),
                 ready: false,
+                late: false,
                 drawn: [[0; 2]; 4],
                 stands: Vec::new(),
             });
@@ -379,13 +415,12 @@ impl ModelAssets {
                 layers,
                 large,
                 encodings,
-                unwritten_placeholders: layers[..pools(large)]
-                    .iter()
-                    .enumerate()
-                    .fold(0, |mask, (i, &n)| mask | (u8::from(n == 0) << i)),
+                most,
+                unwritten_placeholders: placeholders(&layers, large),
                 resident: [[0; 4]; POOLS],
                 work: Default::default(),
                 registered: false,
+                late: None,
             })),
             (),
         ))
@@ -403,7 +438,8 @@ macro_rules! assets {
                 [s.work[0].get(), s.work[1].get()]
             }
             /// How many 2,048 px pictures are drawn at 1,024 px, because the
-            /// catalogue's geometry and pictures pass the device's limit.
+            /// catalogue's geometry and pictures pass the device's limit. A layer
+            /// reserved for one counts too.
             pub fn shrunk_pictures(&self) -> u32 {
                 let s = self.0.borrow();
                 match s.large {
@@ -652,11 +688,13 @@ impl ModelAssets {
                 models: s.models.clone(),
                 layers: s.layers,
                 large: s.large,
+                most: s.most,
                 encodings: s.encodings,
                 unwritten_placeholders: s.unwritten_placeholders,
                 resident: s.resident,
                 work: Default::default(),
                 registered: false,
+                late: s.late.clone(),
             })),
             motion,
         )
@@ -792,11 +830,14 @@ fn sync_parts(
                 out.remove(owner, part as u32 + 1);
             }
         }
-        // A stand-in while the model has not arrived; one written before is kept
-        // until its owner's look changes, and not drawn once the model is.
-        let stands = look
-            .zip(next)
-            .and_then(|(l, i)| l.stand_in.as_ref().filter(|_| !s.models[i].ready));
+        // A stand-in while the model has not arrived, and always at a late place,
+        // which can empty again. One written before is kept until its owner's
+        // look changes, and not drawn once the model is.
+        let stands = look.zip(next).and_then(|(l, i)| {
+            l.stand_in
+                .as_ref()
+                .filter(|_| !s.models[i].ready || s.models[i].late)
+        });
         if stands.is_some() || out.record(owner, stand_part).is_some() {
             let i = next.unwrap_or(0);
             assert!(

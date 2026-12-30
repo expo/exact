@@ -44,43 +44,60 @@ impl Arrays {
     }
 
     pub(super) fn send(given: Option<Vec<Vec<u8>>>, value: Vec<u8>) -> Vec<u8> {
-        let Some(given) = given else {
-            return value;
-        };
-        let size = given.iter().map(|bytes| 4 + bytes.len()).sum::<usize>();
-        let mut frame = Vec::with_capacity(5 + size + value.len());
-        frame.push(MARK);
-        frame.extend((given.len() as u32).to_le_bytes());
-        for bytes in given {
-            frame.extend((bytes.len() as u32).to_le_bytes());
-            frame.extend(bytes);
+        match given {
+            Some(given) => frame(&given, &value),
+            None => value,
         }
-        frame.extend(value);
-        frame
     }
 
     /// Keeps the arrays of a reply and returns its plan value.
     pub(super) fn receive<'a>(&mut self, reply: &'a [u8]) -> Result<&'a [u8], String> {
         self.received.clear();
-        let Some(rest) = reply.strip_prefix(&[MARK]) else {
-            return Ok(reply);
-        };
-        self.read(rest)
-            .ok_or_else(|| "a reply ends inside an array".into())
+        let (arrays, value) = split(reply)?;
+        self.received = arrays.into_iter().map(|a| Some(a.to_vec())).collect();
+        Ok(value)
     }
+}
 
-    fn read<'a>(&mut self, reply: &'a [u8]) -> Option<&'a [u8]> {
-        let number = |bytes: &'a [u8]| {
-            let (number, rest) = bytes.split_first_chunk()?;
-            Some((u32::from_le_bytes(*number) as usize, rest))
-        };
-        let (count, mut rest) = number(reply)?;
-        for _ in 0..count {
-            let (length, after) = number(rest)?;
-            let (bytes, after) = after.split_at_checked(length)?;
-            self.received.push(Some(bytes.to_vec()));
-            rest = after;
-        }
-        Some(rest)
+/// Whether arrays precede the plan value. A provider answers in the encoding of its arguments.
+pub fn framed(bytes: &[u8]) -> bool {
+    bytes.first() == Some(&MARK)
+}
+
+/// `value` with `arrays` before it.
+pub fn frame(arrays: &[Vec<u8>], value: &[u8]) -> Vec<u8> {
+    let size = arrays.iter().map(|bytes| 4 + bytes.len()).sum::<usize>();
+    let mut frame = Vec::with_capacity(5 + size + value.len());
+    frame.push(MARK);
+    frame.extend((arrays.len() as u32).to_le_bytes());
+    for bytes in arrays {
+        frame.extend((bytes.len() as u32).to_le_bytes());
+        frame.extend(bytes);
     }
+    frame.extend(value);
+    frame
+}
+
+/// The arrays before a plan value, if any, and the value.
+pub fn split(bytes: &[u8]) -> Result<(Vec<&[u8]>, &[u8]), String> {
+    if !framed(bytes) {
+        return Ok((Vec::new(), bytes));
+    }
+    read(&bytes[1..]).ok_or_else(|| "a call ends inside an array".into())
+}
+
+fn read(bytes: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
+    fn number(bytes: &[u8]) -> Option<(usize, &[u8])> {
+        let (number, rest) = bytes.split_first_chunk()?;
+        Some((u32::from_le_bytes(*number) as usize, rest))
+    }
+    let (count, mut rest) = number(bytes)?;
+    let mut arrays = Vec::new();
+    for _ in 0..count {
+        let (length, after) = number(rest)?;
+        let (array, after) = after.split_at_checked(length)?;
+        arrays.push(array);
+        rest = after;
+    }
+    Some((arrays, rest))
 }

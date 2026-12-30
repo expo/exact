@@ -2,7 +2,7 @@
 
 use crate::producer::models::Waiting;
 use crate::{ModelAssets, Solids};
-use exact_game_asset::animation::OwnedAnimatedModel;
+use exact_game_asset::animation::{AnimatedModel, OwnedAnimatedModel};
 use exact_game_asset::skeleton::{compose, Matrix};
 use exact_game_asset::{Arrival, Missed, Refused};
 use exact_game_clips::FrameClips;
@@ -28,6 +28,8 @@ mod upload;
 
 #[path = "animate_clock.rs"]
 mod clock;
+#[path = "animate_late.rs"]
+mod late;
 use clock::ClockPair;
 #[path = "joint_layer.rs"]
 mod joint_layer;
@@ -317,6 +319,20 @@ impl<L: Layer> Palettes<L> {
             }
         }
     }
+    /// A model's rows at rest, its nodes' and then its joints'.
+    fn rest(&mut self, model: AnimatedModel<'_>) -> Result<Vec<Matrix>, Refused> {
+        let rows = model.node_count() + model.joint_count();
+        if rows + self.turns.own_rows() > self.stride {
+            return Err(Refused::AnimationRows);
+        }
+        let mut rest = vec![Matrix::IDENTITY; rows as usize];
+        self.scratch
+            .resize(model.node_count() as usize, Pose::IDENTITY);
+        sample_nodes(model, &[], 0, &mut self.scratch)?;
+        let (worlds, palette) = rest.split_at_mut(model.node_count() as usize);
+        compose(model, &self.scratch, worlds, palette)?;
+        Ok(rest)
+    }
     fn pair(&mut self, i: usize) {
         let instance = self.instances[i].as_mut().expect("live instance");
         instance.revision = instance.revision.wrapping_add(1);
@@ -488,17 +504,8 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
         }
         let owner = OwnedAnimatedModel::read(bytes)?;
         let model = owner.view();
-        let rows = model.node_count() + model.joint_count();
         let own = opened.as_ref().map_or(0, |(rows, _)| rows.len() as u32);
-        if rows + self.turns.own_rows() > self.stride {
-            return Err(Refused::AnimationRows);
-        }
-        let mut rest = vec![Matrix::IDENTITY; rows as usize];
-        self.scratch
-            .resize(model.node_count() as usize, Pose::IDENTITY);
-        sample_nodes(model, &[], 0, &mut self.scratch)?;
-        let (worlds, palette) = rest.split_at_mut(model.node_count() as usize);
-        compose(model, &self.scratch, worlds, palette)?;
+        let mut rest = self.rest(model)?;
         let targets = opened.map(|(rows, targets)| {
             rest.extend(rows);
             targets
@@ -550,6 +557,22 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
             }
         }
         Ok(bytes)
+    }
+    fn close(&mut self, handle: u64) {
+        let i = self
+            .models
+            .binary_search_by_key(&handle, |m| m.handle)
+            .expect("catalogued model");
+        let model = &mut self.models[i];
+        (model.record, model.arrived) = (None, false);
+        model.rest.clear();
+        model.nodes.clear();
+        self.turns.replace(i, [0; 2]);
+        for n in 0..self.instances.len() {
+            if self.instances[n].as_ref().is_some_and(|s| s.model == i) {
+                self.pair(n);
+            }
+        }
     }
     fn material(&self, handle: u64, part: usize, bytes: &mut [u8]) {
         let i = self

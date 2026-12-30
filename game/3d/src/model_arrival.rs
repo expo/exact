@@ -8,6 +8,8 @@ use exact_game_render_core::Renderer;
 /// each record, then step and submit the renderer's uploads until complete.
 pub struct ModelArrival<M: Mode = ()> {
     assets: ModelAssets<M>,
+    /// Where the group's pictures are placed.
+    shelf: Shelf,
     arrival: Arrival,
     pending: Option<(Entry, Vec<u8>)>,
     bound: u32,
@@ -43,21 +45,10 @@ impl $($generic)* ModelArrival<$mode> {
         if !s.registered {
             return Err(Refused::Place);
         }
-        let arrival = Arrival::models(&s.shelf, s.catalogue.clone(), group, bound)?;
+        let shelf = s.shelf.clone();
+        let arrival = Arrival::models(&shelf, s.catalogue.clone(), group, bound)?;
         drop(s);
-        Ok(Self {
-            assets,
-            arrival,
-            pending: None,
-            bound,
-            written: 0,
-            stage: 0,
-            at: 0,
-            models: Vec::new(),
-            materials: Vec::new(),
-            done: false,
-            fault: None,
-        })
+        Ok(Self::of(assets, shelf, arrival, bound))
     }
     /// The bytes each step from the next writes, at most: what a host's
     /// arrival has left of its own bound. A step under a row or a vertex
@@ -105,10 +96,12 @@ impl $($generic)* ModelArrival<$mode> {
             let blocks_per_row = side.div_ceil(bs);
             let bx = self.at as u32 % blocks_per_row;
             let by = self.at as u32 / blocks_per_row;
+            // The renderer takes no rectangle with a row over its own bound.
+            let widest = (renderer.layer_bound_now() / bpb).min(blocks_per_row - bx);
             // From a row's start, the whole rows that fit; none from its middle.
             let rows = (room / bpb / blocks_per_row).min(blocks_per_row - by);
-            let rows = rows * u32::from(bx == 0 && whole);
-            let count = (room / bpb).min(blocks_per_row - bx).max(rows * blocks_per_row);
+            let rows = rows * u32::from(widest == blocks_per_row && whole);
+            let count = (room / bpb).min(widest).max(rows * blocks_per_row);
             if count == 0 {
                 return Ok(false);
             }
@@ -250,6 +243,25 @@ impl<M: Moving> ModelArrival<M> {
 }
 
 impl<M: Mode> ModelArrival<M> {
+    pub(super) fn of(assets: ModelAssets<M>, shelf: Shelf, arrival: Arrival, bound: u32) -> Self {
+        Self {
+            assets,
+            shelf,
+            arrival,
+            pending: None,
+            bound,
+            written: 0,
+            stage: 0,
+            at: 0,
+            models: Vec::new(),
+            materials: Vec::new(),
+            done: false,
+            fault: None,
+        }
+    }
+    pub(super) fn assets(&self) -> &ModelAssets<M> {
+        &self.assets
+    }
     fn finish(&mut self, renderer: &mut Renderer) {
         let mut s = self.assets.0.borrow_mut();
         while s.unwritten_placeholders != 0 {
@@ -298,7 +310,7 @@ impl<M: Mode> ModelArrival<M> {
                 let part = record.part(j).expect("checked part");
                 let m = record.material(part.material).expect("checked material");
                 self.materials
-                    .push(material_payload(&s.shelf, &record, part.material, &m)?);
+                    .push(material_payload(&self.shelf, &record, part.material, &m)?);
                 s.models[i].kinds[j as usize] = ((m.flags & 3) * 2 + ((m.flags >> 2) & 1)) as usize;
             }
             let m = &mut s.models[i];

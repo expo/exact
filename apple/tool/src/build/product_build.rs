@@ -1037,7 +1037,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             &mut sources,
             &mut registry,
         );
-        if app_http {
+        if app_http && (ibex_carrier || !app_code) {
             registry += http_reader_link(!own.config.data_actor.is_empty());
         }
         hooks.attach_optional_bridges(
