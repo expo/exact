@@ -575,6 +575,10 @@ impl Host {
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);
         files.swift(display_corner, "display-corner/DisplayCorner");
+        files.swift(
+            hooks.viewport && selection::window_corners(plan),
+            "display-corner/WindowCorners",
+        );
         if hooks.vectors {
             selected.select_vector_features(plan);
             let uikit = &selected.config.uikit;

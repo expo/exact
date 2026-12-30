@@ -1164,6 +1164,15 @@ pub(crate) fn pastes_pictures(plan: &Plan) -> bool {
     calls_clipboard(plan, READ_IMAGE)
 }
 
+/// Whether an image or a player can show a file that `pickFiles` has stored.
+pub(crate) fn shows_picked(plan: &Plan) -> bool {
+    use exact_core_plan::BindingKey;
+    let source = |b: &exact_plan::BindingsRow| {
+        (b.is_prop(PropId::ImageSource) || b.is_prop(PropId::Src)) && b.direct_text(plan).is_none()
+    };
+    plan.facts.modules.file_picker && plan.bindings.iter().any(|b| source(&b))
+}
+
 /// The page's name for the module of an operation.
 pub(crate) fn row_name<'a>(plan: &'a Plan, row: &exact_plan::ModulesRow) -> &'a str {
     page_name(plan.str(row.extension), plan.str(row.package))
