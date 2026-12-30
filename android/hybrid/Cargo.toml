@@ -30,7 +30,7 @@ material-tabs = []
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
 # The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
 uniform = ["tier2-text", "dep:exact-uniform-text"]
-ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api"]
+ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
 
 [dependencies]
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
@@ -38,6 +38,7 @@ exact-uniform-text = { path = "../../uniform/text", optional = true }
 exact-text-android = { path = "../../text/android", optional = true }
 exact-layout = { path = "../../layout/api", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
+exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-eval = { path = "../../engine/core-eval" }
@@ -64,7 +65,7 @@ exact-library-session = { path = "../../app-library/session", features = ["http"
 exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 
 [target.'cfg(exact_app_http)'.dependencies]
-exact-js-ibex = { path = "../../js/ibex", default-features = false }
+exact-service-http = { path = "../../services/http" }
 
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
@@ -98,7 +99,7 @@ getrandom = "0.4"
 exact-origin-state = { path = "../../engine/origin-state" }
 
 [target.'cfg(exact_app_download)'.dependencies]
-exact-js-ibex = { path = "../../js/ibex", default-features = false, features = ["reply-files"] }
+exact-service-http = { path = "../../services/http", features = ["reply-files"] }
 
 [target.'cfg(exact_activities)'.dependencies]
 exact-js-value = { path = "../../js/value" }
@@ -131,6 +132,7 @@ exact-core-link = { path = "../../engine/core-link" }
 exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-service-http = { path = "../../services/http" }
 serde_json = "1"
 tempfile = "3"
 
@@ -219,6 +221,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_option_groups)',
   'cfg(exact_option_lines)',
   'cfg(exact_android_toggles)',
+  'cfg(exact_focus_groups)',
   'cfg(exact_key_routes)',
   'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',

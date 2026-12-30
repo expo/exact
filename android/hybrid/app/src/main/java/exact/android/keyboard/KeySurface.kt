@@ -258,6 +258,7 @@ internal class KeyFocus(private val view: KeyCanvas) {
         }
         this.id = id
         generation = node.generation
+        if (FOCUS_GROUPS) canvas.rememberGroup(id)
         scene.reader.accent = 0
         typing = node.flags and OPENS_KEYBOARD != 0
         tell(arrives)

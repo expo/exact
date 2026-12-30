@@ -1,9 +1,12 @@
 component App:
   state choice = "first"
   state count = 0
+  state pull = ""
   action commit(value: string):
     choice = value
     count = count + 1
+  action pulled(e: ToggleEvent):
+    pull = `${pull}${e.newState} `
   action save:
     count = count + 1
   view:
@@ -16,10 +19,12 @@ component App:
         option "Folder" value="second"
         option "Closed" value="closed" disabled=true
       button "Message" contextPopover="actions" testId="message"
-      column id="actions" popover="auto" role="menu":
+      button "Pull" popovertarget="actions" testId="pull"
+      column id="actions" popover="auto" role="menu" toggle=pulled:
         button "Archive" press=save popovertarget="actions" popovertargetaction="hide"
       column background-color="#ffd59a":
         text "Marked headline" user-select="text" aria-label="News" testId="headline"
         text "Two even lines" text-wrap="balance"
       text count testId="count"
       text choice testId="choice"
+      text pull testId="pulled"
