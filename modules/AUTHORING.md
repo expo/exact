@@ -513,25 +513,35 @@ base64 without line breaks. To try the clock silently, use `["AAA="]`.
 
 The [practice example](schema/src/local/install/audio/practice.contract)
 reads the bank with `data samples: string[] from "./samples.json"`. It
-places the first sample at 250 and 750 milliseconds in a two-second take.
+plays the first sample at 250 and 750 milliseconds every two seconds.
 
 ```text
-send take = scheduleSounds(durationMs=2000, samples=samples, cues=[
+send take = loopSounds(durationMs=2000, samples=samples, cues=[
   SoundCue(sample=0, atMs=250, gain=1),
   SoundCue(sample=0, atMs=750, gain=0.5)
 ])
 ```
 
+Use `scheduleSounds` with the same arguments for a count-in that plays
+once. For a backing groove, `loopSounds` repeats the mixed buffer without
+a gap until you call `stopTransport()` or start another take. The clock
+counts across passes. Once `startClockMs` is available, it stays fixed
+for the loop. For a MIDI note played during this example, its place in
+the bar in milliseconds is `(note.clockMs - startClockMs) % 2000`.
+
 Use 1 to 16 samples totaling at most 128,000 encoded characters and
 1 to 128 cues. Each cue names a zero-based sample index, a nonnegative
 offset in milliseconds and a gain from 0 to 1. Overlapping cues mix.
-The whole take lasts 1 to 10,000 whole milliseconds. Every sample must
-finish within it after rounding the start to the nearest frame at 48 kHz.
+Set `durationMs` to 1 through 60,000 whole milliseconds for one pass.
+At 48,000 mono floats per second, a minute takes 11.52 MB per buffer.
+This limit leaves room for the player’s copy and a replacement mix.
+The player rounds each start to the nearest frame at 48 kHz. Each sample
+must finish within the pass.
 An invalid batch leaves a pending or playing take alone.
 
 A successful call replaces the take and returns its number. Take numbers
 increase within a session and may skip values. Read `transportTime()` for
-the take number and its playback position in milliseconds. The clock
+the take number and its playback position in milliseconds. A one-shot take
 holds at the end. `stopTransport()` clears both values to zero. The
 position measures progress through the audio buffer. Output latency
 varies by device and route. `startClockMs` tells when the first frame
@@ -539,7 +549,7 @@ of the take reached the output, on the device's steady clock and as the
 platform reports it. It is `none` until the platform has a reading, a
 few frames into the take, and stays after the end. A very short take,
 or one during which the app was too busy to look, can end without one.
-If playback stalls, the value moves along with the sounds that follow.
+For a one-shot take, this estimate adjusts if playback stalls.
 
 On iOS, playback uses the app's current audio session. The default
 [`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)

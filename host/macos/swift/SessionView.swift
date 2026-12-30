@@ -78,6 +78,7 @@ final class SessionView: SessionViewBase {
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
   let paneChoice = AppPaneChoice()
+  let sidebarLists = MacSidebarLists()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
@@ -119,6 +120,7 @@ final class SessionView: SessionViewBase {
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
       if oldValue != isWindowKey {
+        sidebarLists.updateFocus()
         refreshSelectionColours(self)
         publishWindowPage(self)
       }
@@ -202,6 +204,7 @@ final class SessionView: SessionViewBase {
 
   func teardownForTermination() {
     retired = true
+    sidebarLists.clear()
     fileDrops.close()
     importedFiles.close()
     closeMacWakelock(self)
