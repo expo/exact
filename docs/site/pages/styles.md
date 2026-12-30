@@ -341,7 +341,7 @@ The inner radius is 16, the radius of the card less the 8 points between the two
 - A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
 - `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
 
-On iOS 26 and later, use `viewport-fit="cover"` to extend the page to the window edges. A panel with no rounded box around it can then follow the window corners. This also works in standalone Mac windows on macOS 27 and later. Put the panel beside the list so it stays in place when the list scrolls.
+On iOS 26 and later, use `viewport-fit="cover"` to extend the page to the window edges. A panel with no rounded box around it can then follow the window corners. On macOS 27 and later, this works in Mac windows with or without a collection. Put the panel beside the list so it stays in place when the list scrolls.
 
 ```contract
 component App:
@@ -358,7 +358,7 @@ component App:
 
 With a 62-point window corner, the bottom corners of the glass and its child clip have a radius of 54. Press **Move** to lift the panel and all four corners take the 24-point minimum. Press again to return it to the edge.
 
-A window corner stays circular. When both edges reach the curve, iOS subtracts the larger gap and macOS subtracts the smaller one. A panel beyond the curve keeps its minimum. So does a panel in a host that takes no window measurements, including Mac apps with a local or account collection. On a Mac with a 16-point window radius, try a 4-point minimum to see the bottom corners change from 8 to 4.
+A window corner stays circular. When both edges reach the curve, iOS subtracts the larger gap and macOS subtracts the smaller one. A panel beyond the curve keeps its minimum. So does a panel in a host that takes no window measurements. On a Mac with a 16-point window radius, try a 4-point minimum to see the bottom corners change from 8 to 4.
 
 ### Follow the corners of the display
 
@@ -1351,7 +1351,7 @@ On macOS and on iOS 26 and later, each side gets the part of the system margin t
 
 A vertical `scroll` around a row preserves the margins. In a horizontal `scroll`, each full-width page gets the margins. Narrower cards move across the screen, so they read zero. To inset the whole strip, put the style on the `scroll` itself.
 
-Each value needs a fallback in pixels. On iOS before 26, Android, Linux, Windows and the web, and in a Mac app with a `collection`, the fallback is fixed, so the nested row starts 10 pixels further in.
+Each value needs a fallback in pixels. On iOS before 26, Android, Linux, Windows and the web, the fallback is fixed, so the nested row starts 10 pixels further in.
 
 These apps pass `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
 

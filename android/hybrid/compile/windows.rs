@@ -19,6 +19,7 @@ pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
     field_decorations: bool,
+    field_commands: bool,
     markdown_field: bool,
     field_scheme: bool,
     field_sizing: bool,
@@ -150,6 +151,7 @@ impl Features {
                 .then_some("--cfg=exact_event_facts"),
         );
         flags.extend(link::plan_uses_resize(plan).then_some("--cfg=exact_geometry_observers"));
+        flags.extend(link::plan_uses_set_range_text(plan).then_some("--cfg=exact_set_range_text"));
         let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
@@ -233,6 +235,7 @@ impl Features {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             field_decorations: exact_core_plan::field_decorations(plan),
+            field_commands: link::plan_uses_field_commands(plan),
             markdown_field: link::plan_uses_markdown_field(plan),
             keyboard,
             keyboard_dismissal,
@@ -536,6 +539,12 @@ impl Features {
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_decorations, "fields", "FieldDecorations"),
+            (self.field_commands, "fields", "FieldCommands"),
+            (
+                self.markdown_field || self.link_flags.contains(&"--cfg=exact_set_range_text"),
+                "fields",
+                "FieldToolbar",
+            ),
             (self.markdown_field, "fields", "MarkdownField"),
             (self.field_scheme, "fields", "FieldScheme"),
             (self.field_sizing, "fields", "GrowingField"),
@@ -799,6 +808,7 @@ pub(crate) fn compile_rust(
         "generate Android core links",
     )?;
     for (selected, flag) in [
+        (features.field_commands, "--cfg=exact_field_commands"),
         (features.field_length, "--cfg=exact_field_length"),
         (features.field_decorations, "--cfg=exact_field_decorations"),
         (features.markdown_field, "--cfg=exact_markdown_field"),

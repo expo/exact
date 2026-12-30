@@ -75,6 +75,7 @@ It can also depend on a package in the app directory. For example, with
 
 Exact copies the bundles in `ios/Resources/` on each save. An edit to a file
 of a bundle keeps the executable. A new or removed bundle triggers a new link.
+An edit in another platform's folder, such as `web/`, keeps the executable too.
 
 Exact links on every save, and names the file or setting that is the reason:
 
