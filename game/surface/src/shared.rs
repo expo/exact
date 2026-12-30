@@ -33,9 +33,31 @@ impl<E> SharedWorld<E> {
         })
     }
 
-    /// Deliver input and lifecycle events or collect the world's record.
-    pub fn world(&mut self) -> &mut dyn World<E> {
-        &mut *self.world
+    /// See [`World::admit`].
+    pub fn admit(&mut self, input: Input<'_, E>) -> Result<(), Refusal> {
+        self.world.admit(input)
+    }
+
+    /// See [`World::state`].
+    pub fn state(&mut self, event: Event, at: WallTime) -> Result<(), Refusal> {
+        self.world.state(event, at)
+    }
+
+    /// Lowers the rate that the next answer allows. The world hears the worse level
+    /// as memory pressure, because heat makes a game shrink its picture and the pool
+    /// has one size.
+    pub fn pressure(&mut self, memory: Level, thermal: Level) {
+        self.world.pressure(memory.max(thermal), Level::Nominal);
+    }
+
+    /// See [`World::record`].
+    pub fn record(&mut self, out: &mut String) -> Result<RecordAnswer, Refusal> {
+        self.world.record(out)
+    }
+
+    /// See [`World::save`].
+    pub fn save(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {
+        self.world.save(at)
     }
 
     /// Draw over premultiplied RGBA, or return None without advancing the

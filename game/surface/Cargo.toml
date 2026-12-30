@@ -28,7 +28,7 @@ exact-game-bake.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_env = "sim"))'.dev-dependencies]
 exact-game-drift.workspace = true
-objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLDevice", "MTLTexture", "MTLTypes", "objc2-io-surface"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLBlitCommandEncoder", "MTLBuffer", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLResource", "MTLTexture", "MTLTypes", "objc2-io-surface"] }
 
 [[test]]
 name = "shared"

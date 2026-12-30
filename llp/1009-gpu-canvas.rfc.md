@@ -53,7 +53,8 @@ macOS, and an app can have both there. The adapter links no game session. `toolc
 On macOS and iOS an app can drive a `World` offscreen with `SharedWorld` in
 `game/surface`. The app supplies the clock and owns the readers. The Metal target
 (LLP 1187 D4.2) supplies completed pictures and bounds their number. A turn with
-commands alone still submits them and hands out no picture.
+commands alone still submits them and hands out no picture. Heat lowers the rate and
+does not shrink the picture, since the pool has one size.
 
 **D3. Each method has one time to run.**
 

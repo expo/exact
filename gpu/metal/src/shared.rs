@@ -30,7 +30,8 @@ struct Output {
 }
 
 /// A frame-thread Metal executor with a caller-sized pool of IOSurfaces.
-/// Use a fresh target and resource namespace after a resize or device error.
+/// Use a fresh target and resource namespace after a resize, a refused submission
+/// or a device error.
 pub struct SharedTarget {
     device: MetalDevice,
     submissions: Submissions,
@@ -77,35 +78,46 @@ impl SharedTarget {
             .register_shaders(decode_metal_manifest(manifest)?)
     }
 
+    fn ring_is_full(&self) -> bool {
+        self.device.commands_in_flight() >= IN_FLIGHT_LIMIT
+    }
+
     fn free(&self) -> Option<usize> {
-        if self.device.commands_in_flight() >= IN_FLIGHT_LIMIT {
-            return None;
-        }
         self.slots
             .iter()
             .position(|slot| Arc::strong_count(&slot.memory) == 1)
     }
 
-    /// Poll before asking. A full pool or submission ring never waits for a reader.
+    /// Whether a frame with a picture can be submitted. Poll before asking.
+    /// A full pool or submission ring never waits for a reader.
     pub fn available(&self) -> bool {
-        self.free().is_some()
+        !self.ring_is_full() && self.free().is_some()
     }
 
     /// Submit an offscreen frame. The first picture creates one BGRA8 texture and
     /// one full view, reused by subsequent pictures. The first pass clears it to
     /// premultiplied RGBA. Later passes may load it. Use no present or readback.
+    /// A frame without a picture takes no slot, so it runs while readers hold them all.
     pub fn submit(
         &mut self,
         frame: &mut Frame,
         picture: Option<Handle<Texture>>,
         clear: [f32; 4],
     ) -> Result<SubmissionId, String> {
-        let index = self
-            .free()
-            .ok_or("shared target busy; poll and release a completed frame")?;
+        if self.device.lost {
+            return Err("Metal device lost; recreate the shared target".into());
+        }
+        let busy = "shared target busy; poll and release a completed frame";
+        if self.ring_is_full() {
+            return Err(busy.into());
+        }
         let output = prepare(frame, self.output, picture, clear)?;
-        let slot = &mut self.slots[index];
-        if let Some(texture) = picture {
+        let index = match picture {
+            Some(_) => Some(self.free().ok_or(busy)?),
+            None => None,
+        };
+        if let (Some(texture), Some(index)) = (picture, index) {
+            let slot = &mut self.slots[index];
             if let Some(o) = self.output {
                 slot.bind(&mut self.device, o)?;
             } else {
@@ -114,9 +126,10 @@ impl SharedTarget {
         }
         let submission = self.submissions.submit(&mut self.device, frame);
         if let Some(reason) = failure(&self.device.replies) {
-            return Err(reason);
+            return Err(self.end(reason));
         }
-        if let Some(o) = output {
+        if let (Some(o), Some(index)) = (output, index) {
+            let slot = &mut self.slots[index];
             if self.output.is_none() {
                 let Some(Object::Texture(t)) = self
                     .device
@@ -141,9 +154,7 @@ impl SharedTarget {
     pub fn poll(&mut self) -> Result<(Vec<Reply>, Option<SharedFrame>), String> {
         let replies = self.device.poll();
         if let Some(reason) = failure(&replies) {
-            self.pending.clear();
-            self.device.lose_device();
-            return Err(reason);
+            return Err(self.end(reason));
         }
         let ready = self.pending.pop_front_if(|frame| {
             !self
@@ -153,6 +164,13 @@ impl SharedTarget {
                 .any(|f| f.submission == frame.submission)
         });
         Ok((replies, ready))
+    }
+
+    /// Publishes and submits nothing more, and gives back the reason.
+    fn end(&mut self, reason: String) -> String {
+        self.pending.clear();
+        self.device.lose_device();
+        reason
     }
 }
 
@@ -270,59 +288,5 @@ fn prepare(
 }
 
 #[cfg(all(test, debug_assertions, any(target_os = "macos", target_env = "sim")))]
-#[test]
-fn a_commit_and_a_failed_buffer_never_publish_a_shared_frame() {
-    let mut target = SharedTarget::new([4; 2], 1, Default::default()).unwrap();
-    let texture = Handle::new(0, target.generation());
-    let view = Handle::new(1, target.generation());
-    let mut frame = Frame {
-        bytes: Vec::new(),
-        commands: vec![
-            Command::CreateTexture(
-                texture,
-                TextureDesc {
-                    size: Size {
-                        width: 4,
-                        height: 4,
-                    },
-                    samples: SampleCount::One,
-                    usage: TextureUsage::RENDER_ATTACHMENT,
-                    format: Format::Bgra8Unorm,
-                    layers: 0,
-                },
-            ),
-            Command::CreateTextureView(view, texture),
-            Command::BeginRenderPass(PassDesc {
-                colors: vec![ColorAttachment {
-                    view,
-                    resolve: None,
-                    load: ColorLoad::Load,
-                    store: Store::Store,
-                }],
-                depth: None,
-                reads: vec![],
-                pass: 1,
-            }),
-            Command::EndRenderPass,
-        ],
-    };
-    assert!(
-        target
-            .submit(&mut frame, Some(texture), [1., 0., 0., 0.])
-            .unwrap_err()
-            .contains("premultiplied")
-    );
-    target.device.hold_completion_at(Some(0));
-    target.submit(&mut frame, Some(texture), [0.; 4]).unwrap();
-    let (replies, picture) = target.poll().unwrap();
-    assert!(
-        replies
-            .iter()
-            .any(|r| matches!(r.body, ReplyBody::Committed))
-    );
-    assert!(picture.is_none());
-    assert!(!target.available());
-    target.device.fail_next_command_buffer();
-    assert!(target.poll().is_err());
-    assert!(target.poll().unwrap().1.is_none());
-}
+#[path = "shared_tests.rs"]
+mod tests;

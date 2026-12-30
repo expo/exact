@@ -67,12 +67,19 @@ Poll until every submitted picture arrives, even when the world rests. Each `pol
 returns at most one completed `SharedFrame`, in order. A turn without a picture
 produces none. Start a new world and pool on resize or failure.
 
+Deliver input, lifecycle events and pressure to the `SharedWorld` itself. Heat lowers the
+rate in the frame answer and leaves the picture at full size, because the pool has one
+size.
+
 In your app's Rust bridge, keep each frame under its `submission.0` in a table owned
 by that pool. Keep the table alive until Swift returns every frame. Pass the pool
 handle, the submission number and `std::ptr::from_ref(frame.surface()).cast()` to the
 module. On Apple silicon, this Swift function opens the same BGRA8 pixels for Metal
 and Core Video. Use whichever view the consumer needs. On a Mac with discrete
-graphics, use `.managed` for the texture when `device.hasUnifiedMemory` is false.
+graphics, use `.managed` for the texture when `device.hasUnifiedMemory` is false. To
+read pixels with the CPU, lock the pixel buffer or the surface, which waits for any copy
+back from the graphics memory. A managed texture's `getBytes` needs a blit with
+`synchronize(resource:)` first.
 
 ```swift
 import CoreVideo
