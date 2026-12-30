@@ -229,12 +229,11 @@ fn queries(
             "Remove dataActor for rust.module.package `{package}` or export {names} from app.ts."
         ));
     }
-    if let Some(grant) = contract::data_grants(root)?.lines().next() {
-        return Err(format!("Windows cannot serve `{grant}` to rust.module.package `{package}`. Remove the grant or export {names} from app.ts."));
-    }
-    live::resource_queries(root, package, plan, false)
-        .map(Some)
-        .map_err(|why| format!("Windows cannot answer {names}. {why}"))
+    let grants = contract::data_grants(root)?;
+    let mut selected = live::resource_queries(root, package, plan, false)
+        .map_err(|why| format!("Windows cannot answer {names}. {why}"))?;
+    selected.grants = grants;
+    Ok(Some(selected))
 }
 
 /// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
@@ -577,8 +576,18 @@ fn program(
         }
         feature.push_str(r#", "queries""#);
         let make = exact_engine_carrier::construct(&query.constructor);
+        let grants = &query.grants;
+        let mut host = "exact_engine_carrier::Nothing".to_owned();
+        if query.keeps_secrets() {
+            feature.push_str(r#", "query-secrets""#);
+            host = format!("exact_windows_app::modules::query_secrets(app, {grants:?})");
+        }
+        if query.keeps_files() {
+            feature.push_str(r#", "query-files""#);
+            host = format!("exact_windows_app::modules::query_files(app, {grants:?}, {host})");
+        }
         extra_args.push_str(&format!(
-            ", &{names:?}, || exact_windows_app::modules::Queries::linked(|| {make})"
+            ", &{names:?}, |app| exact_windows_app::modules::Queries::linked_with(|| {make}, {host})"
         ));
         dependencies = format!(
             "app-data = {}\nexact-engine-carrier = {{ path = {} }}\n",
