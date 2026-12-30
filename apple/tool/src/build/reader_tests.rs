@@ -56,6 +56,24 @@ fn a_standalone_app_shows_its_documents() {
 }
 
 #[test]
+fn only_a_scripted_reader_with_links_observes_taps() {
+    let app = app();
+    for scripts in [false, true] {
+        let sandbox = if scripts { "allow-scripts" } else { "" };
+        let source = FRAME.replace(r#"sandbox="""#, &format!(r#"sandbox="{sandbox}""#));
+        let plan = contract::compile(&source).unwrap();
+        admit_ios_plan(&plan, app.path(), false).unwrap();
+        let reader = Reader::select(&plan).unwrap();
+        let mut sources = Vec::new();
+        reader.attach(false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ReaderTapGate.swift")),
+            scripts
+        );
+    }
+}
+
+#[test]
 fn an_app_without_a_document_links_no_reader() {
     let app = app();
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
@@ -82,7 +100,7 @@ fn ios_refuses_what_its_reader_cannot_do_and_names_a_remedy() {
     for sandbox in ["", r#"sandbox="allow-forms""#] {
         let error = refusal(&FRAME.replace(r#"sandbox="""#, sandbox), app.path());
         assert!(
-            error.message.contains(r#"sandbox="""#) && !error.message.contains("allow-scripts"),
+            error.message.contains(r#"sandbox="""#) && error.message.contains("navigate="),
             "{error:?}"
         );
     }
@@ -105,7 +123,11 @@ fn ios_refuses_what_its_reader_cannot_do_and_names_a_remedy() {
             "needs sandbox=\"\"",
         ),
         (heard.replace("load=loaded", "message=heard"), "`message=`"),
-        (scripted, "Remove allow-scripts"),
+        (scripted.replace("load=loaded", "close=loaded"), "`close=`"),
+        (
+            heard.replace(r#"sandbox="""#, r#"sandbox="allow-scripts" message=heard"#),
+            "`message=`",
+        ),
         (FRAME.replace("load=loaded", "close=loaded"), "`close=`"),
         (
             FRAME

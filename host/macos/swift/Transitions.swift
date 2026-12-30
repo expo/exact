@@ -147,7 +147,7 @@
   // Placement includes descendants carried by a layout-only parent.
   // The transform row is unchanged unless we handled it before the commit.
   mutating func placing(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) {
-    guard MacLayoutViewport.enabled, snapshot.hasTable(.transform),
+    guard MacLayoutViewport.enabled || macListTransitions, snapshot.hasTable(.transform),
       !introduced.contains(id), host.views[id]?.superview != nil
     else { return }
     capture(host, snapshot, id, layoutOnly: true)
@@ -163,7 +163,14 @@
       let node = snapshot.node(id),
       let row: ExactSceneTransform = snapshot.row(id, .transform), row.transitions != 0
     else { return }
-    if layoutOnly && row.boxTiming == nil { return }
+    let list = macListTransitions && row.transitions & 256 != 0
+    if layoutOnly && row.boxTiming == nil {
+      // A centre-relative pivot can stay zero across a resize. AppKit anchors at the corner.
+      guard list, view.layer?.animation(forKey: "exact.transform") != nil else { return }
+    }
+    if list, view.layer?.value(forKey: "exactList") != nil {
+      view.layer?.setValue(listTarget(snapshot, id), forKey: "exactFunctions")
+    }
     let placed = row.factors
     let sample =
       macScaleKeyframes && row.transitions & 17 != 0
@@ -205,7 +212,7 @@
   ]
   private static let allResetKeys = layoutKeys.union(scaleKeys).union([
     "exact.transform.translation.x", "exact.transform.translation.y", "exact.opacity",
-    MacPose.key,
+    MacPose.key, "exact.transform",
   ])
 
   /// A change of one factor animates only its own axis. A held scale can
@@ -278,6 +285,7 @@
     MacHeights.drop(view)
     guard let layer = view.layer else { return }
     stopLabel(layer)
+    if macListTransitions { layer.setValue(nil, forKey: "exactFunctions") }
     guard let keys = layer.animationKeys() else { return }
     for key in keys where allResetKeys.contains(key) || isPoseClock(key) {
       layer.removeAnimation(forKey: key)
@@ -306,7 +314,8 @@
         snapshot.node(id)?.generation == old.generation,
         let row: ExactSceneTransform = snapshot.row(id, .transform),
         row.transitions == old.row.transitions,
-        min(row.scale, row.scale_y) > 0, min(old.row.scale, old.row.scale_y) >= 0
+        macListTransitions && row.transitions & 256 != 0
+          || (min(row.scale, row.scale_y) > 0 && min(old.row.scale, old.row.scale_y) >= 0)
       else {
         Self.reset(view)
         if old.row.transitions & 2 != 0 { fadeShadows(nil) }
@@ -421,7 +430,14 @@
           }
         }
       }
-      if poses {
+      if macListTransitions && row.transitions & 256 != 0 {
+        let centre = CGPoint(x: size.width / 2, y: size.height / 2)
+        transitionList(
+          layer, row, snapshot, macListBase(row, size), centre, now, still, reduced, []
+        ) {
+          watchMotion(host, id, $0)
+        }
+      } else if poses {
         MacPose.play(layer, from: old.row, to: row, now, resizes: boxClock != nil, still: still) {
           watchPose(host, id, layer, $0, $1)
         }
@@ -510,4 +526,14 @@ extension ExactSceneTransform {
 @inline(__always) private func isPoseClock<T>(_: T) -> Bool { false }
 @inline(__always) private func watchPose(
   _: some NSView, _: UInt32, _: CALayer, _: String, _: CABasicAnimation?
+) {}
+
+@inline(__always) private func listTarget<T>(_: T, _: UInt32) -> String { "" }
+@inline(__always) private func macListBase<T>(_: T, _: CGSize) -> CATransform3D {
+  CATransform3DIdentity
+}
+@inline(__always) private func transitionList<T>(
+  _: CALayer, _: T, _: Snapshot?, _: CATransform3D, _: CGPoint, _: Double?, _: Bool, _: Bool,
+  _: [CALayer],
+  _: (CAAnimation) -> Void
 ) {}

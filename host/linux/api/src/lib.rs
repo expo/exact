@@ -39,6 +39,7 @@ pub mod regions;
 pub mod script;
 #[cfg(feature = "transfers")]
 mod transfers;
+pub mod videos;
 pub mod workspace;
 mod world;
 pub use world::{Descriptor, World};
@@ -51,6 +52,8 @@ pub use format::{decode, decode_desktop, decode_for, encode, encode_update};
 use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
+#[cfg(feature = "pasted")]
+pub use images::pasted;
 #[cfg(feature = "photos")]
 pub use images::{copied_png, copied_raster};
 pub use images::{
@@ -60,7 +63,7 @@ pub use images::{
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, picture_headers, read_url,
+    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
     request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
@@ -191,101 +194,20 @@ pub enum Provider {
     SendsCommands,
 }
 
-pub fn reads_page(plan: &Plan) -> bool {
-    plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
-}
-
-pub fn before_unload(plan: &Plan) -> bool {
-    exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
-}
-
-pub fn keydown(plan: &Plan) -> bool {
-    plan.handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Key)
-}
-
-/// Whether a command only changes the colours of its window, so that a window without other
-/// commands can take it.
+mod window;
 #[cfg(any(feature = "activities", feature = "signed-live"))]
-pub(crate) fn recolours(name: &str, arguments: u64) -> bool {
-    matches!((name, arguments), ("setScheme", 1) | ("setMode", 2))
-}
-
-#[derive(Default, PartialEq)]
-struct Interactions {
-    motion: bool,
-    /// A gesture, a row that a drag reorders or a sheet that a drag sizes.
-    drags: bool,
-    collection_commands: bool,
-    other_commands: bool,
-}
-
-fn command_control(name: &str) -> bool {
-    matches!(
-        name,
-        "select" | "checkbox" | "switch" | "range" | "date" | "time"
-    ) || (cfg!(feature = "commands") && name == "file")
-}
-
-fn interactions(plan: &Plan, drawing: bool) -> Interactions {
-    use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
-    use PropId::*;
-    let mut drags = false;
-    let commands = presenter::commands(plan);
-    let mut collection_commands = commands.editor
-        || presenter::shows_picker(plan)
-        || exact_core_plan::pointer_events(plan)
-        || presenter::text_selection(plan);
-    let mut placed = false;
-    let other_commands = commands.open_window || reads_page(plan);
-    for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
-        match PropId::from_wire(b.id) {
-            Some(Dataset) => drags |= exact_core_link::literal_gesture(plan, &b).is_some(),
-            Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
-            Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
-            Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
-            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
-            Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
-            Some(Type) => {
-                collection_commands |= b
-                    .direct_text(plan)
-                    .is_some_and(|name| name == "color" || command_control(name))
-            }
-            _ => {}
-        }
-    }
-    // The panel shows a status item with its `title` and Quit. None of them needs a menu bar.
-    collection_commands |= cfg!(feature = "tray")
-        && placed
-        && plan.nodes.iter().any(|n| {
-            let bindings = || n.bindings.iter().map(|id| plan.binding(id));
-            let item = bindings().any(|b| binding_uses_menu_placement(plan, &b, "status"));
-            let quit = |s: &str| s.split_whitespace().eq(["status-quit"]);
-            bindings().any(|b| {
-                !item && (b.is_prop(MenuPlacement) || b.is_prop(Title))
-                    || b.is_prop(MenuRemove) && !b.direct_text(plan).is_some_and(quit)
-            })
-        });
-    collection_commands |= plan.nodes.iter().any(|n| {
-        NodeType::from_wire(n.node_type) == Some(NodeType::TextInput)
-            && n.bindings
-                .iter()
-                .map(|id| plan.binding(id))
-                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Markup as u16)
-    });
-    Interactions {
-        motion: drags || motion::used(plan),
-        drags,
-        collection_commands,
-        other_commands,
-    }
-}
+pub(crate) use window::recolours;
+pub use window::{
+    before_unload, desktop_links, keydown, opens_browser, reads_page, status_item, window_links,
+    without_browser,
+};
+use window::{command_control, interactions, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
+    READER, READER_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -384,6 +306,7 @@ fn describe_inner(
         profile.validate(&app, plan)?;
     }
     admit::<true, true>(&mut app, plan)?;
+    videos::held(root, plan)?;
     Ok(app)
 }
 
@@ -411,61 +334,6 @@ pub fn symbol(source: &str) -> Option<&'static str> {
     })
 }
 
-use exact_core_plan::native_tables::NativeTables;
-const WINDOW: NativeTables = {
-    let window = NativeTables::GTK
-        .with_full_screen()
-        .with_intersections()
-        .with_before_unload();
-    #[cfg(feature = "reader")]
-    let window = window.with_frame_moves();
-    window
-};
-
-pub fn desktop_links() -> exact_core_plan::Links {
-    exact_core_plan::Links {
-        native: Some(&WINDOW),
-        styles: Some(&motion::STYLES),
-        columns: Some(exact_core_link::VISIBILITY_COLUMNS),
-        ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
-    }
-}
-
-/// Whether a plan has a button beside the system's clock.
-pub fn status_item(plan: &Plan) -> bool {
-    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "status")
-}
-
-/// A status item takes no room in the window, and can bring back a window that the app hides.
-/// The presenter of an `iframe` runs `openURL`.
-pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
-    let links = desktop_links();
-    #[cfg(feature = "reader")]
-    let links = match iframe(plan) {
-        true => exact_core_plan::Links {
-            native: Some(const { &WINDOW.with_web_links() }),
-            ..links
-        },
-        false => links,
-    };
-    #[cfg(feature = "tray")]
-    if status_item(plan) {
-        const KEPT: &NativeTables = &WINDOW.with_kept_window();
-        #[cfg(feature = "reader")]
-        const OPENS: &NativeTables = &KEPT.with_web_links();
-        return exact_core_plan::Links {
-            columns: Some(const { &exact_core_link::VISIBILITY_COLUMNS.with_status_items() }),
-            #[cfg(feature = "reader")]
-            native: Some(if iframe(plan) { OPENS } else { KEPT }),
-            #[cfg(not(feature = "reader"))]
-            native: Some(KEPT),
-            ..links
-        };
-    }
-    let _ = plan;
-    links
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Gesture {
     Drag,
@@ -483,6 +351,21 @@ mod gestures;
 use gestures::gesture_kind;
 use gestures::sheet_transitions;
 pub use gestures::*;
+
+/// A window without commands has already refused an app with `decorations`.
+#[cfg(feature = "commands")]
+fn decorations(p: &Plan) -> Result<(), Refusals> {
+    use exact_core_plan::AdmissionHost::Gtk;
+    if !exact_core_plan::field_decorations(p) {
+        return Ok(());
+    }
+    let mut refusals = Refusals::default();
+    for (i, n) in p.nodes.iter().enumerate() {
+        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
+        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
+    }
+    refusals.finish()
+}
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
     presenter::check_geometry(p)?;
@@ -583,9 +466,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if collection && presenter::editor_answers(p) {
         return Err(presenter::ANSWERS_REFUSAL.into());
     }
-    if collection && exact_core_plan::any_command(p, |name, _| name == "scrollBy") {
-        return Err(presenter::SCROLL_BY_REFUSAL.into());
-    }
     if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
@@ -603,12 +483,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let module_commands = module_commands(app, p);
     let sends =
         presenter.sends_pointers() || module_commands || collection && cfg!(feature = "commands");
-    if exact_core_plan::pointer_events(p) && !sends {
+    if presenter::takes_pointers(p) && !sends {
         return Err(presenter::POINTER_REFUSAL.into());
     }
     if presenter::text_selection(p) && !sends {
         return Err(presenter::SELECTION_REFUSAL.into());
     }
+    let opens = cfg!(not(feature = "web-links")) || presenter.sends_pointers() || module_commands;
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
@@ -619,6 +500,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
+            _ if exact_core_plan::field_decorations(p) => {
+                return Err(presenter::DECORATIONS_REFUSAL.into())
+            }
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
         }
         if let Some(workspace) = &app.workspace {
@@ -667,21 +551,28 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("a Linux local binding cannot open a network image".into());
     }
     surfaces::admit(app, p)?;
+    let window = |links| match opens {
+        true => links,
+        false => without_browser(p, links),
+    };
     let links = match &app.payload {
         #[cfg(feature = "signed-live")]
         Some(Payload::Live(_)) => delivery::live_links(),
         #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]
         Some(Payload::ActivityQueries(_, r)) if r.live_drawing() => delivery::live_links(),
         #[cfg(feature = "account")]
-        Some(Payload::Account(_)) => account::links(p),
+        Some(Payload::Account(_)) => window(account::links(p)),
         #[cfg(feature = "providers")]
-        Some(Payload::Providers(_)) => providers::links(p),
-        _ => window_links(p),
+        Some(Payload::Providers(_)) => window(providers::links(p)),
+        _ => window(window_links(p)),
     };
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {
-        return Err(unsupported(p, &missing).into());
+        return Err(unsupported(&missing).into());
     }
+    #[cfg(feature = "commands")]
+    decorations(p)?;
+    videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
     if presenter.transfers() {
         transfers::validate(p)?;
@@ -814,7 +705,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             if presenter == Provider::Regions
                 || (root
-                    && (kind != NodeType::View
+                    && (!matches!(kind, NodeType::View | NodeType::ScrollView)
                         || !literal(PropId::Popover, "auto")
                         || !literal(PropId::AccessibilityRole, "menu")
                         || prop_value(PropId::Id).is_none()))
@@ -930,7 +821,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             };
             checked_bindings.extend(n.bindings.iter().filter(list).map(|id| id.0));
         }
-        let ignored = |id: &exact_plan::BindingsId| surfaces::ignores(app, kind, &p.binding(*id));
+        let ignored = |id: &exact_plan::BindingsId| {
+            let b = p.binding(*id);
+            surfaces::ignores(app, kind, &b) || videos::takes(p, &n, &b)
+        };
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
             && !control
@@ -987,7 +881,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 && kind == NodeType::Canvas)
         {
             if kind == NodeType::Video && !exact_core_plan::native_tables::is_audio(p, &n) {
-                return Err(VIDEO_REFUSAL.into());
+                return Ok(());
             }
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }
@@ -1048,7 +942,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 let gesture = gestured.contains(&(index as u32));
                 if gesture && matches!(style, Translate | TranslatePercent | TranslateZ)
-                    || MOTION && !gesture && motion::moves(style)
+                    || MOTION && (!gesture || style == Visibility) && motion::moves(style)
                     || MOTION && motion::names_drag(style)
                 {
                     return Ok(());
@@ -1339,6 +1233,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | AccessibilityBusy
                         | AccessibilityControls
                         | AccessibilityElementsHidden
+                        | AccessibilityOrientation
                         | Command
                         | Commandfor
                         | Closedby
@@ -1353,6 +1248,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Autocapitalize
                         | Autocomplete
                         | Maxlength
+                        | Decorations
+                        | DecorationStyles
                         | InputMode
                         | EnterKeyHint
                         | HidesNavigationBar
@@ -1362,6 +1259,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | KeyboardDismissMode
                         | ScrollDocument
                         | EstimatedItemHeight
+                        | EstimatedItemWidth
                         | Virtualized
                         | ListRows
                         | ListItemKey

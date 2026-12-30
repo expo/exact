@@ -9,7 +9,12 @@ use super::*;
 pub(super) type RepeatedSites =
     core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>;
 
-pub(super) type Concentric = (&'static exact_core_plan::paint::Following, Vec<SlotId>);
+#[derive(Default)]
+pub(crate) struct Concentric {
+    pub code: Option<&'static exact_core_plan::paint::Following>,
+    pub boxes: Vec<SlotId>,
+    pub window: exact_core_plan::paint::WindowCorners,
+}
 
 pub(crate) struct Sites<const SELECT: u32> {
     // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
@@ -45,6 +50,7 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(super) slider_text: bool,
     #[cfg(any(
         exact_hover_look,
+        exact_focus_look,
         not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
     ))]
     pub(super) hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
@@ -223,6 +229,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 || (cfg!(exact_own_spinbutton) || uikit) && exact_core_plan::own_spinbutton(plan),
             #[cfg(any(
                 exact_hover_look,
+                exact_focus_look,
                 not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
             ))]
             hovers: links
@@ -329,8 +336,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         // A plan that sets no property word authors no control type and no accessibility
         // role, so its nodes keep the implicit roles of their kinds and a product of one
-        // links no table of control kinds. Admission refuses a bare `Control` on
-        // `layout.control-metrics`; the native button it admits requires a `type` binding,
+        // links no table of control kinds. The compiler gives each control a `type` or a role,
         // which is a property word.
         let control = if ty != NodeType::Control {
             // A host without the system's colour picker keeps the text field.

@@ -10,12 +10,20 @@ class $clientReader{
     this.signal=signal;
   }
   getReader(i,seq){
+    const family=resources[i].family;
     this.abort=()=>{
       $readers.delete(i);
       this.cancel().catch(()=>{});
       // Let the reset finish. A changed or disabled resource already has a new sequence.
       queueMicrotask(()=>{
-        if(!hidden&&resources[i]?.seq===seq)turn(()=>forced.add(i));
+        const again=resources[i]?.seq===seq,list=resources[family],clear=list&&list.cleared!==this.signal;
+        if(!hidden&&(again||clear))turn(()=>{
+          if(again)forced.add(family??i);
+          if(!clear)return;
+          // The values can belong to the person who signed out, also those with new arguments.
+          list.cleared=this.signal;
+          for(const j of list.members)resources[j].value=list.initial();
+        });
       });
     };
     this.signal.addEventListener('abort',this.abort);
@@ -29,6 +37,13 @@ class $clientReader{
     await this.iterator.return?.();
   }
 }
+// A mutation or a page of results ends in a later task than the values that were ready before it. A
+// hidden tab delays timers, but not messages.
+const $clientTask=()=>new Promise(done=>{
+  const {port1,port2}=new MessageChannel();
+  port1.onmessage=()=>{port1.close();done();};
+  port2.postMessage(0);
+});
 function $clientOpen(){
   const end=new AbortController(),{signal}=end,calls=new Set(),timers=new Map(),sockets=new Map(),limit=1<<20;
   let last=0,run;
@@ -105,7 +120,7 @@ function $clientOpen(){
           return;
         }
         return result;
-      }).then(resolve,reject).finally(()=>calls.delete(reject));
+      }).finally(()=>reading===true||$clientTask()).then(resolve,reject).finally(()=>calls.delete(reject));
     }),
     end(){
       end.abort(Error('[js:retired]'));

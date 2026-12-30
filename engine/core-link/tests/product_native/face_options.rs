@@ -155,3 +155,33 @@ fn numeric_transition_selects_only_the_apple_text_reader() {
         assert!(refusal.contains("style.content_transition"), "{refusal}");
     }
 }
+
+#[test]
+fn scaled_fonts_link_the_reader_only_where_a_size_can_use_it() {
+    for (size, scaled) in [
+        (r#""-exact-headline""#, false),
+        (r#""-exact-scaled(21px, -exact-headline)""#, true),
+        (r#"(on ? 14 : "-exact-scaled(20px, -exact-title2)")"#, true),
+    ] {
+        let page = format!(
+            "component App:\n  state on = true\n  view:\n    text \"Station\" font-size={size}\n"
+        );
+        let plan = contract::compile(&page).unwrap();
+        for product in [
+            exact_core_link::emit_uikit(&plan, false, false, true, false),
+            exact_core_link::emit_appkit(&plan, false, false, true, false),
+        ] {
+            let links = product.unwrap();
+            assert_eq!(links.contains("SCALED_STYLES"), scaled, "{size}");
+            assert_eq!(links.contains("ScaledFont("), scaled, "{size}");
+        }
+        if scaled {
+            for refusal in [
+                exact_core_link::emit_android(&plan),
+                exact_core_link::emit(&plan),
+            ] {
+                assert!(refusal.unwrap_err().contains("-exact-scaled"));
+            }
+        }
+    }
+}

@@ -50,8 +50,12 @@ type Part = (&'static str, &'static str);
 fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
     let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
+    let links = api::opens_browser(plan).then_some((api::LINKS, api::LINKS_REPAIR));
+    let turns = exact_core_plan::plan_reads_orientation(plan);
+    let turns = turns.then_some((api::ORIENTATION, api::ORIENTATION_REPAIR));
     let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
+    let video = api::videos::used(plan).then_some((api::videos::PART, api::videos::REPAIR));
     let streams = !app.streams.is_empty();
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
     let sockets = api::sockets(&app.streams);
@@ -65,6 +69,9 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let files = files.then_some((api::live::FILES, api::live::FILES_REPAIR));
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     parts
+        .chain(links)
+        .chain(turns)
+        .chain(video)
         .chain(streams)
         .chain(sockets)
         .chain(clock)
@@ -90,7 +97,8 @@ fn absent(path: &Path) -> String {
 
 struct Product {
     dir: tempfile::TempDir,
-    package: Option<PathBuf>,
+    /// The Debian package and the packages that it depends on.
+    package: Option<(PathBuf, String)>,
     provider: api::Provider,
     keeps: bool,
     /// The files that only the build could tell are its inputs.
@@ -213,18 +221,18 @@ pub(super) fn check_collection(
 ) -> Result<(), api::Refusals> {
     let (app, plan) = collection(map, bytes, plan, false, false)?;
     let more = surface::library(map, &plan, &app)?.is_some();
-    Ok(draws(map.compiled_app_root(), &app, more)?)
+    Ok(draws(map.compiled_app_root(), &app, &plan, more)?)
 }
 
 /// Refuses what the uniform renderer does not draw on Linux yet (LLP 1172.023.007 D18). `more` says
 /// whether the app has canvases or signed updates.
-fn draws(root: &Path, app: &api::App, more: bool) -> Result<(), String> {
-    let plain =
-        matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_none());
+fn draws(root: &Path, app: &api::App, plan: &exact_plan::Plan, more: bool) -> Result<(), String> {
+    let more = more || api::videos::used(plan);
+    let plain = matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_none() && data.queries.is_none());
     if plain && !more || !providers::uniform(root)? {
         return Ok(());
     }
-    Err("The uniform renderer draws no Linux app with a canvas, a collection, live activities, a Rust query worker or signed updates yet. Remove `renderer` from app.json.".into())
+    Err("The uniform renderer draws no Linux app with a video, a canvas, a collection, live activities, a Rust query worker or signed updates yet. Remove `renderer` from app.json.".into())
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -237,12 +245,12 @@ pub(super) fn check(
 ) -> Result<api::App, api::Refusals> {
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
-        draws(map.compiled_app_root(), &app, true)?;
+        draws(map.compiled_app_root(), &app, plan, true)?;
         return Ok(app);
     }
     let (app, _) = ordinary(map, plan, false, None)?;
     let more = surface::library(map, plan, &app)?.is_some();
-    draws(map.compiled_app_root(), &app, more)?;
+    draws(map.compiled_app_root(), &app, plan, more)?;
     Ok(app)
 }
 
@@ -362,10 +370,7 @@ fn described(
             .any(|v| plan.str(v.package).starts_with("local/"))
         || providers::uniform(root)?
     {
-        if package.is_some() {
-            return Err("Linux module calls cannot be combined with a Rust query worker".into());
-        }
-        let app = providers::describe(map, plan, dev, release.is_some())?;
+        let app = providers::describe(map, plan, dev, release.is_some(), package.as_deref())?;
         return Ok((app, None));
     }
     if let Some(package) = package {
@@ -438,7 +443,7 @@ fn compile(
 ) -> Result<(api::App, exact_plan::Plan, Extras), String> {
     let (app, plan, extras) = compiled(root, dev, release)?;
     let more = extras.surfaces.is_some() || extras.updates.is_some();
-    draws(root, &app, more)?;
+    draws(root, &app, &plan, more)?;
     Ok((app, plan, extras))
 }
 
@@ -515,6 +520,9 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || plan.reads_event_facts()
         || api::names_client(plan)
         || api::asks_by_post(plan)
+        || api::opens_browser(plan)
+        || api::videos::used(plan)
+        || api::reads_with_headers(plan)
         || api::reads_formats(plan)
         || exact_core_plan::uses_motion_results(plan)
 }
@@ -560,6 +568,16 @@ fn stamp(
         } else {
             app
         };
+        let seal = |app: &api::App| -> std::io::Result<Option<api::App>> {
+            let Some(worker) = &worker else {
+                return Ok(None);
+            };
+            let sibling = dir.path().join(api::live::FILE);
+            fs::copy(worker, &sibling)?;
+            let mut bound = app.clone();
+            api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
+            Ok(Some(bound))
+        };
         let Some(host) = host else {
             if drawing {
                 let signed = updates
@@ -568,6 +586,8 @@ fn stamp(
                 drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
                     .map(|others| read = others)
             } else {
+                let bound = seal(app)?;
+                let app = bound.as_ref().unwrap_or(app);
                 providers::link(root, app, plan, release.is_some(), dir.path())
             }
             .map_err(std::io::Error::other)?;
@@ -592,22 +612,15 @@ fn stamp(
                 serde_json::to_vec_pretty(&profile.report())?,
             )?;
         }
-        let mut bound;
-        let app = if let Some(worker) = worker {
-            let sibling = dir.path().join(api::live::FILE);
-            fs::copy(worker, &sibling)?;
-            bound = app.clone();
-            api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
-            &bound
-        } else {
-            app
-        };
+        let bound = seal(app)?;
+        let app = bound.as_ref().unwrap_or(app);
         let bytes = api::encode(app, plan).map_err(std::io::Error::other)?;
         fs::write(dir.path().join("app.exact"), bytes)?;
         Ok(dir)
     })()
     .map_err(|e| format!("{}: {e}", output.display()))?;
     copy_fonts(root, plan, dir.path()).map_err(|e| format!("bundled font: {e}"))?;
+    copy_videos(root, plan, dir.path())?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
     let keeps = plan.root_settings_required();
@@ -629,24 +642,26 @@ fn stamp(
             ));
         }
     }
-    // The presenter links the library whether or not this app keeps a secret.
-    let links_secrets = api::live::receipt(app).is_some()
-        && stage::installed(provider.runner())
-            .1
-            .is_some_and(|parts| parts.contains(api::live::SECRETS));
-    let library = if links_secrets { ", libsecret-1-0" } else { "" };
+    // The presenter links these libraries whether or not this app keeps a secret or has a video.
+    let links = |part| {
+        let (_, parts) = stage::installed(provider.runner());
+        parts.is_some_and(|parts| parts.contains(part))
+    };
+    let mut library = String::new();
+    let queries = api::live::receipt(app).is_some() && !api::live::keeps_secrets(app);
+    if queries && links(api::live::SECRETS) {
+        library.push_str(", libsecret-1-0");
+    }
+    if release.is_some() && !linked && !api::videos::used(plan) && links(api::videos::PART) {
+        library.push_str(", libgstreamer-plugins-base1.0-0");
+    }
     let package = release
         .map(|(version, depends)| {
-            debian(
-                dir.path(),
-                app,
-                version,
-                &format!("{depends}{library}"),
-                plan,
-            )
+            let depends = format!("{depends}{library}");
+            Ok((debian(dir.path(), app, version, &depends, plan)?, depends))
         })
         .transpose()
-        .map_err(|e| format!("Debian package: {e}"))?;
+        .map_err(|e: std::io::Error| format!("Debian package: {e}"))?;
     Ok(Product {
         read,
         dir,
@@ -667,6 +682,17 @@ fn copy_fonts(from: &Path, plan: &exact_plan::Plan, to: &Path) -> std::io::Resul
     Ok(())
 }
 
+/// Copies the files that the plan's videos play below another folder.
+fn copy_videos(from: &Path, plan: &exact_plan::Plan, to: &Path) -> Result<(), String> {
+    for name in api::videos::files(plan) {
+        let file = to.join(&name);
+        fs::create_dir_all(file.parent().unwrap_or(to))
+            .and_then(|()| fs::copy(from.join(&name), &file))
+            .map_err(|e| format!("bundled video {name}: {e}"))?;
+    }
+    Ok(())
+}
+
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
@@ -683,16 +709,31 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
             "gstreamer1.0-plugins-bad",
         ]);
     }
+    if api::videos::used(plan) {
+        packages.extend([
+            "libgstreamer-plugins-base1.0-0",
+            "gstreamer1.0-plugins-base",
+            "gstreamer1.0-plugins-good",
+            "gstreamer1.0-libav",
+        ]);
+        // It reads the segments of an HLS stream. The camera names it too.
+        if api::videos::remote(plan) && !camera {
+            packages.push("gstreamer1.0-plugins-bad");
+        }
+    }
     let world = app.world;
     let secure_source = plan.fetches.iter().any(|request| {
         let origin = plan.str(request.origin);
         origin.starts_with("https://") || origin.starts_with("wss://")
     });
-    if app.provider(plan).app_http() || secure_source {
+    if app.provider(plan).app_http() || secure_source || api::videos::remote(plan) {
         packages.push("ca-certificates");
     }
     if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
+    }
+    if api::live::keeps_secrets(app) {
+        packages.push("libsecret-1-0");
     }
     if api::live::drawing(app).is_some() {
         packages.extend(["libvulkan1", "libgl1"]);
@@ -763,6 +804,7 @@ fn debian(
         fs::copy(dir.join(file), lib.join(file))?;
     }
     copy_fonts(dir, plan, &lib)?;
+    copy_videos(dir, plan, &lib).map_err(std::io::Error::other)?;
     for file in fs::read_dir(dir)? {
         let name = file?.file_name();
         if name.to_string_lossy().starts_with(MODULE) {
@@ -805,7 +847,14 @@ fn debian(
         app_armor(root, id)?;
     }
     #[cfg(unix)]
-    share(root, &[lib.join("app"), control.join("postinst")])?;
+    share(
+        root,
+        &[
+            lib.join("app"),
+            lib.join(api::live::FILE),
+            control.join("postinst"),
+        ],
+    )?;
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
     let result = Command::new("dpkg-deb")
         .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])
@@ -1137,7 +1186,8 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
     if let Some(message) = notice {
         text.push_str(&format!("\n{message}"));
     }
-    if let Some(package) = product.package {
+    if let Some((package, depends)) = product.package {
+        result["host"]["debian_depends"] = json!(depends);
         text.push_str(&format!("\nInstall {}", package.display()));
         result["debian_package"] = json!(package);
     }
@@ -1197,7 +1247,7 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
 fn watch(root: &Path) -> InputWatch {
     let mut inputs = InputWatch::new(root);
     inputs.watch_typescript();
-    inputs.watch_data(live::inputs);
+    inputs.watch_data(super::providers::query_files);
     inputs
 }
 

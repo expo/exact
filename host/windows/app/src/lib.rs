@@ -1,4 +1,6 @@
 //! Load the package beside this program, check it and run it (LLP 1271.000).
+#[cfg(all(windows, feature = "login-item"))]
+pub mod login;
 #[cfg(feature = "modules")]
 pub mod modules;
 #[cfg(feature = "standard")]
@@ -34,6 +36,8 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
     let (first, package) = (args.next(), args.next().map(PathBuf::from));
     let request = match first.as_deref() {
         None => Request::Open,
+        #[cfg(feature = "login-item")]
+        Some(arg) if arg == exact_windows::LOGIN_ARGUMENT => Request::Open,
         Some(arg) if arg == "--protocol" => Request::Protocol,
         Some(arg) if arg == "--verify" => Request::Verify,
         Some(arg) if arg == "--dev" => Request::Dev,
@@ -58,12 +62,21 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
     Ok(data.join("Exact").join(space).join(&app.id))
 }
 
+#[cfg(any(feature = "canvas-capture", feature = "query-files"))]
+fn file_roots(app: &App) -> Result<[PathBuf; 3], String> {
+    let data = folder(app)?;
+    // App ids contain a dot, so these siblings cannot be another app's data.
+    let cache = data.with_file_name("cache").join(&app.id);
+    let tmp = data.with_file_name("tmp").join(&app.id);
+    Ok([data, cache, tmp])
+}
+
 /// What the standard program gives a page: its pictures, its requests and what
 /// it keeps on this computer.
 #[derive(Default)]
 pub struct Standard {
     #[cfg(feature = "surfaces")]
-    surface: Option<std::sync::Arc<std::fs::File>>,
+    surface: Option<exact_windows::SurfaceLibrary>,
     #[cfg(feature = "standard")]
     pub artwork: Option<std::sync::Arc<exact_windows::Artwork>>,
     /// The font files that the plan declares.
@@ -83,6 +96,8 @@ pub struct Standard {
     pub script: Option<exact_windows::Script<std::sync::Arc<exact_windows::AppFiles>>>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
+    #[cfg(feature = "queries")]
+    queries: Option<Box<modules::Provider>>,
     #[cfg(feature = "web")]
     pub web: Option<std::sync::Arc<exact_windows::frames::Web>>,
 }
@@ -130,7 +145,28 @@ impl Standard {
     }
 }
 
+#[cfg(feature = "script")]
+impl Drop for Standard {
+    fn drop(&mut self) {
+        if let Some(script) = &self.script {
+            script.revoke_files();
+        }
+    }
+}
+
 impl Calls for Standard {
+    #[cfg(feature = "script")]
+    fn picked(
+        &self,
+        name: &str,
+        copy: &std::sync::Arc<std::fs::File>,
+        bytes: std::ops::Range<u64>,
+    ) {
+        if let Some(script) = &self.script {
+            script.picked(name, copy, bytes);
+        }
+    }
+
     #[cfg(any(feature = "modules", feature = "script"))]
     fn cancellable() -> bool {
         true
@@ -142,6 +178,10 @@ impl Calls for Standard {
         if let Some(modules) = &mut self.modules {
             modules.cancel(key);
         }
+        #[cfg(feature = "queries")]
+        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
+            worker.cancel(key);
+        }
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             script.cancel(key);
@@ -150,7 +190,13 @@ impl Calls for Standard {
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
         #[cfg(feature = "modules")]
-        if let Some(modules) = self.modules.as_mut().filter(|m| m.answers(source)) {
+        if let Some(modules) = self.modules.as_mut().filter(|m| {
+            #[cfg(feature = "script")]
+            if m.runs_script() {
+                return true;
+            }
+            m.answers(source)
+        }) {
             modules
                 .foreground
                 .set(modules::foreground(std::process::id()));
@@ -159,6 +205,10 @@ impl Calls for Standard {
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             return script.call(source, args, answer);
+        }
+        #[cfg(feature = "queries")]
+        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
+            return worker.call(source, args, answer);
         }
         ().call(source, args, answer);
     }
@@ -180,18 +230,42 @@ impl Calls for Standard {
 }
 
 impl Sources for Standard {
+    #[cfg(feature = "canvas-capture")]
+    fn capture_files(&self) -> Option<([PathBuf; 3], String)> {
+        let app = self.app.as_ref()?;
+        Some((
+            file_roots(app).ok()?,
+            app.grants
+                .iter()
+                .map(String::as_str)
+                .filter(|line| App::capture_write(line))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ))
+    }
     #[cfg(feature = "surfaces")]
-    fn surface_library(&self) -> Option<std::sync::Arc<std::fs::File>> {
+    fn surface_library(&self) -> Option<exact_windows::SurfaceLibrary> {
         self.surface.clone()
     }
 
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
 
-    #[cfg(feature = "script")]
-    fn answers(&self, _: &str) -> bool {
-        // Loading compared the page's functions with the bytecode's exports.
-        self.script.is_some()
+    #[cfg(any(feature = "queries", feature = "script"))]
+    fn answers(&self, _name: &str) -> bool {
+        #[cfg(feature = "queries")]
+        if let Some(queries) = &self.queries {
+            return queries.names.contains(&_name);
+        }
+        #[cfg(feature = "script")]
+        if self.script.is_some() {
+            return true;
+        }
+        #[cfg(all(feature = "modules", feature = "script"))]
+        if self.modules.as_ref().is_some_and(|m| m.runs_script()) {
+            return true;
+        }
+        false
     }
 
     #[cfg(feature = "modules")]
@@ -288,6 +362,41 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
     check_linked(bytes, runner, |_, _, _| Ok(()))
 }
 
+#[cfg(any(windows, test))]
+fn load(
+    runner: Runner,
+    embedded: Option<&[u8]>,
+    named: Option<PathBuf>,
+    link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
+) -> Result<(App, Plan, Standard), String> {
+    if let Some(bytes) = embedded {
+        if named.is_some() {
+            return Err("This executable contains its own app. Omit the package path.".into());
+        }
+        return check_linked(bytes, runner, link);
+    }
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    check_linked(&bytes, runner, link)
+}
+
+#[test]
+fn portable_load_uses_only_the_embedded_package() {
+    use exact_windows_api::{admit, describe, encode, Art};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meter");
+    let app = describe(&root, false).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Meter\"\n").unwrap();
+    let runner = admit(&plan, &app).unwrap();
+    let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let read = |named| load(runner, Some(&bytes), named, |_, _, _| Ok(()));
+    assert_eq!(read(None).unwrap().0.id, app.id);
+    assert!(read(Some("other.exact".into()))
+        .err()
+        .unwrap()
+        .contains("Omit the package path"));
+}
+
 /// As [`check`], for a program that adds its own parts to the page.
 pub fn check_linked(
     bytes: &[u8],
@@ -295,11 +404,22 @@ pub fn check_linked(
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
+    #[cfg(feature = "script")]
+    let script = app.script && exact_core_plan::has_app_sources(&plan);
+    // The worker of the modules runs app.ts too, so that it can call them. It has no HTTP client.
+    #[cfg(all(feature = "modules", feature = "script"))]
+    let joined = script && app.providers.is_some() && !exact_windows_api::sends(&app.module);
+    #[cfg(all(not(feature = "modules"), feature = "script"))]
+    let joined = false;
     let mut page = Standard {
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]
-        artwork: match exact_windows::Artwork::needed(&plan) || cfg!(feature = "clipboard-image") {
+        artwork: match exact_windows::Artwork::needed(&plan)
+            || cfg!(any(
+                feature = "clipboard-image",
+                feature = "clipboard-read-image"
+            )) {
             true => Some(
                 exact_windows::Artwork::read(_art.pictures, &_art.symbols, &_art.vectors)?.into(),
             ),
@@ -319,12 +439,14 @@ pub fn check_linked(
         #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
-        script: match exact_core_plan::has_app_sources(&plan) {
+        script: match script && !joined {
             true => Some(exact_windows::Script::sending(&plan, app.module.clone())?),
             false => None,
         },
         #[cfg(feature = "modules")]
         modules: None,
+        #[cfg(feature = "queries")]
+        queries: None,
         #[cfg(feature = "web")]
         web: Some(web(&app, _art.documents)?),
     };
@@ -333,6 +455,11 @@ pub fn check_linked(
         page.script_files(folder(&app));
     }
     link(&app, &plan, &mut page)?;
+    #[cfg(all(feature = "modules", feature = "script"))]
+    if let Some(modules) = page.modules.as_mut().filter(|_| joined) {
+        exact_js_ibex::IbexAppCarrier::verify_partition(&plan, &app.module, &[])?;
+        modules.run_script(&plan, app.module.clone())?;
+    }
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,
         _ => Program::admit_with(plan.clone(), &app.start, &page)?,
@@ -359,19 +486,55 @@ fn web(
 
 /// The program's entry. On another system it can only explain itself.
 pub fn main(runner: Runner) {
-    start(runner, |_, _, _, _| Ok(()));
+    start(runner, None, |_, _, _, _| Ok(()));
 }
 
 fn start(
     runner: Runner,
+    embedded: Option<&[u8]>,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) {
     #[cfg(windows)]
-    window::main(runner, link);
+    window::main(runner, embedded, link);
     #[cfg(not(windows))]
     {
-        let _ = link;
+        let _ = (embedded, link);
         eprintln!("run {} on Windows", runner.program());
         std::process::exit(1);
     }
+}
+
+#[cfg(all(test, feature = "canvas-capture"))]
+#[test]
+fn capture_files_keeps_only_app_writes() {
+    if std::env::var_os("LOCALAPPDATA").is_none() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .env("LOCALAPPDATA", folder.path())
+            .args(["--exact", "capture_files_keeps_only_app_writes"])
+            .status()
+            .unwrap()
+            .success());
+        return;
+    }
+    let mut page = Standard::default();
+    page.app = Some(App {
+        id: "org.example.ink".into(),
+        grants: [
+            "fs.write screenshots:/",
+            "fs.write app:/data/meter.png",
+            "fs.read app:/data",
+            "fs.write doc:/chosen",
+            "fs.write app:/tmp\nfs.write app:/data",
+        ]
+        .map(String::from)
+        .into(),
+        ..Default::default()
+    });
+    let ([data, cache, tmp], lines) = page.capture_files().unwrap();
+    assert!(data.ends_with("Exact/apps/org.example.ink"));
+    assert!(cache.ends_with("Exact/apps/cache/org.example.ink"));
+    assert!(tmp.ends_with("Exact/apps/tmp/org.example.ink"));
+    exact_grants::GrantSet::parse(&lines).unwrap();
+    assert_eq!(lines, "fs.write app:/data/meter.png");
 }

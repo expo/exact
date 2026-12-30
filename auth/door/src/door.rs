@@ -25,8 +25,10 @@
 //! pumps it after each wake and after each call into its engine, dispatches the HTTP work it
 //! hands out, runs its sign-in steps and answers the app calls it passes on.
 use crate::fence::{Fence, Fenced, FencedDirectory};
+use crate::kept_file::{account_root, read_account_kept, write_account_kept};
 use crate::refresh::{RefreshWork, Refreshes, Resend};
 use crate::sign_in::{Attempt, Deferred, Kept, SignInWork, Slot};
+use crate::streams::Delivery;
 #[cfg(test)]
 use crate::windows::tests::Seed;
 use crate::windows::{asking, Account, Asked, Engines, Many, One, Windows};
@@ -97,12 +99,40 @@ pub struct DoorCapability {
     pub(crate) login: u64,
     pub(crate) credentialed: bool,
     pub(crate) inner: Capability,
+    #[cfg(feature = "account-actor")]
+    pub(crate) epoch: Option<u64>,
+    #[cfg(feature = "account-actor")]
+    pub(crate) actor: Option<String>,
+    #[cfg(feature = "account-actor")]
+    pub(crate) fetch: Option<crate::work::ActorFetch>,
     /// A request carrying the login's OAuth credential, sent for the first time: what it is
     /// sent again as after a refresh, once.
     pub(crate) resend: Option<Resend>,
 }
 
 impl DoorCapability {
+    #[cfg(feature = "account-actor")]
+    pub fn bind_actor(&mut self, source: &str) {
+        self.actor = Some(source.to_owned());
+    }
+
+    /// A reset may overtake an actor call before dispatch or while its reply waits for the lease.
+    #[cfg(feature = "account-actor")]
+    pub fn retired_actor(&self, epoch: u64) -> Option<Reply> {
+        let source = self.actor.as_ref()?;
+        (self.epoch != Some(epoch)).then(|| {
+            Reply::Called(Err(CallFailure::new(
+                CallFailureKind::Unavailable,
+                format!("{source}: [js:retired]"),
+            )))
+        })
+    }
+
+    #[cfg(feature = "account-actor")]
+    pub fn is_actor(&self) -> bool {
+        self.actor.is_some()
+    }
+
     /// The identity of the door that handed it out ([`AccountDoor::id`]).
     pub fn door_id(&self) -> u128 {
         self.door
@@ -230,7 +260,7 @@ where
     /// The last read of the record found the store's lease held: account work waits.
     pub(crate) contended: bool,
     /// Replies delivered while the lease was held, delivered once the record reads again.
-    replies: Vec<(DoorCapability, Reply)>,
+    replies: Vec<(DoorCapability, Delivery)>,
     pub(crate) stage: Stage<W>,
     /// The login changed and the windows still show the old one: what answers the calls that
     /// changed it, held until [`AccountDoor::views_gone`].
@@ -703,7 +733,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         }
         let mut replies = std::mem::take(&mut self.replies).into_iter();
         for (capability, reply) in replies.by_ref() {
-            self.hand_reply(&capability, reply);
+            self.hand_delivery(&capability, reply);
             if self.contended {
                 break;
             }
@@ -799,12 +829,16 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// refresh and is handed out again once ([`crate::RefreshWork`]); a second answer to it
     /// is refused (`StaleGeneration`).
     pub fn deliver(&mut self, capability: &DoorCapability, reply: Reply) -> Verdict {
+        self.deliver_step(capability, Delivery::Reply(reply))
+    }
+
+    pub(crate) fn deliver_step(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
         self.follow();
         if self.contended {
             self.replies.push((capability.clone(), reply));
             return Verdict::Queued;
         }
-        let verdict = self.hand_reply(capability, reply);
+        let verdict = self.hand_delivery(capability, reply);
         self.pump();
         verdict
     }
@@ -816,18 +850,28 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// read then, even once it reads again unmoved: an engine that lost a reply never takes
     /// another. While another holder has the lease the reply waits, queued, for a later pump.
     pub(crate) fn hand_reply(&mut self, capability: &DoorCapability, reply: Reply) -> Verdict {
+        self.hand_delivery(capability, Delivery::Reply(reply))
+    }
+
+    fn hand_delivery(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
         if !self.is_live(capability) {
             return Verdict::StaleGeneration;
         }
-        if let Some(verdict) = self.intercept(capability, &reply) {
-            return verdict;
-        }
         let reply = match reply {
-            Reply::Failed { kind, .. } if capability.credentialed => Reply::Failed {
-                kind,
-                message: crate::work::scrubbed(kind),
-            },
-            reply => reply,
+            Delivery::Reply(reply) => {
+                if let Some(verdict) = self.intercept(capability, &reply) {
+                    return verdict;
+                }
+                Delivery::Reply(match reply {
+                    Reply::Failed { kind, .. } if capability.credentialed => Reply::Failed {
+                        kind,
+                        message: crate::work::scrubbed(kind),
+                    },
+                    reply => reply,
+                })
+            }
+            #[cfg(feature = "account-actor")]
+            read => read,
         };
         let (committed, opened) = (&self.committed, self.opened);
         let key = self.partition().map(str::to_owned);
@@ -837,7 +881,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let (mut reply, mut verdict) = (Some(reply), Verdict::StaleGeneration);
         let held = committed.holding(opened, false, &mut || {
             if let Some(reply) = reply.take() {
-                verdict = engine.deliver(&capability.inner, reply);
+                verdict = reply.land(engine, capability);
+                #[cfg(feature = "account-actor")]
+                if capability.fetch.is_some() {
+                    return;
+                }
                 let kept = (verdict == Verdict::Accepted).then(|| engine.take_kept());
                 if let (Some(bytes), Some(key)) = (kept.flatten(), &key) {
                     write_account_kept(&self.config.base, key, &bytes);
@@ -880,6 +928,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// cancelled or superseded, under the same login and generation, it does not.
     pub(crate) fn admitted(&mut self, capability: &DoorCapability) -> bool {
         let engine = self.stage.asked(&capability.inner);
+        #[cfg(feature = "account-actor")]
+        if let Some(fetch) = &capability.fetch {
+            return fetch.owner.strong_count() != 0
+                && engine.is_some_and(|e| capability.epoch == Some(e.navigation_epoch()));
+        }
         engine.is_some_and(|engine| engine.admit(&capability.inner).is_ok())
     }
 
@@ -896,6 +949,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             credentialed,
             inner,
             resend: None,
+            #[cfg(feature = "account-actor")]
+            epoch: None,
+            #[cfg(feature = "account-actor")]
+            actor: None,
+            #[cfg(feature = "account-actor")]
+            fetch: None,
         }
     }
 
@@ -960,6 +1019,14 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
                 }
                 _ => {
                     let capability = self.capabilities()(call.capability, false);
+                    #[cfg(feature = "account-actor")]
+                    let capability = DoorCapability {
+                        epoch: self
+                            .stage
+                            .asked(&capability.inner)
+                            .and_then(|engine| engine.actor_epoch(&capability.inner)),
+                        ..capability
+                    };
                     self.calls.push(Call {
                         capability,
                         target: call.target,
@@ -1302,137 +1369,6 @@ fn decode(config: &DoorConfig) -> Result<CollectionPlan, PlanError> {
 fn select(config: &DoorConfig) -> Result<SelectedCollection, String> {
     let plan = decode(config).map_err(|error| error.to_string())?;
     CollectionLinks::for_admitted_plan(&plan).select(plan)
-}
-
-/// Maximum size of an account-scoped `kept.exkp` image read from disk (`LLP 1162.000` D2).
-const ACCOUNT_KEPT_MAX_BYTES: u64 = 512 * 1024;
-
-/// Returns `<base>/Accounts/<account_key>` using `AccountDirectory`'s validated path.
-fn account_root(base: &std::path::Path, key: &str) -> Option<PathBuf> {
-    let dir = AccountDirectory::new(base, key).ok()?;
-    Some(dir.path().parent()?.to_owned())
-}
-
-fn read_account_kept(base: &std::path::Path, key: &str) -> Vec<u8> {
-    account_root(base, key)
-        .map(|dir| dir.join("kept.exkp"))
-        .filter(|path| {
-            path.metadata()
-                .is_ok_and(|meta| meta.len() <= ACCOUNT_KEPT_MAX_BYTES)
-        })
-        .and_then(|path| std::fs::read(path).ok())
-        .unwrap_or_default()
-}
-
-fn write_account_kept(base: &std::path::Path, key: &str, bytes: &[u8]) {
-    use std::io::Write;
-    if bytes.len() as u64 > ACCOUNT_KEPT_MAX_BYTES {
-        return;
-    }
-    let Some(parent) = account_root(base, key) else {
-        return;
-    };
-    let path = parent.join("kept.exkp");
-    if std::fs::create_dir_all(&parent).is_err() {
-        return;
-    }
-    let mut nonce_bytes = [0u8; 8];
-    if getrandom::fill(&mut nonce_bytes).is_err() {
-        return;
-    }
-    let nonce = u64::from_le_bytes(nonce_bytes);
-    let pid = std::process::id();
-    let mut created = None;
-    for attempt in 0..16u32 {
-        let tmp = parent.join(format!("kept.{pid}.{nonce:016x}.{attempt}.tmp"));
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-        }
-        match opts.open(&tmp) {
-            Ok(file) => {
-                created = Some((tmp, file));
-                break;
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return,
-        }
-    }
-    let Some((tmp, mut file)) = created else {
-        return;
-    };
-    let write_ok = file.write_all(bytes).and_then(|()| file.sync_all()).is_ok();
-    drop(file);
-    if !write_ok {
-        let _ = std::fs::remove_file(&tmp);
-        return;
-    }
-    if std::fs::rename(&tmp, &path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return;
-    }
-    #[cfg(unix)]
-    if let Ok(dir) = std::fs::File::open(parent) {
-        let _ = dir.sync_all();
-    }
-}
-
-#[cfg(test)]
-mod kept_tests {
-    use super::*;
-
-    #[test]
-    fn write_account_kept_handles_concurrent_same_process_writes_and_refuses_symlinks() {
-        let temp = tempfile::tempdir().unwrap();
-        let base = temp.path();
-        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-
-        // Concurrent writers in the same process never collide on a shared PID temp file
-        // and leave a valid complete payload without stray temp files.
-        let payload_a = vec![b'a'; 128];
-        let payload_b = vec![b'b'; 128];
-        std::thread::scope(|scope| {
-            let t1 = scope.spawn(|| {
-                for _ in 0..16 {
-                    write_account_kept(base, key, &payload_a);
-                }
-            });
-            let t2 = scope.spawn(|| {
-                for _ in 0..16 {
-                    write_account_kept(base, key, &payload_b);
-                }
-            });
-            t1.join().unwrap();
-            t2.join().unwrap();
-        });
-        let read_back = read_account_kept(base, key);
-        assert!(read_back == payload_a || read_back == payload_b);
-        let parent = account_root(base, key).unwrap();
-        let leftover_tmps: Vec<_> = std::fs::read_dir(&parent)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
-            .collect();
-        assert!(
-            leftover_tmps.is_empty(),
-            "leftover tmp files: {leftover_tmps:?}"
-        );
-
-        // A pre-existing symlink at the predictable PID-only temp name is never followed or overwritten.
-        #[cfg(unix)]
-        {
-            let outside = temp.path().join("outside.txt");
-            std::fs::write(&outside, b"untouched").unwrap();
-            let pid_tmp = parent.join(format!("kept.{}.tmp", std::process::id()));
-            std::os::unix::fs::symlink(&outside, &pid_tmp).unwrap();
-            write_account_kept(base, key, b"fresh-bytes");
-            assert_eq!(std::fs::read(&outside).unwrap(), b"untouched");
-            assert_eq!(read_account_kept(base, key), b"fresh-bytes");
-        }
-    }
 }
 
 /// Outside any partition a write has nowhere to go: refuse each, as a writer that must recover

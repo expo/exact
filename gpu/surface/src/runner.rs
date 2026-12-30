@@ -100,8 +100,10 @@ impl<S: Surface> Runner<S> {
     }
     /// Delivers one event. A press while the surface is hidden or has no focus is not one,
     /// nor is the move or release of what is not held.
-    pub fn input(&mut self, mut input: Input<'_>) {
+    pub fn input(&mut self, input: Input<'_>) {
         let away = self.away();
+        let released;
+        let mut input = input;
         match &mut input {
             Input::Key(Key { down: true, .. }) if away => return,
             Input::Pointer(pointer) if !self.points(*pointer, away) => return,
@@ -123,7 +125,11 @@ impl<S: Surface> Runner<S> {
                 let held = self.keys.iter().position(|[code, _]| code == key.code);
                 key.repeat = key.down && held.is_some();
                 match held {
-                    Some(at) if !key.down => drop(self.keys.swap_remove(at)),
+                    // Its press can have named it before the layout or the modifiers changed.
+                    Some(at) if !key.down => {
+                        released = self.keys.swap_remove(at);
+                        key.key = &released[1];
+                    }
                     None if key.down => self.keys.push([key.code, key.key].map(String::from)),
                     None => return,
                     Some(_) => {}
@@ -161,12 +167,8 @@ impl<S: Surface> Runner<S> {
         while let Some(&held) = self.contacts.last() {
             self.input(Input::Pointer(Pointer { phase, ..held }));
         }
-        while let Some([code, key]) = self.keys.last().cloned() {
-            let key = key.as_str();
-            self.input(Input::Key(Key {
-                key,
-                ..Key::new(&code, false)
-            }));
+        while let Some([code, _]) = self.keys.last().cloned() {
+            self.input(Input::Key(Key::new(&code, false)));
         }
     }
     /// A hidden surface keeps its state and draws nothing.

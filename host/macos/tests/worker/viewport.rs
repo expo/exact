@@ -6,6 +6,7 @@ fn each_preference_selects_an_appkit_sample_with_only_its_own_reader() {
         ("prefersColorScheme", "string", true, 0),
         ("orientationType", "string", true, 0),
         ("orientationAngle", "number", true, 0),
+        ("liquidGlassAvailable", "bool", true, 0),
         ("screenReader", "string", true, 0),
         ("displayMode", "string", true, 0),
         ("fullscreen", "bool", true, 0),
@@ -68,6 +69,10 @@ component App:
             let constant = format!("private let readsDisplay: UInt32 = {display}\n");
             assert_eq!(swift.contains(&constant), display != 0, "{field}");
             for (linked, expected) in [
+                (
+                    "func withGlassAvailability(_ bits: UInt32)",
+                    field == "liquidGlassAvailable",
+                ),
                 ("#selector(displayChanged)", display != 0),
                 ("import Accessibility\n", field == "showBorders"),
             ] {
@@ -112,6 +117,7 @@ fn shared_windows_defer_both_open_paths_for_the_first_scheme() {
     let mut config = MacosAppConfig::defaults_for("Windows");
     for (field, ty, reads) in [
         ("prefersColorScheme", "string", true),
+        ("liquidGlassAvailable", "bool", true),
         ("screenReader", "string", true),
         ("displayMode", "string", true),
         ("fullscreen", "bool", true),
@@ -159,4 +165,35 @@ component App:
     }
     let session = include_str!("../../swift/SessionView.swift");
     assert!(session.contains("if appHandle == nil || !macWindowOpensAtCreation {"));
+}
+
+#[test]
+fn only_concentric_corners_link_the_window_probe() {
+    for (radius, follows) in [("9px", false), ("max(4px, -exact-concentric)", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state rows = range(80)
+  view:
+    column:
+      list virtualized=true width=240 height=200 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text "Message"
+      view height=80 border-radius="{radius}"
+"#
+        ))
+        .unwrap();
+        for worker in [false, true] {
+            let mut config = MacosAppConfig::defaults_for("Corners");
+            config.worker_engine = worker;
+            let selected = select_for_plan(&plan, &config, true);
+            assert_eq!(selected.worker_engine, worker);
+            let (header, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("class WindowCorners"), follows);
+            assert_eq!(
+                header.contains("exact_worker_window_corners("),
+                worker && follows
+            );
+        }
+    }
 }

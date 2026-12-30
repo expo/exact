@@ -188,6 +188,31 @@ fn flip_transitions() {
 }
 
 #[test]
+#[ignore = "replaces a page in an AppKit window and reads its reused views"]
+fn recycled_transforms() {
+    // An app without a virtualized list keeps its engine on the main thread.
+    exercise_list_fixture(
+        false,
+        "RecycledTransforms",
+        include_str!("recycled-transforms.contract"),
+        include_str!("RecycledTransformsWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "unfolds a row in the list of an AppKit window"]
+fn unfolded_row() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "UnfoldedRow",
+            include_str!("unfolded-row.contract"),
+            include_str!("UnfoldedRowWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "holds buttons in an AppKit window and records their look and cues"]
 fn press_look() {
     for worker in [false, true] {
@@ -283,4 +308,47 @@ fn list_rotor() {
             button "More" press=choose testId=(item + "More")
 "#;
     exercise_list_fixture(false, "Rotor", &source, include_str!("RotorWindow.swift"));
+}
+
+#[test]
+#[ignore = "checks the commands and events of a dialog opened two ways in AppKit"]
+fn panel_commands() {
+    let mut source =
+        include_str!("../../../../apple/tool/tests/alerts/panel-commands.contract").to_owned();
+    for worker in [false, true] {
+        // The worker serves windows with a virtual list or a workspace.
+        if worker {
+            source.push_str(
+                r#"      list virtualized=true estimated-item-height=20 width=200 height=40:
+        for item in ["One", "Two"] key=item:
+          text item height=20
+"#,
+            );
+        }
+        exercise_list_fixture(
+            worker,
+            "PanelCommands",
+            &source,
+            include_str!("PanelCommands.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "seeks unmounted answers in an AppKit window"]
+fn list_rotor_seeks_unmounted_rows() {
+    let source = include_str!("../../../../apple/tool/tests/accessibility/a-rotor-window.contract")
+        .replace("string[4] = [\"C\"", "string[5] = [\"Answer 900\", \"C\"")
+        .replace(
+            "testId=row",
+            "testId=row aria-hidden=(row == \"Answer 900\" || row == \"Answer 1999\")",
+        )
+        .replace(
+            "count ${rows.length}`",
+            "count ${rows.length}` testId=\"count\"",
+        )
+        .replace("text edit", "text edit testId=\"edit\"");
+    for worker in [false, true] {
+        exercise_list_fixture(worker, "FarRotor", &source, include_str!("FarRotor.swift"));
+    }
 }

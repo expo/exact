@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `ios-*`, `model-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `permission-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -3419,6 +3419,15 @@ component Row(@footer: view):
 3:5 [type-missing-slot] `Row` needs `@footer`
 ```
 
+### `type-model-argument`
+
+```text
+`loadModel` answers `true` once the model is on the device, and `unloadModel` answers `false`: declare `mutation shown as shape bool`
+`loadModel` takes the name of the game's canvas as a literal, the name of a place and the URL of a converted model: `send shown = loadModel("world", "stage", url)`
+`unloadModel` takes the name of the game's canvas as a literal and the name of a place: `send shown = unloadModel("world", "stage")`
+… names no canvas surface `…`
+```
+
 ### `type-more-not-paginated`
 
 ```contract
@@ -6294,7 +6303,7 @@ a `…` on the slot's chain in `…`: …, and the slot's fill would not show
 ### `lower-anatomy-slot-placement`
 
 ```text
-`children` in `…` is …: a library component places its slot unconditionally
+`children` in `…` is …. Place it once outside any branch, loop or component call. For conditional or forwarded content, declare `@content: view` in place of `slot`, place `@content` in the body and fill `@content:` at the call.
 `…` declares `slot` and places no `children`: a library component places its slot once
 `…` places `children` again (the first at line …): a library component places its slot once
 ```
@@ -7145,9 +7154,10 @@ component A:
 ### `lower-decoration-field`
 
 ```text
-A field draws either `atoms` or `decorations`. Remove one
 An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a `textarea`, or remove `…`
-`decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
+Remove either `atoms` or `decorations`
+The `…` of `decoration …` can change line breaks on `text`. Remove `…` or keep that decoration in a separate file
+`decorations` paints a `text` with its own string outside an inline run or SVG, a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
 ```
 
 ### `lower-decoration-style`
@@ -7155,7 +7165,7 @@ An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a 
 ```text
 `decoration …`'s `…` takes a literal value
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
-`…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS or Android.
+`…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android or Linux.
 `…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
@@ -7469,7 +7479,7 @@ component A:
 ```
 
 ```text
-3:30 [lower-frame-capture-path] `captureScreenshot` writes the app's own files: an `app:/data/…`, `app:/cache/…` or `app:/tmp/…` path, not "/tmp/shot.png"
+3:30 [lower-frame-capture-path] `captureScreenshot` writes the app's own files: an `app:/data/…`, `app:/cache/…` or `app:/tmp/…` path without `%`, `\` or an empty, `.` or `..` part, not "/tmp/shot.png"
 ```
 
 ### `lower-frame-command`
@@ -8246,7 +8256,7 @@ component App:
 A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`
 An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
 Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor.
-`-exact-menu="selection"` on a reader requires iOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button.
+`-exact-menu="selection"` on a reader requires iOS or macOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button.
 `-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
@@ -10274,12 +10284,17 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Choose a reminder action other than the reserved Apple default and dismiss identifiers.
 Declare `…` in `background_tasks` of app.json, as in `{"id": "…", "kind": "refresh", "handler": "refreshFeeds"}`. The handler is an app source that app.ts exports.
 For `fetch=`, import a local async operation with a final string argument and a { type: string, body: bytes } result. Leave out the path, as in fetch=illustration(book).
+Give each reminder button a title and a distinct, nonempty action.
+Omit at, daily and tapUrl for an immediate reminder with actions.
 Pass `at` for one time or `daily` for every day, not both.
 Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
+Use a nonblank textInputButtonTitle with a placeholder, or set textInputButtonTitle=none.
 Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
 Write `kind` as text: the `kind` of an entry of `widgets` in app.json.
+Write actions as a list of ReminderAction records with literal fields.
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -10301,6 +10316,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 Use `…` only in `fetch=`. Contract cannot store its bytes.
 … carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
 … carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
+… carries bytes, which Contract has none of: on Linux and Windows read it in `app.ts` with `for await`, and elsewhere change the provider to give Contract a type it can read, such as the path of a file with the bytes
 ```
 
 ### `contract-module-color`
@@ -10332,7 +10348,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations.
+Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
@@ -10397,6 +10413,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-module-target-unsupported`
 
 ```text
+Bind notificationclick on the root to receive scheduleLocal actions.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
@@ -10405,12 +10422,14 @@ Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove `…` on … or use it in a macOS entry.
+Remove actions from scheduleLocal on …. Only iOS and macOS support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove notificationclick on …. Only iOS and macOS deliver reminder clicks.
-Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
+Remove notificationclick on …. Use tapUrl on Android and Linux. iOS, macOS and the web deliver reminder clicks.
+Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+The web cannot load `exact:secrets`, because every script of a page can read what the page stores. Remove the import. Let your server keep the login in an HttpOnly cookie.
 Use … from … on … in a standalone app without ….
 Use … with scheduleLocal in the same app.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
@@ -11041,7 +11060,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedResourceUsage, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, orientationType, orientationAngle, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedResourceUsage, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, liquidGlassAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, orientationType, orientationAngle, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -11252,6 +11271,7 @@ Choose one of … instead of …. …
 Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
 Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
 Remove U+…. An associated domain cannot contain this character.
+Remove U+…. The property list of an iOS or macOS app cannot contain this character.
 Remove `…`. `…` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.
 Remove the excess object members.
 Set `…` to a ….
@@ -11365,6 +11385,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-field-target`
 
 ```text
+On `ios` only `hover` sends `…`. … Or target ….
 On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `…` there and bind what the action needs, as in `contextmenu=open("title")`.
 On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
 `…` does not send `…`. … Or target ….
@@ -11394,6 +11415,12 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` inside an inline `svg`. For raster images, use a PNG asset.
+```
+
+### `model-target`
+
+```text
+does not answer `…` yet: only the web hands a model to a running game
 ```
 
 ### `mouse-detail-target`
@@ -11442,10 +11469,16 @@ component App:
 This plan is for another platform. Rebuild it for ….
 ```
 
+### `permission-target`
+
+```text
+does not answer `requestPermission("accelerometer", …)`, which a browser needs before a game can take a shake
+```
+
 ### `screenshot-target`
 
 ```text
-`…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
+`…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`, or `on windows` and run `exact test windows`.
 ```
 
 ### `share-file-target`
@@ -11477,7 +11510,7 @@ This plan is for another platform. Rebuild it for ….
 
 ```text
 `…=color("…")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme
-`…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS and macOS do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
+`…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS, macOS and Linux do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 
 ### `surface-declaration-stale`
@@ -11495,6 +11528,7 @@ app.json auth.kind `password` is not yet supported on `…`. It signs in on iOS,
 ### `target-secret-header`
 
 ```text
+Android cannot fill `…` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {secret:…}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin. Use an ASCII DNS name (Punycode for international names) or a canonical IP address on both.
 The `…` host cannot fill the kept secret `…` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.
 The web host cannot fill this app's source secret header with the kept secret `…`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.
 ```
@@ -12751,6 +12785,7 @@ a tap on the Android notification opens the first `link` of `lockScreen`: write 
 
 ```text
 `…` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.
+`…` cannot scale `font-size` with `-exact-scaled()`. Use `font-size=20` for a fixed size or `font-size="-exact-title2"` for the platform size.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.
 `…` on `…`: a terminal entry cannot draw `…`…
@@ -13003,6 +13038,8 @@ failed to set deterministic preview clock: …
 ### `preview-invalid-option`
 
 ```text
+Give setup once as `setup="words/threeWords"` for modules/words/previews/threeWords.swift.
+Swift preview setup requires exact dev ios --preview on a Simulator or exact dev macos --preview. Remove setup to use sample props on this host.
 preview option `height` must be a finite positive number
 preview option `now` must be a finite epoch millisecond number
 preview option `reduced-motion` must be a boolean (`true` or `false`)
@@ -13031,7 +13068,7 @@ failed to apply preview text-scale: …
 ### `preview-unknown-option`
 
 ```text
-unknown preview option `…`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, or `now`
+unknown preview option `…`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, `setup`, or `now`
 ```
 
 ### `tool-action`

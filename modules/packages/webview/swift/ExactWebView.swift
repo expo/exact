@@ -169,7 +169,10 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
     return policy
   }
 
+  var scriptedLinks: Bool { false }
+
   private var documentAddress: String {
+    if scriptedLinks { return Self.scripted }
     #if READER_ILLUSTRATIONS
       if let images { return images.base.absoluteString }
     #endif
@@ -652,6 +655,11 @@ extension WKWebView {
       let view = ExactWebContentView(frame: .zero, configuration: config)
       // A document that fits its frame leaves the drag to the page around it.
       view.scrollView.alwaysBounceVertical = false
+    #elseif READER_SELECTION
+      let view =
+        scripts
+        ? WKWebView(frame: .zero, configuration: config)
+        : MacReaderContent(frame: .zero, configuration: config)
     #else
       let view = WKWebView(frame: .zero, configuration: config)
     #endif
@@ -702,6 +710,7 @@ extension WKWebView {
       var illustrations: (() -> ReaderImages)?
     #endif
     private var current: Document?
+    var documentNode: UInt32? { current?.node }
     private var width: Float = 0
     private var height: Float?
     private var gate: ExactWebViewNavigationGate?
@@ -1040,6 +1049,7 @@ extension WKWebView {
         let csp = gate.images?.policy ?? csp
       #endif
       self.gate = gate
+      let scripts = receive != nil || gate.scriptedLinks
       if let receive {
         events = LocalReaderEvents { [weak self] message in
           guard let self, self.gate === gate, policy() else { return true }
@@ -1074,11 +1084,11 @@ extension WKWebView {
               prepared = { _, _ in view }
             }
           #endif
-          if let prepared = prepared?(receive != nil, rules) {
+          if let prepared = prepared?(scripts, rules) {
             candidate = prepared
           } else {
             candidate = try await localReaderRules(rules).map {
-              localReaderView(scripts: receive != nil, list: $0)
+              localReaderView(scripts: scripts, list: $0)
             }
           }
           guard let self, !Task.isCancelled, self.gate === gate, policy() else { return }
@@ -1127,7 +1137,7 @@ extension WKWebView {
             }
             self.updateViewport(view)
           #endif
-          guard receive != nil else {
+          guard scripts else {
             var head = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             #if os(iOS)
               head += ExactWebContentView.head
@@ -1141,6 +1151,9 @@ extension WKWebView {
           }
           // WebKit runs no script of the host in the first window of a child frame whose own
           // load is refused. In a sandbox the document cannot reach into any child frame.
+          #if os(iOS)
+            let body = ExactWebContentView.head + body
+          #endif
           let address = URL(string: ExactWebViewNavigationGate.scripted)!
           let headers = [
             "Content-Type": "text/html; charset=utf-8",

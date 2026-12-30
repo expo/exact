@@ -1,10 +1,11 @@
 //! Registered geometry buffers and per-view world geometry tracking.
 
-use crate::mirror::Mirror;
+use crate::gpu::{Gpu, Writer};
+use crate::mirror::{Dirty, Mirror};
 use crate::poses::{ScopeKey, ViewKey};
 use crate::renderer::{RenderCounters, RenderFault};
 use exact_game_core::data::{KeyMap, KeySet};
-use exact_gpu_device::VertexFormat;
+use exact_gpu_device::{Buffer, BufferUsage, Handle, IndexFormat, Kind, VertexFormat};
 use std::cell::OnceCell;
 
 /// The bytes of one vertex attribute.
@@ -322,12 +323,29 @@ pub(crate) struct Geometry {
     pub indices: Option<Mirror>,
     /// Number of drawable indices or vertices, excluding any upload padding.
     pub elements: u32,
-    pub arrival: Option<Box<[crate::mirror::Dirty; 2]>>,
-    /// Made by the first indexed draw with a base vertex and kept by index writes.
+    pub arrival: Option<Box<[Dirty; 2]>>,
+    pub vertex: Option<(Handle<Buffer>, u64)>,
+    pub index: Option<(Handle<Buffer>, IndexFormat, u64)>,
+    /// Built during preparation or on the first draw with a base vertex.
     extremes: OnceCell<Extremes>,
 }
 
+fn index_binding(indices: &Mirror, elements: u32) -> (IndexFormat, u64) {
+    match indices.stride() {
+        2 => (IndexFormat::Uint16, u64::from(elements) * 2),
+        _ => (IndexFormat::Uint32, u64::from(elements) * 4),
+    }
+}
+
 impl Geometry {
+    pub fn stride(producer: &'static str, layout: &[VertexFormat]) -> u64 {
+        let stride = layout.iter().map(|format| bytes_of(*format)).sum::<u64>();
+        if stride > crate::gpu::IMAGE_BYTES as u64 {
+            crate::refusal::vertex_stride(producer, stride);
+        }
+        stride
+    }
+
     /// Refuses, with the fix, vertices that are not whole or indices past them.
     pub fn new(
         producer: &'static str,
@@ -335,7 +353,7 @@ impl Geometry {
         vertices: Vec<u8>,
         indices: Option<Vec<u32>>,
     ) -> Geometry {
-        let stride = layout.iter().map(|format| bytes_of(*format)).sum::<u64>() as usize;
+        let stride = Self::stride(producer, layout) as usize;
         if stride == 0 || vertices.is_empty() || !vertices.len().is_multiple_of(stride) {
             crate::refusal::geometry_vertices(producer, vertices.len(), stride);
         }
@@ -361,8 +379,65 @@ impl Geometry {
             indices,
             elements,
             arrival: None,
+            vertex: None,
+            index: None,
             extremes: OnceCell::new(),
         }
+    }
+
+    /// Build the range index on the worker so the first draw with a base
+    /// vertex never has to scan the full mesh.
+    pub fn prepare_indexed(&mut self) {
+        let indices = self.indices.as_ref().expect("prepare an indexed mesh");
+        self.extremes
+            .get_or_init(|| Extremes::of(indices, self.elements));
+        self.replay();
+    }
+
+    pub fn replay(&mut self) {
+        self.vertex = None;
+        self.index = None;
+        self.vertices.replay(self.arrival.as_ref().map(|a| &a[0]));
+        if let Some(indices) = &mut self.indices {
+            indices.replay(self.arrival.as_ref().map(|a| &a[1]));
+        }
+    }
+
+    pub fn allocate(&mut self, gpu: &mut Gpu, w: &mut Writer) {
+        if self.vertex.is_some() {
+            return;
+        }
+        let size = self.vertices.byte_len();
+        self.vertex = Some((gpu.buffer(w, size, BufferUsage::VERTEX), size));
+        self.index = self.indices.as_ref().map(|m| {
+            let handle = gpu.buffer(w, m.byte_len(), BufferUsage::INDEX);
+            let (format, bytes) = index_binding(m, self.elements);
+            (handle, format, bytes)
+        });
+    }
+
+    pub fn upload(&mut self, gpu: &mut Gpu, w: &mut Writer, limit: usize) -> bool {
+        let (mut vertex, size) = self.vertex.unwrap();
+        let wanted = self.vertices.byte_len();
+        if size != wanted {
+            w.destroy(Kind::Buffer, vertex);
+            vertex = gpu.buffer(w, wanted, BufferUsage::VERTEX);
+            self.vertex = Some((vertex, wanted));
+        }
+        if !self.vertices.upload_geometry(w, vertex, limit) {
+            return false;
+        }
+        let Some(m) = &mut self.indices else {
+            return true;
+        };
+        let (mut buffer, _, size) = self.index.unwrap();
+        let (format, bytes) = index_binding(m, self.elements);
+        if size.next_multiple_of(4) != m.byte_len() {
+            w.destroy(Kind::Buffer, buffer);
+            buffer = gpu.buffer(w, m.byte_len(), BufferUsage::INDEX);
+        }
+        self.index = Some((buffer, format, bytes));
+        m.upload_geometry(w, buffer, limit)
     }
 
     pub fn remember(&mut self, which: usize, first: u32, count: u32) {

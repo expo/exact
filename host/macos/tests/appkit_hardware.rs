@@ -217,6 +217,7 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
             "extension SessionView {",
         ),
         include_str!("../../../apple/selection/TextReplacement.swift"),
+        include_str!("../../../apple/selection/WaitingFormats.swift"),
         include_str!("../../../apple/selection/EditorText.swift"),
         include_str!("../swift/ReplaceText.swift"),
         include_str!("../swift/PlainReplacement.swift"),
@@ -305,8 +306,20 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
+        include_str!("../../../apple/glass/Availability.swift"),
         include_str!("../swift/ScreenOrientation.swift"),
         include_str!("SystemScheme.swift"),
+    ]);
+}
+
+#[test]
+fn appkit_reports_glass_alone_before_open() {
+    check_viewport(&[
+        include_str!("../swift/WindowInsets.swift"),
+        include_str!("../swift/SystemScheme.swift"),
+        include_str!("../../../apple/glass/Availability.swift"),
+        include_str!("DisplayWindow.swift"),
+        include_str!("GlassOpening.swift"),
     ]);
 }
 
@@ -316,6 +329,7 @@ fn appkit_reports_each_display_setting_that_the_app_reads() {
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
         include_str!("../swift/DisplayPreferences.swift"),
+        include_str!("DisplayWindow.swift"),
         include_str!("DisplayPreferences.swift"),
     ]);
 }
@@ -347,6 +361,41 @@ fn check_viewport(parts: &[&str]) -> String {
         .unwrap()
         .success());
     source
+}
+
+#[test]
+fn a_preview_keeps_its_layout_and_sheets_after_an_edit() {
+    let between = |source: &str, start: &str, end: &str| {
+        let from = source.find(start).unwrap();
+        let to = from + source[from..].find(end).unwrap();
+        source[from..to].to_owned()
+    };
+    let mut selected = exact_macos::select::dynamic_dev_selection("14.0");
+    selected.viewport = false;
+    let links = exact_macos::build::emit_links(&selected).1;
+    let controls = include_str!("../swift/Controls.swift");
+    let source = [
+        include_str!("PreviewWindow.swift"),
+        include_str!("../../../apple/preview/PreviewDisplay.swift"),
+        include_str!("../swift/Preview.swift"),
+        &between(controls, "extension NSView {", "final class MacBoxContent"),
+        &between(&links, "@MainActor struct AppViewport", "\n}\n"),
+        "\n}\n",
+    ]
+    .join("\n");
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.swift");
+    fs::write(&main, source).unwrap();
+    let display = r#"{"width":320,"height":400,"text-scale":1.5}"#;
+    fs::write(dir.path().join("preview.json"), display).unwrap();
+    assert!(Command::new("xcrun")
+        .arg("swift")
+        .arg(&main)
+        .arg("--host-socket")
+        .arg(dir.path().join("edit"))
+        .status()
+        .unwrap()
+        .success());
 }
 
 #[test]
@@ -465,7 +514,14 @@ fn build_window_fixture(
             .replace("app.run()", exercise)
             .replace("RunLoop.main.run()", exercise)
     };
-    let fixture = if matches!(name, "ListWindows" | "Links") {
+    let fixture = if name == "ListRestore" {
+        fixture
+            .replace("NSApplication.shared", "ReviewApplication.shared")
+            .replace("reviewMacQuit {", "reviewForTest {")
+            .replace("reviewMacServicesQuit(sessionView)", "reviewApp.services")
+    } else if name == "Fieldbook" {
+        fixture.replace("NSApplication.shared", "FieldbookApplication.shared")
+    } else if matches!(name, "ListWindows" | "Links") {
         fixture.replace("NSApplication.shared", "PageApplication.shared")
     } else {
         fixture
@@ -517,6 +573,24 @@ fn build_window_fixture(
         compile.arg(path);
     }
     let mut links = work.join("Links.swift");
+    if name == "ListRestore" {
+        // Simulate an update that removed secondary windows. Refuse a worker
+        // request at the queue boundary without racing the engine thread.
+        let mut source = fs::read_to_string(&links).unwrap().replace(
+            "let macosHasMultiWindow: Bool = true",
+            "let macosHasMultiWindow = !CommandLine.arguments.contains(\"--missing\")",
+        );
+        if selected.worker_engine {
+            source = source
+                .replace(
+                    "restoreMacRecord(raw,",
+                    "!CommandLine.arguments.contains(\"--full\") && restoreMacRecord(raw,",
+                )
+                .replace("exact_worker_export_window(raw,", "exportForTest(raw,");
+        }
+        links = root.join("Links.swift");
+        fs::write(&links, source).unwrap();
+    }
     if matches!(name, "Pickup" | "Types") {
         // Hold the pick's frame at the same boundary as a sheet resize.
         let source = fs::read_to_string(&links)
@@ -538,7 +612,7 @@ fn build_window_fixture(
         links = root.join("Links.swift");
         fs::write(&links, source.replace(right, wrong)).unwrap();
     }
-    if name == "TextExport" {
+    if matches!(name, "TextExport" | "ReaderSelection") {
         links = export::isolated_panel(&links, &root);
     }
     if name == "ListSheetReturn" {
@@ -663,6 +737,9 @@ private let macSendSplitWidth = ";
             compile.arg(host.join(format!("{file}.swift")));
         }
     }
+    if selected.form_controls && selected.native_hints {
+        compile.arg(ws.join("apple/controls/SwitchWidth.swift"));
+    }
     if selected.box_shadow && selected.native_hints {
         compile.args([host.join("BoxShadow.swift"), work.join("ShadowWire.swift")]);
     }
@@ -712,7 +789,7 @@ private let macSendSplitWidth = ";
             .arg(host.join("VideoView.swift"))
             .args(["-framework", "AVFoundation"]);
     }
-    if !config.url_schemes.is_empty() {
+    if selected.mac_file_open || !config.url_schemes.is_empty() {
         compile.arg(work.join("ProtocolRoutes.swift"));
     }
     if matches!(name, "Presenter" | "Size" | "Frames") {
@@ -725,6 +802,7 @@ private let macSendSplitWidth = ";
             .arg(app.join(format!("modules/apple/{name}.swift")));
     }
     if let Some(provider) = match name {
+        "Books" => Some("-lLocalBook"),
         "ProcessIdentity" => Some("-lLocalDiagnostics"),
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
@@ -733,7 +811,7 @@ private let macSendSplitWidth = ";
         "Pictures" => Some("-lLocalLibrary"),
         "Pads" => Some("-lLocalGamepad"),
         "Definitions" => Some("-lExactDictionary"),
-        "Pasteboard" | "Article" | "Copied" => Some("-lExactClipboard"),
+        "Pasteboard" | "Article" | "Copied" | "ListPaste" => Some("-lExactClipboard"),
         _ => None,
     } {
         compile
@@ -744,7 +822,10 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
-    if matches!(name, "Library" | "Forms" | "Meter" | "Goal" | "Slots") {
+    if matches!(
+        name,
+        "Library" | "Forms" | "Meter" | "Goal" | "Actions" | "Reading" | "Slots" | "TrayBooks"
+    ) {
         if name == "Slots" {
             compile.arg(ws.join("apple/native-views/NativeSlots.swift"));
         }
@@ -760,8 +841,11 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args(match name {
                 "Forms" => &["-lLocalDeckPopup", "-lLocalImportBar"][..],
+                "TrayBooks" => &["-lLocalImportBar"],
                 "Meter" => &["-lLocalDesktopWindow"],
                 "Goal" => &["-lLocalGoalGauge"],
+                "Actions" => &["-lLocalFitActions"],
+                "Reading" => &["-lLocalReadingText"],
                 "Slots" => &["-lLocalCard"],
                 _ => &["-lLocalLibrary", "-lLocalProbe"],
             })

@@ -588,7 +588,7 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "let owned = !destroyed || reminder.time != nil",
+            "let owned = !destroyed || reminder.lasting",
             "let owned = true",
         )],
         message: "a post that passed its check outlived destroy",
@@ -600,7 +600,7 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "if reminder.time == nil { scheduledIdentifiers.insert(ids.added) }",
+            "if !reminder.lasting { scheduledIdentifiers.insert(ids.added) }",
             "scheduledIdentifiers.insert(ids.added)",
         )],
         message: "a reminder with a time left with its session",
@@ -624,8 +624,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "guard !destroyed, router.pending[id]?.contains(call) == true else {",
-            "guard !destroyed else {",
+            "\n        guard !destroyed, router.pending[request]?.contains(call) == true else {",
+            "\n        guard !destroyed else {",
         )],
         message: "a reminder came back after the question",
     },

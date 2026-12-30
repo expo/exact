@@ -76,6 +76,9 @@ pub(super) fn role(c: &Control) -> Option<Ar> {
     if let Some(drawn) = &c.drawn {
         return Some(if drawn.holds { Ar::Group } else { Ar::Img });
     }
+    if c.kind == Kind::Video {
+        return Some(Ar::Img);
+    }
     #[cfg(feature = "canvas-trial")]
     if c.kind == Kind::Canvas {
         return Some(Ar::Group);

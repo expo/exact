@@ -65,10 +65,12 @@ macro_rules! launch_jni {
 
 #[cfg(exact_activities)]
 mod activities;
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
 mod app_http;
 #[cfg(exact_app_library)]
 mod app_library;
+#[cfg(all(exact_app_library, exact_app_http))]
+mod app_library_http;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -196,6 +198,8 @@ const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
 const FN_GET_STRING_REGION: usize = 220;
+#[cfg(any(exact_app_http, feature = "uniform"))]
+const FN_NEW_DIRECT_BYTE_BUFFER: usize = 229;
 
 // JNIInvokeInterface function table indices.
 const VM_ATTACH_CURRENT_THREAD: usize = 4;
@@ -205,6 +209,14 @@ const VM_GET_ENV: usize = 6;
 #[inline]
 unsafe fn env_fn(env: JNIEnv, index: usize) -> *const c_void {
     *(*env).add(index)
+}
+
+/// A `ByteBuffer` over `data`, which must stay while the buffer is used.
+#[cfg(any(exact_app_http, feature = "uniform"))]
+pub(crate) unsafe fn lend(env: JNIEnv, data: &[u8]) -> JObject {
+    let lend: extern "C" fn(JNIEnv, *const u8, JLong) -> JObject =
+        std::mem::transmute(env_fn(env, FN_NEW_DIRECT_BYTE_BUFFER));
+    lend(env, data.as_ptr(), data.len() as JLong)
 }
 
 #[inline]
@@ -617,7 +629,12 @@ unsafe fn create_with_kept_and_ibc_inner(
         return 0;
     };
     #[cfg(exact_rust_sources)]
-    let inputs = inputs.with_linked_sources(sources, wake);
+    let inputs = inputs.with_linked_sources(
+        sources,
+        wake,
+        #[cfg(exact_query_files)]
+        window::query_folders(env, waker),
+    );
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     let booted = {
         let (vm, measurer) = (measure.vm, measure.measurer);
@@ -936,6 +953,27 @@ session_jni!(Java_exact_android_CompositionNative_report(
     };
     u8::from(session.run_displayed(revision as u64, generation as u32, event.into(), now_ms.max(0) as u64, false))
 });
+
+/// One big-endian record per previous control. Adjacent controls in the same
+/// cell share its bounds and keep their positions inside it.
+#[cfg(exact_focus_groups)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_FocusNative_order(
+    env: JNIEnv,
+    _: JClass,
+    data: JByteArray,
+    focused: JInt,
+    key: JInt,
+    options: JInt,
+) -> JIntArray {
+    let Some(bytes) = read_byte_array(env, data) else {
+        return ptr::null_mut();
+    };
+    raw::new_int_array(
+        env,
+        &crate::focus::focus_order(&bytes, focused, key, options),
+    )
+}
 
 #[cfg(all(exact_native, exact_key_routes))]
 session_jni!(Java_exact_android_KeyNative_send(
@@ -1280,6 +1318,14 @@ session_jni!(Java_exact_android_LocalCalls_take(
     } else {
         new_byte_array(env, &bytes)
     }
+});
+
+#[cfg(all(exact_local_calls, not(exact_no_module_calls)))]
+session_jni!(Java_exact_android_LocalCalls_signedOut(
+    _env, session: &mut Session, now: JLong,
+) -> JBoolean, fallback(0) {
+    session.account_signed_out(now as u64);
+    1
 });
 
 #[cfg(all(exact_local_calls, not(exact_no_module_calls)))]

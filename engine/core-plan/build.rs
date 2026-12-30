@@ -345,6 +345,8 @@ fn update_kinds() {
 }
 
 fn main() {
+    product::marked("exact_action_calls", product::code_links::ACTION_CALLS);
+    product::marked("exact_swipe_groups", product::code_links::SWIPE_GROUPS);
     product::marked("exact_layout_reads", product::code_links::LAYOUT_READS);
     product::marked("exact_leaf_refresh", product::code_links::LEAF_REFRESH);
     product::marked("exact_dialog_rows", product::code_links::DIALOG_ROWS);
@@ -352,6 +354,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
+    println!("cargo:rustc-check-cfg=cfg(exact_focus_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_disabled)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
@@ -404,6 +407,8 @@ fn main() {
     let notifications = "../../modules/registry/declarations/notifications.json";
     println!("cargo:rerun-if-changed={notifications}");
     let package: Value = serde_json::from_slice(&fs::read(notifications).unwrap()).unwrap();
+    let provider = package["name"].as_str().unwrap();
+    writeln!(out, "pub const NOTIFICATIONS_PACKAGE: &str = {provider:?};").unwrap();
     let mut emitted = Vec::new();
     for (name, stream) in package["streams"].as_object().unwrap() {
         let contract = &stream["contract"];
@@ -415,7 +420,7 @@ fn main() {
             package["targetRefusals"][host].is_null() && slice["targetRefusals"][host].is_null()
         };
         emitted.push((
-            package["name"].as_str().unwrap(),
+            provider,
             name,
             contract["hold"].as_u64().unwrap(),
             supports("ios"),
@@ -503,6 +508,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_list_pins)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_pins");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_window_rotors)");
+    if opens_any_plan() && env::var_os("CARGO_CFG_EXACT_NATIVE").is_some() {
+        println!("cargo:rustc-cfg=exact_window_rotors");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     if opens_any_plan() {

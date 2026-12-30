@@ -954,6 +954,68 @@ fn a_title_shrinks_to_its_limit_and_grows_back() {
 }
 
 #[test]
+#[ignore = "checks glass content and hits in an AppKit window"]
+fn grouped_glass_keeps_children_above_the_effect() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"GroupedGlass","id":"org.example.grouped-glass"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r##"component App:
+  state plain = false
+  action toggle:
+    plain = !plain
+  view:
+    column padding=24:
+      column testId="group" glassGroup=8 gap=8 accent-color=(plain ? "#ff0000" : "#0000ff"):
+        button testId="save" press=toggle appearance="auto" buttonStyle="prominent-glass" width=160 height=44:
+          image "symbol:sf/star.fill"
+          text "Save"
+        column testId="first" border-style="solid" border-width=2 border-color="red" overflow="hidden" background-color="-exact-fill" backgroundMaterial=(plain ? "none" : "glass") border-radius=16 padding=16:
+          text "Inside the first box" testId="label"
+        column:
+          column testId="second" backgroundMaterial=(plain ? "sidebar" : "glass") border-radius=16 padding=16:
+            button testId="action" press=toggle:
+              text "Inside the second box"
+"##,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-grouped-glass"),
+        "GroupedGlass",
+        include_str!("GroupedGlass.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "presses a glass pair in an AppKit window"]
+fn glass_pair_keeps_separate_actions() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"GlassPair","id":"org.example.glass-pair"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/scene_admission/glass-pair.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-glass-pair"),
+        "GlassPair",
+        include_str!("GlassPair.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "shows and removes spinners in an AppKit window"]
 fn a_native_button_shows_a_spinner_and_takes_clicks_in_its_slop() {
     let app = tempfile::tempdir().unwrap();
@@ -1171,4 +1233,84 @@ fn wide_symbol_captions() {
         include_str!("Captions.contract"),
         include_str!("Captions.swift"),
     );
+}
+
+#[test]
+#[ignore = "reads a row's accessible name in an AppKit window"]
+fn row_name_follows_its_text() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state title = "First title"
+  action rename:
+    title = "Second title"
+  view:
+    column:
+      row role="button" press=rename testId="row" padding=8:
+        text title
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-row-name"),
+        "Repro",
+        r#"extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView else { fatalError("no window") }
+    window.layoutIfNeeded()
+    let id = host.testIds.first(where: { $0.value == "row" })!.key
+    guard let row = host.views[id], row.accessibilityRole() == .button else {
+      FileHandle.standardError.write(Data("missing row button".utf8))
+      exit(1)
+    }
+    precondition(row.accessibilityLabel() == "First title")
+    precondition(row.accessibilityPerformPress())
+    window.layoutIfNeeded()
+    precondition(host.views[id] === row && host.snapshot!.name(id) == "Second title")
+    guard row.accessibilityLabel() == "Second title" else {
+      let actual = row.accessibilityLabel() ?? "nil"
+      FileHandle.standardError.write(Data("expected Second title, announced \(actual)".utf8))
+      exit(1)
+    }
+  }
+}
+"#,
+        false,
+    );
+}
+
+#[test]
+#[ignore = "compares a glass panel with AppKit in a resizable window"]
+fn glass_panel_follows_the_window_corners() {
+    let panel =
+        include_str!("../../../../apple/tool/tests/scene_admission/window-corners.contract")
+            .replace("24px", "4px")
+            .replace("left=8", "left=6");
+    let rows = r#"      list virtualized=true height=100:
+        for i in range(80) key=i:
+          row height=40:
+            text i
+"#;
+    for (worker, list, out) in [
+        (false, "", "macos-window-corners"),
+        (true, rows, "macos-worker-window-corners"),
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        let manifest = serde_json::json!({
+            "app": {"name": "WindowCorners", "id": "org.example.window-corners"},
+            "host": {"macos": {"workerEngine": worker}},
+        });
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        fs::write(app.path().join("app.contract"), format!("{panel}{list}")).unwrap();
+        exercise_window(
+            app.path(),
+            &workspace_root().join("target").join(out),
+            "WindowCorners",
+            include_str!("WindowCorners.swift"),
+            false,
+        );
+    }
 }

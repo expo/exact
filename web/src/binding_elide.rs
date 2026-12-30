@@ -312,7 +312,7 @@ pub(crate) fn enter_row(
         let node = plan.node(site);
         if node.node_type == exact_kernel_style::NodeType::Control as u8
             && crate::resource::range_rows::sole_text(plan, site, &node)
-                .and_then(|text| crate::plan::literal_string(plan, plan.binding(text).expr))
+                .and_then(|(_, text)| crate::plan::literal_string(plan, plan.binding(text).expr))
                 .is_some()
         {
             let mut inner = scope.clone();
@@ -345,9 +345,7 @@ pub(crate) fn row_with(
     let slots = crate::resource::comma(fast.iter());
     Ok(if scope.flat {
         let version = census.view_functions.read(plan, scope, inputs);
-        let compute = census
-            .view_functions
-            .callback(plan, scope, &census.css_sheet, &row);
+        let compute = census.view_functions.callback(plan, scope, &row);
         let env = crate::shapes::capture(plan, scope);
         format!("leaf({id},k,{version},{compute},[{slots}]{env})")
     } else {

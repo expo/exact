@@ -72,6 +72,14 @@ fn fixture_root_publishes_against_its_bar() {
     );
     let table: serde_json::Value =
         serde_json::from_slice(&std::fs::read(out.join("routes.json")).unwrap()).unwrap();
+    let products = table
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pattern"] == "/products")
+        .unwrap();
+    let shell = std::fs::read_to_string(out.join(products["document"].as_str().unwrap())).unwrap();
+    assert!(shell.contains(r#"href:"/products?category=storage""#));
     let mut cold = vec![];
     let mut cold_failures = vec![];
     for url in [

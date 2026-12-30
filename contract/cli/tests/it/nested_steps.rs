@@ -3,8 +3,8 @@
 use super::diagnostics::App;
 
 /// The list-step warnings of an app that keeps `active` changes, those that no other replaces.
-fn said(folder: &str, functions: &str, active: &str) -> Vec<String> {
-    let app = App::new(folder);
+fn said(functions: &str, active: &str) -> Vec<String> {
+    let app = App::new();
     let path = app.write(
         "app.contract",
         &format!(
@@ -32,11 +32,7 @@ component App:
 
 #[test]
 fn a_lookup_for_each_item_is_named_with_the_rows_it_takes_and_a_repair_that_works() {
-    let nested = said(
-        "nested-steps",
-        "",
-        "changes.filter(c => !ids.includes(c.id))",
-    );
+    let nested = said("", "changes.filter(c => !ids.includes(c.id))");
     let [message] = &nested[..] else {
         panic!("{nested:?}");
     };
@@ -50,7 +46,6 @@ fn a_lookup_for_each_item_is_named_with_the_rows_it_takes_and_a_repair_that_work
         "{message}"
     );
     let repaired = said(
-        "nested-steps-repaired",
         "fn without(rows: Change[], ids: string) -> Change[] = rows.filter(r => !ids.includes(`|${r.id}|`))",
         r#"without(changes, `|${ids.join("|")}|`)"#,
     );

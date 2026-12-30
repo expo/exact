@@ -1,5 +1,6 @@
 //! What a view shows as tiles: the page, a dialog or a box that moves. One GPU queue draws them all.
 use crate::{
+    driver::{Driver, refused_device, refused_driver},
     pace::Due,
     screen::{Screen, Shown},
     view::log,
@@ -13,11 +14,14 @@ use exact_uniform::{
 };
 use std::{
     collections::VecDeque,
-    ffi::c_int,
+    ffi::{CStr, CString, c_char, c_int},
     fs::{self, File},
     mem,
     path::PathBuf,
-    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
+    sync::{
+        Mutex,
+        mpsc::{Receiver, Sender, TryRecvError, channel},
+    },
 };
 
 /// The handles of a surface's renderer begin at a multiple of the second number after the first, and
@@ -51,6 +55,24 @@ pub const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shade
 unsafe extern "C" {
     // It takes any numbers. The last is how much later than others this thread runs.
     safe fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
+    fn __system_property_get(name: *const c_char, value: *mut c_char) -> c_int;
+}
+
+/// One of the system's properties, or nothing.
+fn property(name: &str) -> String {
+    // `PROP_VALUE_MAX`, with the zero at the end.
+    let mut value = [0u8; 92];
+    let name = CString::new(name).unwrap_or_default();
+    // SAFETY: The name ends with a zero, and the system writes no more than that many bytes.
+    unsafe { __system_property_get(name.as_ptr(), value.as_mut_ptr().cast()) };
+    let value = CStr::from_bytes_until_nul(&value).unwrap_or_default();
+    value.to_string_lossy().into_owned()
+}
+
+/// Gives this thread the priority of `Process.THREAD_PRIORITY_URGENT_DISPLAY`, as the main thread can wait
+/// for it.
+pub fn hurry() {
+    setpriority(0, 0, -8);
 }
 
 /// What the thread that has the GPU is asked for.
@@ -250,6 +272,8 @@ pub struct Look {
     pub by: [f32; 2],
     /// The colour of the box that it is for, as 0xRRGGBBAA, if the host gives one.
     pub fill: Option<u32>,
+    /// Whether it has the text fields in scrollers. The host draws them over tiles itself.
+    pub fields: bool,
 }
 
 pub struct Surface {
@@ -273,10 +297,38 @@ pub struct Surface {
     pub parts: Vec<Place>,
 }
 
+/// A device that its thread is opening. The answer is why it cannot, or none.
+struct Opening {
+    gpu: Gpu,
+    answer: Receiver<Option<String>>,
+}
+
+/// The one that [`Gpu::prepare`] has begun, for the next view.
+static PREPARED: Mutex<Option<Opening>> = Mutex::new(None);
+
 impl Gpu {
+    /// Begins to open the device while the app starts. The next [`Self::open`] waits for what is left.
+    pub fn prepare(cache: PathBuf) {
+        let mut prepared = PREPARED.lock().unwrap();
+        if prepared.is_none() {
+            // What fails here fails in `open` too, which says why.
+            *prepared = Self::begin(cache).ok();
+        }
+    }
+
     /// Opens the device with the shaders that an earlier launch compiled and kept in `cache`, a file that
     /// only this app can write.
     pub fn open(cache: PathBuf) -> Result<Self, String> {
+        let prepared = PREPARED.lock().unwrap().take();
+        let Opening { gpu, answer } = prepared.map_or_else(|| Self::begin(cache), Ok)?;
+        let failed = answer.recv().map_err(|why| why.to_string())?;
+        failed.map_or(Ok(gpu), Err)
+    }
+
+    fn begin(cache: PathBuf) -> Result<Opening, String> {
+        if let Some(why) = refused_device(property) {
+            return Err(why);
+        }
         let shaders = exact_gpu_manifest::decode_vulkan_manifest(MANIFEST)?;
         let key = |entry: &str| {
             let has = |at: &usize| {
@@ -290,12 +342,10 @@ impl Gpu {
         let page = key("fs_main").ok_or("the build has no shader for a page")?;
         let copy = key("fs_moved").ok_or("the build has no shader for a copy")?;
         let ((work, works), (tell, told)) = (channel(), channel());
-        let (opened, opening) = channel();
+        let (opened, answer) = channel();
         let thread = std::thread::Builder::new().name("uniform GPU".into());
         let started = thread.spawn(move || {
-            // The number of `Process.THREAD_PRIORITY_URGENT_DISPLAY`, as the main thread can wait for
-            // this one.
-            setpriority(0, 0, -8);
+            hurry();
             // A frame that the window system draws late is seen, and a tile ahead of a scroll is not.
             let mut kept = Cache::read(cache);
             // SAFETY: The host names a file in the app's own directory for compiled code, and only
@@ -303,6 +353,17 @@ impl Gpu {
             let device = unsafe {
                 VulkanDevice::with_trusted_pipeline_cache(Capabilities::BASE_INSTANCE, &kept.bytes)
             };
+            let device = device.and_then(|device| {
+                let it = device.properties();
+                let driver = Driver {
+                    vendor: it.vendor_id,
+                    device: it.device_id,
+                    api: it.api_version,
+                    version: it.driver_version,
+                    name: &device.name(),
+                };
+                refused_driver(&driver).map_or(Ok(device), Err)
+            });
             let mut device =
                 device.and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
             let _ = opened.send(device.as_ref().err().cloned());
@@ -311,9 +372,6 @@ impl Gpu {
             }
         });
         started.map_err(|why| why.to_string())?;
-        if let Some(why) = opening.recv().map_err(|why| why.to_string())? {
-            return Err(why);
-        }
         let mut gpu = Self {
             work,
             told,
@@ -331,10 +389,10 @@ impl Gpu {
         };
         // Compiled now, as the first frame of the page is to come.
         let mut frame = ends([].into_iter());
-        Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT);
+        Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT, false);
         gpu.copier.create(&mut frame);
         gpu.give(frame, vec![]);
-        Ok(gpu)
+        Ok(Opening { gpu, answer })
     }
 
     /// Gives the thread a frame, and gives its number.
@@ -364,6 +422,12 @@ impl Gpu {
 
     pub fn has_window(&self) -> bool {
         self.window.is_some()
+    }
+
+    /// Whether the window system shows the last whole frame that it was given.
+    pub fn is_shown(&self) -> bool {
+        let given = self.window.as_ref().filter(|(_, given)| *given > 0);
+        self.ring.is_some() && given.is_some_and(|(shown, given)| shown.is_past(given - 1))
     }
 
     /// Whether the thread has two frames that it has not done, so that one more would only wait.

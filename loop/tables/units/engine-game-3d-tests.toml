@@ -4,6 +4,6 @@ budget_ms = 16800
 readings_ms = [8368, 7804, 7611, 7742, 7932]
 gate = true
 
-paths = ["game/3d", "game/render-core", "game/post", "game/2d"]
+paths = ["game/3d", "game/glb", "game/render-core", "game/post", "game/2d"]
 
 reason = "The lit model, rendering and work laws block changes to the lit crate and its rendering inputs. The glossy, lobe, cluster reference, material map, cascade cover and cluster pixel comparisons and the turned primitives at every segment count run hourly in engine-game-3d-reference."

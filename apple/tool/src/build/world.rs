@@ -204,6 +204,13 @@ pub(super) fn canvas_digest(plan: &exact_plan::Plan) -> Option<String> {
     (!rows.is_empty()).then(|| delivery::digest(format!("{rows:?}")))
 }
 
+/// The world of a `canvas` that names none, on iOS and macOS: the first name in alphabetical
+/// order. A shader's row belongs to the canvas that names the shader.
+pub fn default_world(rows: &BTreeMap<String, String>) -> Option<&str> {
+    let mut names = rows.keys().map(String::as_str);
+    names.find(|name| !name.starts_with(exact_shader_build::SHADER))
+}
+
 /// An app with worlds lists this name, which begins with `prefix`. An update cannot change which
 /// world a canvas shows.
 pub fn world_table_name(prefix: &str, plan: &exact_plan::Plan, default: &str) -> Option<String> {
@@ -245,8 +252,13 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     }
     let world_type = format!("{world_type}.self");
     // A game beside the surfaces keeps the view that its world hears.
+    let surface = if selection.surface_editor {
+        "WritingSurface"
+    } else {
+        "SurfaceView"
+    };
     let drawn = format!(
-        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? SurfaceView.self : {world_type}"
+        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? {surface}.self : {world_type}"
     );
     let canvas_type = if selection.surfaces {
         &drawn
@@ -594,10 +606,13 @@ pub(super) fn linked(
                 .or_else(|| dependency(game_ws.get("workspace")?, &game_dir, package))
                 .or_else(|| game_member_dir(package))
                 .ok_or_else(|| {
-                    format!(
+                    let why = format!(
                         "{key}.{surface} names {package}, which neither {} nor game/Cargo.toml lists as a path dependency; fix: add {package} with its path to the app's [dependencies] or game/Cargo.toml",
                         app_manifest.display()
-                    )
+                    );
+                    crate::Failure::Findings(vec![
+                        Diagnostic::new(ids::CHECK_FINDING, why).actual(key)
+                    ])
                 })?
         };
         world_dirs.insert(surface.clone(), dir.clone());
@@ -989,6 +1004,10 @@ pub(super) fn build_archive_with_options(
         target,
         "--message-format=json-render-diagnostics",
     ]);
+    let editor = given.editor && surface::has_drawer(worlds);
+    if editor {
+        cargo_args.extend(strings(&["--features", "exact-apple-world/editor"]));
+    }
     if given.capture {
         cargo_args.extend(strings(&["--features", "exact-apple-world/capture"]));
     }
@@ -1024,6 +1043,7 @@ pub(super) fn build_archive_with_options(
         (two_contacts, contact_header()),
         (surface::has_drawer(worlds), surface::header()),
         (given.capture, surface::CAPTURE_HEADER),
+        (editor, surface::EDITOR_HEADER),
     ]
     .into_iter()
     .filter_map(|(selected, header)| selected.then_some(header))

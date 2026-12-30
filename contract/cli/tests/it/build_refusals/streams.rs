@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn every_target_but_android_opens_a_websocket_source() {
-    let app = App::new("socket-target");
+    let app = App::new();
     let source = r#"type Update = {
   message: string,
 }
@@ -69,7 +69,7 @@ component App:
 
 #[test]
 fn a_target_without_a_stream_reader_refuses_the_declaration() {
-    let app = App::new("event-stream-target");
+    let app = App::new();
     let source = r#"source updates() -> string:
   url "https://example.test/updates"
 component App:
@@ -84,7 +84,7 @@ component App:
     let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
       "event_streams":{"value":{"on_event":"record"}}}"#;
     app.write("app.json", manifest);
-    for target in ["ios", "macos", "android", "linux", "windows"] {
+    for target in ["ios", "macos", "android", "linux", "windows", "web"] {
         let mut args = PLAIN.to_vec();
         args.extend(["--target", target]);
         let run = app.run(&args);
@@ -107,7 +107,7 @@ component App:
 
 #[test]
 fn a_native_stream_needs_an_absolute_address() {
-    let app = App::new("event-stream-address");
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.test","name":"Test"},
@@ -162,7 +162,7 @@ component App:
 
 #[test]
 fn the_accept_header_of_a_stream_selects_ndjson_and_nothing_else() {
-    let app = App::new("event-stream-accept");
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.test","name":"Test"},

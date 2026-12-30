@@ -3,7 +3,7 @@
 use super::{swift_hooks::SwiftHooks, CapturedInputs, SwiftFiles};
 use crate::swift_sources;
 use exact_core_plan::BindingKey;
-use exact_pkg_webview::artifact_jail::{ARTIFACT_SANDBOX_CSP, IOS_WK_BLOCK_ALL_RULE_LIST_JSON};
+use exact_pkg_webview::artifact_jail::{WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES};
 use exact_plan::{EventKind, Plan};
 use exact_schema::{NodeType, PropId};
 use std::{fmt::Write, fs, path::Path, path::PathBuf};
@@ -12,6 +12,19 @@ use std::{fmt::Write, fs, path::Path, path::PathBuf};
 pub fn listeners(plan: &Plan, event: EventKind) -> Vec<usize> {
     exact_core_plan::native_tables::listeners(plan, event)
         .filter(|(_, node)| node.node_type == NodeType::WebView as u8)
+        .map(|(id, _)| id.0 as usize + 1)
+        .collect()
+}
+
+/// Only a link from a document that runs scripts needs a native tap.
+pub fn tapped_links(plan: &Plan) -> Vec<usize> {
+    exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
+        .filter(|(_, node)| {
+            node.node_type == NodeType::WebView as u8
+                && exact_core_plan::node_bindings(plan, node).any(|b| {
+                    b.is_prop(PropId::Sandbox) && b.direct_text(plan) == Some("allow-scripts")
+                })
+        })
         .map(|(id, _)| id.0 as usize + 1)
         .collect()
 }
@@ -52,6 +65,7 @@ pub struct Reader {
     pub illustrations: Vec<(usize, String, String)>,
     pub loads: Vec<usize>,
     pub navigations: Vec<usize>,
+    pub taps: Vec<usize>,
     pub losses: Vec<usize>,
     pub messages: Vec<usize>,
     pub closes: Vec<usize>,
@@ -77,6 +91,7 @@ impl Reader {
             illustrations: illustrations(plan),
             loads: on(EventKind::Load),
             navigations: on(EventKind::Navigate),
+            taps: tapped_links(plan),
             losses: on(EventKind::Navigateerror),
             messages: on(EventKind::Message),
             closes: on(EventKind::Close),
@@ -93,6 +108,7 @@ impl Reader {
             illustrations,
             loads,
             navigations,
+            taps,
             losses,
             messages,
             closes,
@@ -115,13 +131,13 @@ impl Reader {
             }
             swift.push_str("  default: break\n  }\n");
         }
-        let (loaded, linked, lost, scripted) = (
+        let (loaded, linked, lost, messaging) = (
             !loads.is_empty(),
             !navigations.is_empty(),
             !losses.is_empty(),
             !messages.is_empty(),
         );
-        swift_sources!(swift; loaded || scripted || linked || lost || *place => [&format!(r#"  let send: @MainActor (SceneNativeEvent, [UInt32]?, String, UInt64) -> Bool = {{ [weak host, weak reader] kind, listeners, value, request in
+        swift_sources!(swift; loaded || messaging || linked || lost || *place => [&format!(r#"  let send: @MainActor (SceneNativeEvent, [UInt32]?, String, UInt64) -> Bool = {{ [weak host, weak reader] kind, listeners, value, request in
     guard let host, let reader, listeners?.contains(doc) != false,
       let current = host.session, {live}host.views[id] === reader,
       let shown = host.snapshot, shown.header.session == sessionID,
@@ -134,9 +150,9 @@ impl Reader {
             ids => format!(r#"send(SceneNativeEvent.close, {ids:?}, "", 0)"#),
         };
         swift_sources! { swift;
-            scripted => [&format!(r#"  let scripted = [UInt32]({messages:?}).contains(doc)
-  let receive: (@MainActor (String?) -> Bool)?
-  if scripted {{
+            !taps.is_empty() => [&format!("  let tapped = [UInt32]({taps:?}).contains(doc)\n")];
+            messaging => [&format!(r#"  let receive: (@MainActor (String?) -> Bool)?
+  if [UInt32]({messages:?}).contains(doc) {{
     receive = {{ value in
       guard let value else {{ return {} }}
       return send(SceneNativeEvent.message, nil, value, 0)
@@ -164,9 +180,8 @@ impl Reader {
 {resize}    }},
 "#)];
             loaded => [&format!("    loaded: {{ send(SceneNativeEvent.load, {loads:?}, \"\", 0) }},\n")];
-            scripted && !loaded => ["    loaded: nil,\n"];
             lost => ["    lost: lost,\n"];
-            scripted => ["    receive: receive,\n"];
+            messaging => ["    receive: receive,\n"];
             linked && !place => ["    makeGate: { policy, height in\n"];
             *place => [&format!(r#"    makeGate: {{ [weak host, weak reader] policy, measured in
       let place = ReaderPlace(
@@ -185,26 +200,33 @@ impl Reader {
             linked => [&format!(r#"      guard [UInt32]({navigations:?}).contains(doc) else {{
         return ExactWebViewNavigationGate(localPolicy: policy, height: height)
       }}
-      let gate = ReaderLinkGate(localPolicy: policy, height: height)
-      gate.report = {{ send(SceneNativeEvent.navigate, nil, $1, $0) }}
-      return gate
 "#)];
+            linked && taps.is_empty() => ["      let gate = ReaderLinkGate(localPolicy: policy, height: height)\n"];
+            !taps.is_empty() => [r#"      let gate = tapped
+        ? ReaderTapGate(localPolicy: policy, height: height)
+        : ReaderLinkGate(localPolicy: policy, height: height)
+"#];
+            linked => [r#"      gate.report = { send(SceneNativeEvent.navigate, nil, $1, $0) }
+      return gate
+"#];
             *place && !linked => ["      return ExactWebViewNavigationGate(localPolicy: policy, height: height)\n"];
             linked || *place => ["    },\n"];
             *prepared => ["    prepared: host.readerPreparation.next.take,\n"];
         }
         let passive =
-            ARTIFACT_SANDBOX_CSP.replace("script-src 'unsafe-inline'", "script-src 'none'");
-        let csp = if scripted {
-            format!("scripted ? {ARTIFACT_SANDBOX_CSP:?} : {passive:?}")
-        } else {
-            format!("{passive:?}")
+            WEBKIT_DOCUMENT_CSP.replace("script-src 'unsafe-inline'", "script-src 'none'");
+        let scripts = match (messaging, !taps.is_empty()) {
+            (true, true) => "receive != nil || tapped",
+            (true, false) => "receive != nil",
+            (false, true) => "tapped",
+            (false, false) => "",
         };
-        writeln!(
-            swift,
-            "    csp: {csp}, rules: {IOS_WK_BLOCK_ALL_RULE_LIST_JSON:?})"
-        )
-        .unwrap();
+        let csp = if scripts.is_empty() {
+            format!("{passive:?}")
+        } else {
+            format!("{scripts} ? {WEBKIT_DOCUMENT_CSP:?} : {passive:?}")
+        };
+        writeln!(swift, "    csp: {csp}, rules: {WEBKIT_DOCUMENT_RULES:?})").unwrap();
     }
 }
 
@@ -218,7 +240,7 @@ pub(crate) fn uikit_documents(
     }
     let posts = |name: &str, n| name == "postMessage" && n == 3;
     reject_if!(exact_core_plan::any_command(plan, posts) =>
-        "iOS iframe runs no scripts that could hear `postMessage`. Remove the call or name a canvas.".into());
+        "iOS iframe does not receive `postMessage`. Remove the call or name a canvas.".into());
     let events = [EventKind::Load, EventKind::Navigate, EventKind::Scroll];
     exact_core_link::reader::documents(plan, app, false, "iOS", &events, None)
 }
@@ -256,6 +278,7 @@ impl Reader {
             );
         }
         sources.swift(!self.navigations.is_empty(), "reader/ReaderLinkGate");
+        sources.swift(!self.taps.is_empty(), "reader/ReaderTapGate");
         sources.swift(self.place, "reader/ReaderPlace");
         sources.swift(commands, "reader/DocumentCommands");
     }

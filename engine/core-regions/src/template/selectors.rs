@@ -6,7 +6,7 @@ use exact_plan::{
     ArmsId, Code,
 };
 
-pub(super) type Cache = RefCell<BTreeMap<(u32, usize), bool>>;
+pub(super) type Cache = RefCell<BTreeMap<(u32, usize), Option<bool>>>;
 
 #[derive(Default)]
 pub(super) struct Deferred {
@@ -17,7 +17,9 @@ pub(super) struct Deferred {
 }
 
 impl Forest {
-    fn selects(&self, p: &Plan, region: u32, slot: usize) -> Option<()> {
+    /// Whether this loop reads the slot. A read other than a key comparison
+    /// or an incomplete proof returns `None` and keeps ordinary invalidation.
+    fn selects(&self, p: &Plan, region: u32, slot: usize) -> Option<bool> {
         let r = &p.regions[region as usize];
         let key = instructions_of(p.code_at(r.key))
             .collect::<Result<Vec<_>, _>>()
@@ -87,7 +89,7 @@ impl Forest {
             check(code, owner).ok()?;
         }
         // Only a call inside this loop proves what a lazy prop reads.
-        (found && props.is_subset(&late.defs)).then_some(())
+        props.is_subset(&late.defs).then_some(found)
     }
 
     pub fn selected_keys(&self, p: &Plan, region: u32, scope: &dyn Scope) -> Option<Vec<String>> {
@@ -95,14 +97,13 @@ impl Forest {
         let mut cache = self.selectors.get_or_init(Box::default).borrow_mut();
         let mut keys = Vec::new();
         for (&id, after) in changes {
-            let safe = cache
+            let read = *cache
                 .entry((region, id))
-                .or_insert_with(|| self.selects(p, region, id).is_some());
-            if !*safe {
-                return None;
+                .or_insert_with(|| self.selects(p, region, id));
+            if read? {
+                keys.push(crate::key_identity(&slots[id].value)?);
+                keys.push(crate::key_identity(after)?);
             }
-            keys.push(crate::key_identity(&slots[id].value)?);
-            keys.push(crate::key_identity(after)?);
         }
         (!keys.is_empty()).then_some(keys)
     }

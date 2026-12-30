@@ -784,3 +784,42 @@ fn image_sources_share_one_arithmetic_scan() {
         assert_eq!(plan.facts.guarded.get(), None);
     }
 }
+
+#[test]
+fn a_symbol_row_copies_the_authored_attributes_over_its_defaults() {
+    crate::tests::run_js(&format!(
+        r#"{}
+const art=['0 0 24 24','<path/>'];
+const attrs=a=>$symbolRow({{key:'n',attrs:Object.freeze({{src:art,...a}})}},false).attrs;
+const expect=(a,want)=>{{const got=JSON.stringify(attrs(a));
+  if(got!==JSON.stringify({{viewBox:art[0],width:'1em',height:'1em',role:'img',...want,'data-symbol':art[1]}}))throw Error(got);}};
+expect({{alt:'Sun',width:'20',style:'a:b'}},{{width:'20',style:'a:b','aria-label':'Sun','aria-hidden':false}});
+expect({{alt:''}},{{'aria-label':'','aria-hidden':true}});
+expect({{alt:'',role:'button'}},{{role:'button','aria-label':''}});
+expect({{alt:'','aria-hidden':false}},{{'aria-hidden':false,'aria-label':''}});"#,
+        include_str!("symbol.js")
+    ));
+}
+
+#[test]
+fn shared_action_calls_supply_images_without_component_frames() {
+    let source = format!(
+        r#"component App:
+  state selected = "assets/start"
+  action pick(path: string):
+{}    selected = path
+  action tap:
+    pick("assets/chosen")
+  view:
+    column:
+      image selected alt="Choice" width=32 height=32
+      button "Pick" press=tap
+"#,
+        (0..14)
+            .map(|n| format!("    let n{n} = {n}\n"))
+            .collect::<String>()
+    );
+    let (mut found, _) = walk_images(&source);
+    found.sort();
+    assert_eq!(found, ["assets/chosen", "assets/start"]);
+}

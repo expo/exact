@@ -1,3 +1,4 @@
+use crate::folder::Folder;
 use std::path::Path;
 
 const READER: &str = r#"source loadItem(id: string) -> string:
@@ -144,8 +145,7 @@ fn a_preview_shows_a_visible_page() {
 /// In its own file, the component is the first one, as the root of an app is.
 #[test]
 fn a_preview_in_the_file_of_a_component_shows_a_visible_page() {
-    let dir = std::env::temp_dir().join(format!("exact-visible-preview-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let (app, timer) = READER.split_once("component Timer:").unwrap();
     let (timer, note) = timer.split_once("component Note:").unwrap();
     let app = format!("use Timer from \"./timer.contract\"\n\n{app}component Note:{note}\npreview \"Reader\":\n  Timer()\n");
@@ -158,7 +158,6 @@ fn a_preview_in_the_file_of_a_component_shows_a_visible_page() {
         assert_eq!(report["ok"], true, "{file}: {report}");
         assert_eq!(report["previews"][0]["status"], "ok", "{file}: {report}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -205,10 +204,8 @@ component Reader:
 #[test]
 fn a_route_can_run_a_task_in_its_visit_but_a_child_needs_state() {
     let reader = SCREEN;
-    let path = std::env::temp_dir().join(format!("reader-{}.contract", std::process::id()));
-    std::fs::write(&path, reader).unwrap();
+    let path = Folder::app(&[("app.contract", &reader)]);
     let (_, map) = contract::compile_path_for_verification(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
     assert_eq!(map.caller_record_count(), 0);
 
     let (screen, timer) = reader.split_once("  task clock").unwrap();
@@ -252,9 +249,9 @@ fn screen_task_remedies_name_the_missing_state_or_option() {
         let error = contract::compile(&source).unwrap_err();
         assert_eq!(error.id, "syntax-child-request-place");
         assert!(error.message.contains(remedy), "{error}");
-        // The web's own refusal gives the same remedy.
-        let web = refusals(&SCREEN.replace("when visitVisible()", "mount"), "web");
-        for said in [&error.message, &web[0][0].2] {
+        // A host that runs no such task gives the same remedy.
+        let host = refusals(&SCREEN.replace("when visitVisible()", "mount"), "tvos");
+        for said in [&error.message, &host[0][0].2] {
             for step in ["Move the task and the state that it uses to the root component, `provide` them there", "with `inject` (`contract vocab task`)"] {
                 assert!(said.contains(step), "{said}");
             }

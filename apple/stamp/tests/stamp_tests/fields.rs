@@ -1,6 +1,67 @@
 use super::*;
 
 #[test]
+fn only_a_date_button_needs_a_date_snapshot() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}),
+    );
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        let mut old = serde_json::to_value(&host).unwrap();
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("date_metrics");
+        let old = serde_json::from_value(old).unwrap();
+        for (attributes, needs_metrics) in [
+            (r#"type="date" lang="de""#, true),
+            (r#"type="date" multiple=true"#, false),
+            (r#"type="time""#, false),
+        ] {
+            fs::write(
+                app.path().join("app.contract"),
+                format!("component App:\n  view:\n    input {attributes} aria-label=\"When\"\n"),
+            )
+            .unwrap();
+            let report = classify_template(app.path(), sdk, &host);
+            assert!(
+                report.stampable,
+                "{sdk:?} {attributes}: {:?}",
+                report.native_reasons
+            );
+            let prior = classify_template(app.path(), sdk, &old);
+            assert_eq!(
+                prior
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "date_metrics_required"),
+                needs_metrics,
+                "{sdk:?} {attributes}"
+            );
+        }
+        fs::write(
+            app.path().join("app.contract"),
+            r#"component App:
+  view:
+    column:
+      input type="date" aria-label="When"
+      button "Go" appearance="auto" -exact-control-size="large"
+"#,
+        )
+        .unwrap();
+        let report = classify_template(app.path(), sdk, &host);
+        let reasons: Vec<_> = report
+            .native_reasons
+            .iter()
+            .map(|r| r.kind.as_str())
+            .collect();
+        assert_eq!(reasons, ["button_metrics_required"]);
+    }
+}
+
+#[test]
 fn a_hidden_label_must_have_its_own_frame_at_every_call() {
     use exact_apple_stamp::classify::uikit_style_refusals;
     use exact_schema::NodeType;
@@ -231,5 +292,61 @@ component App:
                     .any(|r| r.kind == "scroll_features_unlinked"),
             "{plan:?}"
         );
+    }
+}
+
+#[test]
+fn writing_mode_stamps_only_supported_vertical_paragraphs() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.book","name":"Book"}}),
+    );
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        let classify = |pack: &HostPackManifest, style: &str| {
+            let source = format!(
+                r#"component App:
+  view:
+    text "今日" height=130 writing-mode="vertical-rl" {style}
+"#
+            );
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            classify_template(app.path(), sdk, pack)
+        };
+        let select = r#"user-select="text""#;
+        for style in ["", select] {
+            let plan = classify(&host, style);
+            assert!(plan.stampable, "{sdk:?} {:?}", plan.native_reasons);
+        }
+        let plan = classify(&host, r#"text-decoration="underline""#);
+        assert!(!plan.stampable && !plan.module_link);
+        assert!(
+            plan.native_reasons
+                .iter()
+                .any(|r| r.detail.contains("text-decoration") && r.detail.contains("Remove")),
+            "{plan:?}"
+        );
+        let mut old = serde_json::to_value(host).unwrap();
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("vertical_selection");
+        let display_only = serde_json::from_value(old.clone()).unwrap();
+        assert!(classify(&display_only, "").stampable);
+        assert!(classify(&display_only, select)
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "vertical_selection_unlinked"));
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("vertical_text");
+        let legacy = classify(&serde_json::from_value(old).unwrap(), "");
+        assert!(!legacy.stampable && !legacy.module_link);
+        assert!(legacy
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "vertical_text_unlinked"));
     }
 }

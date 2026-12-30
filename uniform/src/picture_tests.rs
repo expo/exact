@@ -56,10 +56,16 @@ fn raster(photo: &Picture, start: [f32; 2], size: [f32; 2], fit: u32) -> Vec<[u8
         1.,
     )
     .unwrap();
-    let [Item::Image(image)] = page.items[..] else {
+    let [Item::Image(index)] = page.items[..] else {
         panic!("not one picture: {:?}", page.items)
     };
+    let image = page.images[index as usize];
     let pixels = image.key.resample(photo);
+    // A processor with other instructions gives the same.
+    let mut plain = vec![0; pixels.len()];
+    let pitch = image.key.size[0] as usize * 4;
+    image.key.mean_into(photo, &mut plain, pitch);
+    assert!(*pixels == plain);
     let pixels: Vec<[u8; 4]> = pixels.as_chunks().0.to_vec();
     assert_eq!(pixels.len() as u32, image.key.size[0] * image.key.size[1]);
     pixels
@@ -150,9 +156,11 @@ fn the_shader_enlarges_a_picture_as_the_processor_does() {
             Scheme::Light,
             1.,
         );
-        let [Item::Image(image)] = page.unwrap().items[..] else {
+        let page = page.unwrap();
+        let [Item::Image(index)] = page.items[..] else {
             panic!("not one picture")
         };
+        let image = page.images[index as usize];
         let by = image.enlarged.expect("a large box");
         assert_eq!(image.key.size, photo.size);
         let own = image.key.resample(&photo);
@@ -183,9 +191,11 @@ fn only_a_picture_that_fills_a_much_larger_box_is_enlarged() {
             Scheme::Light,
             1.,
         );
-        let [Item::Image(image)] = page.unwrap().items[..] else {
+        let page = page.unwrap();
+        let [Item::Image(index)] = page.items[..] else {
             panic!("not one picture")
         };
+        let image = page.images[index as usize];
         (image.enlarged.is_some(), image.key.size)
     };
     assert_eq!(shown(200., 3), (true, [100, 100]));
@@ -334,6 +344,26 @@ pub fn made(frame: &Frame) -> [usize; 2] {
         count(frame, |c| matches!(c, Command::CreateTexture(..))),
         count(frame, |c| matches!(c, Command::Destroy(Kind::Texture, _))),
     ]
+}
+
+#[test]
+fn pictures_can_be_written_before_the_first_draw() {
+    let mut host = Host::new();
+    let photo = halves(16, 16);
+    let boxes = [image((0., 0., 16., 16.), 1)];
+    let vectors = Vectors::default();
+    let page = lower(&boxes, &[], &having(&photo), &vectors, Scheme::Light, 1.).unwrap();
+    host.renderer.show(&page).unwrap();
+    let size = Size {
+        width: 64,
+        height: 64,
+    };
+    let key = host.renderer.wanted(size, |_| [0; 2])[0];
+    host.renderer.give(key, key.resample(&photo));
+    let fed = host.renderer.feed().unwrap();
+    let valid = validate_native(&fed, &host.table, |_, _| Ok(())).unwrap();
+    host.table.commit(valid);
+    assert_eq!(drawn(&host.draw(0)), [(0, 1)]);
 }
 
 #[test]
@@ -487,6 +517,7 @@ fn a_picture_is_inside_the_borders_of_its_box() {
     let [Item::Quad(border), Item::Image(image)] = page.items[..] else {
         panic!("{:?}", page.items)
     };
+    let (border, image) = (page.quads[border as usize], page.images[image as usize]);
     assert_eq!(image.shape, border.hole);
     assert_eq!(image.shape.edges, [14., 24., 106., 56.]);
 }

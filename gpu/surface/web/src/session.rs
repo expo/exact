@@ -73,6 +73,8 @@ pub(crate) enum Told {
     Message,
     Record,
     Description,
+    #[cfg(feature = "editor")]
+    Caret,
 }
 
 /// One mounted surface.
@@ -95,6 +97,9 @@ pub struct Session {
     pub(crate) input: Vec<u8>,
     /// What the last call that answers text wrote.
     pub(crate) text: String,
+    /// The text cursor that the page has.
+    #[cfg(feature = "editor")]
+    cursor: Option<[f32; 3]>,
     pub(crate) output: Vec<u8>,
     pub(crate) now: Duration,
 }
@@ -117,6 +122,8 @@ impl Session {
             },
             input: Vec::new(),
             text: String::new(),
+            #[cfg(feature = "editor")]
+            cursor: None,
             output: Vec::new(),
             now: Duration::ZERO,
         }))
@@ -297,9 +304,25 @@ impl Session {
         } else if let Some(text) = self.link.take_message() {
             (Told::Message, text)
         } else {
-            return Told::Nothing;
+            return self.take_cursor();
         };
         self.text = text;
         told
+    }
+    #[cfg(not(feature = "editor"))]
+    fn take_cursor(&mut self) -> Told {
+        Told::Nothing
+    }
+    #[cfg(feature = "editor")]
+    fn take_cursor(&mut self) -> Told {
+        match self.link.text_cursor() {
+            Some(cursor) if self.cursor != Some(cursor) => {
+                self.cursor = Some(cursor);
+                let [x, y, height] = cursor;
+                self.text = format!("{x} {y} {height}");
+                Told::Caret
+            }
+            _ => Told::Nothing,
+        }
     }
 }

@@ -14,7 +14,7 @@ use crate::{WorldAnchor, WorldHaptic, WorldRow, WorldSession, MAX_RECORD_BYTES};
 use exact_game_core::PointerPhase;
 use exact_game_host::{Level, ViewFacts};
 #[cfg(feature = "surface")]
-use exact_gpu_surface::{Input, Modifiers, Phase, Pinch, Pointer, Wheel};
+use exact_gpu_surface::{Input, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel};
 use std::ffi::c_void;
 use std::path::Path;
 use std::slice;
@@ -95,78 +95,8 @@ unsafe fn with_utf8<R>(ptr: *const u8, len: usize, f: impl FnOnce(&str) -> R) ->
     Some(f(text))
 }
 
-/// Maps USB HID Keyboard/Keypad usage page `0x07` (`UIKeyboardHIDUsage.rawValue`)
-/// to canonical W3C `KeyboardEvent.code` names consumed by `game/input`
-/// (LLP 1225.004 D2).
-pub fn hid_usage_to_w3c_code(usage: u32) -> Option<&'static str> {
-    match usage {
-        0x04 => Some("KeyA"),
-        0x05 => Some("KeyB"),
-        0x06 => Some("KeyC"),
-        0x07 => Some("KeyD"),
-        0x08 => Some("KeyE"),
-        0x09 => Some("KeyF"),
-        0x0A => Some("KeyG"),
-        0x0B => Some("KeyH"),
-        0x0C => Some("KeyI"),
-        0x0D => Some("KeyJ"),
-        0x0E => Some("KeyK"),
-        0x0F => Some("KeyL"),
-        0x10 => Some("KeyM"),
-        0x11 => Some("KeyN"),
-        0x12 => Some("KeyO"),
-        0x13 => Some("KeyP"),
-        0x14 => Some("KeyQ"),
-        0x15 => Some("KeyR"),
-        0x16 => Some("KeyS"),
-        0x17 => Some("KeyT"),
-        0x18 => Some("KeyU"),
-        0x19 => Some("KeyV"),
-        0x1A => Some("KeyW"),
-        0x1B => Some("KeyX"),
-        0x1C => Some("KeyY"),
-        0x1D => Some("KeyZ"),
-        0x1E => Some("Digit1"),
-        0x1F => Some("Digit2"),
-        0x20 => Some("Digit3"),
-        0x21 => Some("Digit4"),
-        0x22 => Some("Digit5"),
-        0x23 => Some("Digit6"),
-        0x24 => Some("Digit7"),
-        0x25 => Some("Digit8"),
-        0x26 => Some("Digit9"),
-        0x27 => Some("Digit0"),
-        0x28 => Some("Enter"),
-        0x29 => Some("Escape"),
-        0x2A => Some("Backspace"),
-        0x2B => Some("Tab"),
-        0x2C => Some("Space"),
-        0x2D => Some("Minus"),
-        0x2E => Some("Equal"),
-        0x2F => Some("BracketLeft"),
-        0x30 => Some("BracketRight"),
-        0x31 => Some("Backslash"),
-        0x33 => Some("Semicolon"),
-        0x34 => Some("Quote"),
-        0x35 => Some("Backquote"),
-        0x36 => Some("Comma"),
-        0x37 => Some("Period"),
-        0x38 => Some("Slash"),
-        0x4F => Some("ArrowRight"),
-        0x50 => Some("ArrowLeft"),
-        0x51 => Some("ArrowDown"),
-        0x52 => Some("ArrowUp"),
-        0xE0 => Some("ControlLeft"),
-        0xE1 => Some("ShiftLeft"),
-        0xE2 => Some("AltLeft"),
-        0xE3 => Some("MetaLeft"),
-        0xE4 => Some("ControlRight"),
-        0xE5 => Some("ShiftRight"),
-        0xE6 => Some("AltRight"),
-        0xE7 => Some("MetaRight"),
-        _ => None,
-    }
-}
+mod hid;
+pub use hid::hid_usage_to_w3c_code;
 
 fn pressure_level(code: u8) -> Option<Level> {
     match code {
@@ -420,6 +350,16 @@ unsafe fn copy_output<T: Copy>(out: *mut T, capacity: usize, data: &[T]) -> usiz
     let count = data.len().min(capacity);
     unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), out, count) };
     count
+}
+
+#[cfg(feature = "surface")]
+fn surface_modifiers(bits: u8) -> Modifiers {
+    Modifiers {
+        shift: bits & 1 != 0,
+        control: bits & 2 != 0,
+        alt: bits & 4 != 0,
+        meta: bits & 8 != 0,
+    }
 }
 
 live_world! {
@@ -715,24 +655,118 @@ live_world! {
         &session,
         phase: u8,
         contact: u8,
+        kind: u8,
         button: u8,
         modifiers: u8,
         x: f32,
         y: f32,
         timestamp_s: f64,
     ) -> bool {
-        let held = |bit: u8| modifiers & bit != 0;
-        let modifiers = Modifiers {
-            shift: held(1),
-            control: held(2),
-            alt: held(4),
-            meta: held(8),
-        };
+        let modifiers = surface_modifiers(modifiers);
         let at = [x, y];
         PHASES.get(usize::from(phase)).is_some_and(|&phase| {
-            let pointer = Pointer { phase, at, contact, button, modifiers };
+            let kind = match kind {
+                1 => PointerKind::Mouse,
+                2 => PointerKind::Touch,
+                3 => PointerKind::Pen,
+                _ => PointerKind::Unknown,
+            };
+            let pointer = Pointer { phase, at, contact, kind, button, modifiers };
             x.is_finite() && y.is_finite() && session.point(pointer, timestamp_s)
         })
+    }
+
+    /// Releases hardware keys when another view becomes first responder.
+    ///
+    /// # Safety
+    /// The handle must be live or null.
+    #[cfg(feature = "surface")]
+    unsafe fn exact_world_release_keys(&session) {
+        if session.link.release_keys() {
+            session.draw.request_draw();
+        }
+    }
+
+    /// # Safety
+    /// The handle must be live or null. The text must be readable for len bytes.
+    #[cfg(feature = "editor")]
+    unsafe fn exact_world_surface_text(
+        &session, text: *const u8, len: usize, start: usize, end: usize
+    ) -> bool {
+        use exact_gpu_surface::{Edit, MAX_MESSAGE_BYTES};
+        if len > MAX_MESSAGE_BYTES {
+            return false;
+        }
+        let send = |s: &str| {
+            session.edit(if (start, end) == (0, 0) {
+                Edit::Commit(s.into())
+            } else if start < end && end <= s.encode_utf16().count() {
+                Edit::Compose { text: s.into(), marked: [start as u32, end as u32] }
+            } else {
+                return false;
+            })
+        };
+        if len == 0 {
+            return send("");
+        }
+        // SAFETY: The caller keeps these bytes live for this call.
+        unsafe { with_utf8(text, len, send) }.unwrap_or(false)
+    }
+
+    /// # Safety
+    /// The handle must be live or null.
+    #[cfg(feature = "editor")]
+    unsafe fn exact_world_surface_delete(&session, forward: bool) -> bool {
+        session.edit(exact_gpu_surface::Edit::Delete {
+            before: u32::from(!forward),
+            after: u32::from(forward),
+            code_points: true,
+        })
+    }
+
+    /// # Safety
+    /// The handle must be live or null. The output must be null or writable for three floats.
+    #[cfg(feature = "editor")]
+    unsafe fn exact_world_surface_cursor(&session, out: *mut f32) -> bool {
+        let Some(cursor) = session.link.text_cursor() else { return false };
+        if out.is_null() {
+            return false;
+        }
+        // SAFETY: A non-null output has room for all three coordinates.
+        unsafe { out.copy_from_nonoverlapping(cursor.as_ptr(), 3) };
+        true
+    }
+
+    /// Posts a key from a canvas with the characters of the current keyboard layout.
+    ///
+    /// # Safety
+    /// The handle must be live or null. Each string must be null or NUL-terminated.
+    #[cfg(feature = "surface")]
+    unsafe fn exact_world_surface_key(
+        &session,
+        code: *const std::ffi::c_char,
+        usage: u32,
+        down: bool,
+        modifiers: u8,
+        characters: *const std::ffi::c_char,
+        plain: *const std::ffi::c_char,
+    ) -> bool {
+        let read = |ptr: *const std::ffi::c_char| {
+            // SAFETY: Each non-null string lives for this call.
+            if ptr.is_null() {
+                return None;
+            }
+            unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().ok()
+        };
+        let (Some(code), Some(text), Some(plain)) = (read(code), read(characters), read(plain)) else {
+            return false;
+        };
+        let code = if code.is_empty() {
+            hid_usage_to_w3c_code(usage).unwrap_or(plain)
+        } else {
+            code
+        };
+        !code.is_empty() && session.surface_key(code, down, surface_modifiers(modifiers), text, plain)
     }
 
     /// Adds a step of the wheel for a surface; see `exact_world_surface.h`.
@@ -750,11 +784,12 @@ live_world! {
         y: f32,
         dx: f32,
         dy: f32,
+        modifiers: u8,
     ) {
         if [x, y, dx, dy].iter().all(|v| v.is_finite()) {
             let phase = PHASES[..4].get(usize::from(phase)).copied();
             let (at, delta) = ([x, y], [dx, dy]);
-            session.gesture(Input::Wheel(Wheel { at, delta, precise, phase, momentum, modifiers: Modifiers::default() }));
+            session.gesture(Input::Wheel(Wheel { at, delta, precise, phase, momentum, modifiers: surface_modifiers(modifiers) }));
         }
     }
 

@@ -183,6 +183,7 @@ pub(crate) struct Motion {
     wasm: bool,
     /// The published module that loads the program engine.
     module: String,
+    engine: String,
     /// An element that a finger can drag, other than a row being reordered.
     pub(crate) surface: bool,
     reorder: bool,
@@ -548,6 +549,8 @@ impl Motion {
                 // Inside a choice of `tiles`.
                 ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
+                // Inside a choice of `order`.
+                ("embedded", census.embed.is_some()),
                 ("order", motion.reorder),
                 ("release", motion.photo_release),
                 ("percent", motion.percent_knee),
@@ -563,7 +566,8 @@ impl Motion {
                 module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
             }
             let module = module.into_bytes();
-            assets.insert(engine, wasm);
+            motion.engine = engine;
+            assets.insert(motion.engine.clone(), wasm);
             motion.module = format!("exact-motion.{}.mjs", digest(&module));
             assets.insert(motion.module.clone(), module);
         }
@@ -861,10 +865,12 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
 /// (`LLP 1191` D2.4, `LLP 1241` D4).
 pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
 
-/// The address of the module that a page with a gesture program imports as it starts.
-pub(crate) fn address(plan: &Plan) -> Option<String> {
+/// The gesture module and the engine it fetches as it starts.
+pub(crate) fn addresses(plan: &Plan) -> Option<(String, String)> {
     let motion = &plan.facts.motion;
-    motion.wasm.then(|| format!("/{}", motion.module))
+    motion
+        .wasm
+        .then(|| (format!("/{}", motion.module), format!("/{}", motion.engine)))
 }
 
 /// Load the program engine only for documents that run a gesture program.
@@ -884,10 +890,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             .borrow_mut()
             .insert(drags::RESET.into());
     }
+    let own = pick(
+        plan.facts.motion.reorder && plan.facts.route_options.embedded,
+        ",{own:__own}",
+    );
     // Keep the session script off the import stack, as for the module host.
     format!("let $motion,$motionClosed=false;function retireMotion(){{$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}}function motionHide(e){{if(!e.persisted)retireMotion();}}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\
-    Promise.resolve().then(()=>import('/{}')).then(m=>m.mountMotion(r)).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
+    Promise.resolve().then(()=>import('/{}')).then(m=>m.mountMotion(r{own})).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
 }
 
 pub(crate) fn dynamic_style(

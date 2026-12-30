@@ -19,6 +19,8 @@ const TALKS: &str = r#"component App:
     log = `${log}up ${e.offsetX} ${e.buttons};`
   action cancel(e: PointerEvent):
     log = `${log}cancel ${e.offsetX} ${e.buttons};`
+  action over(inside: bool, e: PointerEvent):
+    log = `${log}${inside} ${e.buttons};`
   action lock:
     locked = true
   action remove:
@@ -36,7 +38,7 @@ const TALKS: &str = r#"component App:
       button "Hide" press=hide testId="hide"
       column inert=covered display=(hidden ? "none" : "flex"):
         if !gone:
-          button "Talk" pointerdown=down pointermove=move pointerup=up pointercancel=cancel disabled=locked testId="talk"
+          button "Talk" hover=over pointerdown=down pointermove=move pointerup=up pointercancel=cancel disabled=locked testId="talk"
         button "Plain" pointerdown=down pointerup=up disabled=locked testId="plain"
         button "Ends" pointercancel=cancel disabled=locked testId="ends"
         button "Tap" press=lock testId="tap"
@@ -51,6 +53,10 @@ struct App {
 impl App {
     fn open() -> Self {
         let plan = contract::compile(TALKS).unwrap();
+        Self::boot(&plan)
+    }
+
+    fn boot(plan: &exact_plan::Plan) -> Self {
         let mut session = Session::boot(
             &plan.encode(),
             1,
@@ -99,10 +105,18 @@ impl App {
         self.show();
     }
 
+    fn text(&self, name: &str) -> String {
+        self.scene.texts_under(self.node(name).0).concat()
+    }
+
+    #[cfg(any(exact_android_canvas, exact_field_commands))]
+    fn button_states(&self) -> [String; 2] {
+        ["btn-a-state", "btn-b-state"].map(|name| self.text(name))
+    }
+
     /// What the actions heard since the last call.
     fn heard(&self, before: &str) -> String {
-        let id = self.scene.by_test_id("log").unwrap();
-        let log = self.scene.texts_under(id).concat();
+        let log = self.text("log");
         log.strip_prefix(before).unwrap().to_owned()
     }
 }
@@ -183,4 +197,149 @@ fn an_element_that_left_hears_nothing_and_a_broken_record_is_refused() {
     app.press("remove");
     assert!(!app.send(talk, CANCEL, LIFTED));
     assert_eq!(app.heard(""), "");
+}
+
+#[cfg(any(exact_android_canvas, exact_field_commands))]
+#[path = "../../../../engine/core-engine/tests/fixtures/button_core.rs"]
+mod button_core;
+
+#[cfg(exact_android_canvas)]
+#[test]
+fn button_core_android_pointer_down_up_cancel_disabled_parity() {
+    for plan in button_core::plans(false, true) {
+        assert!(exact_core_plan::pointer_events(&plan));
+        let mut app = App::boot(&plan);
+        let (a, b) = (app.node("btn-a"), app.node("btn-b"));
+        for id in [a.0, b.0] {
+            assert_eq!(app.scene.nodes[&id].pointer, Some(false));
+        }
+        let mut counts = String::from("A:0 B:0 ");
+        for (node, kind, value, note, states) in [
+            (a, DOWN, HELD, "A:down:1;", ["D:B", "U:B"]),
+            (a, UP, LIFTED, "A:up:0;", ["U:B", "U:B"]),
+            (b, DOWN, HELD, "B:down:1;", ["U:B", "D:B"]),
+            (b, CANCEL, LIFTED, "B:cancel:0;", ["U:B", "U:B"]),
+            (a, DOWN, HELD, "A:down:1;", ["D:B", "U:B"]),
+        ] {
+            assert!(app.send(node, kind, value));
+            counts.push_str(note);
+            assert_eq!(app.text("counts"), counts);
+            assert_eq!(app.button_states(), states);
+        }
+        app.press("toggle-load-a");
+        assert!(app.send(a, CANCEL, LIFTED));
+        assert!(!app.send(a, DOWN, HELD));
+        counts.push_str("A:cancel:0;");
+        assert_eq!(app.text("counts"), counts);
+        assert_eq!(app.button_states(), ["U:B", "U:B"]);
+        assert!(app.send(b, DOWN, HELD));
+        assert!(app.send(b, UP, LIFTED));
+        assert_eq!(app.text("counts"), format!("{counts}B:down:1;B:up:0;"));
+        assert_eq!(app.button_states(), ["U:B", "U:B"]);
+    }
+}
+
+#[cfg(exact_field_commands)]
+#[test]
+fn button_core_android_focus_and_disabled_parity() {
+    for plan in button_core::plans(true, false) {
+        let mut app = App::boot(&plan);
+        let (a, b) = (app.node("btn-a"), app.node("btn-b"));
+        for (command, kind) in [("cmd-focus-a", 3), ("cmd-blur-a", 4)] {
+            app.press(command);
+            assert_eq!(app.scene.reveals, [[a.0, kind, 0, 0, 0, 0]]);
+        }
+        assert!(app.send(a, NativeEvent::Focus, ""));
+        assert_eq!(app.button_states(), ["U:F", "U:B"]);
+        assert!(app.send(a, NativeEvent::Blur, ""));
+        assert!(app.send(b, NativeEvent::Focus, ""));
+        assert_eq!(app.button_states(), ["U:B", "U:F"]);
+        app.press("toggle-load-a");
+        app.now += 1;
+        assert!(!app.session.press(app.scene.revision, a.0, a.1, app.now));
+        app.press("btn-b");
+        assert_eq!(app.text("counts"), "A:0 B:1 B;");
+        assert_eq!(app.button_states(), ["U:B", "D:F"]);
+    }
+}
+
+#[test]
+fn hover_reports_the_crossing_pointer() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = `${inside} ${e.pointerType} ${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY} ${e.shiftKey} ${e.isPrimary} ${e.button}`
+  action down(e: PointerEvent):
+    log = e.pointerType
+  view:
+    column id="row":
+      box testId="pad" width=160 height=80 border="4px solid red" hover=over pointerdown=down
+      text log testId="log"
+"#,
+    ).unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert_ne!(app.scene.nodes[&pad.0].flags & flag::NATIVEHOVER, 0);
+    assert!(app.send(pad, DOWN, "20,20,40,130,0.5,1,1"));
+    assert_eq!(app.text("log"), "mouse");
+    for bad in [
+        "",
+        "20,20,40,130,0,0,97",
+        "20,20,40,130,0,0,16",
+        "20,20,40,130,0,0,1,2",
+    ] {
+        assert!(!app.send(pad, NativeEvent::HoverEnter, bad));
+    }
+    for (kind, flags, expected) in [
+        (NativeEvent::HoverEnter, 1, "true mouse"),
+        (NativeEvent::HoverLeave, 1, "false mouse"),
+        (NativeEvent::HoverEnter, 33, "true pen"),
+        (NativeEvent::HoverLeave, 33, "false pen"),
+    ] {
+        assert!(app.send(pad, kind, &format!("20,20,40,130,0,0,{flags}")));
+        assert_eq!(
+            app.heard(""),
+            format!("{expected} 16,16 40,130 true true -1")
+        );
+    }
+}
+
+#[test]
+fn boolean_hover_does_not_subscribe_a_canvas_to_crossings() {
+    let plan = contract::compile(
+        r#"component App:
+  state seen = false
+  action down(e: PointerEvent):
+    seen = e.shiftKey
+  action over(inside: bool):
+    seen = inside
+  view:
+    box testId="pad" width=40 height=40 hover=over pointerdown=down
+"#,
+    )
+    .unwrap();
+    assert!(!plan.reads_event_facts());
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert_eq!(app.scene.nodes[&pad.0].flags & flag::NATIVEHOVER, 0);
+    assert!(app.send(pad, DOWN, "20,20,40,130,0.5,1,1"));
+}
+
+#[test]
+fn hover_leave_reaches_only_a_mounted_handler() {
+    for (change, buttons) in [("lock", 2), ("cover", 4), ("remove", 32)] {
+        let mut app = App::open();
+        let talk = app.node("talk");
+        let sample = format!("20,20,40,130,0.5,{buttons},32");
+        assert!(app.send(talk, NativeEvent::HoverEnter, &sample));
+        app.press(change);
+        let delivered = app.send(talk, NativeEvent::HoverLeave, &sample);
+        assert_eq!(delivered, change != "remove");
+        let mut expected = format!("true {buttons};");
+        if delivered {
+            expected.push_str(&format!("false {buttons};"));
+        }
+        assert_eq!(app.text("log"), expected);
+    }
 }

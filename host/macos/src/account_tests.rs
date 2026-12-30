@@ -94,6 +94,40 @@ fn editor_control(app: &std::path::Path, action: &str, control: &str) -> std::pa
     path
 }
 
+/// A collection's session takes no window readings, so its rows keep the authored fallback.
+#[test]
+fn a_macos_collection_keeps_the_fallback_of_its_container_margins_and_corners() {
+    use super::{compile_presented_app, MacosAppConfig};
+    for name in ["fixtures/local", "release"] {
+        let app = tempfile::tempdir().unwrap();
+        let notes = super::root().join("apps/notes").join(name);
+        fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+        let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+        let view = "    column gap=8:\n";
+        assert!(source.contains(view), "{name}");
+        let path = app.path().join("app.contract");
+        let heading = format!(
+            r#"{view}      row border-radius=24 padding-inline-start="var(--exact-container-margins-inset-start, 16px)":
+        text "Notes" border-radius="-exact-concentric"
+      view height=80 border-radius="max(24px, -exact-concentric)"
+"#
+        );
+        fs::write(&path, source.replacen(view, &heading, 1)).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        crate::admit::admit_collection(&compiled).unwrap();
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        let mut config = MacosAppConfig::load(app.path()).unwrap();
+        let selected = presented.select(&mut config, true);
+        assert!(selected.origin);
+        let (_, swift) = super::emit_links(&selected);
+        assert!(!swift.contains("class WindowCorners"));
+        assert!(
+            !selected.viewport && !selected.window_corners && !selected.archive_plan.mac_margins,
+            "{name}"
+        );
+    }
+}
+
 /// Account windows sample the language at launch and use no local collection observer.
 #[test]
 fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
@@ -129,6 +163,17 @@ fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
     }
 }
 
+fn restoring_editor(app: &std::path::Path, line: &str) -> std::path::PathBuf {
+    let path = editor_with(app, line);
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        source.replace(r#"state opened = """#, r#"state opened = "" restore"#),
+    )
+    .unwrap();
+    path
+}
+
 /// The windows of an account app share its origin, and an app with one window links nothing for it.
 #[test]
 fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
@@ -140,7 +185,7 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
         (r#"link href="/notes/42" target="_blank""#, true),
     ] {
         let app = tempfile::tempdir().unwrap();
-        let path = editor_with(app.path(), line);
+        let path = restoring_editor(app.path(), line);
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
         crate::admit::admit_collection(&compiled).unwrap();
         let presented = compile_presented_app(app.path(), None, false).unwrap();
@@ -152,6 +197,8 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
             if line.starts_with("link ") {
                 assert!(!selected.hrefs, "account links must reach Core as presses");
             }
+            assert!(header.contains("exact_account_view_waiting_for_login"));
+            assert_eq!(swift.contains("restoring: window)"), several);
             let begins = |name: &str| swift.contains(&format!("{name}.begin(in: host)"));
             let found = [
                 selected.archive_plan.account_windows,
@@ -175,7 +222,12 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
 fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
     use super::{compile_presented_app, emit_links, MacosAppConfig};
     let asks = "draftText = (match scrollMetrics(\"list\") { case some(m) => `${m.scrollTop}`, case none => \"\" })";
-    for (line, reads) in [(asks, true), ("draftText = \"\"", false)] {
+    for (line, reveal) in [
+        (asks, false),
+        (r#"scrollIntoView("list")"#, true),
+        ("scrollBy(0, 120)", true),
+        ("draftText = \"\"", false),
+    ] {
         let app = tempfile::tempdir().unwrap();
         let path = editor_with(app.path(), line);
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
@@ -188,6 +240,11 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                 selected.account = None;
             }
             let (header, swift) = emit_links(&selected);
+            for entry in ["take_host_commands", "acknowledge_host_commands"] {
+                let symbol = format!("exact_{owner}_view_{entry}(");
+                assert_eq!(header.contains(&symbol), reveal);
+                assert_eq!(swift.contains(&symbol), reveal);
+            }
             assert_eq!(swift.contains("func macControlMetrics("), owner == "origin");
             for entry in ["next_scroll_sample", "update_scroll_geometry"] {
                 let own = format!("exact_{owner}_view_{entry}");
@@ -197,10 +254,22 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                     header.contains(&format!("int32_t {own}(")),
                     swift.contains("final class MacScrollGeometry"),
                 ];
-                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} reads={reads}");
+                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} {line}");
             }
         }
     }
+}
+
+#[test]
+fn a_macos_account_collection_refuses_focus_even_when_it_scrolls() {
+    let app = tempfile::tempdir().unwrap();
+    let path = editor_with(app.path(), "scrollBy(0, 120)\n    focus(\"editor\")");
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let error = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(
+        error.contains("host commands other than scrolling"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -679,7 +748,11 @@ fn account_check(
     let probe = dir.join(main);
     let linker = ["-sectcreate", "__TEXT", "__info_plist"];
     let compiled = std::process::Command::new("xcrun")
-        .args(["swiftc", "tests/account/Doubles.swift"])
+        .args([
+            "swiftc",
+            "-whole-module-optimization",
+            "tests/account/Doubles.swift",
+        ])
         .arg(format!("tests/account/{main}.swift"))
         .args(startup)
         .args(linker.iter().flat_map(|arg| ["-Xlinker", arg]))
@@ -717,27 +790,56 @@ fn seeded_macos_account_retires_the_view_before_another_login() {
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_macos_account_windows_leave_together() {
-    let sources = ["AccountWindows.swift", "MacAccountWindows.swift"].map(|name| {
+    let app = tempfile::tempdir().unwrap();
+    restoring_editor(app.path(), r#"link href="/notes/42" target="_blank""#);
+    let mut config = super::MacosAppConfig::load(app.path()).unwrap();
+    let presented = super::compile_presented_app(app.path(), None, false).unwrap();
+    let (_, links) = super::emit_links(&presented.select(&mut config, true));
+    let start = links.find("let macRestoreWindows = true").unwrap();
+    let end = links
+        .find("@inline(__always) func saveMacWindows(")
+        .unwrap();
+    let records = format!("import AppKit\n{}", &links[start..end]);
+    let [windows, mac] = ["AccountWindows.swift", "MacAccountWindows.swift"].map(|name| {
         let path = std::path::Path::new("../../apple/account-origin/swift").join(name);
         (name, fs::read_to_string(path).unwrap())
     });
+    let sources = [windows, mac, ("Records.swift", records)];
     let gone = "    exact_account_origin_views_gone(origin)\n";
     let place = "      windows[id]?.url = \"/\"\n";
-    for (from, to, code) in [
-        ("", "", Some(0)),
-        ("    left()\n", &*format!("    left()\n{gone}"), Some(2)),
-        (place, "", Some(3)),
-        ("    if windows.isEmpty { finish() }\n", "", Some(4)),
-        ("    sheets.forEach(endSheet)\n", "", Some(2)),
-        ("    Self.registry()?.forgetRequests()\n", "", Some(2)),
+    for (mode, from, to, code) in [
+        ("swap", "", "", Some(0)),
+        ("restore", ", !waitingForLogin(raw)", "", Some(7)),
         (
+            "restore",
+            "  registry.appHandle = app.appHandle",
+            "  guard app.appHandle != nil else { return }",
+            Some(6),
+        ),
+        (
+            "swap",
+            "    left()\n",
+            &*format!("    left()\n{gone}"),
+            Some(2),
+        ),
+        ("swap", place, "", Some(3)),
+        ("swap", "    if windows.isEmpty { finish() }\n", "", Some(4)),
+        ("swap", "    sheets.forEach(endSheet)\n", "", Some(2)),
+        (
+            "swap",
+            "    Self.registry()?.forgetRequests()\n",
+            "",
+            Some(2),
+        ),
+        (
+            "swap",
             "    while let session = host.session, !host.retired {\n",
             "    guard let session = host.session else { return }\n    while true {\n",
             Some(5),
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let mut startup = vec![STARTUP.into()];
+        let mut startup = vec![STARTUP.into(), "tests/account/Restore.swift".into()];
         let mut found = 0;
         for (name, source) in &sources {
             found += source.matches(from).count();
@@ -746,7 +848,10 @@ fn seeded_macos_account_windows_leave_together() {
         }
         assert!(from.is_empty() || found == 1, "{found} of {from:?}");
         let probe = account_check(dir.path(), &startup, "Windows");
-        assert_eq!(exits(&probe, "swap"), code, "without {from:?}");
+        if from.is_empty() {
+            assert_eq!(exits(&probe, "restore"), Some(0));
+        }
+        assert_eq!(exits(&probe, mode), code, "without {from:?}");
     }
 }
 
@@ -817,7 +922,11 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
             "protocol_handlers": [{"protocol": "shop", "url": "/open?u=%s"}],
             "host": {"macos": {
                 "activationPolicy": "accessory", "infoPlist": keys,
-                "appTransportSecurity": {"allowsLocalNetworking": true}, "workspace": {
+                "appTransportSecurity": {
+                    "allowsLocalNetworking": true,
+                    "allowsArbitraryLoadsInWebContent": true
+                },
+                "workspace": {
                     "panes": ["a", "b"], "dividers": ["c"], "rows": "d",
                     "documentField": "e", "documentTitle": "f"
                 },
@@ -860,8 +969,13 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
         let error = MacosAppConfig::parse_json(&doc, "shop").unwrap_err();
         assert!(error.contains("host.macos.appTransportSecurity"), "{error}");
     }
-    let local = serde_json::json!({"NSAllowsLocalNetworking": true});
-    assert_eq!(written["NSAppTransportSecurity"], local);
+    assert_eq!(
+        written["NSAppTransportSecurity"],
+        serde_json::json!({
+            "NSAllowsLocalNetworking": true,
+            "NSAllowsArbitraryLoadsInWebContent": true
+        })
+    );
     assert!(written.len() > 18, "{written:?}");
     assert_eq!(written["CFBundleDevelopmentRegion"], "en");
     // An app's own list of languages replaces the derived one before rendering.
@@ -947,4 +1061,111 @@ fn only_a_live_read_links_the_protocol_of_a_reply() {
             }
         }
     }
+}
+
+#[test]
+fn account_actor_requires_one_development_window() {
+    use super::compile_presented_app;
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let path = editor_with(dir, "draftText = \"again\"");
+    let manifest = dir.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["visit"]});
+    fs::write(manifest, json.to_string()).unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        "let n = 0; export function visit(draft: string): number { return ++n }",
+    )
+    .unwrap();
+    let source = fs::read_to_string(&path).unwrap()
+        .replace("  resource account =", "  resource visits = visit(draftText) as shape number else empty()\n  resource account =")
+        .replace("    column gap=8:", "    column gap=8:\n      text visits.toString()");
+    fs::write(&path, &source).unwrap();
+    let compiled = compile_presented_app(dir, None, false).unwrap();
+    assert!(compiled.account.is_some());
+    let mut config = super::MacosAppConfig::load(dir).unwrap();
+    let mut selected = compiled.select(&mut config, false);
+    selected.archive_plan.data_actor = vec!["visit".into()];
+    assert!(!super::host_sources(&selected, dir, false)
+        .iter()
+        .any(|p| p.ends_with("ActorHTTP.swift")));
+    let manifest = contract::Manifest::read(dir).unwrap();
+    assert!(
+        super::admit_manifest(manifest, &compiled.plan, false, true, true)
+            .unwrap_err()
+            .contains("dataActor")
+    );
+    fs::write(
+        path,
+        source.replace(
+            "draftText = \"again\"",
+            "openWindow(path(\"notes\"), reuse=false)",
+        ),
+    )
+    .unwrap();
+    let error = compile_presented_app(dir, None, false)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("single window"), "{error}");
+}
+
+#[test]
+fn window_records_use_the_collection_view() {
+    for (fixture, prefix) in [
+        ("fixtures/local", "exact_origin_view_"),
+        ("release", "exact_account_view_"),
+    ] {
+        check_collection_records(fixture, prefix);
+    }
+}
+
+fn check_collection_records(fixture: &str, prefix: &str) {
+    use super::{compile_presented_app, emit_links, MacosAppConfig};
+    let app = tempfile::tempdir().unwrap();
+    let notes = super::root().join("apps/notes").join(fixture);
+    fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+    let mut config = MacosAppConfig::load(app.path()).unwrap();
+    for marker in ["", " restore"] {
+        let opened = r#"state opened = """#;
+        fs::write(
+            app.path().join("app.contract"),
+            source.replace(opened, &format!("{opened}{marker}")),
+        )
+        .unwrap();
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        for release in [false, true] {
+            let selected = presented.select(&mut config, release);
+            let (header, swift) = emit_links(&selected);
+            let linked = !marker.is_empty();
+            assert_eq!(swift.contains("class MacWindowRecord:"), linked);
+            for call in ["export_nav", "restore_nav"] {
+                let name = format!("{prefix}{call}");
+                assert_eq!(header.contains(&name), linked);
+                assert_eq!(swift.contains(&name), linked);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_local_collection_explains_why_it_cannot_open_a_second_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = super::root().join("apps/notes/fixtures/local");
+    fs::copy(notes.join("app.json"), dir.path().join("app.json")).unwrap();
+    let path = dir.path().join("app.contract");
+    let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+    let library = source.replace(
+        "    column gap=8:",
+        r#"    column gap=8:
+      link href="/" target="_blank":
+        text "New window""#,
+    );
+    fs::write(&path, format!("routes nav:\n  library \"/\"\n{library}")).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let error = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(error.contains("target=\"_blank\""), "{error}");
 }

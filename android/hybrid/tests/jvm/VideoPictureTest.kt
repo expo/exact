@@ -26,9 +26,10 @@ internal object VideoPictureTest {
         val film: SceneNode = clip.scene.nodes.getValue(1)
         private val told = mutableListOf<String>()
         private var holds = false
+        var dialogOpen = false
 
         init {
-            activity.bindPicture(clip.host, clip.scene, page, { holds = it }) { node, generation, event, value ->
+            activity.bindPicture(clip.host, clip.scene, page, { !dialogOpen }, { holds = it }) { node, generation, event, value ->
                 told += "$node.${generation - film.generation} ${NAMES[event - 58]} $value".trim()
             }
             activity.onStart()
@@ -118,6 +119,28 @@ internal object VideoPictureTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        val covered = Room(1 shl 12)
+        covered.dialogOpen = true
+        covered.activity.onUserLeaveHint()
+        check(covered.activity.picture == null) { "Home floated a video behind a dialog" }
+        covered.dialogOpen = false
+        covered.activity.onUserLeaveHint()
+        check(covered.activity.picture != null)
+        covered.clip.host.onDestroy()
+        for (error in listOf(true, false)) releasedPlayer(error)
+        val manual = Room()
+        manual.float()
+        check(manual.activity.picture!!.actions.singleOrNull()?.title == "Pause") { "No Pause in a playing window" }
+        manual.clip.player.complete()
+        check(manual.activity.picture!!.actions.single().title == "Play")
+        manual.activity.onDestroy()
+        check(manual.activity.receiver == null)
+        manual.clip.host.onDestroy()
+        for (sdk in listOf(29, 33)) SdkLevel.at(sdk) { homeAndControls() }
+        for (controls in listOf(0, 1 shl 5)) {
+            for (close in listOf(false, true)) staysPaused(controls, close)
+        }
+        frontmost()
         expands()
         closes()
         landsUnderAnotherPage()
@@ -152,6 +175,91 @@ internal object VideoPictureTest {
             check(filmShows() == play) { "the page returned with the wrong poster state" }
         }
         clip.host.onDestroy()
+    }
+
+    private fun homeAndControls() {
+        val auto = 1 shl 12
+        for (flags in listOf(PLAYING, 1 shl 13, auto or PAUSED, auto or STAYS)) {
+            val room = Room(flags)
+            room.activity.onUserLeaveHint()
+            check(room.activity.picture == null)
+        }
+        val room = Room(auto)
+        val activity = room.activity
+        activity.onUserLeaveHint()
+        check(activity.picture != null) { "Home left a playing video behind" }
+        room.pause()
+        room.mode(true)
+        room.draw()
+        room.hears("1.0 enter", "Home")
+        fun press(label: String, times: Int = 1) {
+            val action = activity.picture!!.actions.single()
+            check(action.title == label)
+            check(action.press.intent.targetPackage == activity.packageName)
+            repeat(times) { activity.receiver!!.onReceive(activity, action.press.intent) }
+        }
+        press("Pause", 2)
+        room.clip.told("pause", "a repeated pause")
+        press("Play")
+        room.clip.told("start", "Play in the window")
+        room.clip.row(PAUSED)
+        check(activity.picture!!.actions.single().title == "Play")
+        room.stop()
+        room.mode(false)
+        room.hears("1.0 leave", "close after Home")
+        check(activity.receiver == null)
+        room.comeBack()
+        room.looksSmall(false)
+    }
+
+    private fun releasedPlayer(error: Boolean) {
+        val room = Room()
+        room.float()
+        if (error) room.clip.player.fail() else room.clip.row(PAUSED, file = "next.mp4")
+        check(room.activity.picture!!.actions.single().title == "Play") { "stale Pause, error $error" }
+        room.clip.host.onDestroy()
+    }
+
+    private fun staysPaused(flags: Int, close: Boolean) {
+        val room = Room(flags)
+        room.float()
+        val activity = room.activity
+        val pause = activity.picture!!.actions.single().press.intent
+        activity.receiver!!.onReceive(activity, android.content.Intent("pause").setPackage(activity.packageName))
+        room.clip.told("", "an unrelated broadcast")
+        activity.receiver!!.onReceive(activity, pause)
+        room.clip.told("pause", "Pause in the window")
+        if (flags != 0) {
+            check(ExactVideoControls.latest.displayedPlaying == false) { "stale controls" }
+            room.clip.row(PLAYING)
+            check("start" !in room.clip.player.take()) { "removing inline controls cancelled Pause" }
+        }
+        val original = room.clip.player
+        room.mode(false)
+        if (close) {
+            room.stop()
+            room.comeBack()
+        } else {
+            room.resume()
+            room.clip.leaveAndReturn()
+        }
+        val preparing = MediaPlayer.latest
+        check(preparing !== original)
+        room.clip.leaveAndReturn {
+            room.clip.row(PAUSED)
+            room.clip.row(PLAYING)
+        }
+        val player = MediaPlayer.latest
+        check(player !== preparing)
+        player.prepare()
+        check("start" !in player.take()) { "resumed after pause, flags $flags, close $close" }
+        room.clip.row(PAUSED)
+        room.clip.row(PLAYING)
+        check("start" !in player.take()) { "the app cancelled the viewer's pause" }
+        room.clip.row(PLAYING, file = "next.mp4")
+        MediaPlayer.latest.prepare()
+        check("start" in MediaPlayer.latest.take()) { "the next source inherited Pause" }
+        room.clip.host.onDestroy()
     }
 
     private fun expands() {
@@ -256,6 +364,34 @@ internal object VideoPictureTest {
         val room = Room()
         val clip = room.clip
         val first = clip.player
+        val second = room.addSecond(PLAYING)
+        val own = room.float()
+        check(second.take() == "pause") { "the other video plays behind other apps" }
+        val stale = room.activity.picture!!.actions.single().press.intent
+        val small = first.surface
+        room.command(2)
+        room.hears("1.0 leave, 2.0 enter", "another video in the window")
+        check(first.surface === own && second.surface === small) { "the window shows the last video" }
+        clip.told("pause", "the last video")
+        check(second.take().endsWith("start")) { "the video in the window waits" }
+        room.activity.receiver!!.onReceive(room.activity, stale)
+        check(second.take().isEmpty()) { "a press for the first video paused its replacement" }
+        clip.host.onDestroy()
+    }
+
+    private fun frontmost() {
+        val auto = 1 shl 12
+        for ((flags, expected) in listOf(auto to 2, (auto or STAYS) to 1)) {
+            val room = Room(auto)
+            room.addSecond(flags)
+            room.activity.onUserLeaveHint()
+            room.mode(true)
+            room.hears("$expected.0 enter", "frontmost eligible video")
+            room.clip.host.onDestroy()
+        }
+    }
+
+    private fun Room.addSecond(flags: Int): MediaPlayer {
         clip.scene.nodes[2] = SceneNode(2).apply {
             kind = KIND_VIDEO
             y = 100f
@@ -263,24 +399,16 @@ internal object VideoPictureTest {
             height = 100f
         }
         clip.scene.roots = intArrayOf(1, 2)
-        clip.row(PLAYING, file = "other.mp4", node = 2)
+        clip.row(flags, file = "other.mp4", node = 2)
         val view = (0 until clip.layout.childCount).map(clip.layout::getChildAt).filterIsInstance<TextureView>()
-            .single { it.surfaceTextureListener != null && it !== room.pageView }
+            .single { it.surfaceTextureListener != null && it !== pageView }
         view.surfaceTextureListener!!.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
         val second = MediaPlayer.latest
         second.width = 90
         second.height = 160
         second.prepare()
         second.take()
-        val own = room.float()
-        check(second.take() == "pause") { "the other video plays behind other apps" }
-        val small = first.surface
-        room.command(2)
-        room.hears("1.0 leave, 2.0 enter", "another video in the window")
-        check(first.surface === own && second.surface === small) { "the window shows the last video" }
-        clip.told("pause", "the last video")
-        check(second.take().endsWith("start")) { "the video in the window waits" }
-        clip.host.onDestroy()
+        return second
     }
 
     private fun refusals() {
@@ -301,14 +429,24 @@ internal object VideoPictureTest {
             { throw IllegalStateException() } to "NotAllowedError",
             { throw IllegalArgumentException() } to "UnknownError",
         )) {
-            val room = Room()
+            val room = Room(1 shl 12)
             room.activity.answer = answer
+            room.activity.onUserLeaveHint()
+            check(room.activity.picture != null)
+            room.hears("", "automatic entry refused")
+            room.looksSmall(false)
             room.command(1)
             room.hears("1.0 error $name", "a window that Android refuses")
             room.looksSmall(false)
             room.pause()
             room.clip.told("pause", "a refused video plays behind other apps")
         }
+        val auto = Room(1 shl 12)
+        auto.activity.onUserLeaveHint()
+        auto.pause()
+        auto.mode(false)
+        auto.hears("", "automatic window that never opened")
+        auto.clip.told("pause", "automatic entry cancelled")
         val late = Room()
         late.command(1)
         late.pause()

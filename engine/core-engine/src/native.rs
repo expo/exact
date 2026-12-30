@@ -18,9 +18,6 @@ use exact_schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(exact_field_decorations)]
-pub(super) mod decorations;
-
 #[cfg(exact_invokers)]
 mod details;
 mod navigation;
@@ -161,6 +158,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
         self.view.scene.inherit_modal_panels(shown);
+        self.view.forget_frames();
         self.view.covered.clear();
     }
 

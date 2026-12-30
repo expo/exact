@@ -1,7 +1,7 @@
 //! Labels, paragraphs, editors and the worker agree on the lines of a font with a gap.
 
 use super::{compile_swift_with, repo_root, HARNESS};
-use exact_apple_tool::simulator::{simctl, Simulator};
+use exact_apple_tool::simulator::{simctl, simctl_output, Simulator};
 use std::fs;
 use std::path::PathBuf;
 
@@ -11,9 +11,7 @@ const WORKER: usize = 3;
 const HOOK: usize = 4;
 const EDITOR: usize = 6;
 
-#[test]
-#[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
-fn every_line_has_the_height_that_its_fonts_give() {
+fn line_sources(entry: &str) -> [String; 8] {
     let read = |name: &str| fs::read_to_string(repo_root().join("apple").join(name)).unwrap();
     let worker = read("worker/CoreTextMeasure.swift");
     let host = worker
@@ -22,7 +20,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
     let hooks = worker
         .find("@inline(__always) private func workerLabelText")
         .unwrap();
-    let sources = [
+    [
         ["TextMeasurement", "FittingWidth"]
             .map(|name| read(&format!("swift/{name}.swift")))
             .join("\n"),
@@ -33,6 +31,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
             "swift/TextSelectionLayout",
             "fonts/LineHeight",
             "fonts/NormalBox",
+            "fonts/LayoutLines",
             "fonts/EditorLines",
             "fonts/NormalLine",
             "fonts/LineRoom",
@@ -54,10 +53,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
             .unwrap()
             .to_owned(),
         [
-            &HARNESS.replace(
-                "static func main() {",
-                "static func main() {\n    lineGaps()",
-            ),
+            &HARNESS.replace("static func main() {", entry),
             include_str!("NaturalLines.swift"),
             include_str!("LineGap.swift"),
             include_str!("MixedLines.swift"),
@@ -65,7 +61,162 @@ fn every_line_has_the_height_that_its_fonts_give() {
             include_str!("../../../tests/swift/NarrowestWidths.swift"),
         ]
         .concat(),
-    ];
+    ]
+}
+
+#[test]
+#[ignore = "reads label and selectable text pixels on the simulator"]
+fn inline_and_selectable_line_boxes() {
+    let mut sources = line_sources(
+        r#"static func main() {
+    let failures = checkReaderLines()
+    for failure in failures { print("FAIL:", failure) }
+    if failures.isEmpty { print("READERS_PASSED") }
+    exit(0)"#,
+    );
+    sources[7] += include_str!("../../../tests/swift/ReaderLines.swift");
+    let tmp = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for (n, source) in sources.iter().enumerate() {
+        let path = tmp.path().join(format!("Source{n}.swift"));
+        fs::write(&path, source).unwrap();
+        files.push(path);
+    }
+    let apple = repo_root().join("apple");
+    for file in [
+        "fonts/ReaderLayout",
+        "fonts/AtomPill",
+        "fonts/NoAtomPress",
+        "fonts/ShownWords",
+        "fonts/RunRoom",
+        "selection/ParagraphStorage",
+        "selection/SelectableParagraph",
+        "selection/NoParagraphLinks",
+    ] {
+        let path = apple.join(format!("{file}.swift"));
+        let copy = tmp.path().join(path.file_name().unwrap());
+        fs::copy(path, &copy).unwrap();
+        files.push(copy);
+    }
+    let bin = tmp.path().join("readers");
+    let paths: Vec<_> = files.iter().map(PathBuf::as_path).collect();
+    let sim = Simulator::fresh_named("line-gap-inline").unwrap();
+    let run = || {
+        compile_swift_with(&["TYPOGRAPHY", "FIELD"], &paths, &bin);
+        simctl(&["spawn", &sim.id, bin.to_str().unwrap()]).unwrap()
+    };
+    let output = run();
+    assert!(output.contains("READERS_PASSED"), "{output}");
+    for (file, find, replace, expected) in [
+        (
+            "Source2",
+            "lineAdvances(text.attributedSubstring(from: row), within: container.size.width)",
+            "text.attributedSubstring(from: row)",
+            "clamped pill",
+        ),
+        (
+            "ReaderLayout",
+            "box.below - readerDescent(descent)",
+            "0",
+            "reader plain",
+        ),
+        (
+            "ReaderLayout",
+            "if wraps && white",
+            "if false && white",
+            "prewrap reader",
+        ),
+        (
+            "ReaderLayout",
+            "{ wraps = false }",
+            "{ wraps = true }",
+            "nowrap reader",
+        ),
+        (
+            "SelectableParagraph",
+            "resizeReader(textLayoutManager)",
+            "",
+            "wrapped at 240",
+        ),
+        (
+            "SelectableParagraph",
+            "setReaderLayout(self, false)",
+            "",
+            "recycled reader",
+        ),
+    ] {
+        let path = tmp.path().join(format!("{file}.swift"));
+        let original = fs::read_to_string(&path).unwrap();
+        let seed = original.replace(find, replace);
+        assert_ne!(seed, original, "{find}");
+        fs::write(&path, seed).unwrap();
+        let output = run();
+        assert!(output.contains(&format!("FAIL: {expected}")), "{output}");
+        fs::write(path, original).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "reads vertical columns from a UIKit label on the simulator"]
+fn vertical_japanese_preview() {
+    let mut sources = line_sources("static func main() {\n    verticalPreview()");
+    sources[7] += include_str!("VerticalPreview.swift");
+    let apple = repo_root().join("apple");
+    sources[HOOK] += &fs::read_to_string(apple.join("vertical/VerticalText.swift")).unwrap();
+    sources[HOOK] += &fs::read_to_string(apple.join("vertical/UIKitColumns.swift")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .map(|(n, source)| {
+            let path = tmp.path().join(format!("Source{n}.swift"));
+            fs::write(&path, source).unwrap();
+            path
+        })
+        .collect();
+    let bin = tmp.path().join("columns");
+    let files: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+    let sim = Simulator::fresh_named("w3-vertical-ios").unwrap();
+    let run = || {
+        compile_swift_with(&["TYPOGRAPHY", "FIELD"], &files, &bin);
+        simctl(&["spawn", &sim.id, bin.to_str().unwrap()])
+    };
+    let readings = run().unwrap();
+    assert!(readings.contains("VERTICAL_PASSED"), "{readings}");
+
+    for (at, find, replace, expected) in [
+        (
+            HOOK,
+            "columns.layout.draw(ctx, in: rect, flush: columns.flush)",
+            "",
+            "vertical column",
+        ),
+        (
+            WORKER,
+            "let vertical = usesColumns(paragraph)",
+            "let vertical = false",
+            "vertical size",
+        ),
+        (
+            LABELS,
+            "setColumns(label, 0, nil)",
+            "",
+            "recycled horizontal label",
+        ),
+    ] {
+        let seed = sources[at].replace(find, replace);
+        assert_ne!(seed, sources[at], "{find}");
+        fs::write(&paths[at], seed).unwrap();
+        let failure = run().expect_err(find).to_string();
+        assert!(failure.contains(&format!("FAIL: {expected}")), "{failure}");
+        fs::write(&paths[at], &sources[at]).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
+fn every_line_has_the_height_that_its_fonts_give() {
+    let sources = line_sources("static func main() {\n    lineGaps()");
     let tmp = tempfile::tempdir().unwrap();
     let sim = Simulator::fresh_named("line-gap").expect("owned simulator");
     let run = |flags: &[&str], changed: Option<(usize, String)>| {
@@ -324,5 +475,117 @@ fn every_line_has_the_height_that_its_fonts_give() {
             .expect_err("a changed line gap")
             .to_string();
         assert!(failure.contains(expected), "{find}: {failure}");
+    }
+}
+
+#[test]
+#[ignore = "reads selection handles and the pasteboard on the simulator"]
+fn vertical_selection() {
+    let mut sources = line_sources("static func main() {\n    UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(ReaderWindow.self))");
+    sources[7] += include_str!("VerticalSelection.swift");
+    let source = include_str!("../fields/paragraph.contract")
+        .replace("text passage", r#"text passage writing-mode="vertical-rl""#);
+    let plan = contract::compile(&source).unwrap();
+    let embedded = exact_apple_tool::build::native_session::Host::default()
+        .appearance()
+        .heading()
+        .text_styles()
+        .typography()
+        .button()
+        .native_hints()
+        .command_drain()
+        .emit(&plan)
+        .unwrap();
+    let apple = repo_root().join("apple");
+    let tmp = tempfile::tempdir().unwrap();
+    let mut paths: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .map(|(n, source)| {
+            let path = tmp.path().join(format!("Source{n}.swift"));
+            fs::write(&path, source).unwrap();
+            path
+        })
+        .collect();
+    // The harness supplies the scene and label presenters. Compile the reader
+    // and its menu from the sources selected for the embedded app.
+    paths.push(apple.join("swift/TextSelection.swift"));
+    for path in embedded.required_sources {
+        if path.starts_with(apple.join("vertical"))
+            || path.starts_with(apple.join("selection"))
+            || path.ends_with("ActionButtons.swift")
+        {
+            let copy = tmp.path().join(path.file_name().unwrap());
+            fs::copy(path, &copy).unwrap();
+            paths.push(copy);
+        }
+    }
+    let bundle = tmp.path().join("Reader.app");
+    fs::create_dir(&bundle).unwrap();
+    let id = "org.example.VerticalReader";
+    fs::write(
+        bundle.join("Info.plist"),
+        format!(
+            r#"<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>{id}</string>
+<key>CFBundleExecutable</key><string>Reader</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+<key>UIApplicationSceneManifest</key><dict/>
+<key>UILaunchScreen</key><dict/>
+</dict></plist>"#
+        ),
+    )
+    .unwrap();
+    let bin = bundle.join("Reader");
+    let files: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+    let sim = Simulator::fresh_named("f3-vertical-select-ios").unwrap();
+    let run = || {
+        compile_swift_with(&["TYPOGRAPHY", "FIELD", "NATIVE_HINTS"], &files, &bin);
+        simctl(&["install", &sim.id, bundle.to_str().unwrap()]).unwrap();
+        let output = simctl_output(
+            &["launch", "--console", &sim.id, id],
+            std::time::Duration::from_secs(30),
+        )
+        .unwrap();
+        String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
+    };
+    let output = run();
+    assert!(output.contains("SELECTION_PASSED"), "{output}");
+    for (file, find, replacement, expected) in [
+        (
+            "SelectableParagraph",
+            "if prewrapJoins(",
+            "if false && prewrapJoins(",
+            "breaks at 280",
+        ),
+        (
+            "ColumnSelection",
+            "CGFloat(index) * step",
+            "CGFloat(index) * 0",
+            "column positions",
+        ),
+        (
+            "ColumnSelection",
+            "input.selectedTextRange = span",
+            "",
+            "drag down",
+        ),
+        (
+            "ColumnReader",
+            "clearColumns()\n      return super.formatted",
+            "clearColumns()\n      selectedRange = NSRange()\n      return super.formatted",
+            "horizontal restoration",
+        ),
+    ] {
+        let path = tmp.path().join(format!("{file}.swift"));
+        let original = fs::read_to_string(&path).unwrap();
+        let seed = original.replace(find, replacement);
+        assert_ne!(seed, original);
+        fs::write(&path, seed).unwrap();
+        let output = run();
+        assert!(output.contains(&format!("FAIL: {expected}")), "{output}");
+        fs::write(path, original).unwrap();
     }
 }

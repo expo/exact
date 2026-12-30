@@ -85,6 +85,36 @@ fn a_disabled_box_fades_whole_unless_its_author_drew_that_state() {
     assert_eq!(sent(30)[0], 0, "enabled again");
 }
 
+#[cfg(all(exact_native, exact_android_toggles))]
+#[test]
+fn a_switch_without_a_press_handler_leaves_no_session_error() {
+    let plan = contract::compile(
+        r#"component App:
+  state on = false
+  action set(next: bool):
+    on = next
+  view:
+    input type="checkbox" switch checked=on change=set aria-label="Wi-Fi"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = exact_engine_api::DEFAULT_VIEWPORT;
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan, 1, viewport, insets, FixedMeasure).unwrap();
+    session.take_and_acknowledge_delta().unwrap();
+    let scene = session.snapshot();
+    let mut switch = session.roots()[0];
+    while let Some(&child) = scene.item(switch).unwrap().children.first() {
+        switch = child;
+    }
+    let generation = scene.item(switch).unwrap().node.generation;
+    assert!(session.press(scene.header.revision, switch, generation, 1));
+    session.take_and_acknowledge_delta().unwrap();
+    assert_eq!(fields::checked(session.snapshot(), switch), Some(true));
+    assert_eq!(session.last_error(), "");
+}
+
 #[test]
 fn short_java_strings_borrow_only_the_encoded_prefix() {
     let mut scratch = [0xffff; 64];
@@ -1327,4 +1357,41 @@ component App:
         // Without exact_back_fence / exact_dialogs, post_back_fenced fails closed before draining.
         assert_eq!(sess.back_top_visit(), Some(detail_visit));
     }
+}
+
+#[path = "../../../engine/core-engine/tests/fixtures/button_hierarchy.rs"]
+mod button_hierarchy;
+
+#[test]
+fn button_core_loading_indicator_hierarchy_parity_on_android() {
+    button_hierarchy::check(&["android"], |plan| {
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            exact_engine_api::DEFAULT_VIEWPORT,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let present = |session: &mut Session| {
+            session.take_and_acknowledge_delta().expect("scene delta");
+            button_hierarchy::frame(session.snapshot())
+        };
+        let mut trace = vec![present(&mut session)];
+        for (i, name) in button_hierarchy::PRESSES.into_iter().enumerate() {
+            let id = session
+                .test_ids
+                .iter()
+                .find_map(|(&id, n)| (n == name).then_some(id))
+                .unwrap_or_else(|| panic!("no {name}"));
+            let scene = session.snapshot();
+            let generation = scene.item(id).unwrap().node.generation;
+            assert!(
+                session.press(scene.header.revision, id, generation, (i as u64 + 1) * 10),
+                "{name}"
+            );
+            trace.push(present(&mut session));
+        }
+        trace
+    });
 }

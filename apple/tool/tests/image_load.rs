@@ -1138,6 +1138,7 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
                     "image-pipeline/BoxEdges.swift",
                     "image-pipeline/ImageEdges.swift",
                     "share-preview/None.swift",
+                    "share-files/NoFiles.swift",
                     "swift/Share.swift",
                     "swift/ShareRequest.swift",
                 ]

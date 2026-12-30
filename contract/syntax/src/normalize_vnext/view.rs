@@ -149,11 +149,11 @@ pub(super) fn normalize_view_nodes(
     Ok(out)
 }
 
-// The normal row binding follows both changes to the key set and row reuse.
-// The scene already supplies traversal order.
+// A mounted list can test membership on each row. A virtualized list needs
+// the keys on the list itself so its index can find unmounted matches.
 fn bind_rotor(
     tag: &str,
-    attrs: &[Attr],
+    list: &mut Vec<Attr>,
     children: &mut [Node],
     attr: Attr,
 ) -> Result<(), SyntaxError> {
@@ -162,15 +162,15 @@ fn bind_rotor(
         id: "lower-attr-value",
         message: concat!(
             "Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` on a list ",
-            "with one keyed loop and one element per row. Omit `virtualized=true`."
+            "with one keyed loop and one element per row."
         )
         .into(),
         span,
     };
     if tag != "list"
-        || attrs.iter().any(|a| {
+        || list.iter().any(|a| {
             a.name == "-exact-rotor"
-                || a.name == "virtualized" && !matches!(a.value, Expr::Bool(false, _))
+                || a.name == "virtualized" && !matches!(a.value, Expr::Bool(..))
         })
     {
         return Err(invalid());
@@ -210,6 +210,18 @@ fn bind_rotor(
         || index.as_ref().is_some_and(|i| expr_mentions_free(keys, i))
     {
         return Err(invalid());
+    }
+    if list
+        .iter()
+        .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
+    {
+        list.push(Attr {
+            name: attr.name,
+            value: Expr::Call(record, vec![name.clone(), keys.clone()], span),
+            written: false,
+            span,
+        });
+        return Ok(());
     }
     let member = Expr::Call("includes".into(), vec![keys.clone(), key.clone()], span);
     attrs.push(Attr {
@@ -265,7 +277,7 @@ fn normalize(
                     .position(|a| a.name == "-exact-rotor" && a.written)
                 {
                     let attr = expanded.remove(at);
-                    bind_rotor(tag, &expanded, children, attr)?;
+                    bind_rotor(tag, &mut expanded, children, attr)?;
                 }
                 if tag == "list" && children.iter().any(|ch| matches!(ch, Node::Section { .. })) {
                     let children = std::mem::take(children);

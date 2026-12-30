@@ -41,6 +41,9 @@ mod taskbar;
 #[cfg(feature = "standard")]
 #[path = "support/textarea.rs"]
 mod textarea;
+#[cfg(feature = "standard")]
+#[path = "support/toolbar.rs"]
+mod toolbar;
 #[cfg(feature = "web")]
 #[path = "support/web.rs"]
 mod web;
@@ -84,7 +87,7 @@ impl Window {
     unsafe fn open_dev(desktop: &HSTRING, program: &Path) -> Result<Self> {
         assert!(isolated::private(desktop)?, "not on the private desktop");
         let (process, pid, input) = process::start_dev(desktop, program.to_str().unwrap())?;
-        let mut window = Self::found(process, pid)?;
+        let mut window = Self::found(process, pid, true)?;
         window._input = Some(input);
         Ok(window)
     }
@@ -97,10 +100,10 @@ impl Window {
         assert!(isolated::private(desktop)?, "not on the private desktop");
         let program = program.to_str().unwrap();
         let (process, pid) = process::start_with(desktop, program, "", variables)?;
-        Self::found(process, pid)
+        Self::found(process, pid, true)
     }
 
-    unsafe fn found(process: process::Process, pid: u32) -> Result<Self> {
+    unsafe fn found(process: process::Process, pid: u32, visible: bool) -> Result<Self> {
         let hwnd = until("the app's window", || {
             let mut hwnd = None;
             loop {
@@ -108,7 +111,7 @@ impl Window {
                 hwnd = Some(FindWindowExW(None, hwnd, class, None).ok()?);
                 let mut owner = 0;
                 GetWindowThreadProcessId(hwnd.unwrap(), Some(&mut owner));
-                if owner == pid && IsWindowVisible(hwnd.unwrap()).as_bool() {
+                if owner == pid && IsWindowVisible(hwnd.unwrap()).as_bool() == visible {
                     return hwnd;
                 }
             }
@@ -548,13 +551,36 @@ component App:
         text "Quit"
 "#;
     unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        assert!(isolated::private(desktop)?, "not on the private desktop");
+        let exe = program.to_str().unwrap();
+        let again = || process::start(desktop, exe, "");
+        let hidden = || -> Result<Window> {
+            let (process, pid) = process::launch(desktop, exe, "", None, None, Some(SW_HIDE))?;
+            let window = Window::found(process, pid, false)?;
+            window.shows("Went on true");
+            assert!(!IsWindowVisible(window.hwnd).as_bool());
+            window.shows("Returns 0");
+            assert!(!IsZoomed(window.hwnd).as_bool());
+            Ok(window)
+        };
+        let reopen = |window: Window, maximized: bool| -> Result<()> {
+            ended(&again()?.0)?;
+            window.wait_visible(true);
+            window.shows("Returns 1");
+            assert_eq!(IsZoomed(window.hwnd).as_bool(), maximized);
+            window.press("Quit")?;
+            ended(&window.process)
+        };
+        // The launcher can hide the first window, with or without saved bounds.
+        reopen(hidden()?, false)?;
+        reopen(hidden()?, false)?;
+
         let window = Window::open(desktop, program)?;
         window.shows("Went on false");
         PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
         window.wait_visible(false);
         window.shows("Went on true");
 
-        let again = || process::start(desktop, program.to_str().unwrap(), "");
         ended(&again()?.0)?;
         window.wait_visible(true);
         window.shows("Returns 1");
@@ -575,6 +601,47 @@ component App:
         iconic(false);
         window.shows("Returns 2");
 
+        let bounds = |hwnd| -> Result<RECT> {
+            let mut place = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            GetWindowPlacement(hwnd, &mut place)?;
+            Ok(place.rcNormalPosition)
+        };
+        SetWindowPos(
+            window.hwnd,
+            None,
+            30,
+            40,
+            640,
+            480,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
+        let saved = bounds(window.hwnd)?;
+        ShowWindowAsync(window.hwnd, SW_MAXIMIZE).ok()?;
+        until("the window to maximize", || {
+            IsZoomed(window.hwnd).as_bool().then_some(())
+        });
+        window.press("Quit")?;
+        ended(&window.process)?;
+        // Quitting before the first open must preserve the maximized placement.
+        let window = hidden()?;
+        assert_eq!(bounds(window.hwnd)?, saved);
+        window.press("Quit")?;
+        ended(&window.process)?;
+        let window = hidden()?;
+        assert_eq!(bounds(window.hwnd)?, saved);
+        reopen(window, true)?;
+
+        // Request the window as soon as it can answer, before waiting for a frame.
+        let (process, pid) = process::launch(desktop, exe, "", None, None, Some(SW_HIDE))?;
+        until("the first accepted open", || {
+            exact_windows::raise(pid).then_some(())
+        });
+        let window = Window::found(process, pid, true)?;
+        window.shows("Returns 1");
+        assert!(IsZoomed(window.hwnd).as_bool());
         window.press("Quit")?;
         ended(&window.process)?;
 
@@ -729,8 +796,19 @@ fn seeded_an_icon_opens_its_menu_and_brings_the_window_back() -> Result<()> {
 "##;
     unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
         use taskbar::{Taskbar, CLICK, MENU};
+        assert!(isolated::private(desktop)?);
         let taskbar = Taskbar::open(desktop);
-        let window = Window::open(desktop, program)?;
+        // No icon on the first frame, so the window must open.
+        let (process, pid) = process::launch(
+            desktop,
+            program.to_str().unwrap(),
+            "",
+            None,
+            None,
+            Some(SW_HIDE),
+        )?;
+        let window = Window::found(process, pid, true)?;
+        assert!(taskbar.icon().is_none());
         // The action that places the icon may hide the window too.
         window.press("Start")?;
         window.wait_visible(false);
@@ -1397,3 +1475,7 @@ unsafe fn shortcut(desktop: &HSTRING, program: &Path) -> Result<()> {
     TerminateProcess(*window.process.0, 0)?;
     ended(&window.process)
 }
+
+#[cfg(feature = "modules")]
+#[path = "support/queries.rs"]
+mod queries;

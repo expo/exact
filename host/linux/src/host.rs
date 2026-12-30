@@ -10,7 +10,7 @@ use crate::answer::{Answer, HttpAnswer, Mail, Mailbox, Typed};
 use crate::font;
 use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
-use crate::paint::{dialog, field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
+use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
 #[cfg(feature = "hints")]
 pub use exact_core_engine::terminal_menus::Binding;
@@ -44,6 +44,8 @@ mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
 mod gestures;
+#[cfg(feature = "focus-groups")]
+mod groups;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
@@ -55,6 +57,7 @@ mod mouse;
 pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+pub mod reveal;
 pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
@@ -69,6 +72,7 @@ pub mod status;
 use stage::Aim;
 mod typing;
 #[cfg(any(
+    feature = "contrast",
     feature = "desktop",
     feature = "frames",
     feature = "full-screen",
@@ -76,6 +80,8 @@ mod typing;
     feature = "place"
 ))]
 mod window;
+#[cfg(any(feature = "contrast", feature = "signed-live"))]
+pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
@@ -273,9 +279,12 @@ struct Editing {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Aimed {
     Focus,
-    Reveal,
+    Reveal(reveal::Align),
     /// Move a scroller by signed x and y distances, in finite float bits.
     ScrollBy([u32; 2]),
+    /// Move a list as little as shows one of its rows, and the scrollers around the list.
+    #[cfg(feature = "list-seek")]
+    ScrollWithin(reveal::RowAim),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
     /// Open the picker of a control.
@@ -301,7 +310,8 @@ pub(crate) const NO_MARKDOWN: &str = "No Markdown field with this id is open for
     feature = "pages",
     feature = "range-text",
     feature = "native-fields",
-    feature = "reader"
+    feature = "reader",
+    feature = "videos"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
     let mut nodes = scene
@@ -430,11 +440,18 @@ pub struct Host<
     /// The revision applied and not yet presented.
     unshown: Option<u64>,
     awaiting_display: bool,
+    /// The texts of `postMessage` from the turns up to the applied revision.
+    #[cfg(feature = "surfaces")]
+    pub(crate) messages: Vec<exact_core_engine::SurfaceMessage>,
+    #[cfg(feature = "surface-snapshots")]
+    captures: Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)>,
     presented: Option<Painted>,
     focus: Option<u32>,
+    #[cfg(feature = "focus-groups")]
+    last_stops: groups::LastStops,
     scroll: HashMap<u32, f32>,
-    /// Each scroller's distance across from the start of its content. The engine reads only the
-    /// other axis.
+    /// Each scroller's distance across from the start of its content. The engine reads one of the
+    /// two axes, which [`CoreEngine::reports_scroll_x`] tells.
     #[cfg(feature = "pointing")]
     across: HashMap<u32, f32>,
     #[cfg(feature = "pointing")]
@@ -458,8 +475,11 @@ pub struct Host<
     /// What actions asked of an `iframe`, with its `id`.
     #[cfg(any(feature = "pages", feature = "reader"))]
     asks: Vec<(String, asks::Ask)>,
+    /// Where actions moved a video with `fastSeek`, with its `id`.
+    #[cfg(feature = "videos")]
+    seeks: Vec<(String, f64)>,
     /// The web addresses that presses asked the GTK window to open.
-    #[cfg(feature = "reader")]
+    #[cfg(all(feature = "desktop", feature = "web-links"))]
     pub(crate) links: Vec<String>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
@@ -604,6 +624,11 @@ impl<
         &mut self.engine
     }
 
+    #[cfg(feature = "surface-snapshots")]
+    pub fn take_captures(&mut self) -> Vec<(u32, u32, Box<exact_core_engine::CanvasCapture>)> {
+        std::mem::take(&mut self.captures)
+    }
+
     #[cfg(feature = "app-surfaces")]
     pub fn surface_picture(&mut self, node: u32, generation: u32, picture: Option<Picture>) {
         let key = crate::paint::canvas_source(node, generation);
@@ -645,6 +670,8 @@ impl<
 
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         self.focus = node.filter(|&id| !self.inactive_pane(id));
         #[cfg(feature = "pages")]
         self.focus_moved(pages::At::Last);
@@ -817,8 +844,6 @@ impl<
                     self.calls.write_text(text);
                 });
             }
-            #[cfg(feature = "app-surfaces")]
-            self.engine.collect_surface_messages();
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
@@ -832,6 +857,14 @@ impl<
             let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            let pictures_only = !quiet
+                && !called
+                && commands.is_empty()
+                && work.iter().all(|item| item.capability.picture.is_some())
+                && mail
+                    .iter()
+                    .all(|item| matches!(item, Mail::Fetched(cap, _) if cap.picture.is_some()));
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -852,7 +885,7 @@ impl<
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
-                    #[cfg(feature = "queries")]
+                    #[cfg(any(feature = "queries", feature = "linked-queries"))]
                     Mail::Reread => {
                         self.engine.refresh_app_sources();
                     }
@@ -909,6 +942,12 @@ impl<
             }
             // The action after an answer.
             self.obey();
+            // A picture pass already requires another drain. Include ready replies
+            // before taking a revision, without waiting for workers or a new wake.
+            #[cfg(any(feature = "web-reads", feature = "reads"))]
+            if pictures_only {
+                continue;
+            }
             // `take` leaves later changes in the engine while a frame waits.
             let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
@@ -949,13 +988,13 @@ impl<
         if self.unshown.is_some() || self.awaiting_display {
             return Ok(());
         }
+        let before = self.readings();
         self.engine
             .prepare_list_viewports_at(|node| {
                 // Only a saved position beyond the old end needs restoring. A smaller
                 // offset after measurement can be the same row under a shorter prefix.
-                let at = *self.scroll.get(&node)?;
-                let old = &self.snapshot.item(node)?.node;
-                (at > scroll_limit(&self.snapshot, old)).then_some(at.into())
+                let list = before.iter().find(|list| list.node == node)?;
+                (list.saved > list.most).then_some(list.saved.into())
             })
             .map_err(|v| format!("list viewport measurement failed: {v:?}"))?;
         // A projection admits only passive views with fixed membership
@@ -967,14 +1006,36 @@ impl<
                 .take_revision_with_display(Some(&self.companion))?
                 .map(|(rev, meta)| (rev, Some(meta)))
         };
+        #[cfg(feature = "focus-groups")]
+        let stops = matches!(taken, Some((_, Some(_)))).then(|| self.hold_stops());
         if let Some((revision, companion)) = taken {
             self.restore_panes();
             let held = self
                 .pressed
                 .filter(|&node| !self.click_canceled && self.button(node));
-            let generation = held
-                .and_then(|node| self.snapshot.item(node))
-                .map(|item| item.node.generation);
+            let tap = self.contact.and_then(|c| c.target);
+            let [click, touch] = [held, tap].map(|target| {
+                target.and_then(|node| {
+                    self.snapshot
+                        .item(node)
+                        .map(|item| (node, item.node.generation))
+                })
+            });
+            // Compare the displayed generation with the new one before applying the revision.
+            if let Some(next) = &companion {
+                self.typed.retain(|&node, _| {
+                    let Some(meta) = next.nodes.get(&node) else {
+                        return false;
+                    };
+                    meta.value.is_none()
+                        && self.snapshot.item(node).is_some_and(|old| {
+                            self.engine.node_generation(node) == Some(old.node.generation)
+                                && (Kind::of(old.node.kind) != Some(Kind::File)
+                                    || self.companion.node(node).and_then(|m| m.id.as_ref())
+                                        == meta.id.as_ref())
+                        })
+                });
+            }
             self.snapshot.apply(&revision)?;
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
@@ -982,11 +1043,14 @@ impl<
                 if let Some(media) = self.media.as_deref_mut() {
                     media.read(&self.engine)?;
                 }
-                if let Some(node) = held {
-                    self.click_canceled = self.snapshot.item(node).map(|item| item.node.generation)
-                        != generation
+                let replaced = |(node, generation)| {
+                    self.snapshot.item(node).map(|item| item.node.generation) != Some(generation)
                         || self.companion.nodes.get(&node).and_then(|m| m.id.as_ref())
-                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref());
+                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref())
+                };
+                self.click_canceled |= click.is_some_and(replaced);
+                if let Some(contact) = &mut self.contact {
+                    contact.canceled |= touch.is_some_and(replaced);
                 }
                 self.companion = companion;
                 #[cfg(feature = "artwork")]
@@ -996,29 +1060,10 @@ impl<
                 self.companion.revision = revision.header.revision;
             }
             self.unshown = Some(revision.header.revision);
-            // What the engine now holds as a field's value replaces what was typed into it;
-            // drop entries for unmounted fields and scrollers.
-            let held = &self.companion.nodes;
-            self.typed
-                .retain(|node, _| held.get(node).is_some_and(|m| m.value.is_none()));
-            self.scroll.retain(|&node, offset| {
-                let Some(item) = self.snapshot.item(node) else {
-                    return false;
-                };
-                if self.native_aim.is_none() && *offset <= scroll_limit(&self.snapshot, &item.node)
-                {
-                    if let Some(top) = self.engine.display_list_offset(node) {
-                        *offset = top as f32;
-                    }
-                }
-                true
-            });
+            self.follow_lists(&before);
             // A pinned end belongs to this frame. The last report can still describe the old end.
             #[cfg(feature = "follow-end")]
             self.place_followers();
-            #[cfg(feature = "pointing")]
-            self.across
-                .retain(|&node, _| self.snapshot.item(node).is_some());
             self.stale = true;
         } else {
             #[cfg(feature = "artwork")]
@@ -1029,10 +1074,12 @@ impl<
             }
         }
         self.apply_aims();
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "focus-groups")]
+        self.recover_stops(stops.unwrap_or_default());
+        #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {
             let commands = self.engine.take_host_commands();
-            self.open_pickers(commands);
+            self.resolved_commands(commands);
         }
         Ok(())
     }
@@ -1180,7 +1227,7 @@ impl<
     ) -> Result<bool, String> {
         self.prevented = false;
         let top = self.companion.open_modals.last();
-        let dialog = top.and_then(|id| dialog(&self.companion, id));
+        let dialog = top.and_then(|id| self.companion.dialog(id));
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
             .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), locks)?;
@@ -1217,12 +1264,7 @@ impl<
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
             // Enter sends a form as a press on its button does.
-            let press = cfg!(any(
-                feature = "native-fields",
-                feature = "loopback",
-                feature = "web-links"
-            ));
-            self.settle_from(press)?;
+            self.settle_from(true)?;
         }
         Ok(())
     }
@@ -1248,48 +1290,10 @@ impl<
 
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
-            self.aimed.push(Aim::Element(Aimed::Reveal, target));
+            self.aimed
+                .push(Aim::Element(Aimed::Reveal(reveal::Align::FRAGMENT), target));
         }
         self.settle()
-    }
-
-    /// A native editor sees the same outstanding draft as a painted field.
-    pub fn field_text(&self, node: u32) -> &str {
-        field_value(&self.snapshot, &self.companion, &self.typed, node)
-    }
-
-    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
-    /// after it has applied `maxlength`, so that Undo can restore a longer text.
-    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
-        self.type_text(node, text);
-        self.settle()
-    }
-
-    fn type_text(&mut self, field: u32, text: String) {
-        if self.record_text(field, &text) {
-            self.posted = true;
-            self.engine.post(Event::Text { node: field, text });
-        }
-    }
-
-    fn record_text(&mut self, field: u32, text: &str) -> bool {
-        let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
-        if !self.enabled(field)
-            || self.inert(field)
-            || self.companion.node(field).is_some_and(read_only)
-        {
-            return false;
-        }
-        if let Some(e) = self
-            .editor
-            .as_mut()
-            .filter(|e| e.field.node == field && e.initial.is_some())
-        {
-            e.changed = Some(text.to_owned());
-        }
-        self.typed.insert(field, text.to_owned());
-        self.stale = true;
-        true
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -1373,52 +1377,6 @@ impl<
     /// Transfer ordered focus, reveal and editor requests to the native presenter.
     pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
         std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
-    }
-
-    /// GTK keeps the live offset and reports only travel the engine observes.
-    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
-        self.engine.scroll_quiet_interval(node)
-    }
-
-    pub fn report_scroll(&mut self, node: u32, position: ScrollPosition) -> Result<(), String> {
-        if self.has_scroller(node) && self.post_scroll(node, position) {
-            self.settle()?;
-        }
-        Ok(())
-    }
-
-    fn has_scroller(&self, node: u32) -> bool {
-        self.presented
-            .as_ref()
-            .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
-    }
-
-    fn moves_observers(&self, _node: u32) -> bool {
-        #[cfg(feature = "desktop")]
-        return self.engine.scroll_moves_observers(_node);
-        #[cfg(not(feature = "desktop"))]
-        false
-    }
-
-    fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
-        // A queued offset can already be covered by the latest refill.
-        // A second, shorter step could otherwise retire visible rows.
-        if self
-            .scroll_quiet_interval(node)
-            .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
-        {
-            // The rows stay, and what reads the offset still follows it.
-            let moved = self.engine.move_quiet_window(node, position.offset);
-            if moved || !self.moves_observers(node) {
-                return false;
-            }
-        }
-        self.engine.post(Event::Scroll {
-            node,
-            motion: ScrollMotion::Offset(position.offset),
-            position: Some(position),
-        });
-        true
     }
 
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the

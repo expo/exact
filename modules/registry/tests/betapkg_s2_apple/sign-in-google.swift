@@ -122,12 +122,9 @@ struct Probe {
     let hung = Task { @MainActor in await signIn(session) }
     await until { bridge.calls() == 3 }
     await session.destroy(sessionId: 1)
-    let ended = Task { @MainActor in await hung.value }
-    let deadline = Task {
-      try? await Task.sleep(nanoseconds: 3_000_000_000)
-      bridge.call(2).answer(.failure(ModuleCallError.custom(code: "StillPending", message: "")))
-    }
-    let outcome = await ended.value
+    let deadline = watchdog(
+      checks, "a sign-in the provider never answered outlived destroy()", seconds: 3)
+    let outcome = await hung.value
     deadline.cancel()
     checks.that(
       failure(outcome) == "SESSION_DESTROYED",

@@ -1,7 +1,9 @@
 //! Plan-level capability predicates shared across build tools and `exact-core-link` (`P9`).
 
 use crate::paint::{field, PaintField};
-use crate::style::paint_values::{active_text, has_style_value, literal_none, TRANSLATIONS};
+use crate::style::paint_values::{
+    active_text, has_scroll_container, has_style_value, literal_none, TRANSLATIONS,
+};
 use exact_core_plan::{binding_literal_value, enclosing_row, node_bindings, BindingKey};
 use exact_kernel_style::{
     generated::{NodeType, PropId},
@@ -87,6 +89,49 @@ pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
             node_bindings(p, &p.node(id))
                 .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
         })
+    })
+}
+
+fn focus_group(p: &Plan, node: &NodesRow) -> bool {
+    node_bindings(p, node).any(|b| {
+        b.is_prop(PropId::AccessibilityRole)
+            && any_word(p, &b, |words| {
+                words.split_ascii_whitespace().any(|role| {
+                    role.eq_ignore_ascii_case("toolbar")
+                        || role.eq_ignore_ascii_case("grid")
+                        || role.eq_ignore_ascii_case("tablist")
+                })
+            })
+    })
+}
+
+/// Only pages with a keyboard group need to remember a former row of controls.
+pub fn plan_uses_focus_groups(p: &Plan) -> bool {
+    exact_core_plan::has_focus_stops(p) && p.nodes.iter().any(|n| focus_group(p, &n))
+}
+
+/// A listener can be on a member, the group itself or a surrounding element.
+pub fn android_key_routes(p: &Plan) -> bool {
+    use exact_plan::EventKind::{Key, Keycapture, Keyup};
+    if exact_core_plan::routes_keys(p) {
+        return true;
+    }
+    let key = |event| matches!(event, Key | Keycapture | Keyup);
+    if !p.handlers.iter().any(|h| key(h.event)) || !plan_uses_focus_groups(p) {
+        return false;
+    }
+    let listens = |n: &NodesRow| n.handlers.iter().any(|id| key(p.handler(id).event));
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(p, &mut index);
+    p.nodes.iter().any(|n| {
+        let group = focus_group(p, &n);
+        let listener = listens(&n);
+        group && listener
+            || (group || listener)
+                && mounts.ancestors(&n).into_iter().any(|id| {
+                    let parent = p.node(id);
+                    group && listens(&parent) || listener && focus_group(p, &parent)
+                })
     })
 }
 
@@ -357,12 +402,7 @@ pub fn plan_uses_element_scroll(p: &Plan) -> bool {
 
 /// A swipe can expose children outside an unclipped row even without a reveal command.
 pub fn plan_uses_android_overflow(p: &Plan) -> bool {
-    p.nodes.iter().any(|node| {
-        matches!(
-            NodeType::from_wire(node.node_type),
-            Some(NodeType::ScrollView | NodeType::List)
-        )
-    }) || plan_uses_element_scroll(p)
+    has_scroll_container(p) || plan_uses_element_scroll(p)
 }
 
 fn field_command(name: &str, n: u64) -> bool {
@@ -877,6 +917,11 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
+/// The canvas uses the same coordinate conversion on contact and on hover.
+pub fn android_pointer_events(plan: &Plan) -> bool {
+    exact_core_plan::pointer_events(plan) || plan.handlers.iter().any(|h| plan.hover_pointer(h))
+}
+
 /// Whether a long press or a right click does something: an action, or a menu it opens.
 pub fn plan_uses_context_menus(p: &Plan) -> bool {
     p.handlers
@@ -1104,7 +1149,8 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
 /// A box with a gesture needs it only if its translation can have a percentage.
 pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
     let mut bindings = plan.bindings.iter().enumerate();
-    plan_uses_standalone_translate(plan)
+    plan_uses_box_lists(plan)
+        || plan_uses_standalone_translate(plan)
         || bindings.any(|(i, b)| crate::open_lengths::moves_by_percent(plan, i, &b, true))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
         || plan

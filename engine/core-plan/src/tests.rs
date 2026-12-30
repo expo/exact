@@ -683,7 +683,8 @@ component App:
             let drawn = matches!(lookup("style.transform"), Some(Lower::Paint(_)));
             assert_eq!(
                 drawn,
-                (host == AdmissionHost::Gtk || apple) && cfg!(not(exact_core_product))
+                (matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || apple)
+                    && cfg!(not(exact_core_product))
             );
         } else {
             expected.remove("style.transform");
@@ -756,7 +757,7 @@ component App:
                 assert!(expected.remove(key), "{key}");
                 assert_eq!(lookup(key), None, "{key}");
             }
-            if cfg!(any(not(exact_core_product), exact_native)) {
+            if !apple && cfg!(any(not(exact_core_product), exact_native)) {
                 let scrolls = [
                     "style.scroll_timeline_name",
                     "style.scroll_timeline_axis",
@@ -770,11 +771,8 @@ component App:
                     "style.timeline_scope",
                     "style.drag_timeline",
                 ];
-                // AppKit, Android and GTK follow a drag but no scroller.
-                let drags = !matches!(
-                    host,
-                    AdmissionHost::AppKit | AdmissionHost::AndroidCanvas | AdmissionHost::Gtk
-                );
+                // Android and GTK follow a drag but no scroller.
+                let drags = !matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk);
                 for key in (scrolls.iter()).chain(follows.iter().filter(|_| drags)) {
                     let key = *key;
                     assert!(expected.remove(key), "{key}");
@@ -804,12 +802,14 @@ component App:
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.screencapture".into()));
         }
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
+            assert!(expected.insert("prop.decorations".into()));
+        }
         if matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit) {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.textAxis".into()));
-            assert!(expected.insert("prop.decorations".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
@@ -900,7 +900,7 @@ component App:
         }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));
-        if apple || host == AdmissionHost::AndroidCanvas {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
             assert!(expected.insert("table.surface_colors".into()));
         }
         if host == AdmissionHost::Portable {

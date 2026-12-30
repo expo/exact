@@ -40,6 +40,7 @@ const page = (...calls) => {
   return `<!doctype html><title>Page</title><body><main></main><script data-exact-route-requests>(()=>{${asks}})();`
     + '(()=>{document.currentScript.parentElement.append("never on the server");})();</script><script>second()</script></body></html>';
 };
+const permissions = 'accelerometer=(), gyroscope=()';
 const hash = text => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
 const scripts = html => [...html.matchAll(/<script(?![^>]*application\/json)[^>]*>([^]*?)<\/script>/g)].map(([, body]) => body);
 const policy = html => `script-src 'self' ${scripts(html).map(hash).join(' ')}; object-src 'none'`;
@@ -50,7 +51,7 @@ const answersIn = html => [...html.slice(html.indexOf('</body>')).matchAll(/<!--
 async function serve(html, {path = '/', headers = {}, answers, method = 'GET', status = 200, compression = null} = {}) {
   asked = [];
   let site;
-  const publication = () => ({status, found: {route: '/index.html', body: Buffer.from(html), policy: policy(html)}});
+  const publication = () => ({status, found: {route: '/index.html', body: Buffer.from(html), policy: policy(html), permissions}});
   site = await listen((request, response) => {
     if (request.url !== path) asked.push({path: request.url, headers: request.headers});
     if (request.url === '/own') return void response.writeHead(200, {'content-type': 'application/json'}).end('"own"');
@@ -87,6 +88,7 @@ test('a page carries the answers its opening script asks for at its address', as
   }
   assert.ok(text.endsWith('\x02--></html>'), 'the answers follow the body');
   assert.equal(response.headers.get('content-security-policy'), policy(text), 'the policy names the scripts sent');
+  assert.equal(response.headers.get('permissions-policy'), permissions);
   assert.equal(response.headers.get('cache-control'), 'no-cache');
 });
 
