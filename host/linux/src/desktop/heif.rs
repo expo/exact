@@ -59,10 +59,26 @@ impl Load {
             .is_ok()
     }
 
+    /// The app's decoder, if it can get this file.
+    #[cfg(feature = "providers")]
+    fn module(&self, file: &[u8]) -> Option<&api::providers::Decoder> {
+        let source = self.source.trim_start_matches(raster::ICON);
+        self.decoder
+            .as_ref()
+            .filter(|_| api::providers::Saved::accepts(source, file))
+    }
+
     /// Take the bytes on a network worker. A photo leaves it free for the data reads.
     pub fn fetched(self, bytes: Option<Vec<u8>>) {
         let bytes = bytes.map(Arc::new);
-        if !bytes.as_ref().is_some_and(|b| api::heif(b)) {
+        let slow = |file: &Arc<Vec<u8>>| {
+            #[cfg(feature = "providers")]
+            if self.module(file).is_some() {
+                return true;
+            }
+            api::heif(file)
+        };
+        if !bytes.as_ref().is_some_and(slow) {
             return self.decode(bytes, EDGE);
         }
         let (source, serial, events) = (self.source.clone(), self.serial, self.events.clone());
@@ -74,9 +90,9 @@ impl Load {
     fn decode(self, bytes: Option<Arc<Vec<u8>>>, edge: u16) {
         let read = bytes.is_some();
         #[cfg(feature = "providers")]
-        let fallback = self
-            .decoder
-            .and_then(|decode| bytes.clone().map(|file| (decode, file)));
+        let fallback = bytes
+            .as_ref()
+            .and_then(|file| Some((self.module(file)?.clone(), file.clone())));
         let image = match bytes {
             Some(bytes) if api::heif(&bytes) => match api::heif_fits(&bytes) {
                 Ok(()) => {
@@ -126,9 +142,7 @@ impl Load {
         };
         #[cfg(feature = "providers")]
         let image = match (fallback, &image) {
-            (Some((decode, bytes)), Loaded::Failed(_) | Loaded::Undecoded(_))
-                if api::providers::Saved::accepts(&bytes) =>
-            {
+            (Some((decode, bytes)), Loaded::Failed(_) | Loaded::Undecoded(_)) => {
                 let _guard = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
                 // The uniform renderer keeps one file for boxes of every size.
                 let known = self.cover.0 > 0 && self.cover.1 > 0;

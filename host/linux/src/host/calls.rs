@@ -56,7 +56,7 @@ pub trait Calls {
         None
     }
 
-    #[cfg(feature = "notifications")]
+    #[cfg(feature = "reminders")]
     fn flush_reminders(&mut self) {}
 
     #[cfg(feature = "clipboard")]
