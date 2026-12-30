@@ -273,48 +273,15 @@ fn seeded_a_service_and_the_app_name_the_files_of_a_library() {
     let application = format!(
         r#"<application xmlns:android="http://schemas.android.com/apk/res/android">{car}</application>"#
     );
-    let xml = r#"<automotiveApp><uses name="notification"/></automotiveApp>"#;
     let library = |files: &str| {
+        let xml = r#"<automotiveApp><uses name="notification"/></automotiveApp>"#;
         aar(&root, "one", "example.files", files, xml, &application);
     };
     let out = tmp.path().join("stage");
     library(FILE);
-    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
-    assert!(error.contains("android/metadata.sha256"), "{error}");
-    use sha2::{Digest, Sha256};
-    let hash = format!("{:x}", Sha256::digest(xml));
-    let pins = root.join("android/metadata.sha256");
-    fs::write(
-        &pins,
-        format!("{hash}  {FILE}\n{hash}  res/xml/assist.xml\n"),
-    )
-    .unwrap();
     let error = stage_android_native_views(&plan, &root, &out).unwrap_err();
     assert!(error.contains("xml/assist"), "{error}");
 
-    aar(
-        &root,
-        "one",
-        "example.files",
-        "res/xml/assist.xml",
-        "<changed/>",
-        &application,
-    );
-    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
-    assert!(error.contains("res/xml/assist.xml"), "{error}");
-    aar(
-        &root,
-        "one",
-        "example.files",
-        "res/values/files.xml",
-        r#"<resources><item type="xml" name="assist">@xml/other</item></resources>"#,
-        &application,
-    );
-    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
-    assert!(error.contains("XML alias"), "{error}");
-    library(&format!("{FILE} res/xml/assist.xml res/xml-v31/assist.xml"));
-    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
-    assert!(error.contains("res/xml-v31/assist.xml"), "{error}");
     library(&format!("{FILE} res/xml/assist.xml"));
     stage_android_native_views(&plan, &root, &out).unwrap();
     let ids = fs::read_to_string(out.join("resource-ids.txt")).unwrap();
@@ -329,15 +296,73 @@ fn seeded_a_service_and_the_app_name_the_files_of_a_library() {
     // The APK check takes the library's descriptor, and only without the service of app.json.
     let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
     let read = || unreachable!("only the descriptor of carAppService is read");
-    verify(&tree, true, Some(&manifest), read).unwrap();
-    verify(&tree, true, None, read).unwrap();
+    verify(&tree, true, true, Some(&manifest), read).unwrap();
+    verify(&tree, true, true, None, read).unwrap();
+    assert!(verify(&tree, true, false, None, read).is_err());
     let config = root.join("app.json");
     let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     json["host"]["android"]["carAppService"] =
         serde_json::json!({"name": "exact.local.one.Car", "category": "POI", "minCarApiLevel": 1});
     fs::write(&config, json.to_string()).unwrap();
     let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
-    assert!(verify(&tree, true, Some(&manifest), read).is_err());
+    assert!(verify(&tree, true, true, Some(&manifest), read).is_err());
     let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
     assert!(error.contains("declares it too"), "{error}");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, aapt2 and javac"]
+fn seeded_application_xml_alone_binds_the_apk_manifest() {
+    if ran_apart(
+        "native_views::sdk_tests::library_resources::seeded_application_xml_alone_binds_the_apk_manifest",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
+    use crate::hybrid_verify::{component_tree, normalize_package};
+    use crate::native_views::check_release_class;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let out = tmp.path().join("stage");
+    let metadata = r#"<meta-data android:name="example.settings" android:resource="@xml/a"/>"#;
+    declare_components(&root, "", metadata);
+    let application = format!(
+        r#"<application xmlns:android="http://schemas.android.com/apk/res/android">{metadata}</application>"#
+    );
+    aar(
+        &root,
+        "one",
+        "example.files",
+        "res/xml/a.xml res/xml/b.xml",
+        "<settings/>",
+        &application,
+    );
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let package = normalize_package("dev.exact.sdk").unwrap();
+    let tree = linked_manifest(&out, &package);
+    let release = fs::read(out.join("ExactModules.json")).unwrap();
+    let resources = fs::read(out.join("ExactResources.json")).unwrap();
+    let services = Default::default();
+    let receipt = fs::read(out.join("ExactKeep.json")).ok();
+    let source = fs::read_to_string(out.join("release.kt")).unwrap();
+    let marker = source.split_once("internal class ").unwrap().1.trim();
+    let classes = [format!("exact.android.app.{marker}")].into();
+    let check = |tree| {
+        check_release_class(
+            &classes,
+            Some(&release),
+            Some(&resources),
+            None,
+            component_tree(tree).0,
+            &services,
+            receipt.as_deref(),
+        )
+    };
+    check(&tree).unwrap();
+    let file = out.join("AndroidManifest.xml");
+    let manifest = fs::read_to_string(&file).unwrap();
+    fs::write(file, manifest.replace("@xml/a", "@xml/b")).unwrap();
+    let changed = linked_manifest(&out, &package);
+    assert_ne!(tree, changed);
+    assert!(check(&changed).unwrap_err().contains("DEX disagrees"));
 }

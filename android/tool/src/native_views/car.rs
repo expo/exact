@@ -88,6 +88,7 @@ pub(super) fn metadata(car: &CarAppService, resources: &Path) -> Result<BundleCo
 pub(crate) fn verify(
     tree: &str,
     file: bool,
+    library_resources: bool,
     manifest: Option<&contract::Manifest>,
     read: impl FnOnce() -> Result<(String, String)>,
 ) -> Result<()> {
@@ -165,13 +166,12 @@ pub(crate) fn verify(
         }
     }
     // Without a service, the descriptor is one that a library of the app brings.
-    if expected.is_none()
-        && service.is_none()
-        && level.is_none()
-        && permissions.is_empty()
-        && (resource.is_some() || !file)
-    {
-        return Ok(());
+    if expected.is_none() && service.is_none() && level.is_none() && permissions.is_empty() {
+        return match resource {
+            Some(_) if library_resources => Ok(()),
+            None if !file => Ok(()),
+            _ => Err(ERROR.into()),
+        };
     }
     let (name, category) = service.ok_or(ERROR)?;
     let level = level.ok_or(ERROR)?;

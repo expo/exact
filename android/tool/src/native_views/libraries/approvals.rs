@@ -19,7 +19,7 @@ type Matches = BTreeSet<(String, usize)>;
 
 #[derive(Default)]
 pub(super) struct Approvals {
-    pub(super) allowed: BTreeMap<String, BundleContribution>,
+    allowed: BTreeMap<String, BundleContribution>,
     removals: BTreeMap<(String, Option<String>), Matches>,
     packages: BTreeSet<String>,
     removed_startup: bool,
@@ -174,7 +174,11 @@ impl Approvals {
                     "uses-library" => c.name != crate::hybrid_verify::WINDOW_EXTENSIONS,
                     _ => true,
                 },
-                AndroidApplication { .. } => true,
+                AndroidApplication { .. }
+                | AndroidMetadata {
+                    value: Metadata::File { .. },
+                    ..
+                } => true,
                 _ => playback_permission(item),
             })
     }

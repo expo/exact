@@ -837,3 +837,62 @@ fn seeded_the_app_approves_an_xml_file_that_a_library_names() {
     approved(&literal, &[("sdk", &literal)]).unwrap();
     assert!(approved(&named, &[("sdk", &named)]).is_err());
 }
+
+#[test]
+fn seeded_locked_xml_archive_must_match_the_gradle_digest() {
+    use crate::hybrid_fixture::zip;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    fs::create_dir_all(work.join("SDK/gradle")).unwrap();
+    let aar = zip(
+        &[
+            (
+                "AndroidManifest.xml",
+                br#"<manifest package="example.settings"/>"#,
+                0,
+            ),
+            ("res/xml/assist.xml", b"<settings/>", 0),
+        ],
+        false,
+        None,
+    );
+    fs::write(work.join("settings.aar"), &aar).unwrap();
+    fs::write(work.join("product.jar"), zip(&[], false, None)).unwrap();
+    fs::write(work.join("graph.json"), r#"{"product":"product.jar","edges":{},"dependencies":[{"module":"example:settings","version":"1","file":"settings.aar","via":"settings"}]}"#).unwrap();
+    let pom = format!("{:x}", Sha256::digest("<project/>"));
+    let stage = |hash: String| {
+        fs::write(
+            work.join("SDK/gradle/verification-metadata.xml"),
+            format!(
+                r#"<verification-metadata>
+<configuration><verify-metadata>true</verify-metadata></configuration>
+<components><component group="example" name="settings" version="1">
+<artifact name="settings.pom"><sha256 value="{pom}"/></artifact>
+<artifact name="settings.aar"><sha256 value="{hash}"/></artifact>
+</component></components></verification-metadata>"#
+            ),
+        )
+        .unwrap();
+        std::process::Command::new("python3")
+            .current_dir(&work)
+            .args(["-I", "-c", super::super::STAGE])
+            .arg(&work)
+            .args([super::super::KOTLIN, "", "false"])
+            .env_remove("KOTLIN_STDLIB")
+            .output()
+            .unwrap()
+    };
+    let ok = stage(format!("{:x}", Sha256::digest(&aar)));
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(result["refusals"], serde_json::json!([]));
+    let bad = stage("0".repeat(64));
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("expected locked SHA-256"));
+}

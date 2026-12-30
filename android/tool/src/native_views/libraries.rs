@@ -446,14 +446,11 @@ struct Contribution {
     notices: Vec<String>,
     natives: Vec<native::Native>,
     assets: Vec<assets::Asset>,
-    xml: Vec<(String, String, String)>,
 }
 
 #[derive(Default)]
 pub(super) struct Libraries {
     approvals: Approvals,
-    xml_pins: PathBuf,
-    xml: Vec<(String, String, String)>,
     natives: native::Natives,
     assets: assets::Assets,
     pub(super) runtime: Runtime,
@@ -481,25 +478,6 @@ fn locked(lock: &str, library: &str) -> bool {
                 .split(',')
                 .any(|name| matches!(name, "releaseRuntimeClasspath" | "runtimeClasspath"))
     })
-}
-
-fn metadata_files<'a>(items: impl Iterator<Item = &'a BundleContribution>) -> BTreeSet<&'a str> {
-    let mut names = BTreeSet::new();
-    let mut add = |value: &'a Metadata| {
-        if let Metadata::File { resource } = value {
-            names.insert(resource.trim_start_matches("@xml/"));
-        }
-    };
-    for item in items {
-        match item {
-            BundleContribution::AndroidMetadata { value, .. } => add(value),
-            BundleContribution::AndroidComponent(component) => {
-                component.metadata.values().for_each(&mut add)
-            }
-            _ => {}
-        }
-    }
-    names
 }
 
 impl Libraries {
@@ -535,31 +513,6 @@ impl Libraries {
     }
 
     fn report(&self) -> Result<()> {
-        if !self.xml.is_empty() {
-            let selected = metadata_files(self.approvals.selected.iter());
-            let mut pins = BTreeMap::new();
-            if self.xml_pins.try_exists().map_err(|e| e.to_string())? {
-                let path = &self.xml_pins;
-                if path.is_symlink() || !path.is_file() {
-                    bail!("Use a regular file for android/metadata.sha256.");
-                }
-                let text = std::fs::read_to_string(path)
-                    .map_err(|e| format!("android/metadata.sha256: {e}"))?;
-                for line in text.lines() {
-                    let Some((hash, file)) = line.split_once("  ") else {
-                        bail!("Write each line of android/metadata.sha256 as a SHA-256 digest, two spaces and the resource path.");
-                    };
-                    if pins.insert(file.to_owned(), hash.to_owned()).is_some() {
-                        bail!("Keep one entry for {file} in android/metadata.sha256.");
-                    }
-                }
-            }
-            for (name, file, hash) in &self.xml {
-                if selected.contains(name.as_str()) && pins.get(file) != Some(hash) {
-                    bail!("Review {file} for @xml/{name} and approve its contents in android/metadata.sha256 with this line:\n{hash}  {file}");
-                }
-            }
-        }
         self.refusals
             .is_empty()
             .then_some(())
@@ -577,7 +530,6 @@ impl Libraries {
             car_service,
             wear_service,
             natives: native::Natives::for_app(app)?,
-            xml_pins: app.join("android/metadata.sha256"),
             ..Self::default()
         };
         if let Some(xml) = local::android_manifest(app)? {
@@ -804,13 +756,6 @@ impl Libraries {
             }
             let mut stage = std::process::Command::new("python3");
             stage
-                .env(
-                    "EXACT_METADATA_XML",
-                    metadata_files(self.approvals.allowed.values())
-                        .into_iter()
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                )
                 .args(["-I", "-c", STAGE])
                 .arg(work)
                 .arg(KOTLIN)
@@ -824,7 +769,6 @@ impl Libraries {
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            self.xml.extend(result.xml);
             for asset in result.assets {
                 if let Err(e) = self.assets.add(id, asset, work, out) {
                     self.refusals.push(e);
@@ -961,8 +905,6 @@ pins = []
 artifacts = []
 natives = []
 assets = []
-metadata_names = set(os.environ.get('EXACT_METADATA_XML', '').split())
-metadata_files = []
 classes = {}
 kotlin, host, bindings = sys.argv[2:5]
 notices = []
@@ -1230,24 +1172,11 @@ def resources(z, source, digest, xml, jars):
     extract = base and not base.exists() and not refusals
     for e in entries:
         name = e.filename
-        if not (re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name)
+        if not (re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name)
+                or re.fullmatch(r'res/xml(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+[.]xml', name)
                 or re.fullmatch(r'res/raw(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_]+(?:[.](?:binarypb|glsl))?', name)):
             refuse(source + '!/' + name, 'unsupported Android resource path', 'Use a library with supported resource paths')
             continue
-        if metadata_names:
-            folder, file = name.split('/')[1:]
-            kind = folder.split('-')[0]
-            if kind == 'xml' and not artifacts[-1]['module'] and file.split('.')[0] in metadata_names:
-                metadata_files.append((file.split('.')[0], name, hashlib.sha256(z.read(e)).hexdigest()))
-            if kind == 'values':
-                try:
-                    values = ET.fromstring(z.read(e))
-                except (ET.ParseError, ValueError, LookupError):
-                    refuse(source + '!/' + name, 'invalid resource XML', 'Supply valid Android resource definitions')
-                    continue
-                for item in values:
-                    if item.tag in ('item', 'xml') and item.get('type', item.tag) == 'xml' and item.get('name') in metadata_names:
-                        refuse(source + '!/' + name, 'metadata names an XML alias', 'Use a file under res/xml instead')
         if not extract:
             continue
         target = base / name
@@ -1459,7 +1388,7 @@ for rule in rules:
     near = key and reach(key, uses) | reach(key, users)
     digests = {d for a in artifacts if not (near and a['module']) or a['module'] in near for d in a['jars'].values()}
     rule['scope'] = sorted(digests if near else digests | ({host} - {''}))
-print(json.dumps(dict(manifests=manifests, xml=metadata_files, refusals=refusals, pins=pins, notices=notices, natives=natives, assets=assets,
+print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices, natives=natives, assets=assets,
                       runtime=dict(artifacts=artifacts, classes=classes, rules=rules, services=services, origins=origins))))
 "#;
 

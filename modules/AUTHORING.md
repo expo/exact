@@ -4284,19 +4284,11 @@ app’s `android/AndroidManifest.xml`:
            android:resource="@xml/automotive_app_desc"/>
 ```
 
-The app approves the exact `@xml/` name in its manifest. Only application
-and service metadata can use `android:resource`. An app with
-[car screens](#show-screens-on-android-auto) uses the descriptor the build
-writes for it.
-
-For a Gradle dependency, the locked version and SHA-256 digest cover the
-whole archive. For an AAR beside the module’s Kotlin files or one built by
-the module’s own Gradle project, review the XML and commit its SHA-256
-digest in the app’s `android/metadata.sha256`. Include each variant, such
-as `res/xml-v31/assist.xml`, on its own line. From the root of the unpacked
-AAR, run `shasum -a 256 res/xml/assist.xml` and copy the output, including
-the two spaces before the path. Review the file again before replacing
-its digest.
+The app approves the exact `@xml/<name>` in its manifest for a locked
+dependency or an AAR that ships beside the module’s Kotlin files or is
+built by its Gradle project. Only application and service metadata can use
+`android:resource`. An app with [car screens](#show-screens-on-android-auto)
+uses the descriptor the build writes for it.
 
 ### Show screens on Android Auto
 
