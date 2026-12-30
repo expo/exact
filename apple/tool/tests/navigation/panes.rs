@@ -13,6 +13,16 @@ fn the_default_detail_owns_its_navigation_bar() -> Result<()> {
     observe_panes("decks", "decks.contract", include_str!("panes/Decks.swift"))
 }
 
+#[test]
+#[ignore = "checks the title of a fixed-width split on an owned iPad simulator"]
+fn the_empty_detail_shows_its_wordmark_before_the_sidebar_moves() -> Result<()> {
+    observe_panes(
+        "fixedempty",
+        "empty.contract",
+        include_str!("panes/Empty.swift"),
+    )
+}
+
 fn observe_panes(name: &str, file: &str, swift: &str) -> Result<()> {
     let source = root().join("apple/tool/tests/navigation/panes").join(file);
     let product = build::build_simulator_app(name, &source)?;
