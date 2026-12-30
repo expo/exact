@@ -10,6 +10,7 @@ mod encode;
 mod ffi;
 mod objects;
 mod preflight;
+mod present;
 
 pub use ffi::compile;
 
@@ -36,9 +37,9 @@ const PATIENCE_MS: u32 = 10_000;
 /// How many frames the GPU may have before the next one waits.
 const FRAMES: usize = 3;
 
-/// Memory of a texture that the system's compositor shows.
+/// Memory for a texture that a later frame creates.
 #[derive(Clone)]
-pub struct LayerMemory(pub ID3D11Texture2D);
+pub struct LayerMemory(ID3D11Texture2D);
 
 /// A device and its immediate context, for the thread that opened it.
 pub struct D3d11Device {
@@ -49,6 +50,7 @@ pub struct D3d11Device {
     flight: VecDeque<Flight>,
     /// Those that have passed, for the next frames.
     marks: Vec<ID3D11Query>,
+    surfaces: BTreeMap<u32, ffi::Swapchain>,
     layer_memory: BTreeMap<u32, LayerMemory>,
     replies: Vec<Reply>,
     lost: bool,
@@ -71,6 +73,7 @@ impl D3d11Device {
             objects: Objects::new(),
             flight: VecDeque::new(),
             marks: vec![],
+            surfaces: BTreeMap::new(),
             layer_memory: BTreeMap::new(),
             replies: vec![],
             lost: false,
@@ -126,63 +129,42 @@ impl D3d11Device {
         self.cx.dxgi()
     }
 
-    /// Copies a whole texture into one of the compositor's, whose part from `at` on holds it.
-    pub fn copy_out(&self, texture: Handle<Texture>, into: &ID3D11Texture2D, at: [u32; 2]) {
-        let texture = self.objects.get(&(Kind::Texture as u32, texture.index));
-        let Some(objects::Object::Texture(texture)) = texture else {
-            return;
-        };
-        let Size { width, height } = texture.desc.size;
-        self.cx.copy(&texture.raw, [0, 0, width, height], into, at);
-    }
-
-    /// Memory for a picture of this size that the system's compositor shows, as a texture of its own.
-    pub fn layer_memory(&self, [width, height]: [u32; 2]) -> Result<LayerMemory, String> {
+    /// Memory for pixels that the processor writes and frames only read, clear at first.
+    pub fn pixel_memory(&self, [width, height]: [u32; 2]) -> Result<LayerMemory, String> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
             MipLevels: 1,
             ArraySize: 1,
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
             },
             Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
-            MiscFlags: (D3D11_RESOURCE_MISC_SHARED.0 | D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0)
-                as u32,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             ..Default::default()
         };
         let made = self.cx.texture(&desc);
-        made.map(LayerMemory)
-            .map_err(|e| ffi::failure("layer memory", &e))
+        let made = LayerMemory(made.map_err(|e| ffi::failure("pixel memory", &e))?);
+        let clear = vec![0; width as usize * height as usize];
+        self.write_pixels(&made, [0, 0, width, height], &clear, width as usize);
+        Ok(made)
+    }
+
+    /// Writes a box of [`Self::pixel_memory`], for the frames from the next on. Each pixel is `0xAARRGGBB`,
+    /// and `row` of them are from the start of one row to that of the next.
+    pub fn write_pixels(&self, memory: &LayerMemory, edges: [u32; 4], pixels: &[u32], row: usize) {
+        let [left, top, right, bottom] = edges.map(|edge| edge as usize);
+        assert!(right - left <= row && (bottom - top - 1) * row + right - left <= pixels.len());
+        let bytes = ffi::bytes(pixels);
+        self.cx.write(&memory.0, edges, bytes, row as u32 * 4);
     }
 
     /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size, one level
-    /// and one sample, the format `Rgba8Unorm`, and no use but as an attachment that shaders may read.
+    /// and one sample, and the format `Rgba8Unorm`.
     pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
         self.layer_memory.insert(texture.index, memory.clone());
-    }
-
-    /// Gives a colour to the pixel at `at` of a texture of the compositor's.
-    pub fn fill_out(&self, [red, green, blue]: [u8; 3], into: &ID3D11Texture2D, at: [u32; 2]) {
-        self.cx.set_pixel(into, at, [red, green, blue, 255]);
-    }
-
-    /// Writes pixels, each `0xAARRGGBB`, to a texture of the compositor's from `at` on, as many as the box of
-    /// these edges has.
-    pub fn write_out(
-        &self,
-        [left, top, right, bottom]: [i32; 4],
-        pixels: &[u32],
-        into: &ID3D11Texture2D,
-        [x, y]: [u32; 2],
-    ) {
-        let (width, height) = ((right - left) as u32, (bottom - top) as u32);
-        assert_eq!(pixels.len(), width as usize * height as usize);
-        let edges = [x, y, x + width, y + height];
-        self.cx.write(into, edges, ffi::bytes(pixels), width * 4);
     }
 
     fn reply(&mut self, id: SubmissionId, body: ReplyBody) {
@@ -297,6 +279,9 @@ impl D3d11Device {
             }
         }
         self.reply(id, ReplyBody::Committed);
+        if frame.picture().is_some() {
+            self.reply(id, ReplyBody::Presentation(Presentation::NotReported));
+        }
         if let Some((what, e)) = failed {
             let reason = ffi::failure(what, &e);
             self.fault(id, reason.clone());
