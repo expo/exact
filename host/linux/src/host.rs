@@ -831,6 +831,12 @@ impl<
                             self.engine.deliver(&capability, Reply::Called(reply));
                         }
                     }
+                    #[cfg(feature = "app-code")]
+                    Mail::CalledTable(call, table) => {
+                        if let Some(capability) = self.asked.remove(&call) {
+                            self.engine.deliver(&capability, Reply::CalledTable(table));
+                        }
+                    }
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
                     #[cfg(all(test, not(feature = "services")))]

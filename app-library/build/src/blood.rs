@@ -41,8 +41,18 @@ pub fn find_blood(env: &[(&str, &str)]) -> Result<PathBuf, String> {
         if cand.components().count() > 1 && !cand.is_file() {
             continue;
         }
-        let Ok(out) = Command::new(&cand).arg("--version").output() else {
-            continue;
+        let out = {
+            let mut attempt = Command::new(&cand).arg("--version").output();
+            if let Err(ref e) = attempt {
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    attempt = Command::new(&cand).arg("--version").output();
+                }
+            }
+            let Ok(out) = attempt else {
+                continue;
+            };
+            out
         };
         if !out.status.success() {
             continue;
@@ -371,11 +381,11 @@ impl Package<'_> {
         };
 
         let mut cmd = Command::new(&blood);
-        cmd.current_dir(&pkg_dir)
+        cmd.current_dir(crate::c::msvc_path(&pkg_dir))
             .args(["build", "exact_app_blood", "--emit", emit_kind])
             .arg(if release { "--release" } else { "--dev" })
             .arg("-o")
-            .arg(&library)
+            .arg(crate::c::msvc_path(&library))
             .env("BLOOD_OFFLINE", "1");
 
         if is_wasm {

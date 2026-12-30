@@ -221,13 +221,13 @@ impl Package<'_> {
         deps: &ResolvedZigDeps,
         cache_dir: &Path,
     ) -> Command {
-        let sdk_root = self.root.join("app-library/zig/exact_app.zig");
+        let sdk_root = crate::c::msvc_path(&self.root.join("app-library/zig/exact_app.zig"));
         let mut cmd = Command::new(zig);
         cmd.arg(subcmd)
             .arg("--cache-dir")
-            .arg(cache_dir.join("local"))
+            .arg(crate::c::msvc_path(&cache_dir.join("local")))
             .arg("--global-cache-dir")
-            .arg(cache_dir.join("global"));
+            .arg(crate::c::msvc_path(&cache_dir.join("global")));
 
         let push_mod_flags = |c: &mut Command, with_user: bool| {
             c.args(["-target", ztarget, opt_flag]);
@@ -239,7 +239,7 @@ impl Package<'_> {
             }
             if with_user {
                 for inc in &cfg.includes {
-                    c.arg("-I").arg(inc);
+                    c.arg("-I").arg(crate::c::msvc_path(inc));
                 }
                 for flag in &cfg.flags {
                     c.arg(flag);
@@ -258,11 +258,14 @@ impl Package<'_> {
         }
         for src in &cfg.sources {
             if src.extension().and_then(|s| s.to_str()) != Some("zig") {
-                cmd.arg(src);
+                cmd.arg(crate::c::msvc_path(src));
             }
         }
         cmd.args(["--dep", "exact_app", "--dep", "exact_types", "--dep", "app"])
-            .arg(format!("-Mroot={}", entry_path.display()));
+            .arg(format!(
+                "-Mroot={}",
+                crate::c::msvc_path(entry_path).display()
+            ));
 
         // 2. `exact_app` = app-library/zig/exact_app.zig
         push_mod_flags(&mut cmd, false);
@@ -270,8 +273,10 @@ impl Package<'_> {
 
         // 3. `exact_types` = exact_types.zig
         push_mod_flags(&mut cmd, false);
-        cmd.args(["--dep", "exact_app"])
-            .arg(format!("-Mexact_types={}", types_path.display()));
+        cmd.args(["--dep", "exact_app"]).arg(format!(
+            "-Mexact_types={}",
+            crate::c::msvc_path(types_path).display()
+        ));
 
         // 4. `app` = app.zig
         push_mod_flags(&mut cmd, true);
@@ -279,12 +284,12 @@ impl Package<'_> {
         for (name, _) in &deps.named_modules {
             cmd.args(["--dep", name]);
         }
-        cmd.arg(format!("-Mapp={}", source.display()));
+        cmd.arg(format!("-Mapp={}", crate::c::msvc_path(source).display()));
 
         // 5. Named Zig modules from `code.zig.libraries`
         for (name, path) in &deps.named_modules {
             push_mod_flags(&mut cmd, true);
-            cmd.arg(format!("-M{name}={}", path.display()));
+            cmd.arg(format!("-M{name}={}", crate::c::msvc_path(path).display()));
         }
         cmd
     }
@@ -385,7 +390,10 @@ impl Package<'_> {
                 cmd.arg(arc);
             }
         }
-        cmd.arg(format!("-femit-bin={}", raw_out.display()));
+        cmd.arg(format!(
+            "-femit-bin={}",
+            crate::c::msvc_path(&raw_out).display()
+        ));
         run(cmd, "compile app.zig")?;
 
         if needs_repack {

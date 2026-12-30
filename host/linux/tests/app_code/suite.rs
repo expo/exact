@@ -656,11 +656,11 @@ fn run_lang_desktop_check(
         panic!("expected ordinary plan for {lang}");
     };
     let plans = contract::app_code_plans(app, Some(&plan), Some(contract_target)).unwrap();
-    let lib_path = work_root.join(format!("{lang}_{lib_name}"));
+    let lib_path = work_root.join(format!("lang_{lang}_{lib_name}"));
     build_shared(
         app,
         &workspace_root(),
-        &work_root.join(format!("build-{lang}")),
+        &work_root.join(format!("build-lang-{lang}")),
         build_host,
         exact_toolchain_api::TARGET,
         &manifest,
@@ -697,11 +697,12 @@ fn run_lang_desktop_check(
         &env,
         Some(&surface),
     )
-    .unwrap();
+    .unwrap_or_else(|e| panic!("{lang} compile_with_direct failed: {e}"));
 
     let app_code = AppCode::open_file(&lib_path, None, &plan, false)
         .unwrap_or_else(|e| panic!("{lang} desktop open_file failed: {e}"));
-    let carrier = ScriptWithAppCode::open(app_code, plan.clone(), ibc, ()).unwrap();
+    let carrier = ScriptWithAppCode::open(app_code, plan.clone(), ibc, ())
+        .unwrap_or_else(|e| panic!("{lang} ScriptWithAppCode::open failed: {e}"));
     let (tx, rx) = mpsc::channel();
     let mut host = Host::boot(plan, "/", carrier, (), (800, 600)).unwrap();
     host.wake_with(Box::new(move || {
