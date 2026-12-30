@@ -1,6 +1,8 @@
 //! The solvers' style of a box, shared with the boxes of its kind that are styled alike.
 use super::*;
 
+// A repeated row can evict its first style before the next row starts.
+// Keep a small group of styles between turns.
 pub(super) const KEPT_STYLES: usize = 8;
 const TURN_STYLES: usize = 48;
 
@@ -97,7 +99,6 @@ impl CoreLayoutDriver {
                 next
             }
         };
-        self.update_button_registration(key, kind, &next);
         self.set_solver_style(key, next);
         Ok(true)
     }

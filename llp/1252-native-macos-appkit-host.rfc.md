@@ -181,6 +181,22 @@ An empty select is disabled. The label names both the pop-up and its submenu.
 `mail::header_select_in_the_window_toolbar` checks both controls, a refused
 pick and an external write with each session owner.
 
+A named row of action buttons in a route header occupies one
+[`NSToolbarItemGroup`](https://developer.apple.com/documentation/appkit/nstoolbaritemgroup).
+AppKit switches between momentary segments and a menu as space changes.
+With `toolbarPlacement="menu"` it always shows the menu. The overflow
+submenu uses the same button targets, symbols and enabled states. The
+group takes the highest visibility priority of its members. Disable it when
+every button is disabled. Use the button title as the default tooltip.
+Anchor a popover to the group that contains its button. The group has no
+button view, so its share picker opens at the trailing edge of the toolbar.
+
+A link, a context menu or a visible spinner keeps the buttons separate.
+A compact menu cannot show a spinner or a button’s context menu, so
+`exact check macos` refuses both combinations. `mail::bar::named_header_actions`
+checks the spinner and both anchors, presses Reset in all three forms and
+checks that an old menu cannot press it.
+
 A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
 directly under its root. Give each button a distinct literal `id` and a `press`
 handler. In a shared view use

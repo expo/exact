@@ -457,11 +457,12 @@ fn compile_loaded_once(
         let (manifest, file, errors, bytes) = Manifest::inspect(app_root);
         if !errors.is_empty() {
             let mut failures = invalid_manifest(Manifest::error_message(&errors), path);
-            if errors
+            // The message holds every error, and the first with a value in the file gives the place.
+            let mut spans = errors
                 .iter()
-                .any(|e| e.pointer == Manifest::ANDROID_MINIMUM)
-            {
-                failures[0].span = Manifest::android_minimum_span(&bytes).unwrap_or_default();
+                .filter_map(|e| Manifest::span_of(&bytes, &e.pointer));
+            if let Some(span) = spans.next() {
+                failures[0].span = span;
                 failures[0].file = Some(file.into_boxed_path());
             }
             return Err(failures);

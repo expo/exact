@@ -74,10 +74,6 @@ use text_edit::{DriverText, TextEdit};
 pub use text_root::driver_text_root;
 use undo::{DriverUndo, UndoLog};
 
-// A repeated row can evict its first style before the next row starts.
-// Keep a small group of styles between turns.
-type ButtonMap = Rc<RefCell<HashMap<NodeKey, (bool, Solver)>>>;
-
 #[derive(Clone)]
 struct NodeMeta {
     key: Option<NodeKey>,
@@ -122,7 +118,6 @@ pub struct CoreLayoutDriver {
     /// The boxes whose containing block is not their parent: the frame of each is
     /// re-read when a box moves, because a box between the two may have.
     abs_nodes: BTreeSet<SlotId>,
-    buttons: Option<ButtonMap>,
     measurer: Rc<RefCell<TextSource>>,
     asked: Rc<leaf::Asked>,
     txn_active: bool,
@@ -382,13 +377,9 @@ impl CoreLayoutDriver {
                 old,
                 root_at,
                 was_abs,
-                old_button,
             } => {
                 if let Some(k) = old.key {
                     self.key_to_slot.insert(k, slot);
-                    if let (Some(b), Some(entry)) = (&self.buttons, old_button) {
-                        b.borrow_mut().insert(k, entry);
-                    }
                 }
                 self.nodes.insert(slot_key(slot), old);
                 if let Some(at) = root_at.filter(|_| !self.roots.contains(&slot)) {
@@ -438,16 +429,6 @@ impl CoreLayoutDriver {
             DriverUndo::Keyed(key) => {
                 self.key_to_slot.remove(&key);
             }
-            DriverUndo::ButtonChanged { key, old } => {
-                if let Some(b) = &self.buttons {
-                    let mut m = b.borrow_mut();
-                    if let Some(v) = old {
-                        m.insert(key, v);
-                    } else {
-                        m.remove(&key);
-                    }
-                }
-            }
         }
     }
 
@@ -457,7 +438,7 @@ impl CoreLayoutDriver {
         self.job.drain_releases(32);
     }
 
-    fn new(registry: SolverRegistry, buttons: Option<ButtonMap>) -> Self {
+    fn new(registry: SolverRegistry) -> Self {
         Self {
             job: DriverJob(Some(LayoutReleases::default().into_job(
                 1,
@@ -470,7 +451,6 @@ impl CoreLayoutDriver {
             roots: Vec::new(),
             top_layer: Vec::new(),
             abs_nodes: BTreeSet::new(),
-            buttons,
             measurer: Rc::new(RefCell::new(TextSource::default())),
             asked: Rc::default(),
             txn_active: false,
@@ -547,9 +527,6 @@ impl CoreLayoutDriver {
         } else {
             self.sync_inline_text(key, kind, style, text);
         }
-        if kind == LayoutKind::ButtonBox {
-            self.update_button_registration(key, kind, &box_style);
-        }
         Ok((key, viewport, shared))
     }
 
@@ -570,13 +547,6 @@ impl CoreLayoutDriver {
         self.text_saved.reclaim(self.job.arena());
         self.undo.settle();
         self.poll_releases();
-        if let Some(buttons) = &self.buttons {
-            let mut map = buttons.borrow_mut();
-            if map.capacity() > 64 && map.len() * 4 <= map.capacity() {
-                let target = map.len().max(32);
-                map.shrink_to(target);
-            }
-        }
     }
 }
 
@@ -937,7 +907,6 @@ impl LayoutDriver for CoreLayoutDriver {
             restyled.inspect_err(|&fault| self.refused_style = Some((id, fault)))?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared.clone();
         system_spacing! { self.mark_spacing(id); }
-        self.update_button_registration(key, kind, &box_style);
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
         let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
@@ -1066,7 +1035,6 @@ impl LayoutDriver for CoreLayoutDriver {
             self.reparent_modal(id, key, old_kind, kind)?;
         }
         let (_, box_style) = self.styled_for(id, kind, &style)?;
-        self.update_button_registration(key, kind, &box_style);
         self.set_solver_style(key, box_style);
         self.clear_inline_on_kind(id, key, kind, &style);
         if self.uses_measured_leaf(kind, &style) {

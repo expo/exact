@@ -1,5 +1,5 @@
-//! Parity and transactional rollback tests for `try_patch_prev_grid` across
-//! Sparse (`auto` + `fr` + fixed columns) and Dense (`span 2`) grids.
+//! An edited grid is laid out as a fresh one, and a rollback restores it: sparse (`auto`, `fr` and
+//! fixed columns) and dense (`span 2`).
 use super::*;
 
 type Snapshot = (
@@ -94,7 +94,7 @@ fn build_sparse_grid(margin_bottom_on_15: f32) -> (SimpleTree, NodeKey, Vec<Node
 }
 
 #[test]
-fn sparse_grid_row_height_and_auto_col_patch_matches_fresh_and_rolls_back() {
+fn sparse_grid_row_height_and_auto_col_edit_matches_fresh_and_rolls_back() {
     let (tree, root, cells) = build_sparse_grid(0.);
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
     job.begin_txn();
@@ -118,7 +118,7 @@ fn sparse_grid_row_height_and_auto_col_patch_matches_fresh_and_rolls_back() {
     let grown_snap = layout_snapshot(&job, grown_id);
     assert_eq!(
         grown_snap, fresh_grown,
-        "sparse grid margin growth patch must match fresh layout bit-for-bit"
+        "sparse grid margin growth must match fresh layout bit-for-bit"
     );
     assert!(grown_snap.0.height > base_snap.0.height);
 
@@ -127,7 +127,7 @@ fn sparse_grid_row_height_and_auto_col_patch_matches_fresh_and_rolls_back() {
     let restored_id = job.accepted_fragment(root).unwrap();
     assert_eq!(layout_snapshot(&job, restored_id), base_snap);
 
-    // Commit growth, then shrink row height back (`dy < 0`).
+    // Commit growth, then shrink row height back.
     job.begin_txn();
     job.txn_set_style(target, grown_style);
     let _ = revalidate_grid(&mut job, root, 900);
@@ -141,7 +141,7 @@ fn sparse_grid_row_height_and_auto_col_patch_matches_fresh_and_rolls_back() {
     assert_eq!(
         layout_snapshot(&job, shrunk_id),
         base_snap,
-        "sparse grid row shrink patch (`dy < 0`) must match fresh layout bit-for-bit"
+        "sparse grid row shrink must match fresh layout bit-for-bit"
     );
     while !job.commit_txn(&mut Budget::new(64)) {}
 }
@@ -236,7 +236,7 @@ fn dense_grid_in_place_card_edit_matches_fresh_and_rolls_back() {
     assert_eq!(
         layout_snapshot(&job, patched_id),
         fresh_edited,
-        "dense grid in-place card patch must match fresh layout bit-for-bit"
+        "dense grid card edit must match fresh layout bit-for-bit"
     );
 
     while job.rollback_txn(&mut Budget::new(64)).is_none() {}
@@ -296,7 +296,7 @@ fn pooled_grid_frame_resets_repeated_for_intrinsic_for_sibling_auto_fill_grids()
 }
 
 #[test]
-fn grid_patcher_rejects_container_gap_and_justify_items_edits_with_last_child_edit() {
+fn container_gap_and_justify_items_edits_with_a_last_child_edit_match_fresh() {
     use core::pin::pin;
 
     let build = |row_gap: f32, justify: GridAlignment, last_pad: f32| {

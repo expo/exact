@@ -72,7 +72,6 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         "share-files/ShareCopies.swift",
         "share-files/ActivityFile.swift",
         "clipboard/MountedPicture.swift",
-        "swift/Share.swift",
         "share-outcome/ShareAnswer.swift",
         "share-outcome/ActivityResult.swift",
         "excerpt/Excerpt.swift",
@@ -102,7 +101,8 @@ import Foundation
 import UIKit
 
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
-enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
+enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4, site = 5 }
+struct ExactSceneSite { var grouped_edges: UInt32 }
 struct ExactScenePaint {
   var background_light: UInt32 = 0
   var background_dark: UInt32 = 0
@@ -143,6 +143,7 @@ final class Snapshot {
   var order: [UInt32] { all }
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
+  var reportScale: UInt32 = 2
   var sizes: [UInt32: (Float, Float)] = [:]
   var childIDs: [UInt32: [UInt32]] = [:]
   func children(_ id: UInt32) -> [UInt32] { childIDs[id] ?? [] }
@@ -160,6 +161,7 @@ final class Snapshot {
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .site: return id == 81 ? ExactSceneSite(grouped_edges: reportScale << 14) as? T : nil
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
     case .invocation, .paint: return nil
@@ -383,6 +385,7 @@ struct DialogPopoverAnchorMain {
       try! checkFiles(in: host)
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
+      checkTemplate(in: host)
       checkBox(in: host)
       host.views[77] = nil
       host.views[78] = nil
