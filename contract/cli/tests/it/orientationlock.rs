@@ -6,6 +6,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::PropId;
 use exact_plan::Value;
 
@@ -66,13 +67,8 @@ fn a_literal_outside_the_words_is_refused_and_other_names_point_here() {
 
 /// An app directory with `app.json` (its `orientation`, if any) and
 /// `app.contract`, compiled by path as a host's bake compiles it.
-fn bake(name: &str, orientation: Option<&str>, src: &str) -> Result<(), String> {
-    let dir = std::env::temp_dir().join(format!(
-        "exact-orientationlock-{name}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn bake(orientation: Option<&str>, src: &str) -> Result<(), String> {
+    let dir = Folder::new();
     let orientation = orientation.map_or(String::new(), |o| format!(",\"orientation\":\"{o}\""));
     std::fs::write(
         dir.join("app.json"),
@@ -83,7 +79,6 @@ fn bake(name: &str, orientation: Option<&str>, src: &str) -> Result<(), String> 
     .unwrap();
     std::fs::write(dir.join("app.contract"), src).unwrap();
     let result = contract::compile_path(&dir.join("app.contract"));
-    let _ = std::fs::remove_dir_all(&dir);
     result
         .map(|_| ())
         .map_err(|e| format!("[{}] {}", e.id, e.message))
@@ -93,7 +88,7 @@ fn bake(name: &str, orientation: Option<&str>, src: &str) -> Result<(), String> 
 fn the_bake_refuses_a_type_the_manifest_leaves_no_room_for() {
     let lock =
         |word: &str| format!("component App\n  view\n    column orientationlock=\"{word}\"\n");
-    let error = bake("outside", Some("portrait"), &lock("landscape")).unwrap_err();
+    let error = bake(Some("portrait"), &lock("landscape")).unwrap_err();
     assert!(
         error.starts_with("[orientationlock-outside-manifest]")
             && error.contains("\"orientation\": \"portrait\"")
@@ -112,16 +107,12 @@ fn the_bake_refuses_a_type_the_manifest_leaves_no_room_for() {
         (Some("natural"), "landscape"),
         (None, "portrait-secondary"),
     ] {
-        assert_eq!(
-            bake("inside", manifest, &lock(word)),
-            Ok(()),
-            "{manifest:?} {word}"
-        );
+        assert_eq!(bake(manifest, &lock(word)), Ok(()), "{manifest:?} {word}");
     }
     // A computed value is the host's to bound.
     let computed =
         "component App\n  state w = \"landscape\"\n  view\n    column orientationlock=w\n";
-    assert_eq!(bake("computed", Some("portrait"), computed), Ok(()));
+    assert_eq!(bake(Some("portrait"), computed), Ok(()));
 }
 
 #[test]
@@ -131,7 +122,7 @@ fn the_bake_refuses_a_lock_inside_a_dialog_or_popover() {
         ("computed", "component App\n  state w = \"landscape\"\n  view\n    column\n      dialog id=\"d\"\n        column orientationlock=w\n"),
         ("popover", "component App\n  view\n    column\n      column id=\"p\" popover=\"auto\"\n        text \"x\" orientationlock=\"portrait\"\n"),
     ] {
-        let error = bake(name, None, src).unwrap_err();
+        let error = bake(None, src).unwrap_err();
         assert!(error.starts_with("[orientationlock-in-top-layer]"), "{name}: {error}");
         let error = contract::compile(src).unwrap_err().to_string();
         assert!(error.contains("orientationlock-in-top-layer"), "{name} (text): {error}");

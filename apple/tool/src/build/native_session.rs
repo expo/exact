@@ -521,6 +521,7 @@ impl Host {
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
                 (super::hover_look::pointer(plan), "exact_hover_pointer"),
+                (selection::focus_look(plan), "exact_focus_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
@@ -678,10 +679,15 @@ impl Host {
                 super::swift_link::link_label_layout(files);
             }
         }
-        if exact_core_plan::hover_looks(plan) {
-            super::hover_look::emit(false, header, swift);
-            files.swift(true, "hover/HoverLook");
-        }
+        super::hover_look::emit_uikit(
+            exact_core_plan::hover_looks(plan),
+            selection::focus_look(plan),
+            false,
+            hooks.scene_content,
+            files,
+            header,
+            swift,
+        );
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");

@@ -82,6 +82,8 @@ pub(super) struct Control {
     pub document: Option<Box<reader::Packet>>,
     #[cfg(feature = "surfaces")]
     pub drawn: Option<Box<surface::Packet>>,
+    #[cfg(feature = "videos")]
+    pub video: Option<Box<video::Packet>>,
     #[cfg(feature = "showcase")]
     pub region: Option<Box<regions::Packet>>,
     pub port: Option<Port>,
@@ -224,6 +226,8 @@ pub(super) struct Frame {
     pub fill: Option<bool>,
     #[cfg(feature = "reader")]
     pub asks: Vec<(u32, crate::host::asks::Ask)>,
+    #[cfg(feature = "videos")]
+    pub seeks: Vec<(u32, f64)>,
     /// Such a frame carries nothing else.
     #[cfg(feature = "surfaces")]
     pub drawn: Vec<surface::Pass>,
@@ -287,6 +291,8 @@ pub(super) struct Channels {
     pub streams: String,
     pub settings: Option<settings::Store>,
     pub seen: appearance::Seen,
+    /// Where to ask how the display is turned. A window without GTK takes no app that reads it.
+    pub turns: Option<turn::Door>,
     pub entry: LaunchUrl,
     #[cfg(feature = "commands")]
     pub commands: bool,
@@ -297,6 +303,18 @@ pub(super) struct Channels {
     pub frames: UnboundedSender<Result<Frame, String>>,
 }
 
+impl Channels {
+    /// Follow the turns of the display for an app whose plan reads them, and only then connect to
+    /// its server. Call this before the first page opens, so that its first requests know the turn.
+    pub fn follow_turns(&mut self, plan: &exact_plan::Plan) {
+        if exact_core_plan::plan_reads_orientation(plan) {
+            if let Some(door) = self.turns.take() {
+                self.seen.turn = door.follow();
+            }
+        }
+    }
+}
+
 mod start;
 pub(super) use start::work;
 #[cfg(feature = "facts")]
@@ -305,8 +323,10 @@ pub(super) use start::work_session;
 #[cfg(feature = "signed-live")]
 use updates::live::{Control as DeliveryControl, Event as Update, Step};
 
-/// A frame reads the whole page, so pictures that come within so many milliseconds share one.
+/// A frame reads the whole page, so pictures that come within so many milliseconds share one, and
+/// those that are far from what shows wait longer for others.
 const TOGETHER: f64 = 100.;
+const FAR: f64 = 1000.;
 
 pub(super) fn drive<const MOTION: bool, B: Backend>(
     mut host: B,
@@ -323,6 +343,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(not(feature = "uniform"))]
             scale: _,
         whole,
+        turns: _,
         drain_on_close,
         #[cfg(feature = "event-streams")]
             streams: _,
@@ -401,6 +422,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut queued = std::collections::VecDeque::new();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
+        #[cfg(feature = "videos")]
+        let mut seeks = Vec::new();
         #[cfg(feature = "surfaces")]
         let mut drawn = surface::Told::default();
         let mut hold = None;
@@ -408,8 +431,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut previous = None;
         let mut activated = false;
         let mut changed = false;
-        // Whether pictures came that no frame shows, and when the next frame for some of them is due.
-        let mut pictures = (false, 0.);
+        // When the pictures that came are due at the latest, and when the last frame was.
+        let mut pictures = (None::<f64>, 0.);
+        let mut moved = std::collections::HashSet::new();
         #[cfg(feature = "commands")]
         let mut epoch = ticket.epoch();
         let mut draining = false;
@@ -541,7 +565,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     match account::wait(&events, &frames, host, clock()) {
                         Action::End => break,
-                        action @ (Action::Appearance(_) | Action::Screen(_)) => seen.hear(&action),
+                        action
+                        @ (Action::Appearance(_) | Action::Screen(_) | Action::Turned(_)) => {
+                            seen.hear(&action)
+                        }
                         Action::Image(url, serial, image) => cache.finish(url, serial, image),
                         action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
@@ -576,6 +603,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if step != Step::None {
                 changed = true;
                 if step == Step::Replace {
+                    // An update can bring the first read of the orientation.
+                    let now = host.surface().engine.viewport_sample().preferences;
+                    seen.turn = now & exact_plan::orientation::SCREEN;
                     #[cfg(feature = "tray")]
                     icons.retire();
                     detailed = None;
@@ -592,7 +622,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             let palette = appearance::resolve(host.surface().engine.app_scheme(), seen.system);
-            if can_stage && pictures.0 && (!cache.loads() || clock() >= pictures.1) {
+            let due = |at| !cache.loads() || clock() >= at;
+            if can_stage && pictures.0.is_some_and(due) {
                 changed = true;
             }
             let ground = if can_stage {
@@ -616,6 +647,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             {
                 asks.extend(host.take_asks());
                 changed |= !asks.is_empty();
+            }
+            #[cfg(feature = "videos")]
+            {
+                seeks.extend(host.take_seeks());
+                changed |= !seeks.is_empty();
             }
             let surface = host.surface();
             let scope = (
@@ -667,7 +703,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             {
                 last_positions = positions;
                 changed = false;
-                pictures = (false, clock() + TOGETHER);
+                pictures = (None, clock());
                 let scene = surface.view.snapshot;
                 let (rows, vectors) = surface
                     .media
@@ -869,6 +905,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     },
                     #[cfg(feature = "reader")]
                     asks: std::mem::take(&mut asks),
+                    #[cfg(feature = "videos")]
+                    seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
                     parts,
@@ -938,7 +976,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             } else if draining {
                 break;
             } else if let Some(deadline) = {
-                let shows = (pictures.0 && pending.is_none()).then_some(pictures.1);
+                let shows = pictures.0.filter(|_| pending.is_none());
                 host.deadline().into_iter().chain(shows).reduce(f64::min)
             } {
                 match events.recv_timeout(Duration::from_secs_f64(
@@ -964,6 +1002,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             else {
                 return Ok(());
             };
+            let scrolls = match &action {
+                Action::Scrolled(t) | Action::Scroll(t, _) | Action::Window(t, _) => {
+                    moved.insert((t.node, t.generation));
+                    true
+                }
+                action => matches!(action, Action::Page(_)),
+            };
+            if scrolls {
+                pictures.0 = pictures.0.map(|due| due.min(pictures.1 + TOGETHER));
+            }
             // The worker must not wait on the frame clock. Hold only inputs that
             // might refer to the incoming frame until the display confirms it.
             match action {
@@ -1006,6 +1054,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "surfaces")]
                 Action::Drawn(_) => {
+                    host.input(action)?;
+                    continue;
+                }
+                #[cfg(feature = "videos")]
+                Action::Played(_) => {
                     host.input(action)?;
                     continue;
                 }
@@ -1060,7 +1113,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                action @ (Action::Appearance(_) | Action::Screen(_) | Action::Page(_)) => {
+                action @ (Action::Appearance(_)
+                | Action::Screen(_)
+                | Action::Turned(_)
+                | Action::Page(_)) => {
                     seen.hear(&action);
                     continue;
                 }
@@ -1084,13 +1140,23 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
+                Action::Scrolled(_) => continue,
                 Action::Image(url, serial, image) => {
+                    let soon = pictures.1 + TOGETHER;
+                    if pictures.0.is_none_or(|due| due > soon) {
+                        let surface = host.surface();
+                        let rows = surface.media.map_or(&[][..], |media| &media.images);
+                        let scene = surface.view.snapshot;
+                        let mut rows = rows.iter().filter(|row| cache.uses(scene, row, &url));
+                        let near =
+                            rows.any(|row| intersect::near(&surface, row, seen.page, &moved));
+                        pictures.0 = Some(if near { soon } else { pictures.1 + FAR });
+                    }
                     cache.finish(url, serial, image);
                     let surface = host.surface();
                     if let Some(media) = surface.media {
                         cache.load(host.provider(), surface.view.snapshot, &media.images);
                     }
-                    pictures.0 = true;
                     continue;
                 }
                 _ if pending.is_some() && !draining && !flushing => {

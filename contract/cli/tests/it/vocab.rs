@@ -1,6 +1,7 @@
 //! LLP 1086 D3: `contract vocab` lists what the compiler admits, from its
 //! own lookups, and refuses a name as the compiler would.
 
+use crate::folder::Folder;
 use serde_json::Value;
 use std::process::{Command, Output};
 
@@ -810,8 +811,7 @@ fn every_content_part_ends_with_one_working_call() {
         .map(|name| name.trim_end_matches(':').trim_end_matches('{').trim())
         .collect();
     assert_eq!(parts.len(), 10, "{parts:?}");
-    let dir = std::env::temp_dir().join(format!("exact-parts-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let mut failures = Vec::new();
     for part in &parts {
@@ -883,7 +883,6 @@ fn every_content_part_ends_with_one_working_call() {
                 .map(|w| format!("{part}: warning [{}] {}", w.id, w.message)),
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
@@ -1004,8 +1003,7 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
             names.push(n);
         }
     }
-    let dir = std::env::temp_dir().join(format!("exact-concepts-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     let mut failures = Vec::new();
     for name in [
@@ -1064,7 +1062,6 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
@@ -1113,7 +1110,7 @@ fn transform_vocab_names_the_functions_and_the_individual_properties() {
             "at most 8 2D functions",
             "`skewX`",
             "translate=\"0px 25px\"",
-            "The web, iOS, macOS and Linux draw",
+            "The web, iOS, macOS, Android canvas boxes and Linux draw",
         ] {
             assert!(note.contains(expected), "{expected}: {note}");
         }

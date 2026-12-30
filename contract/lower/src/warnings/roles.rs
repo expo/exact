@@ -208,7 +208,8 @@ pub(super) fn keys(
 
 /// UIKit supplies grid keys and admits a toolbar only in a native bar.
 pub(crate) fn unsupplied(view: &[Node], target: Option<&str>) -> Vec<LowerError> {
-    let Some(host) = target.filter(|host| !matches!(*host, "web" | "macos" | "linux" | "ios"))
+    let Some(host) =
+        target.filter(|host| !matches!(*host, "web" | "macos" | "linux" | "ios" | "android"))
     else {
         return Vec::new();
     };
@@ -226,9 +227,9 @@ pub(crate) fn unsupplied(view: &[Node], target: Option<&str>) -> Vec<LowerError>
             return;
         }
         let hosts = if role == "grid" {
-            "the web, macOS, Linux and iOS"
+            "the web, macOS, Linux, Android and iOS"
         } else {
-            "the web, macOS and Linux"
+            "the web, macOS, Linux and Android"
         };
         let host_word = host;
         let host = crate::control_roles::host_name(host);

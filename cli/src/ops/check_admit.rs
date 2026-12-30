@@ -207,102 +207,96 @@ pub(super) fn linux_findings(
     let message: &str = refusals;
     use exact_linux_api as linux;
     let plan = ctx.plan;
-    let has_video = exact_core_link::plan_uses_video(plan);
-    let mut video = linux::VIDEO_REFUSAL.to_owned();
-    if message != video {
-        let windows = [
-            linux::window_links(plan),
-            linux::providers::links(plan),
-            linux::account::links(plan),
-        ];
-        let closed = windows.map(|links| linux::without_browser(plan, links));
-        let links = windows
+    let windows = [
+        linux::window_links(plan),
+        linux::providers::links(plan),
+        linux::account::links(plan),
+    ];
+    let closed = windows.map(|links| linux::without_browser(plan, links));
+    let links = windows
+        .into_iter()
+        .chain(closed)
+        .chain([linux::delivery::live_links()]);
+    let Some((missing, mut sites)) = links.into_iter().find_map(|links| {
+        let mut sites = Sites::new();
+        let missing = links
+            .admit_with_sites(plan, |id, key| {
+                sites.entry(key.to_owned()).or_default().insert(id);
+            })
+            .ok()?
+            .missing;
+        (!missing.is_empty() && linux::unsupported(&missing) == message).then_some((missing, sites))
+    }) else {
+        return push_placed(ctx, refusals, findings);
+    };
+    if let Some(drops) = sites.get_mut(DROP_ACCEPT) {
+        // Admission names the `drop` handler, and the repair is for the attribute beside it.
+        *drops = std::mem::take(drops)
             .into_iter()
-            .chain(closed)
-            .chain([linux::delivery::live_links()]);
-        let Some((mut missing, mut sites)) = links.into_iter().find_map(|links| {
-            let mut sites = Sites::new();
-            let missing = links
-                .admit_with_sites(plan, |id, key| {
-                    sites.entry(key.to_owned()).or_default().insert(id);
-                })
-                .ok()?
-                .missing;
-            (!missing.is_empty() && linux::unsupported(plan, &missing) == message)
-                .then_some((missing, sites))
-        }) else {
-            let placed = refusals.list().iter().filter(|r| !r.sites.is_empty());
-            let before = findings.len();
-            findings.extend(placed.map(|refusal| {
-                let ranges = mapped_ranges(ctx, &refusal.sites);
-                host_finding(
-                    refusal.message.clone(),
-                    shared_key(ctx.plan, &refusal.sites),
-                    None,
-                    ranges,
-                )
-            }));
-            return findings.len() > before;
-        };
-        if let Some(drops) = sites.get_mut(DROP_ACCEPT) {
-            // Admission names the `drop` handler, and the repair is for the attribute beside it.
-            *drops = std::mem::take(drops)
-                .into_iter()
-                .map(|site| {
-                    let AdmissionSite::Handler(node, _) = site else {
-                        return site;
-                    };
-                    let mut bindings = plan.node(node).bindings.iter();
-                    bindings
-                        .find(|&id| plan.binding(id).is_prop(exact_schema::PropId::DropAccept))
-                        .map_or(site, |id| AdmissionSite::NodeBinding(node, id))
-                })
-                .collect();
-        }
-        if has_video {
-            // The player and its picture-in-picture controls have one repair.
-            let controls = missing
-                .extract_if(.., |key, _| picture_in_picture(key))
-                .map(|(key, _)| key)
-                .collect::<Vec<_>>();
-            if !controls.is_empty() {
-                video.push_str(&format!(" Remove {} with the player.", controls.join(", ")));
-            }
-        }
-        push_admission_missing(
-            ctx,
-            &missing,
-            &sites,
-            |key, _, _| {
-                let remove = || format!("Remove `{key}` from the Linux entry.");
-                if key == "value.style.fit" {
-                    return Some(LINUX_TEXT_FIT_REPAIR.into());
-                }
-                if key == "command.hideWindow" {
-                    return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
-                }
-                if key == "command.openURL" {
-                    return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
-                }
-                if key == DROP_ACCEPT {
-                    return Some(linux::DROP_REPAIR.into());
-                }
-                binding_repair(key).is_none().then(remove)
-            },
-            findings,
-        );
-        if !has_video {
-            return true;
-        }
+            .map(|site| {
+                let AdmissionSite::Handler(node, _) = site else {
+                    return site;
+                };
+                let mut bindings = plan.node(node).bindings.iter();
+                bindings
+                    .find(|&id| plan.binding(id).is_prop(exact_schema::PropId::DropAccept))
+                    .map_or(site, |id| AdmissionSite::NodeBinding(node, id))
+            })
+            .collect();
     }
-    let key = "node.video";
-    findings.push(host_finding(
-        video,
-        Some(key.into()),
-        Some("Omit the player and its controls from the Linux entry.".into()),
-        refusal_ranges(ctx, Some(key), &BTreeSet::new()),
-    ));
+    push_admission_missing(
+        ctx,
+        &missing,
+        &sites,
+        |key, _, _| {
+            let remove = || format!("Remove `{key}` from the Linux entry.");
+            if key == "value.style.fit" {
+                return Some(LINUX_TEXT_FIT_REPAIR.into());
+            }
+            if key == "command.hideWindow" {
+                return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+            }
+            if key == "command.openURL" {
+                return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
+            }
+            if key == DROP_ACCEPT {
+                return Some(linux::DROP_REPAIR.into());
+            }
+            if key == linux::videos::CONTROLS {
+                return Some(linux::videos::CONTROLS_REPAIR.into());
+            }
+            binding_repair(key).is_none().then(remove)
+        },
+        findings,
+    );
+    // The app was refused before anyone looked at its videos.
+    push_placed(ctx, &linux::videos::refusals(plan), findings);
     true
+}
+
+/// Reports the refusals that name their places, and answers whether there is one.
+fn push_placed(
+    ctx: &AdmissionContext<'_>,
+    refusals: &exact_linux_api::Refusals,
+    findings: &mut Vec<Diagnostic>,
+) -> bool {
+    let placed = refusals.list().iter().filter(|r| !r.sites.is_empty());
+    let before = findings.len();
+    findings.extend(placed.map(|refusal| {
+        let video = |site: &AdmissionSite| match site {
+            AdmissionSite::Node(id) => {
+                ctx.plan.node(*id).node_type == exact_schema::NodeType::Video as u8
+            }
+            _ => false,
+        };
+        let key = match refusal.sites.iter().all(video) {
+            true => Some("node.video".into()),
+            false => shared_key(ctx.plan, &refusal.sites),
+        };
+        let ranges = mapped_ranges(ctx, &refusal.sites);
+        host_finding(refusal.message.clone(), key, None, ranges)
+    }));
+    findings.len() > before
 }
 
 /// The property or style that all the sites bind. The sides of a shorthand have no common key.
@@ -455,7 +449,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style-binding.control-inheritance" => "Give this control a fixed `appearance`.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         exact_core_plan::presentation::SWIPE_HAPTIC => "Omit `haptic` or write `haptic=none`. A swipe on this host plays no cue.",
-        "prop.decorations" => "Omit `decorations` on this host. The web and standalone iOS and macOS apps can highlight `text` and plain fields. Android supports plain fields.",
+        "prop.decorations" => "Omit `decorations` on this host. The web and standalone iOS and macOS apps can highlight `text` and plain fields. Android and Linux support plain fields.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS, macOS or the web.",
         "node.Audio" => "Use audio on the web, on Android or in a standalone iOS or macOS app. Omit controls on native hosts. On Android, omit the event handlers that this check refuses.",
         "timers.tolerance_ms" => "No host groups timers yet. Remove `tolerance=`, and the timer runs at its deadline.",

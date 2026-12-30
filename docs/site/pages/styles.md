@@ -580,11 +580,17 @@ component App:
       text "Cut"
 ```
 
-With the default renderer, all five hosts in the table below draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
+With the default renderer, all five hosts in the table below draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). The web and iPadOS draw the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
 
 On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
 
-On macOS, press Tab or Shift-Tab to move to a custom button or focusable tile. Each property in the box’s `:focus-visible` block overrides the same property in `:hover`. Enable Keyboard Navigation in System Settings or set `host.macos.keyboardNavigation` to `true` to include ordinary buttons. The focus style disappears while another window has the keyboard. Pressing any mouse button in the window clears the look even when the control keeps focus. While you hold the button down, `:active` overrides `:hover`. The background takes the same colours as `:hover`. This button turns blue under the pointer and gold on keyboard focus.
+On an iPad with a hardware keyboard or on a Mac, press Tab or Shift-Tab to move to a custom button or focusable tile. Each property in the box’s `:focus-visible` block overrides the same property in `:hover`. On macOS, enable Keyboard Navigation in System Settings or set `host.macos.keyboardNavigation` to `true` to include ordinary buttons. The focus style disappears while another window has the keyboard. Pressing any mouse button in the window clears the look even when the control keeps focus. While you hold the button down, `:active` overrides `:hover`.
+
+On iPad, a touch anywhere in the window clears the keyboard style. If the control becomes hidden, disabled or inert, the next control keeps its resting style until you navigate with the keyboard again. For a focus background, use a literal colour or a `light-dark()` pair.
+
+On iPad, leave out `outline` to keep the system ring. With `outline="2px solid"`, the line uses the card’s text colour (`currentcolor`) and follows its corners even with `overflow="hidden"`. You can also specify a literal colour, a `light-dark()` pair or `AccentColor` to follow the control’s tint. Set `outline-offset=4` to leave a four-pixel gap. To size the line with the text, use `outline-style="solid"` with `outline-width="0.2em"` and `outline-offset="0.2em"`. Use `rem` for the root font size. Use `outline="none"` only if the control has another clear focus indicator.
+
+This button turns blue under the pointer and gold on keyboard focus. On iPad it also draws a two-pixel outline in the accent colour.
 
 ```contract
 component App:
@@ -598,6 +604,7 @@ component App:
         background-color="light-dark(#9ac6ff, #264160)"
       :focus-visible:
         background-color="light-dark(#facc15, #854d0e)"
+        outline="2px solid AccentColor"
         scale=1.02
       text "Open card"
 ```
@@ -615,9 +622,10 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 | `:hover` with `color` or `border-color` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:hover` with `#name:`, a child's rows | Yes | Not yet | Not yet | Yes | Yes |
-| `:focus-visible` with `background-color`, `opacity` or `scale` | Yes | Not yet | Yes, with the same colour limits as `:hover` | Not yet | Yes |
+| `:focus-visible` with `background-color`, `opacity` or `scale` | Yes | Yes, with a literal colour or `light-dark()` | Yes, with the same colour limits as `:hover` | Not yet | Yes |
 | `:focus-visible` with `color`, `border-color` or `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
-| `:focus-visible` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
+| `:focus-visible` with `outline` | Yes | Solid or `none` | Not yet | Not yet | Not yet |
+| `:focus-visible` with `box-shadow` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:active` with `background-color` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
@@ -1296,7 +1304,7 @@ iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position=
 | `titlebar-area-x`, `-y`, `-width`, `-height` | The title bar's area beside the window's controls. |
 | `-exact-display-corner-radius` | The largest corner radius of the display. See [below](#follow-the-corners-of-the-display). |
 
-An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
+An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area. With `cover`, the page and [a dialog with a background of its own](interactions.md#dialogs-menus-and-sheets) start at the edges of the window.
 
 Do not add `keyboardHeight` to an iOS or Android page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. On iOS only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
 

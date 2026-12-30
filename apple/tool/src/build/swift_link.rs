@@ -164,7 +164,8 @@ impl swift_hooks::SwiftHooks {
             || self.transform
             || self.gestures
             || exact_core_plan::shared_elements(plan)
-            || selection::appearance(plan);
+            || selection::appearance(plan)
+            || selection::focus_look(plan);
         sources.swift(enabled, "swift/Style");
         sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
         enabled
@@ -438,6 +439,8 @@ impl swift_hooks::SwiftHooks {
             || self.native_views
             || self.material
             || self.transform
+            // Keyboard and pointer paint both read the resting transform.
+            || selection::focus_look(plan)
             || exact_core_link::plan_uses_button_face(plan)
     }
 }
@@ -458,6 +461,16 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    let edit = selection::list_edit(plan);
+    sources.swift(edit, "list-selection/ListEdit");
+    sources.swift(
+        edit || exact_core_plan::lists::uses_paste(plan),
+        "list-selection/ListClipboard",
+    );
+    sources.swift(
+        native_views::local::pastes_private_items(plan),
+        "scene/PrivatePaste",
+    );
     sources.swift(own.config.modal_panels, "controls/ModalPanels");
     let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
@@ -481,6 +494,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.part, "video/VideoPart");
     sources.swift(own.config.playback.picture, "video/VideoPicture");
     sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
+    sources.swift(
+        own.config.playback.picture && exact_core_plan::native_tables::automatic_picture(plan),
+        "video/VideoAutomatic",
+    );
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
@@ -1055,6 +1072,10 @@ pub(super) fn compile_and_link(
         bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
+    if ctx.resident.is_some_and(|recipe| recipe.preview) {
+        sources.push(root().join("apple/preview/PreviewDisplay.swift"));
+        sources.push(root().join("apple/preview/PreviewFrame.swift"));
+    }
     if ctx.resident.is_some() {
         bridge += &format!(
             "#include \"{}\"\n",

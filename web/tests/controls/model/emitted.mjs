@@ -29,7 +29,7 @@
 // A refused turn leaves nothing to count, so a refusing handler's deliveries are seen only by
 // what they do not change.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { cdpBrowser, closeSharedCdpBrowsers, retainCleanupError } from '../../../../tools/browser/launch.mjs';
@@ -198,6 +198,7 @@ function publish(source, development) {
       execFileSync(exact, ['--static-web', 'build', app, '--out', out, ...(development ? ['--dev'] : [])], { stdio: 'pipe' });
       published.set(id, { html: readFileSync(join(out, 'index.html'), 'utf8') });
     } catch (error) { published.set(id, { refused: String(error.stdout || error.message).trim().split('\n').slice(0, 4).join(' | ') }); }
+    finally { rmSync(app, { recursive: true, force: true }); }
   }
   return published.get(id);
 }

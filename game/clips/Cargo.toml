@@ -1,5 +1,7 @@
 [package]
 name = "exact-game-clips"
+# Add new suites to tests/all.rs. Keep allocator and rustc-probe suites separate.
+autotests = false
 description = "Clips of keyed values and markers over ticks, run by the tick or sampled by presentation, with crossfades, blend spaces, tweens and springs."
 edition.workspace = true
 version.workspace = true
@@ -26,3 +28,15 @@ crate-type = ["cdylib"]
 [[example]]
 name = "indexed_wasm"
 crate-type = ["cdylib"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "alloc"
+path = "tests/alloc.rs"
+
+[[test]]
+name = "release"
+path = "tests/release.rs"

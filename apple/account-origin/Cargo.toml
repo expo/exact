@@ -12,7 +12,7 @@ doctest = false
 
 [features]
 account-streams = ["exact-auth-door/stream-retirement", "exact-apple-session/event-streams"]
-account-actor = ["app-sources", "dep:exact-js-api", "exact-auth-door/account-actor"]
+account-actor = ["app-sources", "dep:exact-js-api", "dep:exact-service-http", "dep:libc", "dep:socket2", "exact-auth-door/account-actor"]
 app-sources = ["dep:exact-js-ibex"]
 account-files = ["app-sources", "dep:base64"]
 # The C entries show each window of an app with several (LLP 1172.009.001).
@@ -24,6 +24,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_ios_development)", "
 [dependencies]
 serde_json = "1"
 base64 = { version = "0.23", optional = true }
+libc = { version = "0.2", optional = true }
+socket2 = { version = "0.6", optional = true }
+exact-service-http = { path = "../../services/http", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-apple-auth = { path = "../auth" }

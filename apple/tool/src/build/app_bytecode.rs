@@ -51,11 +51,9 @@ pub fn admit_kept(
     host: &str,
     bytes: &[u8],
     reserved: &Reservations,
-    actor: &[String],
 ) -> Result<(), String> {
     let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
     return_if!(kept.is_empty() => Ok(()));
-    reject_if!(!actor.is_empty() => "A dataActor cannot load `exact:secrets`.");
     let names = kept
         .iter()
         .filter_map(|line| line.split_whitespace().nth(1));
@@ -63,6 +61,25 @@ pub fn admit_kept(
         .admit(kept, (), names.map(|name| (name.to_owned(), ())))
         .map_err(|refusal| refusal.message)?;
     exact_js_ts_build::unapplied_policy(host, kept).map_or(Ok(()), Err)
+}
+
+/// Both Apple account workers return one complete in-memory response per request.
+pub fn admit_account_actor(dir: &Path, bytes: &[u8], actor: &[String]) -> Result<(), String> {
+    reject_if!(super::app_secrets(Some(bytes)) =>
+        "An account dataActor cannot load `exact:secrets`. The account keeps the login and adds it to requests of exact:http. Remove the import.");
+    if super::app_socket(Some(bytes), actor) {
+        return Err(
+            "An account dataActor cannot use WebSocket. Use exact:http or a declared HTTP source."
+                .into(),
+        );
+    }
+    if super::app_upload(Some(bytes))
+        || super::app_download(Some(bytes))
+        || calls::imports_reader(dir)
+    {
+        return Err("An account dataActor cannot stream a response with exact:fetch or transfer files. Use fetch from exact:http with an in-memory body.".into());
+    }
+    Ok(())
 }
 
 /// Select one byte stream for both the delivery manifest and the installed carrier.
@@ -129,18 +146,15 @@ pub fn resolve(
             &reserved,
             direct_surface.as_ref(),
         )?;
-        admit_kept(store, &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
-        if map.collection_source().is_some()
-            && !actor.is_empty()
-            && (super::app_http(Some(&bytes)) || super::app_socket(Some(&bytes), &actor))
-        {
-            return Err("An iOS account dataActor cannot use fetch or WebSocket. Use a declared HTTP source and pass its result to the actor.".into());
+        admit_kept(store, &bytes, &reserved).map_err(|why| format!("app.ts: {why}"))?;
+        if map.collection_source().is_some() && !actor.is_empty() {
+            admit_account_actor(dir, &bytes, &actor)?;
         }
         return Ok(Some(bytes));
     }
     if !authored && (!sources.is_empty() || own.is_empty()) && sidecar.is_file() {
         let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
-        admit_kept(store, &bytes, &reserved()?, &actor)
+        admit_kept(store, &bytes, &reserved()?)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));
     }

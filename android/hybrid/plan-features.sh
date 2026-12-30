@@ -76,6 +76,7 @@ read_plan_features() {
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
         has_list_strip:--has-list-strip \
+        has_list_transitions:--has-list-transitions \
         has_live_options:--has-live-options \
         has_markdown:--has-markdown \
         has_markdown_field:--has-markdown-field \
@@ -156,6 +157,7 @@ read_plan_features() {
         has_video_picture:--has-video-picture \
         has_video_policy:--has-video-policy \
         has_video_poster:--has-video-poster \
+        has_video_start:--has-video-start \
         has_wakelock:--has-wakelock \
         has_window_requests:--has-window-requests \
         has_wall_clock:--has-wall-clock \

@@ -100,7 +100,7 @@ export async function queueNote(text: string) {
 
 Use one filename directly under `fs.directories.data` or `fs.directories.cache`. Both directories persist across reloads. To read an attachment, call `await fs.readFile(path)` for an `ArrayBuffer`. A missing file rejects with `NotFoundError`. Use `readdir(directory)` for sorted names and `rm(path)` to remove a file.
 
-`writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts a `Blob` (including a picked `File`), `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
+`writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts a `Blob` (including a picked `File`), `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted, and a private window drops its files when it closes. If a write fails, the call rejects. Catch the error in `pickFiles` to tell the person, because no change event follows a `pickFiles` that throws. Keep credentials out of them.
 
 To upload a file in parts, save the `File` directly in `pickFiles`. This example keeps one file. Give each upload its own path if several can run at once.
 
@@ -678,7 +678,9 @@ Each shortcut or menu action swaps the block containing the caret or selection w
 
 On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On both, a result longer than `maxlength` leaves the field unchanged. If a block move does not fit, only iOS announces that the limit stopped it.
 
-In a standalone Android app, the field styles headings, bold, italic, code, strikethrough, links and quotes, and shows the Markdown marks in paler ink. Each `format` command that changes the text is one step of Undo. A block moves only in the field that has the focus, and TalkBack hears which block it passed.
+In a standalone Android app, the field styles headings, bold, italic, code, strikethrough, links and quotes. While it has the focus, it shows the Markdown marks in paler ink in the blocks that the caret or the selection touches. In the other blocks, and throughout the field when it does not have the focus, it hides most marks and draws bullets, task boxes, quote bars and rules in place of their marks. [Show a long value on several lines](../docs/site/pages/controls.md#show-a-long-value-on-several-lines) lists the marks that stay visible on Android.
+
+On Android, each `format` command that changes the text is one step of Undo. A block moves only in the field that has the focus, and TalkBack hears which block it passed.
 
 On Android, a command that does not apply, or whose result is longer than `maxlength`, leaves the text unchanged and writes the reason to the log. Unless it moves a block, such a command can still give the field the focus.
 
@@ -691,7 +693,9 @@ With `-exact-block-handles=true` on iOS and macOS, VoiceOver offers both moves a
 
 On iOS and macOS, a `textarea` with `markup="markdown"` shows a checkbox in place of the `- [ ]` or `- [x]` of each task, with or without block handles. A press changes only the character between the brackets and keeps the focus and the selection. One Undo restores it. VoiceOver reads the words of the task's first line and whether it is checked. A `readonly` or `disabled` field shows the boxes and ignores a press. So does a field whose source is longer than its `maxlength`.
 
-Android refuses `markup="markdown"` on a `textarea`. Remove `markup` there to edit the source, or show a preview in a `text` with `markup="markdown"`. Windows refuses `markup="markdown"` on both `textarea` and `text`. Leave it out there, and both show the source.
+In a standalone Android app, a task shows an empty or checked box, except while the field has the focus and the caret or the selection touches the task's paragraph. There the field shows the source. To tick or clear a task in an editable field, move the caret into it and change the character between the brackets.
+
+Windows refuses `markup="markdown"` on both `textarea` and `text`. Leave it out there, and both show the source.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. The field formats up to 64 KiB of UTF-8. The lines after the last one that fits show their source and stay editable. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 

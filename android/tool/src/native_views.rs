@@ -8,8 +8,9 @@ use providers::{
 };
 pub(crate) mod activities;
 pub(crate) mod car;
+mod catalog;
+pub(crate) mod wear;
 use crate::Result;
-use exact_grants::PlainHttp;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::local::bluetooth;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
@@ -356,11 +357,14 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
     let car = car::declared(app, &config)?;
+    let wear = wear::declared(app, &config)?;
+    let catalog = catalog::declared(app, &config)?;
     if push::used(plan) {
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
     };
@@ -406,6 +410,15 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
+    }
+    if car.is_some() || catalog.is_some() {
+        car::check_descriptor(&mut libraries);
+    }
+    if let Some(browser) = catalog {
+        browser.check(has_module)?;
+    }
+    if let Some(wear) = wear {
+        wear.check(&mut libraries, has_module);
     }
     if let Some(car) = car {
         car::check(&car, &mut libraries);
@@ -497,14 +510,20 @@ pub(crate) fn stage_or_check_with_cleartext(
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
     }
-    let app_code_plain_http = match allow_cleartext {
-        true => PlainHttp::NONE,
-        false => crate::app_code::plain_http(app, &config)?,
+    let plain_http = if allow_cleartext {
+        None
+    } else {
+        let http = network::with_video(
+            crate::app_code::plain_http(app, &config)?,
+            exact_core_plan::native_tables::video_start(plan),
+        );
+        network::config(network::sends(module)?, &http)
     };
-    let plain_http = network::config(network::sends(module)?, &app_code_plain_http);
     let picture = exact_core_plan::native_tables::android_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
+    let wear = wear::declared(app, &config)?;
+    let catalog = catalog::declared(app, &config)?;
     let activities = activities::used(plan, &config);
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
@@ -518,6 +537,8 @@ pub(crate) fn stage_or_check_with_cleartext(
         || picture
         || rtl
         || car.is_some()
+        || catalog.is_some()
+        || wear.is_some()
         || (out.is_some() && plan.locales.len() > 1);
     let linked = !(routes.is_empty() && web.is_empty());
     if !has_account && !has_views && !has_local && !linked && !needs_activity && !tabs {
@@ -561,8 +582,9 @@ pub(crate) fn stage_or_check_with_cleartext(
     let mut camera = false;
     let mut bluetooth_manifest = None;
     let mut starts = String::new();
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
     };
@@ -732,14 +754,20 @@ pub(crate) fn stage_or_check_with_cleartext(
             if pushes {
                 held.push_str("    private val push = exact.modules.exact_notifications.PushProvider(reminders)\n");
             }
-            for permission in permission {
-                for operation in [local::SCHEDULE, local::SUBSCRIBE] {
-                    if schema.operations.iter().any(|op| op.name == operation) {
-                        prompts.push_str(&prompt(id, operation, &permission));
+            for op in &schema.operations {
+                if op.requires_user_activation {
+                    presentations.push_str(&presented(
+                        id,
+                        &op.name,
+                        &kotlin_literals(&permission)?,
+                    ));
+                } else if matches!(op.name.as_str(), local::SCHEDULE | local::SUBSCRIBE) {
+                    for name in &permission {
+                        prompts.push_str(&prompt(id, &op.name, name));
                     }
                 }
-                permissions.insert(permission);
             }
+            permissions.extend(permission);
             let receiver = match targets[..] {
                 [_, _] => "(if (operation.contains(\"Push\", true)) push::invokeExact else reminders::invokeExact)".into(),
                 [one] => format!("{one}.invokeExact"),
@@ -1052,6 +1080,16 @@ pub(crate) fn stage_or_check_with_cleartext(
     if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
+    if car.is_some() || catalog.is_some() {
+        car::check_descriptor(&mut libraries);
+    }
+    if let Some(browser) = &catalog {
+        browser.check(has_module)?;
+        browser.stage(dir, &mut libraries)?;
+    }
+    if let Some(wear) = wear {
+        wear.stage(dir, &mut libraries, has_module)?;
+    }
     if let Some(car) = &car {
         car::stage(car, dir, &mut libraries)?;
         permissions.extend(car::permission(&car.category));
@@ -1095,8 +1133,13 @@ pub(crate) fn stage_or_check_with_cleartext(
     if has_local && views.is_empty() && calls.is_empty() {
         return Err("no supported Android call or view for the selected local package".into());
     }
-    if let Some(car) = &car {
-        contributions.push(car::metadata(car, &dir.join(channels::RESOURCES))?);
+    if car.is_some() || catalog.is_some() {
+        write(dir, "CarHosts.kt", include_str!("native_views/CarHosts.kt"))?;
+        contributions.push(car::metadata(
+            car.as_ref(),
+            catalog.is_some(),
+            &dir.join(channels::RESOURCES),
+        )?);
     }
     let declares_extensions = contributions.iter().any(|item| {
         matches!(item, BundleContribution::AndroidComponent(c) if c.element == "uses-library"

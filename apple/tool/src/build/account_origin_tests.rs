@@ -1043,12 +1043,27 @@ export async function welcome() {
 }"#,
     )
     .unwrap();
-    let error = build(Options::development(true)).err().unwrap();
+    build(Options::development(true)).unwrap();
+    let script = app.path().join("app.ts");
+    let http = fs::read_to_string(&script).unwrap();
+    let keeps = r#"import { read } from "exact:secrets"
+export const grants = "secret.keep session.refresh"
+export async function welcome() {
+  return {subject: (await read("session.refresh")) ?? ""}
+}"#;
+    fs::write(&script, keeps).unwrap();
+    let why = build(Options::development(true)).err().unwrap();
     assert!(
-        error.contains("fetch") && error.contains("declared HTTP"),
-        "{error}"
+        why.contains("exact:secrets") && why.contains("keeps the login"),
+        "{why}"
     );
-    fs::remove_file(app.path().join("app.ts")).unwrap();
+    fs::write(&script, http.replace("exact:http", "exact:fetch")).unwrap();
+    let why = build(Options::development(true)).err().unwrap();
+    assert!(
+        why.contains("exact:fetch") && why.contains("exact:http"),
+        "{why}"
+    );
+    fs::remove_file(script).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
 
