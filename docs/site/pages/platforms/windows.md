@@ -206,7 +206,7 @@ component App:
 
 The menu is the system's own, so it can reach past the window's edge and styles on it or its rows have no effect. Choosing a row runs its `press` once. Escape or a press outside closes the menu and runs nothing. The focus stays on the button, and a screen reader hears whether its menu is open.
 
-The menu opens below the button. To put it below a larger box, as here, give the box an `anchor-name` and use the same `position-anchor` on the menu. If that box is gone, the menu opens at the button. It does not open without rows, or while neither the box nor the button is in view. An open menu stays where it opened. A literal `position-area`, such as `right` or `block-end span-inline-end`, chooses another side.
+The menu opens below the button. To put it below a larger box, as here, give the box an `anchor-name` and use the same `position-anchor` on the menu. If that box is gone, the menu opens at the button. It does not open while all its buttons are hidden, or while neither the box nor the button is in view. An open menu stays where it opened. A literal `position-area`, such as `right` or `block-end span-inline-end`, chooses another side.
 
 The menu holds buttons with a text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`, and every choice closes it. The check refuses a menu inside a menu, and fields, links, pictures and other text in a menu. Put those in a [`dialog`](../interactions.md#dialogs-menus-and-sheets). An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a menu of its own.
 

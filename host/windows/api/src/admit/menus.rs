@@ -92,17 +92,18 @@ impl<'a> Menus<'a> {
     fn opens(&self, plan: &Plan, node: &NodesRow) -> bool {
         match literal(plan, node, PropId::Id) {
             Some(id) => self.icons.contains(id) || self.page.contains(id) || self.computed,
-            None => self.computed && bound(plan, node, PropId::Id),
+            None => (self.computed || !self.page.is_empty()) && bound(plan, node, PropId::Id),
         }
     }
 
-    /// Whether some element is a menu that a button can name by `id`, or by a computed one.
+    /// Whether some element is a menu that a button can name by `id`, or by a computed one. A
+    /// computed `id` of a menu can be any name.
     fn named(&self, plan: &Plan, id: Option<&str>) -> bool {
         let mut roots = self.roots.iter().map(|&root| plan.node(root));
         id.is_some_and(|id| self.icons.contains(id))
             || roots.any(|menu| match literal(plan, &menu, PropId::Id) {
                 Some(own) => id.is_none_or(|id| id == own),
-                None => id.is_none(),
+                None => bound(plan, &menu, PropId::Id),
             })
     }
 }
@@ -147,7 +148,9 @@ impl Report<'_> {
         } else if has(PropId::Popover) {
             let system = text(PropId::Popover) == Some("auto")
                 && text(PropId::AccessibilityRole) == Some("menu");
+            let nested = menu(plan, node) && around(plan, node).any(|n| menu(plan, &n));
             match system && menus.opens(plan, node) {
+                _ if nested => Some(NESTED),
                 _ if tip && !menus.opens(plan, node) => None,
                 true if shared(text(PropId::Id)) => Some(SHARED),
                 true => None,
@@ -200,6 +203,9 @@ const POPOVER: &str =
 
 const SHARED: &str =
     "On Windows give the menu of an icon in the notification area and the menu of a button in the page each an `id` and rows of its own.";
+
+const NESTED: &str =
+    "Windows does not show a menu inside a menu. Move its rows into the outer menu, or move it out and open it with a button in the page.";
 
 pub(super) const PART: &str =
     "Windows shows only buttons and `hr` lines in a menu. Write each row as a `button` with a text or an `aria-label`, or show a field, a picture or a link in a `dialog`.";

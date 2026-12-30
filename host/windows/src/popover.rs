@@ -29,10 +29,11 @@ pub struct Shown {
 
 impl<C: Sources> Display<C> {
     /// The menu to show at its button, or at the box that it names while that shows. None when it
-    /// has no rows, or when neither shows, as with a button that is scrolled away.
+    /// has only lines, or when neither shows, as with a button that is scrolled away.
     pub fn popover(&self) -> Option<Shown> {
         let host = &self.host;
-        let menu = host.opened_menu().filter(|menu| !menu.rows.is_empty())?;
+        let menu = host.opened_menu()?;
+        menu.rows.iter().flatten().next()?;
         let frame = host.presented()?;
         let grid = Grid::new(host.size(), self.view.shown);
         let opener = menu.binding.opener.node;

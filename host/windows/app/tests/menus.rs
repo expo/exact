@@ -308,7 +308,6 @@ fn seeded_a_menu_that_cannot_show_closes_and_a_reader_hears_it() {
         "        button \"Save\"",
         "        button \"Save\" display=\"none\"",
     );
-    let empty = empty.replace("        hr\n", "");
     let empty = empty.replace(
         "        button \"Pin\"",
         "        button \"Pin\" display=\"none\"",
@@ -345,6 +344,13 @@ fn seeded_a_menu_that_cannot_show_closes_and_a_reader_hears_it() {
             .w,
         300
     );
+}
+
+#[test]
+fn seeded_a_hidden_part_of_a_menu_is_no_row() {
+    let hidden = "        hr display=\"none\"\n        column display=\"none\":\n          button \"Inner\"\n          hr\n";
+    let mut display = open(&PAGE.replace("        hr\n", hidden));
+    assert_eq!(rows(&press_open(&mut display)), ["Save", "*Pin"]);
 }
 
 /// A button with a style of its own is another kind of element.

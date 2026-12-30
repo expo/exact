@@ -144,6 +144,9 @@ impl Page<'_> {
 
     pub(super) fn rows(&self, node: u32, into: &mut Vec<Option<Row>>) {
         for &child in self.snapshot.item(node).map_or(&[][..], |i| &i.children) {
+            if self.hides(child) {
+                continue;
+            }
             let kind = self
                 .snapshot
                 .item(child)
@@ -160,12 +163,20 @@ impl Page<'_> {
         }
     }
 
+    fn states(&self, node: u32) -> u32 {
+        let row = self.snapshot.row::<Authored>(node);
+        row.map_or(0, |(authored, _)| authored.state)
+    }
+
+    fn hides(&self, node: u32) -> bool {
+        self.states(node) & (state::HIDDEN | state::DISPLAYNONE) != 0
+    }
+
     fn row(&self, node: u32) -> Option<Row> {
-        let states = self.snapshot.row::<Authored>(node);
-        let states = states.map_or(0, |(authored, _)| authored.state);
-        if states & (state::HIDDEN | state::DISPLAYNONE) != 0 {
+        if self.hides(node) {
             return None;
         }
+        let states = self.states(node);
         let item = self.snapshot.item(node)?.node;
         let inert = self.companion.authored_inert(self.snapshot, node);
         Some(Row {

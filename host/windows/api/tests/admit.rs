@@ -1334,6 +1334,55 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
     }
 }
 
+/// A menu inside another menu would add its rows to the outer one.
+#[test]
+fn seeded_a_menu_inside_a_menu_is_refused() {
+    let page = |icon: &str, inner: &str| {
+        plan(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Actions" popovertarget="outer"{icon}
+      button "More" popovertarget="inner"
+      column id="outer" popover="auto" role="menu":
+        button "Save"
+{inner}"#
+        ))
+    };
+    let menu = "column id=\"inner\" popover=\"auto\" role=\"menu\":\n";
+    let beside = format!("      {menu}        button \"Rename\"\n");
+    let inside = format!("        {menu}          button \"Rename\"\n");
+    for icon in ["", " -exact-menu=\"status\""] {
+        let result = admit(&page(icon, &beside), &App::default());
+        assert_eq!(result.unwrap(), Runner::Standard);
+        let message = refused(&page(icon, &inside));
+        assert!(
+            message.contains("a menu inside a menu"),
+            "{icon}: {message}"
+        );
+    }
+}
+
+/// A literal name can be the one that a menu computes.
+#[test]
+fn seeded_a_button_can_name_a_menu_with_a_computed_id() {
+    let page = |id: &str| {
+        plan(&format!(
+            r#"component App:
+  state name = "actions"
+  view:
+    column:
+      button "Actions" popovertarget="actions"
+      column id={id} popover="auto" role="menu":
+        button "Save"
+"#
+        ))
+    };
+    let result = admit(&page("name"), &App::default());
+    assert_eq!(result.unwrap(), Runner::Standard);
+    assert!(refused(&page("\"other\"")).contains("a popover only as a menu"));
+}
+
 /// The plain program has no menu bar, and no program receives the Windows key.
 #[test]
 fn seeded_a_menu_bar_needs_the_standard_program_and_keys_that_windows_sends() {
