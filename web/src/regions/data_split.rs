@@ -381,7 +381,7 @@ fn capture(
             _ => continue,
         };
     }
-    let named = media || !setup.is_empty() || !fields.is_empty();
+    let named = media || cold.deferred || !setup.is_empty() || !fields.is_empty();
     let values = if fields.is_empty() {
         "[]".to_owned()
     } else {
@@ -416,7 +416,8 @@ fn capture(
         retry = RETRY,
         snapshot = pick(logged, "Object.assign("),
         end = pick(logged, ",{end:r._log.length})"),
-        defer = pick(cold.deferred_media, "d.defer=true;"),
+        // The activation finds its delivery on `r._boot`, which holds the media events too.
+        defer = pick(cold.deferred, choose(media, "d.defer=true;", "d.defer=r._boot={};")),
         take = pick(media, "r._boot=send=>d.held?.[0]&&d.held.push([r,d.values(),send]);"),
         icon = pick(
             drawings.fallback,
@@ -622,7 +623,11 @@ fn select_parts<'a>(
     moved: bool,
     media: &[(&str, bool)],
 ) -> Result<std::borrow::Cow<'a, str>, String> {
-    let rest = [("split-blur", moved), ("split-reads", false)];
+    let rest = [
+        ("split-blur", moved),
+        ("split-reads", false),
+        ("split-start", false),
+    ];
     let parts = || media.iter().copied().chain(rest);
     if !parts().any(|(name, _)| source.contains(&format!("/*{name}{{*/"))) {
         return Ok(source.into());
@@ -765,7 +770,7 @@ pub(crate) fn split(
         if modules.contains_key(plan.str(plan.routes[*index].name)) {
             if let Some(cold) = census.cold_documents.get(file) {
                 media |= cold.media;
-                deferred |= cold.deferred_media;
+                deferred |= cold.deferred;
                 sources |= cold.early.sources;
             }
         }
@@ -774,7 +779,7 @@ pub(crate) fn split(
     let mut texts = library.iter().chain(modules.values());
     let reads = moved && texts.any(|text| text.contains(crate::routes::requests::EARLY_READ));
     let mut early = crate::media::parts(media, false, sources).to_vec();
-    early.push(("split-reads", reads));
+    early.extend([("split-reads", reads), ("split-start", true)]);
     let mut library = library
         .as_deref()
         .map(|text| select_parts(text, moved, &early))
