@@ -38,7 +38,6 @@ impl Lowerer<'_> {
         span: &Span,
         t: &tags::Tag,
     ) -> Result<(), LowerError> {
-        decorations::check_field(tag, expanded)?;
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
                 sites.atoms.get_or_insert(atoms);

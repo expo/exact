@@ -130,6 +130,8 @@ paths = [
     "delivery/tests/common/mod.rs",
     "apple/tool/src/build/images.rs",
     "apple/tool/src/build/images_tests.rs",
+    "apple/accessibility/RotorWindow.swift",
+    "apple/tool/tests/accessibility/a-rotor-window.contract",
     "apple/tool/tests/accessibility/hit-shape.contract",
     "apple/tool/tests/accessibility/button-states.contract",
     "apple/tool/tests/accessibility/button-value.contract",

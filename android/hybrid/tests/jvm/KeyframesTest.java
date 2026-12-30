@@ -470,7 +470,83 @@ final class KeyframesTest {
         return pressable;
     }
 
+    private ByteBuffer installAwning() {
+        box.setLabel("Awning");
+        box.setX(20);
+        box.setY(20);
+        box.setOpacity(1);
+        var tail = ByteBuffer.allocate(73).order(ByteOrder.LITTLE_ENDIAN);
+        tail.putInt(0x45585446).put((byte) 4).putInt(0).putInt(1).putInt(2);
+        for (int i = 0; i < 5; i++) tail.putFloat(0);
+        tail.putInt(1);
+        for (float v : new float[]{1, 0, 0, 1, 0, 0, 0, -40}) tail.putFloat(v);
+        scene.getTransforms$main().applyTail(tail.flip(), scene);
+        return tail;
+    }
+
+    private void heldAwning(boolean dialog) {
+        var tail = installAwning();
+        var owner = canvas;
+        if (dialog) {
+            box.setFlags(FLAG_PRESSABLE | FLAG_DIALOG_ROOT);
+            owner = canvas();
+            owner.setRenderRootOverride(2);
+        }
+        Native.active = false;
+        Native.style = new double[]{0, 0, 1, 0, 0, Double.NaN, 0, 0, 1, 1, 0, 0.5, 1, 0, 0};
+        row("held");
+        if (dialog) owner.onSceneUpdated();
+        played("4294967298 held false");
+        if (dialog) {
+            Native.style[9] = Double.NaN;
+        } else {
+            tail.put(4, (byte) 5);
+            scene.getTransforms$main().applyTail(tail.rewind(), scene);
+        }
+        update();
+        if (dialog) owner.onSceneUpdated();
+        float[] corner = {0, 80};
+        BoxListsKt.list(scene.getTransforms$main(), 2).matrix(null, 200, 80).mapPoints(corner);
+        check(corner[0] == 40, dialog ? "page cleared the dialog" : "whole delta lost the hold");
+        played("4294967298 held false");
+    }
+
+    private void awning() {
+        var tail = installAwning();
+        // The player sends CSS coefficients at 0%, halfway to 35%, 35%, 65% and 100%.
+        for (double[] stop : new double[][]{{-3, 1.06}, {-0.5, 1.03}, {2, 1}, {-1, 1}, {0, 1}}) {
+            double shear = Math.tan(Math.toRadians(stop[0])) * stop[1];
+            Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1, 1, 0, shear, stop[1], 0, 0};
+            if (stop[0] == -3) row("awning");
+            else Choreographer.tick();
+            canvas.draw(new Canvas());
+            var bounds = heard.shownBounds$main(2);
+            check(bounds != null && bounds.left == Math.round(20 + Math.min(0, 80 * shear))
+                    && bounds.right == Math.round(220 + Math.max(0, 80 * shear))
+                    && bounds.bottom == Math.round(20 + 80 * stop[1]), "TalkBack bounds " + bounds);
+            float[] corners = {0, 0, 200, 80};
+            BoxListsKt.list(scene.getTransforms$main(), 2).matrix(null, 200, 80).mapPoints(corners);
+            check(corners[0] == 0 && corners[1] == 0 && Math.abs(corners[2] - 200 - 80 * shear) < 0.001
+                    && Math.abs(corners[3] - 80 * stop[1]) < 0.001, "awning at " + stop[0]);
+            boolean moved = CanvasPointerKt.hitTest(canvas, 18, 102, 0, false).getPressableId() == 2;
+            check(moved == (stop[0] == -3), "awning corner at " + stop[0]);
+        }
+        // The last frame holds the identity over a new resting shear until the animation leaves.
+        tail.putFloat(49, 0.5f);
+        scene.getTransforms$main().applyTail(tail.rewind(), scene);
+        var list = BoxListsKt.list(scene.getTransforms$main(), 2);
+        float[] corner = {0, 80};
+        list.matrix(null, 200, 80).mapPoints(corner);
+        check(corner[0] == 0, "rest replaced the held frame");
+        row("");
+        list.matrix(null, 200, 80).mapPoints(corner);
+        check(corner[0] == 40, "stopped animation did not restore the shear");
+    }
+
     static void run() {
+        new KeyframesTest().heldAwning(true);
+        new KeyframesTest().heldAwning(false);
+        new KeyframesTest().awning();
         new KeyframesTest().drawsTheSampleOverTheRestingStyles();
         new KeyframesTest().asksForFramesOnlyWhileShown();
         new KeyframesTest().paintsTheFillOverTheRestingOne();

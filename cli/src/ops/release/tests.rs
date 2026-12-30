@@ -440,8 +440,15 @@ fn a_refused_build_names_the_app_of_an_earlier_one() {
         let refused = build(&request).findings;
         assert!(!refused.is_empty());
         let old = root.path().join(".exact/build").join(path);
-        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        std::fs::write(&old, "").unwrap();
+        if old.extension().unwrap() == "app" {
+            // What a build leaves that stops before the app is complete.
+            std::fs::create_dir_all(&old).unwrap();
+            assert_eq!(build(&request).findings, refused);
+            std::fs::write(old.join("Info.plist"), "").unwrap();
+        } else {
+            std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+            std::fs::write(&old, "").unwrap();
+        }
         let findings = build(&request).findings;
         assert_eq!(findings.len(), refused.len() + 1);
         let last = &findings.last().unwrap().message;
