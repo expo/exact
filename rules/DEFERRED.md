@@ -713,6 +713,7 @@ than the beta still needs that reason answered.
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
   a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS,
   Android and Windows apps, and in Linux apps, whose windows play a `video` from the app's own files or an https address. The same waiver covers these times on standalone iOS `audio`.
+  The owner released `play`, `playing`, `pause` and `seeked` on Windows video under the same waiver.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
   `currentTime`. The same waiver covers `seeked` and a resolution limit

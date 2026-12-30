@@ -123,10 +123,7 @@ impl Parts {
                 jump = Some(asked.start);
             }
         }
-        let current = part.current.map(ticks);
-        let changed = current != self.current;
-        self.current = current;
-        if let Some(at) = seek.or(current.filter(|_| changed)) {
+        if let Some(at) = seek {
             if let Some(next) = self.next.filter(|n| (n.start..n.end).contains(&at)) {
                 self.span = next;
                 self.next = None;
@@ -173,6 +170,9 @@ impl Parts {
                 ends += 1;
             }
         }
+        let current = part.current.map(ticks);
+        let seek = seek.or(current.filter(|_| current != self.current));
+        self.current = current;
         let mut jump = self.select(first, paused, part, seek);
         let mut stop = false;
         if !first && !self.resting && position >= self.limit && jump.is_none() {
@@ -235,7 +235,11 @@ impl Parts {
             state.joined = joined.is_some();
             state.resting = self.resting;
             state.boundaries += ends;
-            if ends > 0 || jump.is_some() || state.ready() {
+            if seek.is_some() {
+                state.seeked();
+            }
+            let changed = state.running(load, !paused && !self.resting);
+            if changed || ends > 0 || jump.is_some() || state.ready() {
                 drop(state);
                 wake();
             }

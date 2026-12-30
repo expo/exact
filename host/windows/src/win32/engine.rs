@@ -189,7 +189,7 @@ pub(super) fn engine<C: crate::Sources>(
                 display.host.on_media_seek(playback.seeker());
             }
             if C::VIDEO {
-                display.host.pictures_with(playback.pictures());
+                display.host.video_pictures_with(playback.pictures());
             }
             playback
         });

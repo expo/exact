@@ -55,6 +55,7 @@ impl Playback {
         // The open callback must not keep the worker alive after the window closes.
         let opened = Arc::downgrade(&signal);
         let state = Arc::new(Mutex::new(State::default()));
+        state.lock().unwrap().timed = timed;
         let shared = state.clone();
         let wake = Arc::new(wake);
         scope.spawn(move || {
@@ -142,6 +143,7 @@ impl Playback {
                                     shared.clone(),
                                     opened.clone(),
                                     handle,
+                                    wake.clone(),
                                 )?);
                             }
                             if video || shared.lock().unwrap().pending_rate(load).is_some() {
@@ -425,6 +427,9 @@ impl Player {
                 return Ok(());
             }
             self.paused = paused;
+        }
+        if shared.lock().unwrap().running(self.load, !paused) {
+            wake();
         }
         let target = shared.lock().unwrap().begin_seek(self.load);
         if let Some(ticks) = target {

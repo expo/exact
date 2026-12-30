@@ -188,6 +188,10 @@ pub struct State {
     pub track: Option<AudioTrack>,
     pub load: u64,
     event: Option<AudioEvent>,
+    transitions: VecDeque<AudioEvent>,
+    running: bool,
+    pub awaiting_frame: bool,
+    pub timed: bool,
     latest: Clock,
     sent: Clock,
     seeks: Seeks,
@@ -284,6 +288,9 @@ impl State {
             self.settled = false;
             self.finished = false;
             self.event = None;
+            self.transitions.clear();
+            self.running = false;
+            self.awaiting_frame = false;
             self.latest = Clock::default();
             self.sent = Clock::default();
             self.seeks = Seeks::default();
@@ -367,6 +374,42 @@ impl State {
                 .as_ref()
                 .is_some_and(|t| (t.paused || self.resting) == paused)
             && self.seeks.started.is_none()
+    }
+
+    /// Report the accepted transport state. A clock replacement for a loop
+    /// or a jump between parts leaves the transport running.
+    pub fn running(&mut self, load: u64, running: bool) -> bool {
+        if !self.timed
+            || !self.video
+            || self.load != load
+            || self.finished
+            || self.running == running
+        {
+            return false;
+        }
+        self.running = running;
+        self.awaiting_frame = running;
+        self.transitions.push_back(if running {
+            AudioEvent::Play
+        } else {
+            AudioEvent::Pause
+        });
+        true
+    }
+
+    pub fn seeked(&mut self) {
+        if self.timed && self.video {
+            self.transitions.push_back(AudioEvent::Seeked);
+        }
+    }
+
+    pub fn playing(&mut self, load: u64, ticks: i64) -> bool {
+        if self.load != load || !std::mem::take(&mut self.awaiting_frame) {
+            return false;
+        }
+        self.transitions
+            .push_back(AudioEvent::Playing(ticks.max(0) as f64 / SECOND as f64));
+        true
     }
 
     /// The decoder has another frame. Returns whether the worker needs a paused copy.
@@ -505,6 +548,7 @@ impl State {
         }
         self.latest.position = ticks.max(0) / SECOND;
         self.seeks.landed = true;
+        self.seeked();
         true
     }
 
@@ -529,7 +573,8 @@ impl State {
         if self.finished || self.minimized {
             return self.finished && self.event.is_some();
         }
-        self.event.is_some()
+        !self.transitions.is_empty()
+            || self.event.is_some()
             || self.boundaries != 0
             || self.sent.duration != self.latest.duration
             || !self.resting
@@ -540,10 +585,13 @@ impl State {
 
     pub fn take_event(&mut self, idle: bool) -> Option<AudioEvent> {
         if self.finished {
-            return self.event.take();
+            return self.transitions.pop_front().or_else(|| self.event.take());
         }
         if !idle || !self.due() {
             return None;
+        }
+        if let Some(event) = self.transitions.pop_front() {
+            return Some(event);
         }
         if self.event.is_some() {
             return self.event.take();
@@ -602,6 +650,10 @@ impl State {
             return false;
         }
         self.readers = None;
+        if matches!(event, AudioEvent::Ended) {
+            self.running(load, false);
+        }
+        self.awaiting_frame = false;
         self.finished = true;
         self.seeks = Seeks::default();
         self.event = Some(event);

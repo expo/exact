@@ -1288,6 +1288,17 @@ impl<
         self.refresh();
     }
 
+    /// Keep the still decoder and its sampling mode when a window also plays video.
+    #[cfg(feature = "desktop-video")]
+    pub fn video_pictures_with(&mut self, mut frames: Pictures) {
+        if let Some(mut stills) = self.pictures.take() {
+            self.pictures = Some(Box::new(move |key| frames(key).or_else(|| stills(key))));
+            self.refresh();
+        } else {
+            self.pictures_with(frames);
+        }
+    }
+
     /// The video moved to a native surface, or the decoder was replaced.
     #[cfg(feature = "desktop-video")]
     pub fn forget_picture(&mut self, source: &str) {
@@ -1327,6 +1338,15 @@ impl<
             if artwork.is_some_and(|all| {
                 all.near.contains_key(source) || all.artist.borrow().wants(source)
             }) {
+                return true;
+            }
+            #[cfg(feature = "desktop-video")]
+            if self
+                .companion
+                .audio
+                .values()
+                .any(|track| track.source == source)
+            {
                 return true;
             }
             !self.stills || !self.given.contains_key(source)

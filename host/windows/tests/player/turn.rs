@@ -338,6 +338,7 @@ fn seeded_seeks_rebase_the_clock_only_after_landing_on_the_current_load() {
     let mut state = State::default();
     state.update(Some(&track));
     state.video = true;
+    state.timed = true;
     let load = state.load;
     let second = 10_000_000;
     state.seek(&track, 30.);
@@ -371,6 +372,9 @@ fn seeded_seeks_rebase_the_clock_only_after_landing_on_the_current_load() {
     assert!(state.landed(load, 19 * second));
     assert!(state.take_event(true).is_none());
     state.minimized = false;
+    for _ in 0..3 {
+        assert!(matches!(state.take_event(true), Some(AudioEvent::Seeked)));
+    }
     assert!(matches!(
         state.take_event(true),
         Some(AudioEvent::TimeUpdate(19.))
@@ -382,6 +386,7 @@ fn seeded_seeks_rebase_the_clock_only_after_landing_on_the_current_load() {
     assert!(state.take_event(true).is_none());
     assert_eq!(state.begin_seek(load), Some(19 * second));
     assert!(state.landed(load, 19 * second));
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Seeked)));
     assert!(matches!(
         state.take_event(true),
         Some(AudioEvent::TimeUpdate(19.))
@@ -763,4 +768,55 @@ fn seeded_bounds_added_while_playing_report_the_time_from_their_start() {
     assert_eq!(told(&mut state), Some(1.));
     assert!(state.sample(load, Sample::Position(2 * audio::SECOND)));
     assert_eq!(told(&mut state), Some(2.));
+}
+
+#[test]
+fn video_reports_one_start_pause_and_seek_on_the_current_load() {
+    let mut state = State::default();
+    state.video = true;
+    state.timed = true;
+    let mut track = AudioTrack {
+        node: 4,
+        generation: 1,
+        source: "clip".into(),
+        paused: false,
+    };
+    state.update(Some(&track));
+    let load = state.load;
+    state.running(load, true);
+    state.running(load, true);
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Play)));
+    assert!(state.take_event(true).is_none());
+    assert!(!state.playing(load - 1, 1));
+    assert!(state.playing(load, 25_000_000));
+    assert!(!state.playing(load, 26_000_000));
+    assert!(matches!(
+        state.take_event(true),
+        Some(AudioEvent::Playing(2.5))
+    ));
+    track.paused = true;
+    state.update(Some(&track));
+    state.running(load, false);
+    state.running(load, false);
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Pause)));
+    state.sample(load, Sample::Duration(50_000_000));
+    assert!(matches!(
+        state.take_event(true),
+        Some(AudioEvent::DurationChange(_))
+    ));
+    state.seek(&track, 2.);
+    assert_eq!(state.begin_seek(load), Some(20_000_000));
+    assert!(state.take_event(true).is_none());
+    assert!(state.landed(load, 20_000_000));
+    assert!(!state.landed(load, 20_000_000));
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Seeked)));
+    assert!(matches!(
+        state.take_event(true),
+        Some(AudioEvent::TimeUpdate(2.))
+    ));
+    assert!(state.take_event(true).is_none());
+    state.running(load, true);
+    state.update(None);
+    state.arrived(load);
+    assert!(state.take_event(true).is_none());
 }
