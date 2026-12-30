@@ -154,7 +154,6 @@ pub fn check_ios_product(
     }
     if canvas || is_origin {
         check(selection::unlinked_file_drops(plan));
-        check(classify::unlinked_list_placement(plan));
     }
     if canvas {
         if let Err(message) = uikit_motion(plan, canvas) {

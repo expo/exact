@@ -28,11 +28,11 @@ impl View {
         .is_some()
     }
 
-    /// The engine that a view shows, for an entry that only reads it.
+    /// The engine that a view shows, for an entry that posts nothing.
     fn engine(&mut self) -> Result<Reached<'_>, String> {
         let shown = self.shown()?;
         Ok(Reached {
-            engine: shown.engine(),
+            engine: shown.engine_mut(),
         })
     }
 
@@ -85,7 +85,7 @@ impl View {
 }
 
 struct Reached<'a> {
-    engine: &'a exact_apple_session::CoreEngine,
+    engine: &'a mut exact_apple_session::CoreEngine,
 }
 
 type CommandReceiver = unsafe extern "C" fn(*mut c_void, u32, u32);
@@ -259,12 +259,9 @@ entry!(exact_origin_view_acknowledge_dialogs | exact_account_view_acknowledge_di
     }).is_some()
 });
 
-// As on the account path, this core neither distinguishes interactive reports
-// nor rebinds a row in place. Keep both callbacks on the origin session.
-// The door's engine reads its scroll reports at rest, so whether a scroll is a person's own
-// changes nothing it does.
+// A list lets go of its end only for a movement of the reader's own.
 entry!(exact_origin_view_scroll_interactive | exact_account_view_scroll_interactive(v, active: bool) -> () {
-    let _ = (v, active);
+    let _ = v.engine().map(|reached| reached.engine.set_scroll_interactive(active));
 });
 
 // The door's engine never rebinds a row to another key, so no image or scroll view of a
