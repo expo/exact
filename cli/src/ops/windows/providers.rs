@@ -533,6 +533,7 @@ fn program(
         api::Runner::Web => ("web", "Web"),
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets => ("sockets", "Sockets"),
+        api::Runner::Video => ("video", "Video"),
         api::Runner::Standard => ("standard", "Standard"),
         api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };

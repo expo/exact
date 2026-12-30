@@ -264,7 +264,7 @@ pub use terminal_companion::{
     TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
-pub use terminal_companion::{AudioEvent, AudioTrack};
+pub use terminal_companion::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
 #[cfg(all(feature = "painted-motion", not(exact_core_no_std)))]

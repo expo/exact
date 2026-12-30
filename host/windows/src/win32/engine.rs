@@ -419,6 +419,7 @@ pub(super) fn engine<C: crate::Sources>(
                 if tracks.next().is_some() {
                     return Err("Windows supports one active media element.".into());
                 }
+                let settings = track.and_then(|t| companion.playback.get(&t.node));
                 let video = track.map(|t| t.node).filter(|node| {
                     let meta = companion.nodes.get(node);
                     C::VIDEO && meta.is_some_and(|m| m.semantic_tag.as_deref() != Some("audio"))
@@ -433,9 +434,14 @@ pub(super) fn engine<C: crate::Sources>(
                             display::frame::Grid::new(display.host.size(), display.view.shown);
                         playback::Target::for_video(shown.filter(|v| v.node == node), grid)
                     };
-                    (room, target)
+                    playback::Video {
+                        room,
+                        target,
+                        part: settings.and_then(|s| s.part),
+                    }
                 });
-                let timed = C::MEDIA_TIME || C::MEDIA_RATE;
+                let timed =
+                    C::MEDIA_TIME || C::MEDIA_RATE || video.is_some_and(|v| v.part.is_some());
                 let admission = targets.buttons.media().filter(|_| timed);
                 let pressed = display.host.pointer_pressed();
                 let idle = || {
@@ -444,10 +450,10 @@ pub(super) fn engine<C: crate::Sources>(
                     }
                     timed && pending.is_none() && !pressed
                 };
-                let volume = track.and_then(|t| companion.audio_volume.get(&t.node).copied());
+                let volume = settings.and_then(|s| s.volume);
                 let rate = track
                     .filter(|_| C::MEDIA_RATE)
-                    .map(|t| companion.audio_rate.get(&t.node).copied().unwrap_or(1.));
+                    .map(|_| settings.and_then(|s| s.rate).unwrap_or(1.));
                 let (event, clear) =
                     player.update(track, volume, rate, video, minimized, admission, idle);
                 if let Some(track) = track.filter(|_| clear || event.is_some()).cloned() {

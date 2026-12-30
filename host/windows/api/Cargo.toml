@@ -12,6 +12,7 @@ default = ["preview"]
 preview = ["dep:exact-grants"]
 script = ["dep:exact-js-ibex", "preview"]
 surfaces = []
+video = ["exact-core-plan/desktop-audio"]
 # Accept an app's native modules. The ready-made programs run none (LLP 1271.008).
 modules = ["exact-linux-api/photos"]
 

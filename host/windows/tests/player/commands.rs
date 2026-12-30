@@ -477,7 +477,8 @@ fn seeded_wide_video_keeps_playback_controls_together() {
         );
     }
     click(&mut app, "mute");
-    assert_eq!(app.host.companion().audio_volume.values().next(), Some(&0.));
+    let settings = app.host.companion().playback.values().next().unwrap();
+    assert_eq!(settings.volume, Some(0.));
     click(&mut app, "expand");
     assert!(app.host.find("play-0").is_some());
 }

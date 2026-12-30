@@ -150,7 +150,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             node,
             generation: self.slot_generation(row.id)?,
             source: carried_str(row, PropId::Src).unwrap_or_default(),
-            paused: !matches!(props.get(PropId::Paused as u16), Some(Column::Bool(false))),
+            paused: match props.get(PropId::Paused as u16) {
+                Some(Column::Bool(paused)) => *paused,
+                _ => !carried_bool(Some(props.as_ref()), PropId::Autoplay),
+            },
         })
     }
 
@@ -291,8 +294,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(feature = "desktop-audio")]
             if let Some(old) = previous.audio.get(&node_num) {
                 if self.track(node_num, row).as_ref() != Some(old)
-                    || audio_volume(row) != previous.audio_volume.get(&node_num).copied()
-                    || audio_rate(row) != previous.audio_rate.get(&node_num).copied()
+                    || playback_settings(row).as_ref()
+                        != previous.playback.get(&node_num).map(Box::as_ref)
                 {
                     return true;
                 }
@@ -1077,11 +1080,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         meta.image_source = Some(track.source.clone());
                     }
                     companion.audio.insert(node_num, track);
-                    if let Some(rate) = audio_rate(row) {
-                        companion.audio_rate.insert(node_num, rate);
-                    }
-                    if let Some(level) = audio_volume(row) {
-                        companion.audio_volume.insert(node_num, level);
+                    if let Some(settings) = playback_settings(row) {
+                        companion.playback.insert(node_num, Box::new(settings));
                     }
                 }
             }

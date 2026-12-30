@@ -54,7 +54,11 @@ fn seeded_a_paused_clip_shows_the_frame_it_sought_as_sharp_as_its_box() {
                     Some(track),
                     None,
                     None,
-                    Some((room, Target::Painter)),
+                    Some(Video {
+                        room,
+                        target: Target::Painter,
+                        part: None,
+                    }),
                     false,
                     None,
                     || true,

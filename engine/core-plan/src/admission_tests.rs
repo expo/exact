@@ -299,6 +299,15 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
     assert!(admits(movies, audio));
     let video = audio.replace("audio ", "video ");
     assert!(admits(movies, &video));
+    let parts = Links {
+        native: Some(&const { native_tables::NativeTables::DESKTOP_VIDEO.with_video_parts() }),
+        ..DYNAMIC
+    };
+    let bounded = format!("{video} startTime=1 endTime=2 loop=true");
+    assert!(admits(parts, &bounded));
+    assert!(!admits(movies, &bounded));
+    assert!(!admits(parts, &format!("{audio} startTime=1 endTime=2")));
+    assert!(!admits(parts, &format!("{video} controls=true")));
     let speed = Links {
         native: Some(&const { native_tables::NativeTables::DESKTOP_VIDEO.with_media_rate(true) }),
         ..DYNAMIC

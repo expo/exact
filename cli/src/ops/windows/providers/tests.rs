@@ -244,6 +244,31 @@ component App:
 }
 
 #[test]
+fn an_app_that_copies_a_picture_plays_no_video() {
+    let fixture = contract::root::checkout().join("modules/packages/clipboard/tests/image");
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    for file in ["app.json", "assets/badge.png"] {
+        fs::copy(fixture.join(file), root.join(file)).unwrap();
+    }
+    fs::write(root.join("assets/clip.mp4"), b"clip").unwrap();
+    let page = r#"use writeImage from "@exact/clipboard"
+component App:
+  mutation copied as shape unit parallel
+  action copy:
+    send copied = writeImage(source="assets/badge.png")
+  view:
+    column:
+      video "assets/clip.mp4"
+      button "Copy" press=copy
+"#;
+    fs::write(root.join("app.contract"), page).unwrap();
+    let error = super::super::compile(root, false).err().unwrap();
+    assert!(error.contains("without `writeImage`"), "{error}");
+}
+
+#[test]
 #[ignore = "builds generated Windows programs with Cargo"]
 fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     let source = contract::root::checkout();

@@ -95,6 +95,15 @@ impl Surface {
         self.shown.is_some()
     }
 
+    pub(super) fn picture(&self, index: u32) -> Result<display::Picture> {
+        // SAFETY: the two-buffer flip chain keeps the presented frame
+        // in buffer one until this worker presents again.
+        let buffer: windows::Win32::Graphics::Direct3D11::ID3D11Texture2D =
+            unsafe { self.chain.GetBuffer(index)? };
+        let context = unsafe { buffer.GetDevice()?.GetImmediateContext()? };
+        super::Readback::open(context, self.size, Some(buffer))?.pixels()
+    }
+
     pub(super) fn copy(&self, player: &MediaPlayer) -> Result<()> {
         // SAFETY: buffer zero is the writable buffer of this flip chain.
         copy_frame(player, unsafe { self.chain.GetBuffer(0)? })
