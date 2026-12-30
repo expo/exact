@@ -4,6 +4,8 @@ use exact_plan::{ActionsId, Plan};
 const EACH: &str = include_str!("fixtures/each.contract");
 const WHEN: &str = include_str!("fixtures/when.contract");
 
+#[path = "regions/computed_heights.rs"]
+mod computed_heights;
 #[path = "regions/keyed_width.rs"]
 mod keyed_width;
 

@@ -684,6 +684,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
                 (plan.reveal_results, "revealend"),
                 (plan.text_ranges, "rangecommit"),
                 (plan.share_results, "shareend"),
+                (plan.url_results, "urlresult"),
             ];
             let kinds = answers
                 .into_iter()

@@ -337,6 +337,8 @@ pub struct PointerHandlers {
     pub cancel: bool,
     /// `touch-action="none"`: a finger on the element scrolls nothing.
     pub keeps_touch: bool,
+    /// Its `hover` action takes a `PointerEvent`.
+    pub crosses: bool,
 }
 
 #[cfg(feature = "pointer-events")]

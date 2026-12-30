@@ -555,6 +555,7 @@ fn reading_turns_once_and_stops_at_the_last_page() -> Result<()> {
         serde_json::json!({
             "resumed": if n == 1 { vec![] } else { vec![resume] },
             "paragraphs": [format!("Page {n}"), format!("Last line of page {n}")],
+            "hidden": [n == 3, n == 3, n < 3, n < 3],
             "turns": [false, next], "accepted": next, "presses": u32::from(next),
         })
     };
