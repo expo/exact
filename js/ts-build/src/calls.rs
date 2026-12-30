@@ -19,6 +19,13 @@ pub fn imports_secrets(dir: &Path) -> bool {
             .is_ok_and(|staged| staged.work.keeps)
 }
 
+/// Whether `app.ts` imports direct functions (`exact:app`) or shared tables (`exact:table`).
+pub fn imports_direct(dir: &Path) -> bool {
+    dir.join("app.ts").is_file()
+        && snapshot::stage(dir, "app.ts", None, Some(&mut Default::default()), None)
+            .is_ok_and(|staged| staged.work.runtime_direct_app || staged.work.runtime_table)
+}
+
 /// Remove each native source once. An omitted or repeated owner would
 /// leave the host and the generated declarations with different routes.
 pub fn partition(mut sources: Vec<String>, native: &[String]) -> Result<Vec<String>, String> {
@@ -62,6 +69,7 @@ pub fn compile(
         env,
         Publication::Shared,
         None,
+        None,
     )
     .map(|(bytes, _)| bytes)
     .map_err(String::from)
@@ -88,6 +96,7 @@ pub fn compile_hostless(
         env,
         publication,
         kept.filter(|_| actor.is_empty()),
+        None,
     )
     .map(|(bytes, _)| bytes)
     .map_err(String::from)
@@ -108,6 +117,7 @@ pub fn compile_windows(
         build_mode(release),
         env,
         Publication::Shared,
+        None,
         None,
     )?;
     let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
@@ -137,12 +147,12 @@ pub fn compile_app(
     env: &PublicEnv,
     actor: &[String],
 ) -> Result<Vec<u8>, BuildError> {
-    compile_app_with(dir, declarations, sources, release, env, actor, None)
+    compile_app_with(dir, declarations, sources, release, env, actor, None, None)
 }
 
-/// As [`compile_app`], for an iOS host with a secret store: the bytecode carries the
-/// `secret.keep` lines that no name in `reserved` takes.
-pub fn compile_app_keeping_secrets(
+/// As [`compile_app`], for a host with a secret store, also exposing `app.rs` direct functions
+/// and Contract tables to `app.ts` via `exact:app` and `exact:table`.
+pub fn compile_app_with_direct(
     dir: &Path,
     declarations: &str,
     sources: &[String],
@@ -150,6 +160,7 @@ pub fn compile_app_keeping_secrets(
     env: &PublicEnv,
     actor: &[String],
     reserved: &exact_js_admit::secrets::Reservations,
+    direct: Option<&direct::DirectSurface>,
 ) -> Result<Vec<u8>, BuildError> {
     compile_app_with(
         dir,
@@ -159,6 +170,7 @@ pub fn compile_app_keeping_secrets(
         env,
         actor,
         Some(reserved),
+        direct,
     )
 }
 
@@ -170,6 +182,7 @@ fn compile_app_with(
     env: &PublicEnv,
     actor: &[String],
     kept: Option<&exact_js_admit::secrets::Reservations>,
+    direct: Option<&direct::DirectSurface>,
 ) -> Result<Vec<u8>, BuildError> {
     let publication = publication(sources, actor)
         .map_err(|message| BuildError::new("contract-ts-exports", message))?;
@@ -181,6 +194,7 @@ fn compile_app_with(
         env,
         publication,
         kept,
+        direct,
     )
     .map(|(bytes, _)| bytes)
 }

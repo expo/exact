@@ -1,7 +1,8 @@
-//! Read group membership and cell positions from the previous Linux presentation.
+//! Read the members and the cell positions of toolbars and grids from a Linux presentation.
 use super::*;
 use exact_core_engine::recovery::{recovery_order, FocusCell};
 use exact_scene::Role;
+use std::collections::HashSet;
 
 /// A `focus` of the action has priority when its element can take the focus.
 pub(super) fn allowed(
@@ -23,6 +24,35 @@ fn boundary(role: Role) -> bool {
     )
 }
 
+/// The toolbars and grids whose own actions hear the keys. The keys of a text field are its own.
+pub(super) fn keyed(
+    scene: &exact_scene::Snapshot,
+    companion: &exact_core_engine::TerminalCompanion,
+) -> HashSet<u32> {
+    let role = |id: u32| {
+        let tag = companion.node(id).and_then(|m| m.semantic_tag.as_deref());
+        match tag {
+            Some("dialog") => Role::Dialog,
+            _ => scene.role(id).unwrap_or(Role::None),
+        }
+    };
+    let listens = |id: &u32| {
+        let kind = scene.item(*id).and_then(|item| Kind::of(item.node.kind));
+        kind != Some(Kind::Field)
+    };
+    let heard = companion
+        .nodes
+        .iter()
+        .filter(|(_, meta)| meta.supplies_keys);
+    heard
+        .map(|(&id, _)| id)
+        .filter(listens)
+        .filter_map(|id| {
+            std::iter::successors(Some(id), |&id| scene.parent(id)).find(|&id| boundary(role(id)))
+        })
+        .collect()
+}
+
 pub(super) fn member(kind: Kind) -> bool {
     matches!(
         kind,
@@ -34,40 +64,61 @@ fn eligible(c: &Control) -> bool {
     c.enabled && !c.hidden && member(c.kind)
 }
 
+/// Where an element stands in its group, with the sides of its cell.
 #[derive(Clone, Copy, Default)]
 struct Place {
     row: Option<u32>,
-    cell: Option<(u32, f64, f64)>,
+    cell: Option<(u32, (f64, f64))>,
+    selected: bool,
 }
 
+/// The controls of a toolbar or a grid that keys reach, in order.
 #[derive(Default)]
-struct Group {
-    cells: Vec<FocusCell>,
-    stops: Vec<Target>,
+pub(super) struct Group {
+    grid: bool,
+    pub cells: Vec<FocusCell>,
     last: Option<u32>,
+    pub stops: Vec<Target>,
+    /// The members that `aria-hidden` keeps from the keys and from Tab.
+    pub hidden: Vec<Target>,
+    /// The first stop of a grid that shows as selected.
+    pub selected: Option<usize>,
 }
 
 impl Group {
-    fn add(&mut self, place: Place, target: Target, grid: bool) {
-        let (row, cell, left, right) = if grid {
-            let (Some(row), Some((cell, left, right))) = (place.row, place.cell) else {
-                return;
-            };
-            (row, cell, left, right)
-        } else {
-            (0, target.node, 0., 0.)
+    fn new(grid: bool) -> Self {
+        Self {
+            grid,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the control is a member. In a grid, one outside the cells is none.
+    fn add(&mut self, place: Place, target: Target, hidden: bool) -> bool {
+        let (row, (id, (left, right))) = match (self.grid, place.row, place.cell) {
+            (true, Some(row), Some(cell)) => (row, cell),
+            (true, ..) => return false,
+            (false, ..) => (0, (target.node, (0., 0.))),
         };
-        if self.last != Some(cell) {
+        if hidden {
+            self.hidden.push(target);
+            return true;
+        }
+        if self.last != Some(id) {
             self.cells.push(FocusCell {
                 row,
                 count: 0,
                 left,
                 right,
             });
-            self.last = Some(cell);
+            self.last = Some(id);
         }
         self.cells.last_mut().unwrap().count += 1;
+        if self.grid && place.selected && self.selected.is_none() {
+            self.selected = Some(self.stops.len());
+        }
         self.stops.push(target);
+        true
     }
 
     fn candidates(
@@ -76,7 +127,7 @@ impl Group {
         controls: &[Control],
     ) -> Option<impl Iterator<Item = Target>> {
         let at = self.stops.iter().position(|&t| t == focused)?;
-        let live: std::collections::HashSet<_> = controls
+        let live: HashSet<_> = controls
             .iter()
             .filter(|c| eligible(c))
             .map(|c| c.target)
@@ -91,22 +142,68 @@ impl Group {
 }
 
 impl Place {
-    fn child(mut self, id: u32, role: Role, bounds: impl FnOnce() -> (f64, f64)) -> Self {
+    fn child(
+        self,
+        id: u32,
+        role: Role,
+        selected: bool,
+        sides: impl FnOnce() -> (f64, f64),
+    ) -> Self {
+        let mut place = self;
+        place.selected |= selected;
         match role {
             Role::Row => {
-                self.row = Some(id);
-                self.cell = None;
+                place.row = Some(id);
+                place.cell = None;
             }
             Role::Gridcell | Role::Columnheader | Role::Rowheader
-                if self.row.is_some() && self.cell.is_none() =>
+                if place.row.is_some() && place.cell.is_none() =>
             {
-                let (left, right) = bounds();
-                self.cell = Some((id, left, right));
+                place.cell = Some((id, sides()));
             }
             _ => (),
         }
-        self
+        place
     }
+}
+
+/// The mounted elements by widget.
+pub(super) type Mounted<'a> = HashMap<Widget, (Target, &'a Native)>;
+
+pub(super) fn mounted(widgets: &HashMap<Target, Native>) -> Mounted<'_> {
+    let natives = widgets.iter();
+    natives.map(|(&t, n)| (n.widget.clone(), (t, n))).collect()
+}
+
+/// Reads a group from the widgets. The siblings of the last mounted tree keep their order until
+/// the first widget is rebound.
+pub(super) fn read(
+    owner: &Native,
+    nodes: &Mounted<'_>,
+    selected: impl Fn(Target) -> bool,
+    sides: impl Fn(Target, &Widget) -> (f64, f64),
+) -> Group {
+    let mut group = Group::new(owner.written == Role::Grid);
+    let mut stack = vec![(owner.widget.clone(), Place::default(), false)];
+    while let Some((widget, mut place, mut hidden)) = stack.pop() {
+        if widget != owner.widget {
+            if let Some(&(target, native)) = nodes.get(&widget) {
+                if boundary(native.written) || !widget.is_sensitive() {
+                    continue;
+                }
+                hidden |= native.hidden();
+                place = place.child(target.node, native.written, selected(target), || {
+                    sides(target, &widget)
+                });
+                if member(native.kind) {
+                    group.add(place, target, hidden);
+                }
+            }
+        }
+        let children = std::iter::successors(widget.last_child(), WidgetExt::prev_sibling);
+        stack.extend(children.map(|child| (child, place, hidden)));
+    }
+    group
 }
 
 pub(super) fn replacements(
@@ -119,74 +216,60 @@ pub(super) fn replacements(
         return None;
     }
     let owner = std::iter::successors(current.parent, |p| old.get(p)?.parent)
-        .find_map(|p| old.get(&p).filter(|n| boundary(n.role)))?;
-    if !matches!(owner.role, Role::Grid | Role::Toolbar)
+        .find_map(|p| old.get(&p).filter(|n| boundary(n.written)))?;
+    if !matches!(owner.written, Role::Grid | Role::Toolbar)
         || controls.iter().any(|c| c.target == focused && eligible(c))
     {
         return None;
     }
-    // Sibling order in the last mounted tree survives until the first widget is rebound.
-    let nodes: HashMap<_, _> = old
-        .iter()
-        .map(|(&t, n)| (n.widget.clone(), (t, n)))
-        .collect();
-    let mut group = Group::default();
-    let mut stack = vec![(owner.widget.clone(), Place::default())];
-    while let Some((widget, mut place)) = stack.pop() {
-        if widget != owner.widget {
-            if let Some(&(target, native)) = nodes.get(&widget) {
-                if boundary(native.role) || native.hidden() || !widget.is_sensitive() {
-                    continue;
-                }
-                place = place.child(target.node, native.role, || {
-                    widget
-                        .compute_bounds(&owner.widget)
-                        .map_or((f64::NAN, f64::NAN), |b| {
-                            (b.x() as f64, (b.x() + b.width()) as f64)
-                        })
-                });
-                if member(native.kind) {
-                    group.add(place, target, owner.role == Role::Grid);
-                }
-            }
+    let sides = |_, cell: &Widget| {
+        cell.compute_bounds(&owner.widget)
+            .map_or((f64::NAN, f64::NAN), |b| {
+                (b.x() as f64, (b.x() + b.width()) as f64)
+            })
+    };
+    read(owner, &mounted(old), |_| false, sides).candidates(focused, controls)
+}
+
+/// The toolbar or grid around a control of the direct presenter.
+#[cfg(feature = "wayland-desktop")]
+pub(super) fn owner(controls: &[Control], member_of: Target) -> Option<&Control> {
+    let find = |t: Target| controls.iter().find(|c| c.target == t);
+    let current = find(member_of).filter(|c| member(c.kind))?;
+    std::iter::successors(current.parent, |p| find(*p)?.parent)
+        .find_map(|p| find(p).filter(|c| boundary(c.written)))
+        .filter(|c| matches!(c.written, Role::Grid | Role::Toolbar))
+}
+
+#[cfg(feature = "wayland-desktop")]
+pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
+    let mut places = HashMap::from([(owner.target, (Place::default(), 0))]);
+    let mut group = Group::new(owner.written == Role::Grid);
+    for c in controls {
+        let Some((parent, origin)) = c.parent.as_ref().and_then(|p| places.get(p)) else {
+            continue;
+        };
+        if boundary(c.written) || !c.enabled {
+            continue;
         }
-        let children = std::iter::successors(widget.last_child(), WidgetExt::prev_sibling);
-        stack.extend(children.map(|child| (child, place)));
+        let x = origin + c.rect.x;
+        let selected = c.state & exact_scene::state::SELECTED != 0;
+        let place = parent.child(c.target.node, c.written, selected, || {
+            (x as f64, x as f64 + c.rect.w as f64)
+        });
+        if member(c.kind) {
+            group.add(place, c.target, c.hidden);
+        }
+        places.insert(c.target, (place, c.content_left(x)));
     }
-    group.candidates(focused, controls)
+    group
 }
 
 #[cfg(feature = "wayland-desktop")]
 pub(super) fn direct(old: &[Control], focused: Target, controls: &[Control]) -> Option<Target> {
-    let by_id: HashMap<_, _> = old.iter().map(|c| (c.target, c)).collect();
-    let current = by_id.get(&focused)?;
-    if !member(current.kind) {
-        return None;
-    }
-    let owner = std::iter::successors(current.parent, |p| by_id.get(p)?.parent)
-        .find_map(|p| by_id.get(&p).filter(|c| boundary(c.role)))?;
-    if !matches!(owner.role, Role::Grid | Role::Toolbar) {
-        return None;
-    }
-    let mut places = HashMap::from([(owner.target, (Place::default(), 0))]);
-    let mut group = Group::default();
-    for c in old {
-        let Some(&(parent, origin)) = c.parent.as_ref().and_then(|p| places.get(p)) else {
-            continue;
-        };
-        if boundary(c.role) || c.hidden || !c.enabled {
-            continue;
-        }
-        let x = origin + c.rect.x;
-        let place = parent.child(c.target.node, c.role, || {
-            (x as f64, x as f64 + c.rect.w as f64)
-        });
-        places.insert(c.target, (place, c.content_left(x)));
-        if member(c.kind) {
-            group.add(place, c.target, owner.role == Role::Grid);
-        }
-    }
-    group.candidates(focused, controls)?.next()
+    let group = read_direct(old, owner(old, focused)?);
+    let next = group.candidates(focused, controls)?.next();
+    next
 }
 
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]

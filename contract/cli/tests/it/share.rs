@@ -286,7 +286,7 @@ fn a_host_that_picks_its_own_preview_refuses_another_where_it_can_run() {
 }
 
 #[test]
-fn share_template_is_a_sized_ios_picture() {
+fn share_template_is_a_sized_apple_picture() {
     let source = r##"component Results:
   state count = 12
   action send:
@@ -300,7 +300,8 @@ fn share_template_is_a_sized_ios_picture() {
     let path = Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
     contract::check_plan_target(&plan, "ios", Some(&map), path).unwrap();
-    for host in ["macos", "web", "android", "windows", "linux"] {
+    contract::check_plan_target(&plan, "macos", Some(&map), path).unwrap();
+    for host in ["web", "android", "windows", "linux"] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert!(
             errors.iter().any(|e| e.span.line == 7
@@ -324,7 +325,7 @@ fn share_template_is_a_sized_ios_picture() {
 }
 
 #[test]
-fn only_a_reachable_template_needs_ios() {
+fn only_a_reachable_template_needs_an_apple_host() {
     let path = Path::new("app.contract");
     let source = r##"type Page = { platform: string }
 component App:
@@ -360,5 +361,5 @@ component Report(on: bool):
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, unused).unwrap();
     assert!(map.unpruned().is_some());
-    contract::check_plan_target(&plan, "macos", Some(&map), path).unwrap();
+    contract::check_plan_target(&plan, "web", Some(&map), path).unwrap();
 }

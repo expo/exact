@@ -5,9 +5,11 @@ use crate::components::{
     component_inputs, component_reads, reads_outer, reads_own_resource, router_read, ContextKey,
     SiteContexts,
 };
+use crate::components_empty::{self, EmptyProps};
 use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_INNER_TAGS};
 use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
-use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span};
+use crate::labelled_by::untyped;
+use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node, Span};
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -209,14 +211,18 @@ type UseContexts<'a> = BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
 /// nearest element is a [`PLAIN`] container or a paragraph with no tainting ancestor and the
 /// caller supplies suitable SVG tints and action bindings.
+#[allow(clippy::too_many_arguments)]
 fn use_contexts<'a>(
+    file: &File,
     (caller, types): (&'a Component, &contract_types::ComponentTypes),
     task_frames: &BTreeMap<String, Span>,
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
+    empty_props: &EmptyProps,
     untyped_actions: &BTreeMap<&str, Signatures<'_>>,
     boxed: &dyn Fn(&str) -> bool,
     around: &Around<'_>,
+    scrollers: &BTreeSet<&str>,
     strict: bool,
 ) -> UseContexts<'a> {
     let mut out = UseContexts::new();
@@ -249,8 +255,10 @@ fn use_contexts<'a>(
         })
     };
     let start = Place::default();
-    let mut stack: Vec<_> = caller.view.iter().rev().map(|n| (n, start)).collect();
-    while let Some((n, mut at)) = stack.pop() {
+    let mut stack: Vec<_> = (caller.view.iter().rev())
+        .map(|n| (n, start, Vec::new()))
+        .collect();
+    while let Some((n, mut at, bound)) = stack.pop() {
         match n {
             Node::Use {
                 name,
@@ -260,12 +268,21 @@ fn use_contexts<'a>(
             } => {
                 let tint_ok =
                     crate::components_svg_tint::use_tint_proved(name, args, svg_tint_props);
-                let reads_place = at.dialog && around.reads_dialog(name, children)
-                    || at.scroller && around.scrollers.contains(name.as_str());
+                let guard_ok = empty_props.get(name).is_none_or(|props| {
+                    // Every call that keeps this caller's own body passes these empty.
+                    let own = empty_props.get(&caller.name);
+                    components_empty::passes(file, name, args, props, |from| {
+                        !bound.contains(&from) && own.is_some_and(|own| own.contains(from))
+                    })
+                });
+                let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
+                    || at.scroller && scrollers.contains(name.as_str());
                 let (context, bad_kind) = if !fully_bound(name, args) {
                     (None, Some("unproved_action"))
                 } else if !tint_ok {
                     (None, Some("unproved_tint"))
+                } else if !guard_ok {
+                    (None, Some("open-guard"))
                 } else if holds_page(children) {
                     (None, Some("page_scroll"))
                 } else if (at.plain || at.in_text)
@@ -326,8 +343,10 @@ fn use_contexts<'a>(
             _ => {}
         }
         // This also visits the calls in the children of a call.
-        for kids in n.child_lists().into_iter().rev() {
-            stack.extend(kids.iter().rev().map(|c| (c, at)));
+        for (kids, binds) in n.scoped_child_lists().into_iter().rev() {
+            let mut bound = bound.clone();
+            bound.extend(binds.iter());
+            stack.extend(kids.iter().rev().map(|c| (c, at, bound.clone())));
         }
     }
     out
@@ -361,6 +380,9 @@ struct Around<'a> {
     /// Those with an `id` that an element elsewhere may name, or that name one. The web finds
     /// the element for a constant reference in the reference's own tree.
     tied: BTreeSet<&'a str>,
+    /// Where the browser finds each `id` once the page is mounted, only a component that names an
+    /// `id` elsewhere is tied to a dialog. Each has the props that end this when they are `""`.
+    mounted: Option<BTreeMap<&'a str, Option<BTreeSet<String>>>>,
     /// Those with a `list` or a `scroll`.
     scrollers: BTreeSet<&'a str>,
     /// Those with an `id`.
@@ -378,7 +400,7 @@ pub fn preview_types(checked: Checked<'_>) -> contract_types::Types {
         file,
         &types,
         &checked.expanded,
-        &Around::new(&file.components, false).tied,
+        &Around::new(file, false, false).tied,
     );
     let known = signatures
         .into_iter()
@@ -388,14 +410,19 @@ pub fn preview_types(checked: Checked<'_>) -> contract_types::Types {
 }
 
 impl<'a> Around<'a> {
-    fn new(components: &'a [Component], runs: bool) -> Self {
+    fn new(file: &'a File, runs: bool, mounted: bool) -> Self {
+        let components = &file.components;
         let naming: BTreeSet<_> = (components.iter())
-            .filter(|c| names_elsewhere(c))
+            .filter(|c| !names_elsewhere(c).is_empty())
             .map(|c| c.name.as_str())
             .collect();
         let ids = |c: &Component| Node::walk(&c.view).any(|n| attrs_of(n).any(|a| a.name == "id"));
         let scrolls = |n: &Node| matches!(n, Node::Element { tag, .. } if is_scroller(tag));
         Self {
+            mounted: mounted.then(|| {
+                let naming = holding(components, |c| naming.contains(c.name.as_str()));
+                components_empty::names_nothing(file, naming)
+            }),
             tied: holding(components, |c| {
                 naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
             }),
@@ -407,11 +434,25 @@ impl<'a> Around<'a> {
 
     /// Whether the component `name`, or the `children` of its call, can name an element of the
     /// dialog around the call or have one that the dialog names.
-    fn reads_dialog(&self, name: &str, children: &[Node]) -> bool {
-        self.tied.contains(name)
+    fn reads_dialog(&self, file: &File, name: &str, args: &[Attr], children: &[Node]) -> bool {
+        let tied = |name: &str, args: &[Attr]| match &self.mounted {
+            None => self.tied.contains(name),
+            Some(naming) => naming.get(name).is_some_and(|props| {
+                !(props.as_ref())
+                    .is_some_and(|p| components_empty::passes(file, name, args, p, |_| false))
+            }),
+        };
+        let places = |a: &Attr| match &self.mounted {
+            None => a.name == "id" || ID_REFS.contains(&a.name.as_str()),
+            Some(_) => {
+                ID_REFS.contains(&a.name.as_str())
+                    && !matches!(untyped(&a.value), Expr::Str(s, _) if s.is_empty())
+            }
+        };
+        tied(name, args)
             || Node::walk(children).any(|n| {
-                attrs_of(n).any(|a| a.name == "id" || ID_REFS.contains(&a.name.as_str()))
-                    || matches!(n, Node::Use { name, .. } if self.tied.contains(name.as_str()))
+                attrs_of(n).any(places)
+                    || matches!(n, Node::Use { name, args, .. } if tied(name, args))
             })
     }
 }
@@ -435,34 +476,41 @@ fn attrs_of(n: &Node) -> impl Iterator<Item = &Attr> {
     attrs.iter()
 }
 
-/// Whether `c` names an `id` that it does not write itself in the same arm or in one around it.
-fn names_elsewhere(c: &Component) -> bool {
-    let mut arms = vec![(c.view.iter().collect::<Vec<_>>(), Vec::new())];
-    while let Some((mut nodes, mut ids)) = arms.pop() {
+/// The values by which `c` names an `id` that it does not write itself in the same arm or in one
+/// around it, each with the names bound there.
+pub(crate) fn names_elsewhere(c: &Component) -> Vec<(&Expr, Vec<&str>)> {
+    let mut found = Vec::new();
+    let mut arms = vec![(vec![(&c.view[..], Vec::new())], Vec::new())];
+    while let Some((mut lists, mut ids)) = arms.pop() {
         let (mut refs, mut inner) = (Vec::new(), Vec::new());
-        while let Some(n) = nodes.pop() {
-            for a in attrs_of(n) {
-                if a.name == "id" {
-                    ids.push(&a.value);
-                } else if ID_REFS.contains(&a.name.as_str()) {
-                    refs.push(&a.value);
+        while let Some((nodes, bound)) = lists.pop() {
+            for n in nodes {
+                for a in attrs_of(n) {
+                    if a.name == "id" {
+                        ids.push(&a.value);
+                    } else if ID_REFS.contains(&a.name.as_str()) {
+                        refs.push((&a.value, bound.clone()));
+                    }
                 }
-            }
-            match n {
-                Node::When { .. }
-                | Node::Match { .. }
-                | Node::MatchArms { .. }
-                | Node::Each { .. } => inner.extend(n.child_lists()),
-                _ => nodes.extend(n.child_lists().flatten()),
+                let into = match n {
+                    Node::When { .. }
+                    | Node::Match { .. }
+                    | Node::MatchArms { .. }
+                    | Node::Each { .. } => &mut inner,
+                    _ => &mut lists,
+                };
+                into.extend(n.scoped_child_lists().map(|(list, binds)| {
+                    let mut bound = bound.clone();
+                    bound.extend(binds.iter());
+                    (list, bound)
+                }));
             }
         }
-        let known = |id: &Expr| ids.iter().any(|at| contract_syntax::same::same(at, id));
-        if !refs.into_iter().all(known) {
-            return true;
-        }
-        arms.extend((inner.into_iter()).map(|arm| (arm.iter().collect(), ids.clone())));
+        refs.retain(|(id, _)| !ids.iter().any(|at| contract_syntax::same::same(at, id)));
+        found.append(&mut refs);
+        arms.extend(inner.into_iter().map(|arm| (vec![arm], ids.clone())));
     }
-    false
+    found
 }
 
 /// The components that `holds` accepts, and those that call one.
@@ -601,6 +649,7 @@ fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
 
 pub(crate) struct Prepared {
     keep: BTreeSet<String>,
+    empty_props: EmptyProps,
     filter: Option<SiteContexts>,
     // Retain at most the initial and final expansions of the same candidates.
     unfiltered: Option<Box<Selection>>,
@@ -790,8 +839,8 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
     let mut images = BTreeMap::new();
-    let around =
-        std::cell::LazyCell::new(|| Around::new(&file.components, !options.android_target));
+    let mounted = options.web_target && options.web_mounted_references;
+    let around = std::cell::LazyCell::new(|| Around::new(file, !options.android_target, mounted));
     let signatures = std::cell::LazyCell::new(|| {
         crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
     });
@@ -886,9 +935,9 @@ pub(crate) fn prepare_with_expanded_tier(
             // it. Admission can refuse a constant one only if the prop is the number.
             let inputs = shared_inputs(
                 c,
-                ct,
-                types,
+                (ct, types),
                 file,
+                &options.declared_views,
                 &family_tokens,
                 (keep_ids, strict, keyed.contains(c.name.as_str())),
                 &style_map,
@@ -942,9 +991,9 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             if let Some(mut inputs) = shared_inputs(
                 c,
-                ct,
-                types,
+                (ct, types),
                 file,
+                &options.declared_views,
                 &family_tokens,
                 (keep_ids, strict, false),
                 &style_map,
@@ -994,12 +1043,13 @@ pub(crate) fn prepare_with_expanded_tier(
             copied.remove(c.name.as_str());
         }
     }
+    let mut empty_props = EmptyProps::new();
     let mut nested_inputs = BTreeMap::new();
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
         nested_inputs =
             crate::components_inputs::nested_inputs(file, types, &expanded.root, &mut keep);
-        crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
+        empty_props = crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(
                 census.as_deref_mut(),
@@ -1051,42 +1101,56 @@ pub(crate) fn prepare_with_expanded_tier(
         };
         // Recheck admission on the published tree. Only an identical set of
         // calls and site filter can use the earlier argument substitutions.
-        let cached =
-            if let Some(p) = previous.take_if(|p| p.keep == keep && p.filter == allowed_sites) {
-                Some((p.expanded, p.called))
-            } else {
-                previous
-                    .as_mut()
-                    .filter(|p| p.keep == keep && allowed_sites.is_none())
-                    .and_then(|p| p.unfiltered.take())
-                    .map(|s| *s)
-            };
+        let cached = if let Some(p) = previous.take_if(|p| {
+            p.keep == keep && p.empty_props == empty_props && p.filter == allowed_sites
+        }) {
+            Some((p.expanded, p.called))
+        } else {
+            previous
+                .as_mut()
+                .filter(|p| {
+                    p.keep == keep && p.empty_props == empty_props && allowed_sites.is_none()
+                })
+                .and_then(|p| p.unfiltered.take())
+                .map(|s| *s)
+        };
         let reused = cached.and_then(|selection| prune_elements(file, &keep, selection));
         let (ex, called, errors) = match reused {
             Some((ex, called)) => (ex, called, Vec::new()),
             None => {
                 #[cfg(test)]
                 EXPANSIONS.set(EXPANSIONS.get() + 1);
-                let (ex, mut called, errors) = contract_syntax::inline::expand_selective_sites(
-                    file,
-                    &keep,
-                    Some(&retain),
-                    capture_callers,
-                    expanded,
-                );
+                let (ex, mut called, errors) =
+                    contract_syntax::inline::expand_selective_sites_with_guards(
+                        file,
+                        &keep,
+                        Some(&retain),
+                        capture_callers,
+                        expanded,
+                        &empty_props,
+                    );
                 crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
                 (ex, called, errors)
             }
         };
+        // An arm that left a body took its scrollers along.
+        let pruned = (!empty_props.is_empty()).then(|| {
+            let scrolls = |n: &Node| matches!(n, Node::Element { tag, .. } if is_scroller(tag));
+            holding(&called, |c| Node::walk(&c.view).any(scrolls))
+        });
+        let scrollers = pruned.as_ref().unwrap_or(&around.scrollers);
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
+            file,
             (&ex.root, &types.components[0]),
             &expanded.task_frames,
             &style_map,
             &svg_tint_props,
+            &empty_props,
             &untyped_actions,
             &boxed,
             &around,
+            scrollers,
             strict,
         );
         // A key on another call can keep the frame of a page's component. The page's own call still
@@ -1108,13 +1172,16 @@ pub(crate) fn prepare_with_expanded_tier(
                 let c = caller.0;
                 if keep.contains(&c.name) {
                     let body_ctxs = use_contexts(
+                        file,
                         caller,
                         &expanded.task_frames,
                         &style_map,
                         &svg_tint_props,
+                        &empty_props,
                         &untyped_actions,
                         &boxed,
                         &around,
+                        scrollers,
                         strict,
                     );
                     for (name, list) in body_ctxs {
@@ -1221,7 +1288,7 @@ pub(crate) fn prepare_with_expanded_tier(
         }
         if allow_frames {
             let before = census.is_some().then(|| next_keep.clone());
-            crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
+            empty_props = crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
             if let Some(before) = before {
                 crate::components_census::record_pruned(
                     census.as_deref_mut(),
@@ -1254,7 +1321,8 @@ pub(crate) fn prepare_with_expanded_tier(
             SiteStep::Inline { names, nested } => {
                 next_keep.retain(|name| !names.contains(name.as_str()));
                 if allow_frames {
-                    crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
+                    empty_props =
+                        crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
                 }
                 let dropped = keep.difference(&next_keep);
                 if keep.len() == next_keep.len()
@@ -1311,6 +1379,7 @@ pub(crate) fn prepare_with_expanded_tier(
         };
         return Some(Prepared {
             keep,
+            empty_props,
             unfiltered,
             filter: allowed_sites,
             types: crate::components_frames::with_signatures(

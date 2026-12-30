@@ -70,6 +70,7 @@ pub(super) fn snapshot(owner: &Group, frame: &gtk4::Snapshot) -> Option<()> {
     };
     if !header.should_layout()
         || !header.is_child_visible()
+        || header.imp().hollow.get()
         || header.opacity() != 1.
         || owner.child_transform(&header).is_some_and(|t| {
             !matches!(
