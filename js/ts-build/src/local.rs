@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 mod bytes;
 mod standard;
 
-pub(super) use standard::generated;
+pub(super) use standard::{generated, written};
 
 const BRIDGE: &str = "node_modules/local/_bridge.ts";
 /// The bundle exports it only if a call to a module is left in the code.

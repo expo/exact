@@ -56,16 +56,22 @@ pub(crate) fn build_trailer(
         surface.tables.clone()
     } else {
         let mut needed = Vec::new();
+        let mut push_unique = |schema: &TableSchema| {
+            if !needed
+                .iter()
+                .any(|existing: &TableSchema| existing.name == schema.name)
+            {
+                needed.push(schema.clone());
+            }
+        };
         for func in &functions {
             for param in &func.params {
                 if let DirectParam::Table(schema) = param {
-                    if !needed
-                        .iter()
-                        .any(|existing: &TableSchema| existing.name == schema.name)
-                    {
-                        needed.push(schema.clone());
-                    }
+                    push_unique(schema);
                 }
+            }
+            if let DirectReturn::Table(schema) = &func.ret {
+                push_unique(schema);
             }
         }
         needed
@@ -133,6 +139,11 @@ pub fn render_app_dts(functions: &[DirectFunction]) -> String {
                     write!(out, "{name}: {ty}; ").unwrap();
                 }
                 out.push('}');
+            }
+            DirectReturn::Table(schema) => {
+                let row_ty = ts_row_type(schema);
+                let name = serde_json::to_string(&schema.name).unwrap();
+                write!(out, "import(\"exact:table\").Table<{row_ty}, {name}>").unwrap();
             }
         }
         out.push_str(";\n");

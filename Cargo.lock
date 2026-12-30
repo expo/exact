@@ -2415,6 +2415,7 @@ dependencies = [
  "exact-scene",
  "exact-schema",
  "exact-service-http",
+ "exact-slab",
  "exact-stdlib",
  "exact-text",
  "exact-vector",
