@@ -879,7 +879,12 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
         if let Some(prefix) = origin_prefix {
-            let host = origin::HostCalls::of(native_input, native_hints, development && observed);
+            let host = origin::HostCalls::of(
+                native_input,
+                native_hints,
+                development && observed,
+                hooks.state_only_scene,
+            );
             host.bind(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
