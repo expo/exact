@@ -1201,3 +1201,23 @@ fn a_line_has_its_token_in_the_mode_of_the_box_that_draws_it() {
         );
     }
 }
+
+#[test]
+fn seeded_new_text_can_reach_into_the_clip() {
+    let mut app = open(
+        r#"component App
+  state long = false
+  action toggle
+    long = !long
+  view
+    box width=60 height=40 overflow="hidden" position="relative"
+      text (long ? "MMMMMMM" : "i") position="absolute" left=-50 width=180 height=1 font-size=20 color="white"
+"#,
+    );
+    let has_ink = |frame: Frame<'_>| frame.pixels[frame.stride..].iter().any(|&b| b != 0);
+    assert!(!has_ink(app.frame()));
+    app.act("toggle", &[]).unwrap();
+    assert!(has_ink(app.frame()));
+    app.act("toggle", &[]).unwrap();
+    assert!(!has_ink(app.frame()));
+}
