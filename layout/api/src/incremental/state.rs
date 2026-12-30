@@ -242,6 +242,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         walked: _,   // Read by the next step of the revalidation that sets it.
         over_gap: _, // Unset when a revalidation begins. It chooses a solver, not an answer.
         as_wide: _,  // Set before the revalidation reads it.
+        by_answers: _,
         spent_alone: _,
         moved,
         framed: _,      // Read by the turn's own edits and passes.

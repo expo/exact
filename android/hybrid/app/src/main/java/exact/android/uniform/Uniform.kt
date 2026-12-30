@@ -188,8 +188,11 @@ internal class UniformPage {
     private var screen: UniformScreen? = null
     private var window: SurfaceHolder? = null
     private var windowed = false
-    /** The width of each picture that the renderer has, by its source. */
-    private val given = HashMap<String, Int>()
+    private val known = KnownPictures { url ->
+        UniformNative.forget(view, url)
+        // The store may have dropped the pixels, which the renderer had. Now nothing has them.
+        images?.takeBack(url)
+    }
     /** The revision of the scene whose pictures were given, unless one has arrived since. */
     private var looked = -1L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -258,6 +261,11 @@ internal class UniformPage {
     /** The host has a picture that it did not have before. */
     fun pictureArrived() {
         looked = -1
+    }
+
+    /** The system is short of memory. */
+    fun trim() {
+        if (view != 0L) known.trim()
     }
 
     /** Ends all of it, once the session is gone. */
@@ -688,31 +696,26 @@ internal class UniformPage {
         while (true) {
             val url = UniformNative.missing(view) ?: break
             host.images.takeBack(url)
-            given.remove(url)
+            known.lose(url)
             for (id in host.scene.imageNodesByUrl[url].orEmpty()) host.scene.nodeById(id)?.let { host.imageBitmap(it) }
         }
         givePictures(host)
     }
 
-    private fun forget(host: ExactCanvasView, url: String) {
-        UniformNative.forget(view, url)
-        // The store may have dropped the pixels, which the renderer had. Now nothing has them.
-        host.images.takeBack(url)
-    }
-
     /** Gives the bitmaps that the store has for the scene and that the view does not have yet. */
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
-        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) forget(host, url) } }
-        host.images.evicted { url -> given.remove(url) != null && UniformNative.drop(view, url) }
+        images = host.images
+        known.sync(scene.imageNodesByUrl.keys, host.images::stays)
+        host.images.evicted { url -> known.lose(url) && UniformNative.drop(view, url) }
         host.images.looking {
             for ((url, nodes) in scene.imageNodesByUrl) {
                 val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
                     .maxByOrNull { it.width } ?: continue
-                if (given.getOrDefault(url, 0) >= picture.width) continue
+                if (known.has(url, picture.width)) continue
                 val bytes = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
                 UniformNative.picture(view, url, bytes)
-                given[url] = picture.width
+                known.add(url, picture.width)
             }
         }
     }

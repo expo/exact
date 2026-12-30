@@ -749,7 +749,7 @@ pub(crate) fn parent_summary_eq(
         && a.exclusions_out == b.exclusions_out
         && a.break_token == b.break_token
         && a.out_of_flow == b.out_of_flow
-        && a.proof == b.proof
+        && (a.proof == HeightProof::Unproved) == (b.proof == HeightProof::Unproved)
         && a.provisional == b.provisional
         && (a.baselines == b.baselines || keeps_old_baseline())
 }

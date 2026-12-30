@@ -2,6 +2,8 @@
 //! run the child has from then on shares the serial of an earlier one. Its records and those below
 //! would hold the questions of every width a page has had. So a resize that lays a box out anew
 //! forgets what stands since before it.
+#[cfg(debug_assertions)]
+use super::children::contains_positioned;
 use super::deferred::Resize;
 use super::*;
 use crate::job::Asking;
@@ -73,7 +75,20 @@ impl<T: LayoutTree> Asking<'_, T> {
     pub(super) fn assert_not_forgotten(&self, node: NodeKey, layout: FragmentId) {
         // Of a box taken out, the edit walked up from the box around it.
         let within = |at: NodeKey, box_: NodeKey| {
-            let around = |&at: &NodeKey| self.tree.parent(at);
+            // The static boxes between a positioned box and its containing block read nothing of it.
+            let around = |&at: &NodeKey| {
+                let position = self.tree.style(at).position;
+                let positioned = matches!(position, Position::Absolute | Position::Fixed);
+                let (mut inside, mut above) = (at, self.tree.parent(at)?);
+                while positioned && !contains_positioned(self.tree, above, inside, position) {
+                    // The root lays out what no box contains.
+                    let Some(next) = self.tree.parent(above) else {
+                        break;
+                    };
+                    (inside, above) = (above, next);
+                }
+                Some(above)
+            };
             self.tree.contains(at) && core::iter::successors(Some(at), around).any(|at| at == box_)
         };
         for &(child, first, edits) in &self.state.forgotten {

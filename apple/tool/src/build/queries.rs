@@ -1,4 +1,4 @@
-//! The same data source answers resource calls on the Apple session worker and in a carrier.
+//! The same data source answers resources and mutations on the Apple session worker and in a carrier.
 use super::*;
 use exact_engine_carrier::{live, Generated, Inputs};
 use std::process::Command;
@@ -33,16 +33,11 @@ pub fn ios(
                 .into(),
         );
     }
-    select(app, name, plan, origin).map(Box::new).map(Some)
+    select(app, name, origin).map(Box::new).map(Some)
 }
 
-pub fn select(
-    app: &Path,
-    package: &str,
-    plan: &exact_plan::Plan,
-    origin: bool,
-) -> std::result::Result<Selection, String> {
-    let mut selected = live::resource_queries(app, package, plan, origin)?;
+pub fn select(app: &Path, package: &str, origin: bool) -> std::result::Result<Selection, String> {
+    let mut selected = live::admit(app, package, origin)?;
     selected.grants = contract::data_grants(app)?;
     Ok(selected)
 }
@@ -192,7 +187,7 @@ mod tests {
                 "data/src/lib.rs",
                 &format!("fn grants(&self) -> &str {{\n    {grants}\n}}\n"),
             );
-            select(&app, "keeps-logic", &plan, false)
+            select(&app, "keeps-logic", false)
         };
         let keeps = select("\"secret.keep token\"").unwrap();
         assert!(open(&keeps).contains("KeptQueries::of_app(\"secret.keep token\", "));
