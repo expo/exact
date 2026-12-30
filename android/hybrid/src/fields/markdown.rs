@@ -9,12 +9,11 @@ use exact_markdown::{
 const QUOTE: u32 = 128;
 const HEADING_SHIFT: u32 = 8;
 
-/// A start, an end and a look for each styled range. The syntax stays visible.
-pub fn rows(source: &[u16]) -> Vec<i32> {
+/// A start, an end and a look for each styled range. A negative look hides the range.
+pub fn rows(source: &[u16], reveal: Option<Range>) -> Vec<i32> {
     // Half a surrogate pair becomes another character of one unit, which keeps the offsets.
     let text = String::from_utf16_lossy(source);
-    let whole = Range::new(0, source.len() as u32);
-    let styled = style(&text, Some(whole));
+    let styled = style(&text, reveal);
     let mut rows = Vec::new();
     let mut row = |start: u32, end: u32, look: u32| {
         if look != 0 && start < end {
@@ -42,6 +41,9 @@ pub fn rows(source: &[u16]) -> Vec<i32> {
         let marker = if quoted { 0 } else { MARKER };
         let drawn = BOLD | ITALIC | CODE | STRIKE | LINK | marker;
         row(start, end, (span.style & drawn).into());
+    }
+    for range in styled.hidden {
+        rows.extend([range.start as i32, range.end as i32, -1]);
     }
     rows
 }

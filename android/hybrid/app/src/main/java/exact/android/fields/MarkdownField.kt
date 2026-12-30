@@ -1,5 +1,8 @@
 package exact.android
 
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -9,6 +12,7 @@ import android.text.NoCopySpan
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.style.MetricAffectingSpan
+import android.text.style.ReplacementSpan
 import android.util.Log
 import android.view.inputmethod.BaseInputConnection
 import java.nio.ByteBuffer
@@ -28,13 +32,13 @@ private const val QUOTE = 128
 private const val HEADING_SHIFT = 8
 
 internal object MarkdownNative {
-    @JvmStatic external fun style(source: String): IntArray?
+    @JvmStatic external fun style(source: String, start: Int, end: Int): IntArray?
     @JvmStatic external fun format(source: String, start: Int, end: Int, words: String): Array<String>?
 }
 
 /** The shared engine. A test without the native library answers in its place. */
 internal open class MarkdownEngine {
-    open fun style(source: String): IntArray? = MarkdownNative.style(source)
+    open fun style(source: String, start: Int, end: Int): IntArray? = MarkdownNative.style(source, start, end)
     open fun format(source: String, start: Int, end: Int, words: String): Array<String>? =
         MarkdownNative.format(source, start, end, words)
 }
@@ -49,10 +53,64 @@ internal open class MarkdownHost : DisclosureHost() {
     var isPaused = false
 }
 
+// Android remembers a single cursor per edit. Keep both ends of a toolbar selection
+// and restore them only when the platform actually reverses that replacement.
+internal data class FormatStep(
+    val start: Int, val length: Int, val removed: String, val inserted: String,
+    val before: Pair<Int, Int>, val after: Pair<Int, Int>,
+)
+
+internal open class MarkdownEditText(context: Context) : ExactFieldHost.ExactEditText(context) {
+    private var history: ArrayDeque<FormatStep>? = null
+    private var applied = 0
+
+    fun remember(step: FormatStep) {
+        val steps = history ?: ArrayDeque<FormatStep>().also { history = it }
+        while (steps.size > applied) steps.removeLast()
+        steps.addLast(step)
+        // Match the platform editor's history limit.
+        if (steps.size > 100) steps.removeFirst()
+        applied = steps.size
+    }
+
+    override fun onTextContextMenuItem(id: Int): Boolean {
+        val undo = id == android.R.id.undo
+        val step = when (id) {
+            android.R.id.undo -> history?.getOrNull(applied - 1)
+            android.R.id.redo -> history?.getOrNull(applied)
+            else -> null
+        } ?: return super.onTextContextMenuItem(id)
+        val old = if (undo) step.inserted else step.removed
+        val new = if (undo) step.removed else step.inserted
+        val size = step.length - step.removed.length
+        fun matches(part: String) = length() == size + part.length &&
+            text!!.regionMatches(step.start, part, 0, part.length)
+        val field = binding
+        if (field == null || !field.showsMarkdown || !matches(old)) return super.onTextContextMenuItem(id)
+        // Undo deletes the replacement before inserting the original. Report only the finished edit.
+        val suppressed = field.suppressWatch
+        field.suppressWatch = true
+        try {
+            val handled = super.onTextContextMenuItem(id)
+            if (handled && matches(new)) {
+                applied += if (undo) -1 else 1
+                val (anchor, edge) = if (undo) step.before else step.after
+                restoreSelection(anchor, edge)
+            }
+            return handled
+        } finally {
+            field.suppressWatch = suppressed
+            if (field.changeOnlyMode) field.changeDraftDirty = text.toString() != field.changeDraftOriginal
+            onCompositionChanged?.invoke()
+        }
+    }
+}
+
 internal open class MarkdownBinding {
     /** The editor's buffer and the source that its spans were made for. */
     var styledText: Editable? = null
     var styledSource: String? = null
+    var revealedLines: IntRange? = null
 
     /** Runs once when the keyboard's batch of edits ends or the field goes away. */
     var afterBatch: (() -> Unit)? = null
@@ -74,16 +132,33 @@ internal fun restyle(
     held: List<MarkdownRow>, wanted: List<MarkdownRow>, composing: IntRange?,
 ): Pair<List<Int>, List<MarkdownRow>> {
     fun free(row: MarkdownRow) = composing == null || row.end <= composing.first || row.start > composing.last
-    val missing = wanted.toHashSet()
-    val stale = held.indices.filter { !missing.remove(held[it]) && free(held[it]) }
-    return stale to wanted.filter { it in missing && free(it) }
+    // Never leave a replacement span over the keyboard's composing text.
+    val next = if (composing == null) wanted else wanted.filter { it.look >= 0 || free(it) }
+    val missing = next.toHashSet()
+    val stale = held.indices.filter { !missing.remove(held[it]) && (held[it].look < 0 || free(held[it])) }
+    return stale to next.filter { it in missing && free(it) }
+}
+
+internal interface MarkdownLook : NoCopySpan {
+    val look: Int
+}
+
+private class HiddenSyntax : ReplacementSpan(), MarkdownLook {
+    override val look = -1
+
+    override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?) = 0
+
+    override fun draw(
+        canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float,
+        top: Int, y: Int, bottom: Int, paint: Paint,
+    ) {}
 }
 
 /**
  * Draws a range of the source relative to the field's own font and ink, so a new font size or colour needs no
  * new span. It is not a `ParcelableSpan`, so the clipboard and the keyboard receive the text alone.
  */
-internal class MarkdownSpan(val look: Int) : MetricAffectingSpan(), NoCopySpan {
+internal class MarkdownSpan(override val look: Int) : MetricAffectingSpan(), MarkdownLook {
     override fun updateMeasureState(paint: TextPaint) {
         val level = look shr HEADING_SHIFT
         if (level > 0) paint.textSize *= maxOf(1f, 1.7f - 0.15f * level)
@@ -121,10 +196,17 @@ internal fun ExactFieldHost.syncMarkdown(binding: ExactFieldHost.FieldBinding) {
     val text = binding.view.text ?: return
     if (binding.view.inImeBatchEdit) return
     val source = if (shows) text.toString() else ""
-    if (binding.styledText === text && binding.styledSource == source) return
-    val spans = text.getSpans(0, text.length, MarkdownSpan::class.java)
+    val a = binding.view.selectionStart
+    val b = binding.view.selectionEnd
+    val start = if (shows && binding.view.isFocused) minOf(a, b) else -1
+    val end = if (start < 0) -1 else maxOf(a, b)
+    // A move within the same lines cannot change which paragraphs the selection touches.
+    fun line(at: Int) = source.lastIndexOf('\n', at - 1) + 1
+    val lines = if (start < 0) null else line(start)..line(maxOf(start, end - 1))
+    if (binding.styledText === text && binding.styledSource == source && binding.revealedLines == lines) return
+    val spans = text.getSpans(0, text.length, MarkdownLook::class.java)
     val held = spans.map { MarkdownRow(text.getSpanStart(it), text.getSpanEnd(it), it.look) }
-    val wanted = if (source.isEmpty()) emptyList() else markdownRows(markdown.style(source) ?: return)
+    val wanted = if (source.isEmpty()) emptyList() else markdownRows(markdown.style(source, start, end) ?: return)
     val from = BaseInputConnection.getComposingSpanStart(text)
     val to = BaseInputConnection.getComposingSpanEnd(text)
     val composing = (minOf(from, to) until maxOf(from, to)).takeIf { from >= 0 && !it.isEmpty() }
@@ -132,9 +214,10 @@ internal fun ExactFieldHost.syncMarkdown(binding: ExactFieldHost.FieldBinding) {
     stale.forEach { text.removeSpan(spans[it]) }
     for (row in missing) {
         val flags = if (row.block) Spanned.SPAN_EXCLUSIVE_INCLUSIVE else Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        text.setSpan(MarkdownSpan(row.look), row.start, row.end, flags)
+        text.setSpan(if (row.look < 0) HiddenSyntax() else MarkdownSpan(row.look), row.start, row.end, flags)
     }
     // A plain field is done once its spans are gone.
+    binding.revealedLines = lines
     binding.styledText = text.takeIf { shows || composing != null }
     // The end of a composition changes no text, and the composed text then needs its styles.
     binding.styledSource = source.takeIf { composing == null }
@@ -219,8 +302,10 @@ private fun ExactFieldHost.format(id: Int, words: String): String? {
     val limit = (edit.filters.lastOrNull() as? InputFilter.LengthFilter)?.max ?: Int.MAX_VALUE
     if (text.length - (end - start) + value.length > limit) return "The result is longer than the field's `maxlength`."
     // One replacement outside a batch is one step for the platform's Undo.
+    val after = if (from > to) last to first else first to last
+    edit.remember(FormatStep(start, text.length, text.substring(start, end), value, Pair(from, to), after))
     text.replace(start, end, value)
-    if (from > to) edit.restoreSelection(last, first) else edit.restoreSelection(first, last)
+    edit.restoreSelection(after.first, after.second)
     if (said.isNotEmpty()) edit.announceForAccessibility(said)
     return null
 }

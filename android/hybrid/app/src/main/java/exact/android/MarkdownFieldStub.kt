@@ -6,6 +6,7 @@ import java.nio.ByteBuffer
 
 internal const val MARKDOWN_FIELD = false
 internal typealias MarkdownHost = DisclosureHost
+internal typealias MarkdownEditText = ExactFieldHost.ExactEditText
 internal typealias MarkdownBinding = Any
 
 internal inline fun ByteBuffer.skipFormats(rows: ByteBuffer) {}

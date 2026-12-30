@@ -10,7 +10,9 @@ import android.text.SpannableStringBuilder
 import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.Spanned
+import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.ReplacementSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
@@ -28,6 +30,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLog
 
 /**
@@ -66,7 +69,17 @@ class MarkdownFieldTest {
 
     /** Headings of the first level, and bold text between two pairs of asterisks. */
     private object Reader : MarkdownEngine() {
-        override fun style(source: String): IntArray {
+        override fun style(source: String, start: Int, end: Int): IntArray {
+            if (source == DRAFT) {
+                fun marker(a: Int, b: Int) = if (start in a..b) 64 else -1
+                val bold = marker(8, 16)
+                val link = marker(18, 26)
+                return intArrayOf(
+                    0, 6, 256, 0, 2, marker(0, 6),
+                    8, 10, bold, 10, 14, 1, 14, 16, bold,
+                    18, 19, link, 19, 20, 16, 20, 26, link,
+                )
+            }
             if (source == PAGE) return ROWS.flatMap { row -> row.split(' ').take(3).map(String::toInt) }.toIntArray()
             val rows = mutableListOf<Int>()
             Regex("(?m)^# .*$").findAll(source).forEach { rows += listOf(it.range.first, it.range.last + 1, 256) }
@@ -220,9 +233,55 @@ class MarkdownFieldTest {
         assertEquals(3, rows().size)
         assertTrue(edit.onTextContextMenuItem(android.R.id.undo))
         assertEquals("a word here", edit.text.toString())
+        assertEquals(listOf("a **word** here", "a word here"), sent)
+        assertEquals(6 to 2, edit.selectionStart to edit.selectionEnd)
         assertEquals(0, rows().size)
         assertTrue(edit.onTextContextMenuItem(android.R.id.redo))
         assertEquals("a **word** here", edit.text.toString())
+        assertEquals(8 to 4, edit.selectionStart to edit.selectionEnd)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun movingBetweenParagraphsKeepsSourceOffsets() {
+        val source = DRAFT
+        answer(source)
+        fields.applyFieldCommand(field.id, blur = false)
+        val text = edit.text!!
+        fun shown(at: Int, expected: String) {
+            edit.setSelection(at)
+            val visible = SpannableStringBuilder(source)
+            for (span in text.getSpans(0, text.length, MarkdownSpan::class.java)) {
+                visible.setSpan(span, text.getSpanStart(span), text.getSpanEnd(span), text.getSpanFlags(span))
+            }
+            val spans = text.getSpans(0, text.length, ReplacementSpan::class.java)
+            for (span in spans.sortedByDescending { text.getSpanStart(it) }) {
+                val start = text.getSpanStart(span)
+                val end = text.getSpanEnd(span)
+                assertEquals(0, span.getSize(edit.paint, text, start, end, null))
+                visible.delete(start, end)
+            }
+            assertEquals(expected, visible.toString())
+            fun layout(value: CharSequence) = StaticLayout.Builder.obtain(value, 0, value.length, edit.paint, 1000).build()
+            val drawn = layout(text)
+            val reference = layout(visible)
+            assertEquals(reference.lineCount, drawn.lineCount)
+            for (line in 0 until reference.lineCount) {
+                assertEquals(reference.getLineWidth(line), drawn.getLineWidth(line), 0f)
+            }
+            assertEquals(at to at, edit.selectionStart to edit.selectionEnd)
+            assertEquals(source, text.toString())
+        }
+        shown(3, "# Plan\n\nbold\n\nx")
+        shown(11, "Plan\n\n**bold**\n\nx")
+        shown(19, "Plan\n\nbold\n\n[x](url)")
+        val ime = keyboard
+        ime.beginBatchEdit()
+        ime.setSelection(9, 9)
+        ime.setComposingText("に", 1)
+        ime.commitText("日本", 1)
+        ime.endBatchEdit()
+        assertEquals(source.replace("**bold", "*日本*bold"), text.toString())
+        assertEquals(11, edit.selectionStart)
     }
 
     @Test fun formatEndsTheWordThatAKeyboardMarks() {
@@ -377,6 +436,7 @@ class MarkdownFieldTest {
     }
 
     private companion object {
+        const val DRAFT = "# Plan\n\n**bold**\n\n[x](url)"
         const val MARKDOWN = 1 shl 24
         const val WRITABLE = FLAG_EDITABLE or FLAG_FIELD_POLICY or FLAG_FIELD_INPUT or FLAG_FIELD_MULTILINE
         val TESTS = generateSequence(File("").absoluteFile, File::getParentFile)
