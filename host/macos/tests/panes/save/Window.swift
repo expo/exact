@@ -19,15 +19,17 @@ extension ExactMacAppDelegate {
     let workspace = host.workspaceStorage as! MacWorkspace
     let clock = host.wakeStorage
     precondition(clock != nil)
-    @discardableResult func save(_ draft: String) -> UInt64 {
+    func edit(_ draft: String) {
       precondition(host.deliverFieldText(nodeId: id("body"), value: draft))
       until("edit") { window.isDocumentEdited && macDraftReady(host) && text("dirty") == draft }
-      press("b")
+    }
+    @discardableResult func answer(_ choice: String, movingTo row: String = "b") -> UInt64 {
+      press(row)
       until("question") { host.editorData.departure != nil }
       let question = host.editorData.departure!
       let alert = question.alert
       precondition(alert.buttons.map(\.title) == ["Save", "Keep Editing", "Discard"])
-      alert.buttons[0].performClick(nil)
+      alert.buttons.first { $0.title == choice }!.performClick(nil)
       return question.ticket
     }
     func resumed() {
@@ -36,7 +38,24 @@ extension ExactMacAppDelegate {
       }
       precondition(!workspace.waitingForReview && host.wakeStorage === clock)
     }
-    save("Wait")
+    func failedSave() {
+      let prior = NSApp.windows
+      let ticket = answer("Save")
+      func showsWarning(_ view: NSView) -> Bool {
+        (view as? NSTextField)?.stringValue == "Couldn’t save this draft"
+          || view.subviews.contains(where: showsWarning)
+      }
+      func warning() -> NSWindow? {
+        NSApp.windows.first { !prior.contains($0) && $0.contentView.map(showsWarning) == true }
+      }
+      until("save failure alert") { warning() != nil }
+      precondition(!workspace.waitingForReview && host.wakeStorage === clock)
+      precondition(host.editorData.departure?.ticket == ticket)
+      window.endSheet(warning()!)
+      until("warning dismissal") { host.editorData.departure == nil }
+    }
+    edit("Wait")
+    answer("Save")
     func cancelButton() -> NSButton? {
       NSApp.windows.lazy.compactMap { panel in
         panel.contentView?.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Cancel" }
@@ -47,23 +66,19 @@ extension ExactMacAppDelegate {
     precondition(!workspace.windowShouldClose(window))
     cancelButton()!.performClick(nil)
     until("cancel") { host.editorData.departure == nil && window.sheets.isEmpty }
+    precondition(!macDraftReady(host))
+    failedSave()
     FileManager.default.createFile(atPath: "release", contents: nil)
     resumed()
     precondition(text("selection") == "/notes/1" && text("dirty") == "Wait")
-    save("Reject")
-    until("failed save") { host.editorData.departure == nil }
-    func showsWarning(_ view: NSView) -> Bool {
-      (view as? NSTextField)?.stringValue == "Couldn’t save this draft"
-        || view.subviews.contains(where: showsWarning)
-    }
-    guard let warning = NSApp.windows.first(where: { $0.contentView.map(showsWarning) == true })
-    else { fatalError("missing save failure alert") }
-    window.endSheet(warning)
+    edit("Reject")
+    failedSave()
     resumed()
     precondition(text("selection") == "/notes/1" && text("dirty") == "Reject")
     precondition(host.deliverFieldText(nodeId: id("title"), value: "Another edit"))
     until("title edit") { macDraftReady(host) }
-    let first = save("Draft")
+    edit("Draft")
+    let first = answer("Save")
     until("question about the unsaved title") {
       host.editorData.departure.map { $0.ticket != first } == true
     }
@@ -73,10 +88,15 @@ extension ExactMacAppDelegate {
     precondition(text("title") == "Another edit")
     precondition(host.deliverFieldText(nodeId: id("title"), value: ""))
     until("clear title") { macDraftReady(host) }
-    save("Draft")
+    edit("Draft")
+    answer("Save")
     resumed()
     until("saved move") { text("selection") == "/notes/2" }
     precondition(try! String(contentsOfFile: "saved", encoding: .utf8) == "Draft")
-    precondition(!window.isVisible && !window.isDocumentEdited)
+    edit("Discard me")
+    answer("Discard", movingTo: "a")
+    resumed()
+    precondition(text("selection") == "/notes/1" && !window.isDocumentEdited)
+    precondition(!window.isVisible)
   }
 }

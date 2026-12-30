@@ -366,13 +366,16 @@ extension MacWorkspace: NSWindowDelegate {
     guard let window = host.window, let workspace = host.workspace, !workspace.waitingForReview
     else { return completion(false) }
     func finish(_ saved: Bool, cancelled: Bool = false) {
-      if !saved && !cancelled && !host.retired && host.window === window {
+      if saved || cancelled { return completion(saved && !cancelled) }
+      // AppKit still has the preceding sheet attached during its reply. Keep
+      // the move pending until the user acknowledges the failed save.
+      DispatchQueue.main.async {
+        guard !host.retired, host.window === window else { return completion(false) }
         let warning = NSAlert()
         warning.messageText = "Couldn’t save this draft"
         warning.informativeText = "The editor will stay open. Save your changes or try again."
-        warning.beginSheetModal(for: window)
+        warning.beginSheetModal(for: window) { _ in completion(false) }
       }
-      completion(saved && !cancelled)
     }
     guard host.commitActiveFieldDraft(), macDraftReady(host) else { return finish(false) }
     let resumeEditing = pauseForReview([workspace], [host])
@@ -381,8 +384,8 @@ extension MacWorkspace: NSWindowDelegate {
     func cancelled() -> Bool { sheet.cancelled }
     save([host], cancelled: cancelled) { saved in
       window.endSheet(sheet)
-      finish(saved, cancelled: sheet.cancelled)
       resumeEditing()
+      finish(saved, cancelled: sheet.cancelled)
     }
   }
 

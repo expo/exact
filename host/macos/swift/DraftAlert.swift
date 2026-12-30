@@ -14,7 +14,7 @@ import AppKit
       : "Your edits to this draft will be lost."
   }
   let cancel = alert.addButton(withTitle: closing ? "Cancel" : "Keep Editing")
-  if save { cancel.keyEquivalent = "\u{1b}" }
+  if save || !closing { cancel.keyEquivalent = "\u{1b}" }
   alert.addButton(withTitle: "Discard").hasDestructiveAction = true
   return alert
 }

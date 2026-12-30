@@ -26,7 +26,16 @@ extension ExactMacAppDelegate {
       press("c")
       precondition(host.editorData.departure === question && window.sheets.count <= 1)
       precondition(text("selection") == "/notes/1" && text("readout") == "Note 1: Draft")
-      question.alert.buttons.first { $0.title == choice }!.performClick(nil)
+      if choice == "Escape" {
+        let sheet = question.alert.window
+        let escape = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: sheet.windowNumber, context: nil, characters: "\u{1b}",
+          charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        precondition(sheet.performKeyEquivalent(with: escape), "Escape must keep the draft")
+      } else {
+        question.alert.buttons.first { $0.title == choice }!.performClick(nil)
+      }
       until("dismissal") { window.sheets.isEmpty && host.editorData.departure == nil }
     }
     window.setContentSize(NSSize(width: 900, height: 600))
@@ -36,9 +45,12 @@ extension ExactMacAppDelegate {
     precondition(host.deliverFieldText(nodeId: id("title"), value: "Draft"))
     until("edit") { text("readout") == "Note 1: Draft" }
     let visit = host.snapshot!.entries.last!.visit
-    press("b")
-    answer("Keep Editing")
-    precondition(host.snapshot!.entries.last!.visit == visit && text("readout") == "Note 1: Draft")
+    for choice in ["Keep Editing", "Escape"] {
+      press("b")
+      answer(choice)
+      precondition(
+        host.snapshot!.entries.last!.visit == visit && text("readout") == "Note 1: Draft")
+    }
     press("b")
     answer("Discard")
     until("second editor") { text("selection") == "/notes/2" }

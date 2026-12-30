@@ -838,9 +838,9 @@ With a draft in Birds, picking Trees leaves Birds selected and asks before repla
 
 Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
 
-A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save**. If the write fails, the window shows an error and keeps the editor open. Once the write succeeds and the unsaved indicator clears, the router checks `-exact-confirm-leave` again. If another field still has edits, the window asks again before leaving.
+On a Mac, Escape chooses **Keep Editing**. A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save**. If the write fails, the window shows an error and keeps the editor open. Once the write succeeds and the unsaved indicator clears, the router checks `-exact-confirm-leave` again. If another field still has edits, the window asks again before leaving.
 
-See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). On other platforms keep the requested move in root state and apply it on **Discard**.
+See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). For an iOS app with a GPU world, a custom Canvas drawer or a collection session, keep the requested move in root state and apply it on **Discard**. Use the same approach on other platforms.
 
 ### Hide the list
 

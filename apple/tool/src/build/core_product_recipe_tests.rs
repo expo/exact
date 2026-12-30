@@ -1362,3 +1362,30 @@ fn only_editors_that_ask_link_the_departure_reply() {
         );
     }
 }
+
+#[test]
+fn a_world_refuses_the_departure_prompt_at_check_and_build() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let source = include_str!("../../tests/navigation/departure/app.contract")
+        .replace("sidebar", "inset-grouped");
+    let plan = contract::compile(&source).unwrap();
+    let refusals = crate::admit::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+    let refusal = refusals
+        .iter()
+        .find(|e| e.message.contains("-exact-confirm-leave"))
+        .unwrap();
+    for (canvas, world, origin) in [
+        (false, true, false),
+        (true, false, false),
+        (false, false, true),
+    ] {
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected.set_worlds(world);
+        let error = selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (canvas, false, origin))
+            .unwrap_err();
+        let remedy = refusal.guidance.as_ref().unwrap();
+        assert_eq!(error.to_string(), format!("{} {remedy}", refusal.message));
+    }
+}
