@@ -2,7 +2,7 @@
 #![cfg(feature = "reminders")]
 mod support;
 use exact_module_schema::local;
-use exact_windows::Display;
+use exact_windows::{Display, Program, Targets};
 use exact_windows_api::{admit, describe, encode, Art};
 use exact_windows_app::{
     check_linked,
@@ -21,6 +21,7 @@ const APP: &str = r#"use scheduleLocal as post, cancelLocal from "PACKAGE"
 routes nav:
   home "/":
     note "/notes/:id"
+    inbox "/inbox"
 component App:
   action remind:
     post(id="review", title="First", tapUrl="/notes/42")
@@ -35,7 +36,7 @@ component App:
     nav = back(nav)
   view:
     column:
-      text (top(nav).name == "note" ? `Note ${top(nav).params.id}` : "Start page")
+      text (top(nav).name == "note" ? `Note ${top(nav).params.id}` : top(nav).name == "inbox" ? "Inbox" : "Start page")
       button "Remind" id="remind" press=remind
       button "Twice" id="twice" press=twice
       button "Plain" id="plain" press=plain
@@ -68,12 +69,12 @@ thread_local! {
     static NEXT: RefCell<Option<(Vec<u8>, Box<dyn Service>)>> = const { RefCell::new(None) };
 }
 
-fn open(service: Box<dyn Service>) -> Page {
+fn open(service: Box<dyn Service>, start: &str) -> Page {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let package = exact_pkg_notifications::PACKAGE_ID;
     let manifest = format!(
-        r#"{{"app":{{"id":"org.exact.notes","name":"Notes"}},"packages":["{package}"],"grants":["notifications.deliver"]}}"#
+        r#"{{"app":{{"id":"org.exact.notes","name":"Notes"}},"start_url":"{start}","packages":["{package}"],"grants":["notifications.deliver"]}}"#
     );
     fs::write(root.join("app.json"), manifest).unwrap();
     fs::write(root.join("app.contract"), APP.replace("PACKAGE", package)).unwrap();
@@ -97,8 +98,9 @@ fn open(service: Box<dyn Service>) -> Page {
         Ok(vec![Package::linked(&schema, || service)?])
     };
     let linked = check_linked(&bytes, runner, link("this build", packages, |_| None));
-    let (_, plan, page) = linked.unwrap();
-    Page::open(|wake| Display::with_calls(plan, page, SIZE, 96, wake).unwrap())
+    let (app, plan, page) = linked.unwrap();
+    let program = Program::admit_with(plan, &app.start, &page).unwrap();
+    Page::open(|wake| Display::start(&program, page, SIZE, 96, Targets::default(), wake).unwrap())
 }
 
 struct Reminded {
@@ -114,7 +116,7 @@ impl Reminded {
             toasts: Arc::default(),
             changed: send,
         };
-        let mut page = open(Box::new(Reminders(screen.clone())));
+        let mut page = open(Box::new(Reminders(screen.clone())), "/");
         page.says("Start page");
         Self {
             page,
@@ -200,12 +202,13 @@ impl Service for Earlier {
 }
 
 #[test]
-fn seeded_a_click_for_a_removed_page_opens_the_start_page() {
-    let mut page = open(Box::new(Earlier));
+fn seeded_a_click_for_a_removed_page_opens_the_apps_start_url() {
+    let mut page = open(Box::new(Earlier), "/inbox");
+    page.says("Inbox");
     click(&mut page.display, "remind");
     page.says("Note 42");
     page.display.host.take_window();
     click(&mut page.display, "clear");
-    page.says("Start page");
+    page.says("Inbox");
     assert_eq!(page.display.host.take_window(), Some(true));
 }

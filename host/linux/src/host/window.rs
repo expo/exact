@@ -122,7 +122,7 @@ impl<
         let Some(mut path) = path else { return };
         if crate::navigation::check_path(self.engine.plan(), &path).is_err() {
             eprintln!("The reminder page is unavailable. Opening the start page.");
-            path = "/".into();
+            path = self.start.to_string();
         }
         match self.engine.open(&path) {
             Ok(_) => {

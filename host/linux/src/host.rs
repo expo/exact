@@ -431,6 +431,9 @@ pub struct Host<
     /// Whether the app last asked to show its window or to hide it.
     #[cfg(feature = "kept-window")]
     asked_window: Option<bool>,
+    /// The page that replaces one which a reminder names and the app no longer has.
+    #[cfg(feature = "reminder-clicks")]
+    start: Box<str>,
     /// Whether the app last asked to fill the display or to leave it.
     #[cfg(feature = "full-screen")]
     asked_screen: Option<bool>,

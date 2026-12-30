@@ -433,9 +433,9 @@ fn reminders_link_with_the_apps_name_and_icon() {
     header.finish().unwrap();
     fs::write(root.join("icon.png"), &icon).unwrap();
     fs::write(root.join("app.contract"), example).unwrap();
-    let link = |icons: &str, dev: bool| {
+    let link = |id: &str, icons: &str, dev: bool| {
         let manifest = format!(
-            r#"{{"app":{{"id":"com.example.notes","name":"My \"Notes\""}},{icons}"packages":["@exact/notifications"],"grants":["notifications.deliver"]}}"#
+            r#"{{"app":{{"id":"{id}","name":"My \"Notes\""}},{icons}"packages":["@exact/notifications"],"grants":["notifications.deliver"]}}"#
         );
         fs::write(root.join("app.json"), manifest).unwrap();
         let package = super::super::compile(root, dev).unwrap();
@@ -443,7 +443,11 @@ fn reminders_link_with_the_apps_name_and_icon() {
         let sdk = contract::root::sdk_root();
         super::program((&stage, false, false), sdk, package.runner, "", &[], None).unwrap()
     };
-    let (stage, manifest) = link(r#""icons":[{"src":"icon.png"}],"#, false);
+    let (stage, manifest) = link(
+        "com.example.notes",
+        r#""icons":[{"src":"icon.png"}],"#,
+        false,
+    );
     let source = |name: &str| String::from_utf8_lossy(&stage.files[name]).into_owned();
     assert!(manifest.contains(r#""reminders""#), "{manifest}");
     assert!(source("src/main.rs").contains("reminders::package()?"));
@@ -462,10 +466,17 @@ fn reminders_link_with_the_apps_name_and_icon() {
     slices.sort();
     assert_eq!(slices, ["dismiss", "local"]);
 
-    let (stage, _) = link("", true);
+    let (stage, _) = link("com.example.notes", "", true);
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     assert!(module.contains(r#""com.example.notes-dev""#), "{module}");
     assert!(module.contains("ICON: Option<&[u8]> = None"), "{module}");
+
+    // An AppUserModelID has at most 128 characters, and so has an app.id.
+    let long = format!("com.{}", "n".repeat(124));
+    let (stage, _) = link(&long, "", true);
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    let sender = format!("ID: &str = \"{}-dev\"", &long[..124]);
+    assert!(module.contains(&sender), "{module}");
 }
 
 fn screenshot_program(read: &str) -> super::super::Package {

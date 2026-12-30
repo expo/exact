@@ -71,6 +71,24 @@ fn register(key: &str, name: &str, icon: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether this user's Windows knows the sender. Without it, no toast of the app can exist.
+fn known(key: &str) -> bool {
+    let null = std::ptr::null_mut();
+    // SAFETY: The strings are terminated and live through the call, which returns no value.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide("DisplayName").as_ptr(),
+            RRF_RT_REG_SZ,
+            null.cast(),
+            null,
+            null.cast(),
+        )
+    };
+    code != ERROR_FILE_NOT_FOUND
+}
+
 impl Toasts {
     pub fn new(id: &'static str, name: &'static str, icon: Option<&'static [u8]>) -> Self {
         Self {
@@ -80,6 +98,10 @@ impl Toasts {
             registered: false,
             shown: VecDeque::new(),
         }
+    }
+
+    fn key(&self) -> String {
+        format!(r"Software\Classes\AppUserModelId\{}", self.id)
     }
 
     /// `exact build windows` makes no installer, so the first reminder of a run registers the app.
@@ -97,8 +119,11 @@ impl Toasts {
                     .map_err(|e| format!("Unavailable: {}: {e}", file.display()))?;
             }
         }
-        let key = format!(r"Software\Classes\AppUserModelId\{}", self.id);
-        register(&key, self.name, icon.as_ref().map(|(file, _)| &**file))?;
+        register(
+            &self.key(),
+            self.name,
+            icon.as_ref().map(|(file, _)| &**file),
+        )?;
         self.registered = true;
         Ok(())
     }
@@ -155,7 +180,7 @@ impl Notifier for Toasts {
     /// The toast can be from an earlier run of the app.
     fn remove(&mut self, tag: &str) -> Result<(), String> {
         self.shown.retain(|(shown, _)| shown != tag);
-        if cfg!(feature = "authored-tests") {
+        if cfg!(feature = "authored-tests") || !known(&self.key()) {
             return Ok(());
         }
         let [tag, group, id] = [tag, GROUP, self.id].map(HSTRING::from);
@@ -201,7 +226,9 @@ mod tests {
         }
         let key = Cleanup(format!(r"Software\ExactToastTest-{}", std::process::id()));
         let icon = Path::new(r"C:\My tools\画像.png");
+        assert!(!known(&key.0));
         register(&key.0, "Notes", Some(icon)).unwrap();
+        assert!(known(&key.0));
         assert_eq!(read(&key.0, "DisplayName").as_deref(), Some("Notes"));
         assert_eq!(read(&key.0, "IconUri").as_deref(), icon.to_str());
         for _ in 0..2 {

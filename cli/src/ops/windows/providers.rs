@@ -261,8 +261,12 @@ fn reminders(
 ) -> Result<(), String> {
     let mut schema = local::reminder_provider(plan, id, exact_pkg_notifications::schema())?;
     local::finish_selection(id, &mut schema)?;
-    // Development sends its toasts apart from the built app's.
-    let sender = format!("{}{}", app.id, if app.dev { "-dev" } else { "" });
+    // Development sends its toasts apart from the built app's. An AppUserModelID has at most
+    // 128 characters, as an app.id has.
+    let sender = match app.dev {
+        true => format!("{:.124}-dev", app.id),
+        false => app.id.clone(),
+    };
     let icon = contract::Manifest::read(root)?.square_png_icon(root)?;
     let picture = match icon {
         Some((_, bytes)) => {
