@@ -378,7 +378,7 @@ crate-type = ["cdylib"]
 "#,
     )
     .unwrap();
-    let build = |items: &str, answer: &str| {
+    let build = |items: &str, answer: &str, quiet: &str| {
         let source = format!(
             r#"use exact_data_seam::{{DataError, DataSource, Value}};
 {items}
@@ -398,6 +398,7 @@ exact_logic_abi::export!(Data, Data, stateless);
         let output = Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
             .env("CARGO_TARGET_DIR", temp.path().join("target"))
             .env("CARGO_TERM_COLOR", "always")
+            .env("CARGO_TERM_QUIET", quiet)
             .arg("build")
             .arg(&app)
             .args(["split-data", "answer"])
@@ -407,21 +408,25 @@ exact_logic_abi::export!(Data, Data, stateless);
             .then(|| serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap())
     };
 
-    assert_eq!(build("mod unused;", "1.0"), None);
-    for (items, answer) in [
-        ("mod schedule;", "schedule::first()"),
-        ("mod schedule; use schedule::first;", "first()"),
-        ("mod schedule; use self::schedule::*;", "first()"),
+    assert_eq!(build("mod unused;", "1.0", "false"), None);
+    for (items, answer, quiet) in [
+        ("mod schedule;", "schedule::first()", "false"),
+        // Quiet Cargo starts its output with the compiler's error.
+        ("mod schedule;", "schedule::first()", "true"),
+        ("mod schedule; use schedule::first;", "first()", "false"),
+        ("mod schedule; use self::schedule::*;", "first()", "false"),
         (
             "mod schedule; mod board { pub fn first() -> f64 { super::schedule::first() } }",
             "board::first()",
+            "false",
         ),
         (
             "mod board { mod schedule; pub fn first() -> f64 { schedule::first() } }",
             "board::first()",
+            "false",
         ),
     ] {
-        let error = build(items, answer).expect("a missing module was built");
+        let error = build(items, answer, quiet).expect("a missing module was built");
         assert_eq!(error["id"], "web.rust-bake-dispatch", "{items}: {error}");
         let detail = error["detail"].as_str().unwrap();
         assert!(
@@ -430,8 +435,11 @@ exact_logic_abi::export!(Data, Data, stateless);
         );
     }
 
-    // A name that no `mod` declares keeps the compiler's own error.
-    let error = build("mod unused;", "absent::first()").unwrap();
-    assert_eq!(error["id"], "web.rust-bake-build", "{error}");
-    assert!(error["detail"].as_str().unwrap().contains("absent"));
+    // A path that does not lead to the declared module keeps the compiler's own error.
+    for path in ["absent", "std::collections::unused"] {
+        let error = build("mod unused;", &format!("{path}::first()"), "false").unwrap();
+        assert_eq!(error["id"], "web.rust-bake-build", "{path}: {error}");
+        let name = path.rsplit("::").next().unwrap();
+        assert!(error["detail"].as_str().unwrap().contains(name));
+    }
 }

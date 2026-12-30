@@ -14,6 +14,7 @@ use syn::{
 
 const DISPATCH: &str = "web.rust-bake-dispatch";
 const BUILD: &str = "web.rust-bake-build";
+const BUILD_DETAIL: &str = "Cannot build the selected Wasm module: ";
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -58,10 +59,7 @@ impl Package {
 }
 
 fn build_error(error: impl std::fmt::Display) -> Refusal {
-    Refusal::new(
-        BUILD,
-        format!("Cannot build the selected Wasm module: {error}"),
-    )
+    Refusal::new(BUILD, format!("{BUILD_DETAIL}{error}"))
 }
 
 fn run(cmd: &mut Command) -> Result<Vec<u8>, Refusal> {
@@ -175,13 +173,11 @@ struct Selection {
 
 impl Selection {
     fn new(
-        path: &Path,
-        app: &Path,
+        (file, entry): (PathBuf, syn::File),
         ty: &syn::Ident,
         names: &BTreeSet<String>,
         edition: &str,
     ) -> Result<Self, Refusal> {
-        let (file, entry) = local_entry(path, app)?;
         let absent = entry
             .items
             .iter()
@@ -200,17 +196,31 @@ impl Selection {
 
     /// Names the module in another file that made the build fail, if one did.
     fn explain(&self, error: Refusal) -> Refusal {
+        let is_absent = |name: &str| self.absent.iter().any(|absent| absent == name);
+        let is_relative = |path: &str| {
+            path.split("::")
+                .all(|part| matches!(part, "self" | "super" | "crate"))
+        };
         let absent = error.detail.lines().find_map(|line| {
-            // E0432 and E0433 are unresolved paths. E0583 is a nested `mod name;` without its file.
-            let nested = line.starts_with("error[E0583]");
-            if !nested && !line.starts_with("error[E0432]") && !line.starts_with("error[E0433]") {
-                return None;
+            // Quiet Cargo starts its output with the compiler's error.
+            let line = line.strip_prefix(BUILD_DETAIL).unwrap_or(line);
+            let mut quoted = line.split('`').skip(1).step_by(2);
+            match line.get(..12)? {
+                // unresolved imports `super::name`, `other::name`
+                "error[E0432]" => quoted.find_map(|path| match path.rsplit_once("::") {
+                    Some((parent, name)) => {
+                        (is_relative(parent) && is_absent(name)).then_some(name)
+                    }
+                    None => is_absent(path).then_some(path),
+                }),
+                // cannot find `name` in `super`
+                "error[E0433]" => quoted
+                    .next()
+                    .filter(|name| is_absent(name) && quoted.next().is_none_or(is_relative)),
+                // file not found for module `name`, which is nested in an inline module
+                "error[E0583]" => quoted.next(),
+                _ => None,
             }
-            line.split('`')
-                .skip(1)
-                .step_by(2)
-                .flat_map(|path| path.split("::"))
-                .find(|name| nested || self.absent.iter().any(|absent| absent == name))
         });
         let Some(name) = absent else {
             return error;
@@ -341,7 +351,7 @@ fn package_selection(
         .find(|row| row.name == package)
         .ok_or_else(|| Refusal::new(DISPATCH, format!("No Cargo package named {package}")))?;
     let path = logic.entry(&["cdylib"])?;
-    let (_, entry) = local_entry(path, app)?;
+    let (file, entry) = local_entry(path, app)?;
     let mut exports = entry
         .items
         .iter()
@@ -382,7 +392,7 @@ fn package_selection(
     }
     match export.ty.segments.len() {
         1 => {
-            let selection = Selection::new(path, app, &ty, names, &logic.edition)?;
+            let selection = Selection::new((file, entry), &ty, names, &logic.edition)?;
             if snapshot {
                 let tokens =
                     syn::buffer::TokenBuffer::new2(selection.source.parse().map_err(build_error)?);
@@ -418,8 +428,7 @@ fn package_selection(
                     Refusal::new(DISPATCH, "Cargo metadata has no selected data dependency")
                 })?;
             Selection::new(
-                data.entry(&["lib", "rlib"])?,
-                app,
+                local_entry(data.entry(&["lib", "rlib"])?, app)?,
                 &ty,
                 names,
                 &data.edition,
@@ -778,4 +787,65 @@ fn seeded_artifact_lock_excludes_a_second_build_until_release() {
     ));
     drop(guard);
     contender.try_lock().unwrap();
+}
+
+#[test]
+fn explain_names_only_a_module_that_the_file_declares() {
+    let selection = Selection {
+        source: String::new(),
+        edition: "2021".into(),
+        file: "rust/src/lib.rs".into(),
+        absent: vec!["map".into()],
+    };
+    for (error, module) in [
+        (
+            "error[E0433]: cannot find module or crate `map` in this scope",
+            Some("map"),
+        ),
+        ("error[E0433]: cannot find `map` in `super`", Some("map")),
+        (
+            "error[E0433]: cannot find `map` in the crate root",
+            Some("map"),
+        ),
+        ("error[E0432]: unresolved import `map`", Some("map")),
+        (
+            "error[E0432]: unresolved imports `std::none`, `super::super::map`",
+            Some("map"),
+        ),
+        (
+            "error[E0583]: file not found for module `nested`",
+            Some("nested"),
+        ),
+        ("error[E0433]: cannot find `map` in `collections`", None),
+        (
+            "error[E0433]: cannot find module or crate `other` in this scope",
+            None,
+        ),
+        (
+            "error[E0432]: unresolved import `std::collections::map`",
+            None,
+        ),
+        ("error[E0425]: cannot find value `map` in this scope", None),
+    ] {
+        // Quiet Cargo writes no line before the error.
+        for output in [
+            error.to_owned(),
+            format!("   Compiling data v0.0.0\n{error}"),
+        ] {
+            let refusal = selection.explain(build_error(&output));
+            match module {
+                Some(name) => {
+                    assert_eq!(refusal.id, DISPATCH, "{output}");
+                    assert!(
+                        refusal.detail.contains(&format!("module `{name}`")),
+                        "{output}"
+                    );
+                }
+                None => {
+                    assert_eq!(refusal.id, BUILD, "{output}");
+                    assert!(refusal.detail.contains(error), "{output}");
+                }
+            }
+        }
+    }
 }
