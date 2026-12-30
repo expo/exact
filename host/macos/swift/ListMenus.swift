@@ -162,6 +162,10 @@ typealias ListElement = NSAccessibilityProtocol
   ElementAction(name: name) { run() }
 }
 
+@MainActor func listPresentation(_ host: SessionView) -> UInt64 {
+  UInt64(appDialogsPresentedCount(host))
+}
+
 @MainActor func listModal(_ host: SessionView) -> UInt32? { macModalDialog(host) }
 
 @MainActor func listRowAvailable(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {

@@ -1146,7 +1146,9 @@ final class Observe: XCTestCase {
     }
     let tap = swipe(b)
     XCTAssertTrue(app.staticTexts["Archived [-]"].exists)
-    XCTAssertLessThan(b.frame.minX, closed - 60)
+    let revealed = NSPredicate { _, _ in b.frame.minX < closed - 60 }
+    let arrival = XCTNSPredicateExpectation(predicate: revealed, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 5), .completed, app.debugDescription)
     // Only the symbol has the button tint on the trailing half of the row.
     let shot = XCUIScreen.main.screenshot()
     let y = b.frame.midY

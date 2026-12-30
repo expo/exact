@@ -21,6 +21,8 @@ typealias ListElement = NSObject
   ElementAction(name: name) { _ in run() }
 }
 
+@MainActor func listPresentation(_ host: SessionView) -> UInt64 { host.dialogues.nextSeq }
+
 @MainActor func listModal(_ host: SessionView) -> UInt32? { host.dialogues.frontDialog }
 
 @MainActor func listRowAvailable(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {

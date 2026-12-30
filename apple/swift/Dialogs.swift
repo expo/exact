@@ -64,7 +64,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   // The row can change or retire before UIKit finishes dismissing this opening.
   typealias Presentation = (seq: UInt64, shown: NativeTarget, popover: Bool)
   private(set) var presented: [UInt32: Presentation] = [:]
-  private var nextSeq: UInt64 = 0, nextTransition: UInt64 = 0
+  private(set) var nextSeq: UInt64 = 0
+  private var nextTransition: UInt64 = 0
   private typealias PendingShow = (
     opener: SheetOpener?, generation: UInt32, animated: Bool, seq: UInt64, modal: Bool
   )

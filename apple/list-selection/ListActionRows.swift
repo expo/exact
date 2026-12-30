@@ -22,7 +22,7 @@ private struct ListMount: Equatable {
     let list, menu, row: ListMount
   }
   private var elements: [ObjectIdentifier: (ListElement, Binding)] = [:]
-  private var focus: (binding: Binding, rows: [ListMount], modal: UInt32?, presented: Bool)?
+  private var focus: (binding: Binding, rows: [ListMount], modal: UInt32?, presentation: UInt64)?
 
   static func held(_ host: SessionView) -> ListActionRows? {
     objc_getAssociatedObject(host, key) as? ListActionRows
@@ -119,7 +119,7 @@ private struct ListMount: Equatable {
     guard let index = order.firstIndex(of: binding.row) else { return false }
     // A selection can remove several neighbours in the same edit.
     let candidates = Array(order[index...]) + order[..<index].reversed()
-    focus = (binding, candidates, listModal(host), false)
+    focus = (binding, candidates, listModal(host), listPresentation(host))
     guard pressListAction(host, scene, binding.row.id, command.id) else {
       focus = nil
       return false
@@ -131,10 +131,7 @@ private struct ListMount: Equatable {
 
   func settle(_ host: SessionView) {
     guard let pending = focus, let scene = host.snapshot else { return }
-    if listModal(host) != pending.modal {
-      focus?.presented = true
-      return
-    }
+    guard listModal(host) == pending.modal else { return }
     focus = nil
     guard pending.binding.session == scene.header.session,
       pending.binding.generation == scene.header.generation,
@@ -142,7 +139,8 @@ private struct ListMount: Equatable {
       let target = pending.rows.first(where: {
         $0.matches(scene) && listRowAvailable(host, scene, $0.id)
       }),
-      pending.presented || target != pending.rows.first
+      // The alert can close before the worker finishes the turn that presented it.
+      listPresentation(host) != pending.presentation || target != pending.rows.first
     else { return }
     suggestListRow(host, scene, target.id)
   }
