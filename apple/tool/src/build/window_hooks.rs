@@ -1238,6 +1238,44 @@ pub const SCROLL_EDGE_HOOKS: &str = "\
 @MainActor @inline(__always) func resetRecycledScrollEdge(_ view: SessionView, _ id: UInt32, _ child: UIView) { ScrollEdgeHost.attached(to: view)?.resetRecycled(id, child) }\n\
 @MainActor @inline(__always) func closeScrollEdgeHost(_ view: SessionView) { ScrollEdgeHost.detach(from: view) }\n";
 
+pub(crate) fn attach_text_selection(
+    hooks: &mut super::SwiftHooks,
+    plan: &exact_plan::Plan,
+    reloadable: bool,
+    sources: &mut Vec<PathBuf>,
+) {
+    let articles = reloadable || selection::selectable_articles(plan);
+    if articles {
+        sources.group("selection", &["Article", "ArticleNavigation"]);
+        sources.swift(hooks.tier2_text, "selection/GlyphArticle");
+    }
+    let vertical = reloadable || exact_apple_stamp::classify::vertical_selection(plan);
+    sources.swift(vertical, "vertical/ColumnSelection");
+    if articles || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
+        sources.swift(vertical, "vertical/ColumnReader");
+        sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
+        let links = reloadable
+            || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
+        let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
+        sources.group(
+            "selection",
+            &["ParagraphStorage", "SelectableParagraph", file],
+        );
+        hooks.select_paragraph_reports(plan, reloadable, sources);
+        let undo = reloadable || crate::selection::undo_button(plan);
+        sources.swift(undo, "selection/ParagraphUndo");
+        sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
+        sources.swift(
+            exact_core_plan::atom_press(plan),
+            "selection/PressParagraph",
+        );
+    }
+    if reloadable || selection::selection_labels(plan) {
+        hooks.selected_labels = true;
+        sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
+    }
+}
+
 pub(crate) fn attach_effect_hosts(
     hooks: &mut super::SwiftHooks,
     plan: &exact_plan::Plan,
@@ -1247,33 +1285,7 @@ pub(crate) fn attach_effect_hosts(
 ) {
     let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
     if enabled(exact_core_plan::uses_text_selection) {
-        let articles = reloadable || selection::selectable_articles(plan);
-        if articles {
-            sources.group("selection", &["Article", "ArticleNavigation"]);
-            sources.swift(hooks.tier2_text, "selection/GlyphArticle");
-        }
-        if articles || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
-            sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
-            let links = reloadable
-                || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
-            let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
-            sources.group(
-                "selection",
-                &["ParagraphStorage", "SelectableParagraph", file],
-            );
-            hooks.select_paragraph_reports(plan, reloadable, sources);
-            let undo = reloadable || crate::selection::undo_button(plan);
-            sources.swift(undo, "selection/ParagraphUndo");
-            sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
-            sources.swift(
-                exact_core_plan::atom_press(plan),
-                "selection/PressParagraph",
-            );
-        }
-        if reloadable || selection::selection_labels(plan) {
-            hooks.selected_labels = true;
-            sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
-        }
+        attach_text_selection(hooks, plan, reloadable, sources);
     }
     if enabled(exact_core_link::plan_uses_gradient) {
         sources.group("gradient", &["NativeGradient", "UIKitGradient"]);

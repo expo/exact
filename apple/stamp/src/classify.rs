@@ -581,6 +581,12 @@ fn classify_compiled(
         {
             unsupported("vertical_text_unlinked", "`writing-mode`");
         }
+        if !host.vertical_selection && vertical_selection(full) {
+            unsupported(
+                "vertical_selection_unlinked",
+                "`user-select` on vertical text",
+            );
+        }
         if !host.system_bars && system_bars(full) {
             unsupported("system_bars_unlinked", "UIKit system bar");
         }
@@ -1430,3 +1436,12 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
 
 #[cfg(test)]
 mod push_tests;
+
+pub fn vertical_selection(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| exact_core_plan::selection_binding(plan, &b))
+            && node_bindings(plan, &node).any(|b| {
+                b.is_style(StyleId::WritingMode) && b.direct_text(plan) != Some("horizontal-tb")
+            })
+    })
+}

@@ -94,7 +94,7 @@ fn vertical_japanese_preview() {
     for (at, find, replace, expected) in [
         (
             HOOK,
-            "layout.draw(ctx, in: rect, flush: flush)",
+            "columns.layout.draw(ctx, in: rect, flush: columns.flush)",
             "",
             "vertical column",
         ),
@@ -383,4 +383,59 @@ fn every_line_has_the_height_that_its_fonts_give() {
             .to_string();
         assert!(failure.contains(expected), "{find}: {failure}");
     }
+}
+
+#[test]
+#[ignore = "reads selection handles and the pasteboard on the simulator"]
+fn vertical_selection() {
+    let mut sources = line_sources("static func main() {\n    verticalSelection()");
+    sources[7] += include_str!("VerticalSelection.swift");
+    let apple = repo_root().join("apple");
+    let tmp = tempfile::tempdir().unwrap();
+    let mut paths: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .map(|(n, source)| {
+            let path = tmp.path().join(format!("Source{n}.swift"));
+            fs::write(&path, source).unwrap();
+            path
+        })
+        .collect();
+    for name in [
+        "vertical/VerticalText",
+        "vertical/UIKitColumns",
+        "swift/TextSelection",
+        "selection/ParagraphStorage",
+        "selection/NoParagraphLinks",
+        "selection/SelectableParagraph",
+        "selection/ParagraphSelection",
+        "vertical/ColumnSelection",
+        "vertical/ColumnReader",
+    ] {
+        paths.push(apple.join(format!("{name}.swift")));
+    }
+    let bundle = tmp.path().join("Reader.app");
+    fs::create_dir(&bundle).unwrap();
+    let id = "org.example.VerticalReader";
+    fs::write(
+        bundle.join("Info.plist"),
+        format!(
+            r#"<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>{id}</string>
+<key>CFBundleExecutable</key><string>Reader</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+<key>UILaunchScreen</key><dict/>
+</dict></plist>"#
+        ),
+    )
+    .unwrap();
+    let bin = bundle.join("Reader");
+    let files: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+    compile_swift_with(&["TYPOGRAPHY", "FIELD"], &files, &bin);
+    let sim = Simulator::fresh_named("f3-vertical-select-ios").unwrap();
+    simctl(&["install", &sim.id, bundle.to_str().unwrap()]).unwrap();
+    let output = simctl(&["launch", "--console", &sim.id, id]).unwrap();
+    assert!(output.contains("SELECTION_PASSED"), "{output}");
 }

@@ -313,7 +313,8 @@ impl Host {
         need.scene_content = router || need_or_host(&need, |h| h.alerts);
         need.accessibility = selection::accessibility(plan) || need_or_host(&need, |h| h.alerts);
         need.appearance = need.select_appearance(plan, false, &mut sources)
-            || host.select_appearance(plan, false, &mut sources);
+            || host.select_appearance(plan, false, &mut sources)
+            || exact_apple_stamp::classify::vertical_selection(plan);
         let (inline, text) =
             swift_link::text_sources(&mut sources, true, need.typography, plan, None);
         let presses = need.button
@@ -453,6 +454,9 @@ impl Host {
         hooks.popover_side = hooks.popover_rect;
         hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
         let mut sources = Vec::new();
+        if exact_apple_stamp::classify::vertical_selection(plan) {
+            swift_hooks::window_hooks::attach_text_selection(hooks, plan, false, &mut sources);
+        }
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
         let vectors = selected
@@ -481,6 +485,7 @@ impl Host {
                     exact_core_plan::lists::uses_tile_reorder(plan),
                     "exact_tile_reorder",
                 ),
+                (hooks.paragraph_selection, "exact_selection_events"),
                 (commands.share_results, "exact_share_results"),
                 (commands.show_file, "exact_show_file"),
                 (commands.url_results, "exact_url_results"),
@@ -689,6 +694,7 @@ impl Host {
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
         let native = hooks.press_detail
+            || hooks.paragraph_selection
             || receiver
             || keys
             || hooks.hover

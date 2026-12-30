@@ -134,6 +134,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     touch.delegate = self
     touch.textInput = self
     addInteraction(touch)
+    attachColumnDrag(self, owner)
     // Keep the highlight above the painted paragraphs without changing their
     // order in the host's scene or creating another accessibility element.
     layer.zPosition = 1
@@ -374,6 +375,12 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
       let visible = label.convert(bounds, from: self).intersection(label.bounds)
       if visible.isEmpty { continue }
       let local = part.intersection(span)
+      if let columns = columnSelection(label) {
+        for box in columns.rectangles(local) where box.intersects(visible) {
+          return label.convert(box.intersection(visible), to: self)
+        }
+        continue
+      }
       if local.length > 0, let first = part.layout(label).rectangles(local, firstIn: visible).first
       {
         return label.convert(first, to: self)
@@ -383,7 +390,8 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
   }
   func caretRect(for position: UITextPosition) -> CGRect {
     guard let (part, label, index) = paragraph(position) else { return .zero }
-    return label.convert(part.layout(label).caret(index), to: self)
+    let caret = columnSelection(label)?.caret(index) ?? part.layout(label).caret(index)
+    return label.convert(caret, to: self)
   }
   func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
     let span = self.range(range)
@@ -392,6 +400,10 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
       guard let label = part.label else { continue }
       let local = part.intersection(span)
       guard local.length > 0 else { continue }
+      if let boxes = columnFragments(label, local, self) {
+        fragments += boxes
+        continue
+      }
       let text = part.layout(label)
       let rects = text.rectangles(local)
       for (i, box) in rects.enumerated() {
@@ -420,7 +432,8 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
       if distance == 0 { break }
     }
     guard let (part, label, p) = nearest else { return nil }
-    return SelectionPosition(part.start + part.layout(label).index(p))
+    let i = columnSelection(label)?.index(p) ?? part.layout(label).index(p)
+    return SelectionPosition(part.start + i)
   }
   func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
     guard let pos = closestPosition(to: point) else { return nil }
@@ -453,3 +466,11 @@ private func articleSelection(_: some UIView, _: UInt32, _: UIView) -> Bool? { n
 @inline(__always) private func copiedText<T>(_ text: String, _: NSRange, _: () -> [T]) -> String {
   text
 }
+
+// The vertical presenter links the concrete overload for a paragraph with runs.
+@inline(__always) private func columnSelection(_: some UILabel) -> SelectionLayout? { nil }
+
+@inline(__always) private func columnFragments(_: some UILabel, _: NSRange, _: UIView)
+  -> [UITextSelectionRect]?
+{ nil }
+@inline(__always) private func attachColumnDrag(_: some UIView, _: UIView) {}

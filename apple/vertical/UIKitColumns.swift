@@ -63,21 +63,34 @@ func measureColumns(
   label.setNeedsDisplay()
 }
 
-@MainActor func drawColumns(_ label: PlainTypographyLabel) -> Bool {
-  guard let style = objc_getAssociatedObject(label, columnKey) as? ColumnStyle,
-    let text = label.attributedText, let ctx = UIGraphicsGetCurrentContext()
-  else { return false }
-  let rect = label.textContentBounds
-  let length = label.lineBreakMode == .byClipping ? CGFloat.infinity : rect.height
-  let layout = columns(text, label.font as CTFont, style.height, length) {
-    ($0 ?? label.textColor).resolvedColor(with: label.traitCollection)
+@MainActor struct ColumnLayout {
+  let text: NSAttributedString
+  let rect: CGRect
+  let layout: VerticalText
+  let flush: CGFloat
+
+  init?(_ label: PlainTypographyLabel) {
+    guard let style = objc_getAssociatedObject(label, columnKey) as? ColumnStyle,
+      let source = label.attributedText, source.length > 0
+    else { return nil }
+    text = source
+    rect = label.textContentBounds
+    let length = label.lineBreakMode == .byClipping ? CGFloat.infinity : rect.height
+    layout = columns(source, label.font as CTFont, style.height, length) { color in
+      (color ?? label.textColor).resolvedColor(with: label.traitCollection)
+    }
+    flush = label.textAlignment == .center ? 0.5 : (label.textAlignment == .right ? 1 : 0)
   }
-  let flush: CGFloat =
-    label.textAlignment == .center ? 0.5 : (label.textAlignment == .right ? 1 : 0)
+}
+
+@MainActor func drawColumns(_ label: PlainTypographyLabel) -> Bool {
+  guard let ctx = UIGraphicsGetCurrentContext(), let columns = ColumnLayout(label)
+  else { return false }
+  let rect = columns.rect
   ctx.saveGState()
   ctx.translateBy(x: 0, y: rect.minY + rect.maxY)
   ctx.scaleBy(x: 1, y: -1)
-  layout.draw(ctx, in: rect, flush: flush)
+  columns.layout.draw(ctx, in: rect, flush: columns.flush)
   ctx.restoreGState()
   return true
 }
