@@ -351,8 +351,66 @@ The list starts again at each full hour while the app runs. After its last entry
 A widget that needs new data while the app is closed, such as a score, depends on the platform:
 
 - **iOS:** use [your own WidgetKit extension](#your-own-widgetkit-extension). Its `TimelineProvider` can [request the data itself](https://developer.apple.com/documentation/widgetkit/making-network-requests-in-a-widget-extension). Or a [background task](docs/recipes/background-work.md) can await a Swift module that writes to the App Group of the extension and reloads the widget. The task opens no window, so it cannot save the `refresh` value of an entry of `widgets`.
-- **Android:** not possible yet. `@exact/background` is for iOS only. A module can run its own `JobService`, but it has no function that saves the values of a widget, and it cannot declare a widget of its own. The files in which Exact keeps the values can change in any version, so do not write them.
+- **Android:** a module gives the widget new values from a job of its own, as [below](#refresh-an-android-widget-from-a-job).
 - **Mac:** export the `refresh` function from `app.ts`, as in [Mac widgets](#mac-widgets).
+
+##### Refresh an Android widget from a job
+
+`saveWidgetValues` gives a placed widget new values from the Kotlin code of a [module](../../modules/AUTHORING.md), such as a job, a receiver or a push. The app can be closed. Pass the `kind` and the JSON of the list that `refresh` names. This job of `local/score` runs about every 15 minutes, for a widget with the props `{ home: string, points: number }`.
+
+```kotlin modules/score/android/Score.kt
+package exact.local.score
+
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.util.Log
+import exact.android.ExactModuleContext
+import exact.android.saveWidgetValues
+import java.net.URL
+import kotlin.concurrent.thread
+
+suspend fun follow(context: ExactModuleContext): Boolean {
+    val app = checkNotNull(context.androidContext)
+    val job = JobInfo.Builder(1, ComponentName(app, ScoreJob::class.java))
+        .setPeriodic(15 * 60_000L).setPersisted(true)
+        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build()
+    return app.getSystemService(JobScheduler::class.java).schedule(job) == JobScheduler.RESULT_SUCCESS
+}
+
+class ScoreJob : JobService() {
+    override fun onStartJob(params: JobParameters): Boolean {
+        thread {
+            try {
+                // Answers [{"date": 0, "props": {"home": "Oslo", "points": 3}}]
+                val entries = URL("https://scores.example.org/latest").readText()
+                saveWidgetValues(this, "score", entries)
+            } catch (error: Exception) {
+                Log.w("Score", "The widget keeps its last values", error)
+            }
+            jobFinished(params, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters) = true
+}
+```
+
+Declare `async follow() -> bool` in `module.contract` and call it each time the app starts. A job with the same id replaces the last one. In the module's `android/AndroidManifest.xml`, ask for `RECEIVE_BOOT_COMPLETED`, which `setPersisted` needs, and `INTERNET`, and declare the service. Then [approve them in the app](../../modules/AUTHORING.md#run-an-android-service-from-a-module).
+
+```xml
+<service android:name="exact.local.score.ScoreJob"
+         android:exported="false"
+         android:permission="android.permission.BIND_JOB_SERVICE"/>
+```
+
+- Exact checks the values against the type in `props`, by the rules for an answer of `app.ts`: it ignores fields that the type does not have. If a value does not fit, the call throws an exception that names the field, and the widget keeps its last values. It also throws for a `kind` that `app.json` does not have.
+- The call gives `false` if the values could not be saved or the APK has no widgets. Call it away from the main thread, because it reads and writes files.
+- When the app leaves the front, it saves its own `refresh` value over these, also an older one. It does the same after a change while it is in the background. So let the app load from the same source when it opens.
+- Android decides when a [periodic job](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long)) runs, and at most every 15 minutes. A persisted job goes on after a restart of the device. A force stop removes the job until the person opens the app and `follow` schedules it again.
 
 #### Choices in Edit Widget
 

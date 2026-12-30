@@ -16,6 +16,7 @@ internal const val WIDGET_VALUES = true
 internal fun widgetFile(context: Context, name: String) = File(context.filesDir, "exact-widgets/$name")
 
 /** Writes a file at once, so that no widget reads a part of it. */
+@Synchronized
 internal fun replaceFile(file: File, text: String): Boolean = try {
     file.parentFile!!.mkdirs()
     val fresh = File(file.path + ".new")
@@ -62,6 +63,22 @@ internal fun saveWidgetValues(
     }
     // A widget draws after both its values and its rows are there.
     for (provider in changed) context.sendBroadcast(Intent().setComponent(ComponentName(context, provider)))
+}
+
+/**
+ * Gives the widget `kind` new values and shows them, from a job, a receiver or a push of a module,
+ * also while the app is closed (LLP 1126.000 D16). `entries` is the JSON of the list that `refresh`
+ * names, `[{"date": 0, "props": {…}}]`. Throws when a value does not have its declared type, and the
+ * widget keeps its last values. Gives false when they could not be saved.
+ */
+fun saveWidgetValues(
+    context: Context, kind: String, entries: String, encode: (ByteArray, String) -> String = WidgetNative::save,
+): Boolean {
+    val slug = requireNotNull(listedWidgets.toMap()[kind]) { "app.json has no home screen widget $kind" }
+    val plan = context.assets.open("widgets/$slug.plan").use { it.readBytes() }
+    val saved = replaceFile(widgetFile(context, "$kind.values"), encode(plan, entries))
+    if (saved) context.sendBroadcast(Intent().setComponent(ComponentName(context, "exact.android.ExactWidget_$slug")))
+    return saved
 }
 
 /** The family of the widget's box in portrait, whose two rows of cells are about 220 dp high. */
