@@ -1,122 +1,10 @@
 use super::*;
 
-/// The operand stack or the local bindings. Both arms of a branch share the
-/// prefix that neither has popped or overwritten, so a branch copies only the
-/// slots that an arm changes.
-#[derive(Default)]
-struct Slots {
-    values: Vec<Entry>,
-    /// Each open branch, outermost first: the length of its shared prefix and
-    /// the slots after it, last slot first. Those slots are the branch's input
-    /// during the first arm and the first arm's result during the second.
-    branches: Vec<(usize, Vec<Entry>)>,
-}
-
-impl std::ops::Deref for Slots {
-    type Target = [Entry];
-
-    fn deref(&self) -> &[Entry] {
-        &self.values
-    }
-}
-
-impl Slots {
-    fn branch(&mut self) {
-        self.branches.push((self.values.len(), Vec::new()));
-    }
-
-    /// Ends the first arm: keeps its result and restores the branch's input.
-    /// Returns true when no changed slot survives the arm.
-    fn switch(&mut self) -> Checked<bool> {
-        let (shared, saved) = self.branches.last_mut().ok_or("missing resource branch")?;
-        let mut yes = self.values.split_off(*shared);
-        yes.reverse();
-        self.values.extend(saved.drain(..).rev());
-        *saved = yes;
-        Ok(saved.is_empty())
-    }
-
-    /// Ends the second arm: the shared length and the first arm's slots after it.
-    fn join(&mut self) -> Checked<(usize, Vec<Entry>)> {
-        let (shared, mut yes) = self.branches.pop().ok_or("missing resource join")?;
-        yes.reverse();
-        Ok((shared, yes))
-    }
-
-    /// Saves the slots from `start` for every open branch that still shares
-    /// them. In a second arm this extends the first arm's result, which left
-    /// those slots unchanged.
-    fn write_from(&mut self, start: usize) -> &mut Vec<Entry> {
-        for (shared, saved) in self.branches.iter_mut().rev() {
-            // No outer branch shares more slots than an inner one.
-            if *shared <= start {
-                break;
-            }
-            saved.extend(self.values[start..*shared].iter().rev().cloned());
-            *shared = start;
-        }
-        &mut self.values
-    }
-
-    /// The slots, with the last `count` free to change.
-    fn arguments(&mut self, count: usize) -> &mut Vec<Entry> {
-        self.write_from(self.len().saturating_sub(count))
-    }
-
-    fn push(&mut self, value: Entry) {
-        self.values.push(value);
-    }
-
-    fn pop(&mut self) -> Option<Entry> {
-        self.arguments(1).pop()
-    }
-
-    fn last_mut(&mut self) -> Option<&mut Entry> {
-        self.arguments(1).last_mut()
-    }
-
-    fn split_off(&mut self, at: usize) -> Vec<Entry> {
-        self.write_from(at).split_off(at)
-    }
-
-    fn truncate(&mut self, at: usize) {
-        self.write_from(at).truncate(at);
-    }
-}
-
-/// A check at the end of an arm can initialize the result directly. When the
-/// arm uses the check in a calculation, declare its name outside the choice
-/// and keep both the assignment and the calculation on the selected path.
-fn checked_arm(
-    statements: &mut String,
-    result: &mut String,
-    prefix: usize,
-    check: std::ops::Range<usize>,
-    names: &mut String,
-) {
-    if prefix + statements.len() != check.end || check.start < prefix || check.is_empty() {
-        return;
-    }
-    let start = check.start - prefix;
-    let declaration = &statements[start..];
-    let Some((name, value)) = declaration
-        .strip_prefix("var ")
-        .and_then(|s| s.strip_suffix(';'))
-        .and_then(|s| s.split_once('='))
-    else {
-        return;
-    };
-    if name == result {
-        *result = value.to_owned();
-    } else if start == 0 {
-        names.push_str(name);
-        names.push(',');
-        *result = format!("({name}={value},{result})");
-    } else {
-        return;
-    }
-    statements.truncate(start);
-}
+#[path = "expr_effects.rs"]
+mod effects;
+#[path = "expr_slots.rs"]
+mod slots;
+use slots::{checked_arm, Slots};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_ops(
@@ -782,62 +670,13 @@ pub(super) fn lower_ops(
                     "mutations[{id}].failure"
                 ))),
                 Opcode::Send => {
-                    let id = if plan.mutation_status(id as usize).is_some() {
-                        format!("mutationInstance({id},k)")
-                    } else {
-                        id.to_string()
-                    };
-                    let n = stack
-                        .len()
-                        .checked_sub(i.args[2] as usize)
-                        .ok_or("send arguments")?;
-                    let args = stack.split_off(n);
-                    let picture = args.get(3).and_then(|files| files.picture.clone());
-                    let args: Vec<_> = args.into_iter().map(|a| a.js).collect();
-                    let key: Option<String> = send_key.take();
-                    let keyed = key.as_ref().map_or(String::new(), |key| format!(",{key}"));
-                    let name = plan.str(exact_plan::StrId(i.args[1] as u32));
-                    if exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
-                        // The branch that sends this `share` never runs on the web.
-                    } else if plan.facts.modules.uses_module_request(plan, name) {
-                        let call = plan
-                            .facts
-                            .modules
-                            .call(plan, name, &args)?
-                            .ok_or("missing module")?;
-                        let key = match key {
-                            Some(key) => key + ",",
-                            None => pick(plan.has_send_keys(), "undefined,").into(),
-                        };
-                        statements.push_str(&format!("moduleSend({key}{id},{call});"));
-                    } else if crate::text_ranges::sent(plan, i) {
-                        let args = args.join(",");
-                        statements
-                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
-                    } else if crate::outbound::sent(plan, i) {
-                        if let Some(picture) = picture {
-                            return Err(crate::outbound::picture_refusal(&picture));
-                        }
-                        let data = crate::outbound::data(plan, &args)?;
-                        // A test can read each argument that the app sent, also one that the
-                        // page leaves out.
-                        let data = if plan.facts.test_hooks {
-                            args.join(",")
-                        } else {
-                            data
-                        };
-                        statements
-                            .push_str(&format!("send({id},{},[{data}]{keyed});", quote(name)));
-                    } else if plan.facts.app_module.has_source(name) {
-                        let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
-                        statements
-                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
-                    } else {
-                        let source = crate::resource::sources::fetch_index(plan, name)
-                            .ok_or("mutation needs a declared source")?;
-                        let args = args.join(",");
-                        statements.push_str(&format!("send({id},{source},[{args}]{keyed});"));
-                    }
+                    effects::send(
+                        plan,
+                        (ops, at),
+                        &mut stack,
+                        send_key.take(),
+                        &mut statements,
+                    )?;
                     None
                 }
                 // Root state precedes the resource array. The keyboard is already known.
@@ -1283,78 +1122,7 @@ pub(super) fn lower_ops(
                     None
                 }
                 Opcode::Command => {
-                    let count = i.args[1] as usize;
-                    let command = plan.str(exact_plan::StrId(id));
-                    let args =
-                        stack.split_off(stack.len().checked_sub(count).ok_or("command arguments")?);
-                    let picture = args.get(3).and_then(|files| files.picture.clone());
-                    let args = args
-                        .into_iter()
-                        .map(|mut value| {
-                            if matches!(command, "showModal" | "close") {
-                                if let Some(IdText::Constant(text)) =
-                                    value.id_text.take().map(|proof| *proof)
-                                {
-                                    return quote(&text);
-                                }
-                            }
-                            value.js
-                        })
-                        .collect::<Vec<_>>();
-                    let after = exact_plan::command_result(command).is_some();
-                    if scope.tool && (after || contract_lower::TOOL_SKIPS.contains(&command)) {
-                        if !after {
-                            statements.push_str(&format!("$skipped.push({});", quote(command)));
-                        }
-                    } else if exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
-                        // The branch that makes the call never runs on the web.
-                    } else if command.starts_with(exact_plan::SELECTION_THEN)
-                        || command.starts_with(exact_plan::REVEAL_THEN)
-                        || command.starts_with(exact_plan::MOTION_THEN)
-                    {
-                        let action = plan.result_action(command).ok_or("the action of `then=`")?;
-                        if scope.results.contains(&action.0) {
-                            let fix = if command.starts_with(exact_plan::MOTION_THEN) {
-                                "Use `keyframes` with `infinite` for a motion that repeats."
-                            } else if command.starts_with(exact_plan::REVEAL_THEN) {
-                                "Start the next `scrollIntoView` from a `task` whose `key` this action changes."
-                            } else {
-                                "Call `setSelectionRange` from an event of the field, such as `compositionend`."
-                            };
-                            return Err(format!("The action that `then=` names cannot make the same call again. {fix}"));
-                        }
-                        let mut own = scope.for_another_action();
-                        own.action = Some(action);
-                        own.results.push(action.0);
-                        let run = lower(plan, plan.action(action).body, &own)?;
-                        statements.push_str(&crate::commands::lower_result(
-                            plan,
-                            (command, action),
-                            &args,
-                            scope.command_site.as_ref(),
-                            &run,
-                        )?);
-                    } else if let Some(command) = crate::projection::props::idref::copied_command(
-                        plan,
-                        (command, &args),
-                        scope.command_site.as_ref().map(|site| site.node),
-                        scope.action,
-                        ops,
-                        at,
-                    ) {
-                        statements.push_str(&command);
-                    } else {
-                        if let ("share", Some(picture)) = (command, picture) {
-                            return Err(crate::outbound::picture_refusal(&picture));
-                        }
-                        statements.push_str(&crate::commands::lower(
-                            plan,
-                            command,
-                            &args,
-                            scope.command_site.as_ref(),
-                            scope.callback_event,
-                        )?);
-                    }
+                    effects::command(plan, (ops, at), scope, &mut stack, &mut statements)?;
                     None
                 }
                 Opcode::NativeProps if scope.authored_data.group(ops, at) => Some(

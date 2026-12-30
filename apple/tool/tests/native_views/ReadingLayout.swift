@@ -30,7 +30,8 @@ import UIKit
       try instance.update(
         .init(
           runs: runs, revealed: visible ? ["tokyo"] : [],
-          highlighted: visible ? ["capital"] : [], highlightColor: fill, scale: 0.45))
+          highlighted: visible ? ["capital"] : [], highlightColor: fill, scale: 0.45,
+          singleLine: false))
       page.layoutIfNeeded()
       page.frame.size = size
       page.layoutIfNeeded()
@@ -84,6 +85,26 @@ import UIKit
     runs[1] = ReadingRun(id: "today", base: "今日", reading: "きょう", spans: [])
     _ = try show(false)
     precondition(text.selectedRange.length == 0)
+    runs = [("東京", "とうきょう"), ("駅から", nil), ("新宿", "しんじゅく"), ("駅まで", nil)]
+      .map { ReadingRun(id: $0.0, base: $0.0, reading: $0.1, spans: []) }
+    try instance.update(
+      .init(
+        runs: runs, revealed: ["東京", "新宿"], highlighted: nil, highlightColor: nil, scale: 0.5,
+        singleLine: true))
+    page.frame.size.width = page.bodyFont.pointSize * 6.5
+    page.layoutIfNeeded()
+    let narrow = size
+    precondition(text.text.hasPrefix("東京") && text.text.hasSuffix("…") && !text.text.contains("新"))
+    precondition(
+      !text.isSelectable && page.accessibilityElementsHidden
+        && page.hitTest(.zero, with: nil) == nil)
+    precondition(text.accessibilityHint == nil)
+    page.frame.size.width = 1
+    page.layoutIfNeeded()
+    precondition(size.height == narrow.height && !text.text.contains("…"))
+    page.frame.size.width = narrow.width * 3
+    page.layoutIfNeeded()
+    precondition(text.text == "東京駅から新宿駅まで" && size.height == narrow.height)
     print("passed")
   }
 }

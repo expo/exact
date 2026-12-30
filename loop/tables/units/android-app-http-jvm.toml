@@ -16,6 +16,7 @@ paths = [
     "android/hybrid/tests/jvm_regressions.rs",
     "android/hybrid/tests/jvm/full_host.rs",
     "android/hybrid/tests/jvm/host_classes.rs",
+    "android/hybrid/tests/jvm/plain_classes.rs",
 ]
 
 reason = "Send large and slow bodies of `exact:http` through the Android client to servers in the test process, and refuse each seeded client (LLP 1209.001 D1)."

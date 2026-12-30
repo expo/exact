@@ -44,10 +44,6 @@ pub(super) struct Stack {
 }
 
 impl Stack {
-    pub fn menu_open(&self) -> bool {
-        !self.bindings.is_empty()
-    }
-
     pub fn hint_open(&self) -> bool {
         self.hint.is_some()
     }
@@ -239,15 +235,27 @@ struct Shown {
 }
 
 impl Shown {
+    /// The menu in front, unless a box around it hides it.
+    fn seen(&self) -> Option<&Layer> {
+        self.layers.last().filter(|l| l.root.is_child_visible())
+    }
+
     fn dismiss(&self, tx: &Sender<Action>, depth: usize) {
         let _ = tx.send(Action::Dismiss(self.stack.active, self.stack.serial, depth));
     }
 
     fn key(&self, tx: &Sender<Action>, key: gdk::Key) -> bool {
-        let Some(top) = self.layers.last() else {
+        let Some(depth) = self.layers.len().checked_sub(1) else {
             return false;
         };
-        let depth = self.layers.len() - 1;
+        // Escape also closes a menu that a box around it hides.
+        let Some(top) = self.seen() else {
+            let closes = key == gdk::Key::Escape;
+            if closes {
+                self.dismiss(tx, depth);
+            }
+            return closes;
+        };
         let at = top.items.iter().position(|(w, _)| w.has_focus());
         let len = top.items.len();
         use gdk::Key as K;
@@ -412,6 +420,12 @@ impl Display {
         });
     }
 
+    /// Whether a menu takes the keys now.
+    pub fn menu_seen(&self) -> impl Fn() -> bool + Clone {
+        let shown = self.shown.clone();
+        move || shown.borrow().seen().is_some()
+    }
+
     /// The first button with a hint sets up what a window needs to show one.
     pub fn watch_hint(&self, button: &Widget, target: Target) {
         self.hints
@@ -429,12 +443,16 @@ impl Display {
     pub fn update(&self, stack: Stack, widgets: &HashMap<Target, Native>) -> Option<Widget> {
         if let Some(hints) = self.hints.get() {
             let opener = stack.hint.as_ref().and_then(|hint| {
-                let target = Target {
+                let target = |o: exact_core_engine::terminal_menus::Occurrence| Target {
                     visit: stack.active,
-                    node: hint.opener.node,
-                    generation: hint.opener.generation,
+                    node: o.node,
+                    generation: o.generation,
                 };
-                Some((target, &widgets.get(&target)?.widget))
+                // A box around the hint can hide it.
+                let root = widgets.get(&target(hint.root));
+                root.filter(|n| n.widget.is_child_visible())?;
+                let opener = target(hint.opener);
+                Some((opener, &widgets.get(&opener)?.widget))
             });
             hints.present(stack.hint.as_ref(), opener);
         }

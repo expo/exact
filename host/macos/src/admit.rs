@@ -92,15 +92,8 @@ pub(crate) fn collection_product(
     };
     let config = MacosAppConfig::load(dir)?;
     let plan = collection.plan();
-    let selected = crate::select::select_with_modules(
-        plan,
-        &config,
-        false,
-        local::has_views(plan),
-        local::has_calls(plan),
-        true,
-        false,
-    );
+    let selected =
+        crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
@@ -959,7 +952,7 @@ pub fn refusal_guidance<'a>(
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
     if key == "value.style.animation_timeline" {
-        return Some("On macOS, name a horizontal swipe with `-exact-drag-timeline` and use that name in `animation-timeline`, or remove the timeline to play by time.".into());
+        return Some("On macOS, use `view()` or `view(x)` to follow the element. For insets, name a `view-timeline`. To follow a scroller or horizontal swipe, use the name from `scroll-timeline` or `-exact-drag-timeline`.".into());
     }
     exact_apple_tool::admit::refusal_guidance(plan, key, sites)
 }

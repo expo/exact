@@ -9,13 +9,35 @@ pub fn check_button_contents(tree: &dyn LayoutTree, owner: NodeKey) -> Result<()
     check(tree, owner, false, |node| tree.style(node))
 }
 
-/// [`check_button_contents`] for a driver whose text the block solver lays out. A label is
-/// then an ordinary box, so only a fragmented one is refused.
-pub(crate) fn check_button_contents_with_inline_labels(
-    tree: &dyn LayoutTree,
-    owner: NodeKey,
-) -> Result<(), LayoutRefusal> {
-    check(tree, owner, true, |node| tree.style(node))
+/// The frame of a button in a driver whose solvers lay out text: `frame`, once its contents are
+/// found to be ones that [`check_button_contents`] allows. With `inline_labels` only a label
+/// that columns divide is refused.
+pub struct CheckedButton {
+    frame: Box<dyn SolverFrame>,
+    inline_labels: bool,
+    checked: bool,
+}
+
+impl CheckedButton {
+    pub fn around(frame: Box<dyn SolverFrame>, inline_labels: bool) -> Box<dyn SolverFrame> {
+        Box::new(Self {
+            frame,
+            inline_labels,
+            checked: false,
+        })
+    }
+}
+
+impl SolverFrame for CheckedButton {
+    fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+        if !core::mem::replace(&mut self.checked, true) {
+            let (tree, inline) = (ctx.tree, self.inline_labels);
+            if let Err(reason) = check(tree, ctx.node, inline, |node| tree.style(node)) {
+                return FrameStep::Refuse(reason);
+            }
+        }
+        self.frame.step(ctx, budget)
+    }
 }
 
 fn check<'a>(
