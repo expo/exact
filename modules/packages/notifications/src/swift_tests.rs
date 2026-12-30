@@ -238,24 +238,38 @@ struct Probe {
     await peer.destroy().value
 
     center.asked = nil
-    func contract(_ placeholder: String?, ask: Bool) async throws {
+    func contract(
+      _ placeholder: String?, ask: Bool, id: String = "reply", submit: String = "Send",
+      path: String? = nil, at: Double? = nil, daily: String? = nil
+    ) async throws {
       let reply = ReminderAction(
-        action: "reply", title: "Reply", placeholder: placeholder, textInputButtonTitle: "Send")
+        action: id, title: "Reply", placeholder: placeholder, textInputButtonTitle: submit)
       let later = ReminderAction(
         action: "later", title: "Later", placeholder: nil, textInputButtonTitle: nil)
       let fallback = ReminderAction(
         action: "answer", title: "Answer", placeholder: "When?", textInputButtonTitle: nil)
       let args = ExactNotifications_ScheduleLocalArgs(
-        id: "gate", title: "Visitor", requestPermission: ask, actions: [reply, later, fallback])
+        id: "gate", title: "Visitor", tapUrl: path, requestPermission: ask,
+        at: at, daily: daily, actions: [reply, later, fallback])
       try await session.scheduleLocal(context: call, args: args)
     }
     let before = center.prompts
-    do {
-      try await contract(nil, ask: true)
-      fatalError("accepted a submit title without a field")
-    } catch ModuleCallError.invalidArgument {
-      precondition(center.prompts == before)
-    } catch { fatalError("unexpected refusal") }
+    func refuses(_ attempt: () async throws -> Void) async {
+      do {
+        try await attempt()
+        fatalError("accepted invalid reminder actions")
+      } catch ModuleCallError.invalidArgument {
+        precondition(center.prompts == before)
+      } catch { fatalError("unexpected refusal") }
+    }
+    await refuses { try await contract(nil, ask: true) }
+    await refuses { try await contract("Where?", ask: true, submit: " ") }
+    for id in [UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier] {
+      await refuses { try await contract("Where?", ask: true, id: id) }
+    }
+    await refuses { try await contract("Where?", ask: true, path: "/") }
+    await refuses { try await contract("Where?", ask: true, at: 2_000_000_000_000) }
+    await refuses { try await contract("Where?", ask: true, daily: "08:30") }
     for ask in [false, true] {
       try! await contract("Where did you find it?", ask: ask)
       precondition(center.actionOwner == 7, "missing scheduling session")
@@ -386,6 +400,12 @@ fn ios_tap_reaches_a_session_delivered_right_after_initialization() {
     assert_eq!(run_probe(ADAPTER, "real"), Ok(()));
 
     for (tag, original, replacement, expected) in [
+        (
+            "timed-actions",
+            "args.at == nil, args.daily == nil, args.tapUrl == nil",
+            "args.daily == nil, args.tapUrl == nil",
+            "accepted invalid reminder actions",
+        ),
         (
             "owner",
             r#"content.userInfo["exact.actionOwner"] = sessionId"#,

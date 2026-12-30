@@ -408,7 +408,13 @@ fn reply_buttons_need_an_immediate_apple_reminder_and_a_click_handler() {
     fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
     let source = fs::read_to_string(entry).unwrap();
     let entry = dir.path().join("app.contract");
+    let (_, actions) = source.split_once("actions=").unwrap();
+    let (buttons, _) = actions.split_once(']').unwrap();
+    let wrapped = format!("some({buttons}])");
+    let list = format!("{buttons}]");
     for (from, to, fix) in [
+        (list.as_str(), "some([])", "type-option-option"),
+        (list.as_str(), wrapped.as_str(), "type-option-option"),
         (" notificationclick=receive", "", "Bind notificationclick"),
         (
             r#"some("Where did you find it?")"#,
