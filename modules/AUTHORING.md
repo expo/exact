@@ -1344,7 +1344,7 @@ component App:
 ```
 
 Run `exact check ios --strict` and
-[build and install both apps](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#an-apple-watch-app).
+[build and install both apps](https://exact.expo.dev/docs/reference/app-json/system-integration#an-apple-watch-app).
 Use a standalone iPhone app and its paired companion on an arm64 watch running
 watchOS 26 or later. Simulators can run the views. Check authorization and
 sensor readings on a physical pair with HealthKit in the watch profile.
@@ -3475,7 +3475,7 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
 
-The product that [`host.ios.widgetBundle`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+The product that [`host.ios.widgetBundle`](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget
 a product without one.
 
@@ -3973,7 +3973,7 @@ and the entry to add. Native code runs with every permission of the app.
 An app with native code from a library or a
 [Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
 refuses that code when it builds for `armeabi-v7a`. Leave out
-[`host.android.abis`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#identity-and-install),
+[`host.android.abis`](https://exact.expo.dev/docs/reference/app-json/identity-and-install),
 or set it to the default, `["arm64-v8a"]`.
 
 The builder skips a library's files for other processors, and `prefab/`,
@@ -7177,8 +7177,7 @@ matching event. After a restart, unlock the phone once before testing.
 The grants alone cannot guarantee a wake. This example covers system
 termination under memory pressure and excludes a user force-quit.
 
-<details>
-<summary>Restore one accessory and read a buffered batch on iOS</summary>
+### Restore one accessory and read a buffered batch on iOS
 
 Add this to the provider alongside its generated operation methods. In a
 foreground operation, after opt-in and Bluetooth authorization, call
@@ -7347,8 +7346,6 @@ restoration callback, successful write and first window with timestamps
 without logging the payload. Verify that the write precedes the first
 window, that opening the app shows one row and that a second signal
 causes one read and adds one row.
-
-</details>
 
 Changing a selected purpose requires a new native release. An update that only
 changes an optional text is accepted, but the installed app keeps its old one.
