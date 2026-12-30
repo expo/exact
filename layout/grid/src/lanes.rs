@@ -330,7 +330,8 @@ impl GridFrame {
         let mut sizing = AxisSizing::stack(basis, geometry.limits[stack], geometry.align[stack]);
         sizing.fit.ratio_minimum = geometry.ratio_minimum[stack];
         if stack == 1 {
-            sizing.fit.intrinsic_bounds = intrinsic_row_bounds(style, &self.kind);
+            sizing.fit.intrinsic_bounds =
+                intrinsic_row_bounds(style, &self.kind, ctx.tree.calc_table());
         }
         self.axes[stack] = Some(sizing);
 

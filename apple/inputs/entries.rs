@@ -106,6 +106,11 @@ scroll_entries!(
     exact_session_take_renewed
 );
 
+#[cfg(all(exact_apple_canvas, exact_native))]
+exact_apple_session::list_entries!("exact_session_", Session, |s, record, value| s
+    .post(Event::Observed { record, value })
+    && s.run());
+
 /// The wake to arm for a deadline read at `now`: when, on the host's clock, and how late it
 /// may come. The leeway is the timers' declared tolerance, or a tenth of the wait (the
 /// platform's guidance for timer tolerance), whichever is larger.

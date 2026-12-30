@@ -190,6 +190,10 @@ impl Runtime {
                 let awaited = self.awaited.upgrade();
                 awaited.is_some_and(|a| a.lock().unwrap().contains_key(&ticket))
             };
+            // The engine can withdraw a send while an earlier call of its batch runs.
+            if !waits() {
+                return Self::unavailable("The session no longer waits for this call");
+            }
             (self.queries)(name, args, &waits)
         }
         #[cfg(not(any(feature = "ibex-carrier", exact_live_queries)))]
@@ -715,7 +719,14 @@ impl Worker {
                     settle(loaded);
                 }
             }
-            session.ordinary_calls()
+            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
+            let mut calls = session.ordinary_calls()?;
+            #[cfg(exact_live_queries)]
+            {
+                let engine = &session.engine()?.engine;
+                calls.retain(|call| engine.accepts_reply(&call.capability));
+            }
+            Ok(calls)
         })
     }
 }

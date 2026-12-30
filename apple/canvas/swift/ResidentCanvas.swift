@@ -76,7 +76,7 @@ extension SessionView {
 
 func settleCanvasPublication(
   _ session: UnsafeMutableRawPointer,
-  _ publication: UnsafePointer<ExactSceneAcknowledgement>,
+  _ publication: UnsafeMutablePointer<ExactSceneAcknowledgement>,
   refused: Bool
 ) -> Bool {
   exact_canvas_settle(session, publication, refused)
