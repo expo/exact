@@ -1,7 +1,7 @@
 //! Focus traversal, scroll synchronization, keyboard, mouse, and paste handling
 //! for [`Host`] (`LLP 1211` D3/D5).
 
-use crate::host::{After, CallHandler, Host, HttpHandler, Mode};
+use crate::host::{After, CallHandler, Host, HttpHandler, Mode, Typing};
 use crate::keys::{Key, MouseEvent, MouseKind};
 use crate::paint::FieldLayout;
 use crate::pointer::{hit_test, primary_scroller, scroller_at, Hit};
@@ -9,7 +9,12 @@ use crate::ROW;
 use exact_engine_api::{Engine, Event, ScrollMotion, ScrollPosition};
 use exact_scene::Kind;
 use exact_stdlib::shortcut::same_chord;
+use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
+
+/// How long a person who was typing has to stop before typed keys press controls. It is longer
+/// than the time between two keys, and short beside the time it takes to read a question.
+const TYPING_PAUSE: Duration = Duration::from_millis(500);
 
 impl<
         C: CallHandler,
@@ -22,6 +27,34 @@ impl<
 {
     /// Handle a decoded keyboard input against the presented frame (LLP 1211 D5).
     pub fn handle_key(&mut self, key: Key) -> Result<After, String> {
+        self.handle_key_at(key, Instant::now())
+    }
+
+    /// [`Self::handle_key`] for a key that came at `now`.
+    pub fn handle_key_at(&mut self, key: Key, now: Instant) -> Result<After, String> {
+        let typed = match &key {
+            Key::Char(_) | Key::Named("Enter" | "Backspace" | "Delete") => true,
+            Key::Chord(c) => !c.contains("Control+") && !c.contains("Meta+"),
+            _ => false,
+        };
+        let editing = self.is_editing();
+        if let Typing::Since(last) = self.trail.typing {
+            if now.saturating_duration_since(last) >= TYPING_PAUSE {
+                self.trail.typing = Typing::Idle;
+            } else if typed {
+                self.trail.typing = Typing::Since(now);
+            }
+        }
+        let held = typed && !editing && self.trail.typing != Typing::Idle;
+        let after = self.apply_key(key, typed, held);
+        // Escape, Tab or a shortcut can take the person out of the field. They did not type it.
+        if editing && !typed && !self.is_editing() {
+            self.trail.typing = Typing::Idle;
+        }
+        after
+    }
+
+    fn apply_key(&mut self, key: Key, typed: bool, held: bool) -> Result<After, String> {
         // Hard exit on Ctrl-\.
         if key == Key::Ctrl('\\') {
             return Ok(After::Quit);
@@ -32,7 +65,7 @@ impl<
         // Delete, Left/Right/Home/End) still fall through to field editing so a field
         // can bind `key=` for Tab/Enter/ArrowUp/ArrowDown without losing typing.
         let chord = key.chord();
-        let editing_focused = self.focus.is_some_and(|f| self.is_editable(f));
+        let editing_focused = self.is_editing();
         let is_field_edit_key = matches!(
             key,
             Key::Char(_)
@@ -64,16 +97,17 @@ impl<
             return Ok(After::Continue);
         }
 
-        // An editable field keeps the keys that can type a character.
+        // The person may still be typing into a field that the app took away (LLP 1282.000 D1).
+        if held {
+            return Ok(After::Continue);
+        }
+
+        // An editable field keeps the keys that type or edit.
         // Only armed controls (already flushed to screen in `commit_presented`) can fire,
         // preventing typed-ahead keys from prematurely activating newly mounted UI (LLP 1211 D3).
-        let editing = self.focus.is_some_and(|f| self.is_editable(f));
-        let types = match &key {
-            Key::Ctrl(_) | Key::Named("Escape") => false,
-            Key::Chord(c) => !c.contains("Control+") && !c.contains("Meta+"),
-            _ => true,
-        };
-        if !(editing && types) {
+        let editing = self.is_editing();
+        let kept = typed || matches!(key, Key::Named(name) if name != "Escape");
+        if !(editing && kept) {
             if let Some(target) = self.match_shortcut(&chord) {
                 if self.is_armed(target) {
                     self.press_node(target)?;
@@ -289,8 +323,11 @@ impl<
         if back {
             order.reverse();
         }
-        // Start after the current control even if only an explicit focus can reach it.
-        if let Some(at) = order.iter().position(|&node| Some(node) == self.focus) {
+        // Start after the current control even if only an explicit focus can reach it, or where
+        // the app took the focus away.
+        let lost = self.trail.lost.as_ref();
+        let from = (self.focus).or_else(|| lost.and_then(|lost| lost.neighbor(back, &order)));
+        if let Some(at) = order.iter().position(|&node| Some(node) == from) {
             order.rotate_left(at + 1);
         }
         if let Some(node) = order.into_iter().find(|&node| self.allows_traversal(node)) {
@@ -392,6 +429,7 @@ impl<
                 }
                 Hit::Node(node) => {
                     self.focus = Some(node);
+                    self.trail.typing = Typing::Idle;
                     self.generation = self.generation.wrapping_add(1);
                     if self.is_editable(node) {
                         self.caret = painted
