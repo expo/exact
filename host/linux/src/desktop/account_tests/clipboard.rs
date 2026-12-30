@@ -305,6 +305,7 @@ fn only_a_sign_out_of_the_app_lets_its_text_outlive_the_login() {
     let window = WindowState {
         size: (540, 480),
         facts: WindowFacts::default(),
+        hours: None,
     };
     let opener = opener(
         crate::desktop::screen::tests::facts::font(),
@@ -380,6 +381,7 @@ fn the_door_withholds_a_read_that_no_press_made_and_a_cancelled_call() {
     let window = WindowState {
         size: (540, 480),
         facts: WindowFacts::default(),
+        hours: None,
     };
     let opener = opener(
         crate::desktop::screen::tests::facts::font(),

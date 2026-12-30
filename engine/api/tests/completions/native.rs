@@ -1371,7 +1371,7 @@ fn url_reply(attribute: &str, cover: &str) {
     use exact_core_plan::{AdmissionHost, StyleColumn::Ios};
     if matches!(
         AdmissionHost::CURRENT,
-        AdmissionHost::AppKit | AdmissionHost::AndroidCanvas | AdmissionHost::AndroidHybrid
+        AdmissionHost::AndroidCanvas | AdmissionHost::AndroidHybrid
     ) {
         return;
     }

@@ -807,10 +807,10 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             row.grouped_edges = 8;
         }
         for b in node_bindings(plan, &node) {
-            if uikit
+            if (uikit || host == AdmissionHost::AppKit)
                 && b.is_prop(PropId::ListStyle)
                 && (b.direct_text(plan) == Some("sidebar")
-                    || !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty())
+                    || uikit && !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty())
             {
                 row.grouped_edges |= 1 << 13;
             }
