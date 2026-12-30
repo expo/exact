@@ -1,7 +1,7 @@
 //! One Tab stop and arrow keys in each toolbar and grid of a GTK window (LLP 1172.011 E6).
 use super::recovery::{mounted, read, Group};
 use super::*;
-use exact_core_engine::recovery::{key_order, recovery_order, GroupKeys, Step};
+use exact_core_engine::recovery::{key_order, recovery_order, GroupKeys};
 use glib::Propagation::{Proceed, Stop};
 use gtk4::prelude::GtkWindowExt;
 use gtk4::DirectionType;
@@ -166,14 +166,8 @@ impl Groups {
         let Some(name) = keydown::editing_name(key) else {
             return false;
         };
-        let step = match name.as_str() {
-            "ArrowLeft" => Step::Left,
-            "ArrowRight" => Step::Right,
-            "ArrowUp" => Step::Up,
-            "ArrowDown" => Step::Down,
-            "Home" => Step::Home,
-            "End" => Step::End,
-            _ => return false,
+        let Some(step) = crate::focus_group::step(&name) else {
+            return false;
         };
         let held = mods & gtk4::accelerator_get_default_mod_mask();
         let control = held == gdk::ModifierType::CONTROL_MASK;

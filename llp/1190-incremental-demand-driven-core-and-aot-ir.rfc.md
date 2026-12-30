@@ -366,9 +366,10 @@ holds at most 16 branch cursors on the stack
 (`dense_directories_pack_entries_and_iterate_without_allocating`).
 
 When a binding runs twice in a turn, compare its reads with its latest
-staged reads. Equal reads need no subscription edits. Adjacent siblings
-can share an identical read set. Each contributes its reads to the set
-its caller is collecting.
+staged reads. Equal reads need no subscription edits. During one render, up to 64 recent read
+sets can be shared across sites. The first cell and set size select a
+candidate. All cells must match before reuse. Each site contributes
+its reads to the set its caller is collecting.
 
 When the last live reader leaves a derive, retire its reverse subscriptions and memo. Release newly unreferenced ancestors in proportion to retired edges. Reattachment starts from current sources. No sweep over dormant derives is permitted. The uncached evaluator applies the same roots, guard order and phase images under LLP 1172.005 E16 and LLP 1172.013 Q5.
 

@@ -601,7 +601,10 @@ final class SessionView: UIView {
           attachTabBarControllerHook(self, owner)
         }
         publishWindowActivity()
-        if window != nil { presentWaitingModals() }
+        if window != nil {
+          presentWaitingModals()
+          syncDeparture(self)
+        }
       #endif
     }
   #endif
@@ -1096,6 +1099,7 @@ private func initialPublication<T: UIView>(_: T.Type)
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
 
 // Concrete hooks in Links.swift outrank these fallbacks. Only selected hosts need storage.
+@inline(__always) func syncDeparture(_: some UIView) {}
 private func prepareDeliveryHost(_: some UIView) {}
 
 private func loadDeliveryPlan(_: some UIView) -> Data? { nil }

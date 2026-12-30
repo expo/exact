@@ -1025,7 +1025,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
                     && edit.getScaleX() == 2 && edit.getScaleY() == 2, "editor missed the frame");
             test.expect(lp.gravity == (Gravity.LEFT | Gravity.TOP), "a right-to-left window mirrors the editor's place");
             var draw = new android.graphics.Canvas();
-            root.drawFields(draw, 3);
+            root.drawFields(draw, 3, 0, 0);
             test.expect(draw.ops.stream().anyMatch(op -> op.op.equals("scale") && op.l == .5f && op.t == .5f),
                     "viewport applied scale twice");
             edit.setPositionForTest(lp.leftMargin, lp.topMargin);

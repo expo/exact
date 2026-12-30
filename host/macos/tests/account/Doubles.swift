@@ -37,6 +37,7 @@ final class SessionView: NSView {
     precondition(picturesReady, "first frame has no account pictures")
     session = raw
     mount = Int(bitPattern: raw)
+    restoreMacValues(self, raw)
   }
   func take() { updates += 1 }
   func teardownForTermination() {

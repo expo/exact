@@ -115,7 +115,7 @@ extension ExactWindow {
 @MainActor func restoreMacValues(_ host: SessionView, _ raw: UnsafeMutableRawPointer) {
   guard let win = host.window as? ExactWindow, win.isRestorable else { return }
   let record = MacWindowRecord.state(win)
-  guard let bytes = record.pending else { return }
+  guard let bytes = record.pending, !waitingForLogin(raw) else { return }
   record.pending = nil
   guard !bytes.isEmpty else {
     NSLog("Exact refused an empty window record.")
