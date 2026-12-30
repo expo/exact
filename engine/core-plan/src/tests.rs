@@ -1018,9 +1018,9 @@ fn image_errors_require_a_provider_and_an_image_target() {
         let refused = links.admit_on(host, &image, |_, _| {}).unwrap();
         assert_eq!(refused.missing.get("handlers.event.error"), Some(&1));
     }
-    // A player brings the event to an app without images.
+    // A picker or player can bring the event to an Android app without images.
     let player = contract::compile(&source.replace("image \"", "video \"")).unwrap();
-    for (plan, refused) in [(&image, !IMAGE_NODES), (&player, false)] {
+    for (plan, refused) in [(&image, !IMAGE_NODES), (&player, false), (&file, false)] {
         let android = DYNAMIC
             .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
             .unwrap();

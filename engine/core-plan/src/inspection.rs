@@ -630,7 +630,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && links.property_mask & links::SURFACE_ERRORS != 0));
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
     let no_images = host == AndroidCanvas
-        && (reports || surfaces)
+        && has_error
         && !IMAGE_NODES
         && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
