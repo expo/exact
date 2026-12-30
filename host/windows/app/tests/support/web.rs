@@ -659,7 +659,14 @@ fn seeded_a_document_with_scripts_reports_only_what_the_person_presses() -> Resu
         window.shows("Link 1 https://pages.test/two from about:blank");
         follow(&window, "Window")?;
         window.shows("Link 2 https://pages.test/two?window from about:blank");
+        // A form reports nothing. A script can press a link while it answers a press.
+        window.press("Send")?;
+        window.press("Script")?;
+        window.shows("Link 3 https://pages.test/two from about:blank");
         window.shows("Page two");
+        // This document has no `message` handler.
+        follow(&window, "Endnotes")?;
+        window.shows("Link 4 https://pages.test/two?notes from about:blank");
         assert_eq!(served.visits.load(Ordering::Relaxed), 0);
         close(window)
     }

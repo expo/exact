@@ -5,6 +5,7 @@ component App:
   action follow(e: FrameNavigation):
     links = links + 1
     link = `${e.destination} from ${e.url}`
+    postMessage("Noted", "notes")
     if e.destination == "https://pages.test/open"
       openURL(e.destination)
   action heard(text: string):
@@ -14,3 +15,4 @@ component App:
       text `Link ${links} ${link}`
       text `Said ${said}`
       iframe src="pages/chapter.html" sandbox="allow-scripts" message=heard navigate=follow width=300 height=160 aria-label="Chapter" testId="chapter"
+      iframe "data:text/html,<a href='https://pages.test/two?notes'>Endnotes</a><script>document.links[0].click()</script>" id="notes" sandbox="allow-scripts" navigate=follow width=300 height=40 aria-label="Notes" testId="notes"

@@ -550,6 +550,18 @@ fn seeded_the_app_takes_the_links_and_the_messages_of_a_document_with_scripts() 
     );
     // The scripts go on in the same document.
     assert_eq!(shown(&mut app, "chapter"), chapter);
+
+    // A document without a `message` handler hears the app and reports its links too.
+    let notes = shown(&mut app, "notes");
+    assert!(notes.listens && notes.scripts);
+    assert_eq!(app.asks(), [(notes.document, Ask::Post("Noted".into()))]);
+    let link = pressed("https://pages.test/two?notes");
+    let message = app.targets().told(notes.document, Some(8), link);
+    app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
+    assert!(says(
+        &mut app,
+        "Link 2 https://pages.test/two?notes from about:blank"
+    ));
 }
 
 #[test]
