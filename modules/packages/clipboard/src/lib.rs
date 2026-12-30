@@ -42,6 +42,17 @@ pub use identity::{
 
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_clipboard";
 
+const INVALID_PNG: &str = "INVALID_PNG";
+const WRITE_IMAGE_ERRORS: [&str; 3] = ["UNREADABLE_SOURCE", "INVALID_IMAGE", "PAYLOAD_TOO_LARGE"];
+
+/// Public failure codes for picture writes on hosts that link the clipboard sanitizer.
+pub fn picture_write_error(body: &[u8]) -> Option<&'static str> {
+    WRITE_IMAGE_ERRORS
+        .into_iter()
+        .chain([INVALID_PNG])
+        .find(|code| body == code.as_bytes())
+}
+
 /// The Kotlin that the Android host links for the operations of `linked`, each file with its name.
 /// `ExactClipboard.kt` is the session adapter.
 pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str)> {
@@ -490,7 +501,7 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Unit,
                 errors: vec![
                     "PAYLOAD_TOO_LARGE".into(),
-                    "INVALID_PNG".into(),
+                    INVALID_PNG.into(),
                     "SPILL_FAILED".into(),
                 ],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],

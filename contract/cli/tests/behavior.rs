@@ -259,6 +259,7 @@ component App:
         admitted,
         [
             ("web", "scheduleLocal"),
+            ("windows", "scheduleLocal"),
             ("macos", "scheduleLocal"),
             ("android", "scheduleLocal"),
             ("linux", "scheduleLocal"),
@@ -355,11 +356,37 @@ component App:
     button "Remind" press=remind("/notes/1")
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+}
+
+#[test]
+fn a_reminder_click_runs_an_action_where_the_host_delivers_it() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use scheduleLocal, notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action receive(e: NotificationEvent):
+    heard = e.id
+  action remind:
+    scheduleLocal(id="gate", title="Visitor")
+  view:
+    column notificationclick=receive:
+      text heard
+      button "Remind" press=remind
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
     for host in ["ios", "macos", "android", "linux", "web"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
     let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
-    assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
+    assert!(
+        errors[0]
+            .message
+            .contains("Remove notificationclick on windows"),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -381,17 +408,11 @@ component App:
         for host in ["ios", "macos", "android"] {
             contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
         }
-        for host in ["linux", "web"] {
+        for host in ["linux", "windows", "web"] {
             let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
             let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
             assert!(errors[0].message.starts_with(&expected), "{errors:?}");
         }
-        let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
-        let message = &errors[0].message;
-        assert!(
-            message.contains("windows") && !message.contains("call runs"),
-            "{errors:?}"
-        );
     }
 }
 
