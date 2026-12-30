@@ -78,12 +78,23 @@ impl Terminal {
             }
             self.grid.set(row, 0, &cells);
         }
-        if self.top.is_none() && (!self.line.is_empty() || !self.draft.is_empty()) {
-            self.grid.set(shown - 1, 0, &self.prompt(columns));
+        if self.top.is_none() {
+            let mut column = 0;
+            if !self.line.is_empty() || !self.draft.is_empty() {
+                let (cells, end) = self.prompt(columns);
+                self.grid.set(shown - 1, 0, &cells);
+                column = end;
+            }
+            let x = (column as u32 * width).min(view.size[0].saturating_sub(1));
+            let y = (shown as u32 - 1) * height;
+            self.waker.set_text_cursor(
+                [x as f32 / view.scale, y as f32 / view.scale],
+                height as f32 / view.scale,
+            );
         }
     }
 
-    fn prompt(&self, columns: usize) -> Vec<Cell> {
+    fn prompt(&self, columns: usize) -> (Vec<Cell>, usize) {
         let mut cells = vec![Cell::default(); columns];
         let mut offset = 0;
         let draft = self.draft.chars().map(|letter| {
@@ -92,7 +103,8 @@ impl Terminal {
             (letter, marked)
         });
         let line = "$ ".chars().chain(self.line.chars());
-        let skip = (line.clone().count() + self.draft.chars().count()).saturating_sub(columns);
+        let length = line.clone().count() + self.draft.chars().count();
+        let skip = length.saturating_sub(columns);
         let letters = line.map(|c| (c, false)).chain(draft).skip(skip);
         for (cell, (letter, marked)) in cells.iter_mut().zip(letters) {
             cell.glyph = letter.into();
@@ -101,7 +113,7 @@ impl Terminal {
                 cell.flags = exact_gpu_cells::cell_flag::UNDERLINE;
             }
         }
-        cells
+        (cells, length.min(columns))
     }
 
     /// The prompt stays at the end of the line, so a forward delete has no target.
@@ -349,7 +361,9 @@ mod tests {
             text: "a🙂éb".into(),
             marked: [3, 4],
         }));
-        let cells = stage.surface().prompt(3);
+        let (cells, end) = stage.surface().prompt(3);
+        assert_eq!(end, 3);
+        assert_eq!(stage.surface().prompt(10).1, 6);
         assert_eq!(cells[0].glyph, '🙂' as u32);
         assert_eq!(cells[1].glyph, 'é' as u32);
         assert_eq!(cells[2].glyph, 'b' as u32);

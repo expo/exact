@@ -223,6 +223,7 @@ class MacMenuView: SceneSelectView {
     if selected.worlds {
         header.push_str("#include \"exact_world.h\"\n");
         swift_sources!(header; selected.archive_plan.development => ["#include \"exact_world_snapshot.h\"\n"]);
+        swift_sources!(header; selected.surfaces && selected.surface_editor => [exact_apple_tool::build::EDITOR_HEADER]);
         swift_sources!(header; selected.surfaces => ["#include \"exact_world_surface.h\"\n"]);
         if selected.archive_plan.canvas_capture {
             header.push_str(exact_apple_tool::build::CAPTURE_HEADER);

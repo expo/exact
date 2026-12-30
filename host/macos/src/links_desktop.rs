@@ -995,7 +995,9 @@ extension SurfaceView {
     if selected.worlds {
         swift_sources! { swift;
             true => ["@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n"];
-            selected.surfaces => ["  if drawsSurface(worldSurface(snapshot.row(id, .site))) { return SurfaceView(frame: .zero) }\n"];
+            selected.surfaces => ["  if drawsSurface(worldSurface(snapshot.row(id, .site))) { return ",
+                if selected.surface_editor { "WritingSurface" } else { "SurfaceView" },
+                "(frame: .zero) }\n"];
             true => ["  return MacWorldView(frame: .zero)\n}\n"];
         }
         hooks! { swift, selected.surfaces;

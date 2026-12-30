@@ -94,3 +94,26 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
     assert!(compiler.arg("-o").arg(&binary).status().unwrap().success());
     assert!(Command::new(binary).status().unwrap().success());
 }
+
+#[test]
+fn mac_editor_interprets_surface_keys_and_cancels_its_mark_on_blur() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("composition");
+    let compile = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-swift-version",
+            "5",
+            "../../apple/surface/swift/SurfaceDraft.swift",
+            "../../apple/surface/swift/MouseEditor.swift",
+            "../../apple/world/tests/swift/SurfaceEdits.swift",
+            "tests/SurfaceText.swift",
+            "-o",
+        ])
+        .arg(&binary)
+        .status()
+        .unwrap();
+    assert!(compile.success());
+    assert!(Command::new(binary).status().unwrap().success());
+}
