@@ -1144,6 +1144,13 @@ fn classify_plan(
             "For scroll.phase or flashScrollIndicators, update the iOS host pack or build the app from source.",
         );
     }
+    if !template.list_placement && exact_core_plan::lists::starts_at_end(plan) {
+        contract_reason(
+            reasons,
+            "list_placement_unlinked",
+            "For scroll-start=\"end\" on a list, update the iOS host pack or build the app from source.",
+        );
+    }
     if !template.url_results && url_results(plan) {
         contract_reason(
             reasons,
@@ -1187,7 +1194,6 @@ fn classify_plan(
         ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_strip(plan)),
-        ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_pins_unlinked", unlinked_list_pins(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         (
