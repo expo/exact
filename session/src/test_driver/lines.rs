@@ -429,6 +429,14 @@ pub(super) fn run_lines(
                     ));
                 }
             }
+            Step::ExpectSound { .. } => {
+                let table = faults.lock();
+                if table.sequenced {
+                    return Err("a test plays no `sequence`, so it cannot check the sounds of an app that declares one".into());
+                }
+                (expect::sound(step, &table.sound_files, table.sounds.sounds()).into_iter())
+                    .for_each(fail);
+            }
             Step::ExpectRefusal { target, .. } => {
                 result.watch.observe(client, faults)?;
                 result.watch.refusal(target).into_iter().for_each(fail);

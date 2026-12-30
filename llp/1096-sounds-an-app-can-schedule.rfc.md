@@ -209,6 +209,17 @@ that lets other sound continue at a lower volume, because its `audio`
 holds the focus too. Android itself lowers the volume when another app
 allows that.
 
+## D10. Tests
+
+`expect sound has|missing "src"` reads a record of the voices since launch, which `exact test`
+keeps without a player. The record takes the operations that a player would take, from the same
+voice table, so limits, groups and glides need no second rule. The test clock stops at each timer
+that plays a sound, so the sound gets the time of its timer and not that of the whole advance.
+
+A voice's start, end, gain, rate and pan can be checked, and how it ends: `end`, `group`, `cut`,
+`stop` or `cancelled`. The end is known when the sound is scheduled, and a later command moves it.
+A test does not run a `sequence`, so the step is refused in an app that declares one.
+
 ## D11. Commit
 
 Only committed commands reach the table, in statement order. The

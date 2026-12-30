@@ -3,10 +3,14 @@ use super::*;
 use exact_core::SmallSort;
 use exact_plan::{Plan, Value};
 
+#[cfg(exact_engine_development)]
+mod heard;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 mod segment;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 mod sequence;
+#[cfg(exact_engine_development)]
+pub use heard::{Heard, Sound};
 
 #[derive(Debug, PartialEq)]
 pub enum Op {
@@ -100,29 +104,51 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let sample = (!self.plan.sequences.is_empty())
             .then(|| self.read_live_now())
             .flatten();
+        self.apply_sounds(voices, &mut ops, |_, _| {});
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         if let Some(session) = self.session.as_mut() {
-            let now = session.now();
-            if ROUTES && voices.voices.iter().any(|v| v.page.is_some()) {
-                if let Some((routes, value)) = session.route() {
-                    let shown = routes.shown_visits(value, |v| session.presentation_request(v));
-                    voices.leave(now, &shown, &mut ops);
-                }
-            }
-            for (name, args) in
-                session.drain_matching_commands(|name| exact_plan::SOUND_COMMANDS.contains(&name))
-            {
-                let route = ROUTES.then(|| session.route()).flatten();
-                let page = route.and_then(|(routes, value)| routes.top_visit(value));
-                voices.apply(&self.plan, now, page, &name, &args, &mut ops);
-            }
-            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
             if !self.plan.sequences.is_empty() || voices.transport.is_some() {
-                let now = sample.unwrap_or(now);
+                let now = sample.unwrap_or(session.now());
                 voices.sequence(&self.plan, now, session.sequence_inputs(), &mut ops);
                 self.timing.arm.sequence_at = voices.next_sequence_wake();
             }
         }
         ops
+    }
+
+    /// Whether [`CoreEngine::take_sounds`] has a command to take.
+    pub(super) fn sounds_wait(&self) -> bool {
+        let commands = self.session.as_ref().map_or(&[][..], Session::commands);
+        (commands.iter()).any(|(name, _)| exact_plan::SOUND_COMMANDS.contains(&name.as_str()))
+    }
+
+    /// Call `after` each command with its name once `ops` holds what it did, and with an empty
+    /// name for the loops of the pages that a person has left.
+    fn apply_sounds(
+        &mut self,
+        voices: &mut Voices,
+        ops: &mut Vec<Op>,
+        mut after: impl FnMut(&str, &[Op]),
+    ) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let now = session.now();
+        if ROUTES && voices.voices.iter().any(|v| v.page.is_some()) {
+            if let Some((routes, value)) = session.route() {
+                let shown = routes.shown_visits(value, |v| session.presentation_request(v));
+                voices.leave(now, &shown, ops);
+                after("", ops);
+            }
+        }
+        for (name, args) in
+            session.drain_matching_commands(|name| exact_plan::SOUND_COMMANDS.contains(&name))
+        {
+            let route = ROUTES.then(|| session.route()).flatten();
+            let page = route.and_then(|(routes, value)| routes.top_visit(value));
+            voices.apply(&self.plan, now, page, &name, &args, ops);
+            after(&name, ops);
+        }
     }
 }
 

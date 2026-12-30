@@ -1219,6 +1219,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Until::TestData if self.waiting_for_calls() => {
                 return Err("app calls outstanding".into())
             }
+            Until::TestData if self.engine.collection_waits() => {
+                return Err("collection work outstanding".into())
+            }
             Until::TestData => return Ok("app calls settled".into()),
             Until::TestState { path, expected } => return self.test_state_holds(path, expected),
             Until::State { read, .. } => {

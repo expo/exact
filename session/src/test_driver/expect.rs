@@ -1,5 +1,6 @@
 //! What a check says of a reading. The session and a browser page both supply readings.
 use contract_syntax::Step;
+use exact_core_engine::sounds::Sound;
 
 pub(crate) fn tree(target: &str, present: bool, found: bool) -> Option<String> {
     let verb = if present { "have" } else { "omit" };
@@ -58,4 +59,77 @@ pub(crate) fn disabled(step: &Step, actual: Option<bool>) -> Option<String> {
             Some(format!("expected {expected} {target:?}"))
         }
     }
+}
+
+/// `files` are the sounds that the app declares.
+pub(crate) fn sound(step: &Step, files: &[String], heard: &[Sound]) -> Option<String> {
+    let Step::ExpectSound {
+        src,
+        present,
+        at,
+        gain,
+        ends,
+        playback_rate,
+        pan,
+        by,
+        ..
+    } = step
+    else {
+        unreachable!("only `expect sound` reads the sounds")
+    };
+    if !files.contains(src) {
+        let declared = match files {
+            [] => "no sound".into(),
+            files => files.join(", "),
+        };
+        return Some(format!(
+            "the app does not declare the sound {src:?}. It declares {declared}"
+        ));
+    }
+    // A clip's length is seldom a whole number of milliseconds.
+    let near = |want: &Option<f64>, found: f64| want.is_none_or(|n| (n - found).abs() < 0.01);
+    let of_file = || heard.iter().filter(|sound| sound.src == *src);
+    let found = of_file().any(|sound| {
+        near(at, sound.at)
+            && near(gain, sound.gain)
+            && near(playback_rate, sound.rate)
+            && near(pan, sound.pan)
+            && match sound.end {
+                Some((at, how)) => near(ends, at) && by.as_ref().is_none_or(|by| by == how),
+                None => ends.is_none() && by.is_none(),
+            }
+    });
+    if found == *present {
+        return None;
+    }
+    let played: Vec<_> = of_file()
+        .map(|sound| {
+            let Sound {
+                at,
+                gain,
+                rate,
+                pan,
+                ..
+            } = sound;
+            let end = match sound.end {
+                Some((at, by)) => format!(" ends {} by {by}", rounded(at)),
+                None => " without an end".into(),
+            };
+            let at = rounded(*at);
+            format!("at {at} gain {gain} playbackRate {rate} pan {pan}{end}")
+        })
+        .collect();
+    let played = match played.as_slice() {
+        [] => "did not play it".into(),
+        played => format!("played it {}", played.join("; ")),
+    };
+    let want = if *present { "a" } else { "no" };
+    Some(format!(
+        "expected {want} matching sound {src:?}, and the app {played}"
+    ))
+}
+
+/// Milliseconds as a test writes them.
+fn rounded(ms: f64) -> f64 {
+    (ms * 100.).round() / 100.
 }

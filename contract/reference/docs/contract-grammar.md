@@ -779,6 +779,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `remember layout "<id>" as NAME` | Keeps the node’s box under a name for the rest of the test. In `expect layout`, `layout NAME` without quotes [reads that box](#compare-with-an-earlier-box). | `remember layout "guide" as safe` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
+| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | A declared sound that the app has [played or scheduled](#check-a-sound) since launch or the last `reload`. A clause is `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by HOW`, each at most once. `exact test web` and `exact test ios` do not run this step. | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
 | `expect no failures` | No unexpected resource or send failures and no refused commits since the last check. | `expect no failures` |
 | `expect request METHOD "<url>" [JSON]`, `expect request METHOD "<url>" file "<path>" [bytes START END]` | The app released exactly this request since the last launch, input or check of this kind. With `file`, its body is the bytes of a file under the test file's directory, from `START` up to but not including `END`, or all of them. | `expect request GET "https://api.example.com/meals"` |
@@ -801,6 +802,32 @@ The address in `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`,
 `app.json` without `launch: true`, and set it to an absolute HTTP(S) API base in
 the environment, `.env.local` or `.env`. The rest of the address is joined to that
 base as an endpoint's path is joined to its `api` group's `url`.
+
+### Check a sound
+
+`expect sound` reads what the app asked a player to do. The test makes no noise and needs no
+player. One sound has to match every clause of the line, and times match within 0.01 ms:
+
+```contract-test
+test "a second hit cuts the first":
+  tap "kick"
+  clock +20
+  tap "kick"
+  expect sound has "assets/kick.wav" at 0 ends 20 by group
+  expect sound has "assets/kick.wav" at 20 by end
+```
+
+- `at` and `ends` are milliseconds on the clock of `performanceNow()`.
+- `gain`, `playbackRate` and `pan` are the values last set, also while `setSounds` still glides
+  there.
+- `by` is how the sound ends as things stand, even before it does. `end`: the clip plays to its
+  end. `group`: a new hit of its group ends it. `cut`: such a hit came at the same moment, so it
+  never sounds. `stop`: `stopSounds` ended it. `cancelled`: it was stopped before its start.
+- A loop that nothing has ended matches no `ends` or `by`.
+- A hit beyond the limit of 32 playing and 256 waiting sounds is dropped and does not count.
+
+`edit` and `clock` parse after `by` and match no sound. The step fails in an app that declares a
+`sequence`, which no test plays.
 
 ### Compare with an earlier box
 
@@ -915,7 +942,6 @@ them. `exact verify`, `exact test ios` and `exact test web` report unsupported s
 | `expect midi sent "<output>" BYTE… [at MS]`, `expect midi missing "<output>" BYTE… [at MS]` | Whether the app queued this message. | `expect midi sent "synth" 90 3c 64 at 500` |
 | `expect mediasession FIELD == "<value>"`, `expect mediasession owner == none` | `owner`, `title`, `artist`, `album`, `artwork` or `playbackState`. | `expect mediasession title == "Soup song"` |
 | `expect mediasession has "<action>"`, `expect mediasession missing "<action>"` | Whether the app offers the action. | `expect mediasession has "nexttrack"` |
-| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | A sound the app played. A clause is `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and `end`, `group`, `cut`, `stop`, `cancelled`, `edit` or `clock`. | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
 
 `perf` counts the work of the steps indented under it. The `expect perf` lines after the
 block compare counts with `==` or `<=`. Follow `query` with a resource name. Follow `built`

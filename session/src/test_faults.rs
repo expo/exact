@@ -656,6 +656,11 @@ pub(crate) struct Table {
     pub answers: BTreeMap<Ticket, Span>,
     pub active_step: Span,
     pub unpresented_command: Option<String>,
+    /// The sounds of this launch, and the files that the app declares.
+    pub sounds: exact_core_engine::sounds::Heard,
+    pub sound_files: Vec<String>,
+    /// Whether the app has a `sequence`, which no test plays.
+    pub sequenced: bool,
     pub watch_failures: bool,
     pub before_data: bool,
     pub hold_browser: bool,
@@ -840,6 +845,11 @@ impl Table {
                         == Ok(Shape::record(vec![("action".into(), Shape::String)]))
             });
         self.permission = contract::test_permission::permission(plan);
+        self.sounds = Default::default();
+        self.sequenced = !plan.sequences.is_empty();
+        self.sound_files = (plan.sounds.iter())
+            .map(|row| plan.str(row.src).to_owned())
+            .collect();
         self.modules = module_calls(plan).collect();
         let renamed = renamed(plan);
         self.renamed = (renamed.iter())

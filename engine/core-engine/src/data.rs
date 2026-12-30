@@ -839,8 +839,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let verdict = engine.record_turn(cause, verdict, writes, arrival);
                 halted |= verdict != Verdict::Accepted && matches!(due, Due::Timer(_));
                 // A resize handler can release work too. Finish this deadline
-                // before the test host supplies replies for the whole turn.
-                if seek.is_some() && !engine.log.turns[turn_pos].released.is_empty() {
+                // before the test host supplies replies for the whole turn. It takes a
+                // sound while the clock still shows when the app played it.
+                let host_acts =
+                    || !engine.log.turns[turn_pos].released.is_empty() || engine.sounds_wait();
+                if seek.is_some() && host_acts() {
                     *through = at;
                     halted = true;
                 }
