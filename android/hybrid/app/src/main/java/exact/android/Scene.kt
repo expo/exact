@@ -680,9 +680,11 @@ class SceneState : SlotOwner() {
                 val y = buf.float
                 val width = buf.float
                 val height = buf.float
-                if (TRACK_OVERFLOW && !isNew && generation == previousGeneration && oldGen == nextGeneration &&
-                    (oldParent != parent || oldY != y || oldW != width || oldH != height)) {
-                    rememberReadingRow(node, width)
+                if (TRACK_OVERFLOW) {
+                    if (!isNew && generation == previousGeneration && oldGen == nextGeneration &&
+                        (oldParent != parent || oldY != y || oldW != width || oldH != height)) {
+                        rememberReadingRow(node, width)
+                    }
                 }
                 node.parentId = parent
                 node.y = y
@@ -1110,9 +1112,11 @@ class SceneState : SlotOwner() {
         if (MOTION_TRANSACTION) readStill(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
-        if (TRACK_OVERFLOW && restoreReadingRows()) {
-            if (trackAx) axTopologyChanged = true
-            nvLayoutTouched = true
+        if (TRACK_OVERFLOW) {
+            if (restoreReadingRows()) {
+                if (trackAx) axTopologyChanged = true
+                nvLayoutTouched = true
+            }
         }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
