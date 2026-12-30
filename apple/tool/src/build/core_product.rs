@@ -735,6 +735,7 @@ impl Selected {
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.search_tokens = exact_core_plan::search_tokens(plan);
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
+            self.config.uikit.split_detail_bar = selection::split_detail_bar(plan);
             self.config.uikit.key_routes = crate::selection::window_keys(plan);
             self.config.uikit.pointer_events = exact_core_plan::pointer_events(plan);
             self.config.uikit.pointer_samples = plan.names_samples();

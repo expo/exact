@@ -31,6 +31,7 @@ let macKeyFlags = SceneFlag.fieldKey
 func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
 let macosHasTestIdentifiers = false
 let macosHasHeading = true
+let macosHasImageRole = true
 let macosHasMaterial = false
 let macosHasNavChrome = false
 let macosHasSceneAdmission = false

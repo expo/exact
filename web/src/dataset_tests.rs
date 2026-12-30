@@ -24,8 +24,8 @@ impl Helper {
             Helper::Units => ("$units", "formatDecimal(count, 2)"),
             Helper::Decimal => ("$decimal", r#"formatNumber(count, "decimal")"#),
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
-            // A development page alone reaches it.
-            Helper::ListSteps => return None,
+            // Only development pages count evaluations and list steps.
+            Helper::DeriveWork | Helper::ListSteps => return None,
             // Only an action or a development page that counts its list steps calls these.
             Helper::ActionEach
             | Helper::CountedRange

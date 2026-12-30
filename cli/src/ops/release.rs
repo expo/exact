@@ -707,7 +707,11 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
                     .as_ref()
                     .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));
     // A fallback link and the earlier-build warning must keep the original SDK.
-    if host_str == "ios" && request.string("sdk").is_none() {
+    // A store export takes no SDK.
+    if host_str == "ios"
+        && request.string("sdk").is_none()
+        && request.string("store-input").is_none()
+    {
         let sdk = if standalone { "simulator" } else { "device" };
         input
             .to_mut()

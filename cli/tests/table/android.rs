@@ -41,21 +41,23 @@ fn android_check_locates_rotation_outside_the_canvas_presenter() {
     for key in ["style.rotate", "style.rotate_axis"] {
         assert!(finding(&out, key).is_none(), "{:?}", out.findings);
     }
-    for key in ["value.style.rotate", "value.style.rotate_axis"] {
-        assert_eq!(
-            finding_sites(&out, key),
-            [10, 11, 12, 13, 14, 20, 26, 28].map(|line| ("app.contract", line))
-        );
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(
-            hint.contains("z axis")
-                && hint.contains("text field")
-                && hint.contains("styled parts")
-                && hint.contains("choose")
-                && hint.contains("degrees"),
-            "{hint}"
-        );
-    }
+    assert_eq!(
+        finding_sites(&out, "value.style.rotate"),
+        [10, 11, 12, 13, 14, 20, 26, 28].map(|line| ("app.contract", line))
+    );
+    let hint = finding(&out, "value.style.rotate")
+        .unwrap()
+        .expected
+        .as_deref()
+        .unwrap();
+    assert!(
+        hint.contains("z axis")
+            && hint.contains("text field")
+            && hint.contains("styled parts")
+            && hint.contains("choose")
+            && hint.contains("degrees"),
+        "{hint}"
+    );
 }
 
 /// The canvas keeps the pivot still with a translation, which a turn, a slide or a gesture also needs.

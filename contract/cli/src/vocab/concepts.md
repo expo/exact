@@ -2147,8 +2147,8 @@ component App:
       button "Share Link" press=shareLink
 ```
 
-In a standalone iOS app, use a `template` to share a report without
-displaying it. Put the report component inside the template and style
+In a standalone iOS or macOS app, use a `template` to share a report
+without displaying it. Put the report component inside the template and style
 the component itself.
 
 ```contract
@@ -2165,8 +2165,9 @@ component Results:
 component Report(count: number):
   view:
     column background-color="white":
-      text `${count} completed`
-      text "Last row"
+      text `${count} completed` height=30 color="black"
+      view height=970 background-color="blue"
+      text "Last row" height=30 background-color="red" color="black"
 ```
 
 The report follows the current data and takes its height from its children.
@@ -2175,7 +2176,7 @@ in a scroller. You can share it even when a parent is hidden.
 
 Give the template a literal ID and width in points (1 to 8192).
 Set `scale` to 1 (the default), 2 or 3 pixels per point. Here the picture
-is 720 pixels wide. The width times the scale must fit in 16,384 pixels.
+is 720 × 2060 pixels. The width times the scale must fit in 16,384 pixels.
 The share fails if the report is empty, an image is still loading, or the
 picture exceeds 16,384 pixels in height or 16,777,216 pixels in total.
 Use `preview="#report"` to show the report while sharing text or a link.
@@ -2184,11 +2185,13 @@ On iOS 17 and later the report inherits the app’s appearance and text
 size. On iOS 16, use explicit colours and font sizes if they must match
 the screen.
 
-Build from source without a collection, Canvas or world. To introduce a
-template in an update, first ship a binary that includes one. Prebuilt
-hosts and other platforms refuse `template`. In a shared view, guard it
-with `if page.platform == "ios":`. On macOS and Android, share a visible
-element instead.
+On macOS the report uses the window’s appearance. Use the default AppKit
+renderer. Build from source without a collection. On iOS, also leave out
+Canvas and world. To introduce a template in an update, first ship a
+binary that includes one. In a view shared with other platforms, guard
+the template and its share action with
+`if page.platform == "ios" || page.platform == "macos":`. On Android,
+share a visible element instead.
 
 With `mutation outcome as shape string`, use `send outcome = share(url=link)` to
 learn how the share ended. iOS and macOS give `"completed"` or `"cancelled"`.

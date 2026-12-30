@@ -65,10 +65,14 @@ mod photo_grids;
 mod positioned;
 #[path = "cold_and_general/ratios.rs"]
 mod ratios;
+#[path = "cold_and_general/relative.rs"]
+mod relative;
 #[path = "cold_and_general/scroll.rs"]
 mod scroll;
 #[path = "cold_and_general/sheets.rs"]
 mod sheets;
+#[path = "cold_and_general/shown_lines.rs"]
+mod shown_lines;
 #[path = "cold_and_general/sidebars.rs"]
 mod sidebars;
 #[path = "cold_and_general/sticky.rs"]

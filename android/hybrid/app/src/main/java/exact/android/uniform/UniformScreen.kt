@@ -15,12 +15,20 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.EdgeEffect
+import android.widget.EditText
+import java.util.Objects
 import kotlin.math.exp
 
 /** How long nothing but the renderer has to draw the page before whole frames show it again. */
 private const val CALM_MS = 100L
+/**
+ * How long a text field shows the handle of its caret after that was set:
+ * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/core/java/android/widget/Editor.java
+ */
+private const val HANDLE_MS = 4_000L
 /** For how many frames after the last one that was drawn the next is waited for. */
 private const val LINGERS = 3
 /** How far a refresh can be from where Android expected it. The refresh before is further. */
@@ -48,6 +56,9 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     private val nothing = RenderNode("edges")
     /** Whether the window has drawn the page since its buffers were given back. */
     private var drew = true
+    private val field = FieldPlacement()
+    /** Stands for the text fields that show and where they are. */
+    private var places = 0
     /** Until when the canvas draws the page itself. */
     private var until = 0L
 
@@ -94,6 +105,23 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         main.postAtFrontOfQueue(end)
     }
 
+    /** Stands for the text field that has the focus and its caret, and whether words of it are selected. */
+    private var caret = 0
+    private var selects = false
+    /**
+     * A finger on a handle or on selected words of a text field shows a magnifier, which has only what the window draws. So
+     * the canvas draws the page before that. It also has its first tiles, which take longer than a refresh, before the
+     * keyboard moves a field that has the focus now.
+     */
+    private val carets = ViewTreeObserver.OnPreDrawListener {
+        val field = host.rootView.findFocus() as? EditText
+        val now = field?.let { Objects.hash(System.identityHashCode(it), it.selectionStart, it.selectionEnd) } ?: 0
+        selects = field?.hasSelection() == true
+        if (now != caret && field != null) leave(HANDLE_MS)
+        caret = now
+        true
+    }
+
     /** The page's surface, or null when that is gone, for the renderer. */
     var take: (SurfaceHolder?) -> Unit = {}
 
@@ -101,6 +129,7 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         view.holder.addCallback(this)
         view.z = BENEATH
+        host.viewTreeObserver.addOnPreDrawListener(carets)
         parent.addView(view, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
@@ -156,9 +185,9 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         shows = true
     }
 
-    /** Has the canvas draw the page from its next frame on. */
-    fun leave() {
-        until = SystemClock.uptimeMillis() + CALM_MS
+    /** Has the canvas draw the page from its next frame on, and for so long. */
+    fun leave(calm: Long = CALM_MS) {
+        until = maxOf(until, SystemClock.uptimeMillis() + calm)
         if (!shows) return
         shows = false
         drew = true
@@ -212,12 +241,16 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
             !(EXIT_MOTION && scene.exits.running) &&
             !(SHARED_ELEMENTS && scene.shared.flying) &&
             !(TEXT_SELECTION && scene.isSelecting) &&
+            !selects &&
             !(PULL_REFRESH && scene.refreshes) &&
             !(EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.any) &&
             !(NATIVE_CONTROLS && (scene.controls?.childCount ?: 0) > 0) &&
             !isSecure() &&
-            scene.editableIds.none { shows(scene, it) }
+            fieldsAreStill(scene)
     }
+
+    private fun isKeyboardUp() =
+        Build.VERSION.SDK_INT >= 30 && host.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
 
     /** Whether pictures of the screen leave the window out. That is not said to hold for the layers in it. */
     private fun isSecure() = (host.rootView.layoutParams as? WindowManager.LayoutParams)
@@ -251,13 +284,23 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         return 0.016f * distance + (0.016 * (1 - exp(-distance * Math.E / 0.33f))).toFloat()
     }
 
-    /** Whether a box is on a page that shows. */
-    private fun shows(scene: SceneState, id: Int): Boolean {
-        var node = scene.nodeById(id) ?: return false
-        repeat(MAX_SCENE_DEPTH) {
-            if (node.isCovered || node.isDialogRoot) return false
-            node = scene.nodeById(node.parentId) ?: return true
+    /**
+     * Whether each text field that shows is in no scroller, and is where and as it was at the last call. The window draws
+     * a field over the whole frames, and nothing keeps one that moves in step with them. A keyboard that is up moves the
+     * fields when it goes.
+     */
+    private fun fieldsAreStill(scene: SceneState): Boolean {
+        val before = places
+        places = 0
+        for (id in scene.editableIds) {
+            val node = scene.nodeById(id) ?: continue
+            if (node.isCovered || !field.resolve(scene, node, 0, host.primitives.density) { host.gestureTransform(it) }) continue
+            if (field.port != 0 || isKeyboardUp()) return false
+            places = places * 31 + id
+            for (part in floatArrayOf(
+                field.x, field.y, node.width, node.height, field.scale, field.scaleY, field.alpha,
+            )) places = places * 31 + part.toBits()
         }
-        return true
+        return places == before
     }
 }

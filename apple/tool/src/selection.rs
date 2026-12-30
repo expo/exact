@@ -1383,7 +1383,7 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 mod bars;
 pub(crate) use bars::{
     back_title, context_menu_actions, large_titles, late_bar, leading_titles,
-    prominent_header_button, tab_targets, uikit_navigation_chrome,
+    prominent_header_button, split_detail_bar, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
