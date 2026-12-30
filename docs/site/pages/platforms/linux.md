@@ -297,7 +297,11 @@ An `image` can show a JPEG straight from a phone or a camera, from the web, from
 
 A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. The build reduces a photo in the app's package to at most 4 megapixels, and all packaged pictures share 16 MiB and 8 megapixels.
 
-When a picture cannot be shown, its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev linux` prints the same reason.
+When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit in the table, the action's `string` parameter names that limit, and `exact dev linux` prints the same reason. If the file or the reply could not be read, the parameter is `error`.
+
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). To reuse a thumbnail across launches and token changes, set `host.linux.pictureCache` and install `exact-linux-picture-cache` as in that example. Give the app its own `app.id`.
+
+The cache works only in a plain window whose declared HTTP sources all use GET. For example, `exact check linux` refuses it in an app that also has a POST source, a `contextmenu`, a `transition`, `openURL` or `exactViewport()`. Without `pictureCache`, the resource asks the server again on each launch.
 
 ## Show a picture that a module saved
 

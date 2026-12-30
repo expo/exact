@@ -933,11 +933,13 @@ component App:
         button "Archive" press=archive popovertarget="details" popovertargetaction="hide" testId="archive"
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses every popover that is not a `role="menu"`.
+This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses every popover except a `role="menu"` and a [hint](../../@main/web/INTERACTIONS.md#show-a-tooltip) that `interestfor` names. Windows refuses every popover except such a hint and the menu of [an icon in the notification area](platforms/windows.md#put-an-icon-in-the-notification-area).
 
 The rows share one panel, which sits outside the loop. The button's `press` action runs as the panel opens, so it can choose what the panel shows. iOS needs this shape: it refuses a panel inside a `for` or an `if`, one with a computed `id`, and `popover="hint"`.
 
-A [hint that `interestfor` names](../../@main/web/INTERACTIONS.md#show-a-tooltip) is an exception. On iOS it can be inside a `for` or an `if`, unless a button or an action also opens it there. It still needs a literal `id`. iOS does not show it on hover. With `aria-describedby`, VoiceOver reads its text as the control's hint.
+A [hint that `interestfor` names](../../@main/web/INTERACTIONS.md#show-a-tooltip) is an exception. On iOS it can be inside a `for` or an `if`, unless a button or an action also opens it there. It still needs a literal `id`. iOS does not show it on hover. With `aria-describedby`, VoiceOver reads the hint's text as the control's hint.
+
+For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-events) on the control instead. Windows refuses `title` except on a button with `-exact-menu="status"`. Use [`interestfor`](platforms/windows.md#show-a-hint) there.
 
 | `popover` | A press outside | Use it for |
 | --- | --- | --- |
@@ -1054,7 +1056,8 @@ component Chapters:
 - `scroll` runs each time the reported position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both. Without `block` and `inline`, the element's top moves to the top of its scroller, and a sideways scroller moves only as far as it must. On Linux, `behavior="smooth"` animates the element form, and the keyed form moves at once. An app that draws its own Wayland window ignores `inline` and `behavior`. Windows always moves at once.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
-- A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
+- `scrollIntoView`, `focus` and `showModal` take an element's `id`. A `testId` does not replace it, except for `focus` and for `scrollIntoView` without a key on Linux and Windows. `exact check` warns when one of these commands names a literal `id` that nothing in the app has.
+- `exact check` gives the same `lower-command-id` warning when `commandfor`, `popovertarget`, `contextPopover` or `aria-controls` names a literal `id` that nothing in the app has. For example, `button "Tools" popovertarget="tools"` needs an element with `id="tools"`. A `testId` does not count for these attributes on any host. A computed name gets no warning.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
 - Only standalone iOS and macOS apps support `flashScrollIndicators`. Call `flashScrollIndicators("details")` in the action that expands the content of `scroll id="details"`. After layout, the system decides how to show the indicators. The command leaves the offset unchanged and sends no `scrollend`. It does nothing if the content fits or the relevant indicators are hidden.
 - On iPhone, in an app without a `canvas` drawer, tapping the status bar scrolls one `scroll`, `list` or `textarea` of the page to the top. To choose it, set [`navigationScroll`](navigation.md#what-a-header-becomes) on the route's outer element to the `id` of a `scroll` or `list`. If the route names none, or the named one is hidden or its content fits, the tap goes to the visible one with the tallest box whose content overflows vertically. A `textarea` moves only if no visible `scroll` or `list` can scroll vertically.
@@ -2421,7 +2424,7 @@ component App:
         text "18 minutes on Tuesday"
 ```
 
-Only the first day needs a `press` action. One tap opens it. On iPad the tip works on page elements with their own box, including plain text. It does not appear for a run inside a paragraph, on iPhone or on touch. For VoiceOver on iPad, use [`aria-description`](accessibility.md) on the control. Keep information everyone needs visible.
+Only the first day needs a `press` action. One tap opens it. On iPad the tip works on page elements with their own box, including plain text. It does not appear for a run inside a paragraph, on iPhone or on touch. Windows refuses `title` except on a button with `-exact-menu="status"`. Use [`interestfor`](platforms/windows.md#show-a-hint) for a tooltip there. For VoiceOver on iPad, use [`aria-description`](accessibility.md) on the control. Keep information everyone needs visible.
 
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
 

@@ -1,6 +1,10 @@
 # Develop and build for Android
 
-By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]`. First [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install). There is no `exact dev android` yet: develop the views with `exact dev` on the web or iOS, check them with `exact check android`, then rebuild and reinstall the APK to try them on Android.
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]`. First [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install). To try changes on Android as you work, use `exact dev android`. It needs macOS or Linux and a CLI built from an Exact checkout.
+
+Connect a device or start an emulator, then run `exact dev android` in the app's folder. It builds the app, installs it and opens it. After you save a change to `app.contract` or `app.ts`, it builds and installs the app again and reopens it. With several devices connected, name one in `ANDROID_SERIAL`.
+
+An installed toolchain cannot run `exact dev android`. There, check the app with `exact check android`, then [build and install the APK](#build-and-install-the-app) after each change.
 
 ## Install the tools
 

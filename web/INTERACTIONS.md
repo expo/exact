@@ -224,7 +224,9 @@ component App:
 
 Android shows the text in a system tooltip beside the button on mouse hover or a long press. The tooltip stays for a moment after the finger lifts. If a long press already opens a menu or runs a gesture, hover still shows the hint. A tap runs the action. Android uses the system delay and ignores `web_tooltips`. Use text alone for a hint shared with Android or Windows. Android skips text hidden by `display="none"` or `opacity=0`. Put a context menu on the button or link, outside the hint.
 
-Keep both attributes on iPhone and iPad. `aria-describedby` gives VoiceOver the row’s text as the control’s accessibility hint. UIKit draws no tooltip, even with an iPad pointer, and ignores `web_tooltips`. A tap still runs the action. If a button or action also opens the popover explicitly, UIKit keeps it as a panel. A `hint` panel dismisses automatically and a `manual` panel stays open until you close it.
+Keep both attributes on iPhone and iPad. `aria-describedby` gives VoiceOver the row’s text as the control’s accessibility hint. UIKit does not show this popover on hover, even with an iPad pointer, and ignores `web_tooltips`. A tap still runs the action. If a button or action also opens the popover explicitly, UIKit keeps it as a panel. A `hint` panel dismisses automatically and a `manual` panel stays open until you close it.
+
+For a short tip under an iPad pointer, set [`title`](../docs/site/pages/interactions.md#gestures-and-pointer-events) on an element of the page, as in `button "Save" title="Save the draft" press=save`. Windows refuses `title` except on a button with `-exact-menu="status"`, so use `interestfor` there.
 
 On iOS, macOS and Android, the description follows changes to the text inside a box or row. Separate text elements contribute a space between them. Inline runs keep the spacing you write. If a text element’s `aria-label` becomes empty, its text supplies the description. On macOS, a visual hint can stand alone. To use a picture or a `for` loop as a description, put an `aria-label` on the popover.
 
