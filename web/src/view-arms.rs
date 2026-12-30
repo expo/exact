@@ -82,7 +82,7 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
 }
 
 fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)> {
-    use exact_plan::Opcode;
+    use exact_plan::{Opcode, TypeKind};
     let subject = plan.region(row).subject;
     let (base, offset) = match crate::plan::direct(plan, subject) {
         Some(op) if op.op == Opcode::LoadDerive => {
@@ -98,7 +98,16 @@ fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)>
     if load.op != Opcode::LoadItem || field.op != Opcode::Field {
         return None;
     }
-    Some((load.args[0] + u64::from(offset), field.args[0]))
+    let depth = load.args[0] + u64::from(offset);
+    // A longer expression can also start with a scalar field, such as the count of a range.
+    if ops.next()?.ok()?.op != Opcode::Return {
+        let item = plan.item_type(scope.frame_region(depth)?)?;
+        let ty = plan.field_type(item, field.args[0] as usize)?;
+        if plan.type_(ty).kind != TypeKind::List {
+            return None;
+        }
+    }
+    Some((depth, field.args[0]))
 }
 
 fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {

@@ -31,6 +31,7 @@ import QuartzCore
       if view.bounds.origin != .zero { view.setBoundsOrigin(.zero) }
       // A static label clears its image on retirement and gets its next frame before attachment.
       if !(view is SceneTextView), view.frame != .zero { view.frame = .zero }
+      clearMacList(layer)
       if layer.animationKeys() != nil { layer.removeAllAnimations() }
       if !CATransform3DIsIdentity(layer.transform) { layer.transform = CATransform3DIdentity }
       if layer.contents != nil { layer.contents = nil }
@@ -61,6 +62,8 @@ import QuartzCore
     }
   }
 }
+
+@inline(__always) private func clearMacList<T>(_: T) {}
 
 struct MacRetirePool {
   struct Key: Hashable {

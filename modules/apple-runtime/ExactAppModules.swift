@@ -31,7 +31,7 @@ import QuartzCore
     func markText(_ range: NSRange)
   }
 
-  /// Offer a context menu or selection popup to a loaded module in this window.
+  /// Offer a context menu, a page button's menu or a selection popup to a loaded module in this window.
   /// Return false to leave tracking to AppKit. On acceptance, finish once
   /// with an original leaf item or nil on dismissal. Leave the menu intact.
   @MainActor

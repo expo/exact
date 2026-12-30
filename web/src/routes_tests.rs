@@ -826,6 +826,11 @@ component App:
     let projected = "v.map((x,j)=>j===0?x:undefined)";
     assert!(emit(&source.replace("change(i)", "change(group.id)")).contains(projected));
     assert!(emit(&filtered.replace("change(i)", "change(group.id)")).contains(projected));
+    // A range that counts to a field reads no list of the group.
+    let counted = scalar.replace("in range(n) key=item", "in range(group.id) key=item");
+    assert_eq!(omitted(&counted), None);
+    let beside = two_lists.replace("in range(n) key=item", "in range(group.id) key=item");
+    assert!(emit(&beside.replace("change(i)", "change(group.id)")).contains(projected));
     let named = source
         .replace("group.id + 1", "group.id")
         .replace("change(i)", "change(label)");
