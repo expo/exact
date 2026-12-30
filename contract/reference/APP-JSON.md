@@ -952,7 +952,7 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 [`dataActor`](#data-build-and-run) is available on the web, and in development builds for iOS and macOS. Their release builds refuse it. For those builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs it. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
-In an app with a collection, only a single-window [iOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account) can use `dataActor`. Test that app with `exact test --target ios`, because `exact test` without a target refuses it. With `dataActor`, no function in its `app.ts` can use `fetch`, `WebSocket` or `local/storage`. Read the data with a declared HTTP source and pass the result to the actor.
+In an app with a collection, only a single-window [iOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account) can use `dataActor`. Test that app with `exact test --target ios`, because `exact test` without a target refuses it. In that account app, no function in `app.ts` can use `fetch`, `WebSocket` or `local/storage`. Read the data with a declared HTTP source and pass the result to the actor.
 
 By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. A build reads the grant lines without running the file, so write them as [strings it can join](../../docs/site/pages/typescript.md#what-a-function-can-use).
 
@@ -1026,9 +1026,9 @@ By default the Keychain item is available on this device after the first unlock.
 
 To let one prompt serve repeated reads, end the line with `hold=`, as in `secret.keep totp.entries user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m`. Then call `authenticate(reason="Show your codes", secret="totp.entries", hold="foreground")`.
 
-- Write a positive whole number of seconds or minutes, such as `hold=90s` or `hold=5m`, up to 5 minutes.
+- Write a positive whole number of seconds or minutes without leading zeroes, such as `hold=90s` or `hold=5m`, up to 5 minutes.
 - `hold=` is the last word and needs one of the two `apple.accessible` settings before it.
-- The hold ends when its time passes, the screen goes to the background or the device locks.
+- The timer starts at the prompt. Reads do not extend it. The hold also ends when the scene enters the background, the device locks or the session ends.
 - Each `write` or `remove` still needs its own prompt, without `hold`.
 
 For names the import can use, `exact check` and `exact build` on iOS refuse `optional`, `apple.orWatch` and `apple.orCompanion`. An iOS app with an account collection, a macOS app or an Android app cannot use any presence policy on these names. Android also refuses `android.strongBox`. To keep a secret without a prompt, write just the name, as in `secret.keep totp.entries`.
