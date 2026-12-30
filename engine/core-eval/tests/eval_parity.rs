@@ -685,3 +685,21 @@ fn reusing_a_row_preserves_which_limit_fails_first() {
         Err(Trap::ValueTooLarge { pc })
     );
 }
+
+#[test]
+fn retention_checks_numbers_inside_and_beside_a_measured_list() {
+    let (plan, a, b) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(a).list(1).load_slot(b).list(2);
+    let steps = lower(&wire.finish()).unwrap();
+    let mut scratch = Scratch::default();
+    let dirty = Value::some(Value::Number(f64::from_bits(0xfff8_0000_0000_0001)));
+    let zero = Value::Number(-0.0);
+    for (inside, beside) in [(dirty.clone(), zero.clone()), (zero, dirty)] {
+        let mut scope = TestScope::new(vec![Value::list(vec![inside; 64]), beside]);
+        let raw = scratch.run(&steps, &plan, &mut scope).unwrap();
+        let retained = scratch.run_retained(&steps, &plan, &mut scope).unwrap();
+        assert!(!equivalent(&raw, &retained));
+        assert!(equivalent(&exact_core_eval::one_nan(raw), &retained));
+    }
+}
