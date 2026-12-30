@@ -629,6 +629,11 @@ impl<M: Mode> GraphicsQueue<M> {
         identity(&self.cx)
     }
 
+    /// What the driver says of itself and of the GPU.
+    pub fn properties(&self) -> &ash::vk::PhysicalDeviceProperties {
+        &self.cx.properties
+    }
+
     pub fn take_validation_messages(&self) -> Vec<String> {
         self.cx.take_diagnostics()
     }

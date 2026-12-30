@@ -15,7 +15,7 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
-pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+pub const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 
 const fn crc_table() -> [u32; 256] {
     let mut table = [0u32; 256];
@@ -59,6 +59,9 @@ struct Header {
     colour: u8,
 }
 
+/// The depth and colour type whose rows are the output's pixels.
+const DIRECT: (u8, u8) = (8, 6);
+
 const CHANNELS: [usize; 7] = [1, 0, 3, 1, 2, 0, 4];
 
 const NOT_PNG: &str = "is not a PNG file: its first eight bytes are not PNG's signature";
@@ -79,6 +82,25 @@ pub fn size(bytes: &[u8], seeds: Seeds) -> Result<[u32; 2], String> {
         }
         _ => Err("does not begin with its header (IHDR)".into()),
     }
+}
+
+/// The size [`size`] gives, and the most bytes decoding holds at once beside
+/// the file: the rows as they inflate, then the rows with a blank one and their
+/// pixels, or the pixels with the first of them resampled.
+pub(crate) fn measure(bytes: &[u8], seeds: Seeds) -> Result<([u32; 2], u64), String> {
+    let [w, h] = size(bytes, seeds)?;
+    let (depth, colour) = (bytes[24], bytes[25]);
+    let bits = CHANNELS[colour as usize] as u64 * u64::from(depth);
+    let stride = (u64::from(w) * bits).div_ceil(8);
+    let raw = (stride + 1) * u64::from(h);
+    let pixels = u64::from(w) * u64::from(h) * 4;
+    let apart = if (depth, colour) == DIRECT { 0 } else { pixels };
+    // The resampler holds two indices and weights for each column.
+    let columns = u64::from(w) * 32;
+    let most = (raw + raw / 2)
+        .max(raw + stride + apart)
+        .max(pixels + pixels / 2 + columns);
+    Ok(([w, h], bytes.len() as u64 + most + (64 << 10)))
 }
 
 /// Decodes a PNG file, refusing with a sentence what it cannot read.
@@ -121,7 +143,12 @@ pub fn decode(bytes: &[u8], seeds: Seeds) -> Result<Image, String> {
                 0 | 2 if data.len() == 2 * CHANNELS[h.colour as usize] => key = Some(data),
                 _ => return Err("has transparency (tRNS) its colour type does not allow".into()),
             },
-            (b"IDAT", _) => idat.extend_from_slice(data),
+            (b"IDAT", _) => {
+                if idat.is_empty() {
+                    idat.reserve_exact(bytes.len() - at + len);
+                }
+                idat.extend_from_slice(data);
+            }
             (b"IEND", Some(h)) => return pixels(h, &idat, palette, alpha, key, seeds),
             _ if kind[0].is_ascii_uppercase() => {
                 return Err(format!(
@@ -195,7 +222,7 @@ fn pixels(
     let bpp = (bits as usize).div_ceil(8);
     let blank = vec![0u8; stride];
     let mut prior = blank.as_slice();
-    let direct = h.colour == 6 && h.depth == 8;
+    let direct = (h.depth, h.colour) == DIRECT;
     let mut rgba = Vec::new();
     if !direct {
         rgba.try_reserve_exact(h.width as usize * h.height as usize * 4)
@@ -251,7 +278,6 @@ fn pixels(
             raw.copy_within(start..start + stride, y * stride);
         }
         raw.truncate(h.height as usize * stride);
-        raw.shrink_to_fit();
         rgba = raw;
     }
     Ok(Image {

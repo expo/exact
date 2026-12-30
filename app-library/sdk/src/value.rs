@@ -1,4 +1,4 @@
-//! The plan's value encoding.
+//! The plan's value encoding and typed conversion trait for generated `exact_types`.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -62,6 +62,13 @@ impl Value {
         }
     }
 
+    pub fn boolean(&self) -> Option<bool> {
+        match self {
+            Self::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+
     pub(crate) fn whole(&self) -> Option<u64> {
         self.number().map(|n| n as u64)
     }
@@ -70,6 +77,74 @@ impl Value {
 impl From<&str> for Value {
     fn from(text: &str) -> Self {
         Self::Text(text.into())
+    }
+}
+
+/// Internal conversion between typed Rust values and plan-encoded [`Value`]s.
+pub trait ContractValue: Sized {
+    fn to_value(&self) -> Value;
+    fn from_value(value: &Value) -> Option<Self>;
+}
+
+impl ContractValue for f64 {
+    fn to_value(&self) -> Value {
+        Value::Number(*self)
+    }
+    fn from_value(value: &Value) -> Option<Self> {
+        value.number()
+    }
+}
+
+impl ContractValue for bool {
+    fn to_value(&self) -> Value {
+        Value::Bool(*self)
+    }
+    fn from_value(value: &Value) -> Option<Self> {
+        value.boolean()
+    }
+}
+
+impl ContractValue for String {
+    fn to_value(&self) -> Value {
+        Value::Text(self.clone())
+    }
+    fn from_value(value: &Value) -> Option<Self> {
+        value.text().map(str::to_owned)
+    }
+}
+
+impl ContractValue for () {
+    fn to_value(&self) -> Value {
+        Value::Unit
+    }
+    fn from_value(value: &Value) -> Option<Self> {
+        matches!(value, Value::Unit).then_some(())
+    }
+}
+
+impl<T: ContractValue> ContractValue for Option<T> {
+    fn to_value(&self) -> Value {
+        self.as_ref()
+            .map_or(Value::Option(None), |v| Value::some(v.to_value()))
+    }
+    fn from_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::Option(None) => Some(None),
+            Value::Option(Some(v)) => T::from_value(v).map(Some),
+            _ => None,
+        }
+    }
+}
+
+impl<T: ContractValue> ContractValue for Vec<T> {
+    fn to_value(&self) -> Value {
+        Value::List(self.iter().map(T::to_value).collect())
+    }
+    fn from_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::List(items) => items.iter().map(T::from_value).collect(),
+            _ => None,
+        }
     }
 }
 

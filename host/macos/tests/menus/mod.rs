@@ -1184,6 +1184,31 @@ fn message_submenu_links_require_a_placed_menu_opener() {
             "{change}"
         );
     }
+    let page = include_str!("page.contract");
+    assert!(links_for(page).contains("func beginPageMenu("));
+    assert!(!links_for(&page.replace("role=\"menu\"", "")).contains("func beginPageMenu("));
+    // A styled button and one with children are boxes, not the platform's own button.
+    for button in [
+        r#"button "Sort" popovertarget="sort" appearance="none""#,
+        "button popovertarget=\"sort\":\n        row:\n          text \"Sort\"",
+    ] {
+        for (panel, selected) in [
+            (r#"popover="auto""#, true),
+            (r#"popover="hint""#, true),
+            (r#"popover="manual""#, false),
+            (r#"popover="manual" closedby="any""#, true),
+            (r#"popover="auto" closedby="none""#, false),
+        ] {
+            let source = format!(
+                "component App:\n  state picked = false\n  action pick:\n    picked = true\n  view:\n    column:\n      {button}\n      column id=\"sort\" {panel} role=\"menu\":\n        button \"Name\" press=pick\n"
+            );
+            assert_eq!(
+                links_for(&source).contains("func beginPageMenu("),
+                selected,
+                "{source}"
+            );
+        }
+    }
     let both = source.replace(
         r#"popovertarget="folders""#,
         r#"popovertarget="folders" commandfor="message-menu" command="hide-popover""#,
@@ -1225,4 +1250,29 @@ fn popover_source_rect() {
         run_window(&home, "WordPopover", ["--exact-background"]);
         run_window(&home, "WordPopover", []);
     }
+}
+
+#[test]
+#[ignore = "tracks a page menu in an AppKit window"]
+fn page_menu() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("page.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"Repro","app":{"id":"com.example.repro","name":"Repro"}}"#,
+    )
+    .unwrap();
+    let home = build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-page-menu"),
+        "Repro",
+        include_str!("PageMenuWindow.swift"),
+        WindowMode::Visible,
+    );
+    run_window(&home, "Repro", ["--exact-background"]);
+    run_window(&home, "Repro", []);
 }
