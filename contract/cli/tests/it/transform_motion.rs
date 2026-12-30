@@ -141,7 +141,7 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
     for (source, refused) in [
         (sway("transform=\"skewX(5deg)\""), "windows"),
         (sway("transform=\"scale(2) rotate(5deg)\""), "windows"),
-        (app("box transform=(on ? \"none\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), "windows"),
+        (app("box transform=(on ? \"none\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), ""),
         (sway("transform=\"scaleY(0)\""), "windows"),
         (sway("scale=\"0.5 1\""), "windows"),
         (sway("transform=\"rotate(5deg) scale(2)\""), ""),
@@ -152,8 +152,8 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
             "windows",
         ),
         // Text that a condition compares is no list.
-        (app("box transform=(`${on}` == \"skewX(5deg)\" ? \"none\" : \"scale(2) rotate(5deg)\")"), "windows"),
-        (app("box transform=(on ? \"skewX(5deg)\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), "windows"),
+        (app("box transform=(`${on}` == \"skewX(5deg)\" ? \"none\" : \"scale(2) rotate(5deg)\")"), ""),
+        (app("box transform=(on ? \"skewX(5deg)\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), ""),
         (dialog("background-color=\"#00000066\""), ""),
         (dialog("backdrop-filter=\"blur(4px)\""), ""),
         (dialog("background-color=\"oklch(0.7 0.2 30)\""), "ios macos android linux windows"),

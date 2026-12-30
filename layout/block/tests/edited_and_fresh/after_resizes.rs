@@ -698,6 +698,51 @@ fn an_edit_reaches_a_layout_that_measured_a_box_before_the_one_that_placed_it() 
     assert_fresh(node(root(300., 200.), vec![page]), &edits);
 }
 
+/// In the last turn but one, a run of the clipped column joins one from before that turn. It takes the
+/// place of what a run between the two asked of the table, whose record is then incomplete. When a
+/// later run asks more, it still is: a debug build asserts that.
+#[test]
+fn a_record_that_lost_a_question_to_an_older_run_stays_incomplete() {
+    let auto = LengthValue::Auto;
+    let percent = LengthValue::Percent;
+    let least = BoxStyle {
+        min_size: [auto, percent(0.9)],
+        ..column()
+    };
+    let high = |width, height| BoxStyle {
+        size: [width, px(height)],
+        ..column()
+    };
+    let clipped = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        ..high(auto, 120.)
+    };
+    let as_high = sized(px(20.), percent(1.));
+    let table = node(style(Display::Table), vec![node(as_high.clone(), vec![])]);
+    let tall = node(sized(auto, px(200.)), vec![]);
+    let low = node(sized(auto, px(15.)), vec![block(vec![block(vec![])])]);
+    let page = node(least, vec![node(clipped, vec![tall, table]), low]);
+    let resized = |width, height| Edit::Style(0, high(px(width), height));
+    let mut padded = sized(auto, px(15.));
+    padded.padding[0] = px(6.);
+    let capped = BoxStyle {
+        max_size: [auto, px(45.)],
+        ..as_high
+    };
+    let edits = [
+        Edit::Style(7, sized(px(45.), auto)),
+        resized(90., 60.),
+        Edit::Style(3, sized(px(30.), px(200.))),
+        Edit::Together(vec![
+            resized(150., 80.),
+            Edit::Style(6, padded),
+            resized(150., 200.),
+        ]),
+        Edit::Style(5, capped),
+    ];
+    assert_fresh(node(high(px(300.), 200.), vec![page]), &edits);
+}
+
 /// 0 grid > 1 block > { 2 box, 3 lanes, 4 text }
 /// The resize forgets what the block had asked of the text, and the text is then taken out.
 #[test]

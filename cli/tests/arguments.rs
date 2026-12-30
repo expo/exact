@@ -266,6 +266,23 @@ component App:
     }
 }
 
+#[test]
+#[cfg(unix)]
+fn a_style_that_needs_a_browser_is_refused_with_the_command_to_open_one() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  view:\n    box transform-origin=\"50% 0%\"\n";
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["open", "/", "--json"])
+        .current_dir(app.path())
+        .output()
+        .unwrap();
+    let refusal: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(refusal["findings"][0]["id"], "session.no-app", "{refusal}");
+    let command = serde_json::json!(["exact", "open", "web", "/"]);
+    assert_eq!(refusal["next"][0]["argv"], command, "{refusal}");
+}
+
 /// The preview draws less than iOS and the web do, so their sessions start without it.
 #[test]
 #[cfg(unix)]
