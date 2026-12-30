@@ -47,6 +47,12 @@ impl VideoFacts {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Whether the video has an action for `event`.
+    pub fn video_hears(&self, node: u32, event: EventKind) -> bool {
+        self.mounted_node(node)
+            .is_some_and(|(session, slot)| session.handler(slot, event).is_some())
+    }
+
     /// Runs the action that a video has for `event`, unless the video is gone or plays another
     /// file since. `time` is the second or the length that the player reports.
     pub fn video_event(

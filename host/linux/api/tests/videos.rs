@@ -24,7 +24,7 @@ fn check(view: &str) -> Result<Vec<String>, String> {
     let root = tempfile::tempdir().unwrap();
     let assets = root.path().join("assets");
     std::fs::create_dir(&assets).unwrap();
-    for file in ["character.mp4", "a.mp4", "a.webm", "b.mov"] {
+    for file in ["character.mp4", "a.mp4", "a.webm", "b.mov", "C.MP4"] {
         std::fs::write(assets.join(file), "clip").unwrap();
     }
     let plan = contract::compile(&format!("{HEAD}      {view}\n")).unwrap();
@@ -38,6 +38,8 @@ fn seeded_a_window_plays_parts_of_its_own_files() {
     assert_eq!(check(parts).unwrap(), ["assets/character.mp4"]);
     let two = r#"video (again ? "assets/a.webm" : "assets/b.mov") paused=true width=20 height=20"#;
     assert_eq!(check(two).unwrap(), ["assets/a.webm", "assets/b.mov"]);
+    let camera = r#"video "assets/C.MP4" width=20 height=20"#;
+    assert_eq!(check(camera).unwrap(), ["assets/C.MP4"]);
 }
 
 #[test]

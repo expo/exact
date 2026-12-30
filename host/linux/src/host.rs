@@ -305,7 +305,8 @@ pub(crate) const NO_MARKDOWN: &str = "No Markdown field with this id is open for
     feature = "pages",
     feature = "range-text",
     feature = "native-fields",
-    feature = "reader"
+    feature = "reader",
+    feature = "videos"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
     let mut nodes = scene

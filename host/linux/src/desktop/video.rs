@@ -7,12 +7,12 @@ use exact_core_engine::{CoreEngine, VideoFacts};
 use exact_plan::EventKind;
 use exact_scene::{Paint, Snapshot};
 use futures_channel::mpsc::unbounded;
-use futures_util::StreamExt;
+use futures_util::{future::ready, Stream, StreamExt};
 use gtk4::{gdk, glib, graphene, prelude::*, subclass::prelude::*, Overflow, Widget};
 use player::{Player, Said};
 use std::{
     cell::{Cell, RefCell},
-    sync::mpsc::Sender,
+    sync::{mpsc::Sender, Arc, Mutex},
 };
 
 /// What the app asks of a video.
@@ -21,7 +21,7 @@ pub(super) struct Packet {
     fit: u32,
     /// The widths of the top, right, bottom and left border, which the picture leaves free.
     edges: [f32; 4],
-    /// Whether the app has an action for `timeupdate`.
+    /// Whether the video has an action for `timeupdate`.
     ticks: bool,
 }
 
@@ -33,12 +33,11 @@ impl Packet {
         node: u32,
     ) -> Option<Box<Self>> {
         let edges = |(p, _): &(Paint, _)| [p.top, p.right, p.bottom, p.left];
-        let mut handlers = engine.plan().handlers.iter();
         Some(Box::new(Self {
             facts: companion.videos.get(&node)?.clone(),
             fit: companion.node(node).map_or(0, |meta| meta.object_fit),
             edges: scene.row::<Paint>(node).map_or([0.; 4], edges),
-            ticks: handlers.any(|h| h.event == EventKind::Timeupdate),
+            ticks: engine.video_hears(node, EventKind::Timeupdate),
         }))
     }
 }
@@ -55,6 +54,21 @@ impl Event {
     pub fn apply(self, engine: &mut CoreEngine) -> Result<(), String> {
         engine.video_event(self.key, &self.source, self.kind, self.time)
     }
+}
+
+/// Hands the newest item to another thread. It replaces one that nobody has taken, so a window that
+/// takes none holds one picture and not all of them.
+fn newest<T>() -> (impl Fn(T), impl Stream<Item = T> + Unpin) {
+    let slot = Arc::new(Mutex::new(None));
+    let (told, hears) = unbounded();
+    let taken = slot.clone();
+    let give = move |item| {
+        if slot.lock().unwrap().replace(item).is_none() {
+            let _ = told.unbounded_send(());
+        }
+    };
+    let next = hears.filter_map(move |()| ready(taken.lock().unwrap().take()));
+    (give, next)
 }
 
 glib::wrapper! {
@@ -147,7 +161,7 @@ impl View {
         let file = std::env::current_exe().unwrap_or_default();
         let file = file.with_file_name(&packet.facts.source);
         let uri = glib::filename_to_uri(file, None).map_or(String::new(), Into::into);
-        let (window, mut pictures) = unbounded();
+        let (show, mut pictures) = newest();
         let app = self.imp().app.borrow().clone().unwrap();
         let (key, source) = (
             (c.target.node, c.target.generation),
@@ -157,8 +171,8 @@ impl View {
         let player = Player::open(uri, packet.facts.clone(), move |said| match said {
             Said::Picture(picture) => {
                 let ((w, h), format) = (picture.size, gdk::MemoryFormat::R8g8b8x8);
-                let picture = gdk::MemoryTexture::new(w, h, format, &picture.rgbx, picture.stride);
-                let _ = window.unbounded_send(picture);
+                let shown = gdk::MemoryTexture::new(w, h, format, &picture.rgbx, picture.stride);
+                show(shown);
             }
             Said::Event(EventKind::Timeupdate, _) if !ticks => {}
             Said::Event(kind, time) => {

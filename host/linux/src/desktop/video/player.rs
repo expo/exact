@@ -5,6 +5,7 @@ use exact_core_engine::VideoFacts;
 use exact_plan::EventKind;
 use gstreamer::{self as gst, prelude::*, Seqnum};
 use gstreamer_app::{AppSink, AppSinkCallbacks};
+use gstreamer_video::{prelude::*, VideoFrame, VideoInfo};
 use gtk4::glib;
 use std::{
     sync::{
@@ -25,6 +26,9 @@ const ROUNDING: f64 = 0.0005;
 const LAST: f64 = 0.01;
 /// How long a move that has been read to its end waits for its first picture.
 const PICTURE: Duration = Duration::from_secs(1);
+/// A part that has been read ends when its time stands still for this long. The time stops at the
+/// last picture, and some decoders, such as `openh264dec`, keep the last one of a part back.
+const STILL: Duration = Duration::from_millis(500);
 /// The time between two `timeupdate` events.
 const TICK: Duration = Duration::from_millis(250);
 
@@ -156,6 +160,8 @@ struct Run {
     /// The player stands at the end of its part. Play then starts the part again.
     rests: bool,
     told: Instant,
+    /// The last position near the end, and when the player reached it.
+    still: (f64, Instant),
 }
 
 impl Drop for Run {
@@ -262,6 +268,7 @@ impl Run {
             plays: false,
             rests: false,
             told: Instant::now(),
+            still: (0., Instant::now()),
         };
         // A file that cannot open says why on the bus.
         let _ = run.pipe.set_state(gst::State::Paused);
@@ -355,7 +362,14 @@ impl Run {
         }
         if self.queued.is_none() && self.done == self.seek {
             let next = self.wanted();
-            let left = self.span.end - 2. * ROUNDING - self.position();
+            let at = self.position();
+            if at != self.still.0 {
+                self.still = (at, Instant::now());
+            }
+            let left = match self.still.1.elapsed() > STILL {
+                true => 0.,
+                false => self.span.end - 2. * ROUNDING - at,
+            };
             let left = left - if next.is_some() { LEAD } else { 0. };
             if left > 0. {
                 let left = Duration::from_secs_f64(left.min(wait.as_secs_f64()));
@@ -389,19 +403,24 @@ impl Run {
         }
         let Some(length) = self.length else { return };
         let asked = Span::of(self.facts.part, length);
+        let time = self.facts.time.filter(|_| old.time != self.facts.time);
         let mut starts = self.facts.repeats && !old.repeats && self.rests && !self.facts.paused;
         if asked != self.next.unwrap_or(self.span) {
             self.next = (asked != self.span).then_some(asked);
             if !self.plays {
                 if let Some(next) = self.next.take() {
                     self.span = next;
-                    self.jump(next.start);
+                    if time.is_none() {
+                        self.jump(next.start);
+                    }
                     starts = !self.facts.paused;
                 }
             }
         }
-        if let Some(time) = self.facts.time.filter(|_| old.time != self.facts.time) {
+        if let Some(time) = time {
             self.go(time);
+            // A video that starts with a move plays from there, also at the end of its part.
+            self.rests &= !starts;
         }
         if self.facts.paused && self.plays {
             let _ = self.pipe.set_state(gst::State::Paused);
@@ -420,6 +439,7 @@ impl Run {
         }
         self.plays = true;
         self.told = Instant::now();
+        self.still.1 = self.told;
         let _ = self.pipe.set_state(gst::State::Playing);
         self.say(EventKind::Play, None);
         if self.arrived {
@@ -468,6 +488,7 @@ impl Run {
         self.seek = Some(seek.seqnum());
         (self.arrived, self.rests, self.queued) = (false, false, None);
         self.told = Instant::now();
+        self.still.1 = self.told;
         self.guard();
         self.send(seek);
     }
@@ -525,14 +546,26 @@ fn seconds(time: gst::ClockTime) -> f64 {
     time.nseconds() as f64 / 1e9
 }
 
-fn picture(sample: gst::Sample) -> Option<Picture> {
-    let shape = sample.caps()?.structure(0)?;
-    let size = (shape.get("width").ok()?, shape.get("height").ok()?);
-    let buffer = sample.buffer_owned()?.into_mapped_buffer_readable().ok()?;
-    // The rows of a picture with four bytes a pixel have no padding.
-    Some(Picture {
-        size,
-        stride: size.0 as usize * 4,
-        rgbx: glib::Bytes::from_owned(buffer),
+/// The bytes of a picture, which has one plane.
+struct Plane(VideoFrame<gstreamer_video::video_frame::Readable>);
+
+impl AsRef<[u8]> for Plane {
+    fn as_ref(&self) -> &[u8] {
+        self.0.plane_data(0).unwrap_or_default()
+    }
+}
+
+pub(super) fn picture(sample: gst::Sample) -> Option<Picture> {
+    let info = VideoInfo::from_caps(sample.caps()?).ok()?;
+    let frame = VideoFrame::from_buffer_readable(sample.buffer_owned()?, &info).ok()?;
+    let (width, height) = (frame.width(), frame.height());
+    let stride = usize::try_from(*frame.plane_stride().first()?).ok()?;
+    // The length of a plane follows from its rows. A shorter buffer would be read past its end.
+    let bytes = frame.plane_offset().first()? + stride * height as usize;
+    let whole = stride >= width as usize * 4 && frame.buffer().size() >= bytes;
+    whole.then(|| Picture {
+        size: (width as i32, height as i32),
+        stride,
+        rgbx: glib::Bytes::from_owned(Plane(frame)),
     })
 }

@@ -8,6 +8,7 @@ requires = [
     "pkg-config --atleast-version=4.14 gtk4",
     "pkg-config --atleast-version=1.14 gstreamer-app-1.0",
     "gst-inspect-1.0 avdec_h264 || gst-inspect-1.0 openh264dec",
+    "gst-inspect-1.0 vp8enc",
 ]
 
 reason = "Plays a clip whose frames carry their numbers and reads them at both ends of a part, at a repeat, a jump, a pause and a move. The other Linux units link no player."

@@ -38,10 +38,13 @@ fn own(plan: &Plan, node: &NodesRow) -> Option<BTreeSet<String>> {
     let source = bindings.find(|b| b.is_prop(PropId::Src))?;
     let files = images::sources(plan, node, &source)?;
     let plays = |file: &String| {
-        let kind = file.rsplit_once('.').map(|(_, kind)| kind);
+        // Cameras write `.MP4` and `.MOV`.
+        let kind = file
+            .rsplit_once('.')
+            .map(|(_, kind)| kind.to_ascii_lowercase());
         file.starts_with("assets/")
             && !file.split('/').any(|part| part == "..")
-            && matches!(kind, Some("mp4" | "m4v" | "mov" | "webm"))
+            && matches!(kind.as_deref(), Some("mp4" | "m4v" | "mov" | "webm"))
     };
     // A picked file has no name before the app runs.
     (!files.is_empty() && files.iter().all(plays)).then_some(files)
