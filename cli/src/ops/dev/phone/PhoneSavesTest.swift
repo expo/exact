@@ -29,6 +29,8 @@ func later(_ body: @escaping @MainActor () -> Void) {
 ) -> Bool {
   let host = screen.sessions[0]
   switch String(decoding: UnsafeBufferPointer(start: plan, count: length), as: UTF8.self) {
+  case "large":
+    return sites == 5 * 1024 * 1024
   case "no sites":
     guard sites == 0 else { return false }
     // The next save arrives while a dialog opens.
@@ -47,7 +49,31 @@ func later(_ body: @escaping @MainActor () -> Void) {
 
 @main struct PhoneSavesTest {
   @MainActor static func main() {
-    startLiveDevReloader(screen)
+    if CommandLine.arguments.contains("--fragments") {
+      Task {
+        do {
+          let payload = Data(0...255)
+          var next = payload[...]
+          let read = try await readPhoneBytes(payload.count) { limit in
+            let part = next.prefix(min(3, limit))
+            next = next.dropFirst(part.count)
+            return part
+          }
+          guard read == payload else { exit(1) }
+          let large = try await readPhoneBytes(5 * 1024 * 1024 + 1) { limit in
+            guard (1...65536).contains(limit) else { exit(1) }
+            return Data(repeating: 42, count: limit)
+          }
+          guard large.count == 5 * 1024 * 1024 + 1 else { exit(1) }
+          exit(0)
+        } catch {
+          print("Fragmented read failed: \(error)")
+          exit(1)
+        }
+      }
+    } else {
+      startLiveDevReloader(screen)
+    }
     RunLoop.main.run()
   }
 }

@@ -52,14 +52,26 @@ extension Data {
   fileprivate var integer: Int { reduce(0) { ($0 << 8) | Int($1) } }
 }
 
+func readPhoneBytes(_ count: Int, receive: (Int) async throws -> Data) async throws -> Data {
+  var bytes = Data(capacity: count)
+  while bytes.count < count {
+    let part = try await receive(min(count - bytes.count, 64 * 1024))
+    guard !part.isEmpty else { throw NWError.posix(.ECONNRESET) }
+    bytes.append(part)
+  }
+  return bytes
+}
+
 extension NWConnection {
   fileprivate func read(_ count: Int) async throws -> Data {
-    try await withCheckedThrowingContinuation { continuation in
-      receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, error in
-        if let data, data.count == count {
-          continuation.resume(returning: data)
-        } else {
-          continuation.resume(throwing: error ?? NWError.posix(.ECONNRESET))
+    try await readPhoneBytes(count) { limit in
+      try await withCheckedThrowingContinuation { continuation in
+        receive(minimumIncompleteLength: 1, maximumLength: limit) { data, _, _, error in
+          if let data, error == nil {
+            continuation.resume(returning: data)
+          } else {
+            continuation.resume(throwing: error ?? NWError.posix(.ECONNRESET))
+          }
         }
       }
     }
@@ -94,6 +106,10 @@ private final class PhoneSaves {
         let connection = NWConnection(
           host: NWEndpoint.Host(pairing.host),
           port: NWEndpoint.Port(rawValue: pairing.port)!, using: NWParameters(tls: nil, tcp: tcp))
+        // A refused connection can wait indefinitely for a network path change.
+        connection.stateUpdateHandler = { [weak connection] state in
+          if case .waiting = state { connection?.cancel() }
+        }
         connection.start(queue: .global(qos: .userInitiated))
         do {
           try await withTaskCancellationHandler {

@@ -219,9 +219,16 @@ fn add_phone(
     manifest: &mut HostPackManifest,
     simulator: bool,
 ) -> Result<()> {
+    let placeholder = tempfile::tempdir()?;
+    let source = placeholder.path().join("app.contract");
+    fs::write(&source, "component Hello:\n  view:\n    text \"Hello\"\n")?;
+    fs::write(
+        placeholder.path().join("app.json"),
+        r#"{"app":{"name":"Hello","id":"com.exact.hello"},"host":{"ios":{"minimumOS":"17.0"}}}"#,
+    )?;
     let product = Options::development(simulator).link_standalone(
         "hello",
-        &products::app_source("hello"),
+        &source,
         BuildAction::PhoneHost,
     )?;
     let map = product.bundle.parent().unwrap().join("link.map");
@@ -241,9 +248,12 @@ fn add_phone(
 #[cfg(unix)]
 pub fn phone_pack(app: &Path, simulator: bool) -> Result<PathBuf> {
     let kind = if simulator { "phone-sim" } else { "phone" };
-    prebuilt::keep(kind, checkout(app), module_pack::verify_hosts, |out| {
-        pack_phone(out, simulator)
-    })
+    prebuilt::keep(
+        kind,
+        || linked::phone_key(app, simulator),
+        module_pack::verify_hosts,
+        |out| pack_phone(out, simulator),
+    )
 }
 
 #[cfg(not(unix))]

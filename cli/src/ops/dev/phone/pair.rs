@@ -33,59 +33,118 @@ impl Pair {
         }))?)
     }
 
-    /// Trades proofs of the key, which only a phone that is still there can do.
-    pub(super) fn prove(&self, mut stream: TcpStream) -> Result<Connection> {
-        stream.set_nonblocking(false)?;
-        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-        let mut hello = [0; 48];
-        stream.read_exact(&mut hello)?;
-        if hello[..16] != self.identity {
-            return Err("The phone belongs to another launch.".into());
+    /// Poll every pending proof, newest first. A silent socket must not spend the time
+    /// left for an older phone, or for one that is still reconnecting.
+    pub(super) fn connect(&self, seconds: u64) -> Result<Connection> {
+        let until = Instant::now() + Duration::from_secs(seconds);
+        const MAX_PEERS: usize = 64;
+        let mut waiting = Vec::new();
+        while Instant::now() < until {
+            for _ in 0..MAX_PEERS {
+                let Ok((stream, _)) = self.listener.accept() else {
+                    break;
+                };
+                waiting.push(Peer::new(stream)?);
+            }
+            waiting.drain(..waiting.len().saturating_sub(MAX_PEERS));
+            for i in (0..waiting.len()).rev() {
+                match waiting[i].poll(self) {
+                    Ok(Some(connection)) => return Ok(connection),
+                    Ok(None) => {}
+                    Err(_) => {
+                        waiting.remove(i);
+                    }
+                }
+            }
+            thread::sleep(
+                until
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(10)),
+            );
         }
-        let challenge = random::<32>()?;
-        let key = hmac::Key::new(hmac::HMAC_SHA256, &self.key);
-        let message = |role: &[u8]| [role, &hello, &challenge].concat();
+        Err("No paired iPhone replied. Allow Local Network access, check that the app is open on the same network and save again.".into())
+    }
+
+    #[cfg(test)]
+    pub(super) fn prove(&self, stream: TcpStream) -> Result<Connection> {
+        let mut peer = Peer::new(stream)?;
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            if let Some(connection) = peer.poll(self)? {
+                return Ok(connection);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Err("The phone did not reply.".into())
+    }
+}
+
+struct Peer {
+    stream: TcpStream,
+    hello: [u8; 48],
+    challenge: [u8; 32],
+    proof: [u8; 32],
+    received: usize,
+}
+
+impl Peer {
+    fn new(stream: TcpStream) -> Result<Self> {
+        stream.set_nonblocking(true)?;
+        Ok(Self {
+            stream,
+            hello: [0; 48],
+            challenge: [0; 32],
+            proof: [0; 32],
+            received: 0,
+        })
+    }
+
+    fn poll(&mut self, pair: &Pair) -> Result<Option<Connection>> {
+        let hello = self.received < self.hello.len();
+        let remaining = if hello {
+            &mut self.hello[self.received..]
+        } else {
+            &mut self.proof[self.received - self.hello.len()..]
+        };
+        match self.stream.read(remaining) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+            Ok(0) | Err(_) => {
+                return Err("The phone closed the connection before proving its key.".into())
+            }
+            Ok(n) => {
+                self.received += n;
+                if n < remaining.len() {
+                    return Ok(None);
+                }
+            }
+        }
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &pair.key);
+        if hello {
+            if self.hello[..16] != pair.identity {
+                return Err("The phone belongs to another launch.".into());
+            }
+            self.challenge = random()?;
+        }
+        let message = |role: &[u8]| [role, &self.hello, &self.challenge].concat();
         let derive = |role| hmac::sign(&key, &message(role));
-        stream.write_all(&challenge)?;
-        stream.write_all(derive(b"mac").as_ref())?;
-        let mut proof = [0; 32];
-        stream
-            .read_exact(&mut proof)
-            .map_err(|_| "The phone closed the connection before proving its key.")?;
-        hmac::verify(&key, &message(b"phone"), &proof)
+        if hello {
+            self.stream.write_all(&self.challenge)?;
+            self.stream.write_all(derive(b"mac").as_ref())?;
+            return Ok(None);
+        }
+        hmac::verify(&key, &message(b"phone"), &self.proof)
             .map_err(|_| "The phone did not prove the pairing key.")?;
         let cipher = |role| {
             aead::UnboundKey::new(&aead::AES_256_GCM, derive(role).as_ref())
                 .map(aead::LessSafeKey::new)
                 .map_err(|_| "Cannot initialize phone encryption.")
         };
-        Ok(Connection {
-            stream,
+        self.stream.set_nonblocking(false)?;
+        Ok(Some(Connection {
+            stream: self.stream.try_clone()?,
             save: cipher(b"save")?,
             reply: cipher(b"reply")?,
-        })
-    }
-
-    /// The phone holds one connection open and dials again when it is lost, so the newest is the
-    /// live one. A phone that left without a word leaves its older ones in the queue.
-    pub(super) fn connect(&self, seconds: u64) -> Result<Connection> {
-        let until = Instant::now() + Duration::from_secs(seconds);
-        let mut waiting = Vec::new();
-        while Instant::now() < until {
-            while let Ok((stream, _)) = self.listener.accept() {
-                waiting.push(stream);
-            }
-            match waiting.pop() {
-                Some(stream) => {
-                    if let Ok(connection) = self.prove(stream) {
-                        return Ok(connection);
-                    }
-                }
-                None => thread::sleep(Duration::from_millis(50)),
-            }
-        }
-        Err("No paired iPhone replied. Allow Local Network access, check that the app is open on the same network and save again.".into())
+        }))
     }
 }
 
@@ -178,6 +237,9 @@ fn a_save_skips_connections_that_the_phone_left() {
     let _silent = [dial(), dial(), dial(), dial()];
     drop(dial());
     let mut phone = dial();
+    let live = phone.local_addr().unwrap();
+    let _unfinished_proof = dial();
+    let _late = [(); 4].map(|_| TcpStream::connect(address).unwrap());
     thread::scope(|scope| {
         scope.spawn(|| {
             let mut challenge = [0; 64];
@@ -188,6 +250,9 @@ fn a_save_skips_connections_that_the_phone_left() {
                 .write_all(hmac::sign(&key, &message).as_ref())
                 .unwrap();
         });
-        pair.connect(10).map(drop).unwrap();
+        let start = Instant::now();
+        let connection = pair.connect(10).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert_eq!(connection.stream.peer_addr().unwrap(), live);
     });
 }

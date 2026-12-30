@@ -2,6 +2,16 @@ use super::*;
 use std::net::TcpListener;
 
 #[test]
+fn a_phone_needs_a_unicast_address_for_the_mac() {
+    for ip in ["0.0.0.0", "255.255.255.255", "224.0.0.1", "bad"] {
+        let reason = lan_address(ip).unwrap_err().to_string();
+        assert!(reason.contains("EXACT_IOS_DEV_ADDRESS"), "{ip}: {reason}");
+    }
+    let local = Ipv4Addr::LOCALHOST;
+    assert_eq!(lan_address(&local.to_string()).unwrap(), local);
+}
+
+#[test]
 fn phone_requires_a_target_and_the_device_signing_inputs() {
     let app = tempfile::tempdir().unwrap();
     fs::write(app.path().join("app.contract"), "").unwrap();
@@ -83,6 +93,12 @@ fn the_client_reconnects_and_waits_for_its_scene() {
         String::from_utf8_lossy(&built.stderr)
     );
 
+    assert!(Command::new(&bin)
+        .arg("--fragments")
+        .status()
+        .unwrap()
+        .success());
+
     struct Client(std::process::Child);
     impl Drop for Client {
         fn drop(&mut self) {
@@ -104,18 +120,18 @@ fn the_client_reconnects_and_waits_for_its_scene() {
     pair.listener = TcpListener::bind(address).unwrap();
     pair.listener.set_nonblocking(true).unwrap();
 
-    let save = |plan: &str| {
-        let sites: &[u8] = if plan == "no sites" { b"" } else { b"sites" };
+    let save = |plan: &str, sites: &[u8]| {
         let parts = [plan.as_bytes(), sites];
         let bytes = parts.map(|part| [&(part.len() as u32).to_be_bytes(), part].concat());
         pair.connect(10)?.publish(bytes.concat())
     };
     drop(pair.connect(30).unwrap());
-    save("no sites").unwrap();
-    save("dialog").unwrap();
+    save("large", &vec![42; 5 * 1024 * 1024]).unwrap();
+    save("no sites", b"").unwrap();
+    save("dialog", b"sites").unwrap();
     // The scene goes away while this save waits for its presentation.
     thread::sleep(Duration::from_millis(700));
-    let error = save("gone").unwrap_err().to_string();
+    let error = save("gone", b"sites").unwrap_err().to_string();
     assert!(error.contains("The scene closed."), "{error}");
 }
 
@@ -163,7 +179,7 @@ fn phone_saves_on_the_standalone_host() {
         )
         .unwrap()
     };
-    save("Hello world");
+    let hello = Path::new("../apps/hello").canonicalize().unwrap();
     let args = [
         "dev",
         "ios",
@@ -176,16 +192,25 @@ fn phone_saves_on_the_standalone_host() {
         "profile",
     ]
     .map(String::from);
-    let (_, request) = crate::parse::parse(&crate::grammar(), &args, &app).unwrap();
+    let (_, mut request) = crate::parse::parse(&crate::grammar(), &args, &hello).unwrap();
     check(&request).unwrap();
-    let build = || Phone::build(&request, SdkTarget::Simulator, Ipv4Addr::LOCALHOST).unwrap();
+    let build = |request: &Request| {
+        Phone::build(request, SdkTarget::Simulator, Ipv4Addr::LOCALHOST).unwrap()
+    };
     let written = |phone: &Phone| {
         let manifest = phone.build.pack.join("apple/manifest.json");
         fs::metadata(manifest).unwrap().modified().unwrap()
     };
-    let mut phone = build();
-    // `r` stamps the pack of the first build again.
-    assert_eq!(written(&phone), written(&build()));
+    let mut phone = build(&request);
+    let built_at = written(&phone);
+    // Edit a private copy so a run never writes into the checkout.
+    request.cwd = app.clone();
+    save("Hello rebuilt");
+    let rebuilt = build(&request);
+    assert_eq!(phone.build.pack, rebuilt.build.pack);
+    assert_eq!(built_at, written(&rebuilt));
+    assert_ne!(phone.pair.identity, rebuilt.pair.identity);
+    assert_ne!(phone.pair.key, rebuilt.pair.key);
     let product = &phone.first.product;
     let bundle = product.bundle.to_str().unwrap();
     simctl(&["install", &sim, bundle]);

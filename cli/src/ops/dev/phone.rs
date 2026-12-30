@@ -70,11 +70,18 @@ pub(super) fn acts(key: u8) -> bool {
     matches!(key, b'r' | b'?' | b'q' | 0x03)
 }
 
+const ADDRESS_HELP: &str = "Set EXACT_IOS_DEV_ADDRESS to this Mac's LAN IPv4 address.";
+
+fn lan_address(ip: &str) -> Result<Ipv4Addr> {
+    ip.parse::<Ipv4Addr>()
+        .ok()
+        .filter(|ip| !ip.is_unspecified() && !ip.is_broadcast() && !ip.is_multicast())
+        .ok_or_else(|| ADDRESS_HELP.into())
+}
+
 fn address() -> Result<Ipv4Addr> {
-    if let Ok(ip) = std::env::var("EXACT_IOS_DEV_ADDRESS") {
-        return ip
-            .parse()
-            .map_err(|_| "Set EXACT_IOS_DEV_ADDRESS to this Mac's LAN IPv4 address.".into());
+    if let Some(ip) = std::env::var_os("EXACT_IOS_DEV_ADDRESS") {
+        return lan_address(ip.to_str().unwrap_or_default());
     }
     let route = exact_apple_tool::run(
         "/sbin/route",
@@ -82,15 +89,14 @@ fn address() -> Result<Ipv4Addr> {
     )?;
     let interface = route
         .lines()
-        .find_map(|s| s.trim().strip_prefix("interface: "));
-    interface
-        .and_then(|name| {
-            exact_apple_tool::run("/usr/sbin/ipconfig", &["getifaddr".into(), name.into()])
-                .ok()?
-                .parse()
-                .ok()
-        })
-        .ok_or_else(|| "Set EXACT_IOS_DEV_ADDRESS to this Mac's LAN IPv4 address.".into())
+        .find_map(|s| s.trim().strip_prefix("interface: "))
+        .ok_or(ADDRESS_HELP)?;
+    let ip = exact_apple_tool::run(
+        "/usr/sbin/ipconfig",
+        &["getifaddr".into(), interface.into()],
+    )
+    .map_err(|_| ADDRESS_HELP)?;
+    lan_address(&ip)
 }
 
 struct Build {
