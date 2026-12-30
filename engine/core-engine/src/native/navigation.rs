@@ -522,7 +522,7 @@ impl Navigation {
             // Keep the box as the toolbar owner, but read the page's own header.
             let shape =
                 if cfg!(exact_host_appkit) && r.key == Some(exact_route::PLACEHOLDER_VISIT_BIT) {
-                    match self.nodes[&r.node].children.as_slice() {
+                    match rows.children(r.node) {
                         [child] => header_bar(&tree, *child, false),
                         _ => None,
                     }
