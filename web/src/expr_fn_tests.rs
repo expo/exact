@@ -285,6 +285,9 @@ component App:
         text b2 testId="b2"
 "##;
     let html = build(source).unwrap();
+    for _ in 0..8 {
+        assert_eq!(build(source).unwrap(), html, "two builds must agree");
+    }
     let definitions: Vec<_> = html.split("const $list").skip(1).collect();
     assert_eq!(definitions.len(), 1, "{html}");
     assert!(definitions[0].contains("person.crop.circle"));
@@ -295,7 +298,8 @@ component App:
     ] {
         assert_eq!(html.matches(text).count(), copies, "{text}\n{html}");
     }
-    assert!(html.matches("$list0").count() >= 4, "{html}");
+    // The definition and its readers. The number in the name is free.
+    assert!(html.matches("$list").count() >= 4, "{html}");
     let ids = [
         "r1", "r2", "r3", "one", "in1", "in2", "b1", "b2", "group", "titles",
     ]

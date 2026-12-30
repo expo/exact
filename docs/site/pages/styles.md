@@ -463,7 +463,7 @@ To test a platform's own file, [run the tests as that platform](testing.md#run-t
 
 **Share a glass background between two buttons.** On iOS 26 and macOS 26 or later, put the glass on the row around Previous and Next. Give More its own glass outside that row. Both gaps can then be the same size.
 
-```contract
+```text
 row flex-direction=direction gap=space:
   row flex-direction=direction gap=space backgroundMaterial="glass" border-radius=999 glassInteractive=true:
     button "Previous" buttonStyle="plain" press=prev disabled=(at == 0) width="5.5rem" height=44

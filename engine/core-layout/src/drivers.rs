@@ -42,76 +42,13 @@ fn registry<const TIER2: bool, const GRID: bool>(flex: Option<SolverFactory>) ->
     reg
 }
 
-type SpareFlex = Rc<Cell<Option<Box<dyn SolverFrame>>>>;
-
-/// A button can outlive nested buttons. Only the inner solver, once finished,
-/// may lend its scratch to the next question in this driver.
-struct ButtonFlex {
-    frame: Option<Box<dyn SolverFrame>>,
-    spare: SpareFlex,
-}
-
-impl SolverFrame for ButtonFlex {
-    fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
-        let frame = self.frame.as_mut().unwrap();
-        let step = frame.step(ctx, budget);
-        if matches!(step, FrameStep::Finish(_)) && frame.prepare_for_pool() {
-            self.spare.set(self.frame.take());
-        }
-        step
-    }
-}
-
-fn measured<const GRID: bool, const BUTTONS: bool>(
-    flex: Option<SolverFactory>,
-) -> CoreLayoutDriver {
-    let mut reg = registry::<false, GRID>(flex);
-    if !BUTTONS {
-        return CoreLayoutDriver::new(reg, None);
-    }
-    let buttons: ButtonMap = Rc::default();
-    let button_boxes = buttons.clone();
-    let block = reg.block;
-    let flex_factory = reg.flex;
-    let grid_factory = reg.grid;
-    let buttons_active = buttons.clone();
-    let spare = core::cell::OnceCell::<SpareFlex>::new();
-    reg = reg.with_guarded_configured_factory(
-        move || !buttons_active.borrow().is_empty(),
-        move |q| {
-            let &(fits, inner) = button_boxes.borrow().get(&q.node)?;
-            let node = q.node;
-            let factory: SolverFactory = match inner {
-                Solver::Flex => flex_factory,
-                Solver::Grid => grid_factory,
-                _ => block,
-            };
-            let flex = (inner == Solver::Flex).then(|| spare.get_or_init(Default::default).clone());
-            Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
-                &q.kind,
-                fits,
-                move |k| {
-                    let Some(spare) = &flex else {
-                        return factory(node, k);
-                    };
-                    let mut frame = spare.take();
-                    if !frame.as_mut().is_some_and(|solver| solver.recycle(node, k)) {
-                        frame = Some(factory(node, k)?);
-                    }
-                    Ok(Box::new(ButtonFlex {
-                        frame,
-                        spare: spare.clone(),
-                    }))
-                },
-            ))))
-        },
-    );
-    CoreLayoutDriver::new(reg, Some(buttons))
+fn measured<const GRID: bool>(flex: Option<SolverFactory>) -> CoreLayoutDriver {
+    CoreLayoutDriver::new(registry::<false, GRID>(flex))
 }
 
 /// The full solver set as its concrete type for inspecting driver tables.
 pub fn inspectable_driver() -> CoreLayoutDriver {
-    measured::<true, true>(FlexMode::Full.factory(false))
+    measured::<true>(FlexMode::Full.factory(false))
 }
 
 // The generator needs names only. A table of function pointers would retain every solver.
@@ -120,13 +57,13 @@ macro_rules! drivers {
         $(
             pub fn $plain() -> Box<dyn LayoutDriver> {
                 let flex = const { FlexMode::$flex.factory(false) };
-                Box::new(measured::<$grid, $buttons>(flex))
+                Box::new(measured::<$grid>(flex))
             }
 
             pub fn $inline() -> Box<dyn LayoutDriver> {
                 let flex = const { FlexMode::$flex.factory(true) };
                 let reg = registry::<true, $grid>(flex);
-                inline::finish_tier2::<$buttons>(reg)
+                inline::finish_tier2(reg)
             }
         )*
 
