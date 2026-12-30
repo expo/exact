@@ -241,6 +241,22 @@ changing the saved order. After a move, apply the most recent page state,
 including the default button for Return. An empty arrangement still offers
 Customize Toolbar while the page offers commands.
 
+One window button can also declare `-exact-menu="view"`. Its menu item
+remains available when a person removes the button from the toolbar.
+Use the scene's current target and checked state for the button, the
+overflow entry and the View menu. Only the arrangement is shared across
+windows.
+
+Include the page's search field in the default set so restoring that set
+leaves the field editor attached. Give the palette a separate preview.
+Copying the live item can end editing. Keep search out of the saved
+commands and the list of items a person can drag into the toolbar.
+
+`window_commands_follow_the_inspector_and_keep_search_editing` toggles
+one section through the View menu, the window button and the disclosure
+heading. It checks the editor, query and caret after restoring the default
+set in an offscreen window.
+
 `list_windows_on_main` and `list_windows_on_appkit` move a command beside Back
 and search, change its title and press Archive for a different message in
 each window. Both checks verify the order and display mode after relaunch.

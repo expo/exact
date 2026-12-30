@@ -8,10 +8,15 @@ final class MacSavedToolbar: NSToolbar {
   var defaults: [NSToolbarItem.Identifier] = []
 }
 
-func macCommandDefaults(_ owner: MacToolbarHost, _ bar: NSToolbar) -> [NSToolbarItem.Identifier]? {
+func macCommandDefaults(_ owner: MacToolbarHost, _ bar: NSToolbar, restoring: Bool)
+  -> [NSToolbarItem.Identifier]?
+{
   if let saved = bar as? MacSavedToolbar { return saved.defaults }
   guard owner.toolbar.allowsUserCustomization else { return nil }
-  return owner.items.filter(\.isCommand).map { NSToolbarItem.Identifier($0.identifier) }
+  var commands = owner.items.filter(\.isCommand).map { NSToolbarItem.Identifier($0.identifier) }
+  // A reset removes omitted items, even immovable ones. Reinstalling search loses its editor.
+  if restoring, let search = owner.searchItem { commands.append(search.itemIdentifier) }
+  return commands
 }
 
 @MainActor func macCommandItem(

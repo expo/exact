@@ -804,7 +804,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   /// A toolbar item covers the button it stands for, and the button still takes its clicks.
-  private func reachable(_ node: ExactSceneNode, _ snapshot: Snapshot) -> Bool {
+  func reachable(_ node: ExactSceneNode, _ snapshot: Snapshot) -> Bool {
     !snapshot.inert(node.node) || snapshot.acceptsTarget(node.node, generation: node.generation)
   }
 
@@ -952,9 +952,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
       guard macListAllows(self, snapshot, id) else { return false }
-      if macBarShortcut(snapshot, node) { return true }
     }
-    return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
+    return (node.flags & SceneFlag.disabled) == 0 && reachable(node, snapshot)
       && snapshotEffectRow(snapshot, id)?.interactive != 0
   }
 
