@@ -675,7 +675,7 @@ preview "Dark" (scheme="dark"):
 
 An `assert` runs when the file compiles. A false top-level assertion fails with `assert-failed`, a false `expect` in a component scenario fails with `assert-state-failed`, and a type mismatch fails with `type-assert-mismatch`. `===` is valid only in `assert` and scenario `expect` lines. `assert Component(…)` names an uppercase component with `prop=expr` arguments (no positional arguments), and `do action` can omit `()`.
 
-A `preview` shows one root node. An optional `provide:` block supplies values to that node. The options are `width`, `height` and `text-scale` (positive numbers), `scheme` (`"light"` or `"dark"`), `reduced-motion` (a boolean) and `now` (milliseconds since the epoch). On [macOS](platforms/macos.md#run-the-app) and the [iOS Simulator](platforms/ios.md#seed-a-swift-preview), `setup="words/threeWords"` seeds a private folder for Swift providers. Run `contract previews app.contract --verify` to check the preview. It reports unknown options as `preview-unknown-option`.
+A `preview` shows one root node. An optional `provide:` block supplies values to that node. The options are `width`, `height` and `text-scale` (positive numbers), `scheme` (`"light"` or `"dark"`), `reduced-motion` (a boolean) and `now` (milliseconds since the epoch). On [macOS](platforms/macos.md#run-the-app) and the [iOS Simulator](platforms/ios.md#seed-a-swift-preview), `setup="words/threeWords"` seeds a private folder for Swift providers. Use `setup="words/threeWords:memory"` to seed an in-memory SQLite connection in the provider process. Run `contract previews app.contract --verify` to check the preview. It reports unknown options as `preview-unknown-option`.
 
 ## Components and actions
 
@@ -1209,19 +1209,17 @@ component Import:
 
 On iOS and macOS a computed list links the document picker. If a branch written directly in `accept` returns the literal `image/*` or `video/*`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`, it also links the system photo picker for that choice. A literal list or a reference such as `accept=kinds` uses only the document picker, even when `kinds` evaluates to `"image/*"`.
 
-On the web, Linux, Windows, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every matching file at any depth, sorted by path in UTF-16 code unit order, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the file name and `relativePath` starts with the chosen folder, as in `"photos/2026/a.jpg"`. For an ordinary file `relativePath` is empty.
+On every host, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every matching file at any depth, sorted by path in UTF-16 code unit order, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the file name and `relativePath` starts with the chosen folder, as in `"photos/2026/a.jpg"`. For an ordinary file `relativePath` is empty.
 
 The folder picker applies the `accept` list it opened with. No match gives an empty list. With more than 10,000 matches the `error` action receives `"too-many-files"` and the app gets none. On the web, your module's `pickFiles` [fills in `relativePath`](../../@main/web/DATA.md). A phone browser without folder support offers files instead.
 
 On Linux, Windows, iOS and macOS the host matches files by name and skips symbolic links and unreadable entries. Choosing the root folder `/` or a whole Windows drive fails with `"copy-failed"`. Linux and Windows also skip names that are not valid Unicode, and log unreadable entries and names. The copies in one Linux or Windows window hold at most 512 MiB. Windows also [skips junctions and downloads cloud files](platforms/windows.md#choose-a-folder).
 
-On Android, use `multiple` to choose individual files.
-
 On Windows, press the [file button](platforms/windows.md#what-windows-shows) to open the system dialog. It combines the extensions and media types in `accept` into one filter and also offers **All files**. The button shows the name or count of the files you chose. Closing the dialog without choosing a file runs only `cancel`.
 
 On macOS, a file input is a button with the title from `aria-label`, or "Choose File" without one. It opens the file panel as a sheet on its own window, so two windows can pick files at the same time. The app gets copies, which last until the window closes. The macOS view of an Origin app refuses the input.
 
-On Android, a file input is a button that says "Choose file", and then the name of the chosen file or the number of files. The system's picker needs no permission. The app gets copies, which last until the window closes. If Android ends the window while the picker is open, no action runs, and the person has to choose again.
+On Android, a file input says "Choose file" or [“Choose folder”](platforms/android.md#what-android-shows), then the name of the chosen file or the number of files. The system's picker needs no permission. The app gets copies, which last until the window closes. If Android ends the window while the picker is open, no action runs, and the person has to choose again.
 
 On Linux, a file input's `cancel` action runs once when the person closes the file dialog without a choice, or presses the button again to stop an import. The button keeps the name of the earlier selection, and `input`, `change` and `error` do not run. An input that the app removes while its dialog is open sends nothing.
 
@@ -2158,15 +2156,15 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | An optional `ImageLoadEvent` on an `image`. An `iframe` passes no record. | On an `image`, web, iOS, macOS, Android, Linux and Windows. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target for files | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS and Linux on a [drop target for files](#drag-drop-and-reorder). |
-| `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux on a `video`. |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target for files | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux and Windows on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS and Linux on a [drop target for files](#drag-drop-and-reorder). |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux on a `video`. Windows only `ended`, on a `video`. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
 | `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. Linux on a `video`. |
 | `seeked` | `video`, `audio` | | Web. Standalone iOS and macOS on a `video` when a `fastSeek` or `currentTime` move finishes, even while paused. A newer seek or a change of `src` cancels the pending event. |
 | `loadedmetadata`, `canplay`, `seeking`, `volumechange` | `video`, `audio` | | Web |
-| `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, Android and standalone iOS and macOS. Linux on a `video`. |
-| `durationchange` | `video`, `audio` | `duration: number` | Web, Android and standalone iOS and macOS. Linux on a `video`. |
-| `ratechange` | `video`, `audio` | `playbackRate: number` (optional), the [new speed](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/ratechange_event) | Web. Standalone iOS and macOS on a `video`. |
+| `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
+| `durationchange` | `video`, `audio` | `duration: number` | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
+| `ratechange` | `video`, `audio` | `playbackRate: number` (optional), the [new speed](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/ratechange_event) | Web. Standalone iOS and macOS, and Windows, on a `video`. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
 | `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web, Android and standalone iOS and macOS on a `video` with a `src` |
 | `pictureinpictureerror` | `video`, `image` | `message: string` | Web, Android and standalone iOS and macOS on a `video` with a `src` |
@@ -2958,7 +2956,7 @@ On Android, only a file input opens while it has `display="none"`.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
-| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, Android and standalone iOS and macOS. Linux on a `video`. |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web, Android and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=, session=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |

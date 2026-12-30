@@ -64,7 +64,7 @@ impl CoreLayoutDriver {
         let [first, second] = texts[..] else {
             return None;
         };
-        *title = first.text.trim().into();
+        *title = first.cased(first.text.trim()).into_owned();
         let mut font = font_size(second.kind, &second.style);
         let [_, control] = button.style.button_configuration();
         #[cfg(all(target_os = "ios", exact_button_subtitles))]
@@ -81,7 +81,7 @@ impl CoreLayoutDriver {
             font = font.resized((own * 64.) as i32, second.style.text.start);
         }
         Some(Subtitle {
-            text: second.text.trim().into(),
+            text: second.cased(second.text.trim()).into(),
             font,
             insets: insets.map(|points| points * 64),
         })

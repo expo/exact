@@ -185,6 +185,10 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         "reading-editor" => vec![
             (
+                "apple/ReadingFont.swift".into(),
+                include_str!("install/ReadingFont.swift").into(),
+            ),
+            (
                 "module.contract".into(),
                 include_str!("install/reading-editor/module.contract").into(),
             ),
@@ -206,6 +210,10 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ),
         ],
         "reading-text" => vec![
+            (
+                "apple/ReadingFont.swift".into(),
+                include_str!("install/ReadingFont.swift").into(),
+            ),
             (
                 "apple/Reading.swift".into(),
                 include_str!("install/reading-text/Reading.swift").into(),
