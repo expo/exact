@@ -190,6 +190,9 @@ fn a_popover_that_needs_no_scroller_keeps_its_view() {
     for panel in [
         r#"column popover="auto""#,
         r#"column popover="auto" height="auto" max-height="none""#,
+        r#"column popover="auto" height="AUTO" max-height="NONE""#,
+        // `unset` is the property's initial value, not the browser's default for a popover.
+        r#"column popover="auto" height=120 overflow="unset""#,
         r#"column popover=(on ? some("auto") : none) height=120"#,
     ] {
         let source =

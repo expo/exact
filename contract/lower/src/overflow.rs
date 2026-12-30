@@ -4,6 +4,7 @@
 //! out: the last of `overflow`, `overflow-x` and `overflow-y` wins per axis,
 //! and beside a scrolling axis, `visible` computes to `auto` and `clip`
 //! computes to `hidden`.
+use crate::scroll_bounds::{is_keyword, limits_height};
 use crate::values::style_input;
 use contract_syntax::{Attr, Expr};
 use exact_kernel_style::NodeType;
@@ -37,13 +38,18 @@ fn requests_scroll((name, tag): (&str, &crate::tags::Tag), attrs: &[Attr]) -> bo
     let plain = crate::warnings::BOXES.contains(&name)
         || matches!(name, "blockquote" | "fieldset" | "ul" | "ol" | "li");
     let popover = scrolls_by_default(attrs);
-    let initial = if popover { "auto" } else { "visible" };
+    let default = if popover { "auto" } else { "visible" };
     tag.node_type == NodeType::View
         && plain
         && (popover || attrs.iter().any(|a| a.name.starts_with("overflow")))
-        && Overflow::declared(attrs, (initial, initial), style_input)
-            .into_iter()
-            .all(|(x, y)| scrolls(x) || scrolls(y))
+        && Overflow::declared(
+            attrs,
+            (default, default),
+            ("visible", "visible"),
+            style_input,
+        )
+        .into_iter()
+        .all(|(x, y)| scrolls(x) || scrolls(y))
 }
 
 /// Whether a popover with no `overflow` can be shorter than its content. A browser scrolls every
@@ -54,16 +60,9 @@ fn scrolls_by_default(attrs: &[Attr]) -> bool {
         let attr = attrs.iter().rev().find(|a| a.name == name);
         attr.map(|a| style_input(&a.value))
     };
-    let limited = |name| {
-        last(name).is_some_and(|e| match e {
-            Expr::Str(s, _) => !matches!(
-                s.trim(),
-                "" | "auto" | "unset" | "none" | "fit-content" | "max-content" | "min-content"
-            ),
-            Expr::None(_) => false,
-            _ => true,
-        })
-    };
+    let absent =
+        |e: &Expr| matches!(e, Expr::None(_)) || is_keyword(e, "") || is_keyword(e, "unset");
+    let limited = |name| last(name).is_some_and(|e| limits_height(e) && !absent(e));
     last("popover").is_some_and(always_present)
         && ["height", "max-height", "aspect-ratio"]
             .into_iter()
@@ -90,11 +89,11 @@ fn axes(text: &str) -> (&str, &str) {
 }
 
 /// The literal values `e` can take, `None` for one that declares nothing
-/// (an absent arm, `""`, `"unset"`: the row's default); `None` overall when
-/// some value is computed.
+/// (an absent arm, `""`: the row's default); `None` overall when some value is
+/// computed.
 fn arms(e: &Expr) -> Option<Vec<Option<&str>>> {
     Some(match e {
-        Expr::Str(s, _) => vec![(!matches!(s.trim(), "" | "unset")).then_some(s.as_str())],
+        Expr::Str(s, _) => vec![(!s.trim().is_empty()).then_some(s.as_str())],
         Expr::None(_) => vec![None],
         Expr::Ternary(_, yes, no, _) => [arms(yes)?, arms(no)?].concat(),
         Expr::Match { some, none, .. } => [arms(some)?, arms(none)?].concat(),
@@ -104,9 +103,11 @@ fn arms(e: &Expr) -> Option<Vec<Option<&str>>> {
 }
 
 impl<'a> Overflow<'a> {
+    /// `(x, y)` holds where no row declares a value, and `unset` where a row says `"unset"`.
     fn declared(
         attrs: impl IntoIterator<Item = &'a Attr>,
         (x, y): (&'a str, &'a str),
+        unset: (&'a str, &'a str),
         input: impl Fn(&'a Expr) -> &'a Expr,
     ) -> Vec<Case<'a>> {
         let mut cases: Vec<Case<'a>> = vec![(Some(x), Some(y))];
@@ -131,7 +132,11 @@ impl<'a> Overflow<'a> {
             let mut next = Vec::new();
             for case in &cases {
                 for arm in &arms {
-                    let (vx, vy) = arm.map_or((x, y), axes);
+                    let (vx, vy) = match arm {
+                        Some(v) if v.trim() == "unset" => unset,
+                        Some(v) => axes(v),
+                        None => (x, y),
+                    };
                     let new = (
                         if to_x { Some(vx) } else { case.0 },
                         if to_y { Some(vy) } else { case.1 },
@@ -155,16 +160,21 @@ impl<'a> Overflow<'a> {
         Overflow(
             // Only node selection inspects enum arguments. Admission keeps
             // a prop unresolved so it cannot imply a second scrolling axis.
-            Self::declared(attrs, ("visible", y), std::convert::identity)
-                .into_iter()
-                .map(|(x, y)| (computed(x, y), computed(y, x)))
-                .collect(),
+            Self::declared(
+                attrs,
+                ("visible", y),
+                ("visible", y),
+                std::convert::identity,
+            )
+            .into_iter()
+            .map(|(x, y)| (computed(x, y), computed(y, x)))
+            .collect(),
         )
     }
 
     pub(crate) fn may_show_x(attrs: impl IntoIterator<Item = &'a Attr>, clamped: bool) -> bool {
         let default = if clamped { "hidden" } else { "visible" };
-        Self::declared(attrs, (default, default), style_input)
+        Self::declared(attrs, (default, default), (default, default), style_input)
             .iter()
             .any(|case| matches!(case, (Some("visible"), Some("visible" | "clip"))))
     }
