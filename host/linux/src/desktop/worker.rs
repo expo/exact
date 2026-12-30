@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 mod input;
-mod intersect;
+pub(super) mod intersect;
 pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
@@ -198,6 +198,8 @@ pub(super) struct Frame {
     pub watch_keys: Option<bool>,
     /// The app asks when an element comes into view, or what is under a point.
     pub observed: bool,
+    /// Whether it has pictures, which get their pixels once they are near the view.
+    pub pictured: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
@@ -441,7 +443,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut changed = false;
         // When the pictures that came are due at the latest, and when the last frame was.
         let mut pictures = (None::<f64>, 0.);
-        let mut moved = std::collections::HashSet::new();
+        let mut moved = intersect::Moved::default();
+        // Whether other pictures may be near the view since they were last asked for.
+        let mut scrolled = false;
         #[cfg(feature = "commands")]
         let mut epoch = ticket.epoch();
         let mut draining = false;
@@ -600,6 +604,19 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     watch.report(host, visits.active, seen.page)?;
                 }
             }
+            if scrolled {
+                #[cfg(feature = "commands")]
+                let Some(_images) = ticket.enter()?
+                else {
+                    return Ok(());
+                };
+                let surface = host.surface();
+                let images = surface.media.map_or(&[][..], |media| &media.images);
+                moved.look(&mut cache, &surface, images, seen.page, false);
+                cache.load(host.provider(), surface.view.snapshot, images);
+            }
+            // Those that wait for a frame's receipt scroll once more.
+            scrolled = !queued.is_empty();
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
             let can_stage = pending.is_none() && !std::mem::take(&mut resume_input);
@@ -744,6 +761,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if !cfg!(feature = "uniform") {
                         cache.enlarge(&surface, rows);
                     }
+                    moved.look(&mut cache, &surface, rows, seen.page, true);
                     cache.resolve(host.provider(), scene, rows, symbol_size)
                 };
                 #[cfg(feature = "canvas-trial")]
@@ -752,6 +770,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.canvases(&mut photos);
                     photos
                 };
+                let pictured = rows.iter().any(|row| row.kind != 2);
                 let mut drawings = vector::resolve(scene, &catalogue, vectors)?;
                 for row in rows.iter().filter(|row| row.kind == 2) {
                     let Some(record) = surface
@@ -898,6 +917,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         && exact_core_plan::focus_looks(surface.engine.plan()),
                     watch_keys: shown.is_none().then(|| api::keydown(plan)),
                     observed: observed || surface.engine.reads_places(),
+                    pictured,
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "commands")]
@@ -1020,14 +1040,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             else {
                 return Ok(());
             };
-            let scrolls = match &action {
-                Action::Scrolled(t) | Action::Scroll(t, _) | Action::Window(t, _) => {
-                    moved.insert((t.node, t.generation));
-                    true
-                }
-                action => matches!(action, Action::Page(_)),
-            };
-            if scrolls {
+            if let Some(far) = moved.hear(&action, host.surface().view.size) {
+                scrolled |= far;
                 pictures.0 = pictures.0.map(|due| due.min(pictures.1 + TOGETHER));
             }
             // The worker must not wait on the frame clock. Hold only inputs that
@@ -1163,18 +1177,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scrolled(_) => continue,
+                Action::Scrolled(..) => continue,
                 Action::Image(url, serial, image) => {
                     let soon = pictures.1 + TOGETHER;
                     if pictures.0.is_none_or(|due| due > soon) {
-                        let surface = host.surface();
-                        let rows = surface.media.map_or(&[][..], |media| &media.images);
-                        let scene = surface.view.snapshot;
-                        let mut rows = rows.iter().filter(|row| cache.uses(scene, row, &url));
-                        let near =
-                            rows.any(|row| intersect::near(&surface, row, seen.page, &moved));
+                        let near = cache.nears(&url);
                         pictures.0 = Some(if near { soon } else { pictures.1 + FAR });
                     }
+                    moved.catch_up(&mut cache, &host.surface(), seen.page);
                     cache.finish(url, serial, image);
                     let surface = host.surface();
                     if let Some(media) = surface.media {
