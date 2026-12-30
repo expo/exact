@@ -528,6 +528,7 @@ impl Host {
                 (hooks.window_rotors, "exact_window_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
+                (hooks.control_focus, "exact_control_focus"),
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
@@ -670,7 +671,7 @@ impl Host {
         let key_surface = selection::key_box(plan);
         files.swift(key_surface, "keyboard/KeySurface");
         files.focus(key_surface);
-        hooks.link_control_focus(plan, false, files, header, swift);
+        hooks.link_control_focus(files, header, swift);
         if separator {
             *swift += selection::separator_base(key_surface);
         }

@@ -1338,10 +1338,4 @@ final class AccessibilityChecks {
 
 private func watchAccessFocus(_: some UIView) {}
 
-private func listRotor(_: some UIView, _: UIView, _: UInt32, _: UInt32, _: String)
-  -> UIAccessibilityCustomRotor
-{
-  preconditionFailure("The rotor fixture must link the list reader")
-}
-
 private func syncSectionAccessory(_: some UIView, _: Snapshot, _: UInt32, _: UInt32) {}

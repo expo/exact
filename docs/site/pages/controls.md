@@ -949,7 +949,7 @@ component App:
 ```
 
 - In a toolbar, Left and Right move between its buttons, links and checkboxes, and go around at the ends. With `aria-orientation="vertical"`, Up and Down do. Home and End reach the first and the last.
-- In a grid, put the cells of each line in a `role="row"`. A cell is a `gridcell`, `columnheader` or `rowheader`. The arrows move by one cell and stop at the edges. Home and End reach the ends of the row, and Control with Home or End the first and the last cell. In a virtualized list these are cells of the rows that are loaded.
+- In a grid, put the cells of each line in a `role="row"`. Give each cell `role="gridcell"`. On the web and macOS, a `columnheader` or `rowheader` can also be a cell. The arrows move by one cell and stop at the edges. Home and End reach the ends of the row, and Control with Home or End the first and the last cell. In a virtualized list these are cells of the rows that are loaded.
 - A cell with buttons or links gives the focus to them, one after another. On the web, a cell of plain text takes the focus itself. On macOS and iOS, the arrows skip a cell without a control.
 - If a row leaves out a cell, give its other cells their `aria-colindex`, so that Up and Down stay in the column. They pass a row that has no cell there. macOS and iOS use the positions of the cells on screen and need no `aria-colindex`. A cell that fills several columns is a `td` or `th` with `colspan`.
 - Tab returns to the control that had the focus last, or in a grid to the cell with `aria-selected=true`.
@@ -1165,7 +1165,7 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 | Roles | Refused on |
 | --- | --- |
 | `banner`, `combobox`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
-| `article`, `complementary`, `main`, `meter`, `navigation`, `note`, `table`, `toolbar` and `tooltip` | iOS |
+| `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table`, `toolbar` and `tooltip` | iOS |
 | `treegrid` | macOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
 | `img` | macOS |

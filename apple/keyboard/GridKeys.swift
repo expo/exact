@@ -36,7 +36,7 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
     var (row, cell) = (row, cell)
     switch role {
     case .row: (row, cell) = (id, nil)
-    case .gridcell, .rowheader, .columnheader: if row != nil && cell == nil { cell = id }
+    case .gridcell: if row != nil && cell == nil { cell = id }
     default: break
     }
     let authored: ExactSceneAuthored? = scene.row(id, .authored)
@@ -50,12 +50,33 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   return (controls, supplied)
 }
 
-@MainActor func bindGrids(_ host: SessionView, _ changed: Set<UInt32>, _ ancestors: Set<UInt32>) {
+/// A role change need not publish the controls below it. Read the old membership before applying it.
+@MainActor func retiringGridMembers(_ host: SessionView, _ revision: Revision) -> Set<UInt32>? {
+  guard let scene = host.snapshot else { return nil }
+  var roots = Set<UInt32>()
+  func retire(_ id: UInt32, _ next: SceneRole?) {
+    let old = scene.role(id)
+    guard old != next, old == .grid || old == .row || old == .gridcell,
+      let root = scene.gridOwner(id)
+    else { return }
+    roots.insert(root)
+  }
+  for row in revision.roles { retire(row.node, SceneRole(rawValue: row.role)) }
+  for row in revision.removals where row.table == SceneTable.authored.rawValue {
+    if let id = UInt32(exactly: row.key) { retire(id, nil) }
+  }
+  guard !roots.isEmpty else { return nil }
+  return Set(roots.flatMap { members(scene, $0).controls.map { $0.stop.id } })
+}
+
+@MainActor func bindGrids(
+  _ host: SessionView, _ changed: Set<UInt32>, _ ancestors: Set<UInt32>, _ retired: Set<UInt32>?
+) {
   guard let scene = host.snapshot else { return }
-  for id in changed {
+  for id in retired.map(changed.union) ?? changed {
     if let view = host.views[id] as? UIControl,
       view.focusGroupIdentifier?.hasPrefix("exact.") == true,
-      scene.gridOwner(id) == nil
+      retired?.contains(id) == true || scene.gridOwner(id) == nil
     {
       view.focusGroupIdentifier = nil
       view.focusGroupPriority = .ignored

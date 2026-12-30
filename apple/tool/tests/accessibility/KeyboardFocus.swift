@@ -102,8 +102,26 @@ extension AccessibilityChecks {
       {
         failures.append("The app's grid lost its own keys or Tab order")
       }
+      for name in ["Visit", "Action", "Tile"] where !focus(name) {
+        failures.append("Could not focus \(name)")
+      }
+      guard focus("Lock") else {
+        failures.append("Could not focus Lock")
+        return finish()
+      }
+      press("Lock")
+    case 9...12:
+      let name = ["Fade", "Block", "Hide", "Ungroup"][step - 9]
+      expect(name)
+      press(name)
+    case 13:
+      if control("Ungroup")?.focusGroupIdentifier != nil
+        || control("Ungroup")?.focusGroupPriority == .prioritized
+      {
+        failures.append("Kept the Tab group after the grid became a group")
+      }
       press("Sheet")
-    case 9:
+    case 14:
       guard !host.dialogues.moving, focus("Remove") else { return poll() }
       if focus("Bold") { failures.append("Focus left the sheet") }
       press("Remove")

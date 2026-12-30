@@ -1134,7 +1134,7 @@ pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -
 /// `cells` holds `count` records and `out` has space for `capacity` indices.
 /// Returns 0 and writes nothing when there are no cells or the order does not fit.
 #[cfg(any(
-    target_os = "ios",
+    all(target_os = "ios", any(not(exact_core_product), exact_control_focus)),
     all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups))
 ))]
 #[no_mangle]

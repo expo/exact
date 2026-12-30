@@ -7,6 +7,9 @@ impl SwiftHooks {
         let caps = r#"getModifierState("CapsLock")"#;
         self.press_detail = reloadable || plan.reads_mouse_record();
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
+        self.custom_controls = reloadable || selection::custom_controls(plan);
+        self.control_focus = reloadable || selection::keyboard_controls(plan, false);
+        self.grid_keys = self.control_focus && (reloadable || selection::has_role(plan, &["grid"]));
         self.press_activation =
             self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");
@@ -17,20 +20,17 @@ impl SwiftHooks {
 
     pub(in crate::build) fn link_control_focus(
         &self,
-        plan: &exact_plan::Plan,
-        reloadable: bool,
         files: &mut Vec<std::path::PathBuf>,
         header: &mut String,
         swift: &mut String,
     ) {
-        if !reloadable && !selection::keyboard_controls(plan, false) {
+        if !self.control_focus {
             return;
         }
         *header += selection::FOCUS_HEADER;
         files.swift(true, "scene/FocusGroup");
         files.swift(true, "keyboard/ControlFocus");
-        let grid = reloadable || selection::has_role(plan, &["grid"]);
-        files.swift(grid, "keyboard/GridKeys");
+        files.swift(self.grid_keys, "keyboard/GridKeys");
         if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
             files.swift(true, "keyboard/CommandTarget");
         }
@@ -52,7 +52,7 @@ impl SwiftHooks {
 }
 "#,
             );
-            if grid {
+            if self.grid_keys {
                 swift.push_str(
                     r#"extension SceneContent {
   override var keyCommands: [UIKeyCommand]? { host?.gridCommands ?? super.keyCommands }
@@ -66,10 +66,7 @@ impl SwiftHooks {
             (self.button, "SceneButton"),
             (self.checkbox, "SceneCheckbox"),
             (self.switch_control, "SceneSwitch"),
-            (
-                self.press_activation || self.hrefs || self.appearance,
-                "PlatformControl",
-            ),
+            (self.custom_controls, "SceneControlBase"),
         ] {
             if linked {
                 let _ = writeln!(swift, "extension {class} {{ override var canBecomeFocused: Bool {{ isEnabled && isUserInteractionEnabled && !accessibilityElementsHidden }} }}");
@@ -87,6 +84,15 @@ impl SwiftHooks {
 
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
+        if !self.control_focus {
+            out.push_str("func holdControlFocus(_: SessionView, _: Revision) -> ((SessionView) -> Void)? { nil }\n");
+        }
+        if !self.grid_keys {
+            out.push_str(
+                "func retiringGridMembers(_: SessionView, _: Revision) -> Set<UInt32>? { nil }\n",
+            );
+            out.push_str("func bindGrids(_: SessionView, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>?) {}\n");
+        }
         if self.press_detail {
             let _ = writeln!(out, "let sendsPressPointer = {}", self.press_pointer);
             let _ = writeln!(out, "let sendsPressCaps = {}", self.press_caps);

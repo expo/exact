@@ -1330,6 +1330,8 @@ fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
     for (view, controls, grid) in [
         ("text \"Hello\"", false, false),
         ("button \"Bold\" press=go", true, false),
+        ("row role=\"button\" press=go:\n      text \"Bold\"", true, false),
+        ("text \"Bold\" role=\"button\" press=go", true, false),
         ("column role=\"grid\":\n      row role=\"row\":\n        button \"Day\" role=\"gridcell\" press=go", true, true),
     ] {
         let bindings = host_without("").emit(&plan(view)).unwrap();
@@ -1337,5 +1339,8 @@ fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
         assert_eq!(linked("ControlFocus.swift"), controls, "{view}");
         assert_eq!(linked("GridKeys.swift"), grid, "{view}");
         assert_eq!(bindings.header.contains("recovery_order"), controls, "{view}");
+        assert_eq!(bindings.swift.contains("func holdControlFocus("), !controls, "{view}");
+        assert_eq!(bindings.swift.contains("func bindGrids("), !grid, "{view}");
+        assert_eq!(bindings.required_cfgs.contains(&"exact_control_focus"), controls, "{view}");
     }
 }

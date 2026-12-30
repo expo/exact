@@ -755,17 +755,6 @@ pub const FOCUS_HEADER: &str = r#"typedef struct {
 size_t exact_apple_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
 "#;
 
-pub(crate) fn keyboard_controls(plan: &Plan, named: bool) -> bool {
-    use exact_scene_images::Kind;
-    plan.nodes.iter().any(|node| {
-        (!named || has_prop(plan, &node, PropId::Id))
-            && (matches!(
-                native_kind(plan, &node),
-                Some(Kind::Button | Kind::Checkbox | Kind::Switch | Kind::Pressable)
-            ) || has_prop(plan, &node, PropId::Href))
-    })
-}
-
 mod fields;
 pub(crate) use exact_core_plan::native_tables::textarea_dismissal;
 pub use exact_core_plan::native_tables::uses_field_length as field_length;
@@ -1197,7 +1186,8 @@ pub(crate) use access::{
 pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 mod keys;
 pub(crate) use keys::{
-    canvas_keyboard, key_box, key_canvas, separator_base, separator_keys, window_keys,
+    canvas_keyboard, custom_controls, key_box, key_canvas, keyboard_controls, separator_base,
+    separator_keys, window_keys,
 };
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {

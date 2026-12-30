@@ -8,7 +8,6 @@ private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
 private func tapApplied(_: some UIView, _: Int) {}
 private func finishSelectPicks(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
-private func holdControlFocus<T>(_: T, _: Revision) -> ((T) -> Void)? { nil }
 private func offerDefaultFocus(_: some UIView) {}
 @inline(__always) private func settleFocusLoss(_: some UIView) {}
 private func watchAccessFocus(_: some UIView) {}

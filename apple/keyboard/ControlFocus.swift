@@ -5,6 +5,7 @@ extension Snapshot {
     guard let node = node(id) else { return nil }
     switch SceneKind(rawValue: node.kind) {
     case .button, .checkbox, .switch, .pressable: break
+    case .box, .text: if node.flags & SceneFlag.pressable == 0 { return nil }
     default: if role(id) != .link { return nil }
     }
     return FocusStop(id: id, generation: node.generation)
@@ -83,10 +84,14 @@ private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { 
 @MainActor func holdControlFocus(_ host: SessionView, _ revision: Revision) -> (
   (SessionView) -> Void
 )? {
-  guard let scene = host.snapshot, let stop = host.focusedControl(scene),
-    revision.header.whole != 0 || !revision.removals.isEmpty || !revision.roles.isEmpty
-      || revision.nodes.contains(where: { $0.node == stop.id })
-  else { return nil }
+  guard let scene = host.snapshot, let stop = host.focusedControl(scene) else { return nil }
+  if revision.header.whole == 0 && revision.removals.isEmpty {
+    let path = Set(scene.focusPath(stop.id))
+    guard
+      revision.nodes.contains(where: { path.contains($0.node) })
+        || revision.presented.contains(where: path.contains)
+    else { return nil }
+  }
   let group: FocusGroup
   if let grid = focusGrid(host, scene, stop.id) {
     group = grid
