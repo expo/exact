@@ -311,7 +311,7 @@ mod tests {
                     [Number(0.0); 5]
                 );
             } else if m.name == "grouped-header-font" {
-                assert_eq!(m.ios, Text("1rem"));
+                assert_eq!(m.ios, Text("-exact-headline"));
                 assert_eq!(
                     [m.macos, m.web, m.neutral, m.material, m.terminal],
                     [Text("-exact-body"); 5]

@@ -54,7 +54,12 @@ fn gates_close_on_the_other_route(at: impl Fn(&Term, &str) -> Option<Value>) -> 
     let source = include_str!("../tests/route-requests/route-gate.contract");
     let original = r#"route.name == "detail" && query != "mute""#;
     assert_eq!(source.matches(original).count(), 1);
-    for gate in [original, r#"query != "mute" && route.name == "detail""#] {
+    for gate in [
+        original,
+        r#"query != "mute" && route.name == "detail""#,
+        // The earlier plan shape repeats the left side on the short arm.
+        r#"(query != "mute" ? route.name == "detail" : query != "mute")"#,
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app.contract");
         std::fs::write(&app, source.replace(original, gate)).unwrap();
@@ -283,6 +288,7 @@ fn an_or_gate_is_open_on_its_route(
     for gate in [
         r#"query == "a" || route.name == "detail""#,
         r#"route.name == "detail" || query == "a""#,
+        r#"(!(query == "a") ? route.name == "detail" : query == "a")"#,
     ] {
         let source = source.replace(original, gate);
         let (temp, mut request) = crate::regressions_tests::fixture(&source);
@@ -317,7 +323,7 @@ fn an_or_gate_is_open_on_its_route(
         }
         drop(temp);
     }
-    assert_eq!(published, 2, "one launch script per order");
+    assert_eq!(published, 3, "one launch script per gate");
     Ok(())
 }
 
@@ -506,6 +512,18 @@ component App:
         "/items/42",
         "42,true",
     );
+    // Both ways of a boolean choice are already booleans, not the text of a parameter.
+    for (active, yes, no) in [
+        (r#"route.params.id == "42" || false"#, true, false),
+        (r#"route.params.id == "42" && true"#, true, false),
+        (r#"route.params.id == "42" ? false : true"#, false, true),
+    ] {
+        assert_launch(
+            &Plan::new(&typed_detail(&format!("42, {active}"))),
+            "/items/42",
+            &format!(r#"42,((routeTop()[4][0]==="42")?{yes}:{no})"#),
+        );
+    }
     assert_eq!(
         js_for_kind(&Term::Param(0), TypeKind::Number),
         "Number(routeTop()[4][0])"

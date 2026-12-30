@@ -701,8 +701,20 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       const sheet = document.createElement('style');
       sheet.textContent = '#entry.bar::-webkit-scrollbar{width:15px}';
       document.head.append(sheet);
-      document.body.style.zoom = '3';
       const kept = {};
+      // With an exact fit, rounding the content width down wraps each preceding row twice.
+      for (const [name, box] of [['content', 'box-sizing:content-box'], ['padded', 'box-sizing:border-box;width:calc(24ch + 10px);padding:4px']]) {
+        entry.style.cssText = '${exactRow};border:1px solid;' + box;
+        entry.setSelectionRange(${caret}, entry.value.length, 'backward');
+        entry.scrollTop = 120;
+        entry.focus();
+        await frame();
+        entry.style.width = '16ch';
+        await frame();
+        kept[name] = [entry.selectionDirection, entry.scrollTop <= 320 && entry.scrollTop + entry.clientHeight >= 338];
+        entry.blur();
+      }
+      document.body.style.zoom = '3';
       for (const [name, edge] of [['hairline', 'border:0.4px solid;scrollbar-width:none'], ['scrollbar', 'border:0']]) {
         entry.className = name === 'scrollbar' ? 'bar' : '';
         // A row fits exactly without the edge and wraps with it.
@@ -720,14 +732,16 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       return kept;
     })()`), seed && {seed});
     test(`${mode} a resized textarea keeps the caret beside a border or a scrollbar`, async () => {
-      expect(await keepsEdges()).toEqual({hairline:[0, true], scrollbar:[15, true]});
+      expect(await keepsEdges()).toEqual({content:['backward', true], padded:['backward', true],
+        hairline:[0, true], scrollbar:[15, true]});
     });
-    for (const [name, part, lost] of [
-      ['border', "&&style.borderInlineWidth==='0px'", 'hairline'],
-      ['scrollbar', 'width===n.offsetWidth&&', 'scrollbar'],
+    for (const [name, part, change, lost] of [
+      ['fractional width beside a border', 'const sameBox=', 'const sameBox=!border&&', ['content', 'padded']],
+      ['border', 'sameBox&&border', 'false', ['hairline']],
+      ['scrollbar', 'Math.abs(n.offsetWidth-width-border)<1', 'true', ['scrollbar']],
     ]) test(`${mode} seed: a copy that ignores the ${name}`, async () => {
-      const kept = await keepsEdges(patch(part, ''));
-      expect(Object.keys(kept).filter(key => !kept[key][1])).toEqual([lost]);
+      const kept = await keepsEdges(patch(part, change));
+      expect(Object.keys(kept).filter(key => !kept[key][1])).toEqual(lost);
     });
     test(`${mode} a zoomed textarea keeps a visible caret deep in the draft`, async () => {
       const lines = 2048;

@@ -134,6 +134,11 @@ pub(super) fn try_answer_cold_block_intrinsic(
                 } else {
                     let src = tree.leaf_source(ch).flatten()?;
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
+                    // A text no wider than the widest minimum before it does not decide.
+                    let enough = match intrinsics.min_content {
+                        Z => enough,
+                        widest => enough.max(widest - margins),
+                    };
                     let (min_w, max_w) = if enough >= Z && src.natural_block_is_final() {
                         let widest = cm.inline_contribution(MinMaxSizes::fixed(LayoutUnit::MAX));
                         let enough = if widest.min_content <= enough {

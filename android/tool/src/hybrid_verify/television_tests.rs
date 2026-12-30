@@ -139,7 +139,7 @@ fn a_tv_banner_is_staged_and_a_play_build_refuses_it() {
     let refused = hybrid_settings(app, true).unwrap_err();
     assert!(refused.contains("host.android.television"), "{refused}");
 
-    let phone = hybrid_manifest(30);
+    let phone = hybrid_manifest(30, crate::TARGET_SDK);
     let tv = with_television(&phone);
     for part in ["LEANBACK_LAUNCHER", "@drawable/exact_tv_banner"] {
         assert!(tv.contains(part) && !phone.contains(part), "{part}");

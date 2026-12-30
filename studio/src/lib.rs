@@ -455,6 +455,16 @@ fn refresh(
 /// A copy of the scenario: launched, opened at its URL, its prefix replayed with its
 /// fixture's answers.
 fn start(launcher: &Hosts, s: &Scenario, app: &Path, dir: &Path) -> Result<Copy, Refused> {
+    if s.host == "macos" && (!s.fixture.is_empty() || !s.reads.is_empty()) {
+        return Err(Refused::new(
+            Code::NotReproduced,
+            format!(
+                "{} needs fixture replies or reads that the Mac window cannot serve",
+                s.name
+            ),
+            "Set fixture and reads to [] for macos",
+        ));
+    }
     let launched = launcher.launch(&s.host, app, dir);
     let mut copy =
         launched.map_err(|e| unreproduced(s, format!("`{}` did not launch: {e}", s.host)))?;
@@ -481,6 +491,9 @@ fn start(launcher: &Hosts, s: &Scenario, app: &Path, dir: &Path) -> Result<Copy,
 
 /// Answer every outstanding request the fixture names, in release order, until none is.
 fn settle(copy: &mut dyn Host, s: &Scenario) -> Result<(), Refused> {
+    if s.fixture.is_empty() {
+        return Ok(());
+    }
     for _ in 0..ANSWERS {
         let Answered::Requests(work) = send(copy, s, Record::Requests)? else {
             return Err(unreproduced(

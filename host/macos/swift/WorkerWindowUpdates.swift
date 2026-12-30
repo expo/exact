@@ -22,16 +22,19 @@ struct AppWindowUpdates {
     guard !updates.isEmpty else { return true }
     host.windowUpdates.applying = true
     defer { host.windowUpdates.applying = false }
+    if restartWorkerWindow(host, updates) { return false }
     var reveal = MacReveal()
     var url = MacURLCommand()
     var export = MacExportCommand()
     var field = MacFieldCommand()
     var replacement = MacTextReplacement(host, updates.compactMap { $0.kind == 61 ? $0.arg : nil })
     var picker = MacPickerCommand()
+    var fade = MacWindowFade()
     var ranges = MacRangeCommits()
     let finish = holdWorkerEdits(session, replacement)
     defer { finish?() }
     for update in updates {
+      if fade.consume(host, update.kind, update.arg) { continue }
       let saving = export.consume(host, update.kind, update.arg)
       let selection = field.consume(host, update.kind, update.arg, replacement)
       if !replacement.consume(host, update.kind, update.arg) && !selection
@@ -50,3 +53,5 @@ struct AppWindowUpdates {
     return true
   }
 }
+
+@inline(__always) private func restartWorkerWindow<T>(_: some NSView, _: T) -> Bool { false }

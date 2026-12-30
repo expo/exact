@@ -88,6 +88,21 @@ fn a_patch_replaces_under_its_prefixes_only() {
     );
 }
 
+#[test]
+fn a_static_site_retires_both_sides_of_its_decimal_neighbors() {
+    let mut live = Instances::default();
+    for key in ["/1", "/1/0", "/10", "/100/0", "/1:3:a/b", "/1:1:x/0", "/2"] {
+        site(&mut live, key);
+    }
+    let mut render = Instances::default();
+    render.bind("/1:1:x/0", 7, &Context::default());
+    let next = live.staged_sites(&["/1".into()], &[], render);
+    assert_eq!(next.site("/1:1:x/0").unwrap().0, 7);
+    let keys: Vec<&str> = next.sites.keys().map(AsRef::as_ref).collect();
+    assert_eq!(keys, ["/10", "/100/0", "/1:1:x/0", "/2"]);
+    assert_eq!(live.sites.len(), 7);
+}
+
 /// Cost law: staging one occurrence's render over n held occurrences copies at most
 /// 2·(1.45 log2 n + 2) index nodes, at 1,000 and at 8,000 occurrences, and shares
 /// every other. The seed stages by copying every entry, and the same check refuses it.
@@ -200,4 +215,51 @@ fn patch_handles_partially_empty_target_tables() {
     assert_eq!(next2.frames.copied_from(&render2.frames), 0);
     assert!(next2.made("/0/fresh"));
     assert_eq!(next2.sites.len(), 1);
+}
+
+#[test]
+fn only_a_timer_reading_the_visit_walks_the_outer_frames() {
+    let mut live = Instances::<u32>::default();
+    let outer = live.push_frame(Frame {
+        address: Some("visit".into()),
+        locals: Some(Rc::from([(0, Local::new(1))])),
+        ..Frame::default()
+    });
+    for id in 0..64 {
+        live.push_frame(Frame {
+            address: Some(format!("visit:row{id}").into()),
+            locals: Some(Rc::from([(1, Local::new(0))])),
+            outer: outer.clone(),
+            component_use: Some((id, 0, Rc::from([]))),
+            ..Frame::default()
+        });
+    }
+    let writes = LocalWrites::from([("visit".into(), BTreeMap::from([(0, 42)]))]);
+
+    let timers = |id| (id < 2).then_some((id, id == 0));
+    let values: Vec<_> = live
+        .component_uses(&writes, timers)
+        .map(|(_, _, context)| *context.owner_slot(0).unwrap().1)
+        .collect();
+    assert_eq!(values, [42, 1]);
+    let visits = &outer.0.as_ref().unwrap().pending_visits;
+    assert_eq!(visits.replace(0), 1);
+
+    // Even if every row has a gated timer, one row write concerns only that row.
+    let row = LocalWrites::from([("visit:row1".into(), BTreeMap::from([(1, 9)]))]);
+    let sum: u32 = live
+        .component_uses(&row, |_| Some(((), true)))
+        .map(|(_, _, context)| *context.owner_slot(1).unwrap().1)
+        .sum();
+    assert_eq!(sum, 9);
+    assert_eq!(visits.get(), 0);
+
+    let both = writes.into_iter().chain(row).collect();
+    let (_, _, first) = live
+        .component_uses(&both, |id| (id == 1).then_some(((), true)))
+        .next()
+        .unwrap();
+    assert_eq!(*first.owner_slot(0).unwrap().1, 42);
+    assert_eq!(*first.owner_slot(1).unwrap().1, 9);
+    assert_eq!(visits.get(), 1);
 }

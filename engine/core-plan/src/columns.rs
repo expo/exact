@@ -3,7 +3,7 @@
 //! A product names [`COLUMNS`] only when its plan sets such a property, so the table of
 //! kinds, the store, the value rules and admission's part are in no other product.
 use crate::{catalog, panels, support, support::Lower, Admission};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String};
 use exact_core::scene_delta::columns::{link, Kind, Link, Value};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
@@ -35,7 +35,7 @@ pub struct ColumnLink {
     /// where the value was of another kind and the column is unset.
     pub publish: Publish,
     /// What a name of a field's `decorationStyles` table paints.
-    #[cfg(exact_field_decorations)]
+    #[cfg(any(exact_field_decorations, feature = "field-decorations"))]
     pub decoration: fn(&Plan, &str, &str) -> Option<[u32; 5]>,
     #[cfg(exact_inline_atoms)]
     pub atoms: crate::AtomLink,
@@ -46,6 +46,9 @@ pub struct ColumnLink {
     /// An authored test ignores what only a host shows or performs.
     #[cfg(not(exact_core_product))]
     pub authored: bool,
+    /// Every node carries the `visibility` that it declares.
+    #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+    pub visibility: bool,
 }
 
 impl ColumnLink {
@@ -53,6 +56,13 @@ impl ColumnLink {
         #[cfg(not(exact_core_product))]
         return self.authored;
         #[cfg(exact_core_product)]
+        false
+    }
+
+    pub fn visibility(&self) -> bool {
+        #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+        return self.visibility;
+        #[cfg(all(exact_core_product, not(exact_canvas_visibility)))]
         false
     }
 
@@ -76,7 +86,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         line: unset_line,
         ..link(exact_num::push_js)
     },
-    #[cfg(exact_field_decorations)]
+    #[cfg(any(exact_field_decorations, feature = "field-decorations"))]
     decoration: |_, _, _| None,
     #[cfg(exact_inline_atoms)]
     atoms: crate::AtomLink::NONE,
@@ -84,6 +94,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     lenient: false,
     #[cfg(not(exact_core_product))]
     authored: false,
+    #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+    visibility: false,
     kind: if cfg!(exact_confirm_leave)
         || support::FIELD_PAINT
         || support::INLINE_ATOMS
@@ -109,7 +121,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
 
 // Validate before JSON encoding can turn a non-finite offset into null.
 // A bad record unsets just this column and leaves the editor's value intact.
-#[cfg(any(test, exact_field_decorations))]
+#[cfg(any(test, exact_field_decorations, feature = "field-decorations"))]
 fn decoration_json(record: &exact_plan::Value) -> Option<String> {
     use core::fmt::Write;
     use exact_plan::{value::quote_json, Value};
@@ -160,7 +172,7 @@ fn publish(
         Some(Value::Option(None)) => None,
         other => other,
     };
-    #[cfg(exact_field_decorations)]
+    #[cfg(any(exact_field_decorations, feature = "field-decorations"))]
     if column == crate::vocab::PropId::Decorations as u16 {
         let json = value.and_then(decoration_json);
         let paint = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
@@ -231,17 +243,21 @@ fn publish(
         });
         turn.set_style_value(id, StylePropId::LANGUAGE, language)?;
     }
-    // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
-    // Without the start edges, its place beside the button would limit its width.
+    // A box takes the popover's own layout kind, at mount where the plan holds the value and here
+    // where it is computed. Text keeps its kind and leaves the flow. Without the start edges, its
+    // place beside the button would limit its width.
     if cfg!(any(
         not(exact_core_product),
         exact_text_popover,
         exact_popovers,
         target_os = "linux"
     )) && column == crate::vocab::PropId::Popover as u16
-        && turn.is_text(id)
     {
-        leave_flow(turn, id, value.is_some())?;
+        if turn.is_text(id) {
+            leave_flow(turn, id, value.is_some())?;
+        } else {
+            turn.popover_present(id, value.is_some())?;
+        }
     }
     if exact_core::layout_seam::SIZING_TITLES
         && column == crate::vocab::PropId::TextReservation as u16
@@ -262,7 +278,7 @@ fn publish(
     }
     if column == crate::vocab::PropId::ViewBox as u16 {
         let size = if ok {
-            value.and_then(Value::as_str).and_then(parse_view_box)
+            value.and_then(Value::as_str).and_then(view_box_size)
         } else {
             None
         };
@@ -328,24 +344,12 @@ fn leave_flow(
     Ok(())
 }
 
-fn parse_view_box(text: &str) -> Option<(f32, f32)> {
-    let mut parts = [0.0f32; 4];
-    let mut count = 0usize;
-    for chunk in text.split(|c: char| c.is_ascii_whitespace() || c == ',') {
-        if chunk.is_empty() {
-            continue;
-        }
-        if count >= 4 {
-            return None;
-        }
-        let n = chunk.parse::<f32>().ok()?;
-        if !n.is_finite() {
-            return None;
-        }
-        parts[count] = n;
-        count += 1;
-    }
-    (count == 4 && parts[2] > 0.0 && parts[3] > 0.0).then_some((parts[2], parts[3]))
+/// The size of a `viewBox` that has an area.
+fn view_box_size(text: &str) -> Option<(f32, f32)> {
+    let numbers = exact_num::number_list(text)?.map(|n| n as f32);
+    let [_, _, width, height] = numbers;
+    (width > 0.0 && height > 0.0 && numbers.into_iter().all(f32::is_finite))
+        .then_some((width, height))
 }
 
 /// The journal line for a column given a value of another kind: the column is unset and
@@ -468,10 +472,10 @@ fn authored_columns(p: &Plan) -> bool {
 #[inline(always)]
 pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
     match (b.kind, columns) {
-        #[cfg(not(exact_core_product))]
-        (BindingKind::Style, Some(c)) if c.authored && crate::visibility::declaration(b) => {
-            Some(crate::authored::VISIBILITY)
-        }
+        #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+        (BindingKind::Style, Some(c)) if c.visibility && crate::visibility::declaration(b) => Some(
+            Lower::Column(crate::visibility::VISIBILITY_COLUMN, Kind::Str),
+        ),
         (BindingKind::Prop, Some(c)) => (c.kind)(b.id).map(|kind| Lower::Column(b.id, kind)),
         _ => None,
     }
@@ -480,7 +484,7 @@ pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> O
 /// A binding's lowering: its row in the admission table, else its column.
 #[inline(always)]
 pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
-    if crate::implicit_control_size(b) {
+    if !cfg!(exact_host_appkit) && crate::implicit_control_size(b) {
         return Some(Lower::Metadata);
     }
     support::binding(b.kind, b.id).or_else(|| match b.kind {
@@ -491,23 +495,21 @@ pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> 
     })
 }
 
-fn admit(p: &Plan, a: &mut Admission) {
+fn admit_carried(a: &mut Admission) {
     let carried = |key: &String| {
         let name = key.strip_prefix("prop.")?;
         let row = catalog::PROPS.iter().find(|row| row.1 == name)?;
         support::carried(row.0)
     };
-    let held: Vec<String> = (a.missing.keys())
-        .filter(|key| carried(key).is_some())
-        .cloned()
-        .collect();
-    for key in held {
-        a.missing.remove(&key);
-    }
+    a.missing.retain(|key, _| carried(key).is_none());
+}
+
+fn admit(p: &Plan, a: &mut Admission) {
+    admit_carried(a);
     // A panel is refused only beside a carried property: a plan that sets none is
     // admitted as it was before the columns, whichever links admission is run with.
     let panels = if authored_columns(p) {
-        panels::deferred(p)
+        panels::sites::<false>(p).count()
     } else {
         0
     };
@@ -527,6 +529,36 @@ impl ColumnLink {
     pub const fn with_status_items(self) -> Self {
         Self {
             publish: publish_status,
+            ..self
+        }
+    }
+
+    /// This link for a host that hides any element by its `visibility`.
+    #[cfg(not(exact_core_no_std))]
+    pub const fn with_canvas_visibility(self) -> Self {
+        Self {
+            state: |properties| {
+                let mut result = state(properties);
+                let Some(set) = properties.carried() else {
+                    return result;
+                };
+                let Some(Value::Str(word)) = set.get(crate::visibility::VISIBILITY_COLUMN) else {
+                    return result;
+                };
+                // The canvas skips a covered subtree after layout.
+                if word.with_str(crate::visibility::word) == Some(false) {
+                    result.authored.0 |= exact_scene::state::DISPLAYNONE;
+                }
+                result
+            },
+            ..self.with_visibility()
+        }
+    }
+
+    pub const fn with_visibility(self) -> Self {
+        Self {
+            #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+            visibility: true,
             ..self
         }
     }
@@ -555,10 +587,13 @@ fn publish_status(
 /// carries, since the panel link is what would run it.
 #[inline]
 fn admit_tabbed(p: &Plan, a: &mut Admission) {
-    (COLUMNS.admit)(p, a);
+    admit_carried(a);
+    let (literals, unwrapped) = crate::tabs::panel_counts(p);
+    if literals > 0 && authored_columns(p) {
+        a.count_str("navigation.tab-panel", literals, true);
+    }
     a.missing.remove("navigation.tab-panel");
-    let unwrapped = crate::tabs::unwrapped_panels(p);
-    a.count("navigation.tab-panel-role".into(), unwrapped, false);
+    a.count_str("navigation.tab-panel-role", unwrapped, false);
 }
 
 #[cfg(test)]

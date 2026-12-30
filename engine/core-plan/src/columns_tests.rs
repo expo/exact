@@ -281,3 +281,87 @@ fn a_status_button_takes_no_room_only_where_the_host_shows_it_elsewhere() {
         ((20 + 8) * 64, true)
     );
 }
+
+#[test]
+fn tabbed_admission_releases_carried_keys_in_place() {
+    let plan =
+        contract::compile("component App\n  view\n    text \"Status\" aria-busy=true\n").unwrap();
+    let mut report = Admission::default();
+    report.count_str("prop.accessibilityBusy", 1, false);
+    report.count_str("other", 2, false);
+    let allocations =
+        crate::state::work_tests::allocations(|| (TAB_COLUMNS.admit)(&plan, &mut report));
+    assert_eq!(report.missing.len(), 1);
+    assert_eq!(report.missing["other"], 2);
+    assert_eq!(report.used["prop.accessibilityBusy"], 1);
+    assert_eq!(allocations, 0);
+}
+
+#[test]
+fn a_tab_panel_holds_nothing_or_one_arm_and_its_last_role_counts() {
+    use crate::vocab::{NodeType, PropId};
+    use exact_plan::{asm::Asm, builder::PlanBuilder, RegionKind, TypeKind, Value};
+    // Whether each panel is written as a literal, and how many refusals it causes.
+    let counts = |roles: &[&str], derived: bool, arms: &[bool], child: bool| {
+        let mut b = PlanBuilder::new(1, 1);
+        let word = b.constant(&Value::str("k"));
+        let bools = [false, true].map(|on| b.constant(&Value::Bool(on)));
+        let prop = |id: PropId, expr| BindingsRow {
+            kind: BindingKind::Prop,
+            id: id as u16,
+            written: true,
+            expr,
+        };
+        let root = [
+            prop(PropId::NavigationKey, word),
+            prop(PropId::NavigationBack, word),
+            prop(PropId::AccessibilityBusy, bools[1]),
+        ];
+        let view = NodeType::View as u8;
+        let root = b.node(view, None, None, 0, &root, &[], None);
+        let string = b.primitive(TypeKind::String);
+        let mut bindings = Vec::new();
+        for role in roles {
+            let mut expr = b.constant(&Value::str(role));
+            if derived {
+                let mut read = Asm::new();
+                read.load_derive(b.derive("role", string, expr));
+                expr = b.code(read);
+            }
+            bindings.push(prop(PropId::AccessibilityRole, expr));
+        }
+        let panel = b.node(view, Some(root), None, 0, &bindings, &[], None);
+        for (order, &on) in arms.iter().enumerate() {
+            let on = bools[usize::from(on)];
+            b.region(
+                RegionKind::When,
+                Some(panel),
+                None,
+                order as u32,
+                on,
+                bools[1],
+                2,
+            );
+        }
+        if child {
+            b.node(view, Some(panel), None, arms.len() as u32, &[], &[], None);
+        }
+        let mut report = Admission::default();
+        (TAB_COLUMNS.admit)(&b.finish().unwrap(), &mut report);
+        let get = |counts: &crate::Counts, key| counts.get(key).copied().unwrap_or(0);
+        (
+            get(&report.used, "navigation.tab-panel"),
+            get(&report.missing, "navigation.tab-panel-role"),
+        )
+    };
+    let panel = &["tabpanel"];
+    assert_eq!(counts(panel, false, &[], false), (1, 0));
+    assert_eq!(counts(panel, false, &[true], false), (1, 0));
+    assert_eq!(counts(panel, false, &[false], false), (1, 1));
+    assert_eq!(counts(panel, false, &[true, true], false), (1, 1));
+    assert_eq!(counts(panel, false, &[], true), (1, 1));
+    assert_eq!(counts(panel, false, &[true], true), (1, 1));
+    assert_eq!(counts(panel, true, &[], true), (0, 1));
+    assert_eq!(counts(&["tab", "tabpanel"], false, &[], true), (1, 1));
+    assert_eq!(counts(&["tabpanel", "tab"], false, &[], true), (0, 0));
+}

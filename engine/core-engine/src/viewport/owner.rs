@@ -144,7 +144,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Whether an action can ask at any time what a scroller shows, so that the host reports
     /// each movement.
     pub(crate) fn reads_offsets(&self) -> bool {
-        self.reads_scroll_metrics() || self.reads_points()
+        self.reads_scroll_metrics() || self.reads_places()
+    }
+
+    /// Whether an action can ask where an element is in the window, of a host that says what
+    /// it moves itself, or what is under a point.
+    pub fn reads_places(&self) -> bool {
+        cfg!(feature = "placed-boxes") && self.admitted.used().contains_key("stdlib.frame")
+            || self.reads_points()
     }
 
     /// Whether an action can ask what is under a point, or under the pointer.
@@ -529,6 +536,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::StaleGeneration;
         };
         let snapshot = self.view.scene.snapshot();
+        #[cfg(all(exact_native, exact_native_slots))]
+        if snapshot
+            .parent(owner.node)
+            .and_then(|p| snapshot.item(p))
+            .is_some_and(|p| p.node.kind == exact_scene::Kind::NativeView as u32)
+        {
+            let epoch = reader.epoch();
+            if let Err(error) = session.offer_slot(slot, next.map(|block| block.size.width)) {
+                self.explain_measure(ActionError::Core(error));
+                return Verdict::CommitRefused;
+            }
+            return if session.reader().epoch() != epoch {
+                self.view.status.changed(false);
+                Verdict::Accepted
+            } else {
+                Verdict::Idle
+            };
+        }
         let mounted = row
             .properties
             .string(exact_core::scene_delta::StringProperty::NavigationKey)
@@ -540,8 +565,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .is_some_and(|(row, _)| matches!(row.kind, 1 | 3));
         #[cfg(not(exact_native))]
         let dialog = false;
+        #[cfg(all(exact_native, any(not(exact_core_product), exact_sidebar_content)))]
+        let sidebar = snapshot
+            .row::<exact_scene::TabBarItem>(owner.node)
+            .is_some_and(|(item, _)| matches!(item.flags, 1024 | 2048 | 4096));
+        #[cfg(not(all(exact_native, any(not(exact_core_product), exact_sidebar_content))))]
+        let sidebar = false;
         #[cfg(exact_native)]
         let mounted = mounted
+            || sidebar
             || dialog
             || (next.is_none() && session.has_content_owner(slot))
             || crate::carried::controller_child(snapshot, owner.node);
@@ -573,14 +605,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_native))]
         let binding = (None, None);
         drop(snapshot);
-        let changed =
-            match session.update_owner(slot, next, modal_route, resize_content, binding, dialog) {
-                Ok(changed) => changed,
-                Err(error) => {
-                    self.explain_measure(ActionError::Core(error));
-                    return Verdict::CommitRefused;
-                }
-            };
+        let changed = match session.update_owner(
+            slot,
+            next,
+            modal_route,
+            resize_content,
+            binding,
+            dialog,
+            sidebar,
+        ) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.explain_measure(ActionError::Core(error));
+                return Verdict::CommitRefused;
+            }
+        };
         let chain_changed = session.reads_native_chain() && session.set_native_chain(slot, chain);
         if chain_changed
             || (changed && (session.reader().epoch() != epoch || session.reads_geometry()))

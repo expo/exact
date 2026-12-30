@@ -126,7 +126,7 @@ fn a_host_that_cannot_say_how_a_share_ended_refuses_the_send() {
 /// built-in one says which declaration does so.
 #[test]
 fn a_send_beside_an_own_share_names_the_file_that_declares_it() {
-    let app = crate::diagnostics::App::new("share-own");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"com.example.share","name":"Share"},"packages":["local/post"]}"#,
@@ -283,4 +283,83 @@ fn a_host_that_picks_its_own_preview_refuses_another_where_it_can_run() {
         let runs = format!("page.platform == \"{host}\"");
         assert_eq!(refused(&guarded(&runs), host).len(), 1, "{host}");
     }
+}
+
+#[test]
+fn share_template_is_a_sized_apple_picture() {
+    let source = r##"component Results:
+  state count = 12
+  action send:
+    share(title="Today", files=["#report"])
+  view:
+    column:
+      template id="report" width=360 scale=2:
+        text `${count} completed`
+      button "Share" press=send
+"##;
+    let path = Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    contract::check_plan_target(&plan, "ios", Some(&map), path).unwrap();
+    contract::check_plan_target(&plan, "macos", Some(&map), path).unwrap();
+    for host in ["web", "android", "windows", "linux"] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.span.line == 7
+                && e.message.contains("template")
+                && e.message.contains("column")),
+            "{host}: {errors:?}"
+        );
+    }
+    contract::compile(&source.replace("width=360", "width=8192")).unwrap();
+    for (old, new) in [
+        ("width=360 scale=2", "width=8192 scale=3"),
+        ("width=360", ""),
+        ("width=360", "width=0"),
+        ("scale=2", "scale=4"),
+        ("scale=2", "scale=count"),
+        ("scale=2", "height=20"),
+    ] {
+        let error = contract::compile(&source.replace(old, new)).unwrap_err();
+        assert_eq!(error.id, "lower-attr-value", "{error}");
+    }
+}
+
+#[test]
+fn only_a_reachable_template_needs_an_apple_host() {
+    let path = Path::new("app.contract");
+    let source = r##"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if page.platform == "ios":
+      share(text="Today", preview="#report")
+  view:
+    column:
+      if page.platform == "ios":
+        template id="report" width=360:
+          text "Today"
+      button "Share" press=send
+"##;
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    for host in ["macos", "web", "ios"] {
+        session
+            .check_target(path, Some(host), &mut Default::default())
+            .unwrap();
+    }
+
+    let unused = r#"component App:
+  view:
+    Report(on=false)
+component Report(on: bool):
+  view:
+    column:
+      if on:
+        template id="report" width=360:
+          text "Today"
+      text "Visible"
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, unused).unwrap();
+    assert!(map.unpruned().is_some());
+    contract::check_plan_target(&plan, "web", Some(&map), path).unwrap();
 }

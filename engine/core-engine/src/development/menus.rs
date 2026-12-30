@@ -187,13 +187,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let Some(Value::Str(word)) = set.as_ref().and_then(|set| set.get(COLUMN)) else {
                 return false;
             };
-            // Any other word leaves the style unset, so the element inherits.
-            let own = word.with_str(|word| match word.trim() {
-                "hidden" | "collapse" => Some(true),
-                "visible" | "initial" => Some(false),
-                _ => None,
-            });
-            hidden = own == Some(true);
+            let own = word.with_str(exact_core_plan::visibility::word);
+            hidden = own == Some(false);
             own.is_some()
         });
         hidden
@@ -320,7 +315,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let any = !commands.is_empty();
         for (name, args) in commands {
             let args = match args.as_slice() {
-                [Data::Record(_), ids @ ..] => ids,
+                [Data::Record(_), ids @ ..] | [Data::Number(_), Data::Number(_), ids @ ..] => ids,
                 ids => ids,
             };
             let targets = self.command_targets();

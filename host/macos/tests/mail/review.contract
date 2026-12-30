@@ -1,0 +1,33 @@
+routes nav:
+  library "/" Library:
+    review "/review" fullscreen Review
+    page "/page" Review
+
+component App:
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow viewport-fit="cover" width="100%" height="100%":
+      column height="env(safe-area-inset-top)" testId="top"
+      outlet
+
+component Library:
+  action review:
+    nav = push(nav, "/review")
+  view:
+    column navigationBar="auto":
+      header:
+        h2 "Library"
+        button "Review" press=review testId="review"
+      link "Pick a book" href="/" target="other"
+      link "Open in stack" href="/page" testId="page"
+      list virtualized=true listStyle="none" height=200 estimated-item-height=40:
+        for i in range(10) key=i:
+          text `Book ${i}` height=40
+
+component Review:
+  action done:
+    nav = back(nav)
+  view:
+    column navigationBar="none" position="absolute" inset=0:
+      button "Done" press=done testId="done"

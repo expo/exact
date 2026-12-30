@@ -64,7 +64,34 @@ pub fn placement_seeds(read: impl Fn(&str) -> String) -> Vec<(&'static str, Seed
             "resized sidebar",
         ),
     ];
+    let range = "PopoverRange.swift";
+    let fragments = read(range);
+    let ranges = [
+        (
+            "fieldEdit",
+            fragments.replace(
+                ": UITextField.textDidChangeNotification",
+                ": UITextView.textDidChangeNotification",
+            ),
+            "edit moved field",
+        ),
+        (
+            "editor",
+            fragments.replace("local.intersection(view.bounds)", "view.bounds"),
+            "second occurrence",
+        ),
+        (
+            "first",
+            fragments
+                .replace("offset: start)", "offset: 2)")
+                .replace("offset: end)", "offset: 4)")
+                .replace("== start,", "== 2,")
+                .replace("== end,", "== 4,"),
+            "second occurrence",
+        ),
+    ];
     sides
+        .chain(ranges.into_iter().map(|seed| (range, seed)))
         .chain(boxes.map(|seed| (named, seed)))
         .chain(rects.into_iter().map(|seed| (file, seed)))
         .collect()

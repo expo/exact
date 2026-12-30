@@ -34,6 +34,13 @@ fn seeded_haptic_admission_requires_a_cue_source_and_valid_resource() {
     config["data"] = json!(["count"]);
     fs::write(app.join("app.json"), config.to_string()).unwrap();
     let check = |plan: &exact_plan::Plan| crate::admit_ios_plan(plan, app, false);
+    let source = app.join("app.contract");
+    let preflight = || crate::build::resident::Resident::preflight("harvest", app);
+    fs::write(&source, "component App:\n  view:\n    text \"Silent\"\n").unwrap();
+    assert!(preflight()
+        .unwrap_err()
+        .to_string()
+        .contains("apple.haptics"));
     for text in [
         r#"box gesture="tap(taps=2)""#,
         r#"box gesture="swipe(left, haptic=none)""#,
@@ -51,11 +58,8 @@ fn seeded_haptic_admission_requires_a_cue_source_and_valid_resource() {
     }
     // A manifest that names a cue stays valid while no control calls its action.
     check(&contract::compile(&PLAY.replace(" press=play", "")).unwrap()).unwrap();
-    let source = app.join("app.contract");
-    let preflight = || crate::build::resident::Resident::preflight("harvest", app);
-    for standalone in [
-        "component App:\n  state show = true\n  view:\n    column data-count=(show ? 1 : 2) gesture=\"detents(translate, 0, 300)\"\n      text \"Sheet\"\n",
-        r#"component App
+    let detents = "component App:\n  state show = true\n  view:\n    column data-count=(show ? 1 : 2) gesture=\"detents(translate, 0, 300)\"\n      text \"Sheet\"\n";
+    let reorder = r#"component App
   state rows = ["a", "b"]
   action moved(item: string, before: option<string>)
     rows = rows
@@ -64,18 +68,21 @@ fn seeded_haptic_admission_requires_a_cue_source_and_valid_resource() {
       for n in rows key=n
         column reorderFor="items" height=40
           text n
-"#,
-    ] {
-        fs::write(&source, standalone).unwrap();
+"#;
+    for (body, resident) in [(detents, false), (reorder, true)] {
+        fs::write(&source, body).unwrap();
         let (plan, map) = contract::compile_path_mapped(&source).unwrap();
         check(&plan).unwrap();
+        let admit = || super::super::resident::admit(&plan, &map, app, app, None, false);
+        if resident {
+            preflight().unwrap();
+            admit().unwrap();
+            continue;
+        }
         let guidance = "build simulator core";
         let error = preflight().unwrap_err().to_string();
         assert!(error.contains(guidance), "{error}");
-        let error = super::super::resident::admit(&plan, &map, app, app, None, false)
-            .err()
-            .unwrap()
-            .to_string();
+        let error = admit().err().unwrap().to_string();
         assert!(error.contains(guidance), "{error}");
     }
     fs::write(&source, PLAY).unwrap();

@@ -12,6 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "native_bar_identifiers/first_tab.rs"]
+mod first_tab;
 #[path = "native_bar_identifiers/holds.rs"]
 mod holds;
 #[path = "native_bar_identifiers/menus.rs"]
@@ -403,6 +405,7 @@ fn bar_identifiers() -> (Probe, Probe) {
         &root.join("apple/tabs/SeparateTab.swift"),
         &root.join("apple/title/BackTitle.swift"),
         &root.join("apple/swift/ContextClick.swift"),
+        &root.join("apple/pointer/TouchFacts.swift"),
         &root.join("apple/tool/tests/navigation/BarStandIns.swift"),
         &root.join("apple/tool/tests/navigation/BarIdentifiers.swift"),
     ];
@@ -433,6 +436,12 @@ fn bar_identifiers() -> (Probe, Probe) {
         &["NAVIGATION", "NAV_CHROME", "BACK_GUARDS", "NATIVE_HINTS", "TEST_IDENTIFIERS"],
         success,
         &[
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "layoutTabBarHostHook(self)",
+                replacement: "if !$active { layoutTabBarHostHook(self) }",
+                failure: "Back left the toolbar under the tabs",
+            },
             Mutation {
                 file: "Chrome.swift",
                 anchor: "if buttons[item.id] == item { continue }",
@@ -661,8 +670,8 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "TabBarHost.swift",
-                anchor: "let preview = preview(of: source, in: source)",
-                replacement: "!$active, let preview = preview(of: source, in: source)",
+                anchor: "return preview(of: source, in: source)",
+                replacement: "return $active ? nil : preview(of: source, in: source)",
                 failure: "the visible tab needs one preview during the handoff",
             },
             Mutation {

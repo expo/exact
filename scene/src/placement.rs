@@ -1,33 +1,98 @@
+use crate::{PaintOrder, Side};
 use std::collections::BTreeMap;
 
 type Frames = BTreeMap<String, [f64; 4]>;
 
+/// What places a box in the window.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stand {
+    /// Its parent, with its scroll and its transform.
+    Parent,
+    /// The layout alone. No scroll or transform around a box in the top layer moves it.
+    Layout,
+    /// The host, which shows its top left corner at this point of the window.
+    Host([f64; 2]),
+}
+
+/// What the engine knows of a mounted node beside its scene rows.
+pub struct Mounted<K> {
+    pub key: K,
+    pub parent: Option<K>,
+    pub name: Option<String>,
+    /// How far the content has scrolled.
+    pub travel: [f64; 2],
+    pub stand: Stand,
+    /// The transform of the box, for a host that has no row of it.
+    #[cfg(not(any(exact_native, exact_core_product)))]
+    pub pose: Option<[f64; 6]>,
+}
+
+impl PaintOrder {
+    /// Whether the box stays in place while the box that draws it scrolls.
+    pub fn pinned(&self) -> bool {
+        self.policy & 2 != 0
+    }
+}
+
 impl crate::Tables {
-    /// Project layout and transformed frames in scene order. The engine supplies the
-    /// live slot, parent, authored name and scroll travel for each mounted node.
-    pub fn action_frames<K: Copy + Ord>(
+    /// Project layout and transformed frames in scene order. `page` is how far the window has
+    /// scrolled the roots. Without `LAYERS`, every box stands in its parent.
+    pub fn action_frames<const LAYERS: bool, K: Copy + Eq>(
         &self,
-        mut read: impl FnMut(&crate::Node) -> Option<(K, Option<K>, Option<String>, [f64; 2])>,
+        page: [f64; 2],
+        mut read: impl FnMut(&crate::Node) -> Option<Mounted<K>>,
     ) -> (Frames, Frames) {
-        let mut origins = BTreeMap::new();
-        let mut placements = BTreeMap::new();
+        struct Parent<K> {
+            last: u32,
+            key: K,
+            origin: [f64; 2],
+            flat: [f64; 2],
+            map: Option<Placement>,
+        }
+        let mut parents: Vec<Parent<K>> = Vec::new();
         let mut layout = Frames::new();
         let mut transformed = Frames::new();
         for item in &self.items {
             let node = &item.node;
-            let Some((key, parent, name, [across, down])) = read(node) else {
+            // Items are in preorder. Retire each parent as we enter its last child,
+            // even when that child has since unmounted and the read fails.
+            let done = parents.pop_if(|p| p.last == node.node);
+            let Some(mounted) = read(node) else {
                 continue;
             };
+            let Mounted { key, parent, name, travel: [across, down], mut stand, .. } = mounted;
             let name = name.filter(|id| !id.is_empty());
             // Only a named node has a frame, and only a parent places others.
             if name.is_none() && item.children.is_empty() {
                 continue;
             }
-            let [px, py] = parent.and_then(|p| origins.get(&p).copied()).unwrap_or_default();
+            let above = done.as_ref().or_else(|| parents.last()).filter(|p| Some(p.key) == parent);
+            let [mut px, mut py] = above.map_or([-page[0], -page[1]], |p| p.origin);
+            let mut ancestor = above.and_then(|p| p.map);
+            let flat = above.map_or([0.; 2], |p| p.flat);
             let [dx, dy, width, height] = [node.x, node.y, node.width, node.height].map(f64::from);
+            if LAYERS {
+                let order = PaintOrder::of(&self.sides).get(&u64::from(node.node));
+                if stand == Stand::Parent && order.is_some_and(|(row, _)| row.pinned()) {
+                    stand = Stand::Layout;
+                }
+                if stand != Stand::Parent {
+                    ancestor = None;
+                    [px, py] = flat;
+                }
+                if let Stand::Host([x, y]) = stand {
+                    [px, py] = [x - dx, y - dy];
+                }
+            }
             let (x, y) = (px + dx, py + dy);
-            let ancestor = parent.and_then(|p| placements.get(&p).copied());
-            let placement = self.sides.placement(ancestor, node, [x, y]);
+            let mut placement = match stand {
+                Stand::Host(at) => self.sides.shown(node, at),
+                _ => self.sides.placement(ancestor, node, [x, y]),
+            };
+            #[cfg(not(any(exact_native, exact_core_product)))]
+            if let Some(pose) = mounted.pose.filter(|_| !matches!(stand, Stand::Host(_))) {
+                placement.get_or_insert_with(|| Placement::at(x, y)).pose(pose);
+            }
             if let Some(id) = name {
                 let rect = [x, y, width, height];
                 match placement.map(|map| map.frame(width, height)) {
@@ -41,10 +106,17 @@ impl crate::Tables {
                 layout.insert(id, rect);
             }
             // Only descendants travel with the document, in the port's own axes.
-            origins.insert(key, [x - across, y - down]);
-            if let Some(mut map) = placement {
-                map.shift(-across, -down);
-                placements.insert(key, map);
+            if let Some(&last) = item.children.last() {
+                if let Some(map) = &mut placement {
+                    map.shift(-across, -down);
+                }
+                parents.push(Parent {
+                    last,
+                    key,
+                    origin: [x - across, y - down],
+                    flat: [flat[0] + dx, flat[1] + dy],
+                    map: placement,
+                });
             }
         }
         (layout, transformed)
@@ -141,6 +213,14 @@ impl Placement {
         self.origin[1] += dy;
     }
 
+    /// Apply an affine `[a, b, c, d, x, y]` in the axes of this placement.
+    #[cfg(not(any(exact_native, exact_core_product)))]
+    pub(crate) fn pose(&mut self, [a, b, c, d, x, y]: [f64; 6]) {
+        self.shift(x, y);
+        let ([a, b], [c, d]) = (self.vector(a, b), self.vector(c, d));
+        self.axes = [a, b, c, d];
+    }
+
     #[cfg(exact_native)]
     fn transform(&mut self, row: &crate::Transform, width: f64, height: f64) {
         let tx = f64::from(row.tx) + f64::from(row.tx_pct) * 0.01 * width;
@@ -184,6 +264,22 @@ impl Placement {
 }
 
 impl crate::Sides {
+    /// The turn and scale of a layer whose top left corner the host shows at a point. The host
+    /// leaves out its `translate`.
+    pub(crate) fn shown(&self, _node: &crate::Node, _at: [f64; 2]) -> Option<Placement> {
+        #[cfg(exact_native)]
+        if let Some((row, _)) = self.transforms.get(&u64::from(_node.node)) {
+            if row.angle != 0. || [row.scale, row.scale_y] != [1.; 2] {
+                let row =
+                    crate::Transform { tx: 0., ty: 0., tx_pct: 0., ty_pct: 0., ..row.clone() };
+                let mut map = Placement::at(_at[0], _at[1]);
+                map.transform(&row, _node.width.into(), _node.height.into());
+                return Some(map);
+            }
+        }
+        None
+    }
+
     /// Compose a mounted node with its parent's transformed axes. The caller
     /// supplies the layout origin, including scroll travel up to this node.
     pub fn placement(

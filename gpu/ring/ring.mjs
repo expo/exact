@@ -460,17 +460,20 @@ export class RingDevice {
   #insert(table,kind,index,entry) {
     let entries=table.get(kind);if(!entries)table.set(kind,entries=new Map());entries.set(index,entry);
   }
-  #scan(input) {
+  #scan(input,work) {
     const r=new FrameReader(input),count=r.length();
     if(count>(r.end-r.at)/4)fail('command length');
     const overlay=new Map(),frame={commands:new Array(count),offsets:new Uint32Array(count),reader:r,overlay};
+    if(work)work.frame=frame; // A refusal reads the command it stopped at.
     const state={frame,run:false,pass:false,index:0,ref:(kind,index,g)=>this.#reference(kind,index,g,overlay)};
     state.check=c=>this.#checkCommand(c,state,overlay);
     for(;state.index<count;state.index++) {
-      frame.offsets[state.index]=r.at;visitCommand(r.u32(),r,state);
+      frame.failedAt=state.index;frame.offsets[state.index]=r.at;visitCommand(r.u32(),r,state);
     }
+    frame.failedAt=count;
     if(state.pass)fail('unterminated render pass');
     if(computeCommands&&state.cpass)fail('unterminated compute pass');
+    frame.failedAt=undefined;
     frame.bytes=r.blob(r.length());if(r.at!==r.end)fail('trailing bytes');return frame;
   }
   #encodedFrame(work) {
@@ -575,6 +578,11 @@ export class RingDevice {
       // same frame retires the handle but leaves its descriptor here.
       const desc=(kind,h)=>overlay.get(kind)?.get(h.index)?.desc??this.#lookup(kind,h).desc;
       if(c.bytes)this.#arena(frame,c.bytes);
+      if(c.name==='WriteBuffer') {
+        const {size,usage}=desc('Buffer',c.buffer),offset=number(c.offset),length=c.bytes.length;
+        if(offset%4||length%4)fail('buffer write alignment','align offset and length to four bytes');
+        if(!(usage&2)||offset+length>number(size))fail('buffer usage or bounds','declare COPY_DST and write inside the buffer');
+      }
       if(c.name==='CreateShaderModule')this.#arena(frame,c.source);
       if(computeCommands&&(c.name==='CopyBlocks'||c.name==='CopyBlockRegion'))blockCopy(c,desc('Buffer',c.source),desc('Texture',c.target));
       if(computeCommands&&c.name==='CreateBindGroupLayout'&&!extendedStorage(this.#raw)&&
@@ -652,7 +660,7 @@ export class RingDevice {
       const refusal=this.#validator?.prepare(bytes,id);
       if(refusal){this.#reply(id,{name:'Refused',refusal});work.done=true;this.#recycle(work);return;}
       work.objects=staged;work.ready=false;
-      const frame=work.frame=work.encoded?this.#encodedFrame(work):this.#scan(bytes);
+      const frame=work.encoded?work.frame=this.#encodedFrame(work):this.#scan(bytes,work);
       if(work.encoded) {
         work.resume=frame.plan?.run??this.#commands(frame,id,staged,work);
         work.previous=frame.plan===this.#plan?this.#previous:this.#plan;
@@ -843,7 +851,7 @@ export class RingDevice {
       case 'CreateTextureView':{const t=this.#lookup('Texture',c.texture,staged);return t.value.createView(t.desc.layers?{dimension:t.desc.usage&64?'3d':'2d-array'}:undefined);}
       case 'CreateSampler':return this.#raw.createSampler({addressModeU:choice(d.address),addressModeV:choice(d.address),addressModeW:choice(d.address),magFilter:choice(d.mag),minFilter:choice(d.min),mipmapFilter:choice(d.mipmap),compare:d.compare?choice(d.compare):undefined});
       case 'CreateAnisotropicSampler':return this.#raw.createSampler({addressModeU:choice(d.address),addressModeV:choice(d.address),addressModeW:choice(d.address),magFilter:choice(d.mag),minFilter:choice(d.min),mipmapFilter:choice(d.mipmap),compare:d.compare?choice(d.compare):undefined,maxAnisotropy:c.anisotropy});
-      case 'CreateShaderModule':return this.#raw.createShaderModule({code:text(c.source)});
+      case 'CreateShaderModule':return this.#raw.createShaderModule({code:text(c.source)/* EARLY */.replace(/@\s*early_depth_test\s*\(\s*(force|(less|greater)_equal|unchanged)\s*\)/g,m=>m.replace(/\S/g,' '))/* EARLY_END */});
       case 'CreateBindGroupLayout':return this.#raw.createBindGroupLayout({entries:c.entries.map(e=>{
         const b={binding:e.binding,visibility:e.visibility.name==='VertexFragment'?3:e.visibility.name==='Vertex'?1:e.visibility.name==='Fragment'?2:computeCommands&&e.visibility.name==='Compute'?4:fail('binding visibility')};
         switch(e.kind.name){
@@ -907,7 +915,6 @@ export class RingDevice {
         case 'WriteBuffer':{
           // Queue writes precede submitted copies; preserve command order at each write.
           flush();const target=c.resolved??=get('Buffer',c.buffer),offset=number(c.offset),bytes=this.#arena(frame,c.bytes);
-          if(offset%4||bytes.length%4||offset>target.size||bytes.length>target.size-offset)fail('buffer range');
           let slots=bytes.length>=262144&&bytes.length<8388608?this.#uploads.get(target):null;
           if(!slots&&target.size>=8388608&&bytes.length>=262144&&bytes.length<8388608){
             this.#uploadPool(target,bytes.length);slots=this.#uploads.get(target);

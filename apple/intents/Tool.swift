@@ -13,16 +13,6 @@ private enum ToolFailure: LocalizedError {
   }
 }
 
-@MainActor private func toolHost() -> SessionView? {
-  let screens = UIApplication.shared.connectedScenes.compactMap {
-    ($0.delegate as? SceneDelegate)?.window?.rootViewController as? ScreenController
-  }
-  guard screens.count == 1, let host = screens.first?.soleSession, host.session != nil else {
-    return nil
-  }
-  return host
-}
-
 private struct ToolArguments {
   var bytes = Data()
 
@@ -63,23 +53,24 @@ extension ForegroundContinuableIntent {
   )
     async throws -> (Double, Bool)
   {
-    if toolHost() == nil {
+    try Task.checkCancellation()
+    if wakeSession(start: true)?.session == nil {
       if #available(iOS 26.0, *) {
         try await continueInForeground(alwaysConfirm: false)
       } else {
         try await requestToContinueInForeground()
       }
+      let deadline = ContinuousClock.now + .seconds(10)
+      while wakeSession()?.session == nil && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      try Task.checkCancellation()
     }
-    let deadline = ContinuousClock.now + .seconds(10)
-    while toolHost() == nil && ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(50))
-    }
-    try Task.checkCancellation()
-    guard let host = toolHost() else { throw ToolFailure.unavailable }
-    // Queue behind the window's posted input turns and keep the call bound to this window.
+    guard let host = wakeSession() else { throw ToolFailure.unavailable }
+    // Queue behind posted input turns and keep the call bound to this session.
     return try await withCheckedThrowingContinuation { reply in
       DispatchQueue.main.async { [weak host] in
-        guard let host, host === toolHost(), let session = host.session else {
+        guard let host, host === wakeSession(), let session = host.session else {
           return reply.resume(throwing: ToolFailure.unavailable)
         }
         var value = 0.0
@@ -94,7 +85,11 @@ extension ForegroundContinuableIntent {
         case 2: return reply.resume(throwing: ToolFailure.missingEntity)
         default: return reply.resume(throwing: ToolFailure.invalid)
         }
-        host.take()
+        if host.window != nil {
+          host.take()
+        } else {
+          finishWindowlessTurn(host)
+        }
         reply.resume(returning: (value, failed))
       }
     }

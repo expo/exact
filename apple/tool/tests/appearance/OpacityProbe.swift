@@ -23,6 +23,10 @@ func applyTextAreaGate(_: SessionView, _: UIView, enabled: Bool, node: ExactScen
 
 private final class Photo: UIView {}
 
+@MainActor func stopLabel(_ layer: CALayer) {
+  layer.removeAnimation(forKey: "flight")
+}
+
 @MainActor func applyGestureTransform(_ row: ExactSceneTransform, in host: SessionView) -> Bool {
   host.views[row.node] is Photo
 }
@@ -402,6 +406,9 @@ struct OpacityProbe {
     }
     check(photo.layer.transform.m41 == 25, "a second presenter moved the photo")
     check(photo.layer.animation(forKey: "exact.opacity") != nil, "the moving photo lost its fade")
+    photo.layer.add(CABasicAnimation(keyPath: "opacity"), forKey: "flight")
+    host.retireTransform(1)
+    check(photo.layer.animation(forKey: "flight") == nil, "the retired photo kept its flight")
   }
 
   static func main() {

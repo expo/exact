@@ -269,3 +269,82 @@ fn a_chosen_language_draws_the_first_frame_of_the_next_launch() {
     assert_eq!(text(&mut first).0, "Sans paramètres");
     assert_eq!(text(&mut launch()).0, "Sans paramètres");
 }
+
+#[test]
+fn forget_removes_the_preference_before_relaunch() {
+    use exact_engine_api::{Engine as _, Event};
+    let mut plan = contract::compile(
+        r#"component App:
+  state units = "C" persist
+  action toggle:
+    if units == "C":
+      units = "F"
+    else:
+      forget units
+  view:
+    button units press=toggle
+"#,
+    )
+    .unwrap();
+    plan.app_id = format!("test.settings.reset.{}", std::process::id());
+    let store = Preferences {
+        bundle: String::new(),
+    };
+    let key = Cleanup(store.key(&plan, SlotsId(0)).unwrap());
+    let launch = || {
+        let mut session = crate::Session::boot::<false>(
+            &plan.encode(),
+            1,
+            390.,
+            700.,
+            17.,
+            Box::new(crate::tests::Measured),
+        )
+        .unwrap();
+        let loaded = session.engine().unwrap();
+        loaded.engine.set_root_settings(Arc::new(Preferences {
+            bundle: String::new(),
+        }));
+        loaded.open("/").unwrap();
+        session
+    };
+    let press = |expected: &str, after: &str| {
+        let mut session = launch();
+        let frame = crate::tests::presented(&mut session);
+        assert_eq!(crate::tests::drawn(&frame), expected);
+        let node = frame
+            .nodes
+            .iter()
+            .find(|row| row.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap()
+            .node;
+        assert!(session.post(Event::Press { node }));
+        assert!(session.run(), "{}", session.error);
+        assert_eq!(
+            crate::tests::drawn(&crate::tests::presented(&mut session)),
+            after
+        );
+    };
+    press("C", "F");
+    press("F", "C");
+    assert_eq!(Preferences::read(key.0.clone()), None);
+    assert_eq!(
+        crate::tests::drawn(&crate::tests::presented(&mut launch())),
+        "C"
+    );
+}
+
+#[test]
+fn forget_removes_the_account_choice() {
+    let plan = contract::compile(
+        "component App:\n  state units = \"C\" persist\n  view:\n    text units\n",
+    )
+    .unwrap();
+    let id = SlotsId(0);
+    let store = Account(format!("test.forget.{}", std::process::id()));
+    let _cleanup = Cleanup(store.key(&plan, id));
+    store.save(&plan, id, &Value::str("F"));
+    assert_eq!(store.load(&plan, id), Some(Value::str("F")));
+    store.forget(&plan, id, &Value::str("C"));
+    assert_eq!(store.load(&plan, id), None);
+}

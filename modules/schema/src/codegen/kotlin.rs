@@ -28,7 +28,7 @@ fn kotlin_native<'a>(header: &'a dyn Fn(&str) -> String) -> Native<'a> {
         language: Language::Kotlin,
         path: kotlin_path,
         header,
-        types: emit_kotlin_types,
+        types: &emit_kotlin_types,
         slice: emit_kotlin_slice,
     }
 }

@@ -112,6 +112,7 @@ final class Snapshot {
     if roots == [2] { return [2, 21, 22] }
     return roots
   }
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let kind: UInt32 = id == 10 ? SceneKind.text.rawValue : (id == 15 ? SceneKind.field.rawValue : SceneKind.button.rawValue)
@@ -516,13 +517,13 @@ fn alert_action_deduplication_contract_seed_and_swift6_matrix() -> Result<()> {
     assert!(exact_apple_tool::selection::alerts(&plan));
     assert!(exact_apple_tool::selection::test_identifiers(&plan));
 
-    let dialogs_path = root().join("apple/swift/Dialogs.swift");
     let update_path = root().join("apple/swift/AlertUpdate.swift");
     let update_src = fs::read_to_string(&update_path).map_err(|e| e.to_string())?;
     let _ = mutated_update_seed(&update_src);
 
     #[cfg(target_os = "macos")]
     {
+        let dialogs_path = root().join("apple/swift/Dialogs.swift");
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let harness = dir.path().join("Harness.swift");
         fs::write(&harness, direct_app_harness()).map_err(|e| e.to_string())?;

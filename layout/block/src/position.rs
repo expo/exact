@@ -5,6 +5,9 @@ use crate::no_std_prelude::*;
 
 impl MeasuredBlockFrame {
     pub(super) fn position_step(&mut self, ctx: &StepContext<'_>) -> FrameStep {
+        if !OUT_OF_FLOW {
+            return FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("position"));
+        }
         if !PositionedBox::waiting(&self.extras().position) {
             let Some(e) = self.extras().pending_oof.pop_front() else {
                 self.extras().position = None;

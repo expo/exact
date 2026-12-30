@@ -1,6 +1,7 @@
 check = "cargo test -p exact-android --test orientation_requests -- --ignored --nocapture"
 hourly_seconds = 120.0
 
+exclusive = ["android-emulator"]
 unavailable_exit = 77
 
 gate = false

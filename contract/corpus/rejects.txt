@@ -234,6 +234,24 @@ component A:
     button press=set:
       text "a"
 ---
+== syntax-outlet-key
+# Every visit stays mounted, and each would take the key of the open one.
+routes nav:
+  one "/" One:
+    two "/two" Two
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component One:
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text "One"
+component Two:
+  view:
+    column:
+      text "Two"
+---
 == syntax-child-request-place
 # A read needs a whole row to own its request (LLP 1191 S4b).
 component App:
@@ -1401,6 +1419,19 @@ component A
   resource s = s(id) as shape S else blank(id)
   view
     text s.a
+---
+== type-restart-session
+routes nav:
+  home "/"
+  login "/login"
+component App:
+  action signOut:
+    restartSession(path("login"))
+  action leave:
+    signOut()
+    blur()
+  view:
+    button "Leave" press=leave
 ---
 == type-unknown-command
 # An action body's call names a host command; any other name is a no-op on every host.

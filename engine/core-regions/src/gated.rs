@@ -526,10 +526,11 @@ impl<G: Gate> Walk<'_, G> {
             let stands = self.gate.may_stand(site);
             let mut subject = None;
             if among {
-                if run.reuse(scope, position, &path, rows.len(), false, stands) {
+                let Some(parts) = run.begin(scope, position, &path, rows.len(), false, stands)
+                else {
                     continue;
-                }
-                self.enter(scope, position);
+                };
+                self.enter(parts, position);
             }
             if let Some(region) = list {
                 let sole = children.len() == 1 && matches!(at, Group::Node(_));
@@ -545,10 +546,11 @@ impl<G: Gate> Walk<'_, G> {
                 }
             }
             if split && !among {
-                if run.reuse(scope, position, &path, rows.len(), false, stands) {
+                let Some(parts) = run.begin(scope, position, &path, rows.len(), false, stands)
+                else {
                     continue;
-                }
-                self.enter(scope, position);
+                };
+                self.enter(parts, position);
             }
             // Only a condition's contents stand among the node's own children.
             let holder = self.holder;
@@ -581,9 +583,8 @@ impl<G: Gate> Walk<'_, G> {
                         let mut guard = split_rows.then(|| forest.empty_guard(i, p)).flatten();
                         let spec = &p.regions[i as usize];
                         let is_when = spec.kind == RegionKind::When;
-                        // A match can bind a new value even if it selects the same arm.
                         let forward =
-                            split && (is_when || forest.forwards(ArmsId(spec.arms.start)));
+                            split && (condition || forest.forwards(ArmsId(spec.arms.start)));
                         let watch_row = is_when.then_some(self.row_region).flatten();
                         region.visit(
                             p,
@@ -612,19 +613,27 @@ impl<G: Gate> Walk<'_, G> {
                                     }) || guard
                                         .as_mut()
                                         .is_some_and(|g| g.still_empty(p, frame, index));
-                                    if run.reuse(
+                                    let Some(_) = run.begin(
                                         frame.outer,
                                         index,
                                         &prefix,
                                         rows.len(),
                                         unchanged,
                                         stands,
-                                    ) {
+                                    ) else {
                                         return Ok(());
-                                    }
+                                    };
                                     self.first_branch = None;
                                 } else {
                                     self.first_branch.get_or_insert(branch);
+                                }
+                                if forward && spec.kind == RegionKind::Match {
+                                    let (parts, _) = frame.outer.siblings().unwrap();
+                                    parts.bind_match(
+                                        position,
+                                        frame.value,
+                                        exact_core_eval::equivalent,
+                                    );
                                 }
                                 frame.forward_siblings = forward;
                                 let at = Arm {
@@ -667,6 +676,21 @@ impl<G: Gate> Walk<'_, G> {
                     let child = call.frame.context.clone();
                     let next_slots = ScopePath::enter(&call.link);
                     call.frame.forward_siblings = split && call.can_split;
+                    if call.frame.forward_siblings {
+                        if let crate::Props::Captured(values) = &call.frame.props {
+                            if !values.is_empty() {
+                                // A handler can capture a prop without displaying it. Renew
+                                // every child when any captured argument changes.
+                                let args = Value::record(values.to_vec());
+                                let (parts, _) = call.frame.outer.siblings().unwrap();
+                                parts.bind_match(
+                                    position,
+                                    Some(&args),
+                                    exact_core_eval::equivalent,
+                                );
+                            }
+                        }
+                    }
                     let result = this.append(
                         (call.body, Cow::Owned(call.path)),
                         &mut call.frame,

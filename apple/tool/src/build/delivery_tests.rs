@@ -372,6 +372,53 @@ fn bootstrap(root_text: &str) -> serde_json::Value {
 }
 
 #[test]
+fn a_scroll_release_can_credit_the_first_safe_area_padding_in_an_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("delivery.json"),
+        bootstrap(&signed_root()).to_string(),
+    )
+    .unwrap();
+    let source = app.join("app.contract");
+    let cover = "component App:\n  view:\n    scroll height=400 viewport-fit=\"cover\":\n      text \"Today\"\n";
+    let editor =
+        "component App:\n  view:\n    scroll height=400:\n      textarea aria-label=\"Notes\"\n";
+    for (view, any, credit) in [
+        (cover, false, false),
+        (cover, true, true),
+        (editor, true, false),
+    ] {
+        fs::write(&source, view).unwrap();
+        let mut manifest = serde_json::json!({"app":{"id":"org.example.scroll","name":"Scroll"}});
+        if any {
+            manifest["host"] = serde_json::json!({"ios":{"updates":{"expressions":"any"}}});
+        }
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let build = BuildAction::LinkOwn(core_product::Own::Core);
+        let selected = prebuilt_reader_tests::Linked::of(
+            build,
+            Options::release(false),
+            &source,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let links = fs::read_to_string(selected.out.path().join("Links.swift")).unwrap();
+        for hook in [
+            "usesScrollPadding",
+            "scrollPaddingHook",
+            "refreshUnpublishedPadding",
+        ] {
+            assert_eq!(
+                links.contains(&format!("func {hook}(")),
+                credit,
+                "{hook} for {view}"
+            );
+        }
+    }
+}
+
+#[test]
 fn mac_builds_record_their_host_features_and_authors_cannot() {
     use exact_delivery::{DeliveryBootstrap, MAC_HOST, MAC_PLAN};
     let bundle = tempfile::tempdir().unwrap();
@@ -551,7 +598,7 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
     assert_eq!(assets["vectors.bin"], blob(b"shapes"));
 
     let mut args = vec!["libexact_apple_session.a".to_string()];
-    link(&mut args, false, true).unwrap();
+    link(&mut args, false, true, false).unwrap();
     assert_eq!(
         args,
         ["libexact_apple_session.a"],
@@ -986,6 +1033,43 @@ fn stage(installed: &Names, after: &exact_plan::Plan, listed: Names) -> String {
 }
 
 #[test]
+fn an_ios_update_needs_the_departure_prompt_in_the_binary() {
+    let source = include_str!("../../tests/navigation/departure/app.contract");
+    let (before, installed) =
+        drawing(&source.replace(r#" -exact-confirm-leave=(draft != "")"#, ""));
+    let (after, update) = drawing(source);
+    let needs = &update.linked_capabilities;
+    let refused = stage(&installed.linked_capabilities, &after, needs.clone());
+    assert!(refused.contains("host.ios.v1.confirm_leave"), "{refused}");
+    let error = check_ios_update(Some(&before), &after, &installed).unwrap_err();
+    assert!(error.contains("-exact-confirm-leave"), "{error}");
+    check_ios_update(Some(&before), &after, &update).unwrap();
+    assert_eq!(stage(needs, &after, needs.clone()), "staged");
+}
+
+#[test]
+fn an_ios_update_needs_the_refusal_reader_in_the_binary() {
+    let after = contract::compile(
+        r#"type Release = { refusedSeq: number }
+component App:
+  resource release = exactDelivery() as shape Release
+  view:
+    text `Refused ${release.refusedSeq}`
+"#,
+    )
+    .unwrap();
+    let needs = ios_needs(&after);
+    let mut update = signed::Fixture::new().manifest(&[]);
+    update.linked_capabilities.clear();
+    let error = check_ios_update(None, &after, &update).unwrap_err();
+    assert!(error.contains("update refusal reader"), "{error}");
+    update.linked_capabilities = needs.clone();
+    check_ios_update(None, &after, &update).unwrap();
+    assert_ne!(stage(&Names::new(), &after, needs.clone()), "staged");
+    assert_eq!(stage(&needs, &after, needs.clone()), "staged");
+}
+
+#[test]
 fn an_ios_update_keeps_the_placed_sheet_at_its_installed_route_number() {
     let source = ROUTES
         .replace(" split Home width=240 minWidth=600", "")
@@ -1149,12 +1233,16 @@ fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
 /// Names that a host reads from the app's bundle, and why an update cannot make one wrong. Add
 /// a file here only if no number of a plan picks a row in it. Otherwise a release has to bring
 /// it (`record`) or the list has to name its digest (`record_ios_needs`).
-const BUNDLED: [(&str, &str); 8] = [
+const BUNDLED: [(&str, &str); 12] = [
     ("delivery.json", "describes the installed app"),
     ("delivery-assets.json", "describes the installed app"),
     ("hello.sites", "a development build only"),
+    ("app.sites", "the Mac development control server only"),
+    ("ExactPhone.json", "pairs a development phone with the Mac"),
     ("fixtures.json", "a development build only"),
     ("share.ibc", "Info.plist names its one function"),
+    ("kind.refresh", "Mac widget extensions take no updates"),
+    ("widget.ibc", "Mac widget extensions take no updates"),
     ("ExactImages/\\(name)\\(suffix)", "an asset, by name"),
     ("name", "an asset, by name"),
     (
@@ -1325,144 +1413,8 @@ fn a_release_brings_every_file_that_a_plan_points_into() {
     }
 }
 
-#[test]
-fn an_ios_picture_update_needs_no_installed_drag_grants() {
-    let plan = |path: &str| {
-        contract::compile(&format!(
-            r#"component App:
-  view:
-    link href="/" draggable=true dataTransfer=DataTransfer(files=["{path}"], names=["A"]):
-      text "Drag"
-"#
-        ))
-        .unwrap()
-    };
-    let prior = plan("assets/a.jpg");
-    let fixture = signed::Fixture::new();
-    let bundle = tempfile::tempdir().unwrap();
-    for path in ["assets/b.png", "app:/tmp/a", "app:/data/a"] {
-        let next = plan(path);
-        let update = fixture.manifest(&[("hello.plan", &next.encode())]);
-        let result = check_ios_update(Some(&prior), &next, &update);
-        if path.starts_with("app:/data/") {
-            assert!(result.unwrap_err().contains("ExactDragReads.json"));
-        } else {
-            result.unwrap();
-            let data = bootstrap(&signed_root()).to_string().into_bytes();
-            record_ios_needs(
-                bundle.path(),
-                Some(data),
-                &next,
-                bundle.path(),
-                &contract::Manifest::default(),
-                false,
-            )
-            .unwrap();
-        }
-    }
-}
-
-#[test]
-fn an_ios_update_keeps_the_installed_drag_read_folders() {
-    check_read_update(false, false);
-}
-
-#[test]
-fn a_mac_update_keeps_the_installed_drag_read_folders() {
-    check_read_update(true, false);
-}
-
-#[test]
-fn an_update_keeps_the_share_read_folders_on_both_apple_hosts() {
-    for mac in [false, true] {
-        check_read_update(mac, true);
-    }
-}
-
-fn check_read_update(mac: bool, share: bool) {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let entry = root.join("app.contract");
-    fs::write(
-        &entry,
-        r#"component App:
-  action send:
-    share(files=["app:/data/mail/a"])
-  view:
-    link press=send href="/" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a"], names=["A"]):
-      text "Drag"
-"#,
-    )
-    .unwrap();
-    let plan = contract::compile_path(&entry).unwrap();
-    let build = |folder| {
-        let (drag, send) = if share {
-            ("mail", folder)
-        } else {
-            (folder, "mail")
-        };
-        let manifest = serde_json::json!({
-            "app": {"name":"Words", "id":"org.example.words"},
-            "grants": [format!("fs.read app:/data/{send}")]
-        });
-        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        let (_, map) = contract::compile_path_mapped(&entry).unwrap();
-        fs::write(
-            root.join("app.ts"),
-            format!(r#"export const grants = "fs.read app:/data/{drag}";"#),
-        )
-        .unwrap();
-        let host = if mac { "macos" } else { "ios" };
-        crate::build::stage_file_reads(root, &plan, &map, Some(host)).unwrap();
-        let data = bootstrap(&signed_root()).to_string().into_bytes();
-        let bytes = if mac {
-            record_mac_host(
-                &data,
-                ["drag_files"],
-                root,
-                (&plan, &plan.encode()),
-                &NO_VECTORS,
-            )
-            .unwrap()
-        } else {
-            record_ios_needs(
-                root,
-                Some(data),
-                &plan,
-                root,
-                &contract::Manifest::default(),
-                false,
-            )
-            .unwrap()
-            .unwrap()
-        };
-        serde_json::from_slice::<exact_delivery::DeliveryBootstrap>(&bytes)
-            .unwrap()
-            .linked_capabilities
-    };
-    let mut fixture = signed::Fixture::new();
-    fixture.envelope.plan_format = exact_plan::FORMAT_VERSION;
-    fixture.envelope.linked_capabilities = build("mail");
-    let asset = if mac { "plan.bin" } else { "hello.plan" };
-    let mut update = fixture.manifest(&[(asset, &plan.encode())]);
-    update.linked_capabilities = build("mail/a");
-    let result = fixture
-        .open()
-        .stage_update(fixture.signed(1, &update).input(), signed::SCHEMA);
-    assert!(result.unwrap_err().to_string().contains(if share {
-        "ExactShareReads.json"
-    } else {
-        "ExactDragReads.json"
-    }));
-    update.linked_capabilities = build("mail");
-    if !mac {
-        check_ios_update(None, &plan, &update).unwrap();
-    }
-    fixture
-        .open()
-        .stage_update(fixture.signed(2, &update).input(), signed::SCHEMA)
-        .unwrap();
-}
+#[path = "delivery_read_tests.rs"]
+mod reads;
 
 #[path = "delivery_link_tests.rs"]
 mod links;

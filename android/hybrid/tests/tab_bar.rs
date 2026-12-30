@@ -187,7 +187,7 @@ component App:
             FixedMeasure,
         )
         .unwrap();
-        let mut scene = crate::wire::Mirror::default();
+        let mut scene = crate::tab_bar::wire::Mirror::default();
         scene.apply(&session.take_and_acknowledge_delta().unwrap());
         let [tabs, list, last] =
             ["tabs", "list", "last"].map(|name| scene.by_test_id(name).unwrap());
@@ -320,7 +320,7 @@ component App:
             };
             let mut session =
                 Session::boot(&plan.encode(), 1, viewport(), safe, FixedMeasure).unwrap();
-            let mut scene = crate::wire::Mirror::default();
+            let mut scene = crate::tab_bar::wire::Mirror::default();
             scene.apply(&session.take_and_acknowledge_delta().unwrap());
             let bar = &scene.nodes[&scene.by_test_id("tabs").unwrap()];
             let marked = (bar.flags & exact_android::FLAG_TAB_BAR != 0)
@@ -389,7 +389,7 @@ component App:
             let safe = SafeAreaInsets::default();
             let mut session =
                 Session::boot(&plan.encode(), 1, viewport(), safe, FixedMeasure).unwrap();
-            let mut scene = crate::wire::Mirror::default();
+            let mut scene = crate::tab_bar::wire::Mirror::default();
             scene.apply(&session.take_and_acknowledge_delta().unwrap());
             for (press, room) in [("", false)].iter().chain(steps) {
                 if !press.is_empty() {
@@ -476,7 +476,7 @@ component App:
             FixedMeasure,
         )
         .unwrap();
-        let mut scene = crate::wire::Mirror::default();
+        let mut scene = crate::tab_bar::wire::Mirror::default();
         scene.apply(&session.take_and_acknowledge_delta().unwrap());
 
         let bar =
@@ -661,6 +661,23 @@ component App:
 "#,
         )
         .is_err());
+    }
+
+    #[test]
+    fn appearance_none_leaves_the_selected_tab_without_the_material_line() {
+        let list = r#"row role="tablist""#;
+        let tab = r#"button role="tab" aria-controls="panel-workout""#;
+        let none = r#" appearance="none""#;
+        for (at, style, line) in [(tab, "", true), (list, none, false), (tab, none, false)] {
+            let app = NATIVE_TABS_APP.replace(at, &format!("{at}{style}"));
+            let bytes = contract::compile(&app).unwrap().encode();
+            let insets = SafeAreaInsets::default();
+            let mut session = Session::boot(&bytes, 1, viewport(), insets, FixedMeasure).unwrap();
+            let mut scene = crate::tab_bar::wire::Mirror::default();
+            scene.apply(&session.take_and_acknowledge_delta().unwrap());
+            let tab = &scene.nodes[&scene.by_test_id("tab-workout").unwrap()];
+            assert_eq!(tab.border_widths[2] > 0., line, "{at}{style}");
+        }
     }
 
     #[test]

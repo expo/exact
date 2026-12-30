@@ -1,4 +1,6 @@
 class PageApplication: NSApplication {
+  weak var keyForTest: NSWindow?
+  override var keyWindow: NSWindow? { keyForTest ?? super.keyWindow }
   var hiddenForTest = false
   override var isHidden: Bool { hiddenForTest }
 }
@@ -311,6 +313,35 @@ extension ExactMacAppDelegate {
       label("title", in: detail) == "Starred", host.session == original
     else { fatalError("Dock reopen lost the scrolled inbox or its sibling") }
     page("visible live 3 idle")
+    guard let sibling = detail.window as? ExactWindow else { fatalError("missing sibling") }
+    app.keyForTest = sibling
+    // AppKit suspends animation ticks while the display sleeps.
+    var asleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    let start = window.alphaValue
+    let other = sibling.overlayState
+    press("peek", in: host)
+    until("floating and fading") {
+      let state = window.overlayState
+      return state.floating && state.clickThrough && (asleep || state.opacity < start)
+    }
+    let midway = window.alphaValue
+    if !asleep && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      precondition(midway > 0.25, "fade jumped to its destination")
+    }
+    press("restore", in: host)
+    until("replacement fade") {
+      let state = window.overlayState
+      return !state.floating && !state.clickThrough && (asleep || state.opacity == 1)
+    }
+    press("peek", in: host)
+    until("second fade") {
+      window.overlayState.floating && (asleep || window.alphaValue < 1)
+    }
+    press("cancelFade", in: host)
+    until("immediate restore") { !window.overlayState.floating }
+    precondition(window.alphaValue == 1 && !window.ignoresMouseEvents)
+    precondition(sibling.overlayState == other)
+    app.keyForTest = nil
     // The next page hides Share itself. Moving another command past it must
     // leave its place in the inbox alone.
     press("leave", in: detail)

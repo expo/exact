@@ -66,12 +66,6 @@ const SLICES: &[Slice] = &[
         kotlin: &["android/ExactOAuth.kt"],
     },
     Slice {
-        dir: "sign-in",
-        slice: "google",
-        schema: exact_pkg_sign_in::schema,
-        kotlin: &["android/ExactSignIn.kt"],
-    },
-    Slice {
         dir: "media",
         slice: "audio",
         schema: exact_pkg_media::schema,
@@ -132,11 +126,6 @@ const KOTLIN_TESTS: &[(&str, &str, &str)] = &[
         "android/test/ExactOAuthSignOutTest.kt",
         "exact.modules.exact_oauth.ExactOAuthSignOutTest",
     ),
-    (
-        "sign-in",
-        "android/test/ExactSignInDestroyTest.kt",
-        "exact.modules.exact_sign_in.ExactSignInDestroyTest",
-    ),
     // One slice of a package per compilation: two slices' generated files both declare the
     // package's shared types.
     (
@@ -166,8 +155,6 @@ const ADAPTER_LIBRARIES: &[(&str, &str)] = &[
     ("androidx.lifecycle", "lifecycle-runtime-android"),
     ("androidx.savedstate", "savedstate-android"),
     ("androidx.camera", "camera-core"),
-    ("androidx.credentials", "credentials"),
-    ("com.google.android.libraries.identity.googleid", "googleid"),
 ];
 
 /// Robolectric 4.17 and what its runner loads, from the Gradle cache.
@@ -476,7 +463,7 @@ fn mutated(mut source: String, edits: &[(&str, &str)]) -> String {
     source
 }
 
-const KOTLIN_TEST_COUNT: usize = 41;
+const KOTLIN_TEST_COUNT: usize = 39;
 
 #[test]
 #[ignore = "needs a JDK, a Kotlin compiler, Robolectric and Android 15's instrumented platform"]
@@ -613,30 +600,6 @@ const SEEDS: &[Seed] = &[
         )],
         test: "theDefaultLauncherStartsANewTaskFromTheApplicationContext",
         message: "outside of an Activity context requires the FLAG_ACTIVITY_NEW_TASK flag",
-        failures: 1,
-    },
-    // destroy() leaves a sign-in the provider never answers suspended.
-    Seed {
-        tag: "sign-in-destroy",
-        dir: "sign-in",
-        edits: &[(
-            "        activeRequest.getAndSet(null)?.failDestroyed(\n            IllegalStateException(\"$PACKAGE_ID session is destroyed\"),\n        )\n",
-            "",
-        )],
-        test: "destroyEndsASignInTheProviderNeverAnswers",
-        message: "a sign-in the provider never answered outlived destroy()",
-        failures: 2,
-    },
-    // Delayed cleanup from an earlier sign-in unconditionally wipes a later request's slot.
-    Seed {
-        tag: "sign-in-stale-clear",
-        dir: "sign-in",
-        edits: &[(
-            "        } finally {\n            activeRequest.compareAndSet(active, null)\n        }\n",
-            "        } finally {\n            activeRequest.set(null)\n        }\n",
-        )],
-        test: "aCompletedRequestCannotStrandASubsequentRequestOnDestroy",
-        message: "second sign-in was stranded after first request's delayed cleanup",
         failures: 1,
     },
     // An MPEG_4 recording claims crash-safe fragmented framing it does not have.

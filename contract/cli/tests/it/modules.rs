@@ -21,8 +21,8 @@ fn fmt_keeps_a_dotted_keyword_tight() {
     );
 }
 
-fn bell_app(name: &str) -> crate::diagnostics::App {
-    let app = crate::diagnostics::App::new(name);
+fn bell_app() -> crate::diagnostics::App {
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"com.example.reader","name":"Reader"},"packages":{"@fixture/bell":{}}}"#,
@@ -48,7 +48,7 @@ fn bell_app(name: &str) -> crate::diagnostics::App {
 
 #[test]
 fn only_a_used_module_name_consumes_the_fetch_grant() {
-    let app = bell_app("bell-fetch");
+    let app = bell_app();
     let path = app.write(
         "app.contract",
         r#"use bellStatus, BellStatus from "@fixture/bell"
@@ -110,11 +110,33 @@ export function probe() {{ return typeof fetch; }}"#
             "{module}"
         );
     }
+    // Only a source that app.ts does not export is the crate's.
+    let probe = "export function probe() { return 1; }";
+    let sources = r#"["app-sources"]"#;
+    for (modules, code, warnings) in [("[]", "", 1), (sources, "", 0), (sources, probe, 1)] {
+        app.write(
+            "app.ts",
+            &format!("export const grants = 'net.fetch https://api.example.test';\n{code}"),
+        );
+        app.write(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"org.example.probe","name":"Probe"}},"rust":{{"module":{{"package":"probe"}}}},"modules":{modules}}}"#),
+        );
+        let report = contract::check_path(&path);
+        let found = report.diagnostics.iter();
+        let found = found.filter(|d| d.error.id == "grant-stateless-fetch");
+        assert_eq!(
+            found.count(),
+            warnings,
+            "{modules} {code}: {:?}",
+            report.diagnostics
+        );
+    }
 }
 
 #[test]
 fn module_call_repairs_use_the_local_alias() {
-    let app = bell_app("bell-alias");
+    let app = bell_app();
     for (body, id, repair) in [
         (
             "resource last = chime(tag=\"hello\") as shape BellStatus",
@@ -149,7 +171,7 @@ fn module_call_repairs_use_the_local_alias() {
 
 #[test]
 fn each_native_host_accepts_the_http_import_through_a_relative_module() {
-    let app = crate::diagnostics::App::new("android-http");
+    let app = crate::diagnostics::App::new();
     let path = app.write(
         "app.contract",
         r#"component App:
@@ -180,7 +202,7 @@ export function save() {{ return fetch("https://api.example.test", "POST"); }}"#
 
 #[test]
 fn only_a_read_can_be_a_one_shot_module_resource() {
-    let app = crate::diagnostics::App::new("module-read");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"sample.cards","name":"Cards"},"packages":["local/item-code","local/cards"]}"#,
@@ -278,12 +300,8 @@ component App:
 }
 
 /// Compiles an app whose local module has one read and one call.
-fn typescript_beside_a_read(
-    name: &str,
-    source: &str,
-    files: &[(&str, &str)],
-) -> Result<(), String> {
-    let app = crate::diagnostics::App::new(name);
+fn typescript_beside_a_read(source: &str, files: &[(&str, &str)]) -> Result<(), String> {
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/cards"]}"#,
@@ -322,7 +340,7 @@ fn a_namespace_import_refuses_only_the_read_it_reaches() {
         let text = format!(
             "import * as cards from \"local/cards\";\nexport async function run(key:string) {{ {body} }}\n"
         );
-        typescript_beside_a_read("module-namespace", "run", &[("app.ts", &text)])
+        typescript_beside_a_read("run", &[("app.ts", &text)])
     };
     app("return cards.save({key});").unwrap();
     for body in [
@@ -339,11 +357,7 @@ fn a_namespace_import_refuses_only_the_read_it_reaches() {
 #[test]
 fn an_export_star_refuses_only_the_read_it_reaches() {
     let app = |helper: &str, text: &str| {
-        typescript_beside_a_read(
-            "module-star",
-            "run",
-            &[("helper.ts", helper), ("app.ts", text)],
-        )
+        typescript_beside_a_read("run", &[("helper.ts", helper), ("app.ts", text)])
     };
     let star = "export * from \"local/cards\";";
     let call = |name: &str| {
@@ -362,13 +376,13 @@ fn an_export_star_refuses_only_the_read_it_reaches() {
     let run = "export async function run(key:string) { return key; }";
     let text = format!("{star}\n{run}");
     app("", &text).unwrap();
-    let error = typescript_beside_a_read("module-star", "lookup", &[("app.ts", &text)]);
+    let error = typescript_beside_a_read("lookup", &[("app.ts", &text)]);
     assert_eq!(error.unwrap_err(), READ_IN_TYPESCRIPT);
 }
 
 #[test]
 fn a_present_operation_is_called_from_contract_and_not_typescript() {
-    let app = crate::diagnostics::App::new("module-present");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/cards"]}"#,
@@ -394,7 +408,7 @@ fn a_present_operation_is_called_from_contract_and_not_typescript() {
 #[test]
 fn a_saved_read_must_still_select_a_read_before_linking() {
     use exact_module_schema::{local, Target};
-    let app = crate::diagnostics::App::new("module-stale-read");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/cards"]}"#,
@@ -441,7 +455,7 @@ fn a_saved_read_must_still_select_a_read_before_linking() {
 
 #[test]
 fn stream_options_are_named_and_checked_before_target_admission() {
-    let app = crate::diagnostics::App::new("stream-keys");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"test.deck","name":"Deck"},"packages":["local/meter"]}"#,
@@ -537,8 +551,34 @@ component App:
 }
 
 #[test]
+fn write_image_answers_unit_on_windows() {
+    let app = crate::diagnostics::App::new();
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#,
+    );
+    let source = r#"use writeImage from "@exact/clipboard"
+component App:
+  mutation copied as shape unit
+  action copy:
+    send copied = writeImage(source="assets/sample.png")
+  view:
+    button "Copy" press=copy
+"#;
+    let path = app.write("app.contract", source);
+    contract::compile_path_ported_for_target(&path, "windows").unwrap();
+    app.write("app.contract", &source.replace("shape unit", "shape bool"));
+    let errors = contract::compile_path_ported_for_target(&path, "windows")
+        .err()
+        .expect("writeImage must reject a bool mutation");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].id, "contract-module-answers");
+    assert!(errors[0].message.contains("as shape unit"));
+}
+
+#[test]
 fn a_recording_start_can_report_failure_to_a_unit_mutation() {
-    let app = crate::diagnostics::App::new("recording-start");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"test.movie","name":"Movie"},"packages":["@exact/media"],
@@ -572,7 +612,7 @@ component App:
 
 #[test]
 fn a_package_stream_answers_no_page_or_list_member() {
-    let app = crate::diagnostics::App::new("package-stream-clauses");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"test.level","name":"Level"},"packages":["@exact/media"],"grants":["media.microphone"],"apple":{"permissions":{"NSMicrophoneUsageDescription":"Show the input level."}},"permissions":{"android.permission.RECORD_AUDIO":"Show the input level."}}"#,
@@ -613,7 +653,7 @@ component App:
 
 #[test]
 fn secrets_check_the_entry_grants_and_account_reservations_at_each_call() {
-    let app = crate::diagnostics::App::new("secrets");
+    let app = crate::diagnostics::App::new();
     let path = app.write(
         "app.contract",
         r#"source profile() -> string:
@@ -674,7 +714,7 @@ export async function probe() {{
 /// The file of an error and the text for its range, before and after a host is chosen.
 #[test]
 fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
-    let app = crate::diagnostics::App::new("module-error-file");
+    let app = crate::diagnostics::App::new();
     let source = "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n";
     let path = app.write("app.contract", source);
     let keys = |name: &str| {
@@ -711,7 +751,7 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
     assert_eq!(files[name], "unsaved");
     #[cfg(unix)]
     {
-        let outside = crate::diagnostics::App::new("module-error-outside");
+        let outside = crate::diagnostics::App::new();
         let outside = outside.write("other.contract", source);
         let link = path.with_file_name("link.contract");
         std::os::unix::fs::symlink(outside, &link).unwrap();
@@ -725,7 +765,7 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
 
 #[test]
 fn secrets_are_refused_at_the_import_on_each_shipping_host_but_apple_and_android() {
-    let app = crate::diagnostics::App::new("secret-target");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
     app.write(
         "app.ts",
@@ -766,6 +806,7 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
                 && e.message.contains("Remove"),
             "{e:?}"
         );
+        assert_eq!(e.message.contains("HttpOnly"), host == "web", "{e:?}");
     }
 }
 
@@ -782,7 +823,7 @@ fn ios_applies_a_presence_policy_but_refuses_a_choice_or_another_device() {
         "biometry-current-set apple.accessible=whenPasscodeSetThisDeviceOnly",
         "device-credential",
     ] {
-        let app = crate::diagnostics::App::new("secret-presence-ios-applied");
+        let app = crate::diagnostics::App::new();
         let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
         app.write(
             "app.ts",
@@ -812,7 +853,7 @@ fn refuses_presence_policy(host: &str, policy: &str) {
         policy.split_whitespace().next().unwrap()
     };
     let grant = format!("secret.keep totp.entries {policy}");
-    let app = crate::diagnostics::App::new(&format!("secret-presence-{host}"));
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
     let source = |grants: &str| {
         format!(
@@ -873,7 +914,7 @@ fn secret_error(app: &crate::diagnostics::App, path: &std::path::Path) -> contra
 
 #[test]
 fn secrets_check_names_in_another_entry_and_refuse_the_import_there() {
-    let app = crate::diagnostics::App::new("secret-entry");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", SECRET_CONTRACT);
     app.write(
         "app.mts",
@@ -896,7 +937,7 @@ fn secrets_check_names_in_another_entry_and_refuse_the_import_there() {
 
 #[test]
 fn secrets_check_calls_through_local_re_exports_and_destructuring() {
-    let app = crate::diagnostics::App::new("secret-forward");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", SECRET_CONTRACT);
     app.write(
         "app.json",
@@ -944,7 +985,7 @@ fn secrets_check_calls_through_local_re_exports_and_destructuring() {
 
 #[test]
 fn secrets_mark_only_the_first_line_of_a_template_name() {
-    let app = crate::diagnostics::App::new("secret-template");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", SECRET_CONTRACT);
     app.write(
         "app.ts",
@@ -1017,7 +1058,7 @@ fn secrets_follow_what_each_local_module_exports() {
             Some((import, "probe.ts", 3)),
         ),
     ] {
-        let app = crate::diagnostics::App::new("secret-exports");
+        let app = crate::diagnostics::App::new();
         let path = app.write("app.contract", SECRET_CONTRACT);
         app.write(
             "app.ts",
@@ -1033,7 +1074,7 @@ fn secrets_follow_what_each_local_module_exports() {
 
 #[test]
 fn a_missing_secret_grant_is_reported_at_the_import() {
-    let app = crate::diagnostics::App::new("secret-no-grant");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", SECRET_CONTRACT);
     app.write(
         "app.ts",
@@ -1055,7 +1096,7 @@ fn a_missing_secret_grant_is_reported_at_the_import() {
 /// Only a module's operation takes named arguments, so a call with one names what is missing.
 #[test]
 fn an_operation_that_no_use_names_is_reported_with_the_line_to_change() {
-    let app = crate::diagnostics::App::new("module-use-missing");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"com.example.meter","name":"Meter"},"packages":["local/meter"]}"#,
@@ -1089,7 +1130,7 @@ fn an_operation_that_no_use_names_is_reported_with_the_line_to_change() {
 
 #[test]
 fn the_remedy_for_a_resource_of_one_platform_works() {
-    let app = crate::diagnostics::App::new("one-platform");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"test.taps","name":"Taps"},"packages":["local/alerts"]}"#,
@@ -1166,7 +1207,7 @@ component App:
 
 #[test]
 fn a_module_call_takes_and_answers_named_choices() {
-    let app = crate::diagnostics::App::new("module-enum");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"sample.door","name":"Door"},"packages":["local/door"]}"#,
@@ -1203,7 +1244,7 @@ fn a_module_call_takes_and_answers_named_choices() {
 
 #[test]
 fn a_view_and_an_importing_module_keep_the_choices_they_name() {
-    let app = crate::diagnostics::App::new("module-enum-view");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"sample.door","name":"Door"},"packages":["local/door","local/gate"]}"#,
@@ -1279,7 +1320,7 @@ component App:
 
 #[test]
 fn only_a_call_that_app_ts_can_make_is_sent_there_for_its_bytes() {
-    let app = crate::diagnostics::App::new("module-bytes");
+    let app = crate::diagnostics::App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"sample.lens","name":"Lens"},"packages":["local/lens"]}"#,
@@ -1299,7 +1340,7 @@ module:
         ("shrink", None),
         ("last", Some("cannot read it")),
         ("photo", Some("cannot read it")),
-        ("frames", Some("cannot subscribe to a stream")),
+        ("frames", Some("read it in `app.ts` with `for await`")),
     ] {
         let source =
             format!("use {name} from \"local/lens\"\ncomponent App:\n  view:\n    text \"Lens\"\n");

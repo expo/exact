@@ -138,7 +138,7 @@ const RUST: Host = Host {
         (Effect(LinuxAccess::Camera), &["RequestCamera"]),
         (
             Type,
-            words![Context Fields Json Operations Provider Result Send Service Sync bool f64 i64 u64 u8],
+            words![Context Json Operations Provider Result Send Service Sync bool f64 i64 u64 u8],
         ),
         (Method, &["destroy"]),
         (RecordResult, &["From", "Default"]),
@@ -159,7 +159,7 @@ pub fn host_identifiers() -> BTreeSet<&'static str> {
                 .copied()
         })
         // These names stay available in the generated scopes.
-        .chain(["Some", "Ok", "Err", "UI", "VIEWS", "Task"])
+        .chain(["Some", "Ok", "Err", "UI", "VIEWS", "Task", "Fields"])
         .collect()
 }
 

@@ -2,12 +2,12 @@
 # expect: shortest failing subsequence
 --- a/layout/flex/src/resume.rs
 +++ b/layout/flex/src/resume.rs
-@@ -171,7 +171,7 @@ impl Resume {
+@@ -191,7 +191,7 @@
              self.list.extend([(ctx.arena, placed)]);
          }
          self.next = i + 1;
--        self.cursor += i64::from(f.size.height.raw()) + i64::from(c.gap[1].raw());
-+        self.cursor += i64::from(f.size.height.raw()) + i64::from(c.gap[1].raw()) + 1;
+-        self.cursor += i64::from(height) + i64::from(c.gap[1].raw());
++        self.cursor += i64::from(height) + i64::from(c.gap[1].raw()) + 1;
          Some(false)
      }
  

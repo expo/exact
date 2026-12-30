@@ -54,6 +54,15 @@ pub(super) fn gradient(
     Some(Some(fill.into()))
 }
 
+/// Whether the native painter can bake this background without the layer
+/// reader that places stops after layout.
+pub fn single_linear_gradient(css: &str) -> bool {
+    exact_kernel_style::gradient::BackgroundImage::check(css).is_ok_and(|image| {
+        matches!(image.layers(), [g] if matches!(g.kind, GradientKind::Linear(_))
+            && !g.needs_box() && layer(g, 0).is_some())
+    })
+}
+
 /// Bake both appearances once. The host only resolves the current appearance
 /// and Core Animation interpolates the kernel's premultiplied ramp.
 fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<LinearFill> {
@@ -311,7 +320,7 @@ pub fn plan_uses_entry_keyframes(p: &Plan) -> bool {
 pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
     let mut scrolled = std::collections::BTreeSet::new();
     for b in p.bindings.iter() {
-        if b.is_style(StyleId::ScrollTimelineName) {
+        if b.is_style(StyleId::ScrollTimelineName) || b.is_style(StyleId::ViewTimelineName) {
             exact_core_plan::closed_string_words(p, &b, |name| {
                 scrolled.insert(name.trim().to_owned());
             });
@@ -326,6 +335,40 @@ pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
     };
     plan_uses_entry_keyframes(p)
         && active_bindings(p, &[StyleId::AnimationTimeline]).any(|id| follows(&p.binding(id)))
+}
+
+pub(crate) fn has_scroll_container(p: &Plan) -> bool {
+    use exact_kernel_style::generated::NodeType;
+    p.nodes.iter().any(|node| {
+        matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::ScrollView | NodeType::List)
+        )
+    })
+}
+
+// A subject need not animate itself. Keep its source if any animation
+// can read the name, including from a sibling through timeline-scope.
+#[cfg(exact_view_timelines)]
+fn reads_view_timeline(plan: &Plan, name: &str) -> bool {
+    use exact_core_plan::{binding_closed_values, node_bindings};
+    // Without a scroll container the presenter omits the view source reader.
+    if !has_scroll_container(plan) {
+        return false;
+    }
+    plan.nodes.iter().any(|node| {
+        let can_match = |style, accepts: &dyn Fn(&str) -> bool| {
+            node_bindings(plan, &node).any(|b| {
+                b.is_style(style)
+                    && binding_closed_values(plan, &b, |v| {
+                        (!v.as_str().is_some_and(accepts)).then_some(())
+                    })
+                    .is_none()
+            })
+        };
+        can_match(StyleId::AnimationTimeline, &|s| s.trim() == name)
+            && can_match(StyleId::Animation, &active_text)
+    })
 }
 
 pub(super) fn timeline(
@@ -345,6 +388,17 @@ pub(super) fn timeline(
             .position(found)
             .and_then(|i| u32::try_from(i + 1).ok())
             .filter(|&id| id < VIEW_Y.min(VIEW_X))
+    };
+    let offsets = |edges: [Offset; 2]| {
+        let mut mask = 0;
+        let values = core::array::from_fn(|i| match edges[i] {
+            Offset::Px(v) => v.to_bits(),
+            Offset::Percent(v) => {
+                mask |= 1 << i;
+                v.to_bits()
+            }
+        });
+        (values, mask)
     };
     let key = |name: &str| position(&|s| s.trim() == name);
     Some(match id {
@@ -370,6 +424,28 @@ pub(super) fn timeline(
                 Some(n) => key(n)?,
                 None => 0,
             })
+        }
+        #[cfg(exact_view_timelines)]
+        StyleId::ViewTimelineName => {
+            Timeline::ViewName(match patch.rare.view_timeline_name.0.as_deref() {
+                Some(n) if reads_view_timeline(p, n) => key(n)?,
+                _ => 0,
+            })
+        }
+        #[cfg(exact_view_timelines)]
+        StyleId::ViewTimelineAxis => {
+            Timeline::ViewHorizontal(timeline::reads_x(patch.rare.view_timeline_axis))
+        }
+        #[cfg(exact_view_timelines)]
+        StyleId::ViewTimelineInset => {
+            let (values, mask) = offsets(
+                patch
+                    .rare
+                    .view_timeline_inset
+                    .0
+                    .map(|v| v.unwrap_or(Offset::Px(0.))),
+            );
+            Timeline::ViewInset(values, mask)
         }
         StyleId::ScrollTimelineName => {
             Timeline::Source(match patch.rare.scroll_timeline_name.0.as_deref() {
@@ -400,15 +476,21 @@ pub(super) fn timeline(
                 .animation_range
                 .0
                 .unwrap_or([RangeEdge::START, RangeEdge::END]);
-            let mut percent = 0;
-            let values = core::array::from_fn(|i| match ends[i].offset {
-                Offset::Px(v) => v.to_bits(),
-                Offset::Percent(v) => {
-                    percent |= 1 << i;
-                    v.to_bits()
-                }
-            });
-            Timeline::Range(values, percent)
+            use exact_scene::motion::view_range;
+            use timeline::RangeName::*;
+            let (values, mut mask) = offsets(ends.map(|edge| edge.offset));
+            for (i, edge) in ends.iter().enumerate() {
+                let code = match edge.name.unwrap_or(Cover) {
+                    Cover => view_range::COVER,
+                    Contain => view_range::CONTAIN,
+                    Entry => view_range::ENTRY,
+                    Exit => view_range::EXIT,
+                    EntryCrossing => view_range::ENTRY_CROSSING,
+                    ExitCrossing => view_range::EXIT_CROSSING,
+                };
+                mask |= code << (2 + i * 3);
+            }
+            Timeline::Range(values, mask)
         }
         _ => return None,
     })
@@ -422,7 +504,7 @@ pub(super) fn parse_keyframe_anim(
     exact_core_plan::parse_keyframe_animation(plan, id == StyleId::ExitAnimation, value)
 }
 
-pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
+pub(crate) fn render_anim_list(list: &super::super::paint::AnimList, lists: bool) -> String {
     use super::super::paint::AnimEasing;
     use std::fmt::Write as _;
     let fmt_easing = |e: &AnimEasing| match e {
@@ -435,7 +517,7 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
     for e in list.entries() {
         let _ = write!(
             out,
-            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {}, stops: Box::new([",
+            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {}, ",
             &*e.name,
             e.duration_ms,
             e.delay_ms,
@@ -446,6 +528,22 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
             e.fill_mode,
             fmt_easing(&e.easing),
         );
+        #[cfg(any(not(exact_core_product), exact_box_transforms))]
+        if lists {
+            let _ = write!(
+                out,
+                "transform_stops: {}, transforms: Box::new([",
+                e.transform_stops
+            );
+            for (rest, samples) in &e.transforms {
+                let _ = write!(
+                    out,
+                    "(alloc::borrow::Cow::Borrowed({rest:?}), Box::new({samples:?})),"
+                );
+            }
+            out.push_str("]),");
+        }
+        out.push_str("stops: Box::new([");
         for s in e.stops.iter() {
             let stop_easing = match &s.easing {
                 None => "None".to_owned(),
@@ -517,6 +615,22 @@ pub(super) fn parse(
             && exact_kernel_style::style::roles::role(&s).is_none()
     }) {
         return None;
+    }
+    if matches!(
+        f,
+        PaintField::Translate | PaintField::TranslatePercent | PaintField::TranslateZ
+    ) {
+        use exact_kernel_style::style::offset::Offset;
+        if let Some(offset) = v.as_str().and_then(Offset::read) {
+            // The slot of a computed value holds numbers, so it cannot take a calculation.
+            binding_closed_values_with::<GUARD_CALLS>(p, b, true, |_| Some(()))?;
+            let axes = offset.ok()?.axes;
+            return match f {
+                PaintField::Translate => super::math::offset(axes),
+                PaintField::TranslatePercent => Some(PaintOp::translate_percent([0; 2])),
+                _ => Some(PaintOp::translate_z(0)),
+            };
+        }
     }
     super::set_binding_style(&mut patch, b, v, p).ok()?;
     if let Some((unit, n)) = patch.relative.get(k) {
@@ -655,6 +769,9 @@ fn parse_row(
         (F::SymbolEffect, RowValue::Enum("none")) => Some(PaintOp::symbol_replace(0)),
         (F::SymbolRendering, RowValue::Enum(_)) => {
             Some(PaintOp::symbol_rendering(patch.symbol_rendering as u32))
+        }
+        (F::SymbolScale, RowValue::Enum(_)) => {
+            Some(PaintOp::symbol_scale(patch.symbol_scale as u32))
         }
         (F::ObjectFit, RowValue::Enum(_)) => Some(PaintOp::fit(patch.object_fit as u32 + 1)),
         (F::Corner(i), RowValue::Dimension(d)) => match d {

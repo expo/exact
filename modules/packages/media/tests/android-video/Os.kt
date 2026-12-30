@@ -24,7 +24,7 @@ class HandlerThread(name: String) {
 }
 
 /** Work runs at once, so that the test decides what happens when. */
-class Handler(private val looper: Looper) {
+class Handler(val looper: Looper) {
     companion object {
         val timers = mutableMapOf<Runnable, Long>()
         var pending: MutableList<Runnable>? = null

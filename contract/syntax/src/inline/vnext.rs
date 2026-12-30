@@ -10,7 +10,7 @@ use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm
 use crate::normalize_vnext::sizing;
 use crate::scope::local_ids;
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// An app root has no call site. A shared body temporarily expanded as a
 /// root still receives its inputs from its callers.
@@ -79,9 +79,14 @@ pub(super) fn inline_non_compiled_body_uses(
     compiled: &BTreeSet<String>,
     sites: Option<&super::KeepSite<'_>>,
     flags: (bool, super::Expansion),
-) -> (BTreeMap<String, Vec<Instance>>, Vec<SyntaxError>) {
+) -> (
+    BTreeMap<String, Vec<Instance>>,
+    BTreeMap<String, Vec<u32>>,
+    Vec<SyntaxError>,
+) {
     let mut errors = Vec::new();
     let mut instances = BTreeMap::new();
+    let mut use_parents = BTreeMap::new();
     // Expand each body as the root without injecting the app's router slot.
     let routes = called.routes.take();
     let folds = !flags.1.owning();
@@ -95,7 +100,7 @@ pub(super) fn inline_non_compiled_body_uses(
                     Node::Element { attrs, .. } => is_popover(attrs),
                     Node::Use { name, span, .. } => {
                         expand |= !compiled.contains(name)
-                            || sites.is_some_and(|keep| !keep(name, *span, popover));
+                            || sites.is_some_and(|keep| !keep(name, *span, popover, &[], 0));
                         popover
                     }
                     Node::When { cond, .. } => {
@@ -131,17 +136,62 @@ pub(super) fn inline_non_compiled_body_uses(
         {
             c.view = sub_ex.root.view;
             instances.insert(c.name.clone(), sub_ex.instances);
+            use_parents.insert(c.name.clone(), sub_ex.use_parents);
         } else {
             errors.append(&mut sub_err);
         }
     }
     called.routes = routes;
-    (instances, errors)
+    (instances, use_parents, errors)
 }
 
 /// The nearest element determines whether a retained call needs a popover variant.
 pub fn is_popover(attrs: &[Attr]) -> bool {
     attrs.iter().any(|a| a.name == "popover")
+}
+
+/// The name that an `if` tests for content: `name != ""`, or a `name` alone.
+pub fn guard_name(cond: &Expr) -> Option<&str> {
+    match cond {
+        Expr::Typed(inner, ..) => guard_name(inner),
+        Expr::Ident(name, _) => Some(name),
+        Expr::Binary(crate::BinOp::Ne, l, r, _) => match (l.as_ref(), r.as_ref()) {
+            (Expr::Ident(name, _), Expr::Str(s, _)) | (Expr::Str(s, _), Expr::Ident(name, _))
+                if s.is_empty() =>
+            {
+                Some(name)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Replace each `if` that [`guard_name`] ties to one of `props` with its `else`.
+pub(super) fn prune_empty_guard_arms(nodes: &mut Vec<Node>, props: &BTreeSet<String>) {
+    fn go<'a>(nodes: &'a mut Vec<Node>, props: &BTreeSet<String>, bound: &mut Vec<&'a str>) {
+        let dead = |n: &Node| {
+            matches!(n, Node::When { cond, .. } if guard_name(cond)
+                .is_some_and(|name| props.contains(name) && !bound.contains(&name)))
+        };
+        let mut i = 0;
+        while i < nodes.len() {
+            if !dead(&nodes[i]) {
+                i += 1;
+            } else if let Node::When { otherwise, .. } = nodes.remove(i) {
+                nodes.splice(i..i, otherwise);
+            }
+        }
+        for n in nodes {
+            for (list, binds) in n.scoped_child_lists_mut() {
+                let mark = bound.len();
+                bound.extend(binds.iter());
+                go(list, props, bound);
+                bound.truncate(mark);
+            }
+        }
+    }
+    go(nodes, props, &mut Vec::new());
 }
 
 /// The attributes of an element at one use, and what they say about it.
@@ -165,7 +215,7 @@ pub(super) fn inline_element(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let check_panel = ctx.tabs && !children.is_empty();
     let made = element_attrs(attrs, check_panel, subst);
     // A virtualized list that is a panel waits whole
@@ -193,20 +243,18 @@ pub(super) fn inline_element(
         let then = ctx.in_arm(tag, 0, super::Gate::Panel, |ctx| {
             inline_nodes(children, subst, ctx)
         });
-        then.map(|then| panel_arm(tag, then, span))
+        panel_arm(tag, then, span)
     } else {
         let in_element = std::mem::replace(&mut ctx.in_element, true);
         let children = inline_nodes(children, subst, ctx);
         ctx.in_element = in_element;
         children
     };
-    let children = children?;
     ctx.virtual_panel = virtual_panel;
     ctx.row_blocked = blocked;
     ctx.popover_child = popover;
     ctx.tabs = tabs;
     push_element(tag, positional, made, children, span, subst, ctx, out);
-    Ok(())
 }
 
 #[inline(never)]
@@ -338,24 +386,24 @@ pub(super) fn inline_fill(
     span: crate::Span,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let Some(fill) = ctx.fill.clone() else {
         let msg = match slot_name {
             None => "`children` belongs in a component that declares `slot`".to_string(),
             Some(name) => format!("`@{name}` belongs in a component that declares `slot {name}`"),
         };
         ctx.refuse("syntax-children-without-slot", msg, span);
-        return Ok(());
+        return;
     };
     if fill.unknown {
         out.push(Node::Children { span });
-        return Ok(());
+        return;
     }
     let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
-        return Ok(());
+        return;
     };
     if ctx.overdrawn(fill.instance, nodes) {
-        return Ok(());
+        return;
     }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
@@ -381,8 +429,7 @@ pub(super) fn inline_fill(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     ctx.path = outer_path;
-    out.extend(body?);
-    Ok(())
+    out.extend(body);
 }
 
 #[inline(never)]
@@ -395,8 +442,9 @@ pub(super) fn inline_compiled_use(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     ctx.first_root = false;
+    ctx.use_parents.push(ctx.instance);
     ctx.instances.push(Instance {
         component: name.to_owned(),
         parent: Some(ctx.instance),
@@ -426,21 +474,24 @@ pub(super) fn inline_compiled_use(
                 }));
             }
         }
-        super::use_node::bind_injects(c, span, ctx, true, |name, value| {
-            args.push(Attr {
-                name,
-                value,
-                span,
-                written: false,
+        // Lowering supplies the injects of a call that a shared body retains.
+        if ctx.app_root {
+            super::use_node::bind_injects(c, span, ctx, true, |name, value| {
+                args.push(Attr {
+                    name,
+                    value,
+                    span,
+                    written: false,
+                });
             });
-        });
+        }
     }
     // A body that draws no `children` needs no fill, as in the inlined form.
     let mut children = if children.is_empty() || ctx.discarded_slots.contains(name) {
         Vec::new()
     } else {
         let before = ctx.lifted_work();
-        let fill = inline_nodes(children, subst, ctx)?;
+        let fill = inline_nodes(children, subst, ctx);
         ctx.check_fill(name, span, before);
         fill
     };
@@ -453,7 +504,7 @@ pub(super) fn inline_compiled_use(
             span,
         };
         ctx.copied = true;
-        children.extend(super::use_node::inline_use(&copy, subst, ctx)?);
+        super::use_node::inline_use(&copy, subst, ctx, &mut children);
     }
     out.push(Node::Use {
         name: name.to_owned(),
@@ -461,7 +512,6 @@ pub(super) fn inline_compiled_use(
         children,
         span,
     });
-    Ok(())
 }
 
 #[inline(never)]
@@ -474,21 +524,19 @@ pub(super) fn inline_let(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let value = subst_expr(value, subst);
     ctx.binders.push(name.to_owned());
     ctx.lets.push((name.to_owned(), value));
     let body = inline_nodes(body, subst, ctx);
     ctx.binders.pop();
     let (_, value) = ctx.lets.pop().expect("pushed above");
-    let body = body?;
     out.push(Node::Let {
         name: name.to_owned(),
         value,
         body,
         span,
     });
-    Ok(())
 }
 
 #[inline(never)]
@@ -499,7 +547,7 @@ pub(super) fn inline_with_style(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let attrs = attrs
         .iter()
         .map(|a| Attr {
@@ -509,9 +557,8 @@ pub(super) fn inline_with_style(
             written: a.written,
         })
         .collect();
-    let body = inline_nodes(body, subst, ctx)?;
+    let body = inline_nodes(body, subst, ctx);
     out.push(Node::WithStyle { attrs, body, span });
-    Ok(())
 }
 
 #[inline(never)]
@@ -525,7 +572,7 @@ pub(super) fn inline_section(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let attrs = attrs
         .iter()
         .map(|a| Attr {
@@ -540,7 +587,6 @@ pub(super) fn inline_section(
     ctx.row_blocked |= when.is_some();
     let body = inline_nodes(body, subst, ctx);
     ctx.row_blocked = blocked;
-    let body = body?;
     out.push(Node::Section {
         name: name.to_owned(),
         attrs,
@@ -548,7 +594,6 @@ pub(super) fn inline_section(
         body,
         span,
     });
-    Ok(())
 }
 
 #[cfg(test)]
@@ -567,7 +612,7 @@ pub(super) fn inline_match_arms(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let tag = ctx.tag();
     let subject = subst_expr(subject, subst);
     let outcome = outcome.map(|o| super::subst::subst_outcome_subject(o, subst));
@@ -591,13 +636,13 @@ pub(super) fn inline_match_arms(
                 inline_nodes(&arm.body, subst, ctx)
             });
             ctx.binders.truncate(depth);
-            Ok(ViewMatchArm {
+            ViewMatchArm {
                 pattern: arm.pattern.clone(),
-                body: body?,
+                body,
                 span: arm.span,
-            })
+            }
         })
-        .collect::<Result<Vec<_>, SyntaxError>>()?;
+        .collect();
     out.push(Node::MatchArms {
         tag,
         subject,
@@ -605,7 +650,6 @@ pub(super) fn inline_match_arms(
         arms: inlined_arms,
         span,
     });
-    Ok(())
 }
 
 /// Whether `nodes` can mount a component instance: a use, or a fill whose
@@ -801,5 +845,130 @@ pub(super) fn rename_section(
         when: when.map(|w| renamed_locals(w, map)),
         body: rename_nodes(body, map, n, discarded_slots),
         span,
+    }
+}
+
+/// Exact interned table of enclosing inlined call-span chains (`(parent_id, call_span)`).
+/// ID `0` is the empty root chain. Every non-empty chain is uniquely represented by one
+/// `(parent, span)` node, so equality and ordering on chains are exact without cloning
+/// a `Vec<Span>` per call site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallChainInterner {
+    nodes: Vec<(u32, crate::Span)>,
+    index: HashMap<(u32, crate::Span), u32>,
+}
+
+impl Default for CallChainInterner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CallChainInterner {
+    /// Empty chain id (at the root or an unexpanded shared body).
+    pub const ROOT: u32 = 0;
+
+    /// Create an interner containing only the empty root chain (`id = 0`).
+    pub fn new() -> Self {
+        Self {
+            nodes: vec![(0, crate::Span::default())],
+            index: HashMap::new(),
+        }
+    }
+
+    /// Intern `(parent, span)` and return its exact chain id.
+    pub fn intern(&mut self, parent: u32, span: crate::Span) -> u32 {
+        if let Some(&id) = self.index.get(&(parent, span)) {
+            return id;
+        }
+        let id = self.nodes.len() as u32;
+        self.nodes.push((parent, span));
+        self.index.insert((parent, span), id);
+        id
+    }
+
+    /// Look up `(parent, span)` without mutating the interner.
+    pub fn lookup(&self, parent: u32, span: crate::Span) -> Option<u32> {
+        self.index.get(&(parent, span)).copied()
+    }
+
+    /// Intern the full call-span chain of `instance` in `instances`.
+    pub fn intern_instance(&mut self, instances: &[Instance], instance: u32) -> u32 {
+        let Some(inst) = instances.get(instance as usize) else {
+            return Self::ROOT;
+        };
+        let Some(parent) = inst.parent else {
+            return Self::ROOT;
+        };
+        let parent_id = self.intern_instance(instances, parent);
+        self.intern(parent_id, inst.call)
+    }
+
+    /// Look up the exact chain id matching `instances[instance]`'s ancestry, if interned.
+    pub fn lookup_instance(&self, instances: &[Instance], instance: u32) -> Option<u32> {
+        let Some(inst) = instances.get(instance as usize) else {
+            return (instance == 0).then_some(Self::ROOT);
+        };
+        let Some(parent) = inst.parent else {
+            return Some(Self::ROOT);
+        };
+        let parent_id = self.lookup_instance(instances, parent)?;
+        self.lookup(parent_id, inst.call)
+    }
+
+    /// Check whether `id` in `self` represents the exact same `(parent, span)` chain as
+    /// `other_id` in `other` (even when two interners assigned different numeric IDs).
+    pub fn same_chain(&self, mut id: u32, other: &Self, mut other_id: u32) -> bool {
+        loop {
+            if id == Self::ROOT || other_id == Self::ROOT {
+                return id == other_id;
+            }
+            let (Some(&(p1, s1)), Some(&(p2, s2))) = (
+                self.nodes.get(id as usize),
+                other.nodes.get(other_id as usize),
+            ) else {
+                return false;
+            };
+            if s1 != s2 {
+                return false;
+            }
+            id = p1;
+            other_id = p2;
+        }
+    }
+
+    /// Check whether `id` in `self` represents the exact same ancestry as `instances[instance]`.
+    pub fn matches_instance(&self, mut id: u32, instances: &[Instance], mut instance: u32) -> bool {
+        loop {
+            let Some(inst) = instances.get(instance as usize) else {
+                return id == Self::ROOT;
+            };
+            match inst.parent {
+                None => return id == Self::ROOT,
+                Some(parent) => {
+                    if id == Self::ROOT {
+                        return false;
+                    }
+                    let Some(&(p_id, span)) = self.nodes.get(id as usize) else {
+                        return false;
+                    };
+                    if span != inst.call {
+                        return false;
+                    }
+                    id = p_id;
+                    instance = parent;
+                }
+            }
+        }
+    }
+
+    /// Number of interned chains (including root `0`).
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Whether only the root chain is present.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.len() <= 1
     }
 }

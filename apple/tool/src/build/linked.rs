@@ -94,6 +94,11 @@ pub(super) fn compile_and_link(
         eprintln!("exact (iOS): the app keeps its linked executable");
         native_views::sign_frameworks(ctx.bundle, "-", false)?;
         publication::sign_simulator(ctx.bundle)?;
+        if ctx.hooks.app_code_loaded {
+            if let Some(code) = swift_link::app_code_build(ctx) {
+                code.bundle(ctx.bundle).map_err(Failure::check)?;
+            }
+        }
         let (bundle, executable) = (ctx.bundle.to_owned(), ctx.executable.to_owned());
         let identifier = ctx.identifier.to_owned();
         let product = publication::record_product(ctx.out, bundle, executable, identifier, None)?;
@@ -165,7 +170,11 @@ impl Slot {
     fn record(&self, inputs: Digests, staged: &Digests) -> Result<()> {
         let mut files = files(&self.stage)?;
         return_if!(staged.iter().any(|(name, digest)| files.get(name) != Some(digest)) => Ok(()));
-        files.retain(|name, _| !staged.contains_key(name) && !name.starts_with(SIGNATURE));
+        files.retain(|name, _| {
+            !staged.contains_key(name)
+                && !name.starts_with(SIGNATURE)
+                && name != app_code::IOS_BUNDLED
+        });
         let map = file_digest(&self.map)?;
         #[cfg(target_os = "macos")]
         let commands = self
@@ -329,6 +338,9 @@ fn inputs(
             "{name} changed while copying the package");
     }
     named_files(app_dir, &manifest.json, &mut inputs)?;
+    for name in extensions::paths(manifest, options.simulator) {
+        tree(app_dir, Path::new(name), &|_, _| true, &mut inputs)?;
+    }
     widget_inputs(app_dir, manifest, &mut inputs)?;
     inputs.extend(tools(&[app_dir.canonicalize()?], sdk_name)?);
     Ok(inputs)
@@ -398,7 +410,24 @@ pub(super) fn checkout_key(app: &Path) -> Result<String> {
         skipped.push(entry?.path());
     }
     skipped.retain(|dir| !packed.iter().any(|packed| dir.starts_with(packed)));
-    let tools = tools(&skipped, catalogue::names(true).1)?;
+    pack_key(&skipped, catalogue::names(true).1)
+}
+
+// The standalone template supplies its own placeholder, so no sample is a build input.
+fn phone_inputs(root: &Path, app: &Path, simulator: bool) -> Result<([PathBuf; 2], &'static str)> {
+    Ok((
+        [root.join("apps"), app.canonicalize()?],
+        catalogue::names(simulator).1,
+    ))
+}
+
+pub(super) fn phone_key(app: &Path, simulator: bool) -> Result<String> {
+    let (skipped, sdk) = phone_inputs(&root(), app, simulator)?;
+    pack_key(&skipped, sdk)
+}
+
+fn pack_key(skipped: &[PathBuf], sdk: &str) -> Result<String> {
+    let tools = tools(skipped, sdk)?;
     Ok(digest(format!("{tools:?}").as_bytes()))
 }
 
@@ -527,7 +556,11 @@ fn toolchain(sdk_name: &str) -> Result<String> {
     let read = |name: &str| match name {
         "DEVELOPER_DIR" | "SDKROOT" | "TOOLCHAINS" => true,
         // These choose where the app opens.
-        "EXACT_SIM" | "EXACT_SHOW_SIMULATOR" | "EXACT_NON_INTERACTIVE" => false,
+        "EXACT_SIM"
+        | "EXACT_SHOW_SIMULATOR"
+        | "EXACT_NON_INTERACTIVE"
+        | "EXACT_IOS_DEV_ADDRESS"
+        | "EXACT_PHONE_SIMULATOR" => false,
         _ => name.starts_with("EXACT_"),
     };
     for (name, value) in env {

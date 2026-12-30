@@ -7,6 +7,8 @@
 # Plan rows carry kernel ordinals as numbers. Only exact-kernel gives them meaning.
 [package]
 name = "exact-plan"
+# Add new suites to tests/all.rs. Keep allocator and binary-symbol suites separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -44,3 +46,31 @@ sha2 = "0.10"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_mac_calls)'] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "collection"
+path = "tests/collection.rs"
+
+[[test]]
+name = "collection_allocation"
+path = "tests/collection_allocation.rs"
+
+[[test]]
+name = "compact_plan_indexes"
+path = "tests/compact_plan_indexes.rs"
+
+[[test]]
+name = "launch_set"
+path = "tests/launch_set.rs"
+
+[[test]]
+name = "lent_tables"
+path = "tests/lent_tables.rs"
+
+[[test]]
+name = "list_maxima"
+path = "tests/list_maxima.rs"

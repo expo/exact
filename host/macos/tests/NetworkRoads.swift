@@ -47,6 +47,19 @@ let roads = [
   }
 }
 
+/// Tells the width of each picture, which is 0 for a refused one.
+let pictures = """
+  <img alt="png" src="data:image/png;base64,\(png)">
+  <img alt="svg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'/%3E">
+  <script>onload = () => {
+    document.title = [...document.images].map(({ alt, naturalWidth }) => alt + " " + naturalWidth);
+    parent.postMessage(document.title, "*");
+  }</script>
+  """
+private let png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+  + "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
 func document(_ ports: [UInt16]) -> String {
   """
   <meta http-equiv="Content-Security-Policy" content="frame-src 'none'">

@@ -180,6 +180,36 @@ fn a_box_higher_than_its_ratio_is_laid_out_again_in_an_item_that_has_its_height(
     expect(style(Display::Block), 25.);
 }
 
+/// The `flex-basis` of a column's item is a percentage of a height too.
+#[test]
+fn a_flex_basis_in_a_column_higher_than_its_ratio_follows_its_height() {
+    let mut column_of_ratio = flex(FlexDirection::Column);
+    column_of_ratio.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let mut content = style(Display::Block);
+    content.size = [px(100.), px(20.)];
+    content.flex_shrink = 0.;
+    // The parts of the second page fit into the height from the ratio.
+    for (share, item, height) in [(1., 120., 120.), (0.5, 100., 50.)] {
+        let mut part = style(Display::Block);
+        (part.flex_basis, part.flex_shrink) = (LengthValue::Percent(share), 0.);
+        let parts = vec![node(part, vec![]), node(content.clone(), vec![])];
+        let row = node(
+            flex(FlexDirection::Row),
+            vec![node(column_of_ratio.clone(), parts)],
+        );
+        assert_boxes(
+            node(flex(FlexDirection::Column), vec![row]),
+            &[
+                [0., 0., 320., item],
+                [0., 0., 320., item],
+                [0., 0., 100., item],
+                [0., 0., 100., height],
+                [0., height, 100., 20.],
+            ],
+        );
+    }
+}
+
 fn sized(width: f32, height: f32) -> Node {
     let mut s = style(Display::Block);
     s.size = [px(width), px(height)];
@@ -664,5 +694,80 @@ fn flexible_rows_around_the_minimum_height_of_their_grid() {
                 }
             }
         }
+    }
+}
+
+/// Chromium's boxes. The first column gets its width only when the rows have their heights, and
+/// moves the item in the fixed column behind it. In Firefox the first column has no width.
+#[test]
+fn an_item_moves_with_a_column_that_follows_the_rows() {
+    use GridTrackSize::{Auto, Fr, Length};
+    let least = GridTrackSize::MinMax(Box::new((Length(px(100.)), Fr(1.))));
+    let half = Length(LengthValue::Percent(0.5));
+    let forms = [
+        (vec![least, Fr(1.)], 0., [200., 50.]),
+        (vec![half.clone()], 0., [110., 40.]),
+        (vec![half], 300., [300., 87.5]),
+    ];
+    for (rows, least, [height, width]) in forms {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(200.);
+        grid.flex_shrink = 0.;
+        grid.min_size[1] = px(least);
+        grid.justify_content = JustifyContent::FlexStart;
+        grid.grid.columns = vec![Auto, Length(px(20.))];
+        grid.grid.rows = rows;
+        let mut ratio = style(Display::Block);
+        ratio.aspect_ratio = Some(AspectRatio::new(1., 2.));
+        let high = |height| {
+            let mut s = style(Display::Block);
+            s.size[1] = px(height);
+            node(s, vec![])
+        };
+        let grid = node(grid, vec![node(ratio, vec![]), high(80.), high(30.)]);
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let page = node(style(Display::Block), vec![node(column, vec![grid])]);
+        for layout in LAYOUTS {
+            let got = boxes(&layout(&page));
+            assert_eq!(got[2], [0., 0., 200., height]);
+            assert_eq!(got[3], [0., 0., width, 2. * width]);
+            assert_eq!(got[4], [width, 0., 20., 80.]);
+        }
+    }
+}
+
+/// A column of automatic height lets its item start at its content height where the item's
+/// `flex-basis` is a percentage. A grid that is then held at its maximum height sizes its rows for
+/// that height if it also has a definite height, and else keeps them at their content heights. The
+/// heights are Chromium's. Firefox sizes the rows again in each of these grids.
+#[test]
+fn rows_fit_the_maximum_of_a_grid_with_a_height_in_a_column() {
+    let of_height = |height| {
+        let mut s = style(Display::Block);
+        s.size[1] = height;
+        s
+    };
+    let auto = LengthValue::Auto;
+    let half = LengthValue::Percent(0.5);
+    for (height, clipped) in [(px(120.), 10.), (px(15.), 10.), (auto, 40.), (half, 40.)] {
+        let mut clips = of_height(auto);
+        clips.overflow = [Overflow::Hidden; 2];
+        let mut grid = style(Display::Grid);
+        (grid.size[1], grid.max_size[1], grid.flex_basis) = (height, px(20.), half);
+        let items = vec![
+            node(clips, vec![node(of_height(px(40.)), vec![])]),
+            node(of_height(px(10.)), vec![]),
+        ];
+        assert_boxes(
+            node(flex(FlexDirection::Column), vec![node(grid, items)]),
+            &[
+                [0., 0., 320., 20.],
+                [0., 0., 320., 20.],
+                [0., 0., 320., clipped],
+                [0., 0., 320., 40.],
+                [0., clipped, 320., 10.],
+            ],
+        );
     }
 }

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { serialize } from 'node:v8';
 import { flat, layer, lend, painted, phones, sheet, watched } from './canvas.mjs';
 import { render, stockOf } from './raster.mjs';
-import { chance, GameError, gameOf, isCode, Play, unplain } from './runtime.mjs';
+import { chance, GameError, gameOf, isCode, Play, shakes, unplain } from './runtime.mjs';
 import { Scene, shapesOf } from './scene.mjs';
 import { staged } from './ship.mjs';
 import { humOf, soundOf, tuneOf } from './sound.mjs';
@@ -139,7 +139,7 @@ export async function check(dir, file) {
   writeFileSync(join(dir, 'shots/check.png'), sheet(shots).toBuffer('image/png'));
   play.load(kept[Math.floor(kept.length / 2)][1]);
   writeFileSync(join(dir, 'shots/phone.png'), phone().toBuffer('image/png'));
-  return { problems, notes, ticks, tick, controls: asked.filter(name => !idle.includes(name)), pointer: undefined, sounds: Object.fromEntries(sounds), state: brief(ended.state), title: game.title ?? 'Game', scene: !!scene };
+  return { problems, notes, ticks, tick, controls: asked.filter(name => !idle.includes(name)), pointer: undefined, sounds: Object.fromEntries(sounds), state: brief(ended.state), title: game.title ?? 'Game', scene: !!scene, shake: shakes(game) };
 }
 
 /** What plays a game in place of a person. A drive's steps and a play file's calls are these. */

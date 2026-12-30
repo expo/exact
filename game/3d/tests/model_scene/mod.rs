@@ -178,6 +178,16 @@ pub fn setup_baked<P: exact_game_render_core::Producer>(
     b: &Baked,
 ) -> (Sim, View, Renderer, ModelAssets) {
     let assets = ModelAssets::new(Shelf::default(), &b.catalogue).unwrap();
+    setup_assets(args, arrive, wrap, b, assets)
+}
+
+pub fn setup_assets<P: exact_game_render_core::Producer>(
+    args: Args,
+    arrive: bool,
+    wrap: impl FnOnce(Solids) -> P,
+    b: &Baked,
+    assets: ModelAssets,
+) -> (Sim, View, Renderer, ModelAssets) {
     let mut solids = Solids::new();
     solids.models(assets.clone());
     if args.shadow {

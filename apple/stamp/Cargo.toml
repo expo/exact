@@ -12,11 +12,13 @@ doctest = false
 
 [dependencies]
 exact-grants = { path = "../../grants" }
+exact-library-build = { path = "../../app-library/build" }
 exact-js-admit = { path = "../../js/admit" }
 exact-op = { path = "../../cli/op" }
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
+exact-svg-file = { path = "../../host/svg-file" }
 exact-schema = { path = "../../kernel/schema" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan = { path = "../../plan" }

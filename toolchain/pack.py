@@ -328,9 +328,10 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
                         "-p", "exact-web-motion", "--lib", "--crate-type", "cdylib", *features],
                        cwd=ROOT, env=env, check=True)
         return target / WASM_TARGET / BUILD_PROFILE / "exact_web_motion.wasm"
-    motion_module = build_motion(ROOT / BUILD_DIRECTORY)
-    tap_module, pinch_module = (build_motion(ROOT / BUILD_DIRECTORY / feature, "--features", feature)
-                                for feature in ("tap-position", "pinch"))
+    motion_modules = {"motion.wasm": build_motion(ROOT / BUILD_DIRECTORY)}
+    for features in ("tap-position", "pinch", "retune", "tap-position,retune", "pinch,retune"):
+        suffix = features.replace("tap-position", "tap").replace(",", "-")
+        motion_modules[f"motion-{suffix}.wasm"] = build_motion(ROOT / BUILD_DIRECTORY / features, "--features", features)
     web_bake = build_web_bake(managed_rust, core_target, bootstrap, build, env)
     clean()
     if commit != command("git", "rev-parse", "HEAD"):
@@ -345,7 +346,7 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
             core_target,
             executable,
             bootstrap,
-            motion_module, tap_module, pinch_module,
+            motion_modules,
             web_bake=web_bake,
             external_parts=external_parts,
             version=version,
@@ -357,18 +358,22 @@ def stage_module_guide(core, tracked):
     # Keep the example paths relative to the guide, including its widget links.
     guides = {
         "modules/AUTHORING.md", "modules/packages/calls/README.md", "apps/shop/app.contract",
+        "modules/schema/src/local/install/audio/drill.contract",
         "modules/schema/src/local/install/audio/practice.contract",
         "modules/schema/src/local/install/documents/editor.contract",
         "modules/schema/src/local/install/documents/text.contract",
+        "modules/schema/src/local/install/fit-actions/Provider.swift",
         "modules/schema/src/local/install/maps/metro.contract",
         "modules/schema/src/local/install/microphone/clap-along.contract",
         "modules/schema/src/local/install/microphone/clap-along.ts",
         "modules/schema/src/local/install/midi/play-along.contract",
         "modules/schema/src/local/install/reading-text/sentence.contract",
+        "modules/schema/src/local/install/speech/commands.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
         "android/hybrid/tests/jvm/SupabaseTest.kt",
-        "llp/1172.008.002-reusing-the-native-host.rfc.md",
+        "llp/1172.008.002-reusing-the-native-host.rfc.md", "apple/embedding/SceneSurface.swift",
+        "apple/tool/tests/typography/MacSceneProbe.swift",
     }
     examples = (
         "apps/live-video/", "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",
@@ -419,8 +424,7 @@ def stage_mac_sources(core):
         "modules/packages/media/swift/RecordingLevel.swift",
         "modules/packages/notifications/swift/*.swift",
         "modules/packages/passkeys/swift/*.swift",
-        "modules/packages/sign-in/swift/ExactSignIn.swift",
-        "modules/packages/sign-in/swift/AppleProvider.swift",
+        "modules/packages/sign-in/swift/*.swift",
         "modules/packages/photos/swift/*.swift",
         "modules/packages/translation/swift/*.swift",
     ):
@@ -576,7 +580,7 @@ def stage_typescript(stage, source, target):
             raise SystemExit(f"toolchain.ts-tools-missing: copy {name} from the TypeScript package to {notice.as_posix()}")
     shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
 
-def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module, tap_module, pinch_module,
+def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_modules,
                 external_parts=None, version=None, managed_rust=None, web_bake=None, ts_tools=None):
     bootstrap = stage / built_bootstrap.name
     shutil.copyfile(built_bootstrap, bootstrap)
@@ -642,9 +646,8 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap,
                 raise SystemExit(error.returncode) from None
     motion = stage / "web-motion"
     motion.mkdir()
-    shutil.copyfile(motion_module, motion / "motion.wasm")
-    shutil.copyfile(tap_module, motion / "motion-tap.wasm")
-    shutil.copyfile(pinch_module, motion / "motion-pinch.wasm")
+    for name, module in motion_modules.items():
+        shutil.copyfile(module, motion / name)
     def component(root, name, parts):
         pins = stage / "parts.json"
         pins.write_text(json.dumps(parts))

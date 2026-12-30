@@ -731,11 +731,12 @@ fn sidebar_favorites_keep_the_deck_visit() {
     h.apply(&Op::Present);
     let link = h.node("deck-42");
     let new = h.node("new");
-    if cfg!(exact_host_appkit) {
-        assert!(!h.scene.inert(link));
-        assert!(h.scene.row::<TabBarItem>(link).is_none());
-        assert!(h.scene.row::<TabBarItem>(new).is_none());
-        return;
+    for (name, flag) in [("profile", 1024), ("sync", 2048), ("pinned", 4096)] {
+        let node = h.node(name);
+        let item = h.scene.row::<TabBarItem>(node).unwrap().0;
+        assert_eq!(item.flags, flag);
+        assert_eq!(item.bar, h.scene.row::<TabBarItem>(link).unwrap().0.bar);
+        assert!(!h.scene.inert(node));
     }
     let visit = |h: &Host| {
         h.scene
@@ -746,6 +747,27 @@ fn sidebar_favorites_keep_the_deck_visit() {
             .max()
             .unwrap()
     };
+    let pinned = h.node("pinned");
+    let owner = exact_engine_api::ContentOwnerId {
+        node: pinned,
+        generation: h.scene.item(pinned).unwrap().node.generation,
+    };
+    let sample = exact_engine_api::OwnerSample {
+        width: 234.,
+        height: 456.,
+        safe_area: Default::default(),
+        cover: 0,
+    };
+    assert_eq!(
+        h.engine.update_owner(owner, Some(sample)),
+        Verdict::Accepted
+    );
+    h.apply(&Op::Take);
+    h.apply(&Op::Present);
+    let frame = &h.scene.item(pinned).unwrap().node;
+    assert_eq!((frame.x, frame.y, frame.width), (0., 0., 234.));
+    assert!(frame.height > 0. && frame.height < 456.);
+    assert_eq!(h.engine.update_owner(owner, Some(sample)), Verdict::Idle);
     assert!(h.scene.inert(link));
     assert!(h.scene.native_chrome_control_exposed(link));
     use exact_engine_api::{Event, Verdict};
@@ -924,4 +946,52 @@ component App:
     assert_eq!(h.engine.run(), Verdict::Accepted);
     h.apply(&Op::Present);
     assert_eq!(h.scene.row::<Chrome>(route).unwrap().1, "A: Summit");
+}
+
+#[test]
+fn a_header_select_is_a_bar_item_only_when_the_host_replaces_the_header() {
+    use exact_scene::{ChromeItem, Covered, Text};
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state mode = "system"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header testId="header":
+            select bind=mode aria-label="Mode" testId="before":
+              option "System" value="system"
+            h2 "Style"
+            row role="group":
+              select bind=mode aria-label="Style" testId="after" disabled=true:
+                option "System" value="system"
+"#;
+    let grouped = source.replacen(
+        "option ",
+        "optgroup label=\"Modes\":\n                option ",
+        1,
+    );
+    for (app, drawn, projected) in [
+        (source, false, true),
+        (source, true, false),
+        (&grouped, false, false),
+    ] {
+        let mut h = uikit_host(&contract::compile(app).unwrap());
+        h.engine.set_drawn_bars(drawn);
+        h.engine.open("/").unwrap();
+        h.apply(&Op::Present);
+        let header = h.node("header");
+        assert_eq!(h.scene.row::<Covered>(header).is_some(), projected);
+        for (id, flags) in [("before", 0), ("after", 3)] {
+            let node = h.node(id);
+            assert_eq!(h.scene.row::<Text>(node).unwrap().1, "system");
+            assert_eq!(
+                h.scene
+                    .row::<ChromeItem>(node)
+                    .map(|(item, _)| item.flags & 3),
+                projected.then_some(flags)
+            );
+        }
+    }
 }

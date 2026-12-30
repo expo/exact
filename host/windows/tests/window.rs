@@ -2,7 +2,7 @@ use exact_windows::{Display, Frame, Held, Input::*};
 
 #[path = "window/close.rs"]
 mod close;
-#[cfg(feature = "sheet")]
+#[cfg(all(feature = "paired-fields", feature = "range-text"))]
 #[path = "window/fields.rs"]
 mod fields;
 #[cfg(feature = "global-shortcuts")]
@@ -816,6 +816,43 @@ fn seeded_export_expires_and_writes_one_new_file_verbatim() {
     assert_eq!(std::fs::read_to_string(json).unwrap(), "{}");
 }
 
+#[cfg(feature = "outside")]
+#[test]
+fn a_late_preview_expires_and_only_a_live_press_wakes_the_window() {
+    let queue = std::sync::Mutex::new(copies::Pending::default());
+    let press = queue.lock().unwrap().interval();
+    queue.lock().unwrap().cancel();
+    let never = || panic!("launched a stale preview");
+    let error =
+        copies::preview(&queue, press, never, || panic!("woke a stale window")).unwrap_err();
+    assert!(error.contains("expired"));
+    let current = queue.lock().unwrap().interval();
+    assert!(copies::preview(&queue, current, never, || false).is_err());
+    assert!(queue.lock().unwrap().take().is_none());
+    copies::preview(&queue, current, never, || true).unwrap();
+    let ready = queue.lock().unwrap().take().unwrap();
+    assert!(ready.for_window(false).is_none());
+    copies::preview(&queue, current, never, || true).unwrap();
+    queue.lock().unwrap().cancel();
+    assert!(queue.lock().unwrap().take().is_none());
+    let current = queue.lock().unwrap().interval();
+    let (send, receive) = std::sync::mpsc::channel();
+    copies::preview(
+        &queue,
+        current,
+        move || send.send(()).unwrap(),
+        || {
+            let Some(copies::Output::Preview(open)) = queue.try_lock().unwrap().take() else {
+                panic!("woke before the preview was ready");
+            };
+            open();
+            true
+        },
+    )
+    .unwrap();
+    receive.try_recv().unwrap();
+}
+
 #[cfg(feature = "copy-text")]
 #[test]
 fn seeded_delayed_copy_dies_on_focus_loss_and_never_replaces_an_earlier_write() {
@@ -1376,29 +1413,23 @@ fn seeded_display_keys_reach_the_app_outside_an_editor() {
 #[cfg(all(windows, feature = "tray"))]
 #[test]
 fn seeded_a_typed_key_has_the_character_that_windows_made() {
-    use keys::Typed::{Accent, Character};
+    use display::keymap::Value;
     use std::ptr::null_mut;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    let plain = Held::default();
-    let control = Held {
-        control: true,
-        ..plain
-    };
-    let typed = |held| keys::typed(null_mut(), held);
+    use Value::Character;
+    let typed = || keys::typed(null_mut());
     // The first look makes the queue.
-    assert_eq!(typed(plain), None);
+    assert_eq!(typed(), None);
     let hat = (WM_DEADCHAR, "^");
-    for (queue, held, want) in [
-        (vec![(WM_CHAR, "a")], plain, Some(Character('a'))),
-        (vec![hat], plain, Some(Accent)),
-        (vec![(WM_CHAR, "ê")], plain, Some(Character('ê'))),
-        (vec![(WM_CHAR, "^x")], plain, Some(Character('x'))),
-        (vec![(WM_CHAR, "🦊")], plain, Some(Character('🦊'))),
-        (vec![(WM_CHAR, " ")], plain, None),
-        (vec![(WM_CHAR, "\r")], plain, None),
-        (vec![(WM_CHAR, "a")], control, None),
-        (vec![hat], control, None),
+    for (queue, want) in [
+        (vec![(WM_CHAR, "a")], Some(Character('a'))),
+        (vec![hat], Some(Value::DEAD)),
+        (vec![(WM_CHAR, "ê")], Some(Character('ê'))),
+        (vec![(WM_CHAR, "^x")], Some(Character('x'))),
+        (vec![(WM_CHAR, "🦊")], Some(Character('🦊'))),
+        (vec![(WM_CHAR, " ")], Some(Character(' '))),
+        (vec![(WM_CHAR, "\r")], None),
     ] {
         for unit in queue.iter().flat_map(|(message, text)| {
             let units = text.encode_utf16();
@@ -1407,12 +1438,12 @@ fn seeded_a_typed_key_has_the_character_that_windows_made() {
             let sent = unsafe { PostThreadMessageW(GetCurrentThreadId(), unit.0, unit.1, 1) };
             assert_ne!(sent, 0);
         }
-        assert_eq!(typed(held), want, "{queue:?}");
-        assert_eq!(typed(plain), None, "{queue:?} left something");
+        assert_eq!(typed(), want, "{queue:?}");
+        assert_eq!(typed(), None, "{queue:?} left something");
     }
     // The end of the program is not lost.
     unsafe { PostQuitMessage(2) };
-    assert_eq!(typed(plain), None);
+    assert_eq!(typed(), None);
     let mut msg = MSG::default();
     let any = unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) };
     assert_eq!((any, msg.message, msg.wParam), (1, WM_QUIT, 2));

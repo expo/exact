@@ -110,8 +110,9 @@ and gesture retries, 5 for device bindings, 17 for startup and frame pacing,
 2 for input timestamps, 2 for GPU features, 1 for gamepad polling, 2 for
 pointer capture, 3 for text, 19 for render scale, 8 for optional pipeline
 hints, 12 for retiring a worker with pending requests, 7 for typed input
-refusals, 14 for capacity signals, 10 for multi-touch and 10 for optional half
-precision in game shaders. The combined limit is 602 lines.
+refusals, 14 for capacity signals, 10 for multi-touch, 10 for optional half
+precision in game shaders and 73 for models that an app loads. The combined
+limit is 675 lines.
 The build and embed tests read both the combined and shipped script
 limits from `runtimeCeilings`.
 
@@ -125,6 +126,9 @@ checks for `host.mjs` and `worker.mjs` measure the templates before generation.
 | What the lines cover | Rust | Shipped JS | Build script |
 |---|---:|---:|---:|
 | Optional half precision in game shaders | | 10 | |
+| Models that an app loads into reserved places, on pages that export them | 71 | 78 | 3 |
+| A shake of the phone as a control, on pages that export it | 31 | 86 | 1 |
+| Word in `bridge.json` that a mounted game reads the motion of the device | | | 2 |
 | Optional lazy pipeline hints after the first committed picture | 15 | 8 | 6 |
 | Typed bridge input, callbacks, withdrawals, acknowledgements, bounded sends and held actions | 120 | 86 | 11 |
 | Page record stored with its save | | 1 | |

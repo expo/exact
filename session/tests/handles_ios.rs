@@ -1,5 +1,5 @@
 //! The real simulator leg of handle opens, including warm stage timings and contention.
-mod support;
+use crate::support;
 use exact_session::{
     api::{parse_checkpoint, Answer, Op},
     client::Client,

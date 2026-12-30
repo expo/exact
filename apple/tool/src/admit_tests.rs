@@ -397,37 +397,8 @@ fn a_panel_can_request_adaptive_sheet_heights_without_a_route() {
     }
 }
 
-#[test]
-fn a_button_opener_cannot_mask_an_invalid_popover_command() {
-    for command in [
-        r#"showPopover("details", source="absent")"#,
-        r#"showPopover("details", source=(on ? "absent" : "anchor"))"#,
-        r#"showPopover(on ? "missing" : "details")"#,
-        r#"hidePopover("missing")"#,
-    ] {
-        let source = format!(
-            r#"component App:
-  state on = true
-  action invoke:
-    {command}
-  view:
-    main:
-      button "Open" popovertarget="details"
-      button "Invoke" id="anchor" press=invoke
-      column id="details" popover="manual":
-        text "Details"
-"#
-        );
-        let (dir, plan) = compile_ios_plan(&source);
-        let errors = admit_ios_plan(&plan, dir.path(), false).expect_err(command);
-        assert!(
-            errors
-                .iter()
-                .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
-            "{command}: {errors:?}"
-        );
-    }
-}
+#[path = "popover_tests.rs"]
+mod popover;
 
 #[test]
 fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {

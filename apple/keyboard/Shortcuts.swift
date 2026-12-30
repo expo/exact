@@ -1,6 +1,6 @@
 import UIKit
 
-private struct Shortcut {
+struct Shortcut {
   private static let named = [
     "space": " ", "spacebar": " ", "enter": "\r", "return": "\r", "tab": "\t", "plus": "+",
     "comma": ",", "escape": UIKeyCommand.inputEscape, "esc": UIKeyCommand.inputEscape,

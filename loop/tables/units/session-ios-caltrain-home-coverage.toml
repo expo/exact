@@ -7,5 +7,5 @@ daily = true
 platform = "macos"
 package = "exact-session-ios"
 paths = ["session/ios", "session/host", "engine", "apple", "scene", "apps/caltrain"]
-awaited = { reason = "The glass and stack comparisons see no pixels, the simulator has no result hover, and UIKit refuses the Web deck.", until = "UIKit draws glass and stack, a pointer run delivers result hover, and UIKit presents the Web deck.", diagnostic = "UIKit census awaiting: glass pixels, stack pixels, result hover, WebView" }
-reason = "Track drawing, picker events and the Web deck while the UIKit Home presentation check runs independently."
+awaited = { reason = "The glass and stack comparisons see no pixels and the simulator has no result hover.", until = "UIKit draws glass and stack and a pointer run delivers result hover.", diagnostic = "UIKit census awaiting: glass pixels, stack pixels, result hover" }
+reason = "Track drawing, picker events and the iOS deck card while the UIKit Home presentation check runs independently."

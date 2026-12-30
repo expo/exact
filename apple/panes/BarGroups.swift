@@ -12,7 +12,22 @@ import UIKit
 
 private final class GroupMenuButton: ProjectedBarButton {
   var members: [UIBarButtonItem] = []
+  func update(_ group: UIBarButtonItemGroup) {
+    isEnabled = members.contains(where: \.isEnabled)
+    menu = UIMenu(title: title ?? "", children: overflowCommands(members))
+    group.menuRepresentation = menu
+  }
+
   override func represents(_ item: UIBarButtonItem) -> Bool { members.contains(item) }
+}
+
+// A compact group and its overflow menu hold copies of each member's actions.
+@MainActor func refreshBarGroup(_ item: ProjectedBarButton) {
+  guard item.toolbarGroup != nil, let bar = item.owner?.navigationItem else { return }
+  for group in bar.leadingItemGroups + bar.trailingItemGroups {
+    let button = (group.representativeItem ?? group.barButtonItems.first) as? GroupMenuButton
+    if let button, button.represents(item) { button.update(group) }
+  }
 }
 
 @MainActor func barGroups(
@@ -32,18 +47,15 @@ private final class GroupMenuButton: ProjectedBarButton {
     let run = rest.prefix { owner($0) == id }
     rest = rest.dropFirst(run.count)
     let buttons = Array(run)
-    let menu = UIMenu(title: group.title, children: overflowCommands(buttons))
     let button = GroupMenuButton()
     button.toolbarGroup = id
     button.members = buttons
-    button.isEnabled = buttons.contains(where: \.isEnabled)
     button.title = group.title
     button.accessibilityLabel = group.title
-    button.menu = menu
     let native = UIBarButtonItemGroup(
       barButtonItems: group.compact ? [button] : buttons,
       representativeItem: group.compact ? nil : button)
-    native.menuRepresentation = menu
+    button.update(native)
     groups.append(native)
   }
   return groups

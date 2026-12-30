@@ -275,11 +275,17 @@ component App:
         ("", late, [0, 1 << 15]),
         (stacked, "", [1 << 16, 0]),
         (automatic, "", [0, 0]),
+        ("hidesNavigationBar=false", "", [1 << 27, 0]),
+        (
+            r#"position="sticky" top=0 hidesNavigationBar=true"#,
+            "",
+            [1 << 8, 0],
+        ),
     ] {
         let mut host = presented(&source(field, scopes));
         let flags = ["find", "scopes"].map(|id| {
             let node = host.node(id);
-            host.scene.row::<ChromeItem>(node).unwrap().0.flags & (3 << 15)
+            host.scene.row::<ChromeItem>(node).unwrap().0.flags & ((3 << 15) | (1 << 8) | (1 << 27))
         });
         assert_eq!(flags, bits);
     }
@@ -498,8 +504,13 @@ fn a_press_guard_is_complete_when_bars_are_built() {
         let deferred = nav
             .publish(
                 engine.session.as_ref().unwrap().core(),
-                &engine.session.as_ref().unwrap().reader(),
-                &engine.view.numbers,
+                navigation::BarRows {
+                    reader: &engine.session.as_ref().unwrap().reader(),
+                    numbers: &engine.view.numbers,
+                    positions: &projection.rows,
+                    missing: &core::cell::Cell::new(None),
+                    items: &projection.tables.items,
+                },
                 sides,
                 &engine.view.entries.pushed,
                 &engine.plan,
@@ -507,6 +518,23 @@ fn a_press_guard_is_complete_when_bars_are_built() {
             .unwrap();
         assert!(deferred.is_empty());
         assert_ne!(sides.chrome.values().next().unwrap().0.back, 0);
+
+        // A bar must not read the children of a different row after a splice.
+        let route = *sides.chrome.keys().next().unwrap() as u32;
+        let id = engine.view.numbers.id(route).unwrap();
+        let other = (projection.rows.index(id).unwrap() + 1) % projection.tables.items.len();
+        assert!(projection.rows.place(id, other));
+        let err = projection
+            .publish_bars_and_dialogs::<{ u32::MAX }>(
+                engine.session.as_ref().unwrap().core(),
+                &engine.view.numbers,
+                &engine.view.entries.pushed,
+                &engine.plan,
+                false,
+                None,
+            )
+            .unwrap_err();
+        assert!(err.contains("no matching published row"));
     }
 }
 
@@ -895,4 +923,68 @@ component App:
         let small = host.node("small");
         assert_eq!(host.scene.row::<ChromeItem>(small).unwrap().0.flags & 2, 0);
     }
+}
+
+#[test]
+fn title_buttons_follow_the_heading_in_the_native_bar() {
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  state day = "Today"
+  action next:
+    day = "Tomorrow"
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            row role="group" align-items="center":
+              text day role="heading" aria-level=2 testId="heading"
+              button press=next testId="next" aria-label="Next":
+                image "symbol:sf/chevron.right"
+"#,
+    );
+    let arrow = host.node("next");
+    let item = host.scene.row::<ChromeItem>(arrow).unwrap().0;
+    if cfg!(any(exact_host_appkit, exact_android_canvas)) {
+        assert_eq!(item.flags & ((1 << 26) | 1), 1);
+    } else {
+        assert_ne!(item.flags & (1 << 26), 0);
+        let group = host.scene.parent(arrow).unwrap();
+        assert_eq!(host.scene.role(group), Some(exact_scene::Role::Group));
+        let title = host.node("heading");
+        assert_eq!(host.scene.parent(title), Some(group));
+        assert!(host.scene.row::<exact_scene::Heading>(title).is_some());
+    }
+    assert_eq!(host.apply(&Op::Press("next")), "(Queued, Accepted)");
+    host.apply(&Op::Present);
+    assert_eq!(
+        host.scene.row::<Chrome>(item.route).unwrap().1.as_str(),
+        "Tomorrow"
+    );
+}
+
+#[path = "../../../kernel/schema/tests/support/title_groups.rs"]
+mod title_groups;
+
+#[test]
+fn title_buttons_match_the_release_selector() {
+    title_groups::cases(|source, selected| {
+        let mut host = if source.contains(r#"popovertarget="""#) {
+            // Exercise the bar without asking UIKit to open an empty target.
+            let mut host = Host::new(&contract::compile(source).unwrap());
+            host.apply(&Op::Open("/"));
+            host.apply(&Op::Present);
+            host
+        } else {
+            presented(source)
+        };
+        let arrow = host.node("next");
+        let grouped = host
+            .scene
+            .row::<ChromeItem>(arrow)
+            .is_some_and(|(item, _)| item.flags & (1 << 26) != 0);
+        assert_eq!(grouped, selected && crate::bar::TITLE_GROUPS, "{source}");
+    });
 }

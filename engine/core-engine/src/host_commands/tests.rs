@@ -58,12 +58,10 @@ fn only_sharing_requires_a_unique_command_target() {
             preview: preview.map(str::to_owned),
         })))
     };
+    let name = |id| ElementName::new(id, &[]);
     host.engine.window.pending_host_commands.extend([
-        HostCommand::Focus(FocusName {
-            id: "shared".into(),
-            scope: Vec::new(),
-        }),
-        Reveal(RevealTarget::Element("shared".into()), position),
+        HostCommand::Focus(name("shared")),
+        Reveal(RevealTarget::Element(name("shared")), position),
         share("shared", None),
         share("anchor", Some("shared")),
         share("anchor", Some("absent")),
@@ -724,6 +722,9 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
         r#"component App:
   state rows = ["a", "b"]
   state rename = false
+  state hide = false
+  action toggle:
+    hide = !hide
   action swap:
     rows = ["b", "a"]
   action change:
@@ -732,10 +733,15 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
     column:
       dialog id="help":
         text "Help"
+      column inert=true:
+        button "First" id="field" testId="first"
+        button "Second" id="field" testId="second"
+      button "Toggle" press=toggle testId="toggle"
       button "Swap" press=swap testId="swap"
       button "Rename" press=change testId="rename"
       for row in rows key=row:
-        input id=(rename && row=="b" ? "other" : "field") testId=row aria-label=row
+        column inert=(hide && row == "a"):
+          input id=(rename && row=="b" ? "other" : "field") testId=row aria-label=row
 "#,
     )
     .unwrap();
@@ -751,10 +757,211 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
         assert_eq!((target.node, target.unique), (node, unique));
     };
     check(&host, a, false);
+    #[cfg(debug_assertions)]
+    {
+        let work = core::cell::Cell::new([0; 3]);
+        let help = host.engine.targets(Some("help"), &[], |scene, node| {
+            scene.counted_inert(node, &work)
+        });
+        assert!(help["help"].unique);
+        assert_eq!(work.get(), [0; 3]);
+
+        for candidate in [host.node("first"), host.node("second"), a, b] {
+            let fields = host.engine.targets(Some("field"), &[], |scene, node| {
+                if node == candidate {
+                    scene.counted_inert(node, &work)
+                } else {
+                    scene.inert(node)
+                }
+            });
+            assert_eq!(fields["field"].node, a);
+            let actual = work.replace([0; 3]);
+            host.scene.counted_inert(candidate, &work);
+            let once = work.replace([0; 3]);
+            assert!(once[2] > 0);
+            assert_eq!(actual, once, "node {candidate}");
+        }
+    }
+    let slot = host.engine.test_target("b").unwrap();
+    let scope = row_scope(host.engine.session.as_ref().unwrap().core(), slot);
+    let scoped = &host.engine.targets_in_scope(&scope)["field"];
+    assert_eq!((scoped.node, scoped.unique), (b, false));
+    for (node, unique) in [(b, true), (a, false)] {
+        host.apply(&Op::Press("toggle"));
+        host.apply(&Op::Present);
+        check(&host, node, unique);
+    }
     for (action, node, unique) in [("swap", b, false), ("rename", a, true)] {
         host.apply(&Op::Press(action));
         check(&host, node, unique);
         host.apply(&Op::Present);
         check(&host, node, unique);
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn element_commands_name_the_row_whose_action_ran() {
+    use crate::failure_tests::{Host, Op};
+    let field = cfg!(any(exact_host_appkit, exact_field_commands));
+    let picker = cfg!(any(exact_host_appkit, exact_show_picker));
+    let mut calls = vec!["focus(\"field\")"];
+    if picker {
+        calls.push("showPicker(\"file\")");
+    }
+    if field {
+        calls.extend([
+            "selectText(\"field\")",
+            "setSelectionRange(\"field\", 0, 1)",
+            "blur(\"field\")",
+        ]);
+    }
+    if cfg!(exact_host_appkit) {
+        calls.extend([
+            "setRangeText(\"field\", \"x\")",
+            "format(\"field\", \"bold\")",
+            "scrollIntoView(\"field\")",
+        ]);
+    }
+    let plan = contract::compile(&format!(
+        r#"component App:
+  action all:
+    {}
+  view:
+    column:
+      for row in ["a", "b"] key=row:
+        column:
+          input id="field" testId=`field-${{row}}` value="ab" aria-label=row
+          input id="file" type="file" testId=`file-${{row}}` aria-label=row
+          button "All" press=all testId=`all-${{row}}`
+"#,
+        calls.join("\n    ")
+    ))
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    for (row, button) in [("b", "all-b"), ("a", "all-a")] {
+        let [field, file] = ["field", "file"].map(|id| host.node(&format!("{id}-{row}")));
+        host.apply(&Op::Press(button));
+        assert!(host.engine.take_revision().unwrap().is_none());
+        let commands = host.engine.take_host_commands();
+        // AppKit's `blur(id)` takes the focus from any field, and the insets go with the reveal.
+        let commands = commands
+            .iter()
+            .filter(|c| !matches!(c, Blur | RevealInsets(..)));
+        let named: Vec<_> = commands
+            .map(|command| match command {
+                Focus(n) | SelectText(n) | ReplaceText(n, _) | Format(n, _) => *n,
+                TextRange(n, _) | Reveal(n, _) | ShowPicker { id: n, .. } => *n,
+                #[cfg(exact_field_commands)]
+                BlurField(n) => *n,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let mut expected = vec![field; calls.len() - usize::from(cfg!(exact_host_appkit))];
+        if picker {
+            expected[1] = file;
+        }
+        assert_eq!(named, expected, "{row}: {calls:?}");
+    }
+}
+
+#[test]
+fn fade_time_is_finite_and_zero_is_immediate() {
+    let duration = |ms| fade_duration(&[Value::Number(ms)]);
+    for invalid in [-1., f64::INFINITY, f64::MAX, f64::NAN] {
+        assert!(duration(invalid).is_nan(), "{invalid}");
+    }
+    assert_eq!(duration(-0.).to_bits(), 0);
+    assert_eq!(duration(200.), 200.);
+}
+
+#[test]
+fn share_template_uses_the_report_width_and_current_data() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r##"component Results:
+  state count = 12
+  action add:
+    count = count + 1
+  view:
+    column width=240:
+      template id="report" width=360 scale=2:
+        Report(count=count)
+      button "Add" press=add testId="add"
+
+component Report(count: number):
+  view:
+    column background-color="white":
+      text `${count} completed` height=30 testId="count"
+      view height=970 background-color="blue"
+      text "Last row" height=30 background-color="red" testId="last"
+"##,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    for op in [Op::Open("/"), Op::Present, Op::Press("add"), Op::Present] {
+        host.apply(&op);
+    }
+    let none = || Value::Option(None);
+    let files = Value::list(vec![Value::str("#report")]);
+    let request = share(&[none(), Value::str("Today"), none(), files], None);
+    host.engine
+        .window
+        .pending_host_commands
+        .push(HostCommand::Share(request));
+    let commands = host.engine.take_host_commands();
+    let [HostCommand::Share(Some(request))] = &commands[..] else {
+        panic!("{commands:?}")
+    };
+    let [report] = request.pictures[..] else {
+        panic!("expected one picture")
+    };
+    let count = host.node("count");
+    let last = host.node("last");
+    let add = host.node("add");
+    let scene = &host.scene;
+    let size = &scene.item(report).unwrap().node;
+    assert_eq!((size.width, size.height), (360., 1030.));
+    assert_eq!(scene.item(add).unwrap().node.y, 0.);
+    assert_eq!(
+        scene.row::<exact_scene::Text>(count).unwrap().1,
+        "13 completed"
+    );
+    assert_eq!(scene.item(last).unwrap().node.y, 1000.);
+    assert!(scene.inert(last));
+}
+
+#[test]
+fn share_template_has_its_own_layout_inside_a_hidden_box_or_scroll() {
+    use crate::failure_tests::{Host, Op};
+    for parent in [
+        r#"column opacity=0"#,
+        r#"column display="none""#,
+        "scroll height=100",
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column width=240:
+      {parent} testId="parent":
+        template id="report" width=360:
+          view height=1030 testId="row"
+      button "Share"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut host = Host::new(&plan);
+        host.apply(&Op::Open("/"));
+        host.apply(&Op::Present);
+        let row = host.node("row");
+        let outer = host.node("parent");
+        let report = host.scene.parent(row).unwrap();
+        let bounds = &host.scene.item(report).unwrap().node;
+        assert_eq!((bounds.width, bounds.height), (360., 1030.), "{parent}");
+        if let Some((extent, _)) = host.scene.row::<exact_scene::ScrollExtent>(outer) {
+            assert!(extent.height <= 100. && extent.width <= 240., "{extent:?}");
+        }
     }
 }

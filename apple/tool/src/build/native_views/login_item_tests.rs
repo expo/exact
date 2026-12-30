@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(target_os = "macos")]
 #[test]
 fn login_item_compiles_with_the_mac_bindings() {
     let app = root().join("modules/packages/login-item/tests");

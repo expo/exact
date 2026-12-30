@@ -22,10 +22,15 @@ function seek([id,item,block,inline,behavior,,offset],key){
     if(state.across){state.goal=goal;block=asked.inline;behavior=asked.behavior;}
     /*}else{*//*}across*/windowBand(node,state);
     const {port,rail,offsetAt}=state;
+    // An offset counts from the row itself. Any other reveal keeps the scroll padding clear.
+    const edges=at=>{
+      const {scrollPaddingTop,scrollPaddingBottom}=offset==null?getComputedStyle(port):{};
+      return [offsetAt(at)-(parseFloat(scrollPaddingTop)||0),offsetAt(at+1)+(parseFloat(scrollPaddingBottom)||0)-port.clientHeight];
+    };
 /*across{*/    const built=()=>state.across&&state.slots.get(state.keys.get(goal))?.firstElementChild;
     const sides=at=>{
       const shown=built();
-      if(!shown)return [offsetAt(at),offsetAt(at+1)-port.clientHeight];
+      if(!shown)return state.across?[offsetAt(at),offsetAt(at+1)-port.clientHeight]:edges(at);
       const box=shown.getBoundingClientRect(),own=getComputedStyle(shown),outer=getComputedStyle(port);
       const px=value=>parseFloat(value)||0;
       const x=port.scrollLeft-(state.inset??0)-port.getBoundingClientRect().left-port.clientLeft;
@@ -48,7 +53,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
         return aims;
       }/*}else{*//*}across*/
       if(offset)return [[port,null,null]];
-      const start=offsetAt(at),end=offsetAt(at+1)-port.clientHeight,y=here();
+      const [start,end]=edges(at),y=here();
       const top=block==='end'?end:block==='center'?(start+end)/2:block==='nearest'?Math.max(Math.min(start,end),Math.min(y,Math.max(start,end))):start;
       const aims=[[port,port.scrollLeft,Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+top-y))]];
       aims.glides=!!state.glide;
@@ -63,9 +68,9 @@ function seek([id,item,block,inline,behavior,,offset],key){
     if(state.resize&&(behavior&&behavior!=='auto'?behavior:getComputedStyle(port).scrollBehavior)==='smooth'){
       const {key}=state.next[i];
       let at=i,to,way,last=port.scrollTop,still=0,retry=true,retried=false/*across{*/,lastTop/*}else{*//*}across*/;
-      const edges=()=>/*across{*/sides(at)/*}else{*/[offsetAt(at),offsetAt(at+1)-port.clientHeight]/*}across*/;
+      const span=()=>/*across{*/sides(at)/*}else{*/edges(at)/*}across*/;
       const aim=()=>{
-        const [start,end]=edges();
+        const [start,end]=span();
         const top=(block==='end'?end:block==='center'?(start+end)/2:start)+(offset??0);
         return Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+top-here()));
       };
@@ -74,7 +79,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
         way=Math.sign(to-port.scrollTop);
         /*across{*/if(shown)shown.scrollIntoView(asked);else /*}else{*//*}across*/port.scrollTo({top:to,behavior});
       };
-      nearest(...edges(),here());
+      nearest(...span(),here());
       if(block!=='nearest'){
         state.glide=()=>{
           at=state.keys.get(key)??-1;
@@ -116,7 +121,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
       }
     }
     /*}else{*//*}glides*/function place(){
-      const /*across{*/[start,end]=sides(i)/*}else{*/start=offsetAt(i),end=offsetAt(i+1)-port.clientHeight/*}across*/;
+      const [start,end]=/*across{*/sides(i)/*}else{*/edges(i)/*}across*/;
       const y=here();
       nearest(start,end,y);
       const top=(block==='end'?end:block==='center'?(start+end)/2:block==='nearest'?y:start)+(offset??0)/*padded{*/+(port===node?state.inset:0)/*}else{*//*}padded*/;

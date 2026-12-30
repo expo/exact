@@ -1,5 +1,5 @@
 //! The built command's list arrival, debounce, ordered turns and checkpoint replay.
-mod support;
+use crate::support;
 use serde_json::Value;
 use std::path::Path;
 use support::{exact, Scratch};

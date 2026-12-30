@@ -2,6 +2,7 @@
 //! output it would replace, and a target that cannot publish account work refuses
 //! before writing.
 
+use crate::folder::Folder;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -12,15 +13,11 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-struct App(PathBuf);
+struct App(Folder);
 
 impl App {
-    fn new(name: &str, source: &str, manifest: Option<&str>) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "contract-account-cli-{}-{name}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&path).unwrap();
+    fn new(source: &str, manifest: Option<&str>) -> Self {
+        let path = Folder::new();
         std::fs::write(path.join("app.contract"), source).unwrap();
         if let Some(manifest) = manifest {
             std::fs::write(path.join("app.json"), manifest).unwrap();
@@ -33,16 +30,10 @@ impl App {
     }
 }
 
-impl Drop for App {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
 #[test]
 fn refused_account_build_preserves_existing_output() {
     let source = format!("{SOURCE}\nunsupported declaration\n");
-    let app = App::new("aborted-account-compile", &source, Some(MANIFEST));
+    let app = App::new(&source, Some(MANIFEST));
     let output = app.0.join("app.plan");
     std::fs::write(&output, b"previous build").unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -62,7 +53,7 @@ fn refused_account_build_preserves_existing_output() {
 
 #[test]
 fn explicit_web_target_refuses_account_collection_before_publication() {
-    let app = App::new("web-port", SOURCE, Some(MANIFEST));
+    let app = App::new(SOURCE, Some(MANIFEST));
     let out = app.0.join("app.plan");
     let result = Command::new(env!("CARGO_BIN_EXE_contract"))
         .args(["build", "--target", "web", "--map", "-o"])
@@ -83,13 +74,9 @@ fn explicit_web_target_refuses_account_collection_before_publication() {
 #[test]
 fn explicit_web_target_refuses_an_account_without_a_collection() {
     let source = "type Account = {\n  state: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n";
-    for (name, manifest) in [("web-account", Some(MANIFEST)), ("web-plain", None)] {
+    for manifest in [Some(MANIFEST), None] {
         let plain = "component App\n  view\n    text \"Hello\"\n";
-        let app = App::new(
-            name,
-            if manifest.is_some() { source } else { plain },
-            manifest,
-        );
+        let app = App::new(if manifest.is_some() { source } else { plain }, manifest);
         let out = app.0.join("app.plan");
         let result = Command::new(env!("CARGO_BIN_EXE_contract"))
             .args(["build", "--target", "web", "-o"])
@@ -120,7 +107,6 @@ fn a_web_entry_build_refuses_a_pkce_manifest_before_writing() {
     let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
     manifest["watch"] = serde_json::json!({ "source": "watch.contract", "component": "App" });
     let app = App::new(
-        "web-entry",
         "component App\n  view\n    text \"app\"\n",
         Some(&manifest.to_string()),
     );
@@ -160,7 +146,7 @@ fn a_web_entry_build_refuses_a_pkce_manifest_before_writing() {
 #[test]
 fn ios_cli_build_refuses_collections_before_publication() {
     let repo = repository();
-    let temp = App::new("ios-cli-port", SOURCE, Some(MANIFEST));
+    let temp = App::new(SOURCE, Some(MANIFEST));
     let out = temp.0.join("app.plan");
     for app in [
         "session/tests/fixtures/served-products",
@@ -184,7 +170,6 @@ fn ios_cli_build_refuses_collections_before_publication() {
 #[test]
 fn ios_cli_build_reports_a_bare_aria_level_as_a_lowering_warning() {
     let app = App::new(
-        "ios-lowering-warning",
         "component App\n  view\n    text \"Results\" aria-level=2\n",
         None,
     );
@@ -206,7 +191,7 @@ fn ios_cli_build_reports_a_bare_aria_level_as_a_lowering_warning() {
 #[test]
 fn typescript_build_bundles_only_app_exports() {
     let source = "type Account = {\n  state: string,\n}\ntype Outcome = {\n  ok: bool,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  resource own = appSource() as shape Account\n  mutation outcome as shape Outcome\n  action signIn:\n    send outcome = exactSignIn()\n  view:\n    text account.state + own.state\n";
-    let app = App::new("typescript-exports", source, Some(MANIFEST));
+    let app = App::new(source, Some(MANIFEST));
     std::fs::write(
         app.0.join("app.ts"),
         "export const appSource = () => ({state: 'local'});\n",

@@ -33,7 +33,7 @@ fn the_player_takes_each_committed_operation_once_in_device_uptime() {
         .filter(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
         .map(|n| n.node)
         .collect();
-    let mut press = |s: &mut Session, button: usize| {
+    let press = |s: &mut Session, button: usize| {
         assert!(s.post(crate::Event::Press {
             node: buttons[button]
         }));
@@ -61,20 +61,22 @@ fn the_player_takes_each_committed_operation_once_in_device_uptime() {
 }
 
 #[test]
-fn a_loop_has_a_kind_of_its_own() {
-    let [once, looped] = [false, true].map(|looped| {
-        let play = Op::Play {
-            id: 4,
-            src: "assets/rain.wav".into(),
-            at: 0.,
-            gain: 1.,
-            rate: 1.,
-            pan: 0.,
-            looped,
-        };
-        SoundRecord::new(&play, 5000.).kind
-    });
-    assert_eq!((once, looped), (0, 4));
+fn loop_and_ambient_flags_are_independent() {
+    let kinds =
+        [(false, false), (true, false), (false, true), (true, true)].map(|(looped, ambient)| {
+            let play = Op::Play {
+                id: 4,
+                src: "assets/rain.wav".into(),
+                at: 0.,
+                gain: 1.,
+                rate: 1.,
+                pan: 0.,
+                looped,
+                ambient,
+            };
+            SoundRecord::new(&play, 5000.).kind
+        });
+    assert_eq!(kinds, [0, 4, 8, 12]);
 }
 
 #[test]

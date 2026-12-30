@@ -58,6 +58,8 @@ pub(crate) fn share_permitted(grants: &exact_grants::GrantSet, path: &str) -> bo
 pub(crate) struct FetchGrants {
     span: Span,
     lines: Vec<String>,
+    /// The names that app.ts exports.
+    pub(crate) exports: std::collections::BTreeSet<String>,
 }
 
 impl FetchGrants {
@@ -73,6 +75,7 @@ impl FetchGrants {
         Some(Box::new(Self {
             span: Span::at(line, col, end, 0),
             lines: export.fetch,
+            exports: Default::default(),
         }))
     }
 
@@ -103,6 +106,18 @@ impl FetchGrants {
                     exact_data_seam::grants::admitting(line, None, plan.str(row.origin)).is_some()
                 })
         })?;
+        // On the web the app's crate answers the sources that app.ts does not export, with
+        // these grants.
+        let mut sources = exact_core_plan::app_source_names(plan);
+        if sources.any(|name| !self.exports.contains(name))
+            && crate::Manifest::read(root).is_ok_and(|manifest| {
+                let mut tags = manifest.json["modules"].as_array().into_iter().flatten();
+                manifest.json["rust"]["module"]["package"].is_string()
+                    && tags.any(|tag| tag == "app-sources")
+            })
+        {
+            return None;
+        }
         let name = if exact_grants::GrantSet::parse(grant).is_ok() {
             grant.as_str()
         } else {
@@ -207,23 +222,50 @@ pub fn data_grants(root: &Path) -> Result<String, String> {
     Ok(served.join("\n"))
 }
 
-/// Kept secret names declared as literal data-module grants.
-pub fn kept_names(root: &Path) -> Vec<String> {
+/// The data module's grants, if they are one string literal.
+fn literal_grants(root: &Path) -> Option<String> {
     let entry = root.join("app.ts");
-    let text = if entry.is_file() {
+    if entry.is_file() {
         // Only app.ts takes these two lines; the data-module grammar would refuse the whole set.
-        grant_literal(&[entry], true).map(|text| {
+        return grant_literal(&[entry], true).map(|text| {
             text.lines()
                 .filter(|line| !matches!(line.trim(), "clock" | "crypto.random"))
                 .collect::<Vec<_>>()
                 .join("\n")
-        })
-    } else if root.join("data/Cargo.toml").is_file() {
-        rust_grants(root).ok()
-    } else {
-        None
-    };
-    exact_data_seam::grants::parse(&text.unwrap_or_default())
+        });
+    }
+    let rust = root.join("data/Cargo.toml").is_file();
+    rust.then(|| rust_grants(root).ok())?
+}
+
+impl crate::SourceMap {
+    /// Whether the app's data module grants `device.<name>`, for a test that supplies the device.
+    /// The grant set must be a valid literal, and no source file of the module may lie outside
+    /// the app.
+    pub fn declares_device(&self, name: &str) -> bool {
+        let root = self.compiled_app_root();
+        let entry = root.join("app.ts");
+        let mut files = Vec::new();
+        if entry.is_file() {
+            files.push(entry);
+        } else {
+            sources(&root.join("data/src"), 0, &mut files);
+        }
+        let inside = |file: &std::path::PathBuf| {
+            file.canonicalize()
+                .is_ok_and(|path| path.starts_with(root) && path.is_file())
+        };
+        files.iter().all(inside)
+            && literal_grants(root).is_some_and(|spec| {
+                exact_data_seam::grants::parse(&spec).is_ok()
+                    && exact_plan_analysis::device::granted(&spec, name)
+            })
+    }
+}
+
+/// Kept secret names declared as literal data-module grants.
+pub fn kept_names(root: &Path) -> Vec<String> {
+    exact_data_seam::grants::parse(&literal_grants(root).unwrap_or_default())
         .map(|grants| grants.secrets().map(str::to_owned).collect())
         .unwrap_or_default()
 }

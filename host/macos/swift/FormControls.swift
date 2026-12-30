@@ -118,10 +118,12 @@ class MacFormView: NSView, MacFormControl {
       range.updateBounds(flags & 4 != 0 ? row : nil)
       return speakMacRange(self, snapshot)
     }
-    let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
-      box.updateState(checked, mixed: flags & 2 != 0)
+      sizeMacToggle(box, snapshot, id)
+      box.updateState(snapshot.formChecked(id, flags: flags), mixed: flags & 2 != 0)
     } else if let view = self as? SceneSwitchView {
+      sizeMacToggle(view, snapshot, id)
+      let checked = snapshot.formChecked(id, flags: flags)
       let state: NSControl.StateValue = checked ? .on : .off
       if view.toggle.state != state { view.toggle.state = state }
     }
@@ -200,7 +202,7 @@ class SceneSelectView: MacFormView {
     popup.removeAllItems()
   }
 
-  private func option(_ id: UInt32, _ snapshot: Snapshot, _ off: Bool = false) -> Choice? {
+  private static func option(_ id: UInt32, _ snapshot: Snapshot, _ off: Bool = false) -> Choice? {
     guard let node = snapshot.node(id) else { return nil }
     var (title, (value, name), line) = (snapshot.text(id), snapshot.option(id), "")
     if macosHasOptionLines, let end = title.range(of: "\t\n") {
@@ -213,6 +215,10 @@ class SceneSelectView: MacFormView {
   }
 
   func menuChoices(_ snapshot: Snapshot) -> [Choice] {
+    Self.menuChoices(snapshot, nodeId)
+  }
+
+  static func menuChoices(_ snapshot: Snapshot, _ nodeId: UInt32) -> [Choice] {
     let ids = snapshot.children(nodeId)
     guard macosHasOptionGroups else { return ids.compactMap { option($0, snapshot) } }
     var (list, grouped) = ([Choice](), false)
@@ -238,7 +244,13 @@ class SceneSelectView: MacFormView {
   }
 
   func updateChoices(_ snapshot: Snapshot) {
-    let next = menuChoices(snapshot)
+    Self.updateChoices(snapshot, nodeId, popup, &choices)
+  }
+
+  static func updateChoices(
+    _ snapshot: Snapshot, _ nodeId: UInt32, _ popup: NSPopUpButton, _ choices: inout [Choice]
+  ) {
+    let next = menuChoices(snapshot, nodeId)
     let unchanged =
       next.count == choices.count
       && zip(next, choices).allSatisfy { $0 == $1 && macSameUTF8($0.name ?? "", $1.name ?? "") }
@@ -326,6 +338,23 @@ final class MacSwitch: NSSwitch {
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 }
 
+@MainActor private func toggleSamples(_ make: () -> NSControl) -> [MacControlSample] {
+  (UInt32(1)...5).map { raw in
+    let control = make()
+    control.controlSize = macControlSize(raw)
+    // NSSwitch reports its previous intrinsic size until AppKit lays it out.
+    control.layoutSubtreeIfNeeded()
+    let fit = control.intrinsicContentSize
+    return MacControlSample(
+      inset: fit.width, height: fit.height, font: NSFont.systemFontSize(for: control.controlSize))
+  }
+}
+
+let macSizedSwitchSamples = MainActor.assumeIsolated { toggleSamples { NSSwitch() } }
+let macCheckboxSamples = MainActor.assumeIsolated {
+  toggleSamples { NSButton(checkboxWithTitle: "", target: nil, action: nil) }
+}
+
 /// A session reads this before it starts, because Core can run where no view can be made.
 let macSwitchSize = MainActor.assumeIsolated { NSSwitch().intrinsicContentSize }
 
@@ -351,6 +380,13 @@ final class SceneCheckboxView: MacFormView {
     super.init(nodeId: nodeId, frame: frame, control: button, action: #selector(toggled))
   }
 
+  override var controlFrame: NSRect {
+    let size = button.intrinsicContentSize
+    return NSRect(
+      x: (bounds.width - size.width) * 0.5, y: (bounds.height - size.height) * 0.5,
+      width: size.width, height: size.height)
+  }
+
   override func resetForRecycle(newId: UInt32) {
     super.resetForRecycle(newId: newId)
     button.state = .off
@@ -368,6 +404,7 @@ final class SceneCheckboxView: MacFormView {
 
 final class SceneSwitchView: MacFormView {
   let toggle: NSSwitch = MacSwitch(frame: .zero)
+  private var widthWarning = SwitchWidthWarning()
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: toggle, action: #selector(toggled))
@@ -375,6 +412,7 @@ final class SceneSwitchView: MacFormView {
 
   override var controlFrame: NSRect {
     let size = toggle.intrinsicContentSize
+    widthWarning.check(nodeId, allocated: bounds.width, native: size.width)
     return NSRect(
       x: (bounds.width - size.width) * 0.5, y: (bounds.height - size.height) * 0.5,
       width: size.width, height: size.height)
@@ -383,6 +421,10 @@ final class SceneSwitchView: MacFormView {
   override func resetForRecycle(newId: UInt32) {
     super.resetForRecycle(newId: newId)
     toggle.state = .off
+    #if DEVELOPMENT
+      // A row of the same size gets no layout, which checks the width.
+      needsLayout = true
+    #endif
   }
 
   @objc func toggled() { send(String(toggle.state == .on)) }

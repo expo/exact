@@ -6,16 +6,6 @@ enum WindowAudioScope: String {
   case processTree = "process-tree"
 }
 
-private let receivedAudio = OSAllocatedUnfairLock(initialState: [CMTime]())
-
-private func receiveAudio(_ sample: WindowAudio.Sample) {
-  dispatchPrecondition(condition: .notOnQueue(.main))
-  precondition(sample.buffer.numSamples == 480)
-  precondition(sample.captureTime == sample.buffer.presentationTimeStamp)
-  let time = sample.captureTime
-  receivedAudio.withLock { $0.append(time) }
-}
-
 extension SCStream {
   fileprivate func sendAudio(_ tick: Int64, type: SCStreamOutputType = .audio) async {
     let output = sound!
@@ -104,4 +94,14 @@ extension SCStream {
         first.captureTime + offset, CMTime(value: 5, timescale: 2), next.captureTime + offset,
       ])
   }
+}
+
+private let receivedAudio = OSAllocatedUnfairLock(initialState: [CMTime]())
+
+private func receiveAudio(_ sample: WindowAudio.Sample) {
+  dispatchPrecondition(condition: .notOnQueue(.main))
+  precondition(sample.buffer.numSamples == 480)
+  precondition(sample.captureTime == sample.buffer.presentationTimeStamp)
+  let time = sample.captureTime
+  receivedAudio.withLock { $0.append(time) }
 }

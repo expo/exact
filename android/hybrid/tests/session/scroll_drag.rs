@@ -57,7 +57,11 @@ struct App {
 
 impl App {
     fn open() -> Self {
-        let plan = contract::compile(PHOTOS).unwrap();
+        Self::of(PHOTOS)
+    }
+
+    fn of(source: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         let mut session = Session::boot(
             &plan.encode(),
             1,
@@ -180,4 +184,13 @@ fn an_end_answers_one_start_even_on_a_scroller_that_went_inert() {
         app.status(),
         "8 photos, waiting false, moving false, -1 to 7"
     );
+}
+
+#[test]
+fn a_release_without_the_record_runs() {
+    let source = PHOTOS.replace("scrolldragend=release", "scrolldragend=refresh");
+    let mut app = App::of(&source);
+    assert!(app.send("photos", START as u32, ""));
+    assert!(app.send("photos", END as u32, "0,0.4,0,120,1"));
+    assert_eq!(app.status(), "8 photos, waiting true, moving true, ");
 }

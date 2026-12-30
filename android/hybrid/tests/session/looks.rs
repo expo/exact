@@ -279,3 +279,18 @@ fn a_line_colour_follows_the_scheme_and_leaves_the_other_line_to_the_letters() {
         [Some([1, 0]), None, Some([1, 0])]
     );
 }
+
+#[test]
+#[cfg(any(exact_text_line_ink, not(exact_native)))]
+fn an_underline_at_a_distance_is_not_one_that_the_letters_draw() {
+    let frames = frames(
+        "",
+        r##"      text "Read" testId="box" text-decoration="underline line-through" text-underline-offset=(on ? "4px" : "auto")
+"##,
+    );
+    let apart = (Some([0, 0]), Some(4.), 8);
+    assert_eq!(
+        frames.map(|n| (n.line_inks, n.underline_offset, n.text_flags & 12)),
+        [apart, (None, None, 12), apart]
+    );
+}

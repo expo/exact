@@ -1,18 +1,23 @@
 //! What a plan needs that a shared host does not link, with the way to get it.
 use super::*;
 
+pub fn unlinked_template(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.nodes.iter().any(|node| exact_core_plan::presentation::template_scale(plan, &node).is_some())
+        .then_some((
+            "node.template",
+            "For a share `template`, build a standalone iOS app from source without a collection, Canvas or world. Otherwise use a visible `column` and share text where pictures are unavailable.",
+        ))
+}
+
 pub fn unlinked_delivery(plan: &Plan) -> Option<(&'static str, &'static str)> {
     let key = exact_core_plan::delivery_check_key(plan)?;
     Some((key, "To use deliveryCheck() or checkStatus on iOS, add a signed delivery.json beside app.contract and build a standalone app."))
 }
 
-/// An initial end position requires a host that answers placement requests
-/// (LLP 1172.002.001). Following later appends is independent.
-pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::lists::starts_at_end(plan).then_some((
-        "list.window-policy",
-        r#"Opening a list with scroll-start="end" requires a per-app UIKit link with list placement. Use scroll-start="start" on this host."#,
-    ))
+pub const STRIP_REMEDY: &str = "Build a standalone UIKit app to window a horizontal list, or omit virtualized=true to build every item.";
+
+pub fn unlinked_list_strip(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::lists::uses_strip(plan).then_some(("list.window-axis", STRIP_REMEDY))
 }
 
 pub fn unlinked_list_pins(plan: &Plan) -> Option<(&'static str, &'static str)> {
@@ -39,6 +44,14 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     plan.visits_follow_split().then_some((
         "visitVisible",
         "To use visitVisible in an app with a split, build a standalone UIKit app with the split presenter.",
+    ))
+}
+
+pub fn unlinked_sidebar(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    use exact_core_plan::BindingKey;
+    plan.bindings.iter().any(|b| b.is_prop(exact_schema::PropId::ListStyle) && b.direct_text(plan) == Some("sidebar")).then_some((
+        "prop.listStyle",
+        r#"Build a standalone UIKit app for `listStyle="sidebar"`. On this host use `listStyle="inset-grouped"`."#,
     ))
 }
 
@@ -113,6 +126,20 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_video_start(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::video_start(plan).then_some((
+        "video.-exact-video-start",
+        "Remove `-exact-video-start` or build a standalone iOS app.",
+    ))
+}
+
+pub fn unlinked_video_poster(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::video_poster(plan).then_some((
+        "video.poster",
+        "Remove `poster` from the video or build a standalone iOS app.",
+    ))
+}
+
 /// A shared host plays whole files.
 pub fn unlinked_video_part(plan: &Plan) -> Option<(&'static str, &'static str)> {
     let (_, key) = exact_core_plan::native_tables::video_parts(plan).next()?;
@@ -122,11 +149,40 @@ pub fn unlinked_video_part(plan: &Plan) -> Option<(&'static str, &'static str)> 
     ))
 }
 
+pub fn unlinked_automatic_picture(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::automatic_picture(plan).then_some((
+        "video.canStartPictureInPictureAutomaticallyFromInline",
+        "Remove `canStartPictureInPictureAutomaticallyFromInline` or build a standalone iOS app with the audio background mode.",
+    ))
+}
+
 /// A shared host floats no video.
 pub fn unlinked_video_picture(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::native_tables::drives_picture(plan).then_some((
-        "command.requestPictureInPicture",
-        "Build a standalone UIKit app to float a video above other apps.",
+    unlinked_automatic_picture(plan).or_else(|| {
+        exact_core_plan::native_tables::drives_picture(plan).then_some((
+            "command.requestPictureInPicture",
+            "Build a standalone UIKit app to float a video above other apps.",
+        ))
+    })
+}
+
+pub fn unlinked_scene_capture(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.resources
+        .iter()
+        .any(|row| {
+            plan.str(row.source) == exact_plan::page::SOURCE
+                && plan.field_index(row.ty, "screenCaptured").is_some()
+        })
+        .then_some((
+            "resource.exactPage.screenCaptured",
+            "Build a standalone UIKit app to read `exactPage().screenCaptured`, or omit the field.",
+        ))
+}
+
+pub fn unlinked_brightness(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::binds_column(plan, exact_schema::PropId::Screenbrightness as u16).then_some((
+        "prop.screenbrightness",
+        "Omit `screenbrightness` or build a standalone UIKit app to set and restore screen brightness.",
     ))
 }
 

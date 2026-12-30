@@ -183,8 +183,9 @@ pub(crate) struct Motion {
     wasm: bool,
     /// The published module that loads the program engine.
     module: String,
+    engine: String,
     /// An element that a finger can drag, other than a row being reordered.
-    surface: bool,
+    pub(crate) surface: bool,
     reorder: bool,
     tap_position: bool,
     pinch: bool,
@@ -195,6 +196,7 @@ pub(crate) struct Motion {
     /// The names of the drag timelines.
     pub(crate) drags: BTreeSet<String>,
     swipe_haptic: bool,
+    retune: bool,
 }
 
 impl Motion {
@@ -492,6 +494,7 @@ impl Motion {
             census.record_refusal(site.clone(), refusal.actual(site));
         }
         motion.surface |= motion.photo_geometry || motion.photo_release;
+        motion.retune = motion.surface && exact_core_plan::presentation::changes_swipes(plan);
         motion.percent_knee = motion.surface && percent_knees(plan);
         motion.cancel_press = motion.surface && plan.strings.iter().any(cancels_presses);
         motion.swipe_haptic = motion.surface && plan.strings.iter().any(swipe_haptic);
@@ -532,6 +535,8 @@ impl Motion {
                 ("haptic", motion.swipe_haptic),
                 // Inside choices of `surface` and `percent`.
                 ("rules", motion.cancel_press || motion.swipe_haptic),
+                ("liveKnee", motion.retune && motion.percent_knee),
+                ("retune", motion.retune),
                 ("surface", motion.surface),
                 ("photo", motion.photo_geometry),
                 ("sections", sections),
@@ -544,6 +549,8 @@ impl Motion {
                 // Inside a choice of `tiles`.
                 ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
+                // Inside a choice of `order`.
+                ("embedded", census.embed.is_some()),
                 ("order", motion.reorder),
                 ("release", motion.photo_release),
                 ("percent", motion.percent_knee),
@@ -559,7 +566,8 @@ impl Motion {
                 module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
             }
             let module = module.into_bytes();
-            assets.insert(engine, wasm);
+            motion.engine = engine;
+            assets.insert(motion.engine.clone(), wasm);
             motion.module = format!("exact-motion.{}.mjs", digest(&module));
             assets.insert(motion.module.clone(), module);
         }
@@ -569,10 +577,13 @@ impl Motion {
 
     /// The feature of the program engine that this app needs beyond the default module.
     fn module_part(&self) -> Option<&'static str> {
-        if self.pinch {
-            Some("pinch")
-        } else {
-            self.tap_position.then_some("tap-position")
+        match (self.pinch, self.tap_position, self.retune) {
+            (true, _, true) => Some("pinch,retune"),
+            (true, _, false) => Some("pinch"),
+            (_, true, true) => Some("tap-position,retune"),
+            (_, true, false) => Some("tap-position"),
+            (_, _, true) => Some("retune"),
+            _ => None,
         }
     }
 
@@ -709,6 +720,7 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
     let exports = BTreeMap::from_iter(types.as_ref().core_exports().into_iter().flatten());
     for (export, used, part) in [
         ("m_gp_pinch", motion.pinch, "pinches"),
+        ("m_gp_retune", motion.retune, "swipe changes"),
         (
             "m_gp_tap_positions",
             motion.pinch || motion.tap_position,
@@ -732,6 +744,7 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         ("m_gp_translate_target", true),
         ("m_gp_register_dsl", true),
         ("m_gp_pointer", true),
+        ("m_gp_retune", motion.retune),
         ("m_gp_tap_positions", motion.tap_position),
         ("m_gp_pinch", motion.pinch),
         ("m_order_reset", motion.reorder),
@@ -805,9 +818,11 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         let parts = install_core_parts(root, &core, Use::WebMotion, _app)
             .map_err(|error| error.to_string())?;
         let module = match motion.module_part() {
-            Some("pinch") => "motion-pinch.wasm",
-            Some(_) => "motion-tap.wasm",
-            None => component_entry(Component::WebMotion, "any"),
+            Some(features) => format!(
+                "motion-{}.wasm",
+                features.replace("tap-position", "tap").replace(',', "-")
+            ),
+            None => component_entry(Component::WebMotion, "any").to_owned(),
         };
         let file = parts["web-motion"].directory.join(module);
         return read_module(&file, motion);
@@ -850,10 +865,12 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
 /// (`LLP 1191` D2.4, `LLP 1241` D4).
 pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
 
-/// The address of the module that a page with a gesture program imports as it starts.
-pub(crate) fn address(plan: &Plan) -> Option<String> {
+/// The gesture module and the engine it fetches as it starts.
+pub(crate) fn addresses(plan: &Plan) -> Option<(String, String)> {
     let motion = &plan.facts.motion;
-    motion.wasm.then(|| format!("/{}", motion.module))
+    motion
+        .wasm
+        .then(|| (format!("/{}", motion.module), format!("/{}", motion.engine)))
 }
 
 /// Load the program engine only for documents that run a gesture program.
@@ -873,10 +890,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             .borrow_mut()
             .insert(drags::RESET.into());
     }
+    let own = pick(
+        plan.facts.motion.reorder && plan.facts.route_options.embedded,
+        ",{own:__own}",
+    );
     // Keep the session script off the import stack, as for the module host.
     format!("let $motion,$motionClosed=false;function retireMotion(){{$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}}function motionHide(e){{if(!e.persisted)retireMotion();}}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\
-    Promise.resolve().then(()=>import('/{}')).then(m=>m.mountMotion(r)).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
+    Promise.resolve().then(()=>import('/{}')).then(m=>m.mountMotion(r{own})).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
 }
 
 pub(crate) fn dynamic_style(

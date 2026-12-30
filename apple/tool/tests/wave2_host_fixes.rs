@@ -585,7 +585,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "LeadingTitle.swift",
         "../title/TitleView.swift",
         "../title/Wordmark.swift",
+        "../title/TitleGroup.swift",
         "../controls/RepeatTap.swift",
+        "../controls/BarSelect.swift",
         "../title/TitleEditor.swift",
         "../title/TitleSegments.swift",
         "../keyboard/CommandTarget.swift",
@@ -634,6 +636,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    if stdout.contains("CHROME_SHEET") {
+        seeds.extend_from_slice(bar_item_seeds::SHEET_SEEDS);
+    }
     if !stdout.contains("CHROME_PRIORITY") {
         seeds.retain(|(_, _, failure)| *failure != "stale bar priority");
     }
@@ -708,7 +713,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let start = navigation
         .find("  private func isInteractiveTransition(")
         .unwrap();
-    let detach = navigation.split_once("extension SessionView:").unwrap().0;
+    let detach = &navigation[navigation.find("@MainActor func detachStack(").unwrap()
+        ..navigation.find("extension SessionView:").unwrap()];
     let bars = navigation.find("  func barsMoving(").unwrap();
     let end = bars + navigation[bars..].find("\n  }").unwrap() + 4;
     let applier = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
@@ -818,6 +824,11 @@ extension SessionView {{
     let defaults = fs::read_to_string(&header).unwrap();
     let changed = tmp.path().join("HeaderSearch.swift");
     for (from, to, failure) in [
+        (
+            "flags & (1 << 27) == 0",
+            "true",
+            "search ignored the visible bar",
+        ),
         (
             "row.flags & (1 << 8) == 0",
             "false",
@@ -1043,6 +1054,8 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     // The image build links the leading-symbol test beside the painter.
     let source = [
         "swift/GroupedLines",
+        "swift/SheetBar",
+        "swift/BarInk",
         "image-pipeline/GroupedSymbol",
         "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
@@ -1065,14 +1078,20 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("positive", "", ""),
         (
             "sheet",
+            "return GroupedLines.pageColour",
             "return .systemGroupedBackground",
-            "return .systemBackground",
         ),
         (
             "ground",
-            "fill = .systemGroupedBackground",
-            "fill = .systemBackground",
+            "? .systemGroupedBackground : GroupedLines.pageColour",
+            "? .systemBackground : GroupedLines.pageColour",
         ),
+        (
+            "page",
+            ": GroupedLines.pageColour",
+            ": .systemGroupedBackground",
+        ),
+        ("bar", "ground != groupedPageColour(host)", "true"),
         (
             "surface",
             "? .secondarySystemGroupedBackground : nil",
@@ -1314,7 +1333,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
 #[test]
 fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
     let root = repo_root();
-    let source = fs::read_to_string(root.join("apple/swift/FieldSubmit.swift")).unwrap();
+    let source = fs::read_to_string(root.join("apple/keyboard/FieldAccessory.swift")).unwrap();
     let start = source.find("  func updateFieldAccessory(").unwrap();
     let end = start + source[start..].find("\n  }").unwrap() + 4;
     let tmp = tempfile::tempdir().unwrap();
@@ -1328,18 +1347,19 @@ fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
     )
     .unwrap();
     let title = root.join("apple/swift/FieldNext.swift");
+    let sign = root.join("apple/keyboard/NumberSign.swift");
     let probe = root.join("apple/tool/tests/fields/PadAccessory.swift");
     let bin = tmp.path().join("pad-accessory");
-    compile_swift(&[&method, &title, &probe], &[], &bin);
+    compile_swift(&[&method, &title, &sign, &probe], &[], &bin);
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator available");
         return;
     };
-    let check = |language: &str, next: &str, expected: &str| {
+    let check = |language: &str, next: &str, minus: &str, expected: &str| {
         let out = Command::new("xcrun")
             .args(["simctl", "spawn", &sim.udid])
             .arg(&bin)
-            .args(["-AppleLanguages", language, next])
+            .args(["-AppleLanguages", language, next, minus])
             .output()
             .unwrap();
         assert!(
@@ -1347,12 +1367,12 @@ fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
             "{language}: {out:?}"
         );
     };
-    check("(en)", "Next", "accessory-ok");
-    check("(fr-CA)", "Suivant", "accessory-ok");
+    check("(en)", "Next", "Minus", "accessory-ok");
+    check("(fr-CA)", "Suivant", "Moins", "accessory-ok");
     let original = fs::read_to_string(&method).unwrap();
     for (from, to, failure) in [
         (
-            "field.textContentType != .oneTimeCode, ",
+            "field.textContentType != .oneTimeCode,",
             "",
             "unexpected OTP toolbar",
         ),
@@ -1366,7 +1386,45 @@ fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
         let seeded = original.replace(from, to);
         assert_ne!(original, seeded);
         fs::write(&method, seeded).unwrap();
-        compile_swift(&[&method, &title, &probe], &[], &bin);
-        check("(fr)", "Suivant", failure);
+        compile_swift(&[&method, &title, &sign, &probe], &[], &bin);
+        check("(fr)", "Suivant", "Moins", failure);
+    }
+}
+
+#[test]
+#[ignore = "runs a host-owned navigation controller on an iOS simulator"]
+fn host_visits_commit_back_once() {
+    let root = repo_root();
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("HostVisits");
+    let source = dir.path().join("HostVisits.swift");
+    let original = fs::read_to_string(root.join("apple/embedding/HostVisits.swift")).unwrap();
+    let navigation = root.join("apple/tool/tests/navigation");
+    let probe = navigation.join("HostVisitsProbe.swift");
+    let animator = navigation.join("ModalBoundsAnimator.swift");
+    let sim = exact_apple_tool::simulator::Simulator::fresh_named("w2-embedding-ios").unwrap();
+    let run = |swift: &str| {
+        fs::write(&source, swift).unwrap();
+        compile_swift(&[&source, &probe, &animator], &[], &bin);
+        sim.run_probe(&bin).unwrap()
+    };
+    let out = run(&original);
+    assert!(out.status.success(), "{out:?}");
+    for (from, to, failure) in [
+        ("pending === request", "pending != nil", "stale request"),
+        ("pending = nil", "pending = request", "double use"),
+        (
+            "self.transitioning = false",
+            "self.transitioning = true",
+            "lost request after cancel",
+        ),
+    ] {
+        let seeded = original.replacen(from, to, 1);
+        assert_ne!(original, seeded);
+        let out = run(&seeded);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stdout).contains(failure),
+            "{out:?}"
+        );
     }
 }

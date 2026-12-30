@@ -4,17 +4,21 @@ use exact_js_api::{CompiledModule, EngineConfig, RuntimeFault, StatelessGrants};
 use ibex_bc::verify_module_header;
 
 pub(super) fn requires_profile(bytes: &[u8]) -> bool {
-    !cfg!(exact_ibex_raw_only) && bytes.starts_with(CompiledModule::STATELESS_PROFILE)
+    !cfg!(exact_ibex_raw_only) && CompiledModule::has_profile(bytes)
 }
 
 pub(super) fn check_profile(
     bytes: &[u8],
-    stateless: Option<&EngineConfig>,
+    config: Option<&EngineConfig>,
 ) -> Result<(), RuntimeFault> {
-    if requires_profile(bytes) && !stateless.is_some_and(|c| c.disable_eval && c.freeze_intrinsics)
-    {
+    if requires_profile(bytes) && !config.is_some_and(|c| c.disable_eval && c.freeze_intrinsics) {
+        let mode = if bytes.starts_with(CompiledModule::ACTOR_PROFILE) {
+            "actor-capable"
+        } else {
+            "stateless"
+        };
         return Err(RuntimeFault::InvalidBytecode {
-            detail: "This module requires stateless Ibex with disable_eval and freeze_intrinsics. Rebuild for this host.".into(),
+            detail: format!("This module requires {mode} Ibex with disable_eval and freeze_intrinsics. Rebuild for this host."),
         });
     }
     Ok(())
@@ -27,6 +31,7 @@ pub(super) struct VerifiedModule<'a> {
     /// The `net.websocket` lines, for a session actor that names `WebSocket`.
     pub(super) sockets: Vec<String>,
     pub(super) secrets: Vec<String>,
+    pub(super) direct: Vec<u8>,
 }
 
 pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, RuntimeFault> {
@@ -54,6 +59,7 @@ pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, Runtim
         fetch,
         sockets,
         secrets: trailer.secrets,
+        direct: trailer.direct,
     })
 }
 
@@ -124,6 +130,21 @@ pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
     verified_module(bytes).map(drop)
 }
 
+/// The grants carried by the selected app module, including its stateless capabilities.
+pub fn grant_lines(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
+    let module = verified_module(bytes)?;
+    let mut lines = module.fetch;
+    lines.extend(module.sockets);
+    lines.extend(module.secrets);
+    if module.grants.clock {
+        lines.push("clock".into());
+    }
+    if module.grants.crypto_random {
+        lines.push("crypto.random".into());
+    }
+    Ok(lines)
+}
+
 /// The `net.fetch` grant lines a verified module carries for its HTTP capability.
 pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
@@ -139,31 +160,18 @@ pub fn secret_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.secrets)
 }
 
+/// Whether a verified module carries an `XD01` direct-function/table trailer (`exact:app`).
+pub fn has_direct_trailer(bytes: &[u8]) -> Result<bool, RuntimeFault> {
+    verified_module(bytes).map(|module| !module.direct.is_empty())
+}
+
 /// Whether the grants of a module let it send plain HTTP, to this device or to one on the local
 /// network (LLP 1133.036 D5). An address there needs a grant of its own, so one that gives only
 /// names or a scheme reaches neither.
 pub fn grants_plain_http(bytes: &[u8]) -> Result<bool, RuntimeFault> {
-    use exact_grants::{is_local_network, FetchTarget, Grant, GrantSet, Origin};
-    let grants = GrantSet::parse(&fetch_grants(bytes)?.join("\n"))
+    let grants = exact_grants::GrantSet::parse(&fetch_grants(bytes)?.join("\n"))
         .map_err(|detail| RuntimeFault::InvalidBytecode { detail })?;
-    let plain = |origin: &Origin| {
-        let address = origin
-            .host
-            .trim_matches(['[', ']'])
-            .parse::<std::net::IpAddr>();
-        origin.scheme == "http" && address.is_ok() && is_local_network(&origin.host, true)
-    };
-    let sends = grants.iter().any(|grant| match grant {
-        Grant::Fetch(origin) => plain(origin),
-        Grant::FetchLocalNetwork { .. } => true,
-        Grant::FetchMethods { target, .. } => match target {
-            FetchTarget::Origin(origin) => plain(origin),
-            FetchTarget::LocalNetwork { .. } => true,
-            _ => false,
-        },
-        _ => false,
-    });
-    Ok(sends)
+    Ok(grants.allows_plain_http())
 }
 
 #[cfg(test)]
@@ -172,6 +180,26 @@ mod tests {
     use crate::IbexEngine;
     use exact_js_api::JsEngine;
     use exact_js_ibex_compile::compile_module;
+
+    #[test]
+    fn the_grant_list_includes_flags_and_each_bytecode_section() {
+        let module = compile_module("app.js", "export function load() { return 1 }").unwrap();
+        let origins = [
+            "net.fetch https://api.example.test",
+            "net.websocket wss://ws.example.test",
+        ];
+        let secret = "secret.keep totp.entries user-presence";
+        let bytes = module
+            .with_grants(StatelessGrants::BOTH)
+            .with_fetch_grants(&origins.map(String::from))
+            .with_secret_grants(&[secret.into()])
+            .bytes;
+        assert_eq!(
+            grant_lines(&bytes).unwrap(),
+            [origins[0], origins[1], secret, "clock", "crypto.random"]
+        );
+        assert!(grant_lines(&bytes[..bytes.len() - 1]).is_err());
+    }
 
     #[cfg(exact_ibex_raw_only)]
     #[test]

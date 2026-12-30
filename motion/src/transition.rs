@@ -551,6 +551,18 @@ impl Running {
         }
     }
 
+    /// [`Running::next_change`] of a value that holds on the way, as `visibility` does.
+    pub(crate) fn next_step(&self, now: f64) -> f64 {
+        match &self.curve {
+            Curve::Easing { easing, duration }
+                if self.pending.is_none() && easing.between((now - self.start) / duration) =>
+            {
+                self.end_at(now)
+            }
+            _ => self.next_change(now),
+        }
+    }
+
     /// When it starts moving if the frame at `now` starts it.
     pub fn start_at(&self, now: f64) -> f64 {
         self.start + self.wait(now)

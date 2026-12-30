@@ -97,7 +97,7 @@ impl ComputeChecks {
 }
 
 pub(super) struct Preflight<'a> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "linux"))]
     layers: &'a BTreeMap<u32, LayerMemory>,
     cx: &'a ffi::Context,
     formats: &'a Formats,
@@ -126,7 +126,7 @@ pub(super) struct Preflight<'a> {
 impl<'a> Preflight<'a> {
     pub fn new<M: Mode>(device: &'a GraphicsQueue<M>, frame: &'a Frame) -> Self {
         Self {
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "linux"))]
             layers: &device.layer_memory,
             cx: &device.cx,
             formats: &device.formats,
@@ -365,7 +365,7 @@ impl<'a> Preflight<'a> {
                 self.buffer_sizes.insert(h.index, size);
             }
             CreateTexture(_, d) => self.texture(d, 1)?,
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "linux"))]
             CreateMipTexture(h, ..) if self.layers.contains_key(&h.index) => {
                 return Err("layer memory requires CreateTexture".into());
             }

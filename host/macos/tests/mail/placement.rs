@@ -1,6 +1,19 @@
 use super::exercise_list_fixture;
 
 #[test]
+#[ignore = "scrolls and edits a virtualized strip in an offscreen AppKit window"]
+fn horizontal_list_placement() {
+    for worker in [true, false] {
+        exercise_list_fixture(
+            worker,
+            "Strip",
+            include_str!("strip.contract"),
+            include_str!("StripWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "opens and follows list ends from scene placement requests on the AppKit worker"]
 fn list_placement_on_appkit() {
     exercise_list_placement(true);
@@ -17,6 +30,27 @@ fn exercise_list_placement(worker: bool) {
         worker,
         "Placement",
         include_str!("placement.contract"),
+        include_str!("PlacementWindow.swift"),
+    );
+}
+
+/// The session view of a collection answers placement requests as the app's own session does.
+#[test]
+#[ignore = "opens and follows list ends in an AppKit app with a collection"]
+fn list_placement_with_a_collection() {
+    let contract = include_str!("placement.contract")
+        .replace(
+            "component App\n",
+            "type Note = {\n  id: string,\n  title: string,\n}\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n",
+        )
+        .replace(
+            "    column width=\"100%\" height=\"100%\"\n",
+            "    column width=\"100%\" height=\"100%\"\n      list virtualized=true height=40 flex-shrink=0 estimated-item-height=40\n        for note in notes\n          row height=40\n            text note.title\n",
+        );
+    exercise_list_fixture(
+        false,
+        "Collected",
+        &contract,
         include_str!("PlacementWindow.swift"),
     );
 }

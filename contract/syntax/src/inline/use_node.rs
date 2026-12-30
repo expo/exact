@@ -181,10 +181,24 @@ fn outer_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<Stri
         .collect()
 }
 
+// Placement precedes substitution. Uses with the same computed props and
+// list charges can borrow the last placement unless they rename local binders.
+pub(super) struct PlacedView<'a> {
+    shared: BTreeSet<String>,
+    charged: BTreeSet<String>,
+    view: View<'a>,
+}
+
+#[derive(Clone)]
+enum View<'a> {
+    Written(&'a [Node]),
+    Rewritten(Rc<Vec<Node>>),
+}
+
 /// A component use, ready to inline: what [`prepare_use`] made of it.
 struct Prepared<'a> {
     /// The callee's view, renamed apart for this use.
-    view: Cow<'a, [Node]>,
+    view: View<'a>,
     /// What the callee's names read at this use.
     subst: BTreeMap<String, Expr>,
     resources: subst::Resources,
@@ -204,7 +218,8 @@ pub(super) fn inline_use(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
-) -> Result<Vec<Node>, SyntaxError> {
+    out: &mut Vec<Node>,
+) {
     let (node, group) = match node {
         Node::Use { name, children, .. } if name == routes::ROUTE_GROUP => {
             let mut parent = &children[0];
@@ -220,8 +235,14 @@ pub(super) fn inline_use(
     let Node::Use { name, .. } = node else {
         unreachable!("inline_use only receives uses")
     };
-    let Some(prepared) = prepare_use(node, subst, ctx) else {
-        return Ok(Vec::new());
+    // A detached route borrows the provider's bindings. Only the provider's
+    // own view mounts its tasks, inside all the guards around that view.
+    let task_owner = group
+        .as_ref()
+        .and_then(|(conditions, _)| conditions.last())
+        .map(|&(tag, _)| Owner::Arm { tag, arm: 0 });
+    let Some(prepared) = prepare_use(node, subst, task_owner, ctx) else {
+        return;
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
     let outer_instance = std::mem::replace(&mut ctx.instance, prepared.instance);
@@ -236,13 +257,17 @@ pub(super) fn inline_use(
         .with_value_only(&prepared.value_only)
         .with_resources(&prepared.resources);
     let in_element = std::mem::replace(&mut ctx.in_element, false);
-    let body = inline_nodes(&prepared.view, &mut child, ctx);
+    let view = match &prepared.view {
+        View::Written(nodes) => *nodes,
+        View::Rewritten(nodes) => nodes.as_slice(),
+    };
+    let body = inline_nodes(view, &mut child, ctx);
     ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
-    let mut body = finish_use(name, node.span(), &prepared.resources, body?, ctx);
+    let mut body = finish_use(name, node.span(), &prepared.resources, body, ctx);
     // A detached child owns fresh bindings in this arm. Only an actual
     // parent visit draws the provider's view and starts its visit requests.
     if let Some((conditions, destinations)) = group {
@@ -255,10 +280,10 @@ pub(super) fn inline_use(
                 span: node.span(),
             }];
         }
-        body.extend(inline_nodes(destinations, subst, ctx)?);
+        body.extend(inline_nodes(destinations, subst, ctx));
     }
     ctx.provides.truncate(outer_provides);
-    Ok(body)
+    out.append(&mut body);
 }
 
 #[inline(never)]
@@ -307,6 +332,24 @@ fn finish_use(
                     );
                 }
             }
+        }
+        if super::routes::keys_by_visit(ctx.file) {
+            super::routes::drop_keys(&mut body);
+        }
+        // Every visit stays mounted, so a key that names the open one is on all of them at once.
+        let open = Node::walk(&body)
+            .filter_map(|node| match node {
+                Node::Element { attrs, .. } => attrs.iter().find(|a| a.name == "navigationKey"),
+                _ => None,
+            })
+            .filter(|a| (a.value.walk()).any(|e| matches!(e, Expr::Call(f, ..) if f == "top")))
+            .map(|a| a.span);
+        for span in open.collect::<Vec<_>>() {
+            ctx.refuse(
+                "syntax-outlet-key",
+                "Remove `navigationKey` from this screen. `outlet` gives each screen the ID of its own visit. `top(nav).id` is the ID of the open screen, so every screen would claim to be open, and a tab could show another tab's screen. Write it on the root element alone.",
+                span,
+            );
         }
     }
     body
@@ -380,6 +423,7 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
 fn prepare_use<'a>(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
+    task_owner: Option<Owner>,
     ctx: &mut Ctx<'a>,
 ) -> Option<Prepared<'a>> {
     let Node::Use {
@@ -851,6 +895,7 @@ fn prepare_use<'a>(
         .filter(|name| derives::may_spend_list_steps(&child_subst[*name]))
         .map(String::as_str)
         .collect();
+    let mut placed = true;
     let mut resolve = |map: &BTreeMap<String, Expr>, view: bool| {
         let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
@@ -862,11 +907,16 @@ fn prepare_use<'a>(
                 // body. The view checks placement limits on the full binding below.
                 // An action can still use a derive the view never reads.
                 let bound = if view && expr_mentions_free(expr, &shared_refs) {
-                    derives::share_props(expr, &shared, &c.name).ok()
+                    let result = derives::share_props(expr, &shared, &c.name);
+                    placed &= result.is_ok();
+                    result.ok()
                 } else {
                     None
                 };
-                if let Some(body) = &bound {
+                if let Some(body) = bound
+                    .as_ref()
+                    .filter(|e| e.walk().any(|node| matches!(node, Expr::Arrow { .. })))
+                {
                     charged.extend(
                         shared_refs
                             .iter()
@@ -987,13 +1037,14 @@ fn prepare_use<'a>(
     // A keyed mount runs its tasks in the frame that owns this state.
     let row_task =
         !c.tasks.is_empty() && !screen && owned::framed_row(ctx) && c.supports_frame_tasks(true);
-    if row_task && ctx.route_entry.is_some() {
+    let visit_task = screen && !c.tasks.is_empty() && c.supports_frame_tasks(true);
+    if (visit_task || row_task) && ctx.route_entry.is_some() {
         ctx.page_task.get_or_insert(*span);
     }
     if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
-    let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
+    let lift_tasks = !c.tasks.is_empty() && !visit_task && !row_task && !owned::keyed_mount(ctx);
     let panel_work = ctx.fixed_panel() && (lift_tasks || !data_resources.is_empty());
     let state_owner = if lift_tasks || panel_work {
         Owner::Instance
@@ -1003,6 +1054,7 @@ fn prepare_use<'a>(
     let mutations = ctx.extra_mutations.len();
     let mut callbacks = Vec::new();
     if !owned.is_empty() {
+        let request_owner = if panel_work { Owner::Instance } else { owner };
         callbacks = super::owned::lift(
             c,
             n,
@@ -1011,10 +1063,9 @@ fn prepare_use<'a>(
             &value_names,
             *span,
             routed,
-            state_owner,
+            (state_owner, request_owner),
             ctx,
         )?;
-        let request_owner = if panel_work { Owner::Instance } else { owner };
         ctx.requests.extend(
             owned
                 .values()
@@ -1033,17 +1084,34 @@ fn prepare_use<'a>(
         };
         callbacks.extend(wrappers);
     } else {
+        let start = ctx.framed_tasks.len();
         for t in &c.tasks {
-            if t.gate.is_some() || t.key.is_some() {
+            if visit_task || t.gate.is_some() || t.key.is_some() {
                 let mut task = t.clone();
                 task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
                 task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
                 task.timer.0 = subst_expr(&t.timer.0, &mut child);
-                if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
+                if visit_task {
+                    task.timer.1 = owned::callback(
+                        &t.timer.1,
+                        t.timer.2,
+                        child.map(),
+                        || lifted(&format!("@task:{}", t.name), n),
+                        &[],
+                        &mut callbacks,
+                    );
+                } else if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
                     task.timer.1.clone_from(action);
                 }
                 ctx.framed_tasks.push(task);
             }
+        }
+        if visit_task {
+            ctx.visit_tasks.push((
+                task_owner.unwrap_or(owner),
+                instance,
+                start..ctx.framed_tasks.len(),
+            ));
         }
     }
     ctx.extra_actions
@@ -1096,22 +1164,52 @@ fn prepare_use<'a>(
             path: ctx.path.clone(),
         })
     });
-    // Inlining can read the original view until the instance needs its own
-    // binders, a pruned slot fill or a rewritten prop expression.
-    let mut view = if rename {
-        Cow::Owned(rename_nodes(
-            &c.view,
-            &BTreeMap::new(),
-            n,
-            ctx.discarded_slots,
-        ))
+    let reusable = !rename && !shared.is_empty();
+    let cached = ctx.placed_views.get(&index).filter(|v| {
+        reusable
+            && v.shared == shared
+            && v.charged
+                .iter()
+                .map(String::as_str)
+                .eq(charged.iter().copied())
+    });
+    let view = if let Some(v) = cached {
+        v.view.clone()
     } else {
-        Cow::Borrowed(c.view.as_slice())
+        // Inlining can read the original view until the instance needs its own
+        // binders, a pruned slot fill or a rewritten prop expression.
+        let mut view = if rename {
+            Cow::Owned(rename_nodes(
+                &c.view,
+                &BTreeMap::new(),
+                n,
+                ctx.discarded_slots,
+            ))
+        } else {
+            Cow::Borrowed(c.view.as_slice())
+        };
+        if let Err(e) = share_instance_props(c, &mut view, &charged, &derives, &shared, placed, ctx)
+        {
+            ctx.refuse(e.id, e.message, e.span);
+            return None;
+        }
+        let view = match view {
+            Cow::Borrowed(nodes) => View::Written(nodes),
+            Cow::Owned(nodes) => View::Rewritten(Rc::new(nodes)),
+        };
+        if reusable {
+            let charged = charged.into_iter().map(str::to_owned).collect();
+            ctx.placed_views.insert(
+                index,
+                PlacedView {
+                    shared,
+                    charged,
+                    view: view.clone(),
+                },
+            );
+        }
+        view
     };
-    if let Err(e) = share_instance_props(c, &mut view, &charged, &derives, &shared, ctx) {
-        ctx.refuse(e.id, e.message, e.span);
-        return None;
-    }
     let provides = c
         .provides
         .iter()

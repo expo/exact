@@ -3,6 +3,7 @@
 use exact_gpu_device::*;
 use objc2_core_foundation::{CFEqual, CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::*;
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 pub const DISPLAY_WGSL: &str = include_str!("display.wgsl");
 
@@ -20,6 +21,8 @@ pub struct Display {
     /// that has the table by then.
     shader: Option<ShaderKey>,
     table: Option<u32>,
+    /// What the table is to have.
+    colours: Option<Rc<Vec<u8>>>,
     /// What tiles of a size are drawn into before they are converted.
     draft: Option<(u32, [u32; 2])>,
     /// How often [`Self::rest`] was called since a tile was last drawn into it.
@@ -42,6 +45,7 @@ impl Display {
             space: srgb(),
             shader: None,
             table: None,
+            colours: None,
             draft: None,
             unused: 0,
             made: false,
@@ -62,9 +66,10 @@ impl Display {
         }
         // SAFETY: the reference is to an object that lives, which this retains.
         self.space = unsafe { CFRetained::retain(space.into()) };
-        let converts = !CFEqual(Some(&srgb()), Some(space)) && table(space).is_some();
-        self.shader = converts.then_some(shader);
-        if !converts {
+        let converts = !CFEqual(Some(&srgb()), Some(space));
+        self.colours = converts.then(|| table(space)).flatten();
+        self.shader = self.colours.as_ref().map(|_| shader);
+        if self.shader.is_none() {
             self.space = srgb();
         }
         let mut commands = self.let_go();
@@ -110,11 +115,13 @@ impl Display {
         Handle::new(self.first, 1)
     }
 
-    /// Makes the passes of a frame that draw a tile draw it converted. `size` gives the size of a
-    /// tile's texture by its number, and `next` gives a number that no texture has had.
+    /// Makes the passes of a frame that draw a tile draw it converted, those after its first `before`
+    /// commands. `size` gives the size of a tile's texture by its number, and `next` gives a number
+    /// that no texture has had.
     pub fn convert(
         &mut self,
         frame: &mut Frame,
+        before: usize,
         size: impl Fn(u32) -> Option<[u32; 2]>,
         mut next: impl FnMut() -> u32,
     ) {
@@ -122,7 +129,7 @@ impl Display {
             return;
         };
         let mut to = None;
-        for mut command in std::mem::take(&mut frame.commands) {
+        for mut command in frame.commands.split_off(before) {
             if let Command::BeginRenderPass(pass) = &mut command
                 && let [target] = &mut pass.colors[..]
                 && let Some(size) = size(target.view.index)
@@ -186,23 +193,17 @@ impl Display {
         let index = next();
         let size = [SIDE * SIDE, SIDE].map(|side| side as u32);
         let usage = TextureUsage::COPY_DST | TextureUsage::TEXTURE_BINDING;
-        frame
-            .commands
-            .extend(texture(index, size, Format::Rgba16Float, usage));
-        let bytes = append(frame, &table(&self.space).expect("a table made before"));
+        let [make, view] = texture(index, size, Format::Rgba16Float, usage);
+        let bytes = append(frame, self.colours.as_ref().expect("a table made before"));
         let all = Rect {
             x: 0,
             y: 0,
             width: size[0],
             height: size[1],
         };
-        frame.commands.push(Command::WriteTexture(
-            Handle::new(index, 1),
-            all,
-            bytes,
-            ROW as u32,
-            0,
-        ));
+        // Memory that is written before it has a view needs no clear.
+        let write = Command::WriteTexture(Handle::new(index, 1), all, bytes, ROW as u32, 0);
+        frame.commands.extend([make, write, view]);
         self.table = Some(index);
         index
     }
@@ -243,7 +244,7 @@ impl Display {
         index
     }
 
-    fn create(&mut self, frame: &mut Frame, shader: ShaderKey) {
+    pub fn create(&mut self, frame: &mut Frame, shader: ShaderKey) {
         if std::mem::replace(&mut self.made, true) {
             return;
         }
@@ -334,8 +335,33 @@ pub fn end(index: u32) -> [Command; 2] {
     ]
 }
 
-/// What the shader's table has for a space, or none if Core Graphics does not draw in it.
-fn table(space: &CGColorSpace) -> Option<Vec<u8>> {
+/// The tables of a few spaces, each made once.
+type Tables = VecDeque<(CFRetained<CGColorSpace>, Option<Rc<Vec<u8>>>)>;
+const TABLES: usize = 4;
+
+thread_local! {
+    static MADE: RefCell<Tables> = RefCell::default();
+}
+
+/// What the shader's table has for a space, or none if Core Graphics does not draw in it. Every part of a
+/// page has a table of its own, and Core Graphics takes over a millisecond for one.
+fn table(space: &CGColorSpace) -> Option<Rc<Vec<u8>>> {
+    MADE.with_borrow_mut(|made| {
+        let same = |(of, _): &&(CFRetained<CGColorSpace>, _)| CFEqual(Some(of), Some(space));
+        if let Some((_, table)) = made.iter().find(same) {
+            return table.clone();
+        }
+        let table = convert(space).map(Rc::new);
+        // SAFETY: The reference is to an object that lives, which this retains.
+        made.push_back((unsafe { CFRetained::retain(space.into()) }, table.clone()));
+        if made.len() > TABLES {
+            made.pop_front();
+        }
+        table
+    })
+}
+
+fn convert(space: &CGColorSpace) -> Option<Vec<u8>> {
     let context = |pixels: &mut Vec<u8>, space| {
         let info = CGImageAlphaInfo::PremultipliedLast.0
             | CGImageComponentInfo::Float.0

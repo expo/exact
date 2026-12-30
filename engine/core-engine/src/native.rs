@@ -18,9 +18,6 @@ use exact_schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(exact_field_decorations)]
-pub(super) mod decorations;
-
 #[cfg(exact_invokers)]
 mod details;
 mod navigation;
@@ -161,6 +158,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
         self.view.scene.inherit_modal_panels(shown);
+        self.view.forget_frames();
         self.view.covered.clear();
     }
 
@@ -191,7 +189,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         popover_default_closedby(props.get(PropId::Popover as u16))
     }
 
-    /// The area of a popover with a `position-anchor`, as [`anchors::area`] writes it.
+    /// The area of a popover with a `position-area` or a `position-anchor`, as [`anchors::area`]
+    /// writes it.
     #[cfg(all(exact_android_canvas, exact_popover_anchor))]
     pub fn popover_area(&self, popover: u32) -> Option<u32> {
         use exact_core_plan::{node_bindings, BindingKey as _};
@@ -199,17 +198,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (core, reader) = (session.core(), session.reader());
         let slot = self.view.numbers.resolve(&reader, popover)?;
         let columns = reader.get(slot)?.properties.carried()?;
-        columns.get(PropId::PositionAnchor as u16)?;
         let (_, site) = self.view.sites.site(core, slot)?;
         let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
         let area = node_bindings(&self.plan, &declaration)
             .find(|b| b.is_style(exact_schema::StyleId::PositionArea));
         let area = area.and_then(|b| b.direct_text(&self.plan));
+        let area = area.filter(|&words| words != "none");
+        if area.is_none() {
+            columns.get(PropId::PositionAnchor as u16)?;
+        }
         let root = core::iter::successors(Some(slot), |&s| core.layout_output(s)?.parent).last()?;
         let rtl = core
             .computed_style(root)
             .is_some_and(|s| s.direction == exact_core_plan::Direction::Rtl);
-        let area = area.filter(|&words| words != "none");
         Some(anchors::area(
             area.unwrap_or("block-end span-inline-end"),
             rtl,
@@ -220,11 +221,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 impl<const SELECT: u32> super::publication::Sites<SELECT> {
     pub(super) fn dialog_entry(
         &self,
-        core: &exact_core_plan::paint::Reader<'_>,
+        _core: &exact_core_plan::paint::Reader<'_>,
         host: &HostRow,
+        site: Site,
     ) -> Result<DialogEntry, String> {
         let links = self.native.copied();
-        let site = self.site(core, host.row.id).map(|(_, site)| site);
         let props = &host.row.properties;
         let alert = props
             .string(StringProperty::RoleTokens)
@@ -289,8 +290,8 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 },
                 #[cfg(exact_popover_side)]
                 side: if kind == 3 {
-                    let site = site.ok_or("missing popover site")?;
-                    core.paint(site.declaration, &host.row, [0.; 2])
+                    _core
+                        .paint(site.declaration, &host.row, [0.; 2])
                         .map_or(0, |paint| paint.popover_side)
                 } else {
                     0
@@ -306,8 +307,22 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
             entry.id = props
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
-            if columns.is_some() {
-                entry.part = Some((props.clone(), site.is_some_and(|site| site.press)));
+            // Keep named targets above even when the row contributes no dialog properties.
+            let press = site.press;
+            if columns.is_some_and(|cols| {
+                press
+                    || entry.root.is_some()
+                    || cols.rows().iter().any(|&(id, _)| {
+                        dialog_prop(id)
+                            || [
+                                PropId::AlertPart as u16,
+                                PropId::Destructive as u16,
+                                PropId::ReturnPresses as u16,
+                            ]
+                            .contains(&id)
+                    })
+            }) {
+                entry.part = Some((props.clone(), press));
             }
         }
         Ok(entry)
@@ -463,26 +478,16 @@ impl Dialogs {
         !next
             .and_then(|e| e.part.as_ref())
             .and_then(|(props, _)| props.carried())
-            .is_some_and(|cols| {
-                [
-                    PropId::Commandfor,
-                    PropId::Command,
-                    PropId::Popovertarget,
-                    #[cfg(exact_invokers)]
-                    PropId::AccessibilityActions,
-                    #[cfg(exact_invokers)]
-                    PropId::AccessibilityDetails,
-                    #[cfg(exact_interest)]
-                    PropId::Interestfor,
-                ]
-                .iter()
-                .any(|p| cols.get(*p as u16).is_some())
-            })
+            .is_some_and(|cols| cols.rows().iter().any(|&(id, _)| invokes(id)))
     }
 
     /// A layout update may keep a dialog's derived rows when the node still
     /// contributes the same facts. Nested presentations take the full walk.
     pub fn keeps_dialog(&self, scene: &Snapshot, node: u32, next: &DialogEntry) -> bool {
+        #[cfg(exact_popover_anchor)]
+        if self.names.get(&node) != next.names.as_ref() {
+            return false;
+        }
         cfg!(exact_host_appkit)
             && !self.turns(scene, node)
             && self.roots.get(&node) == next.root.as_ref()
@@ -555,22 +560,31 @@ impl Dialogs {
         };
         #[cfg(exact_invokers)]
         let find = {
-            // The empty key keeps the first match in tree order across all rows.
-            let mut targets = BTreeMap::new();
-            for (&node, name) in &self.ids {
-                let Some(slot) = numbers.id(node) else {
-                    continue;
-                };
-                let candidate = (rows.index(slot), node);
-                let named = targets.entry(name.as_str()).or_insert_with(BTreeMap::new);
-                for key in [Vec::new(), invocation_scope(_core, slot)] {
-                    let first = named.entry(key).or_insert(candidate);
-                    *first = candidate.min(*first);
-                }
-            }
+            let scopes = std::cell::RefCell::new(BTreeMap::new());
             move |node, id: &str| {
-                let named = targets.get(id)?;
-                let path = invocation_scope(_core, numbers.id(node)?);
+                let slot = numbers.id(node)?;
+                let (name, nodes) = self.targets.get_key_value(id)?;
+                if nodes.len() == 1 {
+                    let target = *nodes.first()?;
+                    return numbers.id(target).map(|_| target);
+                }
+                // Only a repeated id needs the first match in each list scope.
+                let mut scopes = scopes.borrow_mut();
+                let named = scopes.entry(name).or_insert_with(|| {
+                    let mut matches = BTreeMap::new();
+                    for &node in nodes {
+                        let Some(slot) = numbers.id(node) else {
+                            continue;
+                        };
+                        let candidate = (rows.index(slot), node);
+                        for key in [Vec::new(), invocation_scope(_core, slot)] {
+                            let first = matches.entry(key).or_insert(candidate);
+                            *first = candidate.min(*first);
+                        }
+                    }
+                    matches
+                });
+                let path = invocation_scope(_core, slot);
                 let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
                 Some(*target)
             }
@@ -888,16 +902,11 @@ impl Dialogs {
 #[path = "native_dialog_tests.rs"]
 mod dialog_tests;
 
-pub(super) fn has_dialog_prop(props: &Properties) -> bool {
-    let Some(c) = props.carried() else {
-        return false;
-    };
+fn invokes(id: u16) -> bool {
     [
-        PropId::Popover,
         PropId::Popovertarget,
         PropId::Commandfor,
         PropId::Command,
-        PropId::ContextPopover,
         #[cfg(exact_invokers)]
         PropId::AccessibilityActions,
         #[cfg(exact_invokers)]
@@ -906,7 +915,17 @@ pub(super) fn has_dialog_prop(props: &Properties) -> bool {
         PropId::Interestfor,
     ]
     .into_iter()
-    .any(|p| c.get(p as u16).is_some())
+    .any(|prop| prop as u16 == id)
+}
+
+fn dialog_prop(id: u16) -> bool {
+    id == PropId::Popover as u16 || id == PropId::ContextPopover as u16 || invokes(id)
+}
+
+pub(super) fn has_dialog_prop(props: &Properties) -> bool {
+    props
+        .carried()
+        .is_some_and(|cols| cols.rows().iter().any(|&(id, _)| dialog_prop(id)))
 }
 
 fn close_id(props: &Properties) -> Option<Text> {
@@ -954,9 +973,10 @@ fn record_gesture(
         spec
     };
     let mut mask = 0u32;
-    if cfg!(exact_mac_swipes) {
-        let (swipe, pan) = exact_core_plan::presentation::drag_clauses(&spec);
-        if !swipe && !pan {
+    if cfg!(exact_host_appkit) {
+        use exact_core_plan::presentation::{appkit_clauses, pinch_threshold};
+        let mouse = cfg!(exact_mac_swipes) && appkit_clauses(&spec) != (false, false, false);
+        if !mouse && !(cfg!(exact_pinch) && pinch_threshold(&spec).is_some()) {
             return;
         }
     }

@@ -38,9 +38,14 @@ fn platform(simulator: bool) -> Platform {
     }
 }
 
-fn info(phone: &PlistOptions, platform: &Platform, independent: bool) -> Value {
+fn info(
+    phone: &PlistOptions,
+    platform: &Platform,
+    independent: bool,
+    manifest: &contract::Manifest,
+) -> Value {
     let mut info = json!({
-        "CFBundleIdentifier": format!("{}.watchkitapp", phone.bundle_id),
+        "CFBundleIdentifier": manifest.watch_bundle_id(&phone.bundle_id),
         "CFBundleName": phone.bundle_name,
         "CFBundleDisplayName": phone.display_name.as_ref().unwrap_or(&phone.bundle_name),
         "CFBundleExecutable": phone.executable_name,
@@ -66,19 +71,42 @@ fn bundle_info(phone: &Path) -> Result<Value> {
     Ok(plist)
 }
 
+pub(super) fn requirements(
+    product: &Product,
+    entry: &contract::WatchEntry,
+    phone: &PlistOptions,
+    manifest: &contract::Manifest,
+    simulator: bool,
+    entitlements: &mut exact_apple_stamp::plist::Entitlements,
+) -> (Value, std::collections::BTreeSet<String>) {
+    let platform = platform(simulator);
+    let properties = product.properties(phone, &platform, manifest, Some(entry));
+    apply_health(&properties, entitlements);
+    let mut grants = exact_apple_stamp::plist::derive_plan_grants(&product.plan);
+    for grant in product.modules.grants() {
+        if let exact_module_schema::GrantSpec::Capability { name } = grant {
+            grants.insert(name.clone());
+        }
+    }
+    (properties, grants)
+}
+
 pub(super) fn sign_health(
     bundle: &Path,
     entitlements: &mut exact_apple_stamp::plist::Entitlements,
 ) -> Result<()> {
     if bundle.join("watch.plan").is_file() {
-        let info = bundle_info(bundle)?;
-        if info.get("NSHealthShareUsageDescription").is_some()
-            || info.get("NSHealthUpdateUsageDescription").is_some()
-        {
-            entitlements.enable_device("device.health-read", None, false);
-        }
+        apply_health(&bundle_info(bundle)?, entitlements);
     }
     Ok(())
+}
+
+fn apply_health(info: &Value, entitlements: &mut exact_apple_stamp::plist::Entitlements) {
+    if info.get("NSHealthShareUsageDescription").is_some()
+        || info.get("NSHealthUpdateUsageDescription").is_some()
+    {
+        entitlements.enable_device("device.health-read", None, false);
+    }
 }
 
 /// What a built iPhone app gives its watch app: the names, the versions and the ID.
@@ -164,7 +192,8 @@ pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOption
         product: &plan(ctx.app_dir, entry)?,
         phone,
         simulator: ctx.options.simulator,
-        artwork: Some((ctx.app_dir, ctx.manifest)),
+        manifest: ctx.manifest,
+        artwork: Some(ctx.app_dir),
     };
     let bundle = ctx.bundle.join(path(ctx.bundle));
     let work = ctx.out.join("watch");
@@ -203,13 +232,28 @@ impl Product {
         self.modules.inputs()
     }
 
-    pub(crate) fn simulator_info(&self, phone: &PlistOptions) -> Value {
-        self.properties(phone, &platform(true))
+    pub(crate) fn simulator_info(
+        &self,
+        phone: &PlistOptions,
+        manifest: &contract::Manifest,
+    ) -> Value {
+        self.properties(phone, &platform(true), manifest, None)
     }
 
-    fn properties(&self, phone: &PlistOptions, platform: &Platform) -> Value {
-        let mut properties = info(phone, platform, self.independent);
+    fn properties(
+        &self,
+        phone: &PlistOptions,
+        platform: &Platform,
+        manifest: &contract::Manifest,
+        entry: Option<&contract::WatchEntry>,
+    ) -> Value {
+        let mut properties = info(phone, platform, self.independent, manifest);
         self.modules.properties(&mut properties);
+        if let Some(entry) = entry.filter(|entry| entry.syncs()) {
+            properties["ExactSend"] = json!(entry.watch_state);
+            properties["ExactReceive"] = json!(entry.sync);
+            properties["ExactApp"] = json!(self.plan.app_id);
+        }
         properties
     }
 
@@ -222,6 +266,18 @@ impl Product {
             })
             .transpose()
     }
+}
+
+/// The app source that an action of `plan` sends a mutation to.
+fn sent(plan: &exact_plan::Plan) -> Option<&str> {
+    use exact_plan::{bytecode, Opcode, StrId};
+    let bodies = plan.actions.iter().map(|a| plan.code_at(a.body));
+    let steps = bodies.flat_map(|code| bytecode::instructions_of(code).flatten());
+    let mut sends = steps.filter(|step| step.op == Opcode::Send);
+    sends.find_map(|step| {
+        let name = plan.str(StrId(step.args[1] as u32));
+        exact_core_plan::app_source_names(plan).find(|source| *source == name)
+    })
 }
 
 /// The standalone build and the simulator host use the same watch admission.
@@ -244,7 +300,11 @@ pub fn compile(
             if let Some(line) = contract::data_grants(app)?.lines().next() {
                 return Err(format!("A watch app cannot serve `{line}` to its Rust data source. Leave out the watch app, or answer its resources without the grant."));
             }
-            exact_engine_carrier::live::resource_queries(app, package, plan, false)
+            // The watch answers inside a turn, within a limit counted from its resources.
+            if let Some(name) = sent(plan) {
+                return Err(format!("A watch app cannot send `{name}` to its Rust data source. Read it with a resource, or send it from the iPhone app."));
+            }
+            exact_engine_carrier::live::admit(app, package, false)
         },
         |plan, id| modules.select(app, plan, id),
     )
@@ -262,6 +322,7 @@ pub(crate) fn plan(app: &Path, entry: &contract::WatchEntry) -> Result<Product> 
 
 /// Build the watch app of an iPhone app on a simulator that does not carry it.
 pub(crate) fn for_host(
+    manifest: &contract::Manifest,
     entry: &contract::WatchEntry,
     product: &Product,
     phone: &PlistOptions,
@@ -277,6 +338,7 @@ pub(crate) fn for_host(
         product,
         phone,
         simulator: true,
+        manifest,
         artwork: None,
     };
     let bundle = out.join("Watch.app");
@@ -292,7 +354,8 @@ struct Watch<'a> {
     product: &'a Product,
     phone: &'a PlistOptions,
     simulator: bool,
-    artwork: Option<(&'a Path, &'a contract::Manifest)>,
+    manifest: &'a contract::Manifest,
+    artwork: Option<&'a Path>,
 }
 
 fn compile_icon(
@@ -340,14 +403,9 @@ impl Watch<'_> {
             Some(path) => path,
             None => session(&platform, product)?,
         };
-        let mut properties = product.properties(phone, &platform);
-        if entry.syncs() {
-            properties["ExactSend"] = json!(entry.watch_state);
-            properties["ExactReceive"] = json!(entry.sync);
-            properties["ExactApp"] = json!(plan.app_id);
-        }
-        if let Some((app, manifest)) = self.artwork {
-            compile_icon(app, manifest, &platform, bundle, &mut properties)?;
+        let mut properties = product.properties(phone, &platform, self.manifest, Some(entry));
+        if let Some(app) = self.artwork {
+            compile_icon(app, self.manifest, &platform, bundle, &mut properties)?;
         }
         publication::prepare_extension(bundle, &properties)?;
         fs::write(bundle.join("watch.plan"), plan.encode())?;
@@ -415,7 +473,7 @@ impl Watch<'_> {
                 false,
                 false,
             )
-            .watch_app(&manifest);
+            .watch_app(self.manifest);
             sign_health(bundle, &mut watch)?;
             // Keep the linker's input files outside the signed phone bundle.
             Some(swift_link::entitle_simulator(

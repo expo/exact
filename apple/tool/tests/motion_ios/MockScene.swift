@@ -63,6 +63,23 @@ struct ExactSceneTransform {
   var axis_x: Float = 0
   var axis_y: Float = 0
   var axis_z: Float = 1
+  var transitions: UInt32 = 0
+  var touch_action: UInt32 = 0
+  var continuous: UInt32 = 0
+  var rotate_timing = ExactSceneTransitionTiming()
+  var scale_timing = ExactSceneTransitionTiming()
+  var translate_timing = ExactSceneTransitionTiming()
+  var opacity_timing = ExactSceneTransitionTiming()
+  var height_timing = ExactSceneTransitionTiming()
+  var layout_timing = ExactSceneTransitionTiming()
+  var background_timing = ExactSceneTransitionTiming()
+  var has_list: UInt32 = 0
+  var matrix: (Float, Float, Float, Float, Float, Float) = (1, 0, 0, 1, 0, 0)
+  var pivot_x: Float = 0
+  var pivot_y: Float = 0
+}
+extension ExactSceneTransform {
+  init() { self.init(node: 0, tx: 0, ty: 0, tx_pct: 0, ty_pct: 0, tz: 0) }
 }
 
 struct ExactSceneGesture {
@@ -119,7 +136,22 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
 }
 
 @MainActor
+struct ExactSceneEntry {
+  var node, visit, modal_group, presentation: UInt32
+}
+
+enum ScenePresentation: UInt32 { case sheet, fullscreen, push }
+typealias Revision = MockRevision
+func routeMotionChanged(_: Revision) -> Bool { true }
+func routeMotionWire(_ scene: Snapshot, _ node: UInt32) -> String { scene.routes[node] ?? "" }
+
+extension UINavigationItem {
+  var allowsPopGesture: Bool { !hidesBackButton }
+}
+
 final class Snapshot {
+  var entries: [ExactSceneEntry] = []
+  var routes: [UInt32: String] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
   var parents: [UInt32: Int64] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
@@ -129,6 +161,7 @@ final class Snapshot {
   var gestures: [UInt32: ExactSceneGesture] = [:]
   var pressFeedback: [UInt32: ExactScenePressFeedback] = [:]
   var keyframeAnims: [UInt32: ExactSceneKeyframeAnim] = [:]
+  var listWires: [UInt32: [UInt8]] = [:]
   var keyframeWires: [UInt32: [UInt8]] = [:]
 
   var raw: UnsafeRawPointer {
@@ -155,12 +188,13 @@ final class Snapshot {
 func exact_snapshot_side_text(
   _ raw: UnsafeRawPointer?, _ table: UInt32, _ node: UInt64, _ count: UnsafeMutablePointer<Int>?
 ) -> UnsafePointer<UInt8>? {
-  guard let raw, table == SceneTable.keyframeanim.rawValue else {
+  guard let raw else {
     count?.pointee = 0
     return nil
   }
   let snap = Unmanaged<Snapshot>.fromOpaque(raw).takeUnretainedValue()
-  guard let bytes = snap.keyframeWires[UInt32(node)], !bytes.isEmpty else {
+  let wires = table == SceneTable.transform.rawValue ? snap.listWires : snap.keyframeWires
+  guard let bytes = wires[UInt32(node)], !bytes.isEmpty else {
     count?.pointee = 0
     return nil
   }
@@ -186,9 +220,10 @@ final class DeferredView: UIView {
   override class var layerClass: AnyClass { DeferredLayer.self }
 }
 
-func reorderCredit(_: SessionView, _: UInt32) -> UIEdgeInsets { .zero }
+@MainActor func reorderCredit(_ host: SessionView, _: UInt32) -> UIEdgeInsets { host.credit }
 
 @MainActor func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool { host.leftward == id }
+@MainActor func skipsTransitions(_ host: SessionView) -> Bool { host.still }
 
 @MainActor
 final class SessionView: UIView, UIScrollViewDelegate {
@@ -196,7 +231,11 @@ final class SessionView: UIView, UIScrollViewDelegate {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
   }
   var snapshot: Snapshot?
+  var entryByNode: [UInt32: ExactSceneEntry] = [:]
+  var controllers: [UInt32: UIViewController] = [:]
   var leftward: UInt32?
+  var still = false
+  var credit = UIEdgeInsets.zero
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
   var paintCache: [ObjectIdentifier: (ExactScenePaint, CGSize, Int)] = [:]
@@ -210,3 +249,44 @@ final class SessionView: UIView, UIScrollViewDelegate {
     activateCount += 1
   }
 }
+
+struct ExactSceneTransitionTiming {
+  var curve: UInt32 = 0
+  var duration: Float = 0
+  var delay: Float = 0
+  var mass: Float = 1
+  var stiffness: Float = 100
+  var damping: Float = 10
+  var x1: Float = 0
+  var y1: Float = 0
+  var x2: Float = 1
+  var y2: Float = 1
+}
+
+extension SceneRevision {
+  var nodes: [ExactSceneNode] { [] }
+  var positions: [ExactSceneTransform] { [] }
+  var children: [UInt32] { [] }
+}
+extension ExactSceneNode {
+  var children_offset: UInt32 { 0 }
+  var children_count: UInt32 { 0 }
+}
+extension SceneFlag { static let scrolls: UInt32 = 2 }
+extension Snapshot {
+  enum Role { case listitem }
+  enum Tier { case view }
+  func role(_ id: UInt32) -> Role? { nil }
+  func children(_ id: UInt32) -> [UInt32] { [] }
+  func tier(_ node: ExactSceneNode) -> Tier { .view }
+}
+extension SessionView {
+  func shapeCorners(_ id: UInt32) {}
+  func independentPaint(_ id: UInt32) -> CALayer? { layers[id] }
+}
+func reapplyMotionTransformsHook(_: SessionView, _: SceneRevision) {}
+func hasInnerScroll(_: UIView?, _: UIView?, _: UInt32) -> Bool { false }
+@MainActor func makePolicyPan(_: UInt32, in: SessionView, node: UInt32) -> ScrollPolicyPan {
+  ScrollPolicyPan(target: nil, action: nil)
+}
+extension CALayer { func followSize(of layer: CALayer) {} }

@@ -206,12 +206,23 @@ impl Launch<NativeDirectory> {
             display_scale: exact_apple_session::display::scale(),
             #[cfg(all(target_vendor = "apple", exact_bundle_version))]
             delivery: exact_apple_session::bundle_delivery(),
-            #[cfg(all(target_vendor = "apple", any(exact_wall_clock, exact_page)))]
+            #[cfg(all(
+                target_vendor = "apple",
+                any(exact_wall_clock, exact_page, exact_account_display)
+            ))]
             prepare: |engine| {
                 #[cfg(exact_wall_clock)]
                 engine.set_wall_clock(exact_apple_session::wall_clock);
                 #[cfg(all(target_os = "ios", exact_page))]
                 engine.set_initial_page(scene);
+                #[cfg(exact_account_display)]
+                engine.set_initial_display(|id| {
+                    unsafe extern "C" {
+                        fn exact_account_display(id: u64) -> u32;
+                    }
+                    // The door opens on the main thread, before the session view exists.
+                    unsafe { exact_account_display(id) }
+                });
             },
         };
         let config = DoorConfig {

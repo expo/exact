@@ -7,14 +7,13 @@ use crate::{routes::NavPlace, LowerError};
 use contract_syntax::{Attr, Expr, Node, StyleDecl};
 use contract_types::Checked;
 
-pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
-    let view = &checked.expanded.root.view;
+pub(super) fn check(checked: &Checked<'_>, view: &[Node], out: &mut Vec<LowerError>) {
     let keyed = has_route(view, &NavPlace::Outside, true);
     if keyed && checked.file.routes.is_some() {
         return;
     }
     let styles = &checked.file.styles;
-    let mut at = view.as_slice();
+    let mut at = view;
     while let Some(
         node @ Node::Element {
             tag,

@@ -33,7 +33,7 @@ test('item requests match the runner over native fetch, including retired replie
   const dir=mkdtempSync(resolve(tmpdir(),'exact-items-'));let browser,html,requests=[],pending=[];
   const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){if(new URL(req.url).pathname.startsWith('/read/')){requests.push(req.url);return new Promise(done=>pending.push(done));}return new Response(html,{headers:{'content-type':'text/html'}})}});
   try{
-    const proc=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','source_state','item_resources_match_runner','--','--include-ignored','--nocapture'],{cwd:root,env:{...process.env,EXACT_ITEM_RESOURCES_JOURNEY:resolve(dir,'journey.json')},stdout:'inherit',stderr:'inherit'});
+    const proc=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','source_state::item_resources_match_runner','--','--include-ignored','--nocapture'],{cwd:root,env:{...process.env,EXACT_ITEM_RESOURCES_JOURNEY:resolve(dir,'journey.json')},stdout:'inherit',stderr:'inherit'});
     expect(await proc.exited).toBe(0);
     const {input,want}=JSON.parse(readFileSync(resolve(dir,'journey.json')));
     browser=await cdpBrowser();
@@ -69,7 +69,7 @@ test('constructed state is independent in two mounts in one browser realm',async
   const dir=mkdtempSync(resolve(tmpdir(),'exact-constructors-'));let browser,html;
   const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){return new Response(html,{headers:{'content-type':'text/html'}})}});
   try{
-    const proc=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','source_state','constructor_state_matches','--','--include-ignored','--nocapture'],{cwd:root,env:{...process.env,EXACT_CONSTRUCTOR_STATE_JOURNEY:resolve(dir,'journey.json')},stdout:'inherit',stderr:'inherit'});
+    const proc=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','all','source_state::constructor_state_matches','--','--include-ignored','--nocapture'],{cwd:root,env:{...process.env,EXACT_CONSTRUCTOR_STATE_JOURNEY:resolve(dir,'journey.json')},stdout:'inherit',stderr:'inherit'});
     expect(await proc.exited).toBe(0);const {input,want}=JSON.parse(readFileSync(resolve(dir,'journey.json')));
     browser=await cdpBrowser();
     async function compare(document){

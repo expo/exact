@@ -31,6 +31,35 @@ pub(super) fn refused(request: &Build, feature: &str) -> Diagnostic {
 }
 
 #[test]
+fn header_search_bar_visibility_emits_no_web_bytes() {
+    let source = r#"routes nav:
+  home "/" render=build
+  notfound render=build
+component App:
+  state query = ""
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}`:
+          header:
+            h2 "Search"
+            input type="search" bind=query aria-label="Find"
+"#;
+    let pages = |setting: &str| {
+        let (_dir, mut request) = fixture(&format!("{}{}\n", source.trim_end(), setting));
+        request.development = false;
+        prepare(&request).unwrap().files
+    };
+    let plain = pages("");
+    for setting in [
+        " hidesNavigationBar=false",
+        r#" hidesNavigationBar=(query == "")"#,
+    ] {
+        assert!(pages(setting) == plain, "{setting} changed the page");
+    }
+}
+
+#[test]
 fn web_admits_the_photo_picker_and_refuses_library_access_at_the_call() {
     let picker = include_str!("../../modules/packages/photos/tests/picker.contract");
     let (_temp, request) = fixture(picker);
@@ -384,6 +413,8 @@ component App:
     // A page that lost its connection after it opened can still copy.
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
     assert!(html.contains("function copyText(") && !html.contains("import("));
+    // Copies that take one way need no queue.
+    assert!(!html.contains("copyNext") && !html.contains("copyPlace"));
     assert!(crate::tests::addressed(&request.out, "exact-modules.*.mjs").is_none());
 
     let shared_source = format!(
@@ -404,10 +435,18 @@ component App:
     let html = std::fs::read_to_string(shared.out.join("index.html")).unwrap();
     assert_eq!(html.matches("import(\"./exact-pkg/clipboard/").count(), 1);
     assert_eq!(
-        html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
+        html.matches("[copyCommand,[\"clipboard\",\"writeText\",")
             .count(),
         1
     );
+
+    let (_only, only) = fixture(&shared_source.replace("copyText(title)\n    ", ""));
+    std::fs::write(only.app.join("app.json"), declared.to_string()).unwrap();
+    let result = build(&only);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(only.out.join("index.html")).unwrap();
+    assert!(html.contains("[moduleCommand,[\"clipboard\",\"writeText\","));
+    assert!(!html.contains("copyCommand") && !html.contains("copyPlace"));
 
     let (_quiet, quiet) = fixture(&source.replace("button \"Copy\" press=copy", "text title"));
     std::fs::write(quiet.app.join("app.json"), grant("clipboard.write")).unwrap();
@@ -758,6 +797,34 @@ component App:
 }
 
 #[test]
+fn only_a_hover_action_that_takes_the_box_ships_its_reader() {
+    for (params, reads) in [
+        ("over: bool", false),
+        ("over: bool, e: PointerEvent", false),
+        ("over: bool, e: HoverEvent", true),
+    ] {
+        let (_temp, request) = fixture(&format!(
+            r#"component App:
+  state w = 0
+  action moved({params}):
+    w = over ? 1 : 0
+  view:
+    column:
+      box hover=moved width=10 height=10
+      text `${{w}}`
+"#
+        ));
+        let site = prepare(&request).unwrap();
+        let shipped = |name: &str| {
+            let mut files = site.files.values();
+            files.any(|file| file.windows(name.len()).any(|w| w == name.as_bytes()))
+        };
+        assert!(shipped("pointerenter"), "{params}");
+        assert_eq!(shipped("getClientRects"), reads, "{params}");
+    }
+}
+
+#[test]
 fn route_depth_reads_the_stack_length() {
     let source = r#"routes nav:
   home "/" render=build
@@ -799,7 +866,7 @@ component App:
     let shell = std::fs::read_to_string(req.out.join("routes/1.html")).unwrap();
     assert!(shell.contains("function routeMove("), "{shell}");
     assert!(
-        shell.contains(r#"routeMove("push", nav, "/items/1").stack.length"#),
+        shell.contains(r#"routeNext("push", nav, "/items/1").stack.length"#),
         "{shell}"
     );
 }
@@ -846,6 +913,22 @@ fn inline_runs_are_spans_of_their_paragraph() {
         "{html}"
     );
     assert!(html.contains("{tag:'span',key:'n2'+k"), "{html}");
+}
+
+/// The body of the component is in the page once, away from the paragraph.
+#[test]
+fn shared_runs_are_spans_of_their_paragraph() {
+    let source = "component App\n  view\n    text line-clamp=2 text-fit=\"shrink 50%\"\n      Chip(name=\"One\")\n      Chip(name=\"Two\")\ncomponent Chip(name: string)\n  view\n    text name text-fit=\"shrink 50%\"\n";
+    let (_temp, request) = fixture(source);
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains(">One</span><span"), "{html}");
+    assert!(html.contains("function _c0("), "{html}");
+    assert_eq!(html.matches("tag:'span'").count(), 1, "{html}");
+    let body = &html[html.find("<body").unwrap()..];
+    let shrinks = |html: &str| html.matches(" data-exact-text-fit=").count();
+    assert_eq!(shrinks(body), 1, "{html}");
 }
 
 #[test]
@@ -1269,17 +1352,23 @@ component App:
 }
 
 #[test]
-fn translate_filter_and_transform_transitions_print_as_css() {
+fn translate_filter_transform_and_visibility_transitions_print_as_css() {
     let html = crate::expr_tests::build(
-        r#"component App:
+        r#"keyframes blink:
+  from visibility="hidden"
+
+component App:
   view:
     column translate="10px 0px" transition="translate 200ms ease":
       text "Hi" filter="blur(4px)" transition="filter 200ms ease"
       box transform="skewX(-3deg) scaleY(1.06)" transition="transform 300ms ease"
+      box visibility="hidden" transition="visibility 0s 600ms" animation="blink 1s"
 "#,
     )
     .unwrap();
     for css in [
+        "0%{visibility:hidden;}",
+        "transition:visibility 0s ease 0.6s;",
         "translate:10px 0px;",
         "transition:translate 0.2s ease 0s;",
         "filter:blur(4px);",
@@ -1290,6 +1379,31 @@ fn translate_filter_and_transform_transitions_print_as_css() {
         assert!(html.contains(css), "{css} missing from {html}");
     }
     assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn a_calculated_translate_reaches_the_browser_as_css() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      box translate="0 min(50vh, 320px)"
+      box translate=(open ? "0 0" : "calc(100% + 2vw) 50vh") transition="translate 200ms"
+      box translate=(open ? "0 0" : "0 max(1vw, 5px)")
+"#,
+    )
+    .unwrap();
+    for css in [
+        "translate:0px min(50vh, 320px);",
+        "translate:calc(100% + 2vw) 50vh;",
+        "translate:0px max(1vw, 5px);",
+    ] {
+        assert!(html.contains(css), "{css} missing from {html}");
+    }
 }
 
 #[test]

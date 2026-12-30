@@ -137,7 +137,8 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
   if let effect, effect.opacity < 1 {{ return nil }}
   var area = host.entryContent(entry)
   if entry.modal_group != 0 {{
-    // A sheet can be taller than its page.
+    // A sheet can be taller than its page, which starts below its bar in a covered window too.
+    area = host.controllers[entry.visit]?.viewIfLoaded?.safeAreaLayoutGuide.layoutFrame ?? area
     area.size.height = 0
   }} else if area.isEmpty, let outlet = host.snapshot?.node(entry.outlet)?.frame {{
     area.size = outlet.size

@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 pub(super) fn validate_positioned(
     doc: &Document<'_>,
-    styles: &[Resolved],
     computed: &[parity::Computed],
 ) -> Result<(), String> {
     let positioned_table = computed.iter().any(|node| {

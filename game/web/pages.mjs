@@ -37,11 +37,11 @@ export function gamesOf(members) {
 }
 export const games = gamesOf(members);
 /** A bridge accepts a text command. A page with no bridge can still mount its assets. */
-export function embedSource(source, command, messagesIn, bridge, frameRate = false) {
+export function embedSource(source, command, messagesIn, bridge, frameRate = false, shake = false, models = false) {
   const shape = typeof command === 'string' && Object.hasOwn(messagesIn ?? {}, command) && messagesIn[command];
   assert(bridge ? shape === 'Str' || (Number.isInteger(shape?.str) && shape.str > 0) : command === undefined,
     `embed.command "${command}" must name a text input in the game's schema`);
-  return source.replace('EMBED_COMMAND', () => JSON.stringify(command ?? null)).replace('/*embedFrames*/false', String(!!frameRate));
+  return source.replace('EMBED_COMMAND', () => JSON.stringify(command ?? null)).replace('/*embedFrames*/false', String(!!frameRate)).replace('/*embedShake*/false', String(!!shake)).replace('/*embedModels*/false', String(!!models));
 }
 export async function selectGame(argv) {
   const at = argv.indexOf('--game'), named = at >= 0 ? argv[at + 1] ?? '' : '', dir = games[named]?.dir ?? named.replace(/\/(?:page\.mjs)?$/, '');
@@ -118,13 +118,13 @@ export function pageSeams(sources, game) {
   // Before the first frame the bridge counts pending messages, but resume_live owns the releases.
   seams.push(...(game.resume ? [['./worker.mjs', 'for (const name of new Set(', 'if (submission) for (const name of new Set(']] : []), ['./worker.mjs', '/* PAGE_AWAY */ null', JSON.stringify(game.away ?? null)], ['./host.mjs', '/* PAGE_SAVE */', '']);
   if (game.away) seams[0][2] = `let frozen = false, ready = false;
-  const visibility = () => { if (ready) { if (document.hidden || frozen) release(); request('suspend', { value: resting() }).catch(failure); } };
+  const visibility = () => { if (ready) { if (document.hidden || frozen) release(); request('suspend', { value: resting() }).catch(failure);${game.shake ? ' shakes.update();' : ''} } };
   listen(document, 'visibilitychange', visibility);
   listen(document, 'freeze', () => { frozen = true; visibility(); });
   listen(document, 'resume', () => { frozen = false; visibility(); });\n  ` + setup;
   if (game.away) seams.push(['./host.mjs', 'const resting = () => suspended || document.hidden;', 'const resting = () => suspended || document.hidden || frozen;'], ['./host.mjs', "listen(document, 'visibilitychange', () => { if (document.hidden) release(); request('suspend', { value: resting() }).catch(failure); });\n  if (document.hidden || workerOptions.hidden) await request('suspend', { value: document.hidden });", "ready = true; await request('suspend', { value: resting() });"]);
   seams.push(...deviceSeams(sources, game), ...(game.seams ?? []));
-  for (const [id, seam, text] of [...['./host.mjs', './worker.mjs'].flatMap(id => [[id, /\bLOOKS\b/g, String(!!game.looks)], [id, /\bFRAME_RATE\b/g, String(!!game.frameRate)], [id, /\bMULTI_TOUCH\b/g, String(!!game.multiTouch)]]), ...seams]) {
+  for (const [id, seam, text] of [...['./host.mjs', './worker.mjs'].flatMap(id => [[id, /\bLOOKS\b/g, String(!!game.looks)], [id, /\bFRAME_RATE\b/g, String(!!game.frameRate)], [id, /\bMULTI_TOUCH\b/g, String(!!game.multiTouch)], [id, /\bMODELS\b/g, String(!!game.models)]]), ...seams]) {
     if (typeof seam === 'string') assert.equal(sources[id].split(seam).length, 2, `${id} holds no single ${seam}; fix: write the seam once`);
     sources[id] = sources[id].replace(seam, () => text);
   }

@@ -1,8 +1,7 @@
 package exact.android
 
 import java.nio.ByteBuffer
-import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlin.math.round
 
 internal const val LIST_PLACEMENT = true
 
@@ -12,7 +11,13 @@ open class PlacementOwner : KeyboardOwner() {
 }
 
 internal fun SceneState.shownScrollY(node: SceneNode) =
-    keyboardMotion.shownScrollY(node, placements.shownScrollY(this, node))
+    keyboardMotion.shownScrollY(node, if (node.placesAcross) node.scrollY else placements.shown(this, node, node.scrollY))
+
+// The offset, the range and the size of a list along the axis of its rows.
+private inline var SceneNode.along: Float
+    get() = if (placesAcross) scrollX else scrollY
+    set(value) = if (placesAcross) scrollX = value else scrollY = value
+private inline val SceneNode.maximum: Float get() = if (placesAcross) maxScrollX else maxScrollY
 
 internal fun SceneState.reportLists(above: List<Int>) = placements.report(this, above)
 
@@ -55,6 +60,9 @@ internal data class ListReport(
     }
 }
 
+/** The offset that the app wrote along the axis of the list's rows. */
+private fun ScrollRequest.along(list: SceneNode) = if (list.placesAcross) left else top
+
 internal class ListPlacement {
     private data class Request(
         val sequence: Int, val epoch: Int, val kind: Int, val run: Int, val total: Float,
@@ -63,13 +71,15 @@ internal class ListPlacement {
 
     private object RestOnCommit
 
-    private class OldRow(val generation: Int, val y: Float, val height: Float)
+    private class OldRow(val generation: Int, val start: Float, val size: Float)
+
+    private class MovedRow(val at: Float, val now: Float, val visible: Boolean)
 
     private class Mount(val generation: Int) {
         var viewport = 0f
         var before: HashMap<Int, OldRow>? = null
         var offset = 0f
-        var top: Float? = null
+        var written: Float? = null
         var latest = 0
         var epoch = 0
         var gesture: Any? = null
@@ -104,49 +114,51 @@ internal class ListPlacement {
         fun resolve(scene: SceneState, list: SceneNode, next: Request): Request {
             if (!holding || ends(next) || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
             val held = held()
-            val start = (list.scrollY + held).coerceAtLeast(0.0)
+            val start = (list.along + held).coerceAtLeast(0.0)
             // Core keeps a reader at the start there. Without a shift from Core
             // the rows on screen at the start are the ones it knows about.
             // A trip to the end shifts no rows while the finger rests.
             val known = request?.takeUnless(::ends)?.let(::remainder) ?: 0.0
-            if (start <= 0 && remainder(next) == known) return next.copy(shownShift = start - list.scrollY)
-            val votes = HashMap<Int, Int>()
-            var count = 0
-            var top = Float.POSITIVE_INFINITY
-            var first = 0
-            fun visit(id: Int, oldTop: Float, newTop: Float, levels: Int) {
+            if (start <= 0 && remainder(next) == known) return next.copy(shownShift = start - list.along)
+            val rows = ArrayList<MovedRow>()
+            fun visit(id: Int, oldStart: Float, newStart: Float, levels: Int) {
                 val row = scene.nodes[id] ?: return
                 if (row.children.isEmpty()) return
                 val prior = before?.get(id)
                 if (prior == null && row.mountedAt == scene.revision) return
                 if (prior != null && prior.generation != row.generation) return
-                val y = oldTop + (prior?.y ?: row.y)
-                val h = prior?.height ?: row.height
-                if (h <= 0 || y >= start + viewport || y + h <= start) return
+                val now = if (list.placesAcross) row.x else row.y
+                val at = oldStart + (prior?.start ?: now)
+                val size = prior?.size ?: if (list.placesAcross) row.width else row.height
+                if (size <= 0 || at >= start + 2 * viewport || at + size <= start - viewport) return
                 if (levels > 0) {
-                    for (child in row.children) visit(child, y, newTop + row.y, levels - 1)
+                    for (child in row.children) visit(child, at, newStart + now, levels - 1)
                     return
                 }
-                val delta = newTop + row.y - y
-                val shift = (abs(delta) * 64).roundToInt() * if (delta < 0) -1 else 1
-                if (y < top) {
-                    top = y
-                    first = shift
-                }
-                votes[shift] = (votes[shift] ?: 0) + 1
-                count++
+                rows += MovedRow(at, newStart + now, at < start + viewport && at + size > start)
             }
-            // Grouped lists add a slot, section and card above each row wrapper. Only visible
-            // wrappers with children vote. Spacers are empty and nested content moves with its row.
+            // Grouped lists add a slot, section and card above each row wrapper. Only wrappers
+            // with children count. Spacers are empty and nested content moves with its row.
             val levels = if (next.kind == 2) 3 else 0
             for (id in list.children) visit(id, 0f, 0f, levels)
-            if (count == 0) {
+            rows.sortBy { it.at }
+            // A first row that stands while Core moved the reader is a "Loading…" row with a page
+            // behind it.
+            if (remainder(next) != 0.0 && rows.firstOrNull()?.let { it.now == it.at } == true) rows.removeAt(0)
+            val shown = rows.indices.filter { rows[it].visible }
+            if (shown.isEmpty()) {
                 if (next.kind == 2) return next
                 val old = before ?: return next
-                if (old.values.none { it.y < start + viewport && it.y + it.height > start }) return next
+                if (old.values.none { it.start < start + viewport && it.start + it.size > start }) return next
             }
-            val shift = votes.entries.firstOrNull { it.value > count / 2 }?.key ?: first
-            return next.copy(shownShift = start - list.scrollY + shift / 64.0)
+            // The reader's row is the first visible one that still stands between its old
+            // neighbours. A row that a reorder takes away does not carry the reader along.
+            val row = shown.firstOrNull { i ->
+                (i == 0 || rows[i - 1].now < rows[i].now) &&
+                    (i == rows.lastIndex || rows[i].now < rows[i + 1].now)
+            } ?: shown.firstOrNull()
+            val shift = row?.let { round((rows[it].now - rows[it].at) * 64) / 64.0 } ?: 0.0
+            return next.copy(shownShift = start - list.along + shift)
         }
     }
 
@@ -158,7 +170,8 @@ internal class ListPlacement {
     private lateinit var send: (ListReport) -> Unit
     private lateinit var moved: (SceneNode) -> Unit
 
-    fun remember(scene: SceneState, node: SceneNode, y: Float, height: Float, retiring: Boolean = false) {
+    /** Notes where a row is before the scene moves or removes it. */
+    fun remember(scene: SceneState, node: SceneNode, retiring: Boolean = false) {
         if (node.children.isEmpty() || mounts.isEmpty()) return
         var parent = node.parentId
         var levels = 0
@@ -168,13 +181,16 @@ internal class ListPlacement {
         }
         val state = mounts[parent] ?: return
         if (!state.holding || (retiring && levels > 0)) return
+        val across = LIST_STRIP && scene.nodes[parent]?.placesAcross == true
+        val start = if (across) node.x else node.y
+        val size = if (across) node.width else node.height
         // Scrolling recycles offscreen wrappers without editing the rows.
         if (retiring) {
-            val start = state.offset + state.held()
-            if (y + height <= start || y >= start + state.viewport) return
+            val shown = state.offset + state.held()
+            if (start + size <= shown || start >= shown + state.viewport) return
         }
         val rows = state.before ?: HashMap<Int, OldRow>().also { state.before = it }
-        rows[node.id] = OldRow(node.generation, y, height)
+        rows[node.id] = OldRow(node.generation, start, size)
     }
 
     /** Decode a complete set, including mounts whose previous request was withdrawn.
@@ -196,8 +212,14 @@ internal class ListPlacement {
                     val state = mounts[id]
                     if (state?.generation == generation) {
                         val position = scene.scrollRequests?.get(id)
-                        if (position != null) position.writeY = position.top != null && position.top != state.top
-                        if (position?.writeY != true) node.scrollY = state.offset
+                        if (position != null) {
+                            val written = position.along(node)
+                            val writes = written != null && written != state.written
+                            if (node.placesAcross) position.writeX = writes else position.writeY = writes
+                        }
+                        if (position == null || !(if (node.placesAcross) position.writeX else position.writeY)) {
+                            node.along = state.offset
+                        }
                     }
                 }
                 val sequence = buf.int
@@ -236,10 +258,8 @@ internal class ListPlacement {
 
     // Core has already moved the rows and their quiet interval. Keep the gesture
     // and its reports in platform coordinates until the placement settles.
-    fun shownScrollY(scene: SceneState, node: SceneNode) = shownScrollY(scene, node, node.scrollY)
-
-    /** The same for an [offset] that the gesture has yet to reach. */
-    fun shownScrollY(scene: SceneState, node: SceneNode, offset: Float): Float {
+    // The gesture can have yet to reach the [offset] along the list.
+    fun shown(scene: SceneState, node: SceneNode, offset: Float): Float {
         val state = mounts[node.id] ?: return offset
         if (!state.holding || state.generation != node.generation) return offset
         // Native views project the incoming scene before commit.
@@ -252,9 +272,9 @@ internal class ListPlacement {
         // A pinned End can supersede a translated prepend while its rest
         // report is in flight. Draw the destination until the native write.
         if (state.ends(request)) {
-            return if (state.restReport != null && request.epoch == state.epoch) node.maxScrollY else offset
+            return if (state.restReport != null && request.epoch == state.epoch) node.maximum else offset
         }
-        return (offset + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
+        return (offset + state.unapplied(request)).toFloat().coerceIn(0f, node.maximum)
     }
 
     private fun translating(node: SceneNode): Mount? = mounts[node.id]?.takeIf {
@@ -264,14 +284,14 @@ internal class ListPlacement {
 
     // Translate the measured end back into gesture coordinates. A simultaneous
     // shrink below the anchor must also leave a stationary finger in place.
-    fun gestureMaxY(node: SceneNode): Float {
-        val state = translating(node) ?: return node.maxScrollY
-        return (node.maxScrollY - state.held()).toFloat().coerceAtLeast(node.scrollY)
+    fun gestureMax(node: SceneNode): Float {
+        val state = translating(node) ?: return node.maximum
+        return (node.maximum - state.held()).toFloat().coerceAtLeast(node.along)
     }
 
     // The first row is above the gesture's own start after a prepend and
     // below it after a removal.
-    fun gestureMinY(node: SceneNode): Float = translating(node)?.let { -it.held().toFloat() } ?: 0f
+    fun gestureMin(node: SceneNode): Float = translating(node)?.let { -it.held().toFloat() } ?: 0f
 
     fun attach(deliver: (ListReport) -> Unit, invalidate: (SceneNode) -> Unit) {
         send = deliver
@@ -290,8 +310,9 @@ internal class ListPlacement {
             val state = mounts[id]?.takeIf { it.generation == row.first }
                 ?: Mount(row.first).also { mounts[id] = it }
             state.before = null
-            state.viewport = scene.nodes.getValue(id).height
-            state.top = scene.scrollRequests?.get(id)?.top
+            val node = scene.nodes.getValue(id)
+            state.viewport = if (node.placesAcross) node.width else node.height
+            state.written = scene.scrollRequests?.get(id)?.along(node)
             val request = state.current(row.second)
             if (request != null) state.latest = request.sequence
             state.request = request
@@ -303,23 +324,23 @@ internal class ListPlacement {
         for (id in rows.keys) {
             val node = scene.nodes.getValue(id)
             val state = mounts.getValue(id)
-            val wroteTop = scene.wroteScroll(id, false)
-            if (state.gesture != null && state.gesture !== RestOnCommit && wroteTop && state.offset != node.scrollY) {
+            val wrote = scene.wroteScroll(id, node.placesAcross)
+            if (state.gesture != null && state.gesture !== RestOnCommit && wrote && state.offset != node.along) {
                 move(scene, node, force = false)
             }
             // A step back from the first row must move the rows at once.
-            if (!wroteTop && node.scrollY < gestureMinY(node)) {
-                node.scrollY = gestureMinY(node)
-                state.offset = node.scrollY
+            if (!wrote && node.along < gestureMin(node)) {
+                node.along = gestureMin(node)
+                state.offset = node.along
             }
             if (state.gesture === RestOnCommit) rest(scene, id, RestOnCommit)
-            else settle(scene, node, state, wroteTop)
+            else settle(scene, node, state, wrote)
         }
     }
 
     private fun report(scene: SceneState, node: SceneNode): ListReport {
-        val maximum = gestureMaxY(node)
-        return ListReport(scene.revision, node.id, node.generation, node.scrollY.coerceIn(gestureMinY(node), maximum), maximum)
+        val maximum = gestureMax(node)
+        return ListReport(scene.revision, node.id, node.generation, node.along.coerceIn(gestureMin(node), maximum), maximum)
     }
 
     fun begin(scene: SceneState, id: Int, gesture: Any) {
@@ -347,12 +368,12 @@ internal class ListPlacement {
         // Accessibility and reorder steps are discrete user scrolls.
         val discrete = state.gesture == null
         if (discrete) begin(scene, node.id, node)
-        if (state.offset != node.scrollY) state.scrolled = true
-        state.offset = node.scrollY
+        if (state.offset != node.along) state.scrolled = true
+        state.offset = node.along
         if (discrete) {
             rest(scene, node.id, node)
         } else if (state.liveReport == null &&
-            shouldWakeForScroll(shownScrollY(scene, node), node.quietLo, node.quietHi, force)
+            shouldWakeForScroll(shown(scene, node, node.along), node.quietLo, node.quietHi, force)
         ) {
             sendLive(state, report(scene, node))
         }
@@ -360,15 +381,15 @@ internal class ListPlacement {
     }
 
     /** Core keeps a list's rows in place if a picture loads above the position it knows.
-     * Report one that a drag held back if the picture is above the screen. */
+     * Report one that a drag held back if the picture is before the screen. */
     fun report(scene: SceneState, above: List<Int>) {
         for ((id, state) in mounts) {
             val list = scene.nodes[id]?.takeIf { it.generation == state.generation && state.gesture != null } ?: continue
-            val top = shownScrollY(scene, list)
+            val start = shown(scene, list, list.along)
             val passed = above.any { picture ->
                 var row = scene.nodes[picture]
                 while (row != null && row.parentId != id) row = scene.nodes[row.parentId]
-                row != null && row.y < top
+                row != null && (if (list.placesAcross) row.x else row.y) < start
             }
             val position = report(scene, list)
             if (passed && position.offset != state.reported) sendLive(state, position)
@@ -392,7 +413,7 @@ internal class ListPlacement {
         if (report.resting) {
             // A recovery or publication under way will settle the surviving mount.
             if (!recovering && incoming == null) settle(scene, node, state)
-        } else if (node.scrollY.coerceIn(gestureMinY(node), gestureMaxY(node)) != report.offset) {
+        } else if (node.along.coerceIn(gestureMin(node), gestureMax(node)) != report.offset) {
             // Recheck any motion during delivery against the new quiet interval.
             move(scene, node, force = false)
         }
@@ -420,15 +441,15 @@ internal class ListPlacement {
         send(finish)
     }
 
-    private fun settle(scene: SceneState, node: SceneNode, state: Mount, wroteTop: Boolean = false) {
+    private fun settle(scene: SceneState, node: SceneNode, state: Mount, wrote: Boolean = false) {
         val request = state.request
         if (state.restReport != null && request != null) return
         val cancelled = request != null && state.ends(request) && Integer.compareUnsigned(request.epoch, state.epoch) < 0
         if (state.gesture != null && !cancelled) return
-        val maximum = node.maxScrollY
+        val maximum = node.maximum
         val previous = state.maximum
         state.maximum = maximum
-        val old = node.scrollY
+        val old = node.along
         if (state.gesture == null) {
             val target = when {
                 cancelled || request == null -> old
@@ -439,11 +460,11 @@ internal class ListPlacement {
                 state.run = request.run
                 state.applied = request.total
             }
-            if (old != target) node.scrollY = target
+            if (old != target) node.along = target
         }
-        val stationary = state.offset == node.scrollY && old == node.scrollY
-        state.offset = node.scrollY
-        if (!wroteTop && request == null && stationary && previous == maximum) return
+        val stationary = state.offset == node.along && old == node.along
+        state.offset = node.along
+        if (!wrote && request == null && stationary && previous == maximum) return
         val observed = report(scene, node)
         if (request != null) {
             state.request = null
@@ -451,8 +472,8 @@ internal class ListPlacement {
                 run = state.run, applied = state.applied, cancelled = cancelled))
         }
         // Acknowledge before reporting the observed position so core recognises the echo.
-        if (!cancelled || old != node.scrollY) send(observed)
+        if (!cancelled || old != node.along) send(observed)
         // Retire the request before a field reveal can call back into placement.
-        if (old != node.scrollY) moved(node)
+        if (old != node.along) moved(node)
     }
 }

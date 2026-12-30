@@ -6,8 +6,11 @@ use crate::{
 };
 use exact_gpu_device::*;
 use exact_gpu_metal::MetalDevice;
-use exact_uniform::{PAGE_WGSL, Renderer, Tiles, vertex_layout};
-use exact_uniform_apple::{display::DISPLAY_WGSL, layers::Host};
+use exact_uniform::{PAGE_WGSL, vertex_layout};
+use exact_uniform_apple::{
+    display::DISPLAY_WGSL,
+    layers::{Gpu, Layers},
+};
 use objc2::{
     AllocAnyThread, define_class, msg_send,
     rc::Retained,
@@ -79,17 +82,18 @@ pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
         baked("shader", PAGE_WGSL, &[vertex_layout()]),
         baked("display", DISPLAY_WGSL, &[]),
     ];
-    let [key, display] = [0, 1].map(|at: usize| shaders[at].reflection.key);
+    let used = [0, 1].map(|at: usize| shaders[at].reflection.key);
     let mut device = MetalDevice::new(Capabilities::default()).unwrap();
     device.register_shaders(shaders).unwrap();
     eprintln!("{}, {rate} frames a second, {scale}x", device.name());
     let [width, height] = WINDOW.map(|side| side * scale);
     given.root.setGeometryFlipped(true);
-    let mut host = Host::new(device, given.root);
-    host.fit(Size { width, height }, scale.into());
-    host.show_on(&given.space, display);
+    let mut gpu = Gpu::open(device, used, Capabilities::default());
+    let mut layers = Layers::new(given.root);
+    layers.fit(Size { width, height }, scale.into());
+    gpu.show_on(&given.space);
     let mut list = List::new(scale, rows);
-    let mut tiles = Tiles::new(Renderer::new(key, Format::Bgra8Unorm, 16));
+    let mut tiles = gpu.tiles();
     let mut workers = Workers::start();
     let opened = Instant::now();
     let mut begun: Option<Instant> = None;
@@ -105,7 +109,7 @@ pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
         let t = begun.map_or(0., |begun| begun.elapsed().as_secs_f64());
         if t >= seconds {
             println!("stop");
-            let held = host.device.current_allocated_size().unwrap() as f64 / 1e6;
+            let held = gpu.device.current_allocated_size().unwrap() as f64 / 1e6;
             println!("GPU memory {held:.0} MB, {late} refreshes with a tile missing");
             report(
                 std::mem::take(&mut refreshes),
@@ -122,7 +126,9 @@ pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
         let down = -(at * f64::from(scale)).round() as i32;
         let node = list.node;
         let scrolled = |of| [0, if of == node { down } else { 0 }];
-        let plan = host.refresh(&mut tiles, Some([255; 3]), scrolled, |_| None, &[]);
+        let ground = Some([255; 3]);
+        let plan = layers.refresh(&mut gpu, &mut tiles, ground, scrolled, |_| None, &[]);
+        gpu.flush();
         workers.serve(plan.wanted, |key, pixels| tiles.give(key, pixels));
         if begun.is_some() {
             late += usize::from(plan.late);

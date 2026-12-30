@@ -845,6 +845,128 @@ fn adjacent_flex_buttons_reuse_only_finished_solver_storage() {
     }
 }
 
+/// A pressable gets an `href` and loses it. A button in block flow fits its content, a link does not.
+#[test]
+fn a_button_becomes_a_link_and_a_button_again() {
+    use exact_core::{
+        layout_seam::{LayoutDriver, LayoutKind},
+        style_ir::{ComputedStyle, Display},
+        SlotId,
+    };
+    let plain = ComputedStyle::default();
+    let sizes = |stage: &Stage, slots: [SlotId; 2]| {
+        slots.map(|slot| {
+            let (job, key) = stage.driver.solver_box(slot).unwrap();
+            let fragment = job.accepted_fragment(key).unwrap();
+            job.arena().with(fragment, |f| f.size)
+        })
+    };
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        let mut style = plain.clone();
+        style.display = display;
+        let mounted = |kind| {
+            let mut stage = Stage::new();
+            stage.driver.begin();
+            let around = stage.mount(Some(stage.root), LayoutKind::Container, &plain, "");
+            let pressable = stage.mount(Some(around), kind, &style, "");
+            let text = stage.mount(Some(pressable), LayoutKind::Text, &plain, "press");
+            stage.flush(u32::MAX);
+            while !stage.driver.commit_step(&mut Budget::new(u32::MAX)) {}
+            (stage, [pressable, text])
+        };
+        let [(mut stage, slots), (link, _)] =
+            [LayoutKind::ButtonBox, LayoutKind::Link].map(mounted);
+        let [as_button, as_link] = [sizes(&stage, slots), sizes(&link, slots)];
+        assert_ne!(as_button, as_link, "{display:?}");
+        for (kind, expected, kept) in [
+            (LayoutKind::Link, &as_link, false),
+            (LayoutKind::Link, &as_link, true),
+            (LayoutKind::ButtonBox, &as_button, false),
+            (LayoutKind::ButtonBox, &as_button, true),
+        ] {
+            let before = sizes(&stage, slots);
+            stage.driver.begin();
+            stage.driver.set_kind(slots[0], kind).unwrap();
+            stage.flush(u32::MAX);
+            if kept {
+                while !stage.driver.commit_step(&mut Budget::new(u32::MAX)) {}
+                assert_eq!(&sizes(&stage, slots), expected, "{display:?} {kind:?}");
+            } else {
+                while stage
+                    .driver
+                    .rollback_step(&mut Budget::new(u32::MAX))
+                    .is_none()
+                {}
+                assert_eq!(sizes(&stage, slots), before);
+            }
+        }
+    }
+}
+
+/// A page with buttons takes the work of one with links in their places, whose styles say what a
+/// button's does by itself, and gives the same boxes. Settling also keeps the natural height of
+/// each of the three buttons, which a box with a keyword as its width does not have. The width of
+/// a link in a block is such a keyword, and the page is then laid out from the top. With buttons
+/// the layout starts at the box that they are added to, and one step then checks whether the box
+/// above asked for it.
+#[test]
+fn a_button_takes_the_work_of_a_link() {
+    use exact_core::{
+        layout_seam::{LayoutDriver, LayoutKind},
+        style_ir::{ComputedStyle, Display, StyleValue},
+    };
+    let mut stage = Stage::new();
+    let shown = |display| {
+        let mut style = ComputedStyle::default();
+        style.display = display;
+        style
+    };
+    for around in [Display::Block, Display::Flex, Display::Grid] {
+        for inside in [Display::Block, Display::Flex, Display::Grid] {
+            let [link, button] = [LayoutKind::Container, LayoutKind::ButtonBox].map(|kind| {
+                stage.driver.begin();
+                let root = stage.root;
+                let page = stage.mount(Some(root), LayoutKind::Container, &shown(around), "");
+                for label in ["press", "or this", "one"] {
+                    let mut style = shown(inside);
+                    if kind == LayoutKind::Container && around == Display::Block {
+                        // `fit-content`
+                        style.width = StyleValue::Keyword(2);
+                    }
+                    if kind == LayoutKind::Container && inside == Display::Block {
+                        // `center`
+                        style.align_content = 3;
+                    }
+                    let row = stage.mount(Some(page), LayoutKind::Container, &shown(around), "");
+                    let button = stage.mount(Some(row), kind, &style, "");
+                    stage.mount(
+                        Some(button),
+                        LayoutKind::Text,
+                        &shown(Display::Block),
+                        label,
+                    );
+                }
+                let charged = stage.charged();
+                while stage.driver.rollback_step(&mut Budget::new(1)).is_none() {}
+                charged
+            });
+            assert_eq!(button.0.len(), link.0.len());
+            for (button, link) in button.0.iter().zip(&link.0) {
+                assert_eq!(button.rect.width, link.rect.width, "{around:?} {inside:?}");
+                assert_eq!(
+                    button.rect.height, link.rect.height,
+                    "{around:?} {inside:?}"
+                );
+            }
+            let [button, link] = [button.1, link.1];
+            assert!(
+                button <= link + 3 * 2 + 1,
+                "{around:?} {inside:?}: {button} {link}"
+            );
+        }
+    }
+}
+
 #[test]
 fn direct_button_labels_check_their_scope_without_a_heap_stack() {
     let mut tree = SimpleTree::default();

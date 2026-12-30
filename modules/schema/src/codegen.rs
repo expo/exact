@@ -336,7 +336,7 @@ struct Native<'a> {
     language: Language,
     path: fn(&ModuleSchema, &str) -> String,
     header: &'a dyn Fn(&str) -> String,
-    types: fn(&mut String, &ReachableTypes),
+    types: &'a dyn Fn(&mut String, &ReachableTypes),
     slice: fn(&mut String, &ModuleSchema, &str),
 }
 
@@ -422,7 +422,9 @@ pub fn generate_swift6(
     module_alias: &str,
 ) -> Result<GeneratedFile, String> {
     let header = |label: &str| swift_header(schema, label, module_alias);
-    native_slice(schema, slice, &swift_native(&header))
+    let types =
+        |out: &mut String, types: &ReachableTypes| emit_swift_types(out, types, &BTreeMap::new());
+    native_slice(schema, slice, &swift_native(&header, &types))
 }
 
 /// Generates one Swift target for `slices` of one package: `{prefix}_types.swift` declares
@@ -435,16 +437,31 @@ pub fn generate_swift6_package(
     slices: &[&str],
     module_alias: &str,
 ) -> Result<Vec<GeneratedFile>, String> {
-    let header = |label: &str| swift_header(schema, label, module_alias);
-    native_package(schema, slices, &swift_native(&header))
+    generate_swift6_provider(schema, slices, module_alias, &BTreeMap::new())
 }
 
-fn swift_native<'a>(header: &'a dyn Fn(&str) -> String) -> Native<'a> {
+/// Swift keeps unused protocol descriptors. Each selected record maps to the
+/// Swift condition on its conformance, or an empty string for all builds.
+pub fn generate_swift6_provider(
+    schema: &ModuleSchema,
+    slices: &[&str],
+    module_alias: &str,
+    records: &BTreeMap<String, String>,
+) -> Result<Vec<GeneratedFile>, String> {
+    let header = |label: &str| swift_header(schema, label, module_alias);
+    let types = |out: &mut String, types: &ReachableTypes| emit_swift_types(out, types, records);
+    native_package(schema, slices, &swift_native(&header, &types))
+}
+
+fn swift_native<'a>(
+    header: &'a dyn Fn(&str) -> String,
+    types: &'a dyn Fn(&mut String, &ReachableTypes),
+) -> Native<'a> {
     Native {
         language: Language::Swift,
         path: swift_path,
         header,
-        types: emit_swift_types,
+        types,
         slice: emit_swift_slice,
     }
 }
@@ -469,7 +486,7 @@ fn swift_header(schema: &ModuleSchema, label: &str, module_alias: &str) -> Strin
     out
 }
 
-fn emit_swift_types(out: &mut String, types: &ReachableTypes) {
+fn emit_swift_types(out: &mut String, types: &ReachableTypes, records: &BTreeMap<String, String>) {
     for entity in &types.ids {
         writeln!(
             out,
@@ -484,6 +501,14 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes) {
     for e in &types.enums {
         emit_swift_enum(out, e);
     }
+    // A nested Fields hides a top-level record or enum of the same name.
+    if types
+        .shapes
+        .iter()
+        .any(|s| records.contains_key(&s.name) && s.fields.iter().any(refers_to_fields))
+    {
+        out.push_str("public typealias _ExactFields = Fields\n\n");
+    }
     for s in &types.shapes {
         writeln!(
             out,
@@ -491,7 +516,7 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes) {
             swift_type_name(&s.name)
         )
         .unwrap();
-        emit_swift_fields(out, &s.fields);
+        emit_swift_fields(out, &s.fields, records.get(&s.name).map(String::as_str));
         writeln!(out, "}}\n").unwrap();
     }
 }
@@ -536,7 +561,7 @@ fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
             "    func {}(context: CallContext, args: {}) async throws -> {}",
             swift_member(&op.name),
             args_name(schema, op),
-            SwiftType(&op.result, false)
+            swift_spelling(&op.result, false, false)
         )
         .unwrap();
     }
@@ -546,7 +571,7 @@ fn emit_swift_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
 
 fn emit_swift_args(out: &mut String, schema: &ModuleSchema, name: &str, fields: &[FieldDecl]) {
     writeln!(out, "public struct {name}: Sendable, Equatable {{").unwrap();
-    emit_swift_fields(out, fields);
+    emit_swift_fields(out, fields, None);
     writeln!(out, "    public func validate() throws {{").unwrap();
     for f in fields {
         emit_swift_validation(out, schema, &f.name, &f.ty, f.optional);
@@ -567,13 +592,18 @@ fn emit_swift_enum(out: &mut String, e: &EnumDecl) {
     writeln!(out, "}}\n").unwrap();
 }
 
-fn emit_swift_fields(out: &mut String, fields: &[FieldDecl]) {
+fn refers_to_fields(field: &FieldDecl) -> bool {
+    matches!(nested(&field.ty).last(), Some(TypeRef::Named { name }) if name == "Fields")
+}
+
+fn emit_swift_fields(out: &mut String, fields: &[FieldDecl], condition: Option<&str>) {
+    let project = condition.is_some();
     for f in fields {
         writeln!(
             out,
             "    public let {}: {}",
             swift_member(&f.name),
-            SwiftType(&f.ty, f.optional)
+            swift_spelling(&f.ty, f.optional, project)
         )
         .unwrap();
     }
@@ -591,7 +621,7 @@ fn emit_swift_fields(out: &mut String, fields: &[FieldDecl]) {
             }
             write!(out, " {self_arg}").unwrap();
         }
-        write!(out, ": {}", SwiftType(&f.ty, f.optional)).unwrap();
+        write!(out, ": {}", swift_spelling(&f.ty, f.optional, project)).unwrap();
         if f.optional {
             out.push_str(" = nil");
         }
@@ -606,6 +636,30 @@ fn emit_swift_fields(out: &mut String, fields: &[FieldDecl]) {
         writeln!(out, "        self.{member} = {}", swift_member(value)).unwrap();
     }
     writeln!(out, "    }}").unwrap();
+    if let Some(condition) = condition {
+        if !condition.is_empty() {
+            writeln!(out, "    #if {condition}").unwrap();
+        }
+        out.push_str("    public protocol Fields {\n");
+        for f in fields {
+            writeln!(
+                out,
+                "        var {}: {} {{ get }}",
+                swift_member(&f.name),
+                swift_spelling(&f.ty, f.optional, project)
+            )
+            .unwrap();
+        }
+        out.push_str("    }\n    public init(_ fields: some Fields) {\n");
+        for f in fields {
+            let member = swift_member(&f.name);
+            writeln!(out, "        self.{member} = fields.{member}").unwrap();
+        }
+        out.push_str("    }\n");
+        if !condition.is_empty() {
+            out.push_str("    #endif\n");
+        }
+    }
 }
 
 fn has_swift_validation(ty: &TypeRef) -> bool {
@@ -695,12 +749,10 @@ fn emit_swift_validation(
     }
 }
 
-struct SwiftType<'a>(&'a TypeRef, bool);
-
-impl fmt::Display for SwiftType<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+fn swift_spelling(ty: &TypeRef, optional: bool, project: bool) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |f| {
         let mut ends_opt = false;
-        match self.0 {
+        match ty {
             TypeRef::Unit => f.write_str("Void")?,
             TypeRef::Bool => f.write_str("Bool")?,
             TypeRef::Int { .. } => f.write_str("Int64")?,
@@ -709,25 +761,28 @@ impl fmt::Display for SwiftType<'_> {
             TypeRef::String { .. } => f.write_str("String")?,
             TypeRef::Bytes { .. } => f.write_str("[UInt8]")?,
             TypeRef::Option { inner } => {
-                write!(f, "{}?", SwiftType(inner, false))?;
+                write!(f, "{}?", swift_spelling(inner, false, project))?;
                 ends_opt = true;
             }
-            TypeRef::List { item, .. } => write!(f, "[{}]", SwiftType(item, false))?,
+            TypeRef::List { item, .. } => write!(f, "[{}]", swift_spelling(item, false, project))?,
             TypeRef::Handle { .. } => f.write_str("ModuleHandleRef")?,
+            TypeRef::Named { name } if project && name == "Fields" => {
+                f.write_str("_ExactFields")?
+            }
             TypeRef::Named { name } => {
                 write!(f, "{}", swift_type_name(name))?;
                 ends_opt = name.ends_with('?');
             }
         }
-        if self.1 && !ends_opt {
+        if optional && !ends_opt {
             f.write_str("?")?;
         }
         Ok(())
-    }
+    })
 }
 
 pub fn swift_type(ty: &TypeRef, optional: bool) -> String {
-    format!("{}", SwiftType(ty, optional))
+    swift_spelling(ty, optional, false).to_string()
 }
 
 /// Generates typed Rust bindings and binary-wire validation helpers (zero JSON crossings).
@@ -862,7 +917,7 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
         refuse_sender(schema)?;
         out.push_str("pub use exact_linux::providers::Sender;\n");
     }
-    out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
+    out.push_str("use exact_linux::providers::{Fields as _Fields, Json, Service};\n");
     service::results(linux::HOST, schema, &mut out)?;
     linux::emit(schema, &mut out)?;
     linux::operations(schema, streams, &mut out)?;
@@ -917,9 +972,17 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     out.push_str(
         "pub use exact_windows_app::modules::{app_window, hold_shape, shaped, windows_sys, Context, Sender};\n",
     );
-    out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
+    out.push_str("use exact_windows_app::modules::{Fields as _Fields, Json, Service};\n");
     service::results(HOST, schema, &mut out)?;
-    service::operations(HOST, &schema.enums, &operations, streams, &[], &mut out)?;
+    service::operations(
+        HOST,
+        &schema.enums,
+        &operations,
+        streams,
+        &[],
+        false,
+        &mut out,
+    )?;
     Ok(out)
 }
 
@@ -981,10 +1044,7 @@ pub fn generate_rust_provider_with_programs(
     }
     let host = service::Host {
         name: "Rust",
-        bytes: matches!(
-            target,
-            Target::Ios | Target::Macos | Target::Android | Target::Web
-        ),
+        bytes: target != Target::Tvos,
         nested: matches!(
             target,
             Target::Linux | Target::Windows | Target::Macos | Target::Web
@@ -1002,19 +1062,24 @@ pub fn generate_rust_provider_with_programs(
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use super::module::Context;\n");
-    out.push_str("use super::module::{Fields, Json, Service};\n");
+    out.push_str("use super::module::{Fields as _Fields, Json, Service};\n");
     service::results(host, schema, &mut out)?;
     if !streams.is_empty() {
         out.push_str("pub use super::stream::Sender;\n");
     }
+    let desktop = matches!(target, Target::Linux | Target::Windows);
     service::operations(
         host,
         &schema.enums,
         &operations,
         streams,
         programs,
+        desktop,
         &mut out,
     )?;
+    if desktop {
+        out.push_str("#[allow(unused_imports)] pub mod picture { pub use super::super::library::{ImageDecoder, Srgb}; }\n");
+    }
     // The encoding of the plan has the values of a record in the order of their names.
     out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");
     for op in operations {

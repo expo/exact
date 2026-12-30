@@ -21,6 +21,49 @@ impl GridFrame {
         Some(value)
     }
 
+    /// Keeps the geometry that sizes an item's row, if `placed_geometry` can go on from it.
+    fn keep_row_geometry(&mut self, style: &BoxStyle, index: usize, geometry: &ItemGeometry) {
+        if self.lanes.is_none()
+            && matches!(self.kind, QuestionKind::Layout(_))
+            && style.aspect_ratio.is_none()
+            && style.part != Some(BoxPart::TableCaption)
+        {
+            let count = self.placement.as_ref().unwrap().items.len();
+            self.row_geometry.resize_with(count, || None);
+            self.row_geometry[index] = Some(*geometry);
+        }
+    }
+
+    /// Where an item goes in its area. Its block axis is all that is new since its row was sized.
+    pub(super) fn placed_geometry(
+        &self,
+        ctx: &StepContext<'_>,
+        item: Item,
+        index: usize,
+    ) -> Result<ItemGeometry, UnitDiagnostic> {
+        if let Some(Some(kept)) = self.row_geometry.get(index) {
+            let start = self.geometry.as_ref().unwrap().start;
+            let areas = [0, 1].map(|axis| {
+                let sizing = self.axes[axis].as_ref().unwrap();
+                let (offset, size) = sizing.area(self.range(item, axis));
+                (offset + i64::from(start[axis].raw()), size)
+            });
+            // The columns can have been sized again since.
+            if areas[0].1 == kept.size[0] {
+                let child = (
+                    ctx.tree.style(item.node),
+                    ctx.tree.has_measured_leaf(item.node),
+                );
+                let mut geometry = *kept;
+                geometry.enter_row(child, areas, ctx.tree.calc_table())?;
+                geometry.space.late_block = self.is_late(ctx, item);
+                debug_assert!(geometry == self.item_geometry(ctx, item, None)?);
+                return Ok(geometry);
+            }
+        }
+        self.item_geometry(ctx, item, None)
+    }
+
     #[inline(never)]
     pub(super) fn collect(
         &mut self,
@@ -58,6 +101,8 @@ impl GridFrame {
                 self.pending = Some(Pending::Contribution(index, ContributionProbe::Row(None)));
                 return Ok(Some(Self::child_question(ctx, item.node, kind)));
             }
+            self.keep_row_geometry(child, index, &geometry);
+            let parent = self.geometry.as_ref().unwrap();
             if fills_rows && parent.basis[0].is_none() {
                 geometry.space.percent_basis[0] = None;
                 geometry.space.available[0] = Available::Definite(LayoutUnit::MAX);
@@ -157,11 +202,14 @@ impl GridFrame {
     }
 
     /// Whether an item can be lower than what is in it: its rows or the grid have a maximum, or it
-    /// takes a part of its rows.
+    /// takes a part of its rows. With a ratio it counts as lower wherever its rows give its height.
     fn can_be_low(&self, ctx: &StepContext<'_>, item: Item) -> bool {
+        let (style, calc) = (ctx.tree.style(item.node), ctx.tree.calc_table());
         self.known_area_height(item).is_some()
             || self.geometry.as_ref().unwrap().has_maximum_height()
-            || block_reads_percentage(ctx.tree.style(item.node), ctx.tree.calc_table())
+            || block_reads_percentage(style, calc)
+            || style.aspect_ratio.is_some()
+                && block_reads_row(ctx.tree.style(ctx.node), style, calc)
     }
 
     /// When the height that a question for an item's width takes from its rows became known.
@@ -211,7 +259,7 @@ impl GridFrame {
         let waits_for_rows = reads_height
             && !self.stacks_items()
             && (child.leaf_sizing.is_replaced()
-                || holds_row_dependent(ctx, item, self.can_be_low(ctx, item)));
+                || holds_row_dependent(ctx, item, || self.can_be_low(ctx, item)));
         let (block_basis, definite_block) = if !waits_for_rows {
             (
                 self.known_area_height(item)
@@ -432,7 +480,7 @@ impl GridFrame {
             && style.leaf_sizing.is_replaced()
             && (style.size[0].reads_basis(calc) || style.max_size[0].reads_basis(calc));
         let MinMaxSizes {
-            min_content,
+            mut min_content,
             max_content,
         } = if axis == 1 && orthogonal {
             let content = self.orthogonal_row_content(ctx, item, axis_edges, content)?;
@@ -475,6 +523,14 @@ impl GridFrame {
             }
             sizes
         };
+        // By CSS Sizing 3 §2.1 such a maximum is the narrowest content width in this question.
+        // Browsers take the widest here.
+        if axis == 0
+            && style.size[child_axis] == LengthValue::Keyword(SizeKeyword::MaxContent)
+            && style.max_size[child_axis] == LengthValue::Keyword(SizeKeyword::FitContent)
+        {
+            min_content = max_content;
+        }
         let mut baseline = None;
         let align = item_alignment(ctx.tree.style(ctx.node), style, axis).0;
         let last = align == AlignSelf::LastBaseline;
@@ -537,8 +593,11 @@ impl GridFrame {
         };
         let replaced = style.leaf_sizing.is_replaced();
         let reads_row = replaced && block_reads_row(ctx.tree.style(ctx.node), style, calc);
+        let limited = self.geometry.as_ref().unwrap().has_maximum_height();
         if reviews {
-            let input = self.inline_contributions[self.index].1.input;
+            let InlineContribution {
+                input, uses_row, ..
+            } = self.inline_contributions[self.index].1;
             if let (ColumnInput::Orthogonal(initial, prior), Some(inline)) =
                 (input, orthogonal_inline)
             {
@@ -549,9 +608,12 @@ impl GridFrame {
             let asks = !orthogonal
                 && !replaced
                 && (preferred.is_none() || style.has_intrinsic_bounds(0))
-                && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
                 && block_reads_row(ctx.tree.style(ctx.node), style, calc);
-            let stretches = orthogonal || replaced || asks && wraps_columns(style);
+            let uses_row =
+                asks && uses_row.unwrap_or_else(|| always_uses_row(ctx.tree, item.node, limited));
+            let asks =
+                uses_row || asks && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0;
+            let stretches = orthogonal || replaced || uses_row;
             let reads = orthogonal || !replaced || reads_row;
             self.revise_column(item, contribution, reads, stretches);
             if asks && self.column_uses_content(item) && self.may_shrink_rows_of(item) {
@@ -567,6 +629,11 @@ impl GridFrame {
                 self.inline_contributions =
                     Vec::with_capacity(self.placement.as_ref().unwrap().items.len());
             }
+            let mut uses_row = None;
+            let mut holds_user = || {
+                let uses = always_uses_row(ctx.tree, item.node, true);
+                *uses_row.insert(uses)
+            };
             let input = if orthogonal {
                 self.column_review = Some(ColumnReview::RowArea);
                 orthogonal_inline
@@ -581,7 +648,8 @@ impl GridFrame {
                 self.column_review.get_or_insert(ColumnReview::ReplacedOnly);
                 ColumnInput::Remeasure
             } else if !self.stacks_items()
-                && holds_row_dependent(ctx, item, self.can_be_low(ctx, item))
+                && (holds_row_dependent(ctx, item, || self.can_be_low(ctx, item))
+                    || limited && !replaced && holds_user())
             {
                 self.column_review = Some(ColumnReview::RowArea);
                 ColumnInput::Remeasure
@@ -597,6 +665,7 @@ impl GridFrame {
                     input,
                     initial: contribution,
                     revised: None,
+                    uses_row,
                 },
             ));
         }
@@ -659,5 +728,9 @@ impl GridFrame {
             self.repeat_columns |= repeats;
             self.axes[1].as_mut().unwrap().used_by_columns |= repeats && !assumed;
         }
+        // Once the grid is given its height, the columns also read the space between the rows.
+        let span = self.range(item, 1);
+        let rows = self.axes[1].as_ref().unwrap();
+        self.measured_block &= !reads_row || rows.review_extent(span.clone()) == rows.area(span).1;
     }
 }

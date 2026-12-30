@@ -39,6 +39,7 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "photos",
     "sign-in",
     "translation",
+    "vision",
     "webview",
 ];
 
@@ -48,11 +49,16 @@ fn declaration(id: &str) -> Option<&'static str> {
         .find_map(|(name, text)| (*name == id).then_some(*text))
 }
 
+/// The source of a package that is TypeScript itself. It has no operation that a host performs.
+pub(crate) fn written(id: &str) -> Option<&'static str> {
+    (id == exact_js_admit::CONVEX)
+        .then_some(include_str!("../../../../modules/packages/convex/index.ts"))
+}
+
 /// An option that TypeScript cannot use. The checks of each host read it from the Contract call.
 pub(super) fn contract_only(id: &str, field: &str) -> bool {
-    let reminder = field == local::REMINDER_PATH || local::REMINDER_TIMES.contains(&field);
-    id == local::NOTIFICATIONS && reminder
-        || id == local::clipboard::PACKAGE_ID && local::CLIPBOARD_OPTIONS.contains(&field)
+    matches!(id, local::NOTIFICATIONS | local::clipboard::PACKAGE_ID)
+        && local::records_presence(id, field)
 }
 
 /// Whether the build generates the module behind this import.

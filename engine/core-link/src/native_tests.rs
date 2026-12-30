@@ -1,7 +1,102 @@
 use super::*;
 
 mod android_media_tests;
+mod native_format_tests;
 mod native_frame_tests;
+mod native_grouped_tests;
+mod timeline_tests;
+
+#[test]
+fn actions_that_read_layout_select_published_frames() {
+    use exact_plan::code_links::LAYOUT_READS;
+    for (value, reads) in [
+        ("1", false),
+        (r#"frame("item").y"#, true),
+        (r#"measure("item").width"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state top = 0
+  action read:
+    top = {value}
+  view:
+    button "Read" press=read id="item"
+"#
+        ))
+        .unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(LAYOUT_READS), reads, "{value}");
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(LAYOUT_READS).count(), 1);
+        assert!(crate::archive_code(&plan).links(LAYOUT_READS));
+    }
+}
+
+#[test]
+fn only_refreshable_keyed_leaves_select_the_shortcut() {
+    use exact_plan::code_links::LEAF_REFRESH;
+    for (element, refresh) in [
+        ("view width=8", false),
+        ("view width=(size + i)", true),
+        (r#"text "static""#, false),
+        (r#"text "static" opacity=(size / 10)"#, true),
+        ("text `row ${i}`", true),
+        ("if i == 1:\n          view width=(size + i)", true),
+        (
+            r#"image (i == 1 ? "a.png" : "b.png") width=(size + i)"#,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state size = 5\n  view:\n    column:\n      for i in [1, 2] key=i:\n        {element}\n"
+        )).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(LEAF_REFRESH), refresh, "{element}");
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(LEAF_REFRESH).count(), 1);
+    }
+}
+
+#[test]
+fn positioned_children_and_dialog_rows_follow_the_plan_and_its_replacements() {
+    use exact_plan::code_links::{DIALOG_ROWS, OUT_OF_FLOW};
+    for (element, positioned, dialogs) in [
+        ("view", false, false),
+        (r#"view position="absolute""#, true, false),
+        (
+            r#"view position=(raised ? "absolute" : "relative")"#,
+            true,
+            false,
+        ),
+        (r#"dialog id="sheet""#, true, true),
+        (r#"view popover="auto""#, true, true),
+        (
+            r#"column role="group" a11y-merge=true aria-details="info":
+      text "Label"
+      dl id="info":
+        dt:
+          text "Count"
+        dd:
+          text "Two""#,
+            false,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state raised = false\n  view:\n    {element}\n"
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(OUT_OF_FLOW), positioned, "{element}");
+            assert_eq!(links.contains(DIALOG_ROWS), dialogs, "{element}");
+            enable_plan_updates(&mut links);
+            for marker in [OUT_OF_FLOW, DIALOG_ROWS] {
+                assert_eq!(links.matches(marker).count(), 1, "{element}");
+            }
+        }
+    }
+}
 
 #[test]
 fn plain_dialog_header_selects_the_row_solver_only_on_uikit() {
@@ -339,7 +434,7 @@ component App:
 }
 
 #[test]
-fn no_native_link_takes_a_transform_in_keyframes() {
+fn apple_and_android_scene_links_take_transform_lists() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
 
     let link = |stop: &str, host| {
@@ -353,9 +448,10 @@ fn no_native_link_takes_a_transform_in_keyframes() {
         };
         emit_for(&plan, false, false, false, Some(target), true, false)
     };
-    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
-        link("transform=\"skewX(5deg)\"", host).unwrap_err();
+    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid] {
+        link("transform=\"skewX(5deg)\"", host).unwrap();
     }
+    link("transform=\"skewX(5deg)\"", Gtk).unwrap_err();
     link("rotate=\"5deg\"", UIKit).unwrap();
 }
 
@@ -663,130 +759,6 @@ fn only_a_heading_beside_a_named_family_links_its_text_style_weight() {
 }
 
 #[test]
-fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
-    use exact_plan::code_links::FORMAT_HOURS;
-    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../semantics/corpus/localized-formats/app.contract");
-    let clock = "  resource clock = exactTime()\n";
-    for (state, text, linked) in [
-        ("", r#"formatDate("2026-12-24", 0, "weekday")"#, false),
-        ("", r#"formatNumber(1, "decimal")"#, false),
-        (clock, "clock.resolvedLocale", false),
-        ("", r#"formatTime(0, 0, "short")"#, true),
-        ("", r#"formatDay(0, 0, 0, "list")"#, true),
-        (clock, "clock.formatLocale", true),
-    ] {
-        let source = format!("component App:\n{state}  view:\n    text {text}\n");
-        // Without tables, only the tag needs the regional settings.
-        let plain = contract::compile(&source).unwrap();
-        assert_eq!(
-            exact_origin_state::time::reads_region(&plain),
-            text == "clock.formatLocale",
-            "{text}"
-        );
-        let plan = contract::compile_path_source(&app, &source).unwrap();
-        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
-        assert_eq!(links.contains(FORMAT_HOURS), linked, "{text}");
-        enable_plan_updates(&mut links);
-        assert_eq!(links.matches(FORMAT_HOURS).count(), 1, "{text}");
-    }
-}
-
-#[test]
-fn only_an_app_that_reads_the_first_day_of_the_week_has_it() {
-    use exact_plan::code_links::{Archive, FIRST_DAY};
-    let source =
-        "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.FIELD}`\n";
-    for (field, linked) in [("utcOffset", false), ("firstDayOfWeek", true)] {
-        let plan = contract::compile(&source.replace("FIELD", field)).unwrap();
-        let clock = plan.resources[0].ty;
-        assert_eq!(plan.field_index(clock, "firstDayOfWeek").is_some(), linked);
-        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
-        assert_eq!(links.contains(FIRST_DAY), linked, "{field}");
-        let archive = crate::archive_code(&plan).to_string();
-        assert_eq!(Archive::parse(&archive).unwrap().links(FIRST_DAY), linked);
-        enable_plan_updates(&mut links);
-        assert_eq!(links.matches(FIRST_DAY).count(), 1, "{field}");
-    }
-}
-
-#[test]
-fn only_an_app_that_chooses_its_language_links_the_choice() {
-    use exact_plan::code_links::{Archive, LOCALE_CHOICE};
-    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../semantics/corpus/localized/texts.contract");
-    let source = "component App:\n  state n = 0\n  action go:\n    STEP\n  view:\n    button t(\"plain\") press=go\n";
-    for (step, linked) in [("n = 1", false), ("setLocale(\"fr\")", true)] {
-        let plan = contract::compile_path_source(&app, &source.replace("STEP", step)).unwrap();
-        assert_eq!(plan.root_settings_required(), linked, "{step}");
-        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
-        assert_eq!(links.contains(LOCALE_CHOICE), linked, "{step}");
-        let archive = crate::archive_code(&plan).to_string();
-        assert_eq!(
-            Archive::parse(&archive).unwrap().links(LOCALE_CHOICE),
-            linked
-        );
-        enable_plan_updates(&mut links);
-        assert_eq!(links.matches(LOCALE_CHOICE).count(), 1, "{step}");
-    }
-}
-
-#[test]
-fn an_app_that_takes_updates_can_start_to_ask_for_visible_pages() {
-    use exact_plan::code_links::VISIT_VISIBLE;
-    let plan = contract::compile("component App:\n  view:\n    text \"Plain\"\n").unwrap();
-    let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
-    assert!(!links.contains(VISIT_VISIBLE));
-    enable_plan_updates(&mut links);
-    assert_eq!(links.matches(VISIT_VISIBLE).count(), 1);
-}
-
-#[test]
-fn only_an_app_that_prints_a_whole_date_with_its_weekday_links_that_form() {
-    use exact_plan::code_links::{Archive, DATE_STYLES, FULL_DATES};
-    for (style, names, full) in [
-        ("medium", false, false),
-        ("weekday-short", true, false),
-        ("full", true, true),
-    ] {
-        let source = format!(
-            "component App:\n  view:\n    text formatDate(\"2026-12-24\", 0, \"{style}\")\n"
-        );
-        let plan = contract::compile(&source).unwrap();
-        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
-        assert_eq!(links.contains(DATE_STYLES), names, "{style}");
-        assert_eq!(links.contains(FULL_DATES), full, "{style}");
-        let archive = crate::archive_code(&plan).to_string();
-        assert_eq!(Archive::parse(&archive).unwrap().links(FULL_DATES), full);
-        enable_plan_updates(&mut links);
-        assert_eq!(links.matches(FULL_DATES).count(), 1, "{style}");
-    }
-}
-
-#[test]
-fn only_an_app_that_prints_a_file_size_links_its_units() {
-    use exact_plan::code_links::{Archive, FILE_SIZES};
-    for (call, used) in [
-        ("formatNumber(1500000, \"decimal\")", false),
-        ("formatNumber(1500000, \"currency\", \"USD\")", false),
-        (
-            "[\"file\", \"\", formatNumber(1, \"percent\")].join(\"\")",
-            false,
-        ),
-        ("formatNumber(1500000, \"file\")", true),
-    ] {
-        let source = format!("component App:\n  view:\n    text {call}\n");
-        let plan = contract::compile(&source).unwrap();
-        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
-        assert_eq!(links.contains(FILE_SIZES), used, "{call}");
-        let archive = crate::archive_code(&plan).to_string();
-        assert_eq!(Archive::parse(&archive).unwrap().links(FILE_SIZES), used);
-        enable_plan_updates(&mut links);
-        assert_eq!(links.matches(FILE_SIZES).count(), 1, "{call}");
-    }
-}
-
-#[test]
 fn runtime_translations_select_the_place_without_a_data_source() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (file, localized) in [
@@ -798,253 +770,6 @@ fn runtime_translations_select_the_place_without_a_data_source() {
         assert_eq!(links.contains("calls::t,"), localized);
         assert!(links.contains("data: None,"));
         assert_eq!(exact_origin_state::time::reads_wall_clock(&plan), localized);
-    }
-}
-
-#[test]
-fn grouped_link_live_time_is_not_a_count() {
-    let source = r#"component Inbox:
-  view:
-    list listStyle="inset-grouped":
-      section:
-        link href="/inbox":
-          text "Inbox"
-          time datetime=120000 format="relative"
-"#;
-    let plan = contract::compile(source).unwrap();
-    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
-        let policies = exact_core_plan::presentation::resolve_for(&plan, None, host);
-        assert!(
-            policies
-                .iter()
-                .all(|(_, row)| row.grouped_edges & (1 << 11) == 0),
-            "{policies:?}"
-        );
-    }
-}
-
-#[test]
-fn grouped_link_count_marks_only_the_accessory_on_apple_hosts() {
-    let source = r#"use Count from "exact:content"
-component Inbox:
-  state unread = 128
-  view:
-    list listStyle="inset-grouped":
-      section:
-        link href="/inbox":
-          text "Inbox" font-variant-numeric="tabular-nums"
-          Count(value=unread)
-"#;
-    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
-    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
-        let policies = exact_core_plan::presentation::resolve_for(&plan, None, host);
-        let counts = policies
-            .iter()
-            .filter(|(_, row)| row.grouped_edges == 1 << 11);
-        assert_eq!(counts.count(), 1, "{policies:?}");
-        let target = NativeTarget {
-            host,
-            scene_admission: Some(true),
-        };
-        emit_for(&plan, false, true, false, Some(target), true, false).unwrap();
-    }
-}
-
-#[test]
-fn grouped_link_badges_resolve_default_and_supplied_fills() {
-    use exact_kernel_style::style::roles;
-    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
-
-    let source = r#"use Badge from "exact:content"
-
-component Inbox:
-  view:
-    list listStyle="inset-grouped":
-      section:
-        link href="/inbox":
-          text "Inbox" flex=1 min-width=0
-          Badge(label="128", tint=none)
-          image "symbol:forward-chevron"
-        link href="/sent":
-          text "Sent" flex=1 min-width=0
-          Badge(label="0", tint=some("-exact-system-green"))
-          image "symbol:forward-chevron"
-"#;
-    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
-    let mut missing = Vec::new();
-    for (label, host) in [
-        ("iOS", UIKit),
-        ("macOS", AppKit),
-        ("Android", AndroidCanvas),
-        ("hybrid", AndroidHybrid),
-    ] {
-        let apple = matches!(host, UIKit | AppKit);
-        let target = NativeTarget {
-            host,
-            scene_admission: apple.then_some(true),
-        };
-        let (links, _) = emit_for(&plan, false, true, false, Some(target), apple, false).unwrap();
-        // Orange occurs only in the test for a light fill.
-        assert!(!links.contains("-exact-system-orange"));
-        for name in ["-exact-tertiary-fill", "-exact-system-green"] {
-            let id = roles::role(name).unwrap();
-            let op = if host == UIKit {
-                let role = roles::role_of(id).unwrap();
-                format!("background({:?})", [role.light, role.dark])
-            } else {
-                format!(
-                    "role(exact_core_plan::paint::PaintField::Background, {})",
-                    id + 1
-                )
-            };
-            let arm =
-                format!("Some({name:?}) => Some(Paint(exact_core_plan::paint::PaintOp::{op}))");
-            if !links.contains(&arm) {
-                missing.push((label, name));
-            }
-        }
-    }
-    assert!(missing.is_empty(), "{missing:?}");
-}
-
-#[test]
-fn grouped_footer_records_its_named_font_reader() {
-    let plan = contract::compile(
-        r#"component App:
-  view:
-    list listStyle="inset-grouped":
-      section:
-        row:
-          text "Amount"
-        footer:
-          text "Card"
-"#,
-    )
-    .unwrap();
-    let mut named = false;
-    each_uikit_style(&plan, &mut |id, key| {
-        if key == "named font" {
-            let value = exact_core_plan::literal_value(&plan, &plan.binding(id)).unwrap();
-            named |= value.as_str() == Some("-exact-grouped-footer-font");
-        }
-    })
-    .unwrap();
-    assert!(named);
-}
-
-#[test]
-fn ios_scroll_timeline_keeps_point_offsets_and_is_local_to_uikit() {
-    let source = r#"keyframes fade
-  from opacity=0
-  to opacity=1
-component App
-  view
-    column timeline-scope=" --unused, --swipe "
-      scroll height=100 scroll-timeline="--swipe x"
-        text "Food" animation="fade 1s linear both" animation-timeline="--swipe" animation-range="0px 16px"
-      box animation="fade 1s linear(0, .8 50%, 1) both" animation-timeline="--swipe" animation-range="4px 80%"
-"#;
-    let plan = contract::compile(source).unwrap();
-    admit_ios(&plan, false).unwrap();
-    let links = emit_uikit(&plan, false, false, true, false).unwrap();
-    assert!(links.contains("PiecewiseLinear"));
-    use exact_core_plan::{paint::Timeline, Declaration};
-    let timeline = |id| {
-        let b = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
-        let value = exact_core_plan::literal_value(&plan, &b).unwrap();
-        crate::parse_style(&plan, &b, &value).unwrap()
-    };
-    let Declaration::Timeline(Timeline::Scope(names)) = timeline(StyleId::TimelineScope) else {
-        panic!("missing scope")
-    };
-    assert_eq!(names.len(), 2);
-    assert_ne!(names[0], names[1]);
-    assert_eq!(
-        timeline(StyleId::ScrollTimelineName),
-        Declaration::Timeline(Timeline::Source(names[1]))
-    );
-    assert_eq!(
-        timeline(StyleId::AnimationTimeline),
-        Declaration::Timeline(Timeline::Consumer(names[1]))
-    );
-    for value in [16f32, 4., 80.] {
-        assert!(
-            links.contains(&value.to_bits().to_string()),
-            "missing range edge {value}"
-        );
-    }
-    let mac = emit_appkit(&plan, false, false, true, false).unwrap_err();
-    assert!(mac.contains("scroll_timeline_name"), "{mac}");
-}
-
-#[test]
-fn only_uikit_drives_a_view_timeline_from_the_nearest_scroller() {
-    let source = r#"keyframes fade:
-  from opacity=0.6
-  to opacity=1
-component App:
-  view:
-    scroll height=240:
-      box height=300
-      text "Example" animation="fade 1s linear both" animation-timeline="view()"
-      box height=300
-"#;
-    let plan = |value: &str| contract::compile(&source.replace("view()", value)).unwrap();
-    use exact_scene::motion::{VIEW_X, VIEW_Y};
-    for (value, axis) in [
-        ("view()", VIEW_Y),
-        ("view(y)", VIEW_Y),
-        ("view(block)", VIEW_Y),
-        ("view(x)", VIEW_X),
-        ("view(inline)", VIEW_X),
-    ] {
-        let p = plan(value);
-        admit_ios(&p, false).unwrap();
-        let links = emit_uikit(&p, false, false, true, false).unwrap();
-        assert!(
-            links.contains(&format!("Timeline::Consumer({axis})")),
-            "{value}"
-        );
-        let android = emit_android(&p).unwrap_err();
-        assert!(android.contains("animation_timeline"), "{android}");
-        assert!(emit_appkit(&p, false, false, true, false).is_err());
-    }
-    for value in ["scroll()", "view(10%)", "view(y 4px auto)"] {
-        let error = admit_ios(&plan(value), false).unwrap_err();
-        assert!(error.contains("animation_timeline"), "{error}");
-    }
-}
-
-#[test]
-fn ios_drag_timeline_shares_its_name_with_the_animation_it_drives() {
-    use exact_core_plan::{paint::Timeline, Declaration};
-    let source = r#"keyframes fade
-  from opacity=0
-  to opacity=1
-component App
-  view
-    box gesture="swipe(right)" -exact-drag-timeline="--grade x"
-      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
-"#;
-    let parsed = |source: &str, id| {
-        let plan = contract::compile(source).unwrap();
-        admit_ios(&plan, false).unwrap();
-        let b = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
-        let value = exact_core_plan::literal_value(&plan, &b).unwrap();
-        crate::parse_style(&plan, &b, &value).unwrap()
-    };
-    for (axis, horizontal) in [(" x", true), (" y", false), ("", false)] {
-        let source = source.replace(" x\"", &format!("{axis}\""));
-        let Declaration::Timeline(Timeline::Consumer(name)) =
-            parsed(&source, StyleId::AnimationTimeline)
-        else {
-            panic!("missing name")
-        };
-        assert_eq!(
-            parsed(&source, StyleId::DragTimeline),
-            Declaration::Timeline(Timeline::Drag(name, horizontal)),
-            "{axis}"
-        );
     }
 }
 
@@ -1453,4 +1178,164 @@ component App:
         "PaintOp::background({:?})",
         [0xffffffffu32, 0x1c1c1eff]
     )));
+}
+
+#[test]
+fn apple_windows_link_session_restart() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    assert!(crate::plan_restarts_session(&plan));
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        for reach in [Reach::Plan, Reach::Development] {
+            let result = emit_apple_with_sites(
+                &plan,
+                false,
+                false,
+                host,
+                Some(false),
+                reach,
+                &mut ProductGaps::default(),
+            );
+            assert!(result.unwrap().0.contains("with_session_restart"));
+        }
+    }
+}
+
+#[test]
+fn only_a_plan_that_calls_an_action_links_the_call() {
+    use exact_plan::code_links::ACTION_CALLS;
+    for (statements, linked) in [(1, false), (16, true)] {
+        let lets: String = (0..statements)
+            .map(|i| format!("    let n{i} = {i}\n"))
+            .collect();
+        let plan = contract::compile(&format!(
+            "component App:\n  state count = 0\n  action add:\n{lets}    count = count + 1\n  action go:\n    add()\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        let archive = crate::archive_code(&plan);
+        assert_eq!(archive.links(ACTION_CALLS), linked);
+        assert!(archive.with_any_expression().links(ACTION_CALLS));
+        for emit in [emit_uikit, emit_appkit] {
+            let links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(ACTION_CALLS), linked);
+        }
+    }
+}
+
+#[test]
+fn only_authored_swipe_groups_move_cell_insets() {
+    use exact_plan::code_links::SWIPE_GROUPS;
+    let group = r#"swipeContent="body" swipeTrailing=SwipeActions(ids=["save"])"#;
+    for (attrs, linked) in [("", false), (group, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state saved = ""
+  action save(key: string):
+    saved = key
+  view:
+    list virtualized=true height=120:
+      for item in ["A", "B"] key=item:
+        scroll height=56 {attrs}:
+          row id="body" width="100%" flex-shrink=0:
+            text item
+          button "Save" id="save" press=save(item)
+"#
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(SWIPE_GROUPS), linked);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(SWIPE_GROUPS), linked, "{attrs}");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(SWIPE_GROUPS).count(), 1);
+        }
+    }
+}
+
+#[test]
+fn android_list_keyframes_share_the_origin() {
+    let plan = contract::compile(
+        r#"keyframes sway:
+  to transform="skewX(5deg)" scale=2 rotate="15deg" translate="8px 4px"
+component App:
+  view:
+    box transform-origin="50% 0" animation="sway 1s" transition="translate 300ms"
+"#,
+    )
+    .unwrap();
+    emit_android(&plan).unwrap();
+}
+
+#[test]
+fn android_list_cannot_move_a_field() {
+    let source = r#"keyframes sway:
+  to transform="skewX(5deg)"
+style Moving:
+  animation="sway 1s"
+component App:
+  state on = true
+  view:
+    column class=Moving:
+      input aria-label="Name"
+"#;
+    for attr in ["class=Moving", r#"animation=(on ? "sway 1s" : "none")"#] {
+        let plan = contract::compile(&source.replace("class=Moving", attr)).unwrap();
+        let refusal = emit_android(&plan).expect_err("the field would stay behind");
+        assert!(refusal.contains("cannot move this `input`"), "{refusal}");
+    }
+    let resting = source.replace(
+        "class=Moving",
+        r#"transform="skewX(10deg)" transition="transform 0s""#,
+    );
+    emit_android(&contract::compile(&resting).unwrap()).unwrap();
+    let look = source.replace(
+        " class=Moving:",
+        ":\n      :hover:\n        animation=\"sway 1s\"",
+    );
+    let error = contract::compile(&look).err().unwrap();
+    assert_eq!(error.id, "lower-state-row");
+}
+
+#[test]
+fn android_conditional_list_keeps_the_pivot_checks() {
+    let mut admitted = Vec::new();
+    for (arm, transition, repair) in [
+        ("turn 1s", "", "Move the `rotate` or `translate` keyframes"),
+        ("slide 1s", "", "Move the `rotate` or `translate` keyframes"),
+        (
+            "none",
+            r#"transition="translate 300ms""#,
+            "Remove `translate` from the `transition`",
+        ),
+    ] {
+        let source = format!(
+            r#"keyframes sway:
+  to transform="skewX(5deg)"
+keyframes turn:
+  to rotate="30deg"
+keyframes slide:
+  to translate="40px 0px"
+component App:
+  state on = false
+  view:
+    box transform-origin="50% 0" animation=(on ? "sway 1s" : "{arm}") {transition}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        match emit_android(&plan) {
+            Ok(_) => admitted.push(arm),
+            Err(refusal) => assert!(refusal.contains(repair), "{refusal}"),
+        }
+    }
+    assert!(admitted.is_empty(), "admitted {admitted:?}");
 }

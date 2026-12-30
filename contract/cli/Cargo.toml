@@ -56,6 +56,7 @@ exact-core-plan = { path = "../../engine/core-plan" }
 exact-core-route = { path = "../../engine/core-route" }
 exact-data-seam = { path = "../../data/seam" }
 exact-grants = { path = "../../grants" }
+exact-library-build = { path = "../../app-library/build" }
 exact-js-admit = { path = "../../js/admit", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-motion = { path = "../../motion" }
@@ -94,6 +95,7 @@ exact-plan = { path = "../../plan", features = ["account-work"] }
 serde = { version = "1.0", features = ["derive"] }
 # The diagnostic page reads each id's messages from the compiler's sources.
 syn = { version = "2", features = ["full", "visit"] }
+tempfile = "3"
 toml = "1"
 # Pure SHA-2 and UUID helpers for Rust source entropy tests (LLP 1069.005 D5).
 exact-data-crypto = { path = "../../data/crypto" }

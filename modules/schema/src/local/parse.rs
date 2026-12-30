@@ -157,11 +157,21 @@ fn view_member(
     view: &mut ViewDecl,
     text: &str,
     defaults: &mut BTreeMap<String, Value>,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
+    if text == "slot" {
+        if view.slot {
+            return Err("duplicate slot. Keep one bare `slot` line".into());
+        }
+        view.slot = true;
+        return Ok(None);
+    }
+    if text.starts_with("slot ") {
+        return Err("write `slot` without a name".into());
+    }
     let (kind, raw) = text
         .split_once(' ')
-        .ok_or("expected prop, event or command")?;
-    Ok(match kind {
+        .ok_or("expected prop, event, command or slot")?;
+    Ok(Some(match kind {
         "prop" => {
             let (field, default) = raw
                 .split_once('=')
@@ -233,7 +243,7 @@ fn view_member(
             name.into()
         }
         _ => return Err(format!("unknown view member {kind}")),
-    })
+    }))
 }
 
 /// Checks each default of a named type, which only an enum can have.
@@ -327,6 +337,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
                 return Err("view tags must be hyphenated slugs".into());
             }
             schema.views.push(ViewDecl {
+                slot: false,
                 name: tag.into(),
                 slice: "core".into(),
                 props: vec![],
@@ -429,7 +440,9 @@ pub(super) fn read(
         if indent == 4 && in_view {
             let v = schema.views.last_mut().unwrap();
             let map = defaults.entry(v.name.clone()).or_default();
-            let name = view_member(v, line.trim_start(), map).map_err(error)?;
+            let Some(name) = view_member(v, line.trim_start(), map).map_err(error)? else {
+                continue;
+            };
             if !names.insert(format!("{}.{name}", v.name)) {
                 return Err(error(format!("duplicate view member {name}")));
             }

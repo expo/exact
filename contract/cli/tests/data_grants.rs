@@ -1,18 +1,17 @@
 //! The grants that a host reads from a Rust data crate before it builds one.
+use crate::folder::Folder;
 use contract::{data_grants, kept_secret_names};
 
 #[test]
 fn a_data_crate_names_its_grants_in_one_literal_of_any_file() {
-    let root = std::env::temp_dir().join(format!("contract-data-grants-{}", std::process::id()));
     let grants = |files: &[(&str, &str)]| {
+        let root = Folder::new();
         std::fs::create_dir_all(root.join("data/src")).unwrap();
         std::fs::write(root.join("data/Cargo.toml"), "").unwrap();
         for (name, text) in files {
             std::fs::write(root.join("data/src").join(name), text).unwrap();
         }
-        let read = (data_grants(&root), kept_secret_names(&root));
-        std::fs::remove_dir_all(&root).unwrap();
-        read
+        (data_grants(&root), kept_secret_names(&root))
     };
     let source = |body: &str| {
         format!("impl DataSource for Account {{\n    fn grants(&self) -> &str {{\n        {body}\n    }}\n}}\n")

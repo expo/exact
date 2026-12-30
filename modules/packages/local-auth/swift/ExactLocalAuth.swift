@@ -181,11 +181,11 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
         }
         let control = try prompt?.begin()
         let evaluate = evaluation
-        let passed = try await withTaskCancellationHandler {
-          try await evaluate(contextBox.context, control, args.reason)
-        } onCancel: {
-          contextBox.context.invalidate()
-        }
+        // With Swift 6.4.4 the inferred overload aborts on return from evaluation on iOS 26.5.
+        let passed = try await withTaskCancellationHandler(
+          operation: { try await evaluate(contextBox.context, control, args.reason) },
+          onCancel: { contextBox.context.invalidate() },
+          isolation: MainActor.shared)
         if prompt != nil && passed {
           laContext.interactionNotAllowed = true
           evaluated = true

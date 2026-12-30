@@ -49,6 +49,7 @@ internal fun ExactNativeViewHost.syncAccessibilityAndInert(
         }
         if (effectiveBlocked) {
             binding.container.cancelActiveTouch()
+            if (NATIVE_SLOTS) binding.syncSlotFields()
             binding.container.clearFocus()
         }
         binding.mountedView?.let { syncDisabledAccessibilityProtection(binding, it) }

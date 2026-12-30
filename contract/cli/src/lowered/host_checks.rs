@@ -2,6 +2,49 @@
 
 use super::*;
 
+/// Only a web page has a server to complete the path of `origin serving`. `file` is the program
+/// for `host`; a request that it never makes can keep the path.
+pub(super) fn serving_origin(
+    file: &File,
+    host: Option<&str>,
+) -> Result<(), contract_lower::LowerError> {
+    let Some(host) = host.filter(|host| *host != "web") else {
+        return Ok(());
+    };
+    let mut serving = (file.sources.iter())
+        .filter_map(|s| Some((s, s.lines.iter().find(|l| l.key == "origin")?)))
+        .peekable();
+    if serving.peek().is_none() {
+        return Ok(());
+    }
+    let shown = contract_lower::shown(file);
+    let shown = || (file.components.iter().zip(&shown)).filter_map(|(c, shown)| shown.then_some(c));
+    let opens = |component, gate: &contract_syntax::Expr| {
+        !contract_syntax::platform_closes(file, component, gate, host, &exact_plan::page::PLATFORMS)
+    };
+    let asked = |name: &str| {
+        let served = |c: &contract_syntax::CollectionDecl| {
+            c.served.as_ref().is_some_and(|from| from.source == name)
+        };
+        file.collections().iter().any(served)
+            || shown().any(|c| {
+                (c.actions.iter())
+                    .any(|a| contract_lower::send_using(&a.body, name, false).is_some())
+                    || (c.resources.iter()).any(|r| {
+                        r.source == name && r.gate.as_ref().is_none_or(|gate| opens(c, gate))
+                    })
+            })
+    };
+    let Some((source, line)) = serving.find(|(source, _)| asked(&source.name)) else {
+        return Ok(());
+    };
+    Err(contract_lower::LowerError {
+        id: "source-line",
+        message: format!("`{}` has no address on `{host}`, where no server serves the app. Remove `origin serving` and write an absolute `url`, such as `https://api.example.com/items`, or use `{0}` only where `exactPage().platform` is `\"web\"`.", source.name),
+        span: line.span,
+    })
+}
+
 /// The attribute's value if it is a literal string.
 pub(crate) fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
     match &attrs.iter().rev().find(|a| a.name == name)?.value {
@@ -169,7 +212,7 @@ pub(crate) fn reader_actions(
             if tag == "button"
                 && word(attrs, "-exact-menu").is_some_and(contract_syntax::selection_menu)
             {
-                let valid = matches!(host, None | Some("ios"))
+                let valid = matches!(host, None | Some("ios" | "macos"))
                     && passive
                     && id.is_some_and(|s: &str| !s.is_empty())
                     && word(attrs, "aria-controls") == id
@@ -188,7 +231,7 @@ pub(crate) fn reader_actions(
                 if !valid {
                     return Err(contract_lower::LowerError {
                         id: "lower-menu-placement",
-                        message: r#"`-exact-menu="selection"` on a reader requires iOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button."#.into(),
+                        message: r#"`-exact-menu="selection"` on a reader requires iOS or macOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button."#.into(),
                         span: menu.span,
                     });
                 }
@@ -594,6 +637,18 @@ fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower:
     Ok(())
 }
 
+fn sidebar_children(nodes: &[contract_syntax::Node]) -> bool {
+    nodes.iter().all(|node| match node {
+        contract_syntax::Node::Element { tag, attrs, .. } => {
+            matches!(tag.as_str(), "section" | "header" | "footer")
+                || (tag == "row"
+                    && word(attrs, "role") == Some("toolbar")
+                    && word(attrs, "toolbarPlacement") == Some("bottom"))
+        }
+        _ => node.child_lists().all(sidebar_children),
+    })
+}
+
 /// A host without a native sidebar refuses the literal placement. A value that follows
 /// `page.platform` can name it for another host.
 pub(super) fn sidebar_tabs(
@@ -605,7 +660,13 @@ pub(super) fn sidebar_tabs(
     use contract_syntax::Node;
     let mut editable = std::collections::BTreeSet::new();
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
-        let Node::Element { tag, attrs, .. } = node else {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
             continue;
         };
         let Some(placement) = word(attrs, "toolbarPlacement") else {
@@ -655,8 +716,11 @@ pub(super) fn sidebar_tabs(
         ) {
             continue;
         } else if placement != "sidebar-adaptable" {
-            if !matches!(host, None | Some("ios")) {
-                "requires iOS 18 or later. Remove the placement and show ordinary links on this host."
+            if !matches!(host, None | Some("ios" | "macos")) {
+                "requires iOS 18 or later or macOS. Remove the placement and show ordinary links on this host."
+            } else if host == Some("macos") && placement == "sidebar" && !sidebar_children(children)
+            {
+                "on macOS takes sections, a header, a footer and a bottom toolbar. Write row role=\"toolbar\" toolbarPlacement=\"bottom\" for the toolbar."
             } else if !matches!(
                 (tag.as_str(), placement),
                 ("column", "sidebar") | ("section", "sidebar-collapsed")
@@ -695,7 +759,9 @@ pub(super) fn multiple_selects(
     let mut nodes = (file.components.iter()).flat_map(|c| Node::walk(&c.view));
     let word = nodes.find_map(|node| match node {
         Node::Element { tag, attrs, .. } if tag == "select" => {
-            if host == Some("ios") && word(attrs, "toolbarPlacement") == Some("search") {
+            if matches!(host, Some("ios" | "macos"))
+                && word(attrs, "toolbarPlacement") == Some("search")
+            {
                 return None;
             }
             attrs.iter().find(|a| a.name == "multiple")
@@ -705,8 +771,8 @@ pub(super) fn multiple_selects(
     word.map_or(Ok(()), |a| {
         Err(contract_lower::LowerError {
             id: "lower-attr-tag",
-            message: if host == Some("ios") {
-                r#"`select multiple` on iOS needs `toolbarPlacement="search"` and `aria-controls` naming the search field beside it. For a list, write an `input type="checkbox" switch` for each choice"#
+            message: if matches!(host, Some("ios" | "macos")) {
+                r#"`select multiple` on iOS and macOS needs `toolbarPlacement="search"` and `aria-controls` naming the search field beside it. For a list, write an `input type="checkbox" switch` for each choice"#
             } else {
                 r#"`select multiple` as a list works only on the web. On this host, write an `input type="checkbox" switch` for each choice, with `checked=` and `change=`, or a `select` of one value"#
             }.into(),

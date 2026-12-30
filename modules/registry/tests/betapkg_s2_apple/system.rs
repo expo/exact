@@ -8,7 +8,7 @@ pub const PROBES: &[Probe] = &[
         swift: "media-video.swift",
         support: &["VideoDevices.swift"],
         rust_core: None,
-        checks: 84,
+        checks: 110,
     },
     Probe {
         name: "media-limit",
@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "notifications.swift",
         support: &[],
         rust_core: None,
-        checks: 50,
+        checks: 58,
     },
     Probe {
         name: "background",
@@ -66,14 +66,50 @@ pub const PROBES: &[Probe] = &[
     },
 ];
 
+const DISCONNECT: Seed = Seed {
+    tag: "media-video-disconnect",
+    probe: "media-video",
+    dir: "media",
+    file: "VideoProvider.swift",
+    edits: &[(
+        "endOn(AVCaptureDevice.wasDisconnectedNotification, from: device)",
+        "_ = device",
+    )],
+    message: "early disconnect held the microphone",
+};
+
+pub const MAC_VIDEO: &[Seed] = &[
+    DISCONNECT,
+    Seed {
+        tag: "media-video-pcm",
+        probe: "media-video",
+        dir: "media",
+        file: "VideoProvider.swift",
+        edits: &[(
+            "AVLinearPCMIsNonInterleaved: false",
+            "AVLinearPCMIsNonInterleaved: true",
+        )],
+        message: "mute needs interleaved PCM",
+    },
+];
+
 pub const SEEDS: &[Seed] = &[
+    DISCONNECT,
     Seed {
         tag: "media-video-format",
         probe: "media-video",
         dir: "media",
         file: "VideoProvider.swift",
         edits: &[("camera.activeFormat = format", "_ = format")],
-        message: "lost camera format at commit",
+        message: "failed to start with the selected camera format",
+    },
+    Seed {
+        tag: "media-video-depth",
+        probe: "media-video",
+        dir: "media",
+        file: "VideoProvider.swift",
+        edits: &[("guard format.mediaType == .video else { continue }", "")],
+        message: "selected a non-video format or missed the requested rate",
     },
     Seed {
         tag: "media-video-rotation",
@@ -168,7 +204,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "media-video",
         dir: "media",
         file: "VideoProvider.swift",
-        edits: &[("try movie?.sound.setMuted(false, at: now)", "try? movie?.sound.setMuted(false, at: now)")],
+        edits: &[("try pendingSound.setMuted(false, at: now)", "try? pendingSound.setMuted(false, at: now)")],
         message: "a missing clock left a capture active",
     },
     Seed {
@@ -216,7 +252,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "media-video",
         dir: "media",
         file: "VideoProvider.swift",
-        edits: &[("close()\n        self.movie = nil", "self.movie = nil")],
+        edits: &[("close()\n        guard let movie", "guard let movie")],
         message: "stop held the microphone",
     },
     Seed {
@@ -512,6 +548,30 @@ pub const SEEDS: &[Seed] = &[
         edits: &[("    if destroyed {\n", "    if destroyed, packageId.isEmpty {\n")],
         message: "a destroyed camera session captured",
     },
+    Seed {
+        tag: "notifications-push-show",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ReminderShows.swift",
+        edits: &[("guard !remote, ", "guard ")],
+        message: "a push raised a local show",
+    },
+    Seed {
+        tag: "notifications-no-banner",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ReminderShows.swift",
+        edits: &[("!options.intersection([.banner, .list]).isEmpty,", "")],
+        message: "a silent presentation raised a show",
+    },
+    Seed {
+        tag: "notifications-reused-session",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ReminderShows.swift",
+        edits: &[("let key = UUID().uuidString", r#"let key = "1""#)],
+        message: "a reused session number inherited the previous reminder",
+    },
     // Teardown returns before a post that passed its check is swept.
     Seed {
         tag: "notifications-destroy-fence",
@@ -528,7 +588,7 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "let owned = !destroyed || reminder.time != nil",
+            "let owned = !destroyed || reminder.lasting",
             "let owned = true",
         )],
         message: "a post that passed its check outlived destroy",
@@ -540,7 +600,7 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "if reminder.time == nil { scheduledIdentifiers.insert(ids.added) }",
+            "if !reminder.lasting { scheduledIdentifiers.insert(ids.added) }",
             "scheduledIdentifiers.insert(ids.added)",
         )],
         message: "a reminder with a time left with its session",
@@ -564,8 +624,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "guard !destroyed, router.pending[id]?.contains(call) == true else {",
-            "guard !destroyed else {",
+            "\n        guard !destroyed, router.pending[request]?.contains(call) == true else {",
+            "\n        guard !destroyed else {",
         )],
         message: "a reminder came back after the question",
     },
