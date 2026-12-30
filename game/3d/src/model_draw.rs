@@ -51,7 +51,7 @@ pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Regist
     assert_eq!(r.payload_record(&placeholder).index(), 1);
     solids.shape_order.models(&mut s, r);
     a.placeholder = Some(geometry(r, &mut s, &placeholder));
-    register_pools(&s.layers, &s.encodings, &mut a.pixels, solids.anisotropy, r);
+    register_pools(&s, &mut a.pixels, solids.anisotropy, r);
     drop(s);
     pipelines(a, solids, |p| r.pipeline(p));
 }
@@ -208,28 +208,28 @@ pub(super) fn draw(
 }
 
 fn register_pools(
-    layers: &[u32; 6],
-    encodings: &[exact_game_asset::model_picture::Encoding; 6],
-    pixels: &mut [Vec<Vec<u8>>; 6],
+    s: &State,
+    pixels: &mut [Vec<Vec<u8>>; POOLS],
     anisotropy: u8,
     r: &mut Registrar<'_>,
 ) {
-    for (i, &count) in layers.iter().enumerate() {
-        let enc = encodings[i];
-        let (side, layers, length) = pool_shape(i, count, enc);
+    for (i, &count) in s.layers[..pools(s.large)].iter().enumerate() {
+        let enc = s.encodings[i];
+        let (side, layers, length) = pool_shape(i, count, enc, s.large);
         if count == 0 {
             let block = white_block(enc);
             pixels[i] = vec![block.to_vec()];
         } else {
             pixels[i] = (0..layers).map(|_| vec![0; length as usize]).collect();
         }
-        let format = pool_format(enc, i < 3);
+        let colour = i < 3 || i == COMMON;
+        let format = pool_format(enc, colour);
         let levels = if count == 0 {
             1
         } else {
             side.trailing_zeros() + 1
         };
-        r.mip_array(i as u32 + 2, POOLS[i], [side; 2], layers, format, levels);
+        r.mip_array(binding(i), NAMES[i], [side; 2], layers, format, levels);
     }
     r.sampler_anisotropic(
         8,
@@ -248,12 +248,25 @@ fn register_pools(
 }
 
 #[cfg(not(exact_baked_shaders))]
-pub(super) fn text(_: &Attached<()>, text: &mut String) {
-    material_text(text);
+pub(super) fn text(a: &Attached<()>, text: &mut String) {
+    material_text(text, a.large());
 }
 
+/// The arrays of 2,048 px pictures, at their [`binding`]s.
 #[cfg(not(exact_baked_shaders))]
-fn material_text(text: &mut String) {
+const LARGE_ARRAYS: &str = "\
+@group(1) @binding(20) var model_pic_6: texture_2d_array<f32>;
+@group(1) @binding(21) var model_pic_7: texture_2d_array<f32>;
+";
+/// What `model_texel` reads them by, after its other branches.
+#[cfg(not(exact_baked_shaders))]
+const LARGE_BRANCHES: &str = "\
+if (pool == 7u) { return model_sample(model_pic_6, uv, word & 15u, i32((word >> 4u) & 255u), dx, dy); }
+if (pool == 8u) { return model_sample(model_pic_7, uv, word & 15u, i32((word >> 4u) & 255u), dx, dy); }
+";
+
+#[cfg(not(exact_baked_shaders))]
+fn material_text(text: &mut String, large: bool) {
     let vertex = text[data::find(text, "@vertex\nfn lit_vertex").expect("vertex")
         ..data::find(text, "\nfn lit_det").expect("vertex end")]
         .to_owned();
@@ -288,7 +301,14 @@ fn material_text(text: &mut String) {
             ),
     );
     text.push_str(crate::text::shader!("model.wgsl"));
-    text.push_str(crate::text::shader!("model_sampling.wgsl"));
+    let sampling = crate::text::shader!("model_sampling.wgsl");
+    if !large {
+        text.push_str(sampling);
+        return;
+    }
+    text.push_str(LARGE_ARRAYS);
+    let rest = "return vec4f(1.0);\n";
+    text.push_str(&sampling.replaced(rest, &[LARGE_BRANCHES, rest].concat()));
 }
 
 pub(super) fn report(a: &Attached<()>, solids: &Solids, view: &ViewMath, out: &mut Reported<'_>) {
@@ -363,7 +383,7 @@ pub(super) mod animated {
         let placeholder = encode(&Material::new([1.0, 0.0, 1.0]));
         assert_eq!(r.payload_record(&placeholder).index(), 1);
         a.placeholder = Some(geometry(r, &mut s, &placeholder));
-        register_pools(&s.layers, &s.encodings, &mut a.pixels, solids.anisotropy, r);
+        register_pools(&s, &mut a.pixels, solids.anisotropy, r);
         drop(s);
         let motion = a.motion.motion().cloned();
         if let Some(motion) = &motion {
@@ -559,7 +579,7 @@ pub(super) mod animated {
 
     #[cfg(not(exact_baked_shaders))]
     pub(in crate::producer::models) fn text<M: Moving>(a: &Attached<M>, text: &mut String) {
-        material_text(text);
+        material_text(text, a.large());
         if let Some(motion) = a.motion.motion() {
             motion.borrow().text(text);
         }

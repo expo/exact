@@ -29,11 +29,11 @@ pub struct LateModels {
     /// Device words of its targets: one more than its vertices, and five for
     /// each vertex a target moves.
     pub morph_words: u32,
-    /// Texture layers for base colour and emission at 256, 512 and 1,024 pixels
-    /// a side, which all places share.
-    pub colour_layers: [u32; 3],
+    /// Texture layers for base colour and emission at 256, 512, 1,024 and 2,048
+    /// pixels a side, which all places share.
+    pub colour_layers: [u32; 4],
     /// The same for normals, roughness and occlusion.
-    pub data_layers: [u32; 3],
+    pub data_layers: [u32; 4],
 }
 
 /// Why a model was not loaded. The place still draws what it drew.
@@ -87,13 +87,16 @@ pub(crate) fn room(what: &'static str, needs: u32, holds: u32) -> Result<(), Loa
     }
 }
 
-const LAYERS: [&str; 6] = [
+/// In the order of [`NAMES`].
+const LAYERS: [&str; POOLS] = [
     "colour layers of 256 pixels",
     "colour layers of 512 pixels",
     "colour layers of 1,024 pixels",
     "data layers of 256 pixels",
     "data layers of 512 pixels",
     "data layers of 1,024 pixels",
+    "colour layers of 2,048 pixels",
+    "data layers of 2,048 pixels",
 ];
 
 /// The reservation, and who holds what of it.
@@ -103,7 +106,7 @@ pub(super) struct Late {
     /// How often each model's place was filled or emptied, by its index.
     turns: Vec<u32>,
     /// Each pool's first reserved layer, and the place that holds each layer.
-    layers: [(u32, Vec<Option<usize>>); 6],
+    layers: [(u32, Vec<Option<usize>>); POOLS],
 }
 
 impl Late {
@@ -120,7 +123,7 @@ impl Late {
     /// returns each of those with its pool.
     fn place(&self, place: usize, pictures: &mut [Entry]) -> Result<Vec<[u32; 2]>, LoadRefused> {
         let mut taken = Vec::new();
-        for size in 0..6 {
+        for size in 0..POOLS {
             let mut from: Vec<_> = pictures
                 .iter()
                 .filter(|e| pool(e) == size)
@@ -193,12 +196,13 @@ impl State {
 
 impl ModelAssets {
     /// Reserves [`LateModels`] beside the catalogue's models, before the
-    /// producer takes them. A game that never calls this links no loading.
+    /// producer takes them. A game that never calls this reserves no memory.
     ///
     /// Refused: a name the catalogue or another place has, places with no
     /// vertex, triangle or part, late layers of a size and use whose catalogued
-    /// pictures are compressed, and more than the 512 MiB that a renderer's
-    /// models may take.
+    /// pictures are compressed, and more than the limit of
+    /// [`with_limit`](Self::with_limit), which also decides here whether 2,048 px
+    /// pictures are drawn at 1,024 px.
     pub fn reserve(self, room: LateModels) -> Result<Self, Refused> {
         let mut state = self.0.borrow_mut();
         let s = &mut *state;
@@ -263,10 +267,13 @@ impl ModelAssets {
         }
         let mut layers = s.layers;
         let mut encodings = s.encodings;
-        let more = room.colour_layers.into_iter().chain(room.data_layers);
-        let mut held: [(u32, Vec<Option<usize>>); 6] = Default::default();
-        for (i, n) in more.enumerate().filter(|(_, n)| *n > 0) {
-            let rgba = exact_game_asset::model_picture::Encoding::Rgba8;
+        let mut held: [(u32, Vec<Option<usize>>); POOLS] = Default::default();
+        let colour = CLASSES.into_iter().zip(room.colour_layers);
+        let data = CLASSES.into_iter().zip(room.data_layers);
+        let more = colour.map(|(side, n)| (pool_of(side, true), n));
+        let more = more.chain(data.map(|(side, n)| (pool_of(side, false), n)));
+        for (i, n) in more.filter(|(_, n)| *n > 0) {
+            let rgba = Encoding::Rgba8;
             if layers[i] > 0 && encodings[i] != rgba {
                 return Err(Refused::UnsupportedEncoding);
             }
@@ -275,12 +282,11 @@ impl ModelAssets {
             (layers[i], encodings[i]) = (total.ok_or(Refused::Bound)?, rgba);
         }
         let geometry: u64 = models.iter().map(|m| geometry_bytes(&m.entry)).sum();
-        if first >= 1 << 24 || geometry + pool_bytes(&layers, &encodings) > 512 << 20 {
+        if first >= 1 << 24 {
             return Err(Refused::Bound);
         }
-        for (i, &n) in layers.iter().enumerate() {
-            s.unwritten_placeholders &= !(u8::from(n > 0) << i);
-        }
+        s.large = large_side(&layers, &encodings, geometry, s.most)?;
+        s.unwritten_placeholders = placeholders(&layers, s.large);
         s.late = Some(Box::new(Late {
             turns: vec![0; models.len()],
             room,
@@ -443,7 +449,7 @@ macro_rules! load {
                 let written = self.arrival.step(renderer)?;
                 if written && !self.shown {
                     let waits = |&[pool, layer]: &[u32; 2]| {
-                        renderer.writing_layer(POOLS[pool as usize], layer)
+                        renderer.writing_layer(NAMES[pool as usize], layer)
                     };
                     self.shown = !self.layers.iter().any(waits);
                     let model = &mut assets.0.borrow_mut().models[self.place];

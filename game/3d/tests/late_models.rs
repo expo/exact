@@ -192,8 +192,8 @@ fn room() -> LateModels {
         parts: 4,
         morph_weights: 4,
         morph_words: 64,
-        colour_layers: [1, 0, 0],
-        data_layers: [0; 3],
+        colour_layers: [1, 0, 0, 0],
+        data_layers: [0; 4],
     }
 }
 
@@ -204,6 +204,10 @@ enum Models {
 enum Load {
     Rigid(ModelLoad),
     Moving(ModelLoad<Animated>),
+}
+
+fn within(limit: u64, listed: &[u8]) -> ModelAssets {
+    ModelAssets::with_limit(Shelf::default(), listed, Default::default(), limit).unwrap()
 }
 
 /// One renderer, and every frame its device is given.
@@ -228,6 +232,10 @@ impl Run {
     }
     /// A renderer made with the models.
     fn made(plan: Plan, models: &[Converted]) -> Self {
+        Self::made_within(u64::MAX, plan, models)
+    }
+    /// The same on a device with a limit for its models' bytes.
+    fn made_within(limit: u64, plan: Plan, models: &[Converted]) -> Self {
         let absent = |name| !models.iter().any(|m| m.name == name);
         let plan = Plan {
             no_left: absent(LEFT),
@@ -235,7 +243,7 @@ impl Run {
             ..plan
         };
         let listed = catalogue(None, models).unwrap();
-        let mut run = Self::of(plan, ModelAssets::new(Shelf::default(), &listed).unwrap());
+        let mut run = Self::of(plan, within(limit, &listed));
         let records: Vec<_> = models
             .iter()
             .cloned()
@@ -257,8 +265,7 @@ impl Run {
             Models::Rigid(assets) => arrive!(assets),
             Models::Moving(state) => arrive!(state.assets()),
         }
-        let waits = |r: &Renderer| (0..2).any(|i| r.writing_layer("models.colour.256", i));
-        while waits(&run.renderer) {
+        while run.renderer.writing() {
             run.frames.push(run.renderer.upload());
         }
         run
@@ -431,6 +438,51 @@ fn a_picture_row_wider_than_a_frames_bound_is_split() {
     run.shoot();
     let expected = made(Plan::default(), &[painted(LEFT, 0)]);
     same(run.pictures().last().unwrap(), &expected, "split rows");
+}
+
+/// A device that has the bytes draws a late 2,048 px picture in full, and one
+/// that has not draws it at 1,024 px, as either does with a model it starts with.
+#[test]
+fn a_large_picture_keeps_what_the_device_can_hold() {
+    let budget = Budget {
+        picture_side: 2048,
+        ..Budget::default()
+    };
+    let model = convert(&crate::large_pictures::upload(), LEFT, 1, &budget).unwrap();
+    let empty = catalogue(None, &[]).unwrap();
+    let mut none = Run::late(Plan::default());
+    let short = LoadRefused::Room {
+        what: "colour layers of 2,048 pixels",
+        needs: 1,
+        holds: 0,
+    };
+    assert_eq!(none.start(LEFT, &model).err(), Some(short));
+
+    let room = LateModels {
+        colour_layers: [1, 0, 0, 1],
+        data_layers: [0, 0, 0, 1],
+        ..room()
+    };
+    let [full, halved] = [(u64::MAX, 0), (40 << 20, 2)].map(|(limit, shrunk)| {
+        let assets = within(limit, &empty).reserve(room.clone()).unwrap();
+        assert_eq!(assets.shrunk_pictures(), shrunk);
+        let mut run = Run::of(Plan::default(), assets);
+        run.shoot();
+        let mut load = run.start(LEFT, &model).unwrap();
+        run.fill(&mut load);
+        run.shoot();
+        let mut first = Run::made_within(limit, Plan::default(), std::slice::from_ref(&model));
+        first.shoot();
+        let (ours, theirs) = (run.pictures().pop().unwrap(), first.pictures().remove(0));
+        same(&ours, &theirs, &format!("{shrunk} smaller pictures"));
+        ours
+    });
+    assert!(full != halved, "the columns are lost at 1,024 px");
+    assert_eq!(
+        within(1 << 20, &empty).reserve(room).err(),
+        Some(Refused::Bound),
+        "a reservation keeps to the device's limit"
+    );
 }
 
 /// A model waits for its own picture and for no other place's.

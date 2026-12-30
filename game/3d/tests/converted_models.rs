@@ -44,8 +44,13 @@ pub fn upload(side: u32, turn: usize) -> Vec<u8> {
 }
 
 fn converted(bytes: &[u8]) -> Baked {
+    converted_at(bytes, Budget::default().picture_side)
+}
+
+pub fn converted_at(bytes: &[u8], picture_side: u32) -> Baked {
     let budget = Budget {
         large_pictures: LargePictures::Shrink,
+        picture_side,
         ..Budget::default()
     };
     let model = convert(bytes, NAME, 60, &budget).unwrap();
@@ -57,9 +62,13 @@ fn converted(bytes: &[u8]) -> Baked {
 }
 
 fn baked(bytes: Vec<u8>) -> Baked {
+    baked_from(vec![(NAME.into(), bytes)])
+}
+
+pub fn baked_from(files: Vec<(String, Vec<u8>)>) -> Baked {
     let input = Inputs {
         root: "models".into(),
-        files: vec![(NAME.into(), bytes)],
+        files,
         declared: Vec::new(),
         named: vec![Named {
             path: NAME.into(),
