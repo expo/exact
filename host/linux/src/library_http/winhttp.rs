@@ -7,9 +7,7 @@
 //! WinHTTP attempts to retry after a dropped connection.
 
 use super::winhttp_ca::ExclusiveRoot;
-use exact_service_http::{
-    AsyncHttpClient, HopReply, HopRequest, HopTimeout, HttpMethod, OnHopDone,
-};
+use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, HopTimeout, OnHopDone};
 use std::{
     cell::UnsafeCell,
     cmp::Reverse,
@@ -791,7 +789,7 @@ impl AsyncHttpClient for WinHttpClient {
             handles: self.pool.handles.clone(),
             id,
             writes: req.writes,
-            head: req.method == HttpMethod::Head,
+            head: req.method.as_str() == "HEAD",
             secure,
             host_wide: to_wide(host),
             body: req.body,
