@@ -9,6 +9,10 @@ extension ExactMacAppDelegate {
       guard let view = id(name).flatMap({ host.views[$0] }) else { return .zero }
       return view.convert(view.bounds, to: host)
     }
+    func spans(_ name: String, _ left: CGFloat, _ right: CGFloat) -> Bool {
+      let row = frame(name)
+      return abs(row.minX - left) < 0.01 && abs(row.maxX - right) < 0.01
+    }
     func press(_ name: String) { precondition(host.performAccessiblePress(id(name)!)) }
     func wait(_ ready: () -> Bool, line: Int = #line) {
       let end = Date().addingTimeInterval(5)
@@ -35,11 +39,12 @@ extension ExactMacAppDelegate {
       host.layoutSubtreeIfNeeded()
       wait {
         let guide = reference.convert(margins.frame, to: host)
-        return guide.width > 0 && frame("title").minX == guide.minX
-          && frame("title").maxX == guide.maxX && frame("description").minX == guide.minX
-          && frame("description").maxX == guide.maxX && frame("extra").minX == x + 40
-          && frame("extra").maxX == host.bounds.maxX - 40
-          && (x == 0 || frame("heading").minX == windowMargins.frame.minX)
+        // AppKit leaves the content view's own guide in window points as the page zooms.
+        return guide.width > 0 && spans("title", guide.minX, guide.maxX)
+          && spans("description", guide.minX, guide.maxX)
+          && spans("extra", x + 40, host.bounds.maxX - 40)
+          && (x == 0 || host.pageZoom.factor != 1
+            || frame("heading").minX == windowMargins.frame.minX)
       }
     }
     check(320)
@@ -53,5 +58,11 @@ extension ExactMacAppDelegate {
     check(0)
     press("show")
     check(336)
+    // The guide of a view inside the page keeps its spacing in page points.
+    for (name, factor) in [("larger", 1.25), ("smaller", 0.5)] {
+      press(name)
+      wait { host.pageZoom.factor == factor }
+      check(336)
+    }
   }
 }

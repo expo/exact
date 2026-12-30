@@ -28,6 +28,10 @@ component Article:
     hidePane("library")
   action show:
     showPane("library")
+  action larger:
+    setPageZoom(1.25)
+  action smaller:
+    setPageZoom(0.5)
   view:
     column position="absolute" inset=0 testId="article":
       row class=Margins:
@@ -40,3 +44,5 @@ component Article:
           text "Extra" testId="extra" flex=1
       button "Hide" press=hide testId="hide"
       button "Show" press=show testId="show"
+      button "Larger" press=larger testId="larger"
+      button "Smaller" press=smaller testId="smaller"

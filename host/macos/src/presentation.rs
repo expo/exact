@@ -107,6 +107,8 @@ impl PresentedApp {
             self.packages.calls,
             if self.account.is_some() {
                 select::Session::Account
+            } else if self.origin_envelope.is_some() {
+                select::Session::Origin
             } else {
                 select::Session::App
             },

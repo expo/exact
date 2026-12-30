@@ -1169,6 +1169,8 @@ fn uses_button(plan: &Plan, look: &str) -> bool {
 
 pub(crate) enum Session {
     App,
+    /// A local collection, whose session takes no window readings.
+    Origin,
     Account,
     Embedded,
 }
@@ -1229,6 +1231,7 @@ pub(crate) fn select_with_modules(
     } else {
         selection::appkit_window_insets(plan)
     };
+    s.archive_plan.mac_margins &= !matches!(session, Session::Origin | Session::Account);
     s.viewport = s.archive_plan.mac_margins
         || s.page_zoom
         || s.system_scheme
