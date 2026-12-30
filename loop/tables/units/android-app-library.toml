@@ -3,5 +3,5 @@ builds = "The flags link the app's compiled code, which the ordinary library tes
 exclusive = ["build-directory"]
 gate = false
 package = "exact-android"
-paths = ["android/hybrid/src/app_library.rs", "android/hybrid/src/app_http.rs", "android/hybrid/src/local_calls.rs", "android/hybrid/tests/app_library.rs", "app-library", "js/ibex/src/engine.rs"]
+paths = ["android/hybrid/src/app_library.rs", "android/hybrid/src/app_http.rs", "android/hybrid/src/local_calls.rs", "android/hybrid/tests/app_library.rs", "app-library", "js/ibex/src/engine.rs", "services/authority", "services/http"]
 reason = "An Android session asks the app's compiled code for its sources, alone and beside `app.ts`. It carries the requests under the grants of the app, sends a write once when the code panics before the reply, and ends the requests of a dropped call and of a closed session (LLP 1279)."
