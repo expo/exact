@@ -206,6 +206,13 @@ component App:
         .window(1, |_| (), Default::default(), || ())
         .unwrap();
     let carriers: [Box<dyn Http>; 2] = [Box::new(sends), Box::new(Reads::open().unwrap())];
+    let count = carriers.len();
+    let (received, requests) = mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..count {
+            received.send(receive_headers(&server)).unwrap();
+        }
+    });
     for carrier in carriers {
         let mut host = Host::boot(plan.clone(), "/", (), Some(carrier), (256, 144)).unwrap();
         let (wake, woken) = mpsc::channel();
@@ -216,7 +223,8 @@ component App:
         host.settle().unwrap();
         host.frame().unwrap();
         assert_ne!(host.text("read").as_deref(), Some("failed"), "refused");
-        let (_, headers, mut stream) = receive_headers(&server);
+        let (path, headers, mut stream) = requests.recv_timeout(WAIT).unwrap();
+        assert_eq!(path, "/letters");
         for (name, value) in [
             ("authorization", "Bearer t"),
             ("x-key", "k"),

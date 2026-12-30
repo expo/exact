@@ -53,17 +53,27 @@ fn seeded_a_declared_read_loads_as_the_window_opens() {
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
         let (mut peer, _) = listener.accept().unwrap();
-        let first = BufReader::new(&peer).lines().next().unwrap().unwrap();
+        let mut lines = BufReader::new(&peer).lines().map(Result::unwrap);
+        let first = lines.next().unwrap();
+        let token = lines.take_while(|line| !line.is_empty()).find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("authorization")
+                .then(|| value.trim().to_owned())
+        });
         write!(
             peer,
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{POSTS}",
             POSTS.len()
         )
         .unwrap();
-        first
+        (first, token)
     });
     let (wake, woken) = mpsc::channel();
-    let plan = contract::compile(&FEED.replace(ORIGIN, &origin)).unwrap();
+    let source = FEED.replace(ORIGIN, &origin).replace(
+        "/posts/{kind}\"",
+        "/posts/{kind}\"\n  header \"Authorization\" \"Bearer t\"",
+    );
+    let plan = contract::compile(&source).unwrap();
     let mut app = Display::with_calls(plan, Preview, (360, 240), 96, move || {
         let _ = wake.send(());
     })
@@ -76,7 +86,9 @@ fn seeded_a_declared_read_loads_as_the_window_opens() {
         show(&mut app, Input::Tick);
     }
     assert!(app.host.find("b").is_some());
-    assert_eq!(server.join().unwrap(), "GET /posts/latest HTTP/1.1");
+    let (first, token) = server.join().unwrap();
+    assert_eq!(first, "GET /posts/latest HTTP/1.1");
+    assert_eq!(token.as_deref(), Some("Bearer t"));
 }
 
 #[test]

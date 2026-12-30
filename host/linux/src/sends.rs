@@ -102,13 +102,13 @@ fn valid(work: &Work<Capability>) -> bool {
     for (key, value) in &work.headers {
         let flag = if key.eq_ignore_ascii_case("accept") {
             &mut accept
-        } else if key.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER)
-            && !client
-            && loopback_client(&work.url, value)
-        {
+        } else if key.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
+            if client || !loopback_client(&work.url, value) {
+                return false;
+            }
             client = true;
             continue;
-        } else if work.method == "GET" && !key.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
+        } else if work.method == "GET" {
             continue;
         } else if key.eq_ignore_ascii_case("content-type") {
             &mut content

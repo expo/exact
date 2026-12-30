@@ -8,7 +8,7 @@ use exact_plan::{FetchesRow, Plan};
 
 pub const LOOPBACK_CLIENT_HEADER: &str = "X-Exact-Loopback-Client";
 
-pub const HEADERS_REPAIR: &str = "A `GET` sends custom headers without a secret or an `Accept` of its own. Other requests send none, except `X-Exact-Loopback-Client` to http://127.0.0.1 or http://[::1], with a value of up to 64 letters, digits, dots, hyphens or underscores.";
+pub const HEADERS_REPAIR: &str = "For a page GET, omit `Accept` and `{secret:…}`. Pass the token as a source argument. On POST and PATCH the only custom header is `X-Exact-Loopback-Client`. On every method it requires http://127.0.0.1 or http://[::1] and a fixed value of 1 to 64 letters, digits, dots, hyphens or underscores.";
 
 /// Whether `value` may name the app, in public, to the local service at `url`.
 pub fn loopback_client(url: &str, value: &str) -> bool {
@@ -38,12 +38,15 @@ pub fn asks_by_post(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a desktop window can send each header that `request` declares: the client
-/// identifier, and the content type of a JSON body. The compiler refuses a repeated header.
+/// Only an account fills a secret. For an ordinary GET the engine supplies Accept.
+/// A picture source can choose its own format (LLP 1162.003).
 pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
     plan.fetch_parts(request.headers).all(|(name, value)| {
         if name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
             loopback_client(plan.str(request.url), value)
+        } else if plan.str(request.method) == "GET" {
+            !value.contains("{secret:")
+                && (!name.eq_ignore_ascii_case("accept") || plan.answers_picture(request))
         } else {
             name.eq_ignore_ascii_case("content-type")
                 && value == "application/json"
@@ -52,24 +55,11 @@ pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
     })
 }
 
-/// Whether a desktop window can send the headers of a `GET`. Only an account fills a secret. The
-/// window writes the `Accept` of every reply but a picture (LLP 1162.003).
-pub fn get_headers(plan: &Plan, request: &FetchesRow) -> bool {
-    let picture = plan.answers_picture(request);
-    plan.fetch_parts(request.headers).all(|(name, value)| {
-        !value.contains("{secret:")
-            && (picture || !name.eq_ignore_ascii_case("accept"))
-            && (!name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER)
-                || loopback_client(plan.str(request.url), value))
-    })
-}
-
-/// Whether a resource sends headers of its own. A presenter can predate that.
+/// An older presenter can read a picture with headers but refuse a page that uses them.
 pub fn reads_with_headers(plan: &Plan) -> bool {
-    let own = |r: &FetchesRow| !plan.answers_picture(r) && !request_headers(plan, r);
     plan.fetches
         .iter()
-        .any(|r| plan.str(r.method) == "GET" && own(&r))
+        .any(|r| !r.headers.is_empty() && plan.str(r.method) == "GET" && !plan.answers_picture(&r))
 }
 
 /// The compiler expands path arguments. An argument must never select an authority.
@@ -200,10 +190,7 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         let headers = request_headers(plan, &read);
         let valid = match method {
             _ if message => true,
-            "GET" => {
-                body.is_empty()
-                    && (get_headers(plan, &read) || sends_headers(&app.streams, plan, &read))
-            }
+            "GET" => body.is_empty() && (headers || sends_headers(&app.streams, plan, &read)),
             "POST" | "PATCH" => matches!(body, "" | "json" | "graphql") && headers,
             _ => false,
         };
