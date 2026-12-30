@@ -281,7 +281,15 @@ iframe src=message sandbox="" title="Message" width="100%" frame-sizing="content
 
 Here `message` is text such as `data:text/html,<p>Hello</p>`. For a bound `src`, set `"web_previews": {"origin": "data:"}` in `app.json`, or add `"data:"` to `origins` beside your servers. A literal document needs no setting. A local document on the web requires `sandbox=""`. Use a hosted preview if it needs scripts.
 
-For a bound URL or a frame with `allow-same-origin`, declare the preview server in `app.json`, for example `"web_previews": {"origin": "http://localhost:4911"}`. For multiple servers, use `"web_previews": {"origins": ["http://localhost:4911", "http://localhost:4912"]}`. Publish again to change the list.
+To preview a page on the same site, use a path from the site root.
+
+```contract
+iframe src="/embed/card" sandbox="allow-scripts" title="Card preview"
+```
+
+A literal path works without a manifest setting. For a bound path, set `"web_previews": {"origin": "'self'"}` in `app.json`. If you already list preview servers, add `"'self'"` to `origins` for either kind of path. Omit `allow-same-origin` on every frame because the page's frame policy applies to all of them.
+
+For a bound server URL or a frame with `allow-same-origin`, declare the preview server in `app.json`, for example `"web_previews": {"origin": "http://localhost:4911"}`. For multiple servers, use `"web_previews": {"origins": ["http://localhost:4911", "http://localhost:4912"]}`. Publish again to change the list.
 
 Serve the editor on a different port. Use HTTPS in deployment. An HTTP preview that retains its origin also needs an HTTP editor.
 

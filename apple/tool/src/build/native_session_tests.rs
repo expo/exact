@@ -371,6 +371,37 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
 }
 
 #[test]
+fn clearing_a_reader_needs_the_command_drain_without_a_field() {
+    let plan = contract::compile(
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Read" user-select="text"
+      button "Clear" press=clear
+"#,
+    )
+    .unwrap();
+    let host = || {
+        Host::default()
+            .appearance()
+            .button()
+            .heading()
+            .native_hints()
+            .text_styles()
+    };
+    let missing = refusals(host(), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
+    let bindings = host().command_drain().emit(&plan).unwrap();
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|path| path.ends_with("ClearSelection.swift")));
+}
+
+#[test]
 fn reloading_a_document_needs_the_command_drain() {
     let plan = contract::compile(
         r#"component App:
