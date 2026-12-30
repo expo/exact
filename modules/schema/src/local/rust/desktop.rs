@@ -134,6 +134,7 @@ impl Library {
             .replace("ModuleBuild", &self.build.to_string())
             .replace("DecoderMark", &format!("{:?}", self.decoder_mark()));
         arguments.extend(["--cfg", "exact_desktop_images"].map(String::from));
+        arguments.extend(["--check-cfg", "cfg(exact_app_window)"].map(String::from));
         let mut sources = vec![
             ("api.rs", &*self.api),
             ("interface.rs", INTERFACE),
