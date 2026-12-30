@@ -626,8 +626,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .collect()
     }
 
-    /// Replace only the design/theme publication of the running plan while preserving all
-    /// live state, pending work, and mounted node identities. Refuses any structural change.
+    /// Apply a design edit in place, preserving state, pending work and mounted node identities.
     pub fn replace_design_plan(
         &mut self,
         plan: crate::PlanRef,
