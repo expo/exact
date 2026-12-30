@@ -275,6 +275,12 @@ fn macos_block_moves_link_only_for_a_plan_that_offers_or_names_one() {
         ),
         (
             r#" markup="markdown""#,
+            r#"setRangeText("draft", "bold")"#,
+            false,
+            false,
+        ),
+        (
+            r#" markup="markdown""#,
             r#"format("draft", "moveBlockUp")"#,
             true,
             true,
@@ -303,8 +309,9 @@ fn macos_block_moves_link_only_for_a_plan_that_offers_or_names_one() {
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains("struct TextReplacement {"));
         assert!(!swift.contains(".rangereplacement, record"));
-        let refuses = "func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }";
+        let refuses = "func formatMarkdown<T>(_: T, owner: UInt32?) -> Bool { false }";
         assert_eq!(swift.contains(refuses), !formats, "{command}{markup}");
+        assert_eq!(swift.contains("class WaitingFormats"), formats);
         assert_eq!(
             swift.contains("struct BlockMove"),
             moves,

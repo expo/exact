@@ -470,8 +470,7 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
         function windowRows(node,row){`);
       if (seed === 'old-comparison') return once(once(probe,
         'const next=windowRestore(windowLists.get(node),entry.key,y);', 'const originalY=y;const next=windowRestore(windowLists.get(node),entry.key,y);'),
-        'place(node,x,y);if(node.scrollLeft!==x||Math.abs(node.scrollTop-y)>=1)',
-        'place(node,x,y);if(node.scrollLeft!==x||Math.abs(node.scrollTop-originalY)>=1)');
+        'Math.abs(node.scrollTop-y)>=1', 'Math.abs(node.scrollTop-originalY)>=1');
       if (seed === 'finish-on-pixel') return once(probe,
         'if(next===undefined)waiting=true;else y=next;', 'y=next??y;');
       if (seed === 'ignore-wheel') return once(probe,

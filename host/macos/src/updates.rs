@@ -55,6 +55,9 @@ pub(crate) fn host_features(
 fn numbered_settings(selected: &super::SelectedPlan) -> String {
     use std::fmt::Write;
     let mut out = String::new();
+    for pref in &selected.split_preferences {
+        let _ = writeln!(out, "pane {pref:?}");
+    }
     for split in &selected.route_dividers {
         let _ = writeln!(out, "split {split:?}");
     }

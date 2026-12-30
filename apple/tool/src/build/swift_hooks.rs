@@ -256,7 +256,7 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
     use exact_core_plan::{ComponentCache, Mounts};
     use exact_plan::RegionKind;
     use exact_schema::NodeType;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     let scroll = |id| {
         matches!(
@@ -264,66 +264,84 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
             Some(NodeType::ScrollView | NodeType::List)
         )
     };
-    // The parent sees a single position for a conditional. Within one arm,
-    // each call that mounts the component's root has its own position.
-    let mut calls = BTreeMap::new();
+    let mut cache = ComponentCache::default();
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
+    let mut first = BTreeMap::new();
+    let mut positions = Vec::new();
+    let mut mark = |node: &exact_plan::NodesRow| {
+        if let (None, Some(arm)) = (node.parent, node.arm) {
+            positions.push((arm, node.order));
+        }
+    };
+    for (i, node) in plan.nodes.iter().enumerate() {
+        if !scroll(exact_plan::NodesId(i as u32)) {
+            continue;
+        }
+        mark(&node);
+        let mut found = false;
+        mounts.ancestors_until(node.parent, node.arm, None, |parent, order, direct| {
+            if scroll(parent) {
+                return true;
+            }
+            // A direct child has no intervening region to set its order.
+            let position = if direct && node.parent.is_some() {
+                node.order
+            } else {
+                order
+            };
+            if let Some(seen) = first.insert(parent, position) {
+                found |= seen != position;
+                return true;
+            }
+            // Layout-only views can disappear during placement.
+            let wrapper = plan.node(parent);
+            if NodeType::from_wire(wrapper.node_type) != Some(NodeType::View)
+                || selection::has_prop(plan, &wrapper, PropId::NavigationKey)
+            {
+                return true;
+            }
+            mark(&wrapper);
+            false
+        });
+        if found {
+            return true;
+        }
+    }
+    if positions.is_empty() {
+        return false;
+    }
+    // Two calls in one branch share its outer position. Keep their order
+    // within the branch and count alternatives at the same position once.
+    let mut calls = BTreeMap::<_, Vec<_>>::new();
     for site in &plan.component_uses {
         if let (None, Some(arm)) = (site.parent, site.arm) {
             calls
                 .entry(plan.component_def(site.def).arm)
-                .or_insert_with(Vec::new)
+                .or_default()
                 .push((arm, site.order));
         }
     }
-    let mut first = BTreeMap::new();
-    let mut pending = Vec::new();
-    let mut found = false;
-    let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-    // Placement skips layout-only views. Count their positions too, up to
-    // the enclosing scroll or the controller that owns a navigation entry.
-    let mut panes = BTreeSet::new();
-    for (i, node) in plan.nodes.iter().enumerate() {
-        let id = exact_plan::NodesId(i as u32);
-        if scroll(id) {
-            panes.insert(id);
-            mounts.ancestors_until(node.parent, node.arm, None, |parent, _, _| {
-                let wrapper = plan.node(parent);
-                NodeType::from_wire(wrapper.node_type) != Some(NodeType::View)
-                    || selection::has_prop(plan, &wrapper, PropId::NavigationKey)
-                    || !panes.insert(parent)
-            });
+    let mut occupied = BTreeMap::new();
+    while let Some((arm, order)) = positions.pop() {
+        let region = plan.region(plan.arm(arm).region);
+        let previous = occupied.insert(arm, order);
+        if previous == Some(order) {
+            continue;
+        }
+        if region.kind == RegionKind::Each || previous.is_some() {
+            let parents = mounts.ancestors_until(None, Some(arm), None, |_, _, _| true);
+            if parents.into_iter().any(|id| !scroll(id)) {
+                return true;
+            }
+        } else if region.parent.is_none() {
+            if let Some(outer) = region.arm {
+                positions.push((outer, region.order));
+            } else if let Some(uses) = calls.remove(&arm) {
+                positions.extend(uses);
+            }
         }
     }
-    mounts.visit_child_sites(|child, parent, order| {
-        if found || !panes.contains(&child) || scroll(parent) {
-            return;
-        }
-        found = *first.entry((parent, None)).or_insert(order) != order;
-        let node = plan.node(child);
-        if let (None, Some(arm)) = (node.parent, node.arm) {
-            pending.push((arm, node.order));
-        }
-        while let Some((arm, position)) = pending.pop() {
-            if let Some(before) = first.insert((parent, Some(arm)), position) {
-                found |= before != position;
-                continue;
-            }
-            let region = plan.region(plan.arm(arm).region);
-            found |= region.kind == RegionKind::Each;
-            if found {
-                break;
-            }
-            if region.parent.is_none() {
-                if let Some(outer) = region.arm {
-                    pending.push((outer, region.order));
-                } else if let Some(sites) = calls.get(&arm) {
-                    pending.extend_from_slice(sites);
-                }
-            }
-        }
-    });
-    found
+    false
 }
 
 pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
@@ -466,6 +484,7 @@ pub(super) struct SwiftHooks {
     pub language_checks: bool,
     pub selected_run_checks: bool,
     pub measured_checks: bool,
+    pub format_checks: bool,
     /// A label can own the selection of its paragraph.
     pub selected_labels: bool,
     pub vertical_input: bool,
@@ -831,6 +850,7 @@ impl SwiftHooks {
             language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
             measured_checks, "measured", "MeasuredChecks";
+            format_checks, "formats", "FormatProbe";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
