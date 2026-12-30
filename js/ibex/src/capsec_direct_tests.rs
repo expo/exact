@@ -706,6 +706,10 @@ fn enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_d
         name: "Item".into(),
         columns: vec![col("x", TableScalar::F64)],
     };
+    let note_schema = TableSchema {
+        name: "Note".into(),
+        columns: vec![col("text", TableScalar::Str)],
+    };
     let take_one = DirectFunction {
         name: "takeOne".into(),
         params: vec![DirectParam::Table(item_schema.clone()), DirectParam::Number],
@@ -724,7 +728,7 @@ fn enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_d
         0
     }
     let trailer = DirectTrailer {
-        tables: vec![item_schema],
+        tables: vec![item_schema, note_schema],
         functions: vec![take_one.clone()],
     };
     let lib = make_library(vec![(
@@ -772,7 +776,14 @@ function run() {
   let extraArgOk = false;
   try { takeOne(table.Item([{ x: 1 }]), 2, 999); } catch (e) { extraArgOk = /expects 2 arguments, got 3/.test(String(e)); }
 
-  return JSON.stringify({ nonArrOk, oversizedOk, hits, fromGetter, fromHole, extraArgOk });
+  // 1.6: string pool exceeding 16 MiB throws RangeError (not TypeError).
+  const big = "x".repeat(1024 * 1024);
+  const bigRows = [];
+  for (let i = 0; i < 17; i++) bigRows.push({ text: big });
+  let strBudgetRange = false;
+  try { table.Note(bigRows); } catch (e) { strBudgetRange = e instanceof RangeError; }
+
+  return JSON.stringify({ nonArrOk, oversizedOk, hits, fromGetter, fromHole, extraArgOk, strBudgetRange });
 }
 "#;
     let ibc = compile_direct_ibc(js, &trailer);
@@ -792,7 +803,7 @@ function run() {
     let val = Value::from_bytes(&bytes).unwrap();
     assert_eq!(
         val.as_str().unwrap(),
-        r#"{"nonArrOk":true,"oversizedOk":true,"hits":0,"fromGetter":7,"fromHole":9,"extraArgOk":true}"#
+        r#"{"nonArrOk":true,"oversizedOk":true,"hits":0,"fromGetter":7,"fromHole":9,"extraArgOk":true,"strBudgetRange":true}"#
     );
 
     // 3.3: HTTP transport installed without direct libraries still triggers refuse_unbound_direct.

@@ -23,6 +23,7 @@ const MAX_ESM_BYTES: usize = 256 * 1024;
 
 const FORBIDDEN_GLOBALS: &[&str] = &[
     "__exactNativeCall",
+    "__exactDirect",
     "Date",
     "localStorage",
     "sessionStorage",
@@ -194,30 +195,6 @@ pub(crate) struct DirectLink<'a> {
 /// Link native ESM imports by module index. Hashing the linked group allows
 /// shared and cyclic imports to retain their ordinary browser module identity.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare(
-    root: &Path,
-    entry: &Path,
-    entry_bytes: Vec<u8>,
-    required_exports: &[String],
-    client: Option<Client>,
-    plan: &exact_plan::Plan,
-    resolve: &mut crate::ResolveInput,
-    private: Option<&mut PrivateMaps>,
-) -> Result<(Inputs, AppModule), Refused> {
-    prepare_with_direct(
-        root,
-        entry,
-        entry_bytes,
-        required_exports,
-        client,
-        plan,
-        resolve,
-        private,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_with_direct(
     root: &Path,
     entry: &Path,
@@ -229,7 +206,8 @@ pub(crate) fn prepare_with_direct(
     private: Option<&mut PrivateMaps>,
     direct: Option<DirectLink<'_>>,
 ) -> Result<(Inputs, AppModule), Refused> {
-    const DIRECT_SENTINEL: &str = "__EXACT_DIRECT_MODULE__";
+    // 31 bytes matches `"./exact-direct.<12hex>.mjs"` so non-bundled column offsets stay aligned.
+    const DIRECT_SENTINEL: &str = "./__exact_direct_module_spec__!";
     let mut files = vec![entry.to_owned()];
     let mut indices = BTreeMap::from([(entry.to_owned(), 0usize)]);
     let mut entry_bytes = Some(entry_bytes);
@@ -393,9 +371,7 @@ pub(crate) fn prepare_with_direct(
         let bridge_idx = modules.len();
         let bridge_rel = format!("./m{bridge_idx}.mjs");
         for (js, _) in &mut modules {
-            if js.contains(DIRECT_SENTINEL) {
-                *js = js.replace(DIRECT_SENTINEL, &bridge_rel);
-            }
+            replace_import_specifier(js, DIRECT_SENTINEL, &bridge_rel);
         }
         let mut bridge = String::new();
         for name in &direct_fns {
@@ -404,28 +380,16 @@ pub(crate) fn prepare_with_direct(
         if direct_table {
             bridge.push_str("export const table=__exactDirect.table;\n");
         }
-        modules.push((bridge, BTreeSet::new()));
         if let Some(maps) = &mut maps {
-            maps.push(MapWriter::default().finish("__exact_direct_bridge.mjs"));
+            let mut w = MapWriter::default();
+            w.copy(&bridge);
+            maps.push(w.finish("__exact_direct_bridge.mjs"));
         }
+        modules.push((bridge, BTreeSet::new()));
     }
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
-        let mut contract_dts = contract::typescript(plan)?;
-        if let Some(surface) = direct_surface.filter(|_| has_direct_imports) {
-            if !surface.functions.is_empty() {
-                contract_dts.push('\n');
-                contract_dts.push_str(&exact_js_ts_build::direct::render_app_dts(
-                    &surface.functions,
-                ));
-            }
-            if !surface.tables.is_empty() {
-                contract_dts.push('\n');
-                contract_dts.push_str(&exact_js_ts_build::direct::render_table_dts(
-                    &surface.tables,
-                ));
-            }
-        }
+        let contract_dts = contract::typescript(plan)?;
         let req = BuildRequest {
             app_dir: root,
             entry_file: super::MODULE,
@@ -440,7 +404,13 @@ pub(crate) fn prepare_with_direct(
             .map(|(js, _)| js.as_str())
             .collect::<Vec<_>>();
         let tools = super::types::required(root)?;
-        let bundle = bundle_local_esm(&tools, &req, &linked, maps.as_mut())?;
+        let bundle = bundle_local_esm(
+            &tools,
+            &req,
+            &linked,
+            maps.as_mut(),
+            direct_surface.filter(|_| has_direct_imports),
+        )?;
         modules.truncate(1);
         modules[0].0 = bundle;
     } else if account || client.is_some() {
@@ -477,11 +447,12 @@ pub(crate) fn prepare_with_direct(
         };
         if bundled_with_direct {
             modules[0].0 = format!("import * as __exactDirect from {rel:?};\n{}", modules[0].0);
+            if let Some(maps) = &mut maps {
+                maps[0].mappings.insert(0, ';');
+            }
         } else {
             for (js, _) in &mut modules {
-                if js.contains(DIRECT_SENTINEL) {
-                    *js = js.replace(DIRECT_SENTINEL, &rel);
-                }
+                replace_import_specifier(js, DIRECT_SENTINEL, &rel);
             }
         }
         for path in extra.keys() {
@@ -535,6 +506,32 @@ pub(crate) fn prepare_with_direct(
             ..AppModule::default()
         },
     ))
+}
+
+/// Replace only exact top-level `import ... from "<from>"` specifier spans, never user strings or
+/// comments.
+fn replace_import_specifier(js: &mut String, from: &str, to: &str) {
+    if !js.contains(from) {
+        return;
+    }
+    let alloc = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&alloc, js, SourceType::mjs()).parse();
+    let mut spans: Vec<Span> = parsed
+        .program
+        .body
+        .iter()
+        .filter_map(|stmt| match stmt {
+            ast::Statement::ImportDeclaration(imp) if imp.source.value.as_str() == Some(from) => {
+                Some(imp.source.span)
+            }
+            _ => None,
+        })
+        .collect();
+    spans.sort_by_key(|s| std::cmp::Reverse(s.start));
+    let replacement = quote(to);
+    for span in spans {
+        js.replace_range(span.start as usize..span.end as usize, &replacement);
+    }
 }
 
 fn transpile_and_admit(

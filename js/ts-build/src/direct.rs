@@ -156,7 +156,7 @@ fn ts_row_type(schema: &TableSchema) -> String {
                 TableScalar::F64 => "number".into(),
                 TableScalar::Bool => "boolean".into(),
                 TableScalar::Str => "string".into(),
-                TableScalar::Unit | TableScalar::I64 | TableScalar::U32 => "number".into(),
+                _ => "never".into(),
             }
         };
         if col.nullable {

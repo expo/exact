@@ -171,13 +171,6 @@ fn resolve_contract_use(parent: &Path, spec: &str) -> Option<PathBuf> {
     None
 }
 
-#[cfg(test)]
-fn parse_contract_tables(contract_text: &str) -> Result<Vec<TableSchema>, String> {
-    let file = contract_syntax::parse(contract_text)
-        .map_err(|e| format!("app.contract: {}", e.message))?;
-    Ok(classify_shapes(&file.shapes)?.tables)
-}
-
 fn classify_shapes(shapes: &[ShapeDecl]) -> Result<ContractShapes, String> {
     let mut out = ContractShapes::default();
     for shape in shapes {
@@ -295,15 +288,28 @@ fn sig_err(name: &str, detail: &str) -> String {
     format!("Direct function `{name}` {detail}")
 }
 
-#[cfg(test)]
-fn inspect_sources(tables: &[TableSchema], rs_text: &str) -> Result<AppDirectSurface, String> {
-    inspect_sources_with_shapes(
-        &ContractShapes {
-            tables: tables.to_vec(),
-            unit_fields: BTreeMap::new(),
-        },
-        rs_text,
-    )
+fn check_reserved_extern_crates(items: &[syn::Item]) -> Result<(), String> {
+    const RESERVED: &[&str] = &["exact_types", "exact_app", "core", "std"];
+    for item in items {
+        match item {
+            syn::Item::ExternCrate(ec) => {
+                let bound = ec.rename.as_ref().map_or(&ec.ident, |(_, id)| id);
+                let name = bound.to_string();
+                if RESERVED.contains(&name.as_str()) {
+                    return Err(format!(
+                        "app.rs cannot alias `{name}` with `extern crate`; the generated direct-call glue uses that name."
+                    ));
+                }
+            }
+            syn::Item::Mod(m) => {
+                if let Some((_, nested)) = &m.content {
+                    check_reserved_extern_crates(nested)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn inspect_sources_with_shapes(
@@ -318,6 +324,7 @@ fn inspect_sources_with_shapes(
         });
     }
     let parsed = syn::parse_file(rs_text).map_err(|e| format!("app.rs: {e}"))?;
+    check_reserved_extern_crates(&parsed.items)?;
     let fns: BTreeMap<_, _> = parsed
         .items
         .iter()
@@ -809,9 +816,9 @@ fn best(orders: Rows<'_, Order>, min_price: f64, tag: &str) -> Result<Best, i32>
 }
 fn check(flag: bool) -> bool { flag }
 "#;
-        let tables = parse_contract_tables(CONTRACT).unwrap();
-        assert_eq!(tables.len(), 2);
-        let surface = inspect_sources(&tables, both).unwrap();
+        let shapes = classify_shapes(&contract_syntax::parse(CONTRACT).unwrap().shapes).unwrap();
+        assert_eq!(shapes.tables.len(), 2);
+        let surface = inspect_sources_with_shapes(&shapes, both).unwrap();
         assert_eq!(surface.functions.len(), 2);
         assert_eq!(surface.fallible, vec![true, false]);
         assert_eq!(
@@ -828,15 +835,28 @@ fn check(flag: bool) -> bool { flag }
 
     #[test]
     fn refuses_non_flat_return_and_missing_fn() {
-        let tables = parse_contract_tables(CONTRACT).unwrap();
+        let shapes = classify_shapes(&contract_syntax::parse(CONTRACT).unwrap().shapes).unwrap();
         let bad_ret = "exact_app::export!(direct: bad);\nfn bad() -> Order { unreachable!() }\n";
-        assert!(inspect_sources(&tables, bad_ret)
+        assert!(inspect_sources_with_shapes(&shapes, bad_ret)
             .unwrap_err()
             .contains("non-optional numbers and booleans"));
         assert!(
-            inspect_sources(&tables, "exact_app::export!(direct: missing);")
+            inspect_sources_with_shapes(&shapes, "exact_app::export!(direct: missing);")
                 .unwrap_err()
                 .contains("defines no `fn missing(...)`")
+        );
+        // 1.1: `extern crate` shadowing any name used by generated glue is refused with one sentence.
+        let sneaky = "extern crate self as exact_types;\nexact_app::export!(direct: ok);\nfn ok() -> f64 { 1.0 }\n";
+        let err = inspect_sources_with_shapes(&shapes, sneaky).unwrap_err();
+        assert!(
+            err.contains("exact_types") && err.contains("extern crate"),
+            "{err}"
+        );
+        let nested = "mod m { extern crate self as core; }\nexact_app::export!(direct: ok);\nfn ok() -> f64 { 1.0 }\n";
+        let err = inspect_sources_with_shapes(&shapes, nested).unwrap_err();
+        assert!(
+            err.contains("core") && err.contains("extern crate"),
+            "{err}"
         );
     }
 

@@ -1989,6 +1989,7 @@ dependencies = [
  "exact-engine-slice",
  "exact-grants",
  "exact-image-api",
+ "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",

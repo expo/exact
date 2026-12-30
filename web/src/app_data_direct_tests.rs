@@ -190,12 +190,43 @@ let proxyErr = false;
 try {{ bound(spy, 10); }} catch (e) {{ proxyErr = /live table handle/.test(e.message); }}
 if (!crossErr || !proxyErr || proxySaw !== 0) throw new Error('handle isolation failed: ' + [crossErr, proxyErr, proxySaw]);
 
+// 1.2: Proxy mutating length 2 -> 1 uses the single snapshotted length, fractional length throws
+// RangeError, and oversized string pool fails in Pass 1 with RangeError.
+let lenCalls = 0;
+const shifting = new Proxy([{{ price: 1, quantity: 1, active: true, name: 'a' }}, {{ price: 2, quantity: 1, active: true, name: 'b' }}], {{
+  get(t, k, r) {{ return k === 'length' ? (++lenCalls === 1 ? 2 : 1) : Reflect.get(t, k, r); }},
+}});
+const shifted = d2.makeTable(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), cols, shifting);
+if (lenCalls !== 1 || shifted.length !== 2 || shifted.get(1).name !== 'b') {{
+  throw new Error('length read more than once: ' + [lenCalls, shifted.length]);
+}}
+const frac = new Proxy([], {{ get(t, k, r) {{ return k === 'length' ? 0.5 : Reflect.get(t, k, r); }} }});
+let fracRange = false;
+try {{ d2.makeTable(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), cols, frac); }} catch (e) {{ fracRange = e instanceof RangeError; }}
+const bigStr = 'x'.repeat(1024 * 1024);
+let strRange = false;
+try {{
+  d2.makeTable(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), cols, Array.from({{ length: 17 }}, () => ({{ price: 1, quantity: 1, active: true, name: bigStr }})));
+}} catch (e) {{ strRange = e instanceof RangeError; }}
+if (!fracRange || !strRange) throw new Error('expected RangeError: ' + [fracRange, strRange]);
+
+// 1.4: bind() after a Wasm trap reopens the instance instead of crashing on null.exports.
+const boomBound = d2.bind('boom', [], 'N');
+let trapped2 = false;
+try {{ boomBound(); }} catch (e) {{ trapped2 = /trapped/.test(e.message); }}
+const rebound = d2.bind('best', [['T', Number(m[1]), Number(m[2])], ['N']], {{ size: 16, fields: [['total', 'N', 0], ['matched', 'N', 8]] }});
+const freshAfterTrap = d2.makeTable(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), cols, [{{ price: 15, quantity: 2, active: true, name: 'ok' }}]);
+const resAfterTrap = rebound(freshAfterTrap, 10);
+if (!trapped2 || resAfterTrap.total !== 30 || resAfterTrap.matched !== 1) {{
+  throw new Error('post-trap bind failed: ' + JSON.stringify({{ trapped2, resAfterTrap }}));
+}}
+
 // Grow Wasm memory to detach old ArrayBuffer and verify calls still succeed.
 const oldBuf = d2.memory.buffer;
 d2.memory.grow(4);
 if (oldBuf.byteLength !== 0) throw new Error('expected old buffer to detach on memory.grow');
-const after = bound(t2, 10);
-if (after.total !== 25 || after.matched !== 1) throw new Error('unexpected after grow: ' + JSON.stringify(after));
+const after = bound(freshAfterTrap, 10);
+if (after.total !== 30 || after.matched !== 1) throw new Error('unexpected after grow: ' + JSON.stringify(after));
 d2.close();
 d3.close();
 console.log('WEB_DIRECT_OK');
@@ -277,6 +308,46 @@ fn sum(rows: Rows<'_, Order>) -> f64 { rows.iter().map(|r| r.price()).sum() }
     let msg = first_message(&built.findings);
     assert!(msg.contains("top-level"), "{msg}");
 
+    // 2.7: top-level table.Order(Array.from(...)) is refused (literal array only at top level).
+    let t2b = tempfile::tempdir().unwrap();
+    let app2b = t2b.path().join("app");
+    write_app(
+        &app2b,
+        SIMPLE_MANIFEST,
+        contract,
+        Some(rs_with_direct),
+        Some("import { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nconst bad = table.Order(Array.from({ length: 1 }, () => ({ price: 1 })));\nexport function score() { return sum(bad); }\n"),
+    );
+    let built = crate::build(&Build {
+        app: app2b,
+        out: t2b.path().join("out"),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Findings, "{built:?}");
+    let msg = first_message(&built.findings);
+    assert!(msg.contains("literal array"), "{msg}");
+
+    // 2.5: referencing `__exactDirect` is forbidden by FORBIDDEN_GLOBALS.
+    let t2c = tempfile::tempdir().unwrap();
+    let app2c = t2c.path().join("app");
+    write_app(
+        &app2c,
+        SIMPLE_MANIFEST,
+        contract,
+        Some(rs_with_direct),
+        Some("import { sum } from \"exact:app\";\nexport function score() { return (__exactDirect as any).sum() + sum.length; }\n"),
+    );
+    let built = crate::build(&Build {
+        app: app2c,
+        out: t2c.path().join("out"),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Findings, "{built:?}");
+    let msg = first_message(&built.findings);
+    assert!(msg.contains("__exactDirect"), "{msg}");
+
     // 6.4: build-time route reading ts_source importing exact:app refused.
     let t3 = tempfile::tempdir().unwrap();
     let app3 = t3.path().join("app");
@@ -347,5 +418,111 @@ component App:
     assert!(
         app_js.starts_with("import * as __exactDirect from \"./exact-direct."),
         "{app_js}"
+    );
+    // 2.5: private source map for bundled direct output prepends ';' for the injected import line.
+    let private_map = fs::read_to_string(out4.join(".private/app-maps.json"));
+    if let Ok(text) = private_map {
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let entry = json.as_object().unwrap().values().next().unwrap();
+        let mappings = entry["map"]["mappings"].as_str().unwrap();
+        assert!(
+            mappings.starts_with(';'),
+            "expected leading ';' in {mappings}"
+        );
+    }
+
+    // 2.4 & 2.5: local/ package + exact:app + exact:table compiles cleanly through bundle_local_esm
+    // with separate ambient .d.ts files, and user string containing sentinel is untouched.
+    let t5 = tempfile::tempdir().unwrap();
+    let app5 = t5.path().join("app");
+    fs::create_dir_all(app5.join("modules/one/web")).unwrap();
+    fs::write(
+        app5.join("modules/one/web/index.mjs"),
+        "export async function ping() { return 1; }\n",
+    )
+    .unwrap();
+    fs::write(
+        app5.join("modules/one/module.contract"),
+        "module:\n  async ping() -> number\n",
+    )
+    .unwrap();
+    let local_manifest =
+        r#"{"app":{"id":"example.localdirect","name":"LocalDirect"},"packages":["local/one"]}"#;
+    let local_contract = r#"
+type Order = { price: number }
+component App:
+  resource n = score() as shape number
+  view:
+    text `${n}`
+"#;
+    write_app(
+        &app5,
+        local_manifest,
+        local_contract,
+        Some(rs_with_direct),
+        Some("import { ping } from \"local/one\";\nimport { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nexport async function score(): Promise<number> {\n  const tag = \"./__exact_direct_module_spec__!\";\n  return tag.length + (await ping()) + sum(table.Order([{ price: 5 }]));\n}\n"),
+    );
+    let out5 = t5.path().join("out");
+    let built = crate::build(&Build {
+        app: app5,
+        out: out5.clone(),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Pass, "{built:?}");
+    let app5_mjs = fs::read_dir(out5.join("assets"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let n = p.file_name().unwrap().to_str().unwrap();
+            n.starts_with("app.") && n.ends_with(".mjs")
+        })
+        .unwrap();
+    let app5_js = fs::read_to_string(&app5_mjs).unwrap();
+    assert!(
+        app5_js.starts_with("import * as __exactDirect from \"./exact-direct."),
+        "{app5_js}"
+    );
+    assert!(
+        app5_js.contains("./__exact_direct_module_spec__!"),
+        "user string literal must not be corrupted by specifier replacement: {app5_js}"
+    );
+    // 2.5: private source map for bundled direct output prepends ';' for the injected import line.
+    let root5 = t5.path().join("app").canonicalize().unwrap();
+    let plan5 = contract::compile_path(&root5.join("app.contract")).unwrap();
+    let direct5 = exact_library_build::direct::inspect(&root5).unwrap();
+    let surface5 = exact_js_ts_build::direct::DirectSurface {
+        tables: direct5.tables,
+        functions: direct5.functions,
+    };
+    let mut private_maps = crate::app_data::esm::PrivateMaps::default();
+    let (_, mod5) = crate::app_data::esm::prepare_with_direct(
+        &root5,
+        &root5.join("app.ts"),
+        fs::read(root5.join("app.ts")).unwrap(),
+        &["score".into()],
+        None,
+        &plan5,
+        &mut |p| p.canonicalize(),
+        Some(&mut private_maps),
+        Some(crate::app_data::esm::DirectLink {
+            surface: &surface5,
+            build: Box::new(|_, _| {
+                Ok((
+                    "exact-direct.0123456789ab.mjs".into(),
+                    std::collections::BTreeMap::new(),
+                    "assets/app.0123456789ab.wasm".into(),
+                ))
+            }),
+        }),
+    )
+    .unwrap();
+    let mappings = private_maps[&mod5.asset_path]["map"]["mappings"]
+        .as_str()
+        .unwrap();
+    // Two leading ';': line 1 is `import * as __exactDirect`, line 2 is `export function bind(...)`.
+    assert!(
+        mappings.starts_with(";;"),
+        "expected two leading ';' for direct import + bind wrapper in {mappings}"
     );
 }

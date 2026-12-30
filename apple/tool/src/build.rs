@@ -130,8 +130,9 @@ fn build_at(
     let app_code_present = !shared_host && app_code::file(app_dir).is_some();
     let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
-    let app_direct =
-        resident_live || app_code_present && ibex_carrier && app_direct(app_bytecode.as_deref());
+    let app_direct = resident_live
+        || (development && app_code_present && ibex_carrier)
+        || app_code_present && ibex_carrier && app_direct(app_bytecode.as_deref());
     let app_http = live
         || ibex_carrier && app_http(app_bytecode.as_deref())
         || app_code_present && app_code::sends(&manifest.json);

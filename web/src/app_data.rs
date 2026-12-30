@@ -249,8 +249,8 @@ pub(crate) fn specialize(
         }
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-    let (inputs, module) = esm::prepare(
-        app, &path, bytes, &names, client, compiled, resolve, private,
+    let (inputs, module) = esm::prepare_with_direct(
+        app, &path, bytes, &names, client, compiled, resolve, private, None,
     )
     .map_err(|refused| refused.report(|reason| ineligible(&reason)))?;
     Ok(Some(Input::TypeScript(inputs, module)))
@@ -410,7 +410,7 @@ fn specialize_app_code(
 
     if rust_sources.is_empty() && (!has_direct || !ts_uses_direct) {
         let (ts_path, ts_bytes) = ts_entry.expect("app.ts owns all sources");
-        let (ts_inputs, ts_module) = esm::prepare(
+        let (ts_inputs, ts_module) = esm::prepare_with_direct(
             app,
             &ts_path,
             ts_bytes,
@@ -419,6 +419,7 @@ fn specialize_app_code(
             compiled,
             resolve,
             private,
+            None,
         )
         .map_err(|refused| refused.report(|why| refuse(diagnostic::INPUT, why, "Check app.ts")))?;
         return Ok(Some(Input::AppCode {

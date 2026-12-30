@@ -12,13 +12,12 @@ mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
 pub use native::{
-    actor_product, native_product, native_product_with_map, stateless_product,
-    stateless_product_with_direct,
+    actor_product, native_product, native_product_with_map, stateless_product_with_direct,
 };
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
-pub use collected::{check_collected, check_collected_with_direct};
+pub use collected::check_collected_with_direct;
 pub use define::{define_args, PublicEnv};
 use exact_js_admit::secrets;
 /// The names the account door keeps, which `exact:secrets` cannot take, and the refusal of a

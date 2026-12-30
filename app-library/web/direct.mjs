@@ -14,6 +14,9 @@ const DIRECT_SCRATCH_CAP = 256;
 function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
   if (!Array.isArray(rows)) throw new TypeError('expected an array of rows');
   const n = rows.length;
+  if (!Number.isInteger(n) || n < 0) {
+    throw new RangeError('table length must be a non-negative integer');
+  }
   const cLen = cols.length;
   const rowsOff = 64 + n * 24;
   const poolOff = rowsOff + n * stride;
@@ -63,11 +66,20 @@ function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
           }
         }
         if (isAscii) {
+          if (align8(poolOff + poolLen + v.length) > LIMIT_BYTES) {
+            throw new RangeError('table exceeds 16 MiB limit');
+          }
           vals[rowBase + c] = v;
           poolLen += v.length;
         } else {
           ascii = 0;
+          if (align8(poolOff + poolLen + v.length) > LIMIT_BYTES) {
+            throw new RangeError('table exceeds 16 MiB limit');
+          }
           const u = UTF8_ENCODE.encode(v);
+          if (align8(poolOff + poolLen + u.byteLength) > LIMIT_BYTES) {
+            throw new RangeError('table exceeds 16 MiB limit');
+          }
           vals[rowBase + c] = u;
           poolLen += u.byteLength;
         }
@@ -87,64 +99,59 @@ function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
   }
 
   // Pass 2: allocate and copy purely from the snapshotted JS primitives / Uint8Arrays.
-  const { buf, ptr, finish, abort } = alloc(total);
-  try {
-    const out = new Uint8Array(buf, ptr, total);
-    out.fill(0);
-    const dv = new DataView(buf, ptr, total);
-    dv.setUint32(0, 0x4c534249, true);
-    dv.setUint32(4, 1, true);
-    dv.setUint32(8, sLo, true);
-    dv.setUint32(12, sHi, true);
-    dv.setUint32(16, 1, true);
-    dv.setUint32(24, n, true);
-    dv.setUint32(28, stride, true);
-    dv.setUint32(32, ascii | (hasNull ? 4 : 0), true);
-    dv.setUint32(36, 64, true);
-    dv.setUint32(40, rowsOff, true);
-    dv.setUint32(44, poolOff, true);
-    dv.setUint32(48, poolLen, true);
-    dv.setUint32(56, total, true);
-    let pAt = 0;
-    for (let r = 0; r < n; r++) {
-      dv.setUint32(64 + r * 24 + 8, 1, true);
-      const base = rowsOff + r * stride;
-      const rowBase = r * cLen;
-      if (hasNull) {
-        dv.setUint32(base, nLoArr[r], true);
-        dv.setUint32(base + 4, nHiArr[r], true);
-      }
-      for (let c = 0; c < cLen; c++) {
-        const v = vals[rowBase + c];
-        if (v === null) continue;
-        const [, kind, , off] = cols[c];
-        if (kind === 1) {
-          dv.setFloat64(base + off, v, true);
-        } else if (kind === 4) {
-          dv.setUint32(base + off, v ? 1 : 0, true);
-        } else if (kind === 5) {
-          if (typeof v === 'string') {
-            const len = v.length;
-            dv.setUint32(base + off, pAt, true);
-            dv.setUint32(base + off + 4, len, true);
-            const dst = poolOff + pAt;
-            for (let k = 0; k < len; k++) out[dst + k] = v.charCodeAt(k);
-            pAt += len;
-          } else {
-            const len = v.byteLength;
-            dv.setUint32(base + off, pAt, true);
-            dv.setUint32(base + off + 4, len, true);
-            out.set(v, poolOff + pAt);
-            pAt += len;
-          }
+  const { buf, ptr, finish } = alloc(total, n);
+  const out = new Uint8Array(buf, ptr, total);
+  out.fill(0);
+  const dv = new DataView(buf, ptr, total);
+  dv.setUint32(0, 0x4c534249, true);
+  dv.setUint32(4, 1, true);
+  dv.setUint32(8, sLo, true);
+  dv.setUint32(12, sHi, true);
+  dv.setUint32(16, 1, true);
+  dv.setUint32(24, n, true);
+  dv.setUint32(28, stride, true);
+  dv.setUint32(32, ascii | (hasNull ? 4 : 0), true);
+  dv.setUint32(36, 64, true);
+  dv.setUint32(40, rowsOff, true);
+  dv.setUint32(44, poolOff, true);
+  dv.setUint32(48, poolLen, true);
+  dv.setUint32(56, total, true);
+  let pAt = 0;
+  for (let r = 0; r < n; r++) {
+    dv.setUint32(64 + r * 24 + 8, 1, true);
+    const base = rowsOff + r * stride;
+    const rowBase = r * cLen;
+    if (hasNull) {
+      dv.setUint32(base, nLoArr[r], true);
+      dv.setUint32(base + 4, nHiArr[r], true);
+    }
+    for (let c = 0; c < cLen; c++) {
+      const v = vals[rowBase + c];
+      if (v === null) continue;
+      const [, kind, , off] = cols[c];
+      if (kind === 1) {
+        dv.setFloat64(base + off, v, true);
+      } else if (kind === 4) {
+        dv.setUint32(base + off, v ? 1 : 0, true);
+      } else if (kind === 5) {
+        if (typeof v === 'string') {
+          const len = v.length;
+          dv.setUint32(base + off, pAt, true);
+          dv.setUint32(base + off + 4, len, true);
+          const dst = poolOff + pAt;
+          for (let k = 0; k < len; k++) out[dst + k] = v.charCodeAt(k);
+          pAt += len;
+        } else {
+          const len = v.byteLength;
+          dv.setUint32(base + off, pAt, true);
+          dv.setUint32(base + off + 4, len, true);
+          out.set(v, poolOff + pAt);
+          pAt += len;
         }
       }
     }
-    return finish();
-  } catch (err) {
-    abort?.();
-    throw err;
   }
+  return finish();
 }
 
 function readIbslRow(buf, ptr, len, stride, hasNull, cols, index) {
@@ -279,7 +286,13 @@ export function openDirect(module, imports = []) {
 
   const registry = typeof FinalizationRegistry === 'function'
     ? new FinalizationRegistry(({ ptr, len, g }) => {
-      if (!closed && instance !== null && g === gen) exactFree(ptr, len);
+      if (!closed && instance !== null && g === gen) {
+        try {
+          exactFree(ptr, len);
+        } catch {
+          resetAfterTrap();
+        }
+      }
     })
     : null;
 
@@ -291,9 +304,8 @@ export function openDirect(module, imports = []) {
 
     makeTable(sLo, sHi, stride, hasNull, cols, rows) {
       if (closed) throw new Error('the library closed');
-      const n = Array.isArray(rows) ? rows.length : 0;
       const colsCopy = cols.map((c) => c.slice());
-      return writeIbsl(rows, sLo, sHi, stride, hasNull, colsCopy, (total) => {
+      return writeIbsl(rows, sLo, sHi, stride, hasNull, colsCopy, (total, n) => {
         ensureInstance();
         let ptr;
         try {
@@ -310,9 +322,6 @@ export function openDirect(module, imports = []) {
         return {
           buf,
           ptr,
-          abort: () => {
-            if (!closed && instance !== null && g === gen) exactFree(ptr, total);
-          },
           finish: () => {
             const handle = Object.freeze({
               length: n,
@@ -344,7 +353,7 @@ export function openDirect(module, imports = []) {
 
     bind(name, params, ret) {
       const fnSym = `exact_function_${name}`;
-      if (typeof instance.exports[fnSym] !== 'function') {
+      if (typeof ensureInstance().exports[fnSym] !== 'function') {
         throw new Error(`app.ts imports direct function \`${name}\`, which app.rs does not offer.`);
       }
       const pLen = params.length;

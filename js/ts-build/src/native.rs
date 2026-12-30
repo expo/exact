@@ -26,13 +26,8 @@ pub fn actor_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Product,
     product(req, env, Publication::Actor, None, None, None)
 }
 
-/// Omit ESM when admission relies on the native carrier.
-pub fn stateless_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Product, BuildError> {
-    product(req, env, Publication::Stateless, None, None, None)
-}
-
-/// As [`stateless_product`], for a host with a secret store and optional `app.rs` direct
-/// functions and Contract tables exposed to `app.ts`.
+/// Omit ESM when admission relies on the native carrier, with optional secret store and `app.rs`
+/// direct functions and Contract tables exposed to `app.ts`.
 pub fn stateless_product_with_direct(
     req: &BuildRequest<'_>,
     env: &PublicEnv,

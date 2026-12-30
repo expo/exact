@@ -50,7 +50,7 @@ export async function lookup():Promise<
     )
     .unwrap();
     let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let (_, m) = prepare(
+    let (_, m) = prepare_with_direct(
         &root,
         &app,
         source.as_bytes().to_vec(),
@@ -59,11 +59,12 @@ export async function lookup():Promise<
         &plan,
         &mut |p| p.canonicalize(),
         None,
+        None,
     )
     .unwrap();
     let text = std::str::from_utf8(&m.assets[&m.asset_path]).unwrap();
     let mut maps = PrivateMaps::default();
-    let (_, mapped) = prepare(
+    let (_, mapped) = prepare_with_direct(
         &root,
         &app,
         source.as_bytes().to_vec(),
@@ -72,6 +73,7 @@ export async function lookup():Promise<
         &plan,
         &mut |p| p.canonicalize(),
         Some(&mut maps),
+        None,
     )
     .unwrap();
     assert_eq!(m.assets, mapped.assets);
@@ -145,7 +147,7 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
     crate::tests::run_js(&format!("{text}\n{check}"));
     let wrong = source.replace("\"begin\"", "123");
     fs::write(&app, &wrong).unwrap();
-    let Err(Refused::App(why)) = prepare(
+    let Err(Refused::App(why)) = prepare_with_direct(
         &root,
         &app,
         wrong.into_bytes(),
@@ -153,6 +155,7 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
         None,
         &plan,
         &mut |p| p.canonicalize(),
+        None,
         None,
     ) else {
         panic!("expected the wrong argument type to fail")
@@ -182,7 +185,7 @@ export async function lookup(): Promise<string> {
         std::fs::write(root.join(name), text).unwrap();
     }
     let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let (_, module) = prepare(
+    let (_, module) = prepare_with_direct(
         &root,
         &root.join("app.ts"),
         source.into(),
@@ -190,6 +193,7 @@ export async function lookup(): Promise<string> {
         None,
         &plan,
         &mut |p| p.canonicalize(),
+        None,
         None,
     )
     .unwrap();
@@ -232,7 +236,7 @@ export async function near():Promise<string> {
 "#,
     );
     let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let (_, m) = prepare(
+    let (_, m) = prepare_with_direct(
         &root,
         &root.join("app.ts"),
         source.into(),
@@ -240,6 +244,7 @@ export async function near():Promise<string> {
         None,
         &plan,
         &mut |p| p.canonicalize(),
+        None,
         None,
     )
     .unwrap();
@@ -331,7 +336,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
         let source =
             format!("{constants}\nexport function now(): number {{ return Date.now(); }}\n");
         write("app.ts", &source);
-        prepare(
+        prepare_with_direct(
             &root,
             &root.join("app.ts"),
             source.into(),
@@ -339,6 +344,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
             None,
             &plan,
             &mut |p| p.canonicalize(),
+            None,
             None,
         )
         .map(|_| ())

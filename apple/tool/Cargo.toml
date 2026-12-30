@@ -77,6 +77,7 @@ base64 = "0.23"
 sha1 = "0.10"
 exact-core = { path = "../../engine/core" }
 exact-trust = { path = "../../trust" }
+exact-js-api = { path = "../../js/api" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-collection-api = { path = "../../store/collection-api" }
 exact-collection-door = { path = "../../engine/api/collections" }

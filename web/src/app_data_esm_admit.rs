@@ -58,9 +58,18 @@ pub(super) fn check_pure_top_const_init(
                 if matches!(m.object.get_inner_expression(), ast::Expression::Identifier(id) if table_bindings.contains(id.name.as_str()))
                     && call.arguments.len() == 1
                 {
-                    // `table.<Record>(rows)` seals an immutable table handle; validate `rows`.
+                    // A top-level `table.<Record>(rows)` accepts a literal array only; computed
+                    // lists belong inside a function.
                     if let Some(arg) = call.arguments[0].as_expression() {
-                        return check_table_rows_arg(arg, known, table_bindings);
+                        if matches!(
+                            arg.get_inner_expression(),
+                            ast::Expression::ArrayExpression(_)
+                        ) {
+                            return check_frozen_literal(arg, known, table_bindings);
+                        }
+                        return Err(
+                            "top-level table constructor requires a literal array in app.ts; construct computed tables inside a function".into(),
+                        );
                     }
                 }
             }
@@ -68,42 +77,6 @@ pub(super) fn check_pure_top_const_init(
         }
         _ => Err("top-level mutable collection/object is forbidden in app.ts; wrap constant literals in Object.freeze(...) or construct them inside functions".into()),
     }
-}
-
-fn check_table_rows_arg(
-    expr: &ast::Expression<'_>,
-    known: &Known,
-    table_bindings: &Known,
-) -> Result<(), String> {
-    if let ast::Expression::CallExpression(call) = expr.get_inner_expression() {
-        if let ast::Expression::StaticMemberExpression(m) = call.callee.get_inner_expression() {
-            if matches!(m.object.get_inner_expression(), ast::Expression::Identifier(id) if id.name == "Array")
-                && m.property.name == "from"
-                && (1..=2).contains(&call.arguments.len())
-            {
-                let first = call.arguments[0].as_expression().ok_or_else(|| {
-                    "spread inside top-level table.Array.from is forbidden in app.ts".to_owned()
-                })?;
-                check_frozen_literal(first, known, table_bindings)?;
-                if let Some(second) = call.arguments.get(1) {
-                    let mapper = second.as_expression().ok_or_else(|| {
-                        "spread inside top-level table.Array.from is forbidden in app.ts".to_owned()
-                    })?;
-                    if !matches!(
-                        mapper.get_inner_expression(),
-                        ast::Expression::ArrowFunctionExpression(_)
-                            | ast::Expression::FunctionExpression(_)
-                    ) {
-                        return Err(
-                            "top-level Array.from inside table constructor requires a function literal mapper".into(),
-                        );
-                    }
-                }
-                return Ok(());
-            }
-        }
-    }
-    check_frozen_literal(expr, known, table_bindings)
 }
 
 fn check_frozen_literal(

@@ -11,7 +11,7 @@ use exact_library_carrier::Library;
 use exact_slab::{MAX_BYTES, SLAB_DIR_ENTRY_BYTES, SLAB_HEADER_BYTES};
 use ibex_heap::{ArrayCell, CellHeader, CellKind, ProxyCell};
 use ibex_seam::slab::{
-    RegisteredSlabShape, SlabFieldKind, StringOffsetMode, TypedSlab, TypedSlabBuilder,
+    RegisteredSlabShape, SlabError, SlabFieldKind, StringOffsetMode, TypedSlab, TypedSlabBuilder,
     TypedSlabSchema,
 };
 use ibex_seam::views::as_str_cow;
@@ -449,23 +449,33 @@ fn encode_js_row(
                 field.name
             )
         };
-        let err = match field.kind {
-            SlabFieldKind::F64 => fv.as_f64().filter(|n| n.is_finite()).map_or_else(
-                || Some(bad("a finite number")),
-                |n| builder.set_f64(i, n).err().map(|e| e.to_string()),
-            ),
-            SlabFieldKind::Bool => fv.as_bool().map_or_else(
-                || Some(bad("a boolean")),
-                |b| builder.set_bool(i, b).err().map(|e| e.to_string()),
-            ),
-            SlabFieldKind::Str => as_str_cow(scope.vm(), fv).map_or_else(
-                || Some(bad("a string")),
-                |s| builder.set_str(i, &s).err().map(|e| e.to_string()),
-            ),
-            SlabFieldKind::I64 | SlabFieldKind::U32 => unreachable!(),
-        };
-        if let Some(msg) = err {
-            return Err(type_err(scope.vm(), msg));
+        match field.kind {
+            SlabFieldKind::F64 => {
+                let Some(n) = fv.as_f64().filter(|n| n.is_finite()) else {
+                    return Err(type_err(scope.vm(), bad("a finite number")));
+                };
+                builder.set_f64(i, n).map_err(|e| type_err(scope.vm(), e))?;
+            }
+            SlabFieldKind::Bool => {
+                let Some(b) = fv.as_bool() else {
+                    return Err(type_err(scope.vm(), bad("a boolean")));
+                };
+                builder
+                    .set_bool(i, b)
+                    .map_err(|e| type_err(scope.vm(), e))?;
+            }
+            SlabFieldKind::Str => {
+                let Some(s) = as_str_cow(scope.vm(), fv) else {
+                    return Err(type_err(scope.vm(), bad("a string")));
+                };
+                if let Err(e) = builder.set_str(i, &s) {
+                    return Err(match e {
+                        SlabError::BudgetExceeded { .. } => range_err(scope.vm(), e),
+                        other => type_err(scope.vm(), other),
+                    });
+                }
+            }
+            _ => return Err(type_err(scope.vm(), bad("a supported scalar"))),
         }
     }
     builder.finish_row().map_err(|e| range_err(scope.vm(), e))

@@ -350,8 +350,8 @@ export function countLetters(text: string) { return text.length + word.length + 
                 dep_root: Some(workspace),
                 ..req
             };
-            let err =
-                exact_js_ts_build::bundle_local_esm(&tools, &explicit, &[], None).unwrap_err();
+            let err = exact_js_ts_build::bundle_local_esm(&tools, &explicit, &[], None, None)
+                .unwrap_err();
             assert_eq!(err.code(), "contract-ts-typecheck", "{err}");
             assert_eq!(err.location.unwrap().file, workspace.join(suffix));
         },

@@ -39,7 +39,7 @@ fn open(plan: exact_plan::Plan, mut data: Count, url: &str) -> exact_core_engine
     engine.open(url).unwrap();
     let mut store = exact_data_seam::Store::new(data.grants(), []);
     for call in engine.take_calls() {
-        let args = match exact_plan::Value::from_bytes(&call.args()) {
+        let args = match exact_plan::Value::from_bytes(&call.args) {
             Ok(exact_plan::Value::List(items)) => items.to_vec(),
             _ => Vec::new(),
         };
@@ -469,7 +469,7 @@ fn type_only_imports_reach_the_checker_without_becoming_browser_modules() {
         "import type {} from './types'; type Name = string",
     ] {
         let source = format!("{import};\nexport function greet(n: Name) {{ return n }}");
-        let (inputs, module) = esm::prepare(
+        let (inputs, module) = esm::prepare_with_direct(
             &root,
             &root.join("app.ts"),
             source.into_bytes(),
@@ -477,6 +477,7 @@ fn type_only_imports_reach_the_checker_without_becoming_browser_modules() {
             None,
             &plan,
             &mut |p| p.canonicalize(),
+            None,
             None,
         )
         .unwrap();
@@ -504,7 +505,7 @@ fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let prepare = |name: &str| {
         let source = format!("import {{v}} from '{name}';\nexport function greet() {{ return v }}");
-        esm::prepare(
+        esm::prepare_with_direct(
             &app,
             &app.join("app.ts"),
             source.into_bytes(),
@@ -512,6 +513,7 @@ fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
             None,
             &plan,
             &mut |p| p.canonicalize(),
+            None,
             None,
         )
         .map(|(inputs, _)| inputs.into_keys().collect::<Vec<_>>())
