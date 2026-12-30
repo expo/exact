@@ -844,6 +844,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     *through = at;
                     halted = true;
                 }
+                // A timer can start the sequence, whose refill is then the next stop.
+                #[cfg(exact_engine_development)]
+                if seek.is_some() && engine.sequence_wake(at, *through).is_some() {
+                    *through = at;
+                    halted = true;
+                }
                 #[cfg(exact_engine_development)]
                 if let Some((old, handler)) = details {
                     let input = Detail {
