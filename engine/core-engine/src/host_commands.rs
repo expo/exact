@@ -528,6 +528,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let authored = self.authored_test();
         // The authored viewport settles element and keyed list reveals itself.
         let reveal_targets = Self::HOST_REVEALS && !authored;
+        let keyed = |s: &Session<DATA, SELECT>| {
+            let mut queued = s.commands().iter();
+            queued.any(|(name, args)| name == "scrollIntoView" && args.len() == 7)
+        };
+        let covered = if reveal_targets && self.session.as_ref().is_some_and(keyed) {
+            self.covered_lists()
+        } else {
+            Vec::new()
+        };
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -806,7 +815,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let command = if Self::HOST_REVEALS && name == "scrollIntoView" {
                         // Revealing a row can move its window without a scene edit.
                         self.view.forget_frames();
-                        reveal(session, args, &scope, &[])
+                        reveal(session, args, &scope, &covered)
                     } else {
                         element_command(name, args, &scope)
                     };
