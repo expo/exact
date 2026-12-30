@@ -9,6 +9,6 @@
 # A view that fails to load names its file for the page that recovers from it.
 [routed_state]
 document = { raw = 2036, brotli = 670 }
-loader = { raw = 690, brotli = 328 }
+loader = { raw = 703, brotli = 324 }
 runtime = { raw = 23550, brotli = 7381 }
 home = { raw = 3541, brotli = 1294 }
