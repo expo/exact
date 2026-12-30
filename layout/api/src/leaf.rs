@@ -247,7 +247,7 @@ fn fills_block(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
         && tree.parent(node).is_none_or(|p| {
             matches!(
                 tree.style(p).display,
-                Display::Block | Display::FlowRoot | Display::InlineBlock
+                Display::Block | Display::FlowRoot | Display::InlineBlock | Display::TableCell
             )
         })
 }
