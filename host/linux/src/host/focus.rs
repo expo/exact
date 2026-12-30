@@ -77,7 +77,7 @@ impl<
         self.text_action(node)
             || matches!(
                 self.kind(node),
-                Some(Kind::Button | Kind::Pressable | Kind::File)
+                Some(Kind::Button | Kind::Pressable | Kind::File | Kind::Color)
             )
     }
 

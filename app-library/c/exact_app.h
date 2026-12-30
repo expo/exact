@@ -228,16 +228,12 @@ static inline void exact_app_encode_exports_(exact_library *lib, const char *con
     lib->exports.length = at;
 }
 
-#ifndef EXACT_DROP_VIEW
-#define EXACT_DROP_VIEW NULL
-#endif
-
 #ifdef __wasm__
 #define EXACT_EXPORT(OPEN, TURN, RELEASE, CLOSE, ...)                                       \
     static const char *const exact_app_names_[] = {__VA_ARGS__};                            \
     static exact_library exact_app_library_ = {                                             \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                   \
-        (OPEN), (TURN), (RELEASE), (CLOSE), (EXACT_DROP_VIEW)};                             \
+        (OPEN), (TURN), (RELEASE), (CLOSE)};                                                \
     static uint8_t *exact_app_reserve_buf_;                                                 \
     static size_t exact_app_reserve_cap_;                                                   \
     __attribute__((export_name("exact_library")))                                           \
@@ -302,7 +298,7 @@ static inline void exact_app_encode_exports_(exact_library *lib, const char *con
     static const char *const exact_app_names_[] = {__VA_ARGS__};                            \
     static exact_library exact_app_library_ = {                                             \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                   \
-        (OPEN), (TURN), (RELEASE), (CLOSE), (EXACT_DROP_VIEW)};                             \
+        (OPEN), (TURN), (RELEASE), (CLOSE)};                                                \
     static void exact_app_init_(void) {                                                     \
         exact_app_encode_exports_(                                                          \
             &exact_app_library_, exact_app_names_,                                          \
