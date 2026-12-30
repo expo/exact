@@ -24,7 +24,8 @@ pub(super) struct Held {
     /// A second button is not heard until the release of this one.
     button: Option<u32>,
     fingers: Vec<Option<gdk::EventSequence>>,
-    keys: Vec<&'static str>,
+    /// Each key with the flag that it holds as a modifier.
+    keys: Vec<(&'static str, u8)>,
     /// [`PEN`] while a pen moves the pointer.
     tool: u8,
     at: [f32; 2],
@@ -85,7 +86,10 @@ impl Composer {
         if key == gdk::Key::ISO_Level3_Shift {
             return Value::Name("AltGraph");
         }
-        if name.len() > 1 && !composes {
+        if crate::keymap::is_name(name) && !composes {
+            if own(code) == 0 && !chord {
+                self.context.reset();
+            }
             return Value::Name(name);
         }
         // A chord leaves an accent to the next character that is typed.
@@ -167,7 +171,7 @@ impl Live {
 
     fn release_keys(&self) {
         let keys = std::mem::take(&mut self.held.borrow_mut().keys);
-        for code in keys {
+        for (code, _) in keys {
             self.inbox.push(Input::Key(Key::up(code, 0)));
         }
         self.composer.context.reset();
@@ -379,8 +383,8 @@ impl Live {
             0
         };
         let mut held = self.held.borrow_mut();
-        if !held.keys.contains(&code) {
-            held.keys.push(code);
+        if !held.keys.iter().any(|(held, _)| *held == code) {
+            held.keys.push((code, own));
         }
         drop(held);
         self.inbox.push(Input::Key(Key {
@@ -403,14 +407,14 @@ impl Live {
             return;
         };
         let mut held = self.held.borrow_mut();
-        let Some(place) = held.keys.iter().position(|held| *held == code) else {
+        let Some(place) = held.keys.iter().position(|(held, _)| *held == code) else {
             return;
         };
-        held.keys.remove(place);
+        let (_, own) = held.keys.remove(place);
         // The other key of a pair can still be down.
-        let left = held.keys.iter().fold(0, |flags, code| flags | own(code));
+        let left = held.keys.iter().fold(0, |flags, (_, own)| flags | own);
         drop(held);
-        let flags = flags(state) & (!own(code) | left);
+        let flags = flags(state) & (!own | left);
         self.inbox.push(Input::Key(Key::up(code, flags)));
     }
 }

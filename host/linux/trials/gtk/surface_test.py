@@ -258,6 +258,15 @@ KEYS = [
     (None, 48, "Quote true Dead"),
     (CONTROL, 26, "KeyE true e Control"),
     (None, 26, "KeyE true é types é"),
+    # Another key takes it back.
+    (None, 48, "Quote true Dead"),
+    (None, 22, "Backspace true Backspace"),
+    (None, 26, "KeyE true e types e"),
+]
+# The key of a Japanese keyboard that has a yen sign printed on it.
+JAPANESE = [
+    (None, 132, "IntlYen true \\ types \\"),
+    (SHIFT, 132, "IntlYen true | Shift types |"),
 ]
 
 
@@ -428,8 +437,29 @@ def heard(cli):
 
 def typed(shown):
     """Each key has the text of the layout and the modifiers, and so has the wheel."""
+    subprocess.run(["setxkbmap", "jp"], check=True)
+    strokes(shown, JAPANESE)
     subprocess.run(["setxkbmap", "us", "-variant", "intl"], check=True)
-    for held, key, says in KEYS:
+    strokes(shown, KEYS)
+    # AltGr is no Alt, also when the other Alt rises before it.
+    shown.send("keydown", ALTGR)
+    shown.send("keydown", ALT)
+    shown.get("Said AltLeft true Alt Alt")
+    shown.send("keyup", ALT)
+    shown.get("Said AltLeft false Alt")
+    shown.send("keyup", ALTGR)
+    shown.send("keydown", SHIFT)
+    shown.get("Said ShiftLeft true Shift Shift")
+    shown.send("click", 5)
+    shown.get("Said wheel x true false Shift")
+    shown.send("keyup", SHIFT)
+    shown.get("Said ShiftLeft false Shift")
+    subprocess.run(["setxkbmap", "us"], check=True)
+
+
+def strokes(shown, keys):
+    """Presses each key with the one that is held, and reads what the canvas says of it."""
+    for held, key, says in keys:
         if held:
             shown.send("keydown", held)
         shown.send("keydown", key)
@@ -439,13 +469,6 @@ def typed(shown):
         shown.get(f"Said {code} false {' '.join(rest)}")
         if held:
             shown.send("keyup", held)
-    shown.send("keydown", SHIFT)
-    shown.get("Said ShiftLeft true Shift Shift")
-    shown.send("click", 5)
-    shown.get("Said wheel x true false Shift")
-    shown.send("keyup", SHIFT)
-    shown.get("Said ShiftLeft false Shift")
-    subprocess.run(["setxkbmap", "us"], check=True)
 
 
 def scripted(cli, folder):

@@ -345,8 +345,6 @@ struct Port {
     frames: frames::Frames,
     #[cfg(feature = "hints")]
     hint: hints::Tooltip,
-    #[cfg(feature = "surfaces")]
-    pointing: std::cell::Cell<u8>,
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -363,7 +361,7 @@ impl Port {
             return;
         }
         let flags = crate::surfaces::pointing(GetMessageExtraInfo() as u32, modifiers());
-        if self.pointing.replace(flags) != flags {
+        if self.moved.points(flags) {
             let event = self.targets.capture(Input::Pointing(flags));
             if let Err(TrySendError::Full(_)) = self.tx.try_send(event) {
                 PostQuitMessage(2);
@@ -548,8 +546,6 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         frames: frames::Frames::new(app.calls.web().cloned(), tx.clone(), targets.clone()),
         #[cfg(feature = "hints")]
         hint: Default::default(),
-        #[cfg(feature = "surfaces")]
-        pointing: Default::default(),
         hwnd,
         targets: targets.clone(),
         tx,
@@ -1097,7 +1093,9 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         #[cfg(feature = "surfaces")]
         WM_KEYUP | WM_SYSKEYUP => {
             if let Some(key) = crate::surfaces::physical(lparam) {
-                post(crate::surfaces::release(key, modifiers()));
+                let held = modifiers();
+                let graph = || keys::layout(wparam as u16, held, true).is_some();
+                post(crate::surfaces::release(key, held, graph));
             }
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
@@ -1107,7 +1105,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             let typed = keys::typed(hwnd);
             #[cfg(feature = "surfaces")]
             if let Some(key) = crate::surfaces::physical(lparam) {
-                let layout = || keys::layout(wparam as u16, held);
+                let layout = || keys::layout(wparam as u16, held, false);
                 post(crate::surfaces::press(key, typed, held, layout));
             }
             let repeat = lparam & (1 << 30) != 0;

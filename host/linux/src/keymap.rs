@@ -19,6 +19,11 @@ impl Value {
     }
 }
 
+/// Whether a `KeyboardEvent.key` names a key. A character can have more than one byte.
+pub fn is_name(key: &str) -> bool {
+    key.chars().nth(1).is_some()
+}
+
 /// What a key of the keypad is while Num Lock is off.
 pub fn unlocked(code: &str) -> Option<&'static str> {
     Some(match code {

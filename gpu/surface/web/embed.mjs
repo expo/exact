@@ -231,7 +231,7 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
     if(!(bits&14)&&!/^(Tab|Escape|F\d+)$/.test(event.code))event.preventDefault();
   });
   on(keyTarget,'keyup',event=>{
-    if(held.delete(event.code))send('key',event.code,0,modifiers(event));
+    if(held.delete(event.code))send('key',event.code,0,keyModifiers(event));
     // A Mac tells of no other key that rises while Command is down.
     if(event.key==='Meta')releaseKeys();
   });

@@ -513,7 +513,7 @@ pub(super) fn press(
     mut held: crate::Held,
     layout: impl FnOnce() -> Option<Value>,
 ) -> Input {
-    let key = if name.len() > 1 {
+    let key = if display::keymap::is_name(name) {
         Value::Name(name)
     } else {
         // AltGr arrives as Control and Alt. It has done its work once it chose a character.
@@ -531,8 +531,16 @@ pub(super) fn press(
     })
 }
 
+/// The release of a key. `graph` answers whether AltGr chooses a character of the key.
 #[cfg(any(windows, test))]
-pub(super) fn release((code, _): (&'static str, &'static str), held: crate::Held) -> Input {
+pub(super) fn release(
+    (code, name): (&'static str, &'static str),
+    mut held: crate::Held,
+    graph: impl FnOnce() -> bool,
+) -> Input {
+    if held.control && held.alt && !display::keymap::is_name(name) && graph() {
+        (held.control, held.alt) = (false, false);
+    }
     Input::Physical(Key::up(code, flags(held)))
 }
 
@@ -592,7 +600,7 @@ mod tests {
         )
     }
     fn key_up(code: &'static str) -> Input {
-        release((code, "a"), Held::default())
+        release((code, "a"), Held::default(), || false)
     }
 
     /// The cases of `aKeyHasItsLayoutTextAndModifiers` on Android.
@@ -605,6 +613,7 @@ mod tests {
         (graph.control, graph.alt) = (true, true);
         let typed = |character| Some(Value::Character(character));
         let enter = ("Enter", "Enter");
+        let yen = physical(0x7d << 16).unwrap();
         for (place, made, held, layout, key, flags) in [
             (E, typed('e'), none, None, Value::Character('e'), 0),
             (E, typed('E'), shift, None, Value::Character('E'), 1),
@@ -618,6 +627,8 @@ mod tests {
             (E, typed('€'), graph, None, Value::Character('€'), 0),
             (enter, None, control, None, Value::Name("Enter"), 2),
             (("Numpad7", "7"), None, none, None, Value::Name("Home"), 0),
+            // The yen sign printed on this key is one character, though not one byte.
+            (yen, typed('|'), shift, None, Value::Character('|'), 1),
         ] {
             let Input::Physical(heard) = press(place, made, held, || layout) else {
                 panic!("a press is a physical key");
@@ -631,6 +642,23 @@ mod tests {
                 down,
             };
             assert_eq!(heard, expected);
+        }
+    }
+
+    #[test]
+    fn a_release_has_the_modifiers_of_its_press() {
+        let mut graph = Held::default();
+        (graph.control, graph.alt) = (true, true);
+        for (place, types, flags) in [
+            (("KeyE", "e"), true, 0),
+            // A layout without AltGr has a chord here.
+            (("KeyE", "e"), false, 6),
+            (("Enter", "Enter"), true, 6),
+        ] {
+            let Input::Physical(heard) = release(place, graph, || types) else {
+                panic!("a release is a physical key");
+            };
+            assert_eq!(heard, Key::up(place.0, flags));
         }
     }
 

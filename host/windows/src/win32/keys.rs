@@ -30,11 +30,15 @@ pub fn typed(hwnd: HWND) -> Option<Value> {
     typed.or(accent.then_some(Value::DEAD))
 }
 
-/// What the key types in the keyboard's layout without Control and Alt.
+/// What the key types in the keyboard's layout with AltGr (`graph`), or without Control and Alt.
 #[cfg(feature = "surfaces")]
-pub fn layout(key: u16, held: Held) -> Option<Value> {
+pub fn layout(key: u16, held: Held, graph: bool) -> Option<Value> {
     let (mut keyboard, mut units) = ([0; 256], [0; 8]);
     keyboard[usize::from(VK_SHIFT)] = if held.shift { 0x80 } else { 0 };
+    if graph {
+        keyboard[usize::from(VK_CONTROL)] = 0x80;
+        keyboard[usize::from(VK_MENU)] = 0x80;
+    }
     // The low bit says that the lock is on.
     keyboard[usize::from(VK_CAPITAL)] = unsafe { GetKeyState(VK_CAPITAL.into()) } as u8 & 1;
     // The last argument keeps an accent that waits for its letter.

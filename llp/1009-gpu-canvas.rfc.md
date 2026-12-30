@@ -185,11 +185,11 @@ character that the surface takes, and never a chord. The surface hears Tab, and 
 moves the focus.
 
 On Linux `GtkIMContextSimple` joins accents and the sequences of the Compose key, and hears no
-chord. On Windows the text is what `TranslateMessage` made of the press. A chord makes none, so
-`ToUnicode` answers the letter that the layout has without Control and Alt. Windows sends AltGr as
-Control and Alt, and a key that typed something with both has neither. A browser gives the `key`
-itself, and Option on a Mac counts as AltGr there. None of the three passes on the drafts of an
-input method.
+chord. A key without a character, such as Escape, takes the accent back. On Windows the text is what
+`TranslateMessage` made of the press. A chord makes none, so `ToUnicode` answers the letter that the
+layout has without Control and Alt. Windows sends AltGr as Control and Alt, and a key that typed
+something with both has neither, on its press and its release. A browser gives the `key` itself, and
+Option on a Mac counts as AltGr there. None of the three passes on the drafts of an input method.
 
 A pointer has the `pointerType` of a `PointerEvent` as its `kind`. GDK names the device, and Windows
 signs the mouse messages that it makes from a finger or a pen. Android, iOS and macOS leave it

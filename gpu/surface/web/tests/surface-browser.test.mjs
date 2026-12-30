@@ -316,12 +316,12 @@ test('a key has the text of its layout and its modifiers',using('probe','',async
     const canvas=document.querySelector('canvas');
     const event=new KeyboardEvent('keydown',{code:'KeyE',key:'${key}',bubbles:true,cancelable:true,${held}});
     canvas.dispatchEvent(event);
-    canvas.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyE',key:'${key}',bubbles:true}));
+    canvas.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyE',key:'${key}',bubbles:true,${held}}));
     return event.defaultPrevented;
   })()`);
-  const last=async heard=>{
-    await page.says('heard',`${heard};KeyE false `);
-    expect((await page.heard()).at(-2)).toBe(heard);
+  const last=async(press,release=press.split(' types ')[0].replace('true','false'))=>{
+    await page.says('heard',`${press};${release.slice(0,12)}`);
+    expect((await page.heard()).slice(-2)).toEqual([press,release]);
   };
   expect(await press('€','modifierAltGraph:true')).toBe(true);
   await last('KeyE true € types €');
