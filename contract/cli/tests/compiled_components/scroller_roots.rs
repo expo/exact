@@ -286,6 +286,7 @@ fn a_call_whose_children_and_scroller_read_each_other_stays_inline() {
         (list, delete, 3),
         (scroll, delete, 3),
         (scroll, windowed, 3),
+        (scroll, "Feed(items=items)\nFeed(items=items)", 3),
         (scroll, "scroll height=40:\n  text \"in\"", 4),
         // The children are rows in one arm and not in the other.
         (
@@ -299,9 +300,15 @@ fn a_call_whose_children_and_scroller_read_each_other_stays_inline() {
             0,
         ),
     ] {
-        let source = boxes(body, children);
-        let source = source.split("test \"").next().unwrap();
-        let (plan, inline) = lowered_for(source, true);
+        let mut source = boxes(body, children);
+        source.truncate(source.find("test \"").unwrap());
+        if children.contains("Feed") {
+            source += &format!(
+                "component Feed(items: string[]):\n  view:\n    {}\n",
+                windowed.replace('\n', "\n    ")
+            );
+        }
+        let (plan, inline) = lowered_for(&source, true);
         let calls = uses(&plan)
             .iter()
             .find(|(name, _)| *name == "Box")
@@ -316,40 +323,87 @@ fn a_call_whose_children_and_scroller_read_each_other_stays_inline() {
     }
 }
 
+/// What a shared and an inline web build of `source` refuse.
+fn refusals(source: &str) -> [Option<Vec<(String, String, contract_syntax::Span)>>; 2] {
+    let file = contract_syntax::parse(source.split("test \"").next().unwrap()).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    [
+        contract_lower::ComponentTier::Frames,
+        contract_lower::ComponentTier::Inline,
+    ]
+    .map(|tier| {
+        let mut options = contract_lower::LowerOptions::default();
+        options.web_target = true;
+        let profile = contract_lower::Profile::default();
+        contract_lower::lower_all_with_options(
+            &checked, &analysis, None, false, profile, None, tier, options, None,
+        )
+        .err()
+        .map(|errors| {
+            errors
+                .into_iter()
+                .map(|e| (e.id.to_string(), e.message, e.span))
+                .collect()
+        })
+    })
+}
+
 /// A row of the platform's list takes no hover look of its own, also through a call.
 #[test]
 fn a_row_among_children_is_a_row_of_the_list() {
     let row = "for item in items key=item:\n  view aria-label=item role=\"group\":\n    :hover:\n      background-color=\"red\"";
-    let refused = |look: &str| {
-        let body = format!("list height=90{look}:\n  children");
-        let source = boxes(&body, row);
-        let file = contract_syntax::parse(source.split("test \"").next().unwrap()).unwrap();
-        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
-        let analysis = contract_analyze::check(&checked).unwrap();
-        [
-            contract_lower::ComponentTier::Frames,
-            contract_lower::ComponentTier::Inline,
-        ]
-        .map(|tier| {
-            let mut options = contract_lower::LowerOptions::default();
-            options.web_target = true;
-            let profile = contract_lower::Profile::default();
-            contract_lower::lower_all_with_options(
-                &checked, &analysis, None, false, profile, None, tier, options, None,
-            )
-            .err()
-            .map(|errors| {
-                errors
-                    .into_iter()
-                    .map(|e| (e.id, e.message, e.span))
-                    .collect::<Vec<_>>()
-            })
-        })
-    };
+    let refused = |look: &str| refusals(&boxes(&format!("list height=90{look}:\n  children"), row));
     let [shared, inline] = refused("");
     assert_eq!(shared, inline);
     assert!(shared.is_some());
     assert_eq!(refused(" listStyle=\"none\""), [None, None]);
+}
+
+/// The element around `children` in the component is their parent, not the one around the call.
+#[test]
+fn children_lower_by_the_element_that_holds_them() {
+    let legend = "legend:\n  text \"one\"";
+    let search = "input type=\"search\" aria-label=\"find\" hidesNavigationBar=true";
+    let scroll = "scroll max-height=90:\n  children";
+    for (body, around, children, accepted) in [
+        (scroll, "fieldset", legend, false),
+        (
+            "scroll max-height=90:\n  column:\n    children",
+            "fieldset",
+            legend,
+            false,
+        ),
+        (
+            "list height=90 listStyle=\"none\":\n  children",
+            "fieldset",
+            legend,
+            false,
+        ),
+        (
+            "if end:\n  scroll max-height=90:\n    children\nelse:\n  column:\n    children",
+            "fieldset",
+            legend,
+            false,
+        ),
+        (
+            "scroll max-height=90:\n  fieldset:\n    children",
+            "column",
+            legend,
+            true,
+        ),
+        (scroll, "header", search, false),
+        (scroll, "header", "text \"one\"", true),
+    ] {
+        let mut source = boxes(body, children);
+        let from = source.find("      Box(id=\"a\"").unwrap();
+        let to = source.find("      Box(id=\"b\"").unwrap();
+        let call = source[from..to].replace("\n      ", "\n        ");
+        source.replace_range(from..to, &format!("      {around}:\n  {call}"));
+        let [shared, inline] = refusals(&source);
+        assert_eq!(shared, inline, "{body}\n{around}");
+        assert_eq!(shared.is_none(), accepted, "{body}\n{around}");
+    }
 }
 
 /// A route finds its scroller by id, and a grouped list in a route gives it its ground.

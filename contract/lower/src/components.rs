@@ -4,6 +4,7 @@
 //! declares `component_defs`, lowers their bodies under component-local name tables, and
 //! emits `component_uses` and `component_slots` rows.
 
+use crate::components_slots;
 use crate::scroll_bounds::Parents;
 use crate::{err, fieldset, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
@@ -874,11 +875,11 @@ impl<'a> Lowerer<'a> {
             // The element around `children` in the body lays the fill out, not the caller's.
             let outer_flex = self.parent_horizontal_flex.take();
             let outer_radio = std::mem::take(&mut self.in_radio_row);
-            let in_list = {
+            let places = {
                 let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
-                let components = &self.file.components;
-                crate::components_slots::rows(component, components, &style) == Some(true)
+                components_slots::places(component, &self.file.components, &style)
             };
+            let in_list = places.iter().any(|place| place.rows);
             let outer_rows = std::mem::replace(&mut self.row_depth, u8::from(in_list));
             self.fills.push((fill_arm, (parent, arm)));
             let rows = self.rows_of_children(name, args)?;
@@ -890,7 +891,7 @@ impl<'a> Lowerer<'a> {
                 &mut 0,
                 scope,
                 locals,
-                if in_list { Some("list") } else { parent_tag },
+                components_slots::parent(&places, parent_tag),
             );
             self.row_depth = outer_rows;
             self.inherited_styles.pop();

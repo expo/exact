@@ -60,52 +60,72 @@ impl<'a> Scrolled<'a> {
     }
 }
 
-/// Whether one lowering of the `children` of `c` fits every scroller that holds them. Only a web
-/// build may share such a body: a native host finds the list of a row in the plan, where the
-/// `children` of a call have no parent, and would omit the row's padding and layout checks.
+/// Whether one lowering of the `children` of `c` fits every scroller that holds them: they are the
+/// platform's rows at each place or at none. Only a web build may share such a body: a native host
+/// finds the list of a row in the plan, where the `children` of a call have no parent, and would
+/// omit the row's padding and layout checks.
 pub(crate) fn one_scroller(
     c: &Component,
     components: &[Component],
     styles: &BTreeMap<&str, &[Attr]>,
 ) -> bool {
-    rows(c, components, &|name| styles.get(name).copied()).is_some()
+    let places = places(c, components, &|name| styles.get(name).copied());
+    places.iter().all(|place| place.rows) || !places.iter().any(|place| place.rows)
 }
 
 fn draws(nodes: &[Node]) -> bool {
     Node::walk(nodes).any(|n| matches!(n, Node::Children { .. }))
 }
 
-/// Whether `c` draws its `children` directly in a list with the platform's rows. `None` when one
-/// place does and another does not, so that no single lowering of the `children` fits both.
-pub(crate) fn rows<'s>(
-    c: &Component,
-    components: &[Component],
-    style: &dyn Fn(&str) -> Option<&'s [Attr]>,
-) -> Option<bool> {
-    let mut found = BTreeSet::new();
-    places(
-        &c.view,
-        false,
-        components,
-        style,
-        &mut vec![&c.name],
-        &mut found,
-    );
-    (found.len() < 2).then(|| found.contains(&true))
+/// What is directly around one `children` of a component.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Place<'n> {
+    /// The element, or `None` where that is the one around the call.
+    tag: Option<&'n str>,
+    /// Whether it is a list with the platform's rows.
+    pub(crate) rows: bool,
 }
 
-fn places<'n, 's>(
+/// Each place where `c` draws its `children`, also through a component that it calls.
+pub(crate) fn places<'n, 's>(
+    c: &'n Component,
+    components: &'n [Component],
+    style: &dyn Fn(&str) -> Option<&'s [Attr]>,
+) -> BTreeSet<Place<'n>> {
+    let mut found = BTreeSet::new();
+    let outside = Place {
+        tag: None,
+        rows: false,
+    };
+    let calls = &mut vec![c.name.as_str()];
+    visit(&c.view, outside, components, style, calls, &mut found);
+    found
+}
+
+/// The parent that the `children` of a call under `call` lower by. Where the places differ, no
+/// element that needs a certain parent fits them all, so it is one that none needs.
+pub(crate) fn parent<'n>(places: &BTreeSet<Place<'n>>, call: Option<&'n str>) -> Option<&'n str> {
+    let mut tags = places.iter().map(|place| place.tag.or(call));
+    let first = tags.next().unwrap_or(call);
+    if tags.all(|tag| tag == first) {
+        first
+    } else {
+        Some("view")
+    }
+}
+
+fn visit<'n, 's>(
     nodes: &'n [Node],
-    rows: bool,
+    place: Place<'n>,
     components: &'n [Component],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
     calls: &mut Vec<&'n str>,
-    found: &mut BTreeSet<bool>,
+    found: &mut BTreeSet<Place<'n>>,
 ) {
     for node in nodes {
         match node {
             Node::Children { .. } => {
-                found.insert(rows);
+                found.insert(place);
             }
             Node::Element {
                 tag,
@@ -116,8 +136,11 @@ fn places<'n, 's>(
                 let class = crate::class::rows(attrs, style, &[]).ok().flatten();
                 let mut all = class.map_or_else(Vec::new, |(_, rows)| rows);
                 all.extend(attrs.iter().cloned());
-                let rows = crate::cells::rows(tag, &all, children, false);
-                places(children, rows, components, style, calls, found);
+                let place = Place {
+                    tag: Some(tag),
+                    rows: crate::cells::rows(tag, &all, children, false),
+                };
+                visit(children, place, components, style, calls, found);
             }
             Node::Element { .. } => {}
             Node::Use { name, children, .. } if draws(children) => {
@@ -127,16 +150,16 @@ fn places<'n, 's>(
                 };
                 let mut inner = BTreeSet::new();
                 calls.push(name);
-                places(&callee.view, rows, components, style, calls, &mut inner);
+                visit(&callee.view, place, components, style, calls, &mut inner);
                 calls.pop();
-                for rows in inner {
-                    places(children, rows, components, style, calls, found);
+                for place in inner {
+                    visit(children, place, components, style, calls, found);
                 }
             }
             Node::Use { .. } => {}
             region => {
                 for list in region.child_lists() {
-                    places(list, rows, components, style, calls, found);
+                    visit(list, place, components, style, calls, found);
                 }
             }
         }
