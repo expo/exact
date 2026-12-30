@@ -238,6 +238,15 @@ pub(crate) fn details(attr: &Attr, native_scene: bool) -> Option<Option<Attr>> {
     })
 }
 
+/// The authored `aria-hidden` that [`mark_aria_hidden`] replaced. Lowering checks its type and
+/// drops it.
+const REPLACED_HIDDEN: &str = "-exact-replaced-hidden";
+
+/// The value of the author's `aria-hidden` if `attr` keeps it.
+pub(crate) fn replaced_hidden(attr: &Attr) -> Option<&Expr> {
+    (attr.name == REPLACED_HIDDEN).then_some(&attr.value)
+}
+
 struct Extraction<'a> {
     templates: Option<&'a BTreeMap<String, Option<Expr>>>,
     separator: &'static str,
@@ -640,7 +649,14 @@ pub(super) fn mark_aria_hidden(attrs: &mut Vec<Attr>, children: &[Node], span: S
         Some(a) => match untyped(&a.value) {
             Expr::Bool(..) | Expr::Str(..) => {}
             _ if keeps => {}
-            _ => a.value = hidden,
+            _ => {
+                let replaced = Attr {
+                    name: REPLACED_HIDDEN.into(),
+                    value: std::mem::replace(&mut a.value, hidden),
+                    ..a.clone()
+                };
+                attrs.push(replaced);
+            }
         },
         None => attrs.push(Attr {
             name: "aria-hidden".into(),

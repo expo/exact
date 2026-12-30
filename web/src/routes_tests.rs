@@ -171,7 +171,7 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
                 false,
                 false,
                 Default::default(),
-                false,
+                Default::default(),
             ),
         ),
         ("routed_href", include_str!("route-href.js").into()),
