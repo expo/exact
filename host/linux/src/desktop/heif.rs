@@ -202,6 +202,7 @@ fn reduced(photo: Pixbuf, edge: u16) -> Result<(api::Raster, (u32, u32)), String
     {
         return Err("the installed decoder gave pixels of an unknown form".into());
     }
+    let profile = photo.option("icc-profile");
     // Some loaders turn the photo. The others leave the turn in an option.
     let photo = photo.apply_embedded_orientation().unwrap_or(photo);
     let natural = (photo.width() as u32, photo.height() as u32);
@@ -231,7 +232,8 @@ fn reduced(photo: Pixbuf, edge: u16) -> Result<(api::Raster, (u32, u32)), String
         height: h,
         rgba,
     };
-    Ok((raster, natural))
+    let profile = profile.map(|text| glib::base64_decode(&text));
+    Ok((raster.in_srgb(profile.as_deref()), natural))
 }
 
 fn pixels(bytes: &[u8]) -> Result<Pixbuf, String> {

@@ -134,6 +134,8 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "Frameworks",
     "assets",
     "haptics",
+    "preview.now",
+    "preview.json",
     "hello.plan",
     "hello.sites",
     "hello.selections",

@@ -739,13 +739,17 @@ fn ios_preview_stamps_its_display_outside_the_plan() {
   view:
     text "App"
 
-preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
+preview "Long title"(now=1799999999999, width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
   text "Sample"
 "#,
     )
     .unwrap();
     let launch =
         Resident::launch_selection("rows", out.path(), app.path(), Some("Long title")).unwrap();
+    assert_eq!(
+        fs::read_to_string(launch.bundle.join("preview.now")).unwrap(),
+        "1799999999999"
+    );
     let display: serde_json::Value =
         serde_json::from_slice(&fs::read(launch.bundle.join("preview.json")).unwrap()).unwrap();
     assert_eq!(
