@@ -44,10 +44,6 @@ pub(super) struct Stack {
 }
 
 impl Stack {
-    pub fn hint_open(&self) -> bool {
-        self.hint.is_some()
-    }
-
     #[cfg(test)]
     pub fn shown(&self) -> (u64, u64) {
         (self.active, self.serial)
@@ -443,6 +439,12 @@ impl Display {
     pub fn menu_seen(&self) -> impl Fn() -> bool + Clone {
         let shown = self.shown.clone();
         move || shown.borrow().seen().is_some()
+    }
+
+    /// Whether a person sees a hint now.
+    pub fn hint_seen(&self) -> impl Fn() -> bool + Clone {
+        let hints = Rc::downgrade(&self.hints);
+        move || (hints.upgrade()).is_some_and(|h| h.get().is_some_and(|h| h.seen()))
     }
 
     /// The first button with a hint sets up what a window needs to show one.

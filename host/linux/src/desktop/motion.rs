@@ -278,7 +278,8 @@ struct Veiled {
 impl Veiled {
     /// A frame gives the widget its state again, so what is hidden hides again after each.
     fn hide(&self, hidden: bool) {
-        if hidden || !self.widget.is_child_visible() {
+        // A menu that its keyframes hid while it was hidden here gets no focus back from them.
+        if hidden || !self.widget.is_child_visible() || !self.widget.can_focus() {
             self.widget.set_child_visible(!hidden);
             self.widget.set_can_focus(!hidden);
             let state = gtk4::accessible::State::Hidden(hidden || self.unread);
@@ -1201,6 +1202,10 @@ impl Player {
 impl Play for Rc<Player> {
     fn place(&self, c: &Control, widget: &Widget) {
         let Some(motion) = &c.motion else { return };
+        // The surface that GTK draws around a hint cannot empty.
+        let root = (c.meta.popover.as_ref()).is_some_and(|p| p.target.is_none());
+        let hint = root && widget.ancestor(gtk4::Popover::static_type()).is_some();
+        let hollows = c.kind == Kind::Box && !hint && native::hollows(widget);
         let opacity = Look::opacity(c.meta.opacity);
         let look = Look {
             size: (c.rect.w, c.rect.h),
@@ -1216,13 +1221,11 @@ impl Play for Rc<Player> {
             }),
             dark: c.palette.dark,
             unread: c.hidden,
-            shell: (motion.nest.is_some() && c.kind == Kind::Box && native::hollows(widget)).then(
-                || Shell {
-                    hollow: false,
-                    name: if c.name.is_empty() { &c.title } else { &c.name }.clone(),
-                    focusable: c.meta.tab_index == Some(0) && !c.hidden,
-                },
-            ),
+            shell: (motion.nest.is_some() && hollows).then(|| Shell {
+                hollow: false,
+                name: if c.name.is_empty() { &c.title } else { &c.name }.clone(),
+                focusable: c.meta.tab_index == Some(0) && !c.hidden,
+            }),
         };
         self.take(c.target, motion, widget, look);
     }

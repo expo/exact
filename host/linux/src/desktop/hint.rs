@@ -259,6 +259,11 @@ impl Hints {
         }
     }
 
+    /// Whether the hint is open and no `visibility` hides it. A hidden one has no opacity.
+    pub fn seen(&self) -> bool {
+        self.popover.is_visible() && self.popover.opacity() > 0.
+    }
+
     /// Cancel the delay or close the hint until the pointer or the focus enters a button.
     /// Says whether a hint was visible.
     pub fn dismiss(&self) -> bool {
@@ -275,8 +280,7 @@ impl Hints {
         if asked.is_some() {
             let _ = self.tx.send(Action::Hint(None));
         }
-        // A hidden hint has no opacity.
-        let shown = self.popover.is_visible() && self.popover.opacity() > 0.;
+        let shown = self.seen();
         self.popover.popdown();
         // A surface that closes before its first frame keeps its size for the next hint, and GTK
         // closes a popover whose surface is too small.

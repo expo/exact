@@ -1177,13 +1177,17 @@ const SWITCHED: &str = "visibility=(open ? \"visible\" : \"hidden\")";
 
 /// The window with the menu open, and a frame for each press of its last item.
 fn menu(source: &str, presses: usize) -> Nest {
+    menu_by(source, "more", presses)
+}
+
+fn menu_by(source: &str, presser: &'static str, presses: usize) -> Nest {
     let mut host = boot(source);
     host.frame().unwrap();
     host.press(host.find("go").unwrap()).unwrap();
-    let ids = ["go", "menu", "copy", "more"];
+    let ids = ["go", "menu", "copy", "more", presser];
     let targets: HashMap<_, _> = ids.iter().map(|&id| (id, target(&host, id))).collect();
-    let (go, more) = (targets["go"], targets["more"]);
-    let turns = (1..).flat_map(|n| [Action::Presented(n), Action::Press(more)]);
+    let (go, presser) = (targets["go"], targets[presser]);
+    let turns = (1..).flat_map(|n| [Action::Presented(n), Action::Press(presser)]);
     let actions = turns.take(presses * 2).chain([Action::End]);
     let frames = replies_with::<true>(host, actions, Options::default());
     assert_eq!(frames.len(), presses + 1);
@@ -1237,6 +1241,33 @@ fn seeded_menu_shows_after_the_delay_of_its_keyframes() {
     nest.expect(&[], &all);
     nest.0.at(10.601);
     nest.expect(&all, &[]);
+}
+
+/// The keyframes of the menu and the box around it can both hide it. It comes back, with the focus,
+/// when neither does.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_menu_with_keyframes_in_a_hidden_box_takes_the_focus_again() {
+    let all = ["menu", "copy", "more"];
+    for (look, both) in [("late 600ms", 10.3), ("late 600ms 600ms", 10.9)] {
+        let source = menu_source(SWITCHED, &format!("animation=\"{look}\""), "");
+        let source = source.replace("open = true", "open = false");
+        // A button on the page takes the press while the menu is hidden.
+        let source = source + "      button \"Switch\" testId=\"switch\" press=toggle height=40\n";
+        let mut nest = menu_by(&source, "switch", 1);
+        nest.0.at(10.);
+        nest.expect(&[], &all);
+        nest.0.at(both);
+        nest.expect(&[], &all);
+        nest.0.next();
+        nest.0.wait();
+        nest.0.at(both + 0.01);
+        nest.expect(&[], &all);
+        nest.0.at(both + 1.);
+        nest.expect(&all, &[]);
+        assert!(nest.widget("copy").grab_focus(), "{look}");
+        nest.0.state.window.destroy();
+    }
 }
 
 /// The menu empties around an item that stays, whether it hides itself or the box around it does.

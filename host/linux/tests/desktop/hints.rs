@@ -622,3 +622,57 @@ fn seeded_hidden_hint_is_not_read_and_leaves_escape_to_what_is_behind_it() {
         },
     );
 }
+
+/// GTK draws the surface of a hint, so the hint goes at once with all that is in it. The words
+/// would take 60 s to hide by themselves.
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_hidden_hint_takes_its_slow_words_along() {
+    let source = SOURCE
+        .replace("n = n + 1", "n = n + 1\n  action hear(key: string)\n    n = n + 1\n    seen = false")
+        .replace("state n = 0", "state n = 0\n  state seen = true")
+        .replace(
+            "      button \"Open\"",
+            "      button \"Slow\" keydown=hear interestfor=\"slow\"\n      column id=\"slow\" popover=\"hint\" visibility=(seen ? \"visible\" : \"hidden\")\n        text \"About Slow\" transition=\"visibility 0s 60s\"\n      button \"Open\"",
+        );
+    with_window::<true, _>(&source, [Some(0), None], |desk| async move {
+        desk.button("Slow").grab_focus();
+        desk.hover(&desk.button("Slow")).await;
+        desk.expect("hover", Some("About Slow")).await;
+        let (_, popover) = desk.hint().unwrap();
+        assert_eq!(popover.opacity(), 1.);
+        desk.input(&["key", "a"]).await;
+        desk.shows("Presses 1").await;
+        let (_, popover) = desk.hint().expect("the hint stays open");
+        assert_eq!(popover.opacity(), 0.);
+        assert!(hidden_from_assistive_technology(popover.upcast_ref()));
+    });
+}
+
+/// A visible hint takes Escape before the app hears it. A hidden one leaves the key to the app.
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_escape_behind_a_hidden_hint_reaches_keydown() {
+    let page = SOURCE
+        .replacen("padding=100", "padding=100 keydown=hear", 1)
+        .replacen(
+            "n = n + 1",
+            "n = n + 1\n  action hear(key: string)\n    n = n + 1",
+            1,
+        );
+    let hidden = page.replace("id=\"tip\" role", "id=\"tip\" visibility=\"hidden\" role");
+    for (source, presses) in [(page, 1), (hidden, 2)] {
+        with_window::<true, _>(&source, [None, Some(0)], move |desk| async move {
+            desk.button("One").grab_focus();
+            // The page hears Tab too.
+            desk.input(&["key", "Tab"]).await;
+            desk.expect("Tab", Some("About Two")).await;
+            desk.shows("Presses 1").await;
+            desk.input(&["key", "Escape"]).await;
+            desk.expect("Escape", None).await;
+            desk.shows(&format!("Presses {presses}")).await;
+            desk.input(&["key", "a"]).await;
+            desk.shows(&format!("Presses {}", presses + 1)).await;
+        });
+    }
+}
