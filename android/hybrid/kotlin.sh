@@ -82,19 +82,33 @@ require_build_tools() {
 require_signing_key() {
     own_key=0
     if [ "$development" = 1 ] || [ -n "$play_input" ]; then return; fi
-    case "${EXACT_STORE_KEYSTORE:+k}${EXACT_STORE_ALIAS:+a}${EXACT_STORE_PASSWORD:+p}" in
+    case "${EXACT_STORE_KEYSTORE:+k}${EXACT_STORE_ALIAS:+a}${EXACT_STORE_PASSWORD:+p}${EXACT_KEY_PASSWORD:+s}" in
         "") return ;;
-        kap) ;;
+        kap|kaps) ;;
         *)
-            echo "Set EXACT_STORE_KEYSTORE, EXACT_STORE_ALIAS and EXACT_STORE_PASSWORD to sign with your key, or none of them for a test key" >&2
+            echo "Set EXACT_STORE_KEYSTORE, EXACT_STORE_ALIAS and EXACT_STORE_PASSWORD, optionally EXACT_KEY_PASSWORD, or none of them for a test key" >&2
             exit 2
             ;;
     esac
     own_key=1
     export EXACT_KEY_PASSWORD="${EXACT_KEY_PASSWORD:-$EXACT_STORE_PASSWORD}"
-    # A certificate request needs the private key, so it checks both passwords before anything compiles.
-    keytool -certreq -keystore "$EXACT_STORE_KEYSTORE" -storepass:env EXACT_STORE_PASSWORD \
-        -alias "$EXACT_STORE_ALIAS" -keypass:env EXACT_KEY_PASSWORD > /dev/null 2>&1 && return
+    # keytool ignores a separate key password for PKCS12. Recover the entry as the Play worker does.
+    cat > "$stage/CheckKey.java" <<'JAVA'
+import java.io.File;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+
+class CheckKey {
+    public static void main(String[] args) throws Exception {
+        var env = System.getenv();
+        var store = KeyStore.getInstance(new File(env.get("EXACT_STORE_KEYSTORE")),
+            env.get("EXACT_STORE_PASSWORD").toCharArray());
+        var key = store.getKey(env.get("EXACT_STORE_ALIAS"), env.get("EXACT_KEY_PASSWORD").toCharArray());
+        if (!(key instanceof PrivateKey)) System.exit(1);
+    }
+}
+JAVA
+    java --class-path "$stage" "$stage/CheckKey.java" >/dev/null 2>&1 && return
     echo "Cannot use the key $EXACT_STORE_ALIAS in $EXACT_STORE_KEYSTORE. Check EXACT_STORE_ALIAS, EXACT_STORE_PASSWORD and, for a separate key password, EXACT_KEY_PASSWORD" >&2
     exit 2
 }

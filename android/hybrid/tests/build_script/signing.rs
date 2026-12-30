@@ -3,14 +3,13 @@
 fn an_apk_is_signed_with_the_key_of_the_app_unless_it_is_a_development_build() {
     let checks = include_str!("../../kotlin.sh");
     let start = checks.find("require_signing_key() {").unwrap();
-    let (check, _) = checks[start..].split_once("\n}\n").unwrap();
+    let (check, _) = checks[start..].split_once("require_ndk()").unwrap();
     let package = include_str!("../../package-apk.sh");
     let start = package.find("keystore=\"$storage").unwrap();
     let (sign, _) = package[start..].split_once("echo \"[6/6]").unwrap();
     let probe = format!(
         r#"set -eu
 {check}
-}}
 development=$1 play_input=$2 stage=$3 storage=$3 build_tools=$3
 PATH="$3:$PATH"
 exec 3> /dev/null
@@ -20,7 +19,10 @@ echo compiling
     );
     let dir = tempfile::tempdir().unwrap();
     for (tool, body) in [
-        ("keytool", r#"test "$EXACT_STORE_PASSWORD" != wrong"#),
+        (
+            "java",
+            r#"test "$EXACT_STORE_PASSWORD" != wrong && test "$EXACT_KEY_PASSWORD" != wrong"#,
+        ),
         (
             "apksigner",
             r#"echo "apksigner $* ${EXACT_KEY_PASSWORD:-}""#,
@@ -76,9 +78,18 @@ echo compiling
     // A part of the settings or a wrong password stops the build before it compiles.
     let mut wrong = key;
     wrong[2].1 = "wrong";
+    let wrong_key = [&key[..], &[("EXACT_KEY_PASSWORD", "wrong")]].concat();
     for (settings, reason) in [
+        (
+            &[("EXACT_KEY_PASSWORD", "own")][..],
+            "or none of them for a test key",
+        ),
         (&key[..1], "or none of them for a test key"),
         (&key[1..], "or none of them for a test key"),
+        (
+            &wrong_key[..],
+            "Cannot use the key release in /keys/my app.p12",
+        ),
         (&wrong, "Cannot use the key release in /keys/my app.p12"),
     ] {
         let (code, text) = run("0", "", settings);
