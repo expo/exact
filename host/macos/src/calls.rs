@@ -317,7 +317,7 @@ void exact_mac_calls_close(void *);
         // The monotonic clock holds its last sample while the callback returns zero.
         swift_sources!(swift; selected.clock && archive.mac_save => [r#"  if let session = host.session {
     if paused { _ = exact_session_live_clock(session, { 0 }) }
-    else { _ = exact_session_live_clock(session, macHostNowMs) }
+    else if host.wakeStorage != nil { _ = exact_session_live_clock(session, macHostNowMs) }
   }
 "#]);
         swift.push_str("  if !paused { host.take() }\n}\n");

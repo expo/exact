@@ -891,10 +891,10 @@ extension ExactMacAppDelegate {
     guard table.selectedRow == 0 else { fatalError("active note not selected") }
     let range = host.views[find("sidebar-size")!] as! SceneRangeView
     precondition(range.setValueFromScript("252"))
-    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-    let preferences = MacWorkspaceLayout.load(from: .standard)
-    precondition(
-      preferences.table && preferences.widths["sidebar-size"] == 252, "unrecorded layout")
+    until {
+      let preferences = MacWorkspaceLayout.load(from: .standard)
+      return preferences.table && preferences.widths["sidebar-size"] == 252
+    }
     guard workspace.focus(workspace.options.documentField), window.firstResponder === editor
     else { fatalError("Table failed to return focus to the editor") }
     host.rebuildKeyViewLoopIfNeeded()
