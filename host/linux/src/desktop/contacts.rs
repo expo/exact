@@ -445,11 +445,16 @@ pub(super) fn attach(
 /// to the other controllers around it.
 fn hover(widget: &Widget, listener: Rc<Listener>) {
     let trail = listener.trail.clone();
-    native::crossing::watch(widget, vec![trail.over.clone()], move |_, entered| {
-        if entered.is_some() {
-            trail.enter();
-        }
-    });
+    native::crossing::watch(
+        widget,
+        vec![trail.over.clone()],
+        Rc::default(),
+        move |_, entered| {
+            if entered.is_some() {
+                trail.enter();
+            }
+        },
+    );
     let events = gtk4::EventControllerLegacy::new();
     events.set_name(Some(MOVES));
     events.connect_event(move |events, event| {

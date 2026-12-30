@@ -52,7 +52,7 @@ struct Heard {
 
 impl DialogWidgets {
     /// Report what the dialog itself hears. All dialogs share these widgets.
-    pub(super) fn listen(&self, modal: &worker::Modal, tx: &Sender<Action>) {
+    pub(super) fn listen(&self, modal: &worker::Modal, mounts: &Mounts, tx: &Sender<Action>) {
         let (target, meta) = (modal.target, &modal.meta);
         let ignored = meta.pointer_ignored;
         let last = self.heard.take();
@@ -84,7 +84,14 @@ impl DialogWidgets {
                 let content = self.content.downgrade();
                 let shown = move |_: &Widget, _| Some(content.upgrade()?.upcast());
                 let over = (target, layers::crosses(meta));
-                watch_hover(widget, vec![(over, hovered.clone())], shown, tx.clone());
+                let leaving = mounts.pointer.get_or_init(Box::default).leaving.clone();
+                watch_hover(
+                    widget,
+                    vec![(over, hovered.clone())],
+                    leaving,
+                    shown,
+                    tx.clone(),
+                );
             }
             #[cfg(feature = "context-menus")]
             if layers::asks_context(meta) {
@@ -874,7 +881,7 @@ impl Native {
                 true => Some(widget.clone()),
                 false => named(widget.root()?.upcast_ref(), over),
             };
-            watch_hover(&widget, hovered, shown, motion);
+            watch_hover(&widget, hovered, pointer().leaving.clone(), shown, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {

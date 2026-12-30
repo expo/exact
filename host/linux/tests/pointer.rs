@@ -1201,6 +1201,39 @@ fn windows_parent_can_cancel_a_popover_button_without_a_handler() {
 }
 
 #[test]
+fn windows_a_dialog_with_the_menu_role_opens_as_a_menu_and_as_a_modal() {
+    let mut host = windows_host(
+        r#"component App:
+  view:
+    column:
+      button "Open" popovertarget="menu" testId="open"
+      button "Review" commandfor="menu" command="show-modal" testId="review"
+      dialog id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "Choice" role="menuitem" testId="choice" height=44 popovertarget="menu" popovertargetaction="hide"
+        button "Done" role="menuitem" testId="done" height=44 commandfor="menu" command="close"
+"#,
+    );
+    let [open, choice] = ["open", "choice"].map(|id| host.find(id).unwrap());
+    // Whether a press reaches the page and the choice.
+    let shown = |host: &Host| {
+        let controls = &host.presented().unwrap().controls;
+        [open, choice].map(|node| controls.iter().any(|c| c.node == node))
+    };
+    assert_eq!(shown(&host), [true, false]);
+    click_on(&mut host, "open");
+    assert_eq!(shown(&host), [true, true]);
+    click_on(&mut host, "choice");
+    assert_eq!(shown(&host), [true, false]);
+    click_on(&mut host, "review");
+    assert_eq!(shown(&host), [false, true]);
+    // A popover command leaves an open modal dialog.
+    click_on(&mut host, "choice");
+    assert_eq!(shown(&host), [false, true]);
+    click_on(&mut host, "done");
+    assert_eq!(shown(&host), [true, false]);
+}
+
+#[test]
 fn windows_parent_can_cancel_a_link_without_a_handler() {
     let mut host = windows_host(
         r#"routes nav:

@@ -958,6 +958,25 @@ On the web, iOS and macOS, an action can open and close a popover too. `showPopo
 
 On the web, iOS, macOS and Android, a `dialog` with `popover` can open two ways. If you open it with `showModal` or `command="show-modal"`, popover commands leave it open. If you open it as a popover, `close(id)`, `command="close"` and `command="request-close"` leave it open. Use `command="hide-popover"` or `popovertargetaction="hide"` to dismiss it. Dismissing a popover fires neither `cancel` nor `close`.
 
+On Linux, a `dialog` with `popover="auto"` and `role="menu"` opens both ways too. This one opens as a menu beside **Actions**, and over the whole page from **Review**:
+
+```contract
+component App:
+  state archived = false
+  action archive:
+    archived = true
+  view:
+    column:
+      button "Actions" popovertarget="actions"
+      button "Review" commandfor="actions" command="show-modal"
+      dialog id="actions" popover="auto" role="menu" aria-label="Actions":
+        button "Archive" role="menuitem" press=archive popovertarget="actions" popovertargetaction="hide"
+        button "Done" role="menuitem" commandfor="actions" command="close"
+      text (archived ? "Archived" : "In the inbox")
+```
+
+**Archive** closes the menu but leaves the modal dialog open. **Done** closes the modal dialog but leaves the menu open.
+
 **Point at a word in an image or a native view.** On iOS, iPadOS and macOS, pass `sourceRect` to `showPopover` or `togglePopover` with the ID of the view in `source`. Measure the rectangle in points from the view's top left, with y increasing downwards. A web page in an `iframe` works too.
 
 ```contract

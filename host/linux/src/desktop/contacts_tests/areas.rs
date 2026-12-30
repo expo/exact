@@ -72,7 +72,7 @@ const APART: &str = r#"component App:
       box width=200 height=60 hover=over("around"):
         box width=200 height=60 hover=over("box"):
           text "Box"
-          box position="fixed" left=200 top=0 width=60 height=60:
+          box position="fixed" left=200 top=0 width=60 height=60 hover=over("near"):
             text "Near"
           box position="fixed" left=200 top=200 width=60 height=60:
             text "Far"
@@ -88,17 +88,33 @@ async fn use_hovers() {
     let mut log = String::new();
     for (place, crossed) in [
         ([180., 20.], "around:in; box:in; "),
-        ([210., 25.], ""),
-        ([190., 20.], ""),
+        ([210., 25.], "near:in; "),
+        ([190., 20.], "near:out; "),
         ([350., 300.], "box:out; around:out; "),
         ([230., 230.], "around:in; box:in; "),
-        ([210., 25.], ""),
-        ([350., 300.], "box:out; around:out; "),
+        ([210., 25.], "near:in; "),
+        ([350., 300.], "near:out; box:out; around:out; "),
+        ([210., 25.], "around:in; box:in; near:in; "),
     ] {
         at(&hand, 0., place, &[]).await;
         log += crossed;
         logs(&hand, &log).await;
     }
+    // The mouse is away before GTK hears that it went from the fixed box to the box, as the thread
+    // of GTK waits here. The key keeps GTK from making one move of the two.
+    let title = hand.0.title().unwrap();
+    let place = |at| on_surface(&hand, at).map(|v| (v.round() as i32).to_string());
+    let ([x, y], [to_x, to_y]) = (place([190., 20.]), place([350., 300.]));
+    let window = ["search", "--onlyvisible", "--name", &title];
+    let to_box = ["mousemove", "--window", "%1", &x, &y, "key", "shift"];
+    let away = ["mousemove", "--window", "%1", &to_x, &to_y];
+    let mut moves = std::process::Command::new("xdotool");
+    let moves = moves.args(window).args(to_box).args(away).status();
+    assert!(moves.unwrap().success());
+    log += "near:out; box:out; around:out; ";
+    logs(&hand, &log).await;
+    at(&hand, 0., [230., 230.], &[]).await;
+    logs(&hand, &format!("{log}around:in; box:in; ")).await;
     hand.0.close();
 }
 
