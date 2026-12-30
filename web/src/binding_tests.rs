@@ -1370,3 +1370,42 @@ fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
         );
     }
 }
+
+#[test]
+fn position_selection_follows_the_index_after_a_move() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state tracks = ["A", "B", "C"]
+  state picked = 0
+  action play(i: number):
+    picked = i
+  action move():
+    tracks = ["C", "A", "B"]
+  view:
+    column:
+      button "Move" press=move
+      for track, i in tracks key=track:
+        let active = picked == i
+        let idle = i != picked
+        button press=play(i) aria-pressed=active:
+          text (idle ? track : `Playing ${track}`)
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [move,a,b,c] = buttons(root);
+const before = c._row;
+b.onclick(ev());
+assert.deepEqual(walk(root), ['Move','A','Playing B','C']);
+assert.ok(before && c._row === before);
+move.onclick(ev());
+assert.deepEqual(walk(root), ['Move','C','Playing A','B']);
+c.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Playing C','A','B']);
+"#,
+    );
+}

@@ -551,7 +551,7 @@ fn row_choice(
     derive: &exact_plan::DerivesRow,
     kind: Version,
 ) -> Option<(String, String, Code)> {
-    use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadItem, LoadSlot};
+    use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadIndex, LoadItem, LoadSlot, Ne};
     if !kind.is_view()
         || plan.facts.development
         || !scope.flat
@@ -564,13 +564,12 @@ fn row_choice(
     let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body)).map(Result::unwrap);
     let (a, b, c) = (ops.next()?, ops.next()?, ops.next()?);
     let (item, field, read) = match (a.op, b.op, c.op) {
-        (LoadItem, Field, _) => (a, b, c),
-        (_, LoadItem, Field) => (b, c, a),
+        (LoadIndex, _, Eq | Ne) => (a, None, b),
+        (_, LoadIndex, Eq | Ne) => (b, None, a),
+        (LoadItem, Field, _) if matches!(ops.next()?.op, Eq | Ne) => (a, Some(b), c),
+        (_, LoadItem, Field) if matches!(ops.next()?.op, Eq | Ne) => (b, Some(c), a),
         _ => return None,
     };
-    if !matches!(ops.next()?.op, Eq | Opcode::Ne) {
-        return None;
-    }
     let owner = scope.owner(plan, Some(arm)).ok()?;
     if plan.region(owner.frame_region(item.args[0])?).kind != exact_plan::RegionKind::Each {
         return None;
@@ -605,10 +604,13 @@ fn row_choice(
     ) {
         return None;
     }
-    let row = owner.row_item(plan, item.args[0])?;
+    let row = match field {
+        Some(field) => format!("{}[{}]", owner.row_item(plan, item.args[0])?, field.args[0]),
+        None => owner.index(plan, item.args[0])?,
+    };
     let consumed = ops.next()?.pc as u32;
     Some((
-        format!("{row}[{}]", field.args[0]),
+        row,
         value,
         Code {
             offset: derive.body.offset + consumed,
