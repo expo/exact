@@ -78,6 +78,7 @@ mod scroll;
 mod text;
 #[cfg(feature = "tray")]
 mod tray;
+mod turn;
 #[cfg(feature = "uniform")]
 mod uniform;
 #[cfg(feature = "signed-updates")]
@@ -1103,6 +1104,7 @@ async fn session(
             system,
             ..Default::default()
         },
+        turns: Some(turn::Door::new(&window, &input)),
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: commands.is_some(),

@@ -577,6 +577,7 @@ fn present(
     name: String,
     options: Options,
     answers: Answers,
+    turns: bool,
 ) -> Result<(), String> {
     let Browser {
         route,
@@ -601,6 +602,9 @@ fn present(
             else {
                 return Ok(());
             };
+            if turns {
+                channels.follow_every_turn();
+            }
             let input = channels.input.clone();
             let _changes = store
                 .backend()

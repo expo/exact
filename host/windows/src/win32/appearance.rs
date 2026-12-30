@@ -28,9 +28,38 @@ pub(crate) struct Look {
     /// Escape left the full screen and is still down.
     #[cfg(feature = "resident")]
     left: AtomicBool,
+    /// How the display is turned, in an app that reads it: `exact_plan::orientation::SCREEN` bits
+    /// and [`READS`].
+    turn: AtomicU32,
     /// The date, zone or locale may have changed.
     #[cfg(feature = "place")]
     moved: AtomicBool,
+}
+
+/// Marks a turn that the app reads. No bit of `exact_plan::orientation::SCREEN` is here.
+const READS: u32 = 1;
+
+/// How the display that shows the window is turned.
+fn turn(hwnd: HWND) -> u32 {
+    let mut monitor = MONITORINFOEXW::default();
+    monitor.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    let read = unsafe {
+        let nearest = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(nearest, (&raw mut monitor).cast()) != 0
+            && EnumDisplaySettingsW(monitor.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode)
+                != 0
+    };
+    if !read {
+        return 0;
+    }
+    // DMDO_90 is a device turned counterclockwise, so its picture is turned clockwise. The size
+    // is that of the turned picture.
+    let quarters = unsafe { mode.Anonymous1.Anonymous2.dmDisplayOrientation };
+    exact_plan::orientation::display(quarters, mode.dmPelsWidth > mode.dmPelsHeight)
 }
 
 pub(super) struct Watch(UISettings, i64);
@@ -190,7 +219,11 @@ impl Look {
         self.text.store(percent, Ordering::Release);
     }
 
-    pub(super) fn watch(self: &Arc<Self>, hwnd: HWND) -> Option<Watch> {
+    /// `turns` is whether the app reads how the display is turned.
+    pub(super) fn watch(self: &Arc<Self>, hwnd: HWND, turns: bool) -> Option<Watch> {
+        if turns {
+            self.turn.store(turn(hwnd) | READS, Ordering::Release);
+        }
         *self.contrast.lock().unwrap() = contrast();
         self.active
             .store(unsafe { GetForegroundWindow() } == hwnd, Ordering::Release);
@@ -208,9 +241,20 @@ impl Look {
         Some(Watch(settings, cookie))
     }
 
+    /// How the display is turned, if the app reads it.
+    pub(crate) fn turn(&self) -> Option<u32> {
+        let turn = self.turn.load(Ordering::Acquire);
+        (turn != 0).then_some(turn & !READS)
+    }
+
     /// True when the engine has something new to read.
-    pub(super) fn message(&self, message: u32, wparam: WPARAM) -> bool {
+    pub(super) fn message(&self, hwnd: HWND, message: u32, wparam: WPARAM) -> bool {
         match message {
+            // A window can move to a display that is turned another way.
+            WM_DISPLAYCHANGE | WM_MOVE if self.turn().is_some() => {
+                let now = turn(hwnd) | READS;
+                self.turn.swap(now, Ordering::AcqRel) != now
+            }
             WM_ACTIVATE => {
                 let active = wparam as u32 & 0xffff != WA_INACTIVE;
                 self.active.swap(active, Ordering::AcqRel) != active
@@ -236,6 +280,9 @@ impl Look {
         minimized: bool,
     ) -> Result<(), String> {
         display.host.set_contrast(*self.contrast.lock().unwrap());
+        if let Some(turn) = self.turn() {
+            display.host.follow_turn(turn)?;
+        }
         #[cfg(feature = "place")]
         {
             let told = self.moved.swap(false, Ordering::AcqRel);

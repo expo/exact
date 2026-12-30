@@ -287,6 +287,8 @@ pub(super) struct Channels {
     pub streams: String,
     pub settings: Option<settings::Store>,
     pub seen: appearance::Seen,
+    /// Where to ask how the display is turned. A window without GTK takes no app that reads it.
+    pub turns: Option<turn::Door>,
     pub entry: LaunchUrl,
     #[cfg(feature = "commands")]
     pub commands: bool,
@@ -295,6 +297,21 @@ pub(super) struct Channels {
     pub input: Sender<Action>,
     pub events: Receiver<Action>,
     pub frames: UnboundedSender<Result<Frame, String>>,
+}
+
+impl Channels {
+    /// Follow the turns of the display for an app whose plan reads them. Call this before the
+    /// first page opens, so that its first requests know the turn.
+    pub fn follow_turns(&mut self, plan: &exact_plan::Plan) {
+        if exact_core_plan::plan_reads_orientation(plan) {
+            self.follow_every_turn();
+        }
+    }
+
+    /// The same for a window whose plan an update can replace.
+    pub fn follow_every_turn(&mut self) {
+        self.seen.turn = self.turns.as_ref().map_or(0, turn::Door::follow);
+    }
 }
 
 mod start;
@@ -323,6 +340,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(not(feature = "uniform"))]
             scale: _,
         whole,
+        turns: _,
         drain_on_close,
         #[cfg(feature = "event-streams")]
             streams: _,
@@ -541,7 +559,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     match account::wait(&events, &frames, host, clock()) {
                         Action::End => break,
-                        action @ (Action::Appearance(_) | Action::Screen(_)) => seen.hear(&action),
+                        action
+                        @ (Action::Appearance(_) | Action::Screen(_) | Action::Turned(_)) => {
+                            seen.hear(&action)
+                        }
                         Action::Image(url, serial, image) => cache.finish(url, serial, image),
                         action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
@@ -1060,7 +1081,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                action @ (Action::Appearance(_) | Action::Screen(_) | Action::Page(_)) => {
+                action @ (Action::Appearance(_)
+                | Action::Screen(_)
+                | Action::Turned(_)
+                | Action::Page(_)) => {
                     seen.hear(&action);
                     continue;
                 }

@@ -557,7 +557,7 @@ impl Installation {
                 hint_delays: self.hint_delays,
                 ..Default::default()
             },
-            move |font, channels| {
+            move |font, mut channels| {
                 let size = match channels.events.recv() {
                     Ok(Action::Size(w, h)) => worker::dimensions(w, h)?,
                     _ => {
@@ -590,6 +590,7 @@ impl Installation {
                 let (mut owner, host) =
                     Owner::start(self, session, content, size, hours, Box::new(measure))?;
                 owner.fonts = fonts;
+                channels.follow_every_turn();
                 let mut boundary = Boundary {
                     #[cfg(feature = "signed-network")]
                     notify: owner.install.online.then(|| channels.input.clone()),
