@@ -25,6 +25,11 @@ func mixedLineFaults() -> [String] {
       "a larger word in the second line", [("H\nH ", 8, 32), ("H", 8, 64), ("\nH", 8, 32)], 0, 200,
       [[small], [small, large], [small]]
     ),
+    ("a picture", [("H ", 8, 32), ("\u{FFFC}4 12 2 H", 8, 32)], 0, 200, [[small]]),
+    (
+      "a button in a larger font", [("H\nH ", 8, 32), ("\u{FFFC}4 0 0 H", 8, 64), ("\nH", 8, 32)],
+      0, 200, [[small], [small, large], [small]]
+    ),
     ("a system word", [("H ", 8, 32), ("H", 0, 64)], 0, 200, [[small, system]]),
     ("a word in a system line", [("H ", 0, 32), ("H", 8, 32)], 0, 200, [[small, font(0, 32)]]),
     ("one size", [("H ", 8, 32), ("H\nH", 8, 32)], 0, 200, [[small], [small]]),

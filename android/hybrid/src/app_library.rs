@@ -32,6 +32,8 @@ pub(crate) struct AppLibraryState {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(exact_app_http)]
     http: Arc<OnceLock<Arc<MakeClient>>>,
+    epoch: u64,
+    account: Option<String>,
     state: State,
 }
 
@@ -41,6 +43,8 @@ impl Default for AppLibraryState {
             wake: None,
             #[cfg(exact_app_http)]
             http: Arc::new(OnceLock::new()),
+            epoch: 0,
+            account: None,
             state: State::Pending(Vec::new()),
         }
     }
@@ -128,9 +132,28 @@ impl Session {
             State::Pending(queued) => queued,
             State::Ready(_) => Vec::new(),
         };
+        self.app_libraries.epoch = self.engine.navigation_epoch();
+        self.app_libraries.account = self.engine.account_seal().map(str::to_owned);
         self.app_libraries.wake = Some(wake);
         self.dispatch_parked_app_calls(queued, now_ms);
         Ok(())
+    }
+
+    /// Closes open compiled libraries (stopping their requests and failing waiting calls) when
+    /// an auth fence, navigation reset, or account change occurs.
+    pub(crate) fn sync_app_libraries_account(&mut self, fenced: bool) {
+        let epoch = self.engine.navigation_epoch();
+        let account = self.engine.account_seal();
+        let changed = fenced
+            || epoch != self.app_libraries.epoch
+            || self.app_libraries.account.as_deref() != account;
+        self.app_libraries.epoch = epoch;
+        self.app_libraries.account = account.map(str::to_owned);
+        if changed {
+            if let State::Ready(libraries) = &mut self.app_libraries.state {
+                libraries.reset("the account changed");
+            }
+        }
     }
 
     /// Marks the session as having no compiled app libraries and delivers any parked calls to
@@ -164,6 +187,7 @@ impl Session {
     }
 
     pub(crate) fn drain_app_libraries(&mut self) -> bool {
+        self.sync_app_libraries_account(false);
         let State::Ready(libraries) = &mut self.app_libraries.state else {
             return false;
         };
@@ -174,7 +198,9 @@ impl Session {
             return false;
         }
         for (cap, reply) in answers {
-            if !self.engine.sync_auth_fence() {
+            let fenced = self.engine.sync_auth_fence();
+            self.sync_app_libraries_account(fenced);
+            if !fenced {
                 let _ = self.engine.deliver(&cap, reply);
             }
         }
@@ -250,7 +276,8 @@ impl Session {
     #[cfg(not(exact_local_calls))]
     pub(crate) fn pump_with_app_libraries(&mut self, now_ms: u64) {
         for _ in 0..16 {
-            self.engine.sync_auth_fence();
+            let fenced = self.engine.sync_auth_fence();
+            self.sync_app_libraries_account(fenced);
             let mut progressed = self.drain_app_libraries();
             let _ = self.loader.pump(
                 crate::core_engine::core(&mut self.engine),
@@ -260,6 +287,7 @@ impl Session {
             let calls = self.engine.released_calls();
             for call in calls {
                 if self.engine.sync_auth_fence() {
+                    self.sync_app_libraries_account(true);
                     progressed = true;
                     break;
                 }
@@ -272,6 +300,8 @@ impl Session {
                 let reply = self.answer_non_library_call(&call);
                 if !self.engine.sync_auth_fence() {
                     let _ = self.engine.deliver(&call.capability, reply);
+                } else {
+                    self.sync_app_libraries_account(true);
                 }
                 progressed = true;
             }

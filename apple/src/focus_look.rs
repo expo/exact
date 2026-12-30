@@ -11,11 +11,26 @@ pub unsafe extern "C" fn exact_snapshot_focus_look(
     node: u32,
     paint: &mut HoverFeedback,
 ) -> u32 {
+    exact_snapshot_focus_feedback(raw, node, Some(paint))
+        .as_ref()
+        .map_or(0, |row| row.flags)
+}
+
+/// # Safety
+/// The caller holds the snapshot unchanged until it has copied the row. A non-null
+/// paint pointer lends the caller's hover properties for the focus overlay.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_focus_feedback(
+    raw: *const c_void,
+    node: u32,
+    paint: Option<&mut HoverFeedback>,
+) -> *const exact_scene::FocusFeedback {
     use exact_scene::{motion::hover_flag as flag, FocusFeedback};
     let scene = &(*raw.cast::<snapshot::Held>()).scene;
     let Some((row, _)) = scene.row::<FocusFeedback>(node) else {
-        return 0;
+        return core::ptr::null();
     };
+    let Some(paint) = paint else { return row };
     paint.flags |= row.flags;
     if row.flags & flag::HAS_OPACITY != 0 {
         paint.opacity = row.opacity;
@@ -27,5 +42,5 @@ pub unsafe extern "C" fn exact_snapshot_focus_look(
         paint.roles &= !255;
         (paint.bg_light, paint.bg_dark) = (row.bg_light, row.bg_dark);
     }
-    row.flags
+    row
 }

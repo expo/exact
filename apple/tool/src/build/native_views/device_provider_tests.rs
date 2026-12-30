@@ -1131,6 +1131,36 @@ fn reading_text_preserves_the_selected_base() {
     assert!(program.status().unwrap().success());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_reading_editor_preserves_annotations() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("reading-editor").unwrap() {
+        let file = app.join("modules/reading-editor").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-editor"]}"#,
+    )
+    .unwrap();
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let example = guide_code(&guide, "contract\nuse reading-editor");
+    fs::write(
+        app.join("app.contract"),
+        example.strip_prefix("contract\n").unwrap(),
+    )
+    .unwrap();
+    let mut program = build_view(
+        app,
+        &packages_for(app, "macos"),
+        Some("MacReadingEdits.swift"),
+    );
+    assert!(program.status().unwrap().success());
+}
+
 #[test]
 fn live_text_tracks_the_displayed_page() {
     let dir = tempfile::tempdir().unwrap();

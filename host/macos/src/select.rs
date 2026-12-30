@@ -256,6 +256,7 @@ selection_flags! {
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
+        mac_sidebar_content: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_content(plan)),
         mac_table: false,
         mac_save: false,
         mac_meter: true from plan.nodes.iter().any(|node|
@@ -1236,7 +1237,6 @@ pub(crate) fn select_with_modules(
     s.archive_plan.title_segments &= s.native_hints;
     // The row, its reader and the drawing file need the dialog host and the native tables.
     s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
-    s.nav_chrome |= s.archive_plan.bar_placement;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action
@@ -1246,6 +1246,7 @@ pub(crate) fn select_with_modules(
             || s.wordmark;
         s.header_search = s.field && controls.search;
     }
+    s.nav_chrome |= s.archive_plan.bar_placement;
 
     s.captured =
         CapturedInputs::for_plan(plan, s.clock || s.dialog_commands, s.scroll, false, shown);

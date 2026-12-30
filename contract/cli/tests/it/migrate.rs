@@ -26,7 +26,7 @@ fn refused(app: &App, source: &str) -> String {
 
 #[test]
 fn migration_distinguishes_a_conditional_mutation_from_a_misplaced_task() {
-    let app = App::new("migrate-child-tasks");
+    let app = App::new();
     let source = r#"component App:
   view:
     if true:
@@ -91,7 +91,7 @@ component Clock:
 
 #[test]
 fn migrate_resolves_nested_record_copies_in_the_named_file() {
-    let app = App::new("migrate-records");
+    let app = App::new();
     app.write("model.contract", "type Entry = { label: string }\n");
     let before = r#"use Entry from "./model.contract"
 component App
@@ -135,7 +135,7 @@ component App
 
 #[test]
 fn migrate_checks_exported_functions_with_their_imports_and_localization_tables() {
-    let app = App::new("migrate-functions");
+    let app = App::new();
     app.write("model.contract", "type Entry = { label: string }\n");
     let functions = app.write(
         "labels.contract",
@@ -180,7 +180,7 @@ fn rename(entry: Entry) -> Entry = Entry(entry, label=t("label"))
 
 #[test]
 fn retired_spellings_are_reported_together_and_migrated_in_one_command() {
-    let app = App::new("migrate");
+    let app = App::new();
     let before = r#"// list<string>, trim(x), when and each in comments stay.
 type Board = {
   values: list<list<string>>,
@@ -298,7 +298,7 @@ fn a_multiline_match_ends_before_the_next_action() {
 
 #[test]
 fn retired_spellings_are_not_cut_off_at_the_diagnostic_limit() {
-    let app = App::new("many-retired");
+    let app = App::new();
     let mut src = "component App\n".to_string();
     for i in 0..35 {
         src.push_str(&format!("  derive value{i} = trim(\"a\")\n"));
@@ -346,7 +346,7 @@ fn check_fixes_both_method_calls_without_losing_the_comment_or_receiver() {
   view
     text `${v} ${w}`
 "#;
-    let app = App::new("method-trivia");
+    let app = App::new();
     let path = app.write("app.contract", src);
     let (report, _) = contract::check_and_fix_path(&path).unwrap();
     assert!(report.ok, "{:?}", report.diagnostics);
@@ -451,7 +451,7 @@ component App:
 
 #[test]
 fn migration_keeps_element_properties_and_their_reads() {
-    let app = App::new("migrate-properties");
+    let app = App::new();
     let before = r##"shape Mark
   id: string
 component App
@@ -534,7 +534,7 @@ component Frame:
 
 #[test]
 fn migration_locates_a_property_declared_outside_an_element() {
-    let app = App::new("migrate-misplaced-property");
+    let app = App::new();
     for (source, position) in [
         (
             "shape Note\n  id: string\nstyle Card\n  color=\"red\"\n  --ink=\"red\"\ncomponent App\n  view\n    box --ink=\"red\" class=Card\n",
@@ -561,7 +561,7 @@ fn migration_locates_a_property_declared_outside_an_element() {
 
 #[test]
 fn migration_omits_the_source_position_for_a_converted_error() {
-    let app = App::new("migrate-converted");
+    let app = App::new();
     let error = refused(
         &app,
         "component App\n  view\n    button(\"é\", -exact-press-scale=0.5, padding=4)\n",
@@ -601,7 +601,7 @@ fn press_feedback_keeps_block_children_and_trailing_attributes() {
 
 #[test]
 fn migration_warns_when_a_row_cannot_keep_its_timer() {
-    let app = App::new("migrate-row-frames");
+    let app = App::new();
     let rows = include_str!("../compiled_components/bells.contract");
     for source in [
         rows.replace("    text ", "    scroll:\n      text "),
@@ -623,7 +623,7 @@ fn migration_warns_when_a_row_cannot_keep_its_timer() {
 
 #[test]
 fn migration_reports_placement_and_frame_errors_together() {
-    let app = App::new("migrate-two-row-timers");
+    let app = App::new();
     let rows = include_str!("../compiled_components/bells.contract");
     let source = rows
         .replace("        Bell()", "        Idle()\n        Bell()")
@@ -641,7 +641,7 @@ fn migration_reports_placement_and_frame_errors_together() {
 
 #[test]
 fn migration_task_warnings_count_characters_in_the_authored_line() {
-    let app = App::new("migrate-task-column");
+    let app = App::new();
     for name in ["éé", "🪴"] {
         let after = include_str!("../compiled_components/bells.contract")
             .replace("    text ", "    scroll:\n      text ")

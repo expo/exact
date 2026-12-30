@@ -33,7 +33,7 @@ nothing.
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
 | [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
-| `video` element | Yes | Yes | Yes | Yes | No | No |
+| `video` element | Yes | Yes | Yes | Yes | [Files of the app](../docs/site/pages/platforms/linux.md#play-a-video) | No |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
 | Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
@@ -1352,10 +1352,12 @@ accept `disablepictureinpicture` and `poster`.
 On Android, the floating video window includes a Play or Pause button.
 To float a playing video when the viewer presses Home or switches apps, set
 `canStartPictureInPictureAutomaticallyFromInline=true`. The default is
-`false`. A video behind an open dialog stays on the page.
-The same enter and leave events tell you when the window opens
-and closes, whether Home or your button started it. If Android refuses
-to open the window, only a request from your app sends
+`false`, and `exact check` refuses the attribute for the web, iOS and macOS.
+Leave it out there and [float the video from a
+press](../web/INTERACTIONS.md#float-a-video). On Android, a video behind an
+open dialog stays on the page. The same enter and leave events tell you
+when the window opens and closes, whether Home or your button started it.
+If Android refuses to open the window, only a request from your app sends
 `pictureinpictureerror`.
 
 ```contract
@@ -1392,8 +1394,9 @@ component App:
     video "assets/clip.mp4" poster="assets/cover.jpg" controls=true width=320 height=180
 ```
 
-`startTime` and `endTime` play one part of a video on the web and in a
-standalone iOS, Mac or Android app. Linux and Windows refuse both settings.
+`startTime` and `endTime` play one part of a video on the web, in a
+standalone iOS, Mac or Android app and in a Linux app. Windows refuses both
+settings.
 A character can keep all its moves in one file and go from one to the next.
 
 ```contract
@@ -1427,15 +1430,17 @@ show the whole file.
 Use finite times with `0 <= startTime < endTime`. The web reports
 `invalid-value` for a negative start or an end at or before the start.
 iOS and macOS keep the last valid selection (initially the whole file)
-without sending an error. Android plays the whole file for an invalid
-range, including a start at or beyond the end of the file. A development
-build logs a warning once per video. The native hosts treat a nonfinite
-time as an omitted bound.
+without sending an error. Android and Linux play the whole file for an
+invalid range, including a start at or beyond the end of the file. A
+development build for Android logs a warning once per video. The native
+hosts treat a nonfinite time as an omitted bound.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
   Before any other part, the last frame can stay for a frame or two. On
   Android it stays until the player has found the new place, also in a loop.
+  Linux goes on without a cut, unless you set the part in the last quarter
+  second of a loop.
 - To start the new part at once, also call `fastSeek` with a time in it.
 - `loop=true` repeats the part until you set a new one.
 - `ended` fires each time a part ends and does not repeat. If no other

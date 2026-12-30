@@ -1,4 +1,4 @@
-check = "cargo test -p exact-engine-origin --test device_graph"
+check = "cargo test -p exact-engine-origin --test all device_graph::"
 measured_ms = 767
 budget_ms = 1600
 readings_ms = [746, 748, 710, 713, 767]
@@ -18,6 +18,7 @@ paths = [
     "engine/core-route/Cargo.toml",
     "engine/core/Cargo.toml",
     "engine/origin/Cargo.toml",
+    "engine/origin/tests/all.rs",
     "engine/origin/tests/device_graph.rs",
     "engine/origin-start/Cargo.toml",
     "engine/partition-writer/Cargo.toml",
