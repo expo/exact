@@ -8,8 +8,13 @@ const opens=n=>n?.commandForElement?/^(show|toggle)-popover$/i.test(n.command)&&
 let pending,opened,last,left;
 root.addEventListener('beforetoggle',({target:p,newState})=>{
     if(newState==='open'&&automatic(p)){
+        const before=[pending,last,left];
         pending=p;
-        left=last=null;
+        last=null;
+        left=doc.activeElement;
+        p.addEventListener('beforetoggle',e=>{
+            if(e.defaultPrevented&&p===pending)[pending,last,left]=before;
+        },{once:true});
     }
 },true);/*}else{*//*}menus*/
 /*widgets{*/
@@ -115,7 +120,7 @@ root.addEventListener('focusin',e=>/*menus{*/{
 /*menus{*/}/*}else{*//*}menus*/);
 root.addEventListener('focusout',({target,relatedTarget})=>{
     if(relatedTarget)focused=null;
-    /*menus{*/else if(pending||opened)left=target;/*}else{*//*}menus*/
+    /*menus{*/left=relatedTarget?null:target;/*}else{*//*}menus*/
     queueMicrotask(()=>{
         if(focused===target&&eligible(target))focused=null;
         const p=group(target);

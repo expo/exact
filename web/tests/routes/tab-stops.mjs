@@ -301,6 +301,26 @@ const recovery = {
       await settle(p);
       assert.equal(await active(p),'open',`reopening after ${event} ignores the canceled Up`);
     }
+    await p.evaluate(`${menu}.hidePopover();${node('after')}.focus();
+      ${node('before')}.addEventListener('focus',()=>${menu}.showPopover(),{once:true});
+      ${node('before')}.focus()`);
+    await settle(p);
+    assert.equal(await active(p),'open','a button whose focus action opens the menu');
+    for(const leave of ['',`${node('before')}.blur();`]) {
+      await opens('ArrowUp',items(true));
+      await p.evaluate(`(()=>{
+        const other=document.body.appendChild(document.createElement('div'));
+        other.role='menu';
+        other.popover='auto';
+        other.addEventListener('beforetoggle',e=>e.preventDefault());
+        ${leave}
+        other.showPopover();
+        other.remove();
+        if(${!!leave})${node('before')}.focus();
+        ${items(false)};
+      })()`);
+      assert.equal(await active(p),'save',`another menu that does not open leaves this one waiting${leave&&' for the window'}`);
+    }
     const adds=(id,where)=>`${menu}.ontoggle=()=>{
       ${menu}.ontoggle=null;
       const item=document.createElement('button');
