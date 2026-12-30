@@ -272,7 +272,45 @@ private final class Form: NSView {
     try widget.setProps(empty)
     let font = NSFont.preferredFont(forTextStyle: .body)
     precondition(field.font == font && field.textColor == .labelColor)
-    precondition(field.defaultParagraphStyle?.lineSpacing == ceil(font.pointSize / 2))
+    precondition(field.defaultParagraphStyle?.lineSpacing == 0)
+
+    func tokyo(_ readings: [Reading], revision: Double) throws {
+      var styled = try props(ReadingDocument(text: "東京", readings: readings, revision: revision))
+      styled["returnKey"] = "next"
+      styled["lang"] = "ja"
+      styled["fontFamily"] = "Hiragino Sans"
+      styled["fontSize"] = "-exact-scaled(23px, -exact-body)"
+      try widget.setProps(styled)
+    }
+    try tokyo([], revision: 101)
+    let plain = height(320)
+    let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+    let storage = field.textStorage!
+    let face = storage.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
+    precondition(face.pointSize == 23 && face.familyName == "Hiragino Sans")
+    precondition(storage.attribute(language, at: 0, effectiveRange: nil) as? String == "ja")
+    precondition(field.textContainerInset.height == 8)
+    field.setSelectedRange(NSRange(0..<2))
+    try tokyo([Reading(start: 0, end: 2, reading: "とうきょう")], revision: 102)
+    let ruby = height(320)
+    precondition(ruby > plain && field.selectedRange() == NSRange(0..<2))
+    field.insertText("東京", replacementRange: NSRange(0..<2))
+    precondition(height(320) == plain && edits.last!.readings.isEmpty)
+    history.undo()
+    precondition(height(320) == ruby && field.selectedRange() == NSRange(0..<2))
+    var restyled = try props(edits.last!)
+    restyled["returnKey"] = "next"
+    restyled["fontSize"] = "18px"
+    try widget.setProps(restyled)
+    precondition(field.selectedRange() == NSRange(0..<2) && history.canRedo)
+    precondition(storage.attribute(language, at: 0, effectiveRange: nil) == nil)
+    precondition(height(320) < ruby)
+    try tokyo(edits.last!.readings, revision: edits.last!.revision)
+    precondition(height(320) == ruby && history.canRedo)
+    history.redo()
+    field.insertText("駅", replacementRange: NSRange(2..<2))
+    precondition(storage.attribute(.font, at: 2, effectiveRange: nil) as? NSFont == face)
+    precondition(storage.attribute(language, at: 2, effectiveRange: nil) as? String == "ja")
 
     let pair = ReadingDocument(
       text: "🌱生と生",
@@ -312,5 +350,61 @@ private final class Form: NSView {
     precondition(requests.count == 1)
     field.setMarkedText("生", selectedRange: NSRange(0..<1), replacementRange: NSRange(4..<5))
     precondition(field.hasMarkedText() && menu().item(withTitle: "Edit Reading") == nil)
+    field.unmarkText()
+
+    let seed = Reading(start: 2, end: 3, reading: "なま")
+    let added = Reading(start: 4, end: 5, reading: "せい")
+    let base = ReadingDocument(text: "🌱生と生", readings: [seed], revision: 1000)
+    try widget.setProps(props(base))
+    let beforeTyping = edits.count
+    field.setSelectedRange(NSRange(5..<5))
+    field.insertText("活", replacementRange: NSRange(5..<5))
+    let selection = field.selectedRange()
+    func add(_ revision: Double, start: Double = 4, value: String = "せい") throws {
+      try widget.command(
+        "addReading", args: ["revision": revision, "start": start, "end": 5, "reading": value])
+    }
+    func remove(_ revision: Double, end: Double = 3) throws {
+      try widget.command("removeReading", args: ["revision": revision, "start": 2, "end": end])
+    }
+    func expect(_ step: Int, _ spans: [Reading], text: String = "🌱生と生活") {
+      precondition(edits.count == beforeTyping + step)
+      precondition(
+        edits.last == ReadingDocument(text: text, readings: spans, revision: 1000 + Double(step)))
+      precondition(
+        field.string == text && annotated(2) == spans.contains(seed)
+          && annotated(4) == spans.contains(added))
+      if step != 6 { precondition(field.selectedRange() == selection) }
+    }
+    expect(1, [seed])
+    try add(1000)
+    try remove(1000)
+    try add(1001, start: 2)
+    try add(1001, value: "")
+    try remove(1001, end: 4)
+    expect(1, [seed])
+    try add(1001)
+    expect(2, [seed, added])
+    try remove(1002)
+    expect(3, [added])
+    history.undo()
+    expect(4, [seed, added])
+    history.undo()
+    expect(5, [seed])
+    history.undo()
+    expect(6, [seed], text: base.text)
+    precondition(!history.canUndo)
+    history.redo()
+    expect(7, [seed])
+    history.redo()
+    expect(8, [seed, added])
+    history.redo()
+    expect(9, [added])
+    precondition(!history.canRedo)
+    mark(6..<6)
+    try widget.command(
+      "addReading", args: ["revision": 1009, "start": 2, "end": 3, "reading": "なま"])
+    try widget.command("removeReading", args: ["revision": 1009, "start": 4, "end": 5])
+    precondition(edits.count == beforeTyping + 9 && field.hasMarkedText())
   }
 }

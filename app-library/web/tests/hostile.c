@@ -141,7 +141,8 @@ static app_t instance_app;
 
 static uint8_t exports_bytes[64];
 static exact_library lib_table = {
-    EXACT_LIBRARY_VERSION, sizeof(exact_library), {exports_bytes, 5}, NULL, 0, NULL, NULL, NULL, NULL
+    EXACT_LIBRARY_VERSION, sizeof(exact_library), {exports_bytes, 5}, NULL, 0,
+    NULL, NULL, NULL, NULL, NULL
 };
 
 __attribute__((export_name("exact_library")))
@@ -174,7 +175,7 @@ int32_t exact_turn(void *open, const exact_batch *events, exact_batch *work) {
     put_count(EXACT_LIST, 0);
 
     if (fill_forever) {
-        for (uint32_t i = 0; i < EXACT_RECORDS; i++) {
+        for (uint32_t i = 0; i < EXACT_WASM_RECORDS; i++) {
             out_records++;
             put_count(EXACT_LIST, 2);
             put_num(EXACT_KEEP);
@@ -241,18 +242,19 @@ int32_t exact_turn(void *open, const exact_batch *events, exact_batch *work) {
                     offsetof(exact_library, turn),
                     offsetof(exact_library, release),
                     offsetof(exact_library, close),
-                    EXACT_RECORDS,
-                    EXACT_BYTES,
+                    offsetof(exact_library, drop_view),
+                    EXACT_WASM_RECORDS,
+                    EXACT_WASM_BYTES,
                 };
                 out_records++;
                 put_count(EXACT_LIST, 3);
                 put_num(EXACT_ANSWER);
                 put_num(call);
-                put_count(EXACT_LIST, 20);
-                for (uint32_t k = 0; k < 20; k++) put_num((double)layout[k]);
+                put_count(EXACT_LIST, 21);
+                for (uint32_t k = 0; k < 21; k++) put_num((double)layout[k]);
             } else if (is(source, "fill")) {
                 fill_forever = true;
-                for (uint32_t k = 0; k < EXACT_RECORDS; k++) {
+                for (uint32_t k = 0; k < EXACT_WASM_RECORDS; k++) {
                     out_records++;
                     put_count(EXACT_LIST, 2);
                     put_num(EXACT_KEEP);
@@ -316,8 +318,8 @@ int32_t exact_turn(void *open, const exact_batch *events, exact_batch *work) {
                     work->view_count = 0;
                     return 0;
                 } else if (mode == 1) {
-                    /* records.length > EXACT_BYTES */
-                    work->records = (exact_bytes){out_buf, EXACT_BYTES + 1};
+                    /* records.length > EXACT_WASM_BYTES */
+                    work->records = (exact_bytes){out_buf, EXACT_WASM_BYTES + 1};
                     work->views = NULL;
                     work->view_count = 0;
                     return 0;

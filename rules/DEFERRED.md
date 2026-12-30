@@ -452,7 +452,8 @@ than the beta still needs that reason answered.
   Shop item lookup may use app-local packages on web, iOS and Android.
   Under the waiver of 2026-12-23 the owner released Swift provider tests
   and an optional development data directory for Mac providers. The same
-  waiver covers Swift setup in a private folder for each named preview
+  waiver covers Swift setup with a private folder or an in-memory SQLite
+  database for each named preview
   on macOS and the iOS Simulator (LLP 1258.002 D2, LLP 1199 D3).
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
@@ -470,7 +471,8 @@ than the beta still needs that reason answered.
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.
   The owner released the app-owned reading editor, including its
-  self-sizing form field with a Next key on iOS and macOS, under the same waiver.
+  self-sizing form field with a Next key and the reading label’s font and
+  language options on iOS and macOS, under the same waiver.
   The same waiver covers the app-owned folder outline in
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks

@@ -208,3 +208,127 @@ fn models_come_back_after_a_lost_device() {
         );
     }
 }
+
+#[test]
+fn native_world_steps_uploads_and_restores_before_drawing() {
+    use exact_game_hosted::{
+        exact_game_host::{
+            Event, Format, FrameClock, HostTime, Next, ViewFacts, WallTime, World as _,
+        },
+        HostedWorld,
+    };
+    let mut session = Session::new(0, 1);
+    let origin = Origin::of::<Scene>(
+        Identity::default(),
+        data::encode(&Plan::default()),
+        1,
+        lit_view,
+    );
+    session.make(|| Ok(origin)).unwrap();
+    let uploads = session
+        .reserve(|renderer| {
+            let assets = ModelAssets::new(Shelf::default(), &catalogue(None, &[]).unwrap())?
+                .reserve(room())?;
+            let mut solids = Solids::new();
+            solids.models(assets.clone());
+            renderer.add(solids);
+            Ok(assets)
+        })
+        .unwrap();
+    session.layer_bound(BOUND).unwrap();
+    let mut world = HostedWorld::new(session, None).unwrap();
+    let wake = exact_gpu_device::NoticeWake::default();
+    let models = world.models(uploads, wake.clone()).unwrap();
+    let format = Format::Rgba8Unorm;
+    world.shaders(format, 1, &mut |_| Ok(())).unwrap();
+    world
+        .view(ViewFacts {
+            points: [96., 64.],
+            scale: 1.,
+            safe: [0.; 4],
+        })
+        .unwrap();
+    let mut gpu = device::device().unwrap();
+    let mut n = 0;
+    let mut draw = |world: &mut HostedWorld, gpu: &mut WgpuDevice| {
+        let period = 16_666_667;
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let answer = world
+            .frame(
+                FrameClock {
+                    began: HostTime(n * period),
+                    target: HostTime((n + 1) * period),
+                    period,
+                },
+                &mut frame,
+            )
+            .unwrap();
+        if let Some(texture) = answer.picture {
+            frame
+                .commands
+                .push(Command::ReadTexture { texture, into: 1 });
+        }
+        let pixels = device::draw_after(gpu, n, &[frame]).pop();
+        n += 1;
+        (answer.next, pixels)
+    };
+    let initial = (0..50).find_map(|_| draw(&mut world, &mut gpu).1).unwrap();
+    assert_eq!(lit(&initial), 0);
+    let load = |model: Converted| models.load_model(LEFT, model.bundle().unwrap()).unwrap();
+    let first = load(painted(LEFT, 0));
+    assert!(wake.take_draw());
+    assert!(models.unload_model(LEFT).is_err());
+    assert_eq!(draw(&mut world, &mut gpu).0, Next::Frame);
+    assert!(first.try_recv().is_err());
+    let second = load(painted(LEFT, 1));
+    draw(&mut world, &mut gpu);
+    assert!(first.try_recv().unwrap().unwrap_err().starts_with("E0534:"));
+    let expected = made(Plan::default(), &[painted(LEFT, 1)]);
+    let mut frames = 0;
+    loop {
+        let (next, picture) = draw(&mut world, &mut gpu);
+        if let Ok(result) = second.try_recv() {
+            assert_eq!(result, Ok(true));
+            same(&picture.unwrap(), &expected, "hosted replacement");
+            break;
+        }
+        assert_eq!(next, Next::Frame);
+        frames += 1;
+        assert!(frames < 50);
+    }
+    let refused = load(converted(LEFT, &upload(512, 0)));
+    draw(&mut world, &mut gpu);
+    assert!(refused
+        .try_recv()
+        .unwrap()
+        .unwrap_err()
+        .starts_with("E0532: the model needs"));
+    world.state(Event::Hide, WallTime(8)).unwrap();
+    assert!(draw(&mut world, &mut gpu).1.is_none());
+    world.state(Event::Show, WallTime(9)).unwrap();
+    same(
+        &draw(&mut world, &mut gpu).1.unwrap(),
+        &expected,
+        "on return",
+    );
+    world.state(Event::Lose, WallTime(10)).unwrap();
+    gpu.simulate_loss();
+    gpu.recover().unwrap();
+    world.state(Event::Recover, WallTime(11)).unwrap();
+    world.shaders(format, 2, &mut |_| Ok(())).unwrap();
+    let restored = (0..50).find_map(|_| draw(&mut world, &mut gpu).1).unwrap();
+    same(&restored, &expected, "first recovered frame");
+    let empty = models.unload_model(LEFT).unwrap();
+    assert_eq!(lit(&draw(&mut world, &mut gpu).1.unwrap()), 0);
+    assert_eq!(empty.try_recv().unwrap(), Ok(false));
+    let pending = load(plain(LEFT));
+    drop(world);
+    assert!(matches!(
+        pending.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+    assert!(models.unload_model(LEFT).is_err());
+}

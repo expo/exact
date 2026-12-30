@@ -537,6 +537,9 @@ fn build_window_fixture(
     fs::write(&entry, format!("{fixture}\n{exercise}")).unwrap();
     let mut compile = Command::new("xcrun");
     compile.args(["--sdk", "macosx", "swiftc"]);
+    if name == "PageMenu" {
+        compile.args(["-D", "DEVELOPMENT"]);
+    }
     compile
         .args(exact_macos::select::swift_defines(&selected))
         .args([

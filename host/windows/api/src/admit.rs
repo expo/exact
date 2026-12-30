@@ -366,6 +366,7 @@ const STANDARD: &[&str] = &[
     "headers on a page GET",
     "the turn of the display",
     "a folder in a file input",
+    "appearance none on a radiogroup",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -707,6 +708,15 @@ impl Report<'_> {
                 || binding.is_prop(PropId::Multiple)
                 || binding.is_prop(PropId::Webkitdirectory))
                 && exact_core_plan::file_input(self.plan, node)
+            {
+                continue;
+            }
+            // Contract marks the group when a radio paints itself. Windows already
+            // draws the buttons separately.
+            if binding.is_style(StyleId::Appearance)
+                && kind == NodeType::View
+                && binding.direct_text(self.plan) == Some("none")
+                && literal(self.plan, node, PropId::AccessibilityRole) == Some("radiogroup")
             {
                 continue;
             }

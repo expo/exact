@@ -835,17 +835,12 @@ fn node<'scene, const HARDWARE: bool>(
         let dest = grid.rect(destination(rect, fit, iw, ih));
         let clip = grid.clip(from.clip);
         let tint = meta.and_then(|m| palette.tint(m.tint, m.tint_role));
-        let shown = (mask.iter()).fold(clip.within(dest).rect, |r, (edge, _)| r.intersect(*edge));
-        let tinted = tint
-            .filter(|_| !shown.is_empty())
-            .map(|ink| picture.tinted(ink));
-        let picture = tinted.as_ref().unwrap_or(picture);
         out.frame.blit(
             picture,
             dest,
             mask,
             clip,
-            (alpha, background),
+            (alpha, background, tint),
             from.sampling,
         );
     }
