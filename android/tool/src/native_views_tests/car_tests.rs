@@ -332,10 +332,14 @@ fn a_car_service_answers_only_car_hosts() {
     // Without the key, the manifest differs in these rows alone.
     declare(&root, "");
     let undeclared = crate::hybrid_verify::app_manifest(&root).unwrap();
-    assert!(
-        crate::native_views::car::verify(&tree, true, Some(&undeclared), || unreachable!())
-            .is_err()
-    );
+    assert!(crate::native_views::car::verify(
+        &tree,
+        true,
+        false,
+        Some(&undeclared),
+        || unreachable!()
+    )
+    .is_err());
     let (plain, without) = stage("plain");
     let rows = [
         r#"<uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
@@ -462,14 +466,21 @@ fn check_packaged_service(staged: &Path, tree: &str, root: &Path) {
     let read = || Ok((table.clone(), xml.clone()));
     let manifest = crate::hybrid_verify::app_manifest(root).unwrap();
     let expected = Some(&manifest);
-    verify(tree, true, expected, read).unwrap();
-    verify(tree, true, None, read).unwrap();
+    verify(tree, true, false, expected, read).unwrap();
+    verify(tree, true, false, None, read).unwrap();
     let weather = tree
         .replace("category.POI", "category.WEATHER")
         .replace("MAP_TEMPLATES", "OTHER");
-    verify(&weather, true, None, read).unwrap();
-    assert!(verify(&weather.replace("WEATHER", "CHARGING"), true, None, read).is_err());
-    assert!(verify(tree, false, expected, read).is_err());
+    verify(&weather, true, false, None, read).unwrap();
+    assert!(verify(
+        &weather.replace("WEATHER", "CHARGING"),
+        true,
+        false,
+        None,
+        read
+    )
+    .is_err());
+    assert!(verify(tree, false, false, expected, read).is_err());
     for (from, to) in [
         ("ChargeCarService", "OtherService"),
         ("androidx.car.app.CarAppService", "other.action"),
@@ -480,12 +491,12 @@ fn check_packaged_service(staged: &Path, tree: &str, root: &Path) {
         ("resource(0x01010025)=@0x7f", "resource(0x01010025)=@0x70"),
     ] {
         assert!(
-            verify(&tree.replace(from, to), true, expected, read).is_err(),
+            verify(&tree.replace(from, to), true, false, expected, read).is_err(),
             "{from}"
         );
     }
     let other = xml.replace("template", "media");
-    assert!(verify(tree, true, expected, || Ok((table, other))).is_err());
+    assert!(verify(tree, true, false, expected, || Ok((table, other))).is_err());
 }
 
 fn watch(root: &Path, path: &str) {
