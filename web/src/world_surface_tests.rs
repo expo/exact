@@ -39,13 +39,23 @@ fn refused(
 
 /// The page and the published files, or the first finding's message.
 fn build(manifest: &str, contract: &str, compile: Compile) -> Result<(String, Files), String> {
-    build_with(manifest, contract, compile, |options, recording| {
-        crate::build_recorded_with_measure(options, Some(recording), Measure::RawOnly)
-    })
+    build_with(manifest, contract, compile, publish_raw)
+}
+fn publish_raw(options: &Build, recording: &Recording<'_>) -> exact_op::Envelope {
+    crate::build_recorded_with_measure(options, Some(recording), Measure::RawOnly)
 }
 fn build_with(
     manifest: &str,
     contract: &str,
+    compile: Compile,
+    publish: impl FnOnce(&Build, &Recording<'_>) -> exact_op::Envelope,
+) -> Result<(String, Files), String> {
+    build_design(manifest, contract, None, compile, publish)
+}
+fn build_design(
+    manifest: &str,
+    contract: &str,
+    design: Option<&str>,
     compile: Compile,
     publish: impl FnOnce(&Build, &Recording<'_>) -> exact_op::Envelope,
 ) -> Result<(String, Files), String> {
@@ -55,6 +65,9 @@ fn build_with(
     fs::write(app.join("app.json"), manifest).unwrap();
     fs::write(app.join("app.contract"), contract).unwrap();
     fs::write(app.join("lib.rs"), "").unwrap();
+    if let Some(design) = design {
+        fs::write(app.join("app.forma"), design).unwrap();
+    }
     let options = Build {
         app,
         out: out.clone(),
@@ -144,30 +157,55 @@ fn a_colour_of_a_canvas_alone_gives_the_page_its_scheme() {
     }
 }
 
+/// The page of `source` with a design.
+fn designed(design: &str, source: &str) -> String {
+    build_design(MANIFEST, source, Some(design), compile, publish_raw)
+        .unwrap()
+        .0
+}
+
 #[test]
-fn a_token_that_follows_a_mode_or_a_dial_is_refused_for_a_canvas() {
-    const WHY: &str = "names a token that follows a mode or a dial";
-    let paints = APP.replace("name=\"a\"", "ink=color(\"board.dot\")");
-    for design in [
-        "forma t\n\naxes\n  density = cozy | compact\n\ntheme\n  board.dot = #336699\n    when density=compact: #112233\n",
-        "forma t\n\ndials\n  hue: number = 295 in 0..360 step=1 runtime\n\ntheme\n  board.dot = oklch(0.8 0.15 hue)\n",
+fn a_token_that_follows_a_mode_is_the_variable_of_a_box() {
+    let design = "forma t\n\naxes\n  density = cozy | compact\n\ntheme\n  board.dot = #336699\n    when density=compact: #112233\n";
+    let paints = APP
+        .replace("name=\"a\"", "ink=color(\"board.dot\")")
+        .replace(
+            "  view:",
+            "  action dense:\n    setMode(\"density\", \"compact\")\n  view:",
+        )
+        .replace(
+            "    column:",
+            "    column:\n      button \"Dense\" press=dense",
+        );
+    let page = designed(design, &paints);
+    for part in [
+        "--exact-surface-1:color(from var(--exact-mode-0) srgb r g b / alpha)",
+        "[data-exact-mode~=\"density=compact\"]{--exact-mode-0:#112233ff}",
     ] {
-        let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("app.json"), MANIFEST).unwrap();
-        fs::write(temp.path().join("app.contract"), &paints).unwrap();
-        fs::write(temp.path().join("app.forma"), design).unwrap();
-        let entry = temp.path().join("app.contract");
-        let findings = crate::check_source(&entry, &paints);
-        let built = crate::build(&Build {
-            app: temp.path().into(),
-            out: temp.path().join("out"),
-            development: false,
-            fragment: None,
-        });
-        for found in [findings, built.findings] {
-            let refused = found.iter().any(|f| f.message.contains(WHY));
-            assert!(refused, "{design}{found:?}");
-        }
+        assert!(page.contains(part), "{part}{page}");
+    }
+
+    // A pinned canvas has the one value that its mode gives.
+    let pinned = paints.replace("height=80", "height=80 -exact-mode=\"density=compact\"");
+    let page = designed(design, &pinned);
+    assert!(
+        page.contains("#112233") && !page.contains("#336699"),
+        "{page}"
+    );
+}
+
+#[test]
+fn a_token_that_follows_a_dial_reads_its_property() {
+    let design = "forma t\n\ndials\n  hue: number = 295 in 0..360 step=1 runtime\n\ntheme\n  board.dot = oklch(0.8 0.15 hue)\n";
+    let page = designed(
+        design,
+        &APP.replace("name=\"a\"", "ink=color(\"board.dot\")"),
+    );
+    for part in [
+        "--exact-surface-1:color(from var(--exact-mode-0) srgb r g b / alpha)",
+        "{--exact-mode-0:oklch(0.8 0.15 var(--exact-dial-hue))}",
+    ] {
+        assert!(page.contains(part), "{part}{page}");
     }
 }
 

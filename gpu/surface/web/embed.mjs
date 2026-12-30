@@ -36,6 +36,9 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   const pass=()=>{
     const live=JSON.parse(given);
     if(!worker||!args.length||live.length+colors.length<args.length)return;
+    // While a transition runs, a browser can write its color as oklab().
+    if(colors.length)for(const move of canvas.getAnimations())
+      if(move.transitionProperty?.startsWith('--exact-surface-'))move.cancel();
     const style=colors.length&&getComputedStyle(canvas);
     const text=JSON.stringify(args.map((_,i)=>colors.includes(i)?rgba(style.getPropertyValue(property(i)),i):live.shift()));
     if(text===passed)return;

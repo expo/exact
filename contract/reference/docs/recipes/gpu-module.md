@@ -373,22 +373,49 @@ self.background = args.color("background")?.map(|channel| f32::from(channel) / 2
 gpu.pass(self.background, |pass| { /* … */ })?;
 ```
 
-The app resolves the token at the canvas. `light-dark()`, the nearest `color-scheme` and
-`setScheme` all count. When one of them changes the colour, `args` runs once
-with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
-is the nearest `accent-color`, else the design's colour for it, else the system's. On macOS a
-surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
+The app resolves the token at the canvas, as it does for a box there. `light-dark()`, the nearest
+`color-scheme` and `setScheme` all count, and so do the modes and the run-time dials of the design:
+the nearest `-exact-mode`, `setMode` and `setDial`. When one of them changes the colour, `args` runs
+once with the new values and the surface draws once. It stays mounted.
+
+A colour outside sRGB is clipped to it. `AccentColor` is the nearest `accent-color`, else the
+design's colour for it, else the system's. On macOS a surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
 blue instead. Give both an explicit token to match them. On Linux a surface and a box take the
 desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android
 and Linux, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`, while
 the surface takes the nearest `accent-color`.
 
+A chart then needs no colour of its own for dark mode or for another look. The design has them all:
+
+```text
+axes
+  palette = calm | vivid
+
+dials
+  hue: number = 250 in 0..360 step=1 runtime
+
+theme
+  chart.ground = light-dark(#ffffff, oklch(0.3 0.04 250))
+    when palette=vivid: light-dark(#ffffff, #000000)
+  chart.line = light-dark(oklch(0.54 0.11 hue), oklch(0.8 0.1 hue))
+```
+
+```contract
+component App:
+  action brighten:
+    setMode("palette", "vivid")
+  view:
+    column:
+      canvas surface=chart(ground=color("chart.ground"), line=color("chart.line")) height=120
+      button "Vivid" press=brighten
+```
+
 `color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
-meaning. A token that follows a mode or a run-time dial is refused.
+meaning.
 
 `exact check` refuses `color(…)` for Windows. Keep the colours in the crate there, and pass a boolean
-that picks one.
+that picks one. For the other native hosts it refuses a token with a `-exact-platform-color()`.
 
 ## Hear fingers, the mouse and keys
 

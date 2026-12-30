@@ -2,10 +2,10 @@
 //! One module holds every surface of the app, and a canvas's options say which one it is.
 use super::{bundle::Delivery, shader};
 use crate::diagnostic::{input_error, refusal, INPUT, STATIC};
-use crate::projection::styles::{self, Printer, Sides};
+use crate::projection::styles::Sides;
 use crate::{plan::Plan, ResolveInput};
 use exact_kernel_style::StyleId;
-use exact_plan::{BindingKind, BindingsRow, Code, Value as PlanValue};
+use exact_plan::{BindingKind, BindingsRow, Code, NodesId, Value as PlanValue};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -156,7 +156,7 @@ impl super::Worlds {
                 args.push(json!([name, types.get(index).map_or("", |ty| ty.word())]));
                 match colour_text {
                     Some(text) => {
-                        let (css, of) = colour(plan, text).map_err(input)?;
+                        let (css, of) = colour(plan, site, text, census).map_err(input)?;
                         sides |= of;
                         colours.push((index, css));
                     }
@@ -217,8 +217,14 @@ impl Compiler {
     }
 }
 
-/// A colour of the canvas's place as CSS, in sRGB, and what it says about the page's scheme.
-fn colour(plan: &Plan, text: &str) -> Result<(String, Sides), String> {
+/// A colour of the canvas's place as CSS, in sRGB, and what it says about the page's scheme. A token
+/// that follows a mode or a dial is the variable that a box reads, whose rules go into `census`.
+fn colour(
+    plan: &Plan,
+    site: usize,
+    text: &str,
+    census: &mut crate::census::Census,
+) -> Result<(String, Sides), String> {
     // The page's own CSS has the design's colour of a role.
     let text = text.split_once('=').map_or(text, |(role, _)| role);
     let binding = BindingsRow {
@@ -227,10 +233,14 @@ fn colour(plan: &Plan, text: &str) -> Result<(String, Sides), String> {
         expr: Code { offset: 0, len: 0 },
         written: true,
     };
-    let (style, _) = crate::mode::read(plan, &binding, &PlanValue::str(text), 0)?;
-    let css = styles::value(&style, StyleId::BackgroundColor, Printer::Color, plan)?;
-    let sides = styles::sides(style.get(StyleId::BackgroundColor));
-    Ok((format!("color(from {css} srgb r g b / alpha)"), sides))
+    let site = NodesId(site as u32);
+    let scope = crate::expr::Scope::at_arm(plan, plan.node(site).arm);
+    let (_, tuples) = crate::mode::view_mode(plan, site, &scope)?;
+    let (row, _) = crate::mode::leaf(plan, &binding, &PlanValue::str(text), &tuples, census)?;
+    let css = row.text.strip_prefix("background-color:");
+    let css = css.and_then(|css| css.strip_suffix(';'));
+    let css = css.ok_or("expected a colour declaration")?;
+    Ok((format!("color(from {css} srgb r g b / alpha)"), row.sides))
 }
 
 /// Custom properties that the browser resolves for the canvas, by the index of the argument. Their
