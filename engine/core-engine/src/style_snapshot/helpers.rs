@@ -90,6 +90,7 @@ pub(super) fn viewport_record(
     Some(Value::record(fields))
 }
 
+#[cfg(exact_engine_development)]
 pub(crate) fn row_keys_for(core: &exact_core::CoreSession, id: exact_core::SlotId) -> Vec<String> {
     with_row_address(core, id, parse_core_row_keys)
         .flatten()
