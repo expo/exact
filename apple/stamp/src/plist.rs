@@ -865,7 +865,11 @@ impl Entitlements {
         let bundle = format!("{id}.share");
         let declared = declared_app_groups(manifest, Some(&bundle), true)
             .filter(|group| *group != share && Some(*group) != widgets.as_deref());
-        let groups = std::iter::once(share.clone()).chain(declared.map(str::to_owned));
+        let own = self
+            .application_groups
+            .contains(&share)
+            .then_some(share.clone());
+        let groups = own.into_iter().chain(declared.map(str::to_owned));
         self.extension(manifest, "share", groups.collect())
     }
 

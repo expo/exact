@@ -355,8 +355,17 @@ impl IosBundles {
             };
             let name = format!("group:{group}/");
             let grant = GrantSpec::Capability { name: name.clone() };
-            let schema = schemas.iter_mut().find(|s| s.package_id == module && s.slices[0].grants.contains(&grant))
-                .ok_or_else(|| format!("host.ios.appGroups requires a selected {module} with `requires {name}`. Select that module or remove {group}."))?;
+            let Some(schema) = schemas.iter_mut().find(|schema| {
+                schema.package_id == module
+                    && schema
+                        .slices
+                        .first()
+                        .is_some_and(|core| core.grants.contains(&grant))
+            }) else {
+                return Err(format!(
+                    "host.ios.appGroups requires a selected {module} with `requires {name}`. Select that module or remove {group}."
+                ));
+            };
             // Sharing the container links neither the module's calls nor its other grants.
             let slice = format!("group-{}", schema.slices.len());
             schema.slices.push(SliceDecl {
@@ -374,8 +383,9 @@ impl IosBundles {
             let link = (module.to_owned(), slice);
             artifacts[0].link_ahead_slices.push(link.clone());
             for id in entry["extensions"].as_array().into_iter().flatten() {
-                let extension = artifacts[1..].iter_mut().find(|a| id == &a.id)
-                    .ok_or_else(|| format!("host.ios.appGroups names {id} for {group}. Use the bundle ID of an extension in this build."))?;
+                let Some(extension) = artifacts[1..].iter_mut().find(|a| id == &a.id) else {
+                    return Err(format!("host.ios.appGroups names {id} for {group}. Use the bundle ID of an extension in this build."));
+                };
                 extension.link_ahead_slices.push(link.clone());
             }
         }
@@ -557,9 +567,8 @@ fn selected_release(
     } else {
         BTreeMap::new()
     };
-    let id = bundles.as_ref().map_or(artifact, |b| b.app_id.as_str());
     let mut plan = AppModulePlan {
-        app_id: id.into(),
+        app_id: artifact.into(),
         target,
         profile: DistributionProfile::Direct,
         embed_mode: EmbedMode::Standalone,
@@ -568,7 +577,7 @@ fn selected_release(
         acknowledged_privileged: Default::default(),
         artifacts: vec![ArtifactPlan {
             kind: ArtifactKind::MainExecutable,
-            id: id.into(),
+            id: artifact.into(),
             reached_symbols: vec![],
             link_ahead_slices: slices,
             opted_in_activation_roots: vec![],
@@ -591,6 +600,23 @@ fn selected_release(
         apple::check_apple_grants(&manifest, &grants, target)?;
     }
     if let Some(bundles) = bundles {
+        for row in &result.artifact_requirements {
+            if row.artifact_kind != ArtifactKind::Extension {
+                continue;
+            }
+            let id = &row.artifact_id;
+            for grant in &row.grants {
+                let name = approved_capability(&manifest, id, grant)?;
+                let permitted = install::group_id(name).is_some_and(|group| {
+                    row.contributions.contains(&BundleContribution::AppGroup {
+                        group_id: group.into(),
+                    })
+                });
+                if !permitted {
+                    return Err(format!("Remove {name} from {id}. An extension can use only its own host.ios.appGroups grants."));
+                }
+            }
+        }
         bundles.requirements = result.artifact_requirements;
     }
     let surface = result
@@ -715,23 +741,17 @@ fn inspect_selected(
         .into_iter()
         .collect::<Vec<_>>();
     let manifest = read_manifest(app)?;
-    let id = manifest["app"]["id"]
-        .as_str()
+    let id = bundles
+        .as_ref()
+        .map(|b| b.app_id.as_str())
+        .or_else(|| manifest["app"]["id"].as_str())
         .or_else(|| manifest["id"].as_str())
-        .or_else(|| bundles.as_ref().map(|b| b.app_id.as_str()))
-        .ok_or("set app.id in app.json; a release record needs it")?;
+        .ok_or("set app.id in app.json; a release record needs it")?
+        .to_owned();
     if target == Target::Ios {
         ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
     }
-    selected_release(
-        app,
-        plan,
-        target,
-        &id.to_owned(),
-        &packages,
-        providers,
-        bundles,
-    )
+    selected_release(app, plan, target, &id, &packages, providers, bundles)
 }
 
 /// Keep each provider's schema, grants and reachable symbols bound to the same executable.

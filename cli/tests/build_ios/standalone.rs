@@ -1473,12 +1473,25 @@ component App:
         }
     }
     select("org.example.editor.missing");
+    for args in [
+        "check ios --sdk device",
+        "build ios --sdk device --unsigned --plan",
+    ] {
+        let refused = mobile(dir, args, false);
+        assert_ne!(refused["exit_code"], 0);
+        assert!(
+            refused["findings"]
+                .to_string()
+                .contains("org.example.editor.missing"),
+            "{refused}"
+        );
+    }
+    select(keyboard);
+    let mut unapproved: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("app.json")).unwrap()).unwrap();
+    unapproved["grants"] = json!([]);
+    fs::write(dir.join("app.json"), unapproved.to_string()).unwrap();
     let refused = mobile(dir, "check ios --sdk device", false);
     assert_ne!(refused["exit_code"], 0);
-    assert!(
-        refused["findings"]
-            .to_string()
-            .contains("org.example.editor.missing"),
-        "{refused}"
-    );
+    assert!(refused["findings"].to_string().contains(grant), "{refused}");
 }

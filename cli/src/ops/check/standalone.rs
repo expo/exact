@@ -36,8 +36,7 @@ pub(super) fn check_standalone(
     let direct = direct_profile(request);
     let signed = arg("sign-identity").is_some();
     let source_ios = standalone && direct;
-    let device_build =
-        flag("unsigned") || signed || request.verb == "check" && arg("sdk") == Some("device");
+    let device_build = flag("unsigned") || signed;
     let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Omit host packs and build from source. {STANDALONE_BUILD}")
     };
@@ -56,43 +55,39 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
-    if host == "ios" {
-        let mut compiled = Vec::new();
-        if let Some((manifest, _)) = map
-            .admitted_manifest()
-            .filter(|(m, _)| m.json.pointer("/host/ios/extensions").is_some())
-        {
-            if !source_ios {
-                return Err(format!("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs. {STANDALONE_BUILD}"));
-            }
-            let id = exact_apple_stamp::plist::declared_bundle_id(manifest)
-                .ok_or("Set app.id before using host.ios.extensions.")?;
-            let sdk = if request.verb == "build" {
+    if let Some((manifest, _)) = map.admitted_manifest().filter(|_| host == "ios") {
+        use exact_apple_stamp::{plist, SdkTarget};
+        use exact_apple_tool::build::extensions;
+        let has_products = manifest.json.pointer("/host/ios/extensions").is_some();
+        if has_products && !source_ios {
+            return Err(format!("host.ios.extensions needs a standalone iOS build with the direct profile. Omit host packs. {STANDALONE_BUILD}"));
+        }
+        let report = request.verb == "check" || flag("plan") || extensions::scoped_groups(manifest);
+        if has_products || report {
+            let sdk = if has_products && request.verb == "build" {
                 exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?
             } else {
-                exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
-                    .map_err(|error| error.message)?
+                SdkTarget::parse(arg("sdk").unwrap_or("simulator")).map_err(|e| e.message)?
             };
-            compiled = exact_apple_tool::build::extensions::check(
-                root,
-                manifest,
-                id,
-                sdk == exact_apple_stamp::SdkTarget::Simulator,
-            )
-            .map_err(|error| error.to_string())?;
-        }
-        if let Some((manifest, _)) = map.admitted_manifest() {
-            let scoped = manifest.json["host"]["ios"]["appGroups"]
-                .as_array()
-                .is_some_and(|entries| entries.iter().any(Value::is_object));
-            if request.verb == "check" || flag("plan") || scoped {
-                let sdk = exact_apple_stamp::SdkTarget::parse(arg("sdk").unwrap_or("simulator"))
-                    .map_err(|error| error.message)?;
-                let id =
-                    exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
+            let id = plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
+            let compiled = if has_products {
+                let id = plist::declared_bundle_id(manifest)
+                    .ok_or("Set app.id before using host.ios.extensions.")?;
+                extensions::check(root, manifest, id, sdk == SdkTarget::Simulator)
+                    .map_err(|e| e.to_string())?
+            } else {
+                Vec::new()
+            };
+            if report {
                 let alarm = exact_module_schema::local::alarm_countdown(root, plan)?;
-                *bundles = Some(exact_apple_tool::build::extensions::Bundles::new(
-                    manifest, id, sdk, compiled, alarm,
+                *bundles = Some(extensions::Bundles::new(
+                    manifest,
+                    id,
+                    sdk,
+                    compiled,
+                    alarm,
+                    plan,
+                    map.collection_source().is_some(),
                 ));
             }
         }

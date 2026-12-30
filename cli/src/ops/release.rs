@@ -346,6 +346,21 @@ fn build_ios(
             DistributionProfile::AppDrop | DistributionProfile::Direct
         );
     let archive = sdk == SdkTarget::Device && profile == DistributionProfile::AppDrop;
+    use exact_apple_tool::build::extensions;
+    let requirements = if request.flag("plan") || extensions::scoped_groups(manifest) {
+        match extensions::Bundles::classified(&compiled) {
+            Ok(rows) => Some(rows),
+            Err(error) => {
+                return refuse(
+                    error.to_string(),
+                    "Check the iOS bundle requirements",
+                    &plan,
+                )
+            }
+        }
+    } else {
+        None
+    };
     if planning {
         let flavor = classification.flavor.as_str();
         let sdk = sdk.as_str();
@@ -388,17 +403,8 @@ fn build_ios(
             }),
             summary,
         );
-        if request.flag("plan") {
-            match exact_apple_tool::build::extensions::Bundles::classified(&compiled) {
-                Ok(rows) => outcome.result["bundle_requirements"] = rows,
-                Err(error) => {
-                    return refuse(
-                        error.to_string(),
-                        "Check the iOS bundle requirements",
-                        &plan,
-                    )
-                }
-            }
+        if let Some(rows) = requirements {
+            outcome.result["bundle_requirements"] = rows;
         }
         if cfg!(windows) && !release {
             block_ios(&mut outcome);

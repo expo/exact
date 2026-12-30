@@ -366,10 +366,19 @@ component App:
         invalid = folder / "Invalid.swift"
         invalid.write_text('#error("profile checks must precede compilation")')
         refused = build()
-        invalid.unlink()
         message = refused["findings"][0]["message"]
         self.assertIn(ID + ".keyboard", message)
         self.assertIn("ProvisionedDevices", message)
+        self.assertTrue((out / "Old.app").is_dir())
+        denied = dict(profiles["keyboard"]["Entitlements"])
+        del denied[dev.APP_GROUPS]
+        bad = dict(profiles["keyboard"], Entitlements=denied)
+        phone_profile.write_bytes(self.cms(plistlib.dumps(bad)))
+        refused = build()
+        invalid.unlink()
+        message = refused["findings"][0]["message"]
+        self.assertIn(ID + ".keyboard", message)
+        self.assertIn(shared, message)
         self.assertTrue((out / "Old.app").is_dir())
         phone_profile.write_bytes(original)
         result = build()

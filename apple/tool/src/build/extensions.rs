@@ -154,6 +154,12 @@ pub fn check(
     Ok(compiled)
 }
 
+pub fn scoped_groups(manifest: &contract::Manifest) -> bool {
+    manifest.json["host"]["ios"]["appGroups"]
+        .as_array()
+        .is_some_and(|entries| entries.iter().any(Json::is_object))
+}
+
 /// Retain the selection made by admission until the CLI has checked the watch app.
 pub struct Bundles {
     pub(crate) modules: IosBundles,
@@ -161,6 +167,7 @@ pub struct Bundles {
     sdk: SdkTarget,
     compiled: Vec<Compiled>,
     alarm: bool,
+    manifest: contract::Manifest,
 }
 
 #[derive(Serialize)]
@@ -177,9 +184,13 @@ impl Bundles {
         sdk: SdkTarget,
         compiled: Vec<Compiled>,
         alarm: bool,
+        plan: &exact_plan::Plan,
+        origin: bool,
     ) -> Self {
+        let source = manifest.clone().for_ios();
+        let manifest = activities::for_plan(&source, plan, origin);
         let mut extensions: BTreeSet<_> = compiled.iter().map(|c| c.id.clone()).collect();
-        if actor::has_widget_bundle(manifest) || alarm {
+        if actor::has_widget_bundle(&manifest) || alarm {
             extensions.insert(format!("{id}.widgets"));
         }
         if manifest.json.get("share_target").is_some() {
@@ -198,6 +209,10 @@ impl Bundles {
             sdk,
             compiled,
             alarm,
+            manifest: match manifest {
+                std::borrow::Cow::Borrowed(_) => source,
+                std::borrow::Cow::Owned(m) => m,
+            },
         }
     }
 
@@ -209,28 +224,26 @@ impl Bundles {
         account: bool,
         development: bool,
     ) -> Result<Json> {
-        let (manifest, _) = map.admitted_manifest().ok_or("Missing app.json")?;
-        let manifest = manifest.clone().for_ios();
-        let manifest = activities::for_plan(&manifest, plan, map.collection_source().is_some());
+        let manifest = &self.manifest;
         let root = map.compiled_app_root();
         let id = &self.modules.app_id;
-        let names = publication::ProductNames::for_build(&manifest, false)?;
+        let names = publication::ProductNames::for_build(manifest, false)?;
         let mut opts = publication::plist_options(
             id,
             &names.product,
             false,
             signing::supports_multiple_scenes(plan),
             signing::collect_bundled_fonts(root, plan),
-            &manifest,
+            manifest,
         )?
-        .with_handoff(&manifest, plan.publishes_handoff())
-        .and_then(|o| o.with_languages(root, &manifest))
+        .with_handoff(manifest, plan.publishes_handoff())
+        .and_then(|o| o.with_languages(root, manifest))
         .map_err(|e| e.message)?;
         names.apply(&mut opts);
         (opts.short_version, opts.build_version) = signing::BundleOverrides::default()
-            .versions(&manifest)
+            .versions(manifest)
             .map_err(|e| e.message)?;
-        opts.minimum_os = signing::minimum_os(&manifest, None).map_err(|e| e.message)?;
+        opts.minimum_os = signing::minimum_os(manifest, None).map_err(|e| e.message)?;
         let activities = manifest.live_activities()?;
         if !activities.is_empty() {
             self.packages.show_activities(
@@ -241,21 +254,12 @@ impl Bundles {
         opts.live_activities |= manifest.json.get("controls").is_some();
         let private = account
             || keeps_secrets(root)
-            || queries::ios(root, &manifest, plan, map.collection_source().is_some())?
+            || queries::ios(root, manifest, plan, map.collection_source().is_some())?
                 .is_some_and(|q| q.keeps_secrets());
         let app = self
             .packages
-            .ios_entitlements(&manifest, id, self.sdk, development, private);
-        self.report(
-            &manifest,
-            map,
-            plan,
-            watch,
-            account,
-            development,
-            &app,
-            opts,
-        )
+            .ios_entitlements(manifest, id, self.sdk, development, private);
+        self.report(map, plan, watch, account, development, &app, opts)
     }
 
     pub fn classified(compiled: &exact_apple_stamp::classify::ClassifiedCompiled) -> Result<Json> {
@@ -273,6 +277,8 @@ impl Bundles {
                 .grants
                 .iter()
                 .any(|name| name == local::ALARMS),
+            plan,
+            compiled.map.collection_source().is_some(),
         );
         let requests = native_views::local::legacy_requests(plan, Target::Ios);
         bundles.packages = native_views::local::check_with_requests(
@@ -286,7 +292,6 @@ impl Bundles {
         .map_err(|errors| errors[0].message.clone())?;
         let development = compiled.classification.flavor == exact_apple_stamp::Flavor::Development;
         bundles.report(
-            manifest,
             &compiled.map,
             plan,
             None,
@@ -299,7 +304,6 @@ impl Bundles {
 
     fn report(
         self,
-        manifest: &contract::Manifest,
         map: &contract::SourceMap,
         plan: &exact_plan::Plan,
         watch: Option<&watch::Product>,
@@ -308,6 +312,7 @@ impl Bundles {
         app: &Entitlements,
         mut opts: PlistOptions,
     ) -> Result<Json> {
+        let manifest = &self.manifest;
         let simulator = self.sdk == SdkTarget::Simulator;
         let handler = share_target::handler(&manifest.json, map)?;
         let reads = handler.as_ref().is_some_and(|h| !h.secrets.is_empty());
@@ -355,15 +360,26 @@ impl Bundles {
         if let Some(entry) = manifest.watch()? {
             let mut e = app.watch_app(manifest);
             let key = manifest.watch_bundle_id(id);
+            let product;
+            let watch = match watch {
+                Some(watch) => watch,
+                None => {
+                    product = watch::compile(map.compiled_app_root(), &entry)
+                        .map_err(|errors| errors[0].message.clone())?;
+                    &product
+                }
+            };
             let (properties, required) =
-                watch::requirements(watch, &entry, &opts, manifest, simulator, &mut e);
+                watch::requirements(watch, &opts, manifest, simulator, &mut e);
             grants.insert(key.clone(), required);
             info.insert(key.clone(), properties);
             signing.insert(key, e);
         }
-        let xml = signing::render_info_plist(&opts);
-        let plist = Value::from_reader_xml(xml.as_bytes()).map_err(|error| error.to_string())?;
-        info.insert(id.clone(), serde_json::to_value(plist)?);
+        let properties = |xml: String| -> Result<Json> {
+            let plist = Value::from_reader_xml(xml.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(serde_json::to_value(plist)?)
+        };
+        info.insert(id.clone(), properties(signing::render_info_plist(&opts))?);
         grants.insert(id.clone(), signing::derive_plan_grants(plan));
         signing.insert(id.clone(), app.clone());
         let mut rows = BTreeMap::new();
@@ -381,12 +397,21 @@ impl Bundles {
                 };
                 names.insert(name);
             }
-            let mut entitlements = serde_json::to_value(&e)?;
-            if simulator {
-                let keys = entitlements.as_object_mut().unwrap();
-                keys.remove("com.apple.developer.team-identifier");
-                if e.keychain_access_groups.is_empty() {
-                    keys.remove("application-identifier");
+            let mut entitlements = if simulator {
+                properties(e.plist(true))?
+            } else {
+                serde_json::to_value(&e)?
+            };
+            for group in manifest.json["host"]["ios"]["appGroups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row["id"].as_str())
+            {
+                let granted = names.contains(&format!("group:{group}/"));
+                let signed = e.application_groups.iter().any(|g| g == group);
+                if granted != signed {
+                    return Err(format!("{id} cannot use the requested scope of {group}. Choose a separate group for the module or change its extensions in host.ios.appGroups.").into());
                 }
             }
             let mut info_plist = info

@@ -69,9 +69,32 @@ pub(super) fn show_bundle_requirements(out: &mut Outcome) {
             };
             writeln!(out.text, "App Groups for {id}  {list}").unwrap();
         }
-        writeln!(out.text, "Grants for {id}  {}", row["grants"]).unwrap();
-        writeln!(out.text, "Entitlements for {id}  {}", row["entitlements"]).unwrap();
-        write!(out.text, "Info.plist for {id}  {}", row["info_plist"]).unwrap();
+        let grants = row["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        write!(
+            out.text,
+            "Grants for {id}  {}",
+            if grants.is_empty() { "none" } else { &grants }
+        )
+        .unwrap();
+        for (title, field) in [
+            ("Entitlements", "entitlements"),
+            ("Info.plist", "info_plist"),
+        ] {
+            let keys = row[field].as_object().unwrap();
+            write!(out.text, "\n{title} for {id}").unwrap();
+            if keys.is_empty() {
+                out.text.push_str("  none");
+            }
+            for (key, value) in keys {
+                write!(out.text, "\n  {key}  {value}").unwrap();
+            }
+        }
     }
     if show_groups {
         out.result["app_groups"] = groups;

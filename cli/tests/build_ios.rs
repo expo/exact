@@ -845,6 +845,12 @@ fn ios_app_groups_follow_the_planned_bundle_id() {
             }),
             "{args}: {report}"
         );
+        let watch = &report["result"]["bundle_requirements"]["org.example.editor.wrist"];
+        assert_eq!(
+            watch["info_plist"]["WKCompanionAppBundleIdentifier"],
+            "org.example.editor"
+        );
+        assert_eq!(watch["grants"], serde_json::json!([]));
         let lines: Vec<_> = text
             .lines()
             .filter(|line| line.starts_with("App Groups for "))

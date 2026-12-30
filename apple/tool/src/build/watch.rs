@@ -72,20 +72,13 @@ fn bundle_info(phone: &Path) -> Result<Value> {
 }
 
 pub(super) fn requirements(
-    product: Option<&Product>,
-    entry: &contract::WatchEntry,
+    product: &Product,
     phone: &PlistOptions,
     manifest: &contract::Manifest,
     simulator: bool,
     entitlements: &mut exact_apple_stamp::plist::Entitlements,
 ) -> (Value, std::collections::BTreeSet<String>) {
     let platform = platform(simulator);
-    let Some(product) = product else {
-        return (
-            info(phone, &platform, entry.independent, manifest),
-            Default::default(),
-        );
-    };
     let properties = product.properties(phone, &platform, manifest);
     apply_health(&properties, entitlements);
     let mut grants = exact_apple_stamp::plist::derive_plan_grants(&product.plan);
