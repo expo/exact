@@ -278,6 +278,7 @@ struct Live {
     description: RefCell<Option<String>>,
     pans: Cell<u32>,
     held: RefCell<input::Held>,
+    composer: input::Composer,
 }
 impl Live {
     async fn follow(live: Rc<Self>, mut shown: UnboundedReceiver<Shown>) {
@@ -405,6 +406,7 @@ impl App {
             description: RefCell::default(),
             pans: Cell::default(),
             held: RefCell::default(),
+            composer: Default::default(),
         });
         if runs {
             glib::MainContext::default().spawn_local(Live::follow(live.clone(), shown));

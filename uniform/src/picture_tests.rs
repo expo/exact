@@ -342,6 +342,26 @@ pub fn made(frame: &Frame) -> [usize; 2] {
 }
 
 #[test]
+fn pictures_can_be_written_before_the_first_draw() {
+    let mut host = Host::new();
+    let photo = halves(16, 16);
+    let boxes = [image((0., 0., 16., 16.), 1)];
+    let vectors = Vectors::default();
+    let page = lower(&boxes, &[], &having(&photo), &vectors, Scheme::Light, 1.).unwrap();
+    host.renderer.show(&page).unwrap();
+    let size = Size {
+        width: 64,
+        height: 64,
+    };
+    let key = host.renderer.wanted(size, |_| [0; 2])[0];
+    host.renderer.give(key, key.resample(&photo));
+    let fed = host.renderer.feed().unwrap();
+    let valid = validate_native(&fed, &host.table, |_, _| Ok(())).unwrap();
+    host.table.commit(valid);
+    assert_eq!(drawn(&host.draw(0)), [(0, 1)]);
+}
+
+#[test]
 fn pictures_are_written_a_part_at_a_time() {
     let mut host = Host::new();
     let boxes = [

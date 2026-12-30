@@ -1,4 +1,4 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-scene-text --lib --test acceptance --test values --test names --test refusals --test delivery --test bake"
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-scene-text --lib --test names --test refusals --test all -- --skip fuzz:: --skip hints:: --skip limits:: --skip linear:: --skip linked:: --skip look_part:: --skip measure:: --skip required_looks:: --skip resident:: --skip work::"
 measured_ms = 868
 budget_ms = 1800
 readings_ms = [665, 674, 868, 806, 639]

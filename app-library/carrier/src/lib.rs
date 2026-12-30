@@ -12,8 +12,9 @@ use std::{
     ffi::c_void,
     fmt,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc::{channel, Sender},
+        Arc,
     },
     thread::JoinHandle,
 };
@@ -183,6 +184,14 @@ impl Request {
 pub struct Token {
     opening: u64,
     request: u64,
+    call: u64,
+}
+
+impl Token {
+    /// The carrier call id that issued this request.
+    pub fn call_id(self) -> u64 {
+        self.call
+    }
 }
 
 impl Token {
@@ -206,6 +215,7 @@ pub(crate) enum Message {
     Drop(u64),
     Reply(Token, Result<Reply, String>),
     Wake(u64),
+    Reset(String),
     Close,
 }
 
@@ -217,20 +227,69 @@ pub(crate) struct Asked {
     pub answer: Box<dyn FnOnce(Answer) + Send>,
 }
 
+/// Tracks messages sent to the carrier worker whose turns have not yet settled (P12: per carrier).
+pub(crate) struct Activity {
+    pending: AtomicUsize,
+    on_idle: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Activity {
+    pub(crate) fn new(on_idle: Option<Arc<dyn Fn() + Send + Sync>>) -> Arc<Self> {
+        Arc::new(Self {
+            pending: AtomicUsize::new(0),
+            on_idle,
+        })
+    }
+
+    pub(crate) fn add(&self) {
+        self.pending.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn finish(&self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        if self.pending.fetch_sub(count, Ordering::AcqRel) == count {
+            if let Some(wake) = &self.on_idle {
+                wake();
+            }
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        if self.pending.swap(0, Ordering::AcqRel) > 0 {
+            if let Some(wake) = &self.on_idle {
+                wake();
+            }
+        }
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.pending.load(Ordering::Acquire) > 0
+    }
+}
+
 /// Gives the replies of requests to the library, from any thread.
 #[derive(Clone)]
-pub struct Replies(Sender<Message>);
+pub struct Replies {
+    messages: Sender<Message>,
+    activity: Arc<Activity>,
+}
 
 impl Replies {
     /// A reply that nobody waits for any more is dropped.
     pub fn give(&self, token: Token, reply: Result<Reply, String>) {
-        let _ = self.0.send(Message::Reply(token, reply));
+        self.activity.add();
+        if self.messages.send(Message::Reply(token, reply)).is_err() {
+            self.activity.finish(1);
+        }
     }
 }
 
 /// One library in one session.
 pub struct Carrier {
     messages: Sender<Message>,
+    activity: Arc<Activity>,
     next: AtomicU64,
     thread: Option<JoinHandle<()>>,
 }
@@ -241,18 +300,55 @@ impl Carrier {
         library: Library,
         services: impl FnOnce(Replies) -> S,
     ) -> Self {
+        Self::start_inner(library, services, None)
+    }
+
+    /// As [`Self::start`], also invoking `on_idle` whenever the worker finishes all pending turns.
+    pub fn start_with_idle<S: Services + 'static>(
+        library: Library,
+        services: impl FnOnce(Replies) -> S,
+        on_idle: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self::start_inner(library, services, Some(on_idle))
+    }
+
+    fn start_inner<S: Services + 'static>(
+        library: Library,
+        services: impl FnOnce(Replies) -> S,
+        on_idle: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Self {
         let (messages, inbox) = channel();
-        let services = services(Replies(messages.clone()));
-        let waker = Waker::new(messages.clone());
+        let activity = Activity::new(on_idle);
+        let services = services(Replies {
+            messages: messages.clone(),
+            activity: activity.clone(),
+        });
+        let waker = Waker::new(messages.clone(), activity.clone());
+        let worker_activity = activity.clone();
         let thread = std::thread::Builder::new()
             .name("exact-library".into())
-            .spawn(move || opening::Worker::new(library, services, waker).run(&inbox))
+            .spawn(move || {
+                opening::Worker::new(library, services, waker, worker_activity).run(&inbox)
+            })
             .expect("a thread for the library");
         Self {
             messages,
+            activity,
             next: AtomicU64::new(1),
             thread: Some(thread),
         }
+    }
+
+    fn send(&self, message: Message) {
+        self.activity.add();
+        if self.messages.send(message).is_err() {
+            self.activity.finish(1);
+        }
+    }
+
+    /// Whether the worker has queued messages or an active turn in progress.
+    pub fn is_busy(&self) -> bool {
+        self.activity.is_busy()
     }
 
     /// Asks a source, and gives its answer to `answer` on the library's thread. `args` is one list in
@@ -265,7 +361,7 @@ impl Carrier {
         answer: impl FnOnce(Answer) + Send + 'static,
     ) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let _ = self.messages.send(Message::Ask(Asked {
+        self.send(Message::Ask(Asked {
             id,
             source: source.into(),
             args,
@@ -277,7 +373,13 @@ impl Carrier {
 
     /// Nobody waits for this call any more. Its `answer` does not run.
     pub fn drop_call(&self, id: u64) {
-        let _ = self.messages.send(Message::Drop(id));
+        self.send(Message::Drop(id));
+    }
+
+    /// Closes the current opening, stops its requests, fails any unanswered calls with `why`, and
+    /// opens a fresh library on the next call (for account changes, navigation resets, or reloads).
+    pub fn reset(&self, why: impl Into<String>) {
+        self.send(Message::Reset(why.into()));
     }
 
     /// Closes the library and waits until its threads have ended.
@@ -293,7 +395,7 @@ impl Carrier {
 /// Closes the library and does not wait, because a turn can last for ever (LLP 1279 D3).
 impl Drop for Carrier {
     fn drop(&mut self) {
-        let _ = self.messages.send(Message::Close);
+        self.send(Message::Close);
     }
 }
 
@@ -301,14 +403,16 @@ impl Drop for Carrier {
 /// that outlives its library can still call [`Waker::wake`].
 pub(crate) struct Waker {
     messages: Sender<Message>,
+    activity: Arc<Activity>,
     /// The opening whose wake waits in the inbox, or 0.
     waiting: AtomicU64,
 }
 
 impl Waker {
-    fn new(messages: Sender<Message>) -> &'static Self {
+    fn new(messages: Sender<Message>, activity: Arc<Activity>) -> &'static Self {
         Box::leak(Box::new(Self {
             messages,
+            activity,
             waiting: AtomicU64::new(0),
         }))
     }
@@ -331,7 +435,10 @@ impl Waker {
         // SAFETY: `host` gave the library this context, which is never freed.
         let waker = unsafe { &*context.cast::<Self>() };
         if waker.waiting.swap(opening, Ordering::AcqRel) != opening {
-            let _ = waker.messages.send(Message::Wake(opening));
+            waker.activity.add();
+            if waker.messages.send(Message::Wake(opening)).is_err() {
+                waker.activity.finish(1);
+            }
         }
     }
 }

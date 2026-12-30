@@ -503,16 +503,13 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
         !super::check_eligible(&plan, &opts, &census, true, false, false),
         "snapshot builds must remain excluded from tx_split"
     );
-    // Seeded refusal 2: an unresolved session helper in a closed module is caught fail-closed.
-    let missing = crate::chunk_api::missing_session_helpers(
-        "export default $c=>{return controlEditor(1)+kept('k',[],()=>2);}",
+    let missing = super::missing_route_bindings(
+        "export default $c=>{const {d0}=$c;return controlEditor(1)+kept('k',[],()=>d0()+d1());}",
         &["kept", "controlEditor", "controlPublish"],
+        2,
     )
     .unwrap();
-    assert_eq!(
-        missing,
-        vec!["controlEditor".to_string(), "kept".to_string()]
-    );
+    assert_eq!(missing, ["controlEditor", "d1", "kept"]);
 }
 
 #[test]
