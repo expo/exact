@@ -11,7 +11,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1279/native-in-a-release` | A release for a native host runs app code as machine code from its own compiler, except Kotlin and Java on Android and Python, and adds no WebAssembly interpreter (D2). | — | unmeasured |
+| `1279/native-in-a-release` | A release for a native host runs app code as machine code from its own compiler, except Kotlin on Android, and adds no WebAssembly interpreter (D2). | — | unmeasured |
 | `1279/a-call-is-cheap` | On a phone, a direct call from TypeScript to a compiled function costs at most 1 µs more than the function itself (D1). | — | unmeasured |
 | `1279/reads-in-place` | Native code reads a table or bytes that Exact holds at the address where they lie, and a row that TypeScript does not read makes no JavaScript object (D4). | — | unmeasured |
 | `1279/edit-in-two-seconds` | Where D2 allows an edit without an install, an edit to one file of app code is on screen within 2 s of the save (D2, D5). | — | unmeasured |
@@ -30,8 +30,7 @@
   iPhone (D2).
 - **Native code is not held to its grants.** Exact says so and does not try to prevent it (D3).
 - **An author compiles their own code and no part of Exact,** and disk use has a limit (D5).
-- **Thirteen languages are planned beside TypeScript.** Each has a way onto every native host. Python is the slow one, because it is
-  interpreted (D6).
+- **Nine languages are planned beside TypeScript,** and Go and C# when someone asks for them. Each has a way onto every native host (D6).
 
 ## Problem
 
@@ -112,7 +111,7 @@ typedef struct {
 **A function is called directly.** The build generates its C declaration and a typed import for `app.ts`. It takes records and
 views. It returns a value of fixed size, or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
 Two threads can call it at once, so it keeps nothing between calls. A number other than 0 as its result code becomes an exception in TypeScript.
-The limit of 1 µs holds for a native library that is called without JNI or an interpreter. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
+The limit of 1 µs holds for a native library that is called without JNI. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
 the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls between languages, and this is an exception to it.
 
 **Readings on a busy Mac,** with one library in Rust and one in C (`app-library/`, three runs of its example `cost`). With a table of one row, a direct call from TypeScript cost 0.01 µs more than the function alone. A source answered in 7 to 8 µs, or
@@ -135,7 +134,7 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
 
 | Build | How the code runs |
 |---|---|
-| Release, on every native host | The language's compiler makes a library, which is linked into the app. Kotlin and Java on Android run on the platform's runtime, and Python in its interpreter |
+| Release, on every native host | The language's compiler makes a library, which is linked into the app. Kotlin on Android runs on the platform's runtime |
 | Development on macOS, Windows, Linux, Android and the iOS simulator | The same compiler makes a library with a new file name. After an edit, the app's process restarts, loads it and opens the same URL with the state of its screens |
 | Development on an iPhone or iPad | The native library when the app is installed. After an edit, an interpreter runs a WebAssembly file until the next install |
 | Web | The browser runs a WebAssembly file, as today |
@@ -157,7 +156,7 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
   On a Pixel 10 Pro XL an edit takes 1.74 s at the median of 20, and none took more than 1.92 s. This adds two parts, because the phone was connected to another machine: 0.46 s from the save to the finished library on a Mac, and
   1.28 s from there to the request of the new process, beside the phone.
   The new file is marked read-only before it is loaded, which
-  [Android 17 requires](https://developer.android.com/about/versions/17/behavior-changes-17). Kotlin and Java are loaded as DEX files, which have had the same rule
+  [Android 17 requires](https://developer.android.com/about/versions/17/behavior-changes-17). Kotlin is loaded as a DEX file, which has had the same rule
   [since Android 14](https://developer.android.com/about/versions/14/behavior-changes-14).
 - **On an iPhone** an app cannot load new machine code in the ordinary way. LLP 1229 D2 allows only a WebAssembly file here.
   An iPhone app cannot restart itself either, so it opens a new session in the same process, and the installed native library stays unused. The interpreter
@@ -194,7 +193,7 @@ answers. Each value is the median of 7 samples.
     implements them, and the publisher refuses any other. A small Go library asked for ten functions of this list, and a Zig library for none.
   - Some runtimes ask for the time and random bytes as they start. Without the grant they get fixed values, and app code gets the real ones only with a turn.
     Leaving ends the library.
-- **Browser:** the kind that Kotlin and Java produce, which uses the browser's collector and a script that their compiler writes. It runs
+- **Browser:** the kind that Kotlin produces, which uses the browser's collector and a script that its compiler writes. It runs
   in a worker, only in a browser. Its batches and ranges of views are byte arrays, as they are for JNI on Android. The page pins its files by their contents, as for any other.
 
 ### D3. Native code is trusted
@@ -261,8 +260,8 @@ range over four runs on a busy Mac:
 The call itself took 0.2 µs. A call for each batch is therefore cheap, and one for each row is not. The trial did not cover turns, strings,
 phones or WebAssembly.
 
-The other languages read the same rows when called from C, on the same Mac and without Ibex. C took 1.6 µs, Go, Java, Zig and C# 2.6 to 3.1 µs,
-and Python about 165 µs. Kotlin was in neither trial. In Ibex's own measurements on a Pixel, handing over
+The other languages read the same rows when called from C, on the same Mac and without Ibex. C took 1.6 µs, and Go, Zig and C# between 2.6 and 3.1 µs.
+Kotlin was in neither trial. In Ibex's own measurements on a Pixel, handing over
 a finished table of 4,096 messages and reading 15 took 12.9 µs with Kotlin and 11.5 µs with Rust.
 
 *Settled by:* a table of 4,096 messages made in Rust, of which TypeScript shows 15, on both phones. Count the bytes
@@ -304,18 +303,12 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
 | Go 1.26 | macOS, iPhone, Android | Plain, 1.8 MB for an empty library | Interpreted, not tried |
 | C# (.NET 10 Native AOT) | macOS, iPhone, Android, which [its maker calls experimental](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) | Not tried | An install |
 | Kotlin | Not built here. Its compiler covers iOS, macOS, Linux and Windows, and Android runs it on the platform's runtime | [Browser](https://kotlinlang.org/docs/wasm-faq.html) | An install |
-| Java | macOS on its virtual machine, Android's runtime, and an iPhone by translation to Objective-C | Browser, not tried | An install |
-| Python 3.14 | Ran on macOS as an embedded interpreter | Not tried | A new script, not tried |
 
+- **Go and C# wait until someone wants to write an app in them.** Each needs a package, the suite on every host and upkeep, and brings a large runtime.
 - **Swift and Kotlin are for every host,** and not only for their own.
-- **On Android, Kotlin and Java run on the platform's runtime,** and Exact calls them through JNI once for each turn. Kotlin's
+- **On Android, Kotlin runs on the platform's runtime,** and Exact calls it through JNI once for each turn. Kotlin's
   [own compiler for Android is deprecated](https://kotlinlang.org/docs/native-target-support.html).
-- **Java needs a different tool for an iPhone.** [J2ObjC](https://github.com/google/j2objc) translated a small reader of the table, and it linked into an iPhone program of
-  5.8 MB, which was not run. Its runtime had to be built from source, with one compiler check turned off. It counts references, so an author has to break
-  cycles of objects, which it has [a tool to find](https://github.com/google/j2objc/blob/master/doc/man/cycle_finder.1). [MobiVM](https://github.com/MobiVM/robovm) compiles Java for iOS directly and was not tried.
-- **Python is a convenience and not a fast language.** It took about 100 times as long as C. An app carries the interpreter, 8.3 MB on an iPhone, and the parts
-  of the standard library that it uses. Python's makers give phones their [lowest level of support](https://peps.python.org/pep-0011/).
-- **An app has at most one library with a large runtime** beside TypeScript: Go, C#, Kotlin, Java, Python, or Alien with its collector. Each brings a collector,
+- **An app has at most one library with a large runtime** beside TypeScript: Go, C#, Kotlin, or Alien with its collector. Each brings a collector,
   threads and sometimes signal handlers. Two in one process were not tried, and some cannot link twice. The build refuses a second one.
 - **Young languages change.** Name one version of the compiler of Blood, Laser S, Alien and Zig for each Exact release, and refuse others.
 
@@ -337,8 +330,8 @@ This list covers both documents. Each step lands by itself, and its new pieces f
 4. **Move `apps/caltrain`,** with its watch app (LLP 1126.002), its widget, and its answers fixed at build time. Its drawing stays as it is. Delete each old path after its replacement passes the tests that the old one had.
 5. **The rest of the table:** secrets, files, timers, sockets, replies in parts, packages and streams. Build the chat acceptance
    app in Rust and measure it on a phone.
-6. **The other languages,** each on its own. First those that need only the C header: C, C++, Zig, Blood and Laser S. Then Swift, Go, C#, Kotlin
-   and Alien. Then Java and Python.
+6. **The other languages,** each on its own. First those that need only the C header: C, C++, Zig, Blood and Laser S. Then Swift, Kotlin
+   and Alien. Go and C# follow when someone asks for them.
 7. **Modules** move to the interface once it has everything that they use (LLP 1279.000 D8).
 
 On acceptance, change these in the step that makes each untrue: LLP 1126.002 (the watch's provider), LLP 1172.005 E20, LLP 1172.008.003 D3 (imports on the web), LLP 1172.010 E2 (an edit to app code), LLP 1172.014 E7 (compiled app code in an update), LLP 1172.026 §3.2 and §8 (direct calls
