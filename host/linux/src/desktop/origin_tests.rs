@@ -11,6 +11,8 @@ mod intersect;
 mod menus;
 #[path = "origin_tests/motions.rs"]
 mod motions;
+#[path = "origin_tests/opening.rs"]
+mod opening;
 #[path = "origin_tests/pickers.rs"]
 mod pickers;
 #[path = "origin_tests/pointers.rs"]
