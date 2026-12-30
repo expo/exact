@@ -77,24 +77,71 @@ impl Libraries {
     /// # Safety
     /// `app` is what the build linked for this app.
     pub unsafe fn install(&mut self, app: &AppLibraries) -> Result<(), String> {
-        #[cfg(exact_app_http)]
+        #[cfg(any(
+            exact_app_timers,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        ))]
         {
+            #[cfg(exact_app_http)]
             let http = self.http.clone();
+            let config = crate::library_services::AppleServiceConfig::default();
             self.inner.install(app, &abi::Platform::NONE, |grants| {
-                let http = http.clone();
-                exact_library_session::network::Network::new(
-                    grants,
-                    Arc::new(move || {
-                        let hooks = http.get().ok_or("the host installed no HTTP pool")?;
-                        hooks.open_client()
-                    }),
-                )
+                #[cfg(exact_app_http)]
+                let (make_http, closes) = {
+                    let http = http.clone();
+                    exact_library_session::network::Network::new(
+                        grants,
+                        Arc::new(move || {
+                            let hooks = http.get().ok_or("the host installed no HTTP pool")?;
+                            hooks.open_client()
+                        }),
+                    )?
+                };
+                #[cfg(not(exact_app_http))]
+                let (make_http, closes) = (NoNetwork, ());
+                let grants_owned = grants.to_owned();
+                let cfg = config.clone();
+                let make = move |replies: exact_library_session::Replies| {
+                    let base = make_http(replies.clone());
+                    crate::library_services::compose_apple_services_full(
+                        base,
+                        replies,
+                        &grants_owned,
+                        &cfg,
+                    )
+                    .expect("valid Apple Step 5a service grants")
+                };
+                Ok((make, closes))
             })
         }
-        #[cfg(not(exact_app_http))]
+        #[cfg(not(any(
+            exact_app_timers,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        )))]
         {
-            self.inner
-                .install(app, &abi::Platform::NONE, |_| Ok((NoNetwork, ())))
+            #[cfg(exact_app_http)]
+            {
+                let http = self.http.clone();
+                self.inner.install(app, &abi::Platform::NONE, |grants| {
+                    let http = http.clone();
+                    exact_library_session::network::Network::new(
+                        grants,
+                        Arc::new(move || {
+                            let hooks = http.get().ok_or("the host installed no HTTP pool")?;
+                            hooks.open_client()
+                        }),
+                    )
+                })
+            }
+            #[cfg(not(exact_app_http))]
+            {
+                self.inner
+                    .install(app, &abi::Platform::NONE, |_| Ok((NoNetwork, ())))
+            }
         }
     }
 
@@ -136,6 +183,11 @@ impl Libraries {
 
     pub fn idle(&self) -> bool {
         self.inner.idle()
+    }
+
+    /// Pushes a host lifecycle event (foreground, background, memory warning) to installed libraries.
+    pub fn push_life(&self, event: exact_library_session::LifeEvent) {
+        self.inner.push_life(event);
     }
 }
 

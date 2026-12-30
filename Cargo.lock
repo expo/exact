@@ -1531,13 +1531,17 @@ dependencies = [
  "exact-origin-start",
  "exact-origin-state",
  "exact-partition-writer",
+ "exact-pkg-background",
  "exact-pkg-clipboard",
  "exact-plan",
  "exact-plan-observe",
  "exact-route",
  "exact-scene",
  "exact-schema",
+ "exact-service-files",
  "exact-service-http",
+ "exact-service-secrets",
+ "exact-service-timers",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -1734,6 +1738,7 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-secrets",
+ "exact-service-secrets",
  "exact-store-api",
  "exact-store-file-host",
  "getrandom 0.4.4",
@@ -1849,6 +1854,7 @@ dependencies = [
  "exact-apple-keychain",
  "exact-engine-carrier",
  "exact-grants",
+ "exact-service-secrets",
  "libc",
  "tempfile",
 ]
@@ -1907,6 +1913,7 @@ dependencies = [
  "exact-location",
  "exact-markdown",
  "exact-motion",
+ "exact-pkg-background",
  "exact-pkg-clipboard",
  "exact-plan",
  "exact-plan-analysis",
@@ -1914,7 +1921,10 @@ dependencies = [
  "exact-scene",
  "exact-schema",
  "exact-service-authority",
+ "exact-service-files",
  "exact-service-http",
+ "exact-service-secrets",
+ "exact-service-timers",
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
@@ -1923,6 +1933,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "socket2",
+ "tempfile",
  "toml",
 ]
 
@@ -3024,6 +3035,8 @@ dependencies = [
  "exact-plan",
  "exact-service-authority",
  "exact-service-http",
+ "exact-service-secrets",
+ "exact-service-timers",
  "exact-slab",
  "getrandom 0.4.4",
  "ibex-bc",
@@ -3369,10 +3382,15 @@ dependencies = [
  "exact-engine-api",
  "exact-grants",
  "exact-library-carrier",
+ "exact-pkg-background",
  "exact-plan",
  "exact-service-authority",
+ "exact-service-files",
  "exact-service-http",
+ "exact-service-secrets",
+ "exact-service-timers",
  "exact-slab",
+ "libc",
  "libloading",
 ]
 
@@ -4261,6 +4279,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-service-files"
+version = "0.1.0"
+dependencies = [
+ "notify",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-service-http"
 version = "0.1.0"
 dependencies = [
@@ -4268,6 +4294,29 @@ dependencies = [
  "exact-grants",
  "exact-service-authority",
  "url",
+]
+
+[[package]]
+name = "exact-service-secrets"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+ "exact-plan",
+ "exact-secrets",
+ "exact-service-authority",
+ "exact-service-http",
+ "getrandom 0.4.4",
+ "p256",
+ "ring",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-service-timers"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
 ]
 
 [[package]]
@@ -4307,10 +4356,14 @@ dependencies = [
  "exact-origin-start",
  "exact-origin-state",
  "exact-partition-writer",
+ "exact-pkg-background",
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
+ "exact-service-files",
  "exact-service-http",
+ "exact-service-secrets",
+ "exact-service-timers",
  "exact-session-api",
  "exact-session-host",
  "exact-session-host-engine",

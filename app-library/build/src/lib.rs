@@ -557,18 +557,22 @@ pub fn check_sources(
 pub fn grants(manifest: &serde_json::Value) -> Result<String, String> {
     let lines = manifest["grants"].as_array().into_iter().flatten();
     let lines: Vec<_> = lines.filter_map(|line| line.as_str()).collect();
-    for line in lines
-        .iter()
-        .filter(|line| capability(line).starts_with("net."))
-    {
-        let words: Vec<_> = line.split_whitespace().collect();
-        if words[1..] == [exact_grants::LOCAL_NETWORK, exact_grants::DEVELOPMENT] {
-            return Err(format!(
-                "app.json: write `{} local-network` without `development`.",
-                words[0]
-            ));
+    for line in &lines {
+        if capability(line).starts_with("net.") {
+            let words: Vec<_> = line.split_whitespace().collect();
+            if words[1..] == [exact_grants::LOCAL_NETWORK, exact_grants::DEVELOPMENT] {
+                return Err(format!(
+                    "app.json: write `{} local-network` without `development`.",
+                    words[0]
+                ));
+            }
+            exact_grants::GrantSet::parse(line).map_err(|why| format!("app.json: {why}"))?;
+        } else if capability(line) == "secret.keep" {
+            let words: Vec<_> = line.split_whitespace().collect();
+            if words.len() != 2 || words[1].is_empty() {
+                return Err("app.json: write `secret.keep <key>` with one secret name.".into());
+            }
         }
-        exact_grants::GrantSet::parse(line).map_err(|why| format!("app.json: {why}"))?;
     }
     Ok(lines.join("\n"))
 }
@@ -626,6 +630,80 @@ pub fn sends(manifest: &serde_json::Value) -> bool {
         line.as_str()
             .is_some_and(|line| capability(line) == "net.fetch")
     })
+}
+
+/// Whether the app declares any `secret.keep` grant so the host links its native secret store.
+pub fn keeps_secrets(manifest: &serde_json::Value) -> bool {
+    manifest["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|line| {
+            line.as_str()
+                .is_some_and(|line| capability(line) == "secret.keep")
+        })
+}
+
+/// Whether the app declares any `background_tasks` or `background.sync` grant.
+pub fn has_background_tasks(manifest: &serde_json::Value) -> bool {
+    manifest["background_tasks"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty())
+        || manifest["grants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|line| {
+                line.as_str()
+                    .is_some_and(|line| capability(line) == "background.sync")
+            })
+}
+
+/// Which Step 5a host services a compiled app uses, so apps without them link zero bytes (P9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ServicesNeed {
+    pub timers: bool,
+    pub secrets: bool,
+    pub files: bool,
+    pub background: bool,
+}
+
+impl ServicesNeed {
+    pub const fn any(self) -> bool {
+        self.timers || self.secrets || self.files || self.background
+    }
+}
+
+/// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
+pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
+    let secrets = keeps_secrets(manifest);
+    let background = has_background_tasks(manifest);
+    let has_cargo = app.join("Cargo.toml").is_file();
+    let has_assets = app.join("assets").is_dir();
+    let text = file(app)
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    let timers = has_cargo
+        || background
+        || text.contains("sleep")
+        || text.contains("interval")
+        || text.contains("timeout")
+        || text.contains("EXACT_TIMER_SET")
+        || text.contains("TIMER_SET");
+    let files = has_cargo
+        || has_assets
+        || background
+        || text.contains("files::")
+        || text.contains("exact_app::files")
+        || text.contains("EXACT_FILE")
+        || text.contains("FILE_DIRS")
+        || text.contains("FILE_PRIVATE");
+    ServicesNeed {
+        timers,
+        secrets,
+        files,
+        background,
+    }
 }
 
 /// Shared Apple target decomposition for C, Swift, and Apple host linking.

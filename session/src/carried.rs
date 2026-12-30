@@ -1013,6 +1013,7 @@ impl crate::startup::SuiteBuild {
                 let libs = crate::libraries::HostlessLibraries::open(
                     &library,
                     plan,
+                    faults,
                     script_bytes,
                     actor,
                     |bytes, direct| script(plan, bytes, faults, native, direct),

@@ -52,10 +52,6 @@ pub fn no_press(file: &str) -> String {
     format!("Export the source that `press` in live_activities names from app.ts. {file} cannot answer it yet.")
 }
 
-pub fn no_background_tasks(file: &str) -> String {
-    format!("Remove background_tasks from app.json when using {file}.")
-}
-
 pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
     let Ok(own) = sources(app) else {
         return false;
@@ -144,10 +140,6 @@ pub fn check_ios(
     reject_if!(manifest.json.pointer("/rust/module/package").and_then(|v| v.as_str()).is_some() => no_queries(file));
     reject_if!(!manifest.data_actor().is_empty() => no_data_actor(file));
     reject_if!(canvas || manifest.draws_in_rust() => no_canvas(file));
-    reject_if!(manifest.json["background_tasks"]
-        .as_array()
-        .is_some_and(|rows| !rows.is_empty()) =>
-        no_background_tasks(file));
     let press = |row: &serde_json::Value| row["press"].is_string();
     let activities = manifest.json["live_activities"].as_array();
     reject_if!(!app.join("app.ts").is_file() && !app.join("app.ibc").is_file()

@@ -811,11 +811,10 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
     }
     write("app.contract", contract);
 
-    // Refused: rust.module.package, dataActor, background_tasks.
+    // Refused: rust.module.package, dataActor.
     write("app.ts", "export function greeting() { return 'ts'; }\n");
     let no_queries = exact_apple_tool::build::app_code::no_queries("app.rs");
     let no_data_actor = exact_apple_tool::build::app_code::no_data_actor("app.rs");
-    let no_background_tasks = exact_apple_tool::build::app_code::no_background_tasks("app.rs");
     for (manifest, expected) in [
         (
             r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"data"}}}"#,
@@ -824,10 +823,6 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         (
             r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
             no_data_actor.as_str(),
-        ),
-        (
-            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"background_tasks":[{"id":"sync","kind":"refresh","handler":"greeting"}]}"#,
-            no_background_tasks.as_str(),
         ),
     ] {
         write("app.json", manifest);

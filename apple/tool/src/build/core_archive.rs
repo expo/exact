@@ -167,6 +167,10 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
+        (plan.app_services.timers, "exact_app_timers"),
+        (plan.app_services.secrets, "exact_app_library_secrets"),
+        (plan.app_services.files, "exact_app_files"),
+        (plan.app_services.background, "exact_app_background"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
@@ -714,6 +718,8 @@ pub struct CoreArchivePlan {
     pub ibex_carrier: bool,
     /// The app has a library of its own code (LLP 1279).
     pub app_code: bool,
+    /// Step 5a compiled app-code host services linked pay-for-what-you-use (P9).
+    pub app_services: exact_library_build::ServicesNeed,
     /// `app.ts` imports direct functions or tables from `app.rs` (`exact:app` / `exact:table`).
     pub app_direct: bool,
     pub app_http: bool,

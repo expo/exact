@@ -571,12 +571,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ]));
         }
         out.push_str("}\n");
-        background::emit_hooks(
+        background::emit_hooks_for_host(
             out,
             &self.background_tasks,
             &self.activity_presses,
             self.background_calls,
             self.app_http,
+            self.app_code && !self.ibex_carrier,
         );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");

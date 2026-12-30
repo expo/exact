@@ -19,7 +19,8 @@ use std::{
 };
 use wasmparser::{ExternalKind, Parser as WasmParser, Payload, Validator};
 
-const CARRIER_JS: &[u8] = include_bytes!("../../app-library/web/carrier.mjs");
+const CARRIER_JS: &str = include_str!("../../app-library/web/carrier.mjs");
+const SERVICES_JS: &[u8] = include_bytes!("../../app-library/web/services.mjs");
 const DIRECT_RUNTIME_JS: &str = include_str!("../../app-library/web/direct.mjs");
 const KOTLIN_ADAPTER_JS: &[u8] = include_bytes!("../../app-library/kotlin/web/adapter.mjs");
 const KOTLIN_HOST_STUB_JS: &[u8] =
@@ -125,8 +126,16 @@ pub(crate) fn read_app_code(app: &Path) -> Result<(Language, Vec<u8>), String> {
     Ok((lang, bytes))
 }
 
-/// Parses `net.fetch` lines from `app.json` `"grants"` using `exact_grants`.
+/// Parses `net.fetch` lines from `app.json` `"grants"` using `exact_grants`, and refuses
+/// native-only grants (`secret.keep`, `background.sync`, `background_tasks`) on the web using the
+/// table's refusal sentences (P15).
 pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGrants, String> {
+    if manifest["background_tasks"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        return Err(exact_library_build::capabilities::host_refusal("web_background").into());
+    }
     let mut out = FetchGrants::default();
     let lines = manifest["grants"]
         .as_array()
@@ -136,7 +145,14 @@ pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGr
     for raw in lines {
         let line = raw.trim();
         let mut words = line.split_whitespace();
-        if words.next() != Some("net.fetch") {
+        let cap = words.next();
+        if cap == Some("secret.keep") {
+            return Err(exact_library_build::capabilities::host_refusal("web_secrets").into());
+        }
+        if cap == Some("background.sync") {
+            return Err(exact_library_build::capabilities::host_refusal("web_background").into());
+        }
+        if cap != Some("net.fetch") {
             continue;
         }
         let rest: Vec<&str> = words.collect();
@@ -652,7 +668,12 @@ pub(crate) fn build_direct_module(
     let wasm_file = format!("app.{wasm_hash}.wasm");
     let wasm_path = format!("assets/{wasm_file}");
 
-    let carrier_hash = hash12(CARRIER_JS);
+    let services_hash = hash12(SERVICES_JS);
+    let services_file = format!("exact-services.{services_hash}.mjs");
+    let services_path = format!("assets/{services_file}");
+    let carrier_src = CARRIER_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
+    let carrier_bytes = carrier_src.into_bytes();
+    let carrier_hash = hash12(&carrier_bytes);
     let carrier_file = format!("exact-library.{carrier_hash}.mjs");
     let carrier_path = format!("assets/{carrier_file}");
 
@@ -776,7 +797,8 @@ pub(crate) fn build_direct_module(
     let mut assets = BTreeMap::new();
     assets.insert(direct_path, js.into_bytes());
     assets.insert(runtime_path, runtime_js.into_bytes());
-    assets.insert(carrier_path, CARRIER_JS.to_vec());
+    assets.insert(services_path, SERVICES_JS.to_vec());
+    assets.insert(carrier_path, carrier_bytes);
     assets.insert(wasm_path.clone(), wasm_bytes.to_vec());
     Ok((direct_file, assets, wasm_path))
 }
@@ -806,7 +828,9 @@ pub(crate) fn build_code_module(
         extra_modules.push(path);
         file
     };
-    let carrier_file = add_mjs("exact-library", CARRIER_JS.to_vec());
+    let services_file = add_mjs("exact-services", SERVICES_JS.to_vec());
+    let carrier_src = CARRIER_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
+    let carrier_file = add_mjs("exact-library", carrier_src.into_bytes());
 
     let (wasm_bytes, wasm_file, kotlin_files) = match code {
         CompiledCode::Plain(wasm) => {

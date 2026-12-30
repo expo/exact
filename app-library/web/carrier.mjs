@@ -1,4 +1,13 @@
 // Runs one plain WebAssembly app library for one session, in turns (LLP 1279 D1, D2; LLP 1279.000 D3).
+import {
+  Reader,
+  WEB_REFUSAL_BACKGROUND,
+  WEB_REFUSAL_LIFE_BG_TASK,
+  WEB_REFUSAL_SECRETS,
+  Writer,
+  createOpfsStore,
+  handleWebFileWork,
+} from './services.mjs';
 
 const LIBRARY_SIZE = 40;
 const VIEW_SIZE = 16;
@@ -22,6 +31,14 @@ const EVENT_DROPPED = 3;
 const EVENT_REPLY = 4;
 const EVENT_REPLY_FAILED = 5;
 const EVENT_KEPT = 6;
+const EVENT_CLOCK = 20;
+const EVENT_TIMER_FIRED = 21;
+const EVENT_LIFE = 22;
+const EVENT_LIFE_TASK_RESULT = 23;
+const EVENT_SECRET_RESULT = 24;
+const EVENT_FILE_RESULT = 25;
+const EVENT_FILE_CHANGED = 26;
+const EVENT_BG_RESULT = 27;
 
 const WORK_ANSWER = 1;
 const WORK_FAIL = 2;
@@ -30,6 +47,13 @@ const WORK_KEEP = 4;
 const WORK_RELEASE = 5;
 const WORK_AGAIN = 6;
 const WORK_REOPEN = 7;
+const WORK_TIMER_SET = 20;
+const WORK_TIMER_CLEAR = 21;
+const WORK_LIFE_BEGIN_TASK = 22;
+const WORK_LIFE_END_TASK = 23;
+const WORK_SECRET = 24;
+const WORK_FILE = 25;
+const WORK_BG = 27;
 
 const TAG_NUMBER = 0;
 const TAG_BOOL = 1;
@@ -39,6 +63,56 @@ const TAG_NONE = 4;
 const TAG_SOME = 5;
 const TAG_LIST = 6;
 const TAG_RECORD = 7;
+
+const LIFE_FOREGROUND = 1;
+const LIFE_BACKGROUND = 2;
+const LIFE_MEMORY_WARNING = 3;
+const LIFE_TASK_EXPIRING = 4;
+
+const SECRET_READ = 1;
+const SECRET_WRITE = 2;
+const SECRET_DELETE = 3;
+const SECRET_KEY_MAKE = 4;
+const SECRET_KEY_PUBLIC = 5;
+const SECRET_KEY_SIGN = 6;
+const SECRET_KEY_DECRYPT = 7;
+const SECRET_KEY_AGREE = 8;
+const SECRET_KEY_DELETE = 9;
+
+const SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY = 0;
+const SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK = 1;
+const SECRET_ACCESSIBLE_WHEN_UNLOCKED_THIS_DEVICE_ONLY = 2;
+const SECRET_ACCESSIBLE_WHEN_UNLOCKED = 3;
+const SECRET_ACCESSIBLE_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY = 4;
+
+const SECRET_UNLOCK_NONE = 0;
+const SECRET_UNLOCK_USER_PRESENCE = 1;
+const SECRET_UNLOCK_BIOMETRY_ANY = 2;
+const SECRET_UNLOCK_BIOMETRY_CURRENT_SET = 3;
+const SECRET_UNLOCK_DEVICE_PASSCODE = 4;
+
+const FILE_DIRS = 1;
+const FILE_ASSET = 2;
+const FILE_PICK = 3;
+const FILE_OPEN_PICKED = 4;
+const FILE_CLOSE_PICKED = 5;
+const FILE_WATCH_START = 6;
+const FILE_WATCH_STOP = 7;
+const FILE_PRIVATE_READ = 8;
+const FILE_PRIVATE_WRITE = 9;
+const FILE_PRIVATE_REMOVE = 10;
+const FILE_PRIVATE_LIST = 11;
+
+const FILE_CHANGE_CREATED = 1;
+const FILE_CHANGE_MODIFIED = 2;
+const FILE_CHANGE_REMOVED = 3;
+const FILE_CHANGE_RENAMED = 4;
+const FILE_CHANGE_RESCAN = 5;
+
+const BG_AVAILABILITY = 1;
+const BG_REGISTER = 2;
+const BG_REQUEST = 3;
+const BG_UNREGISTER = 4;
 // END GENERATED
 
 const REQUIRED_EXPORTS = [
@@ -78,141 +152,6 @@ function asBytes(input) {
 
 function isWhole(n) {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 9e15 && Math.trunc(n) === n;
-}
-
-/** Plan value writer for event batches. */
-class Writer {
-  constructor(capacity = 256) {
-    this.buf = new Uint8Array(capacity);
-    this.view = new DataView(this.buf.buffer);
-    this.length = 0;
-  }
-
-  ensure(extra) {
-    const need = this.length + extra;
-    if (need <= this.buf.byteLength) return;
-    let cap = this.buf.byteLength;
-    while (cap < need) cap *= 2;
-    const grown = new Uint8Array(cap);
-    grown.set(this.buf.subarray(0, this.length));
-    this.buf = grown;
-    this.view = new DataView(this.buf.buffer);
-  }
-
-  number(v) {
-    this.ensure(9);
-    this.buf[this.length++] = TAG_NUMBER;
-    this.view.setFloat64(this.length, v, true);
-    this.length += 8;
-  }
-
-  bool(v) {
-    this.ensure(2);
-    this.buf[this.length++] = TAG_BOOL;
-    this.buf[this.length++] = v ? 1 : 0;
-  }
-
-  text(s) {
-    const bytes = UTF8_ENCODE.encode(s);
-    this.ensure(5 + bytes.byteLength);
-    this.buf[this.length++] = TAG_TEXT;
-    this.view.setUint32(this.length, bytes.byteLength, true);
-    this.length += 4;
-    this.buf.set(bytes, this.length);
-    this.length += bytes.byteLength;
-  }
-
-  list(count) {
-    this.ensure(5);
-    this.buf[this.length++] = TAG_LIST;
-    this.view.setUint32(this.length, count, true);
-    this.length += 4;
-  }
-
-  raw(bytes) {
-    this.ensure(bytes.byteLength);
-    this.buf.set(bytes, this.length);
-    this.length += bytes.byteLength;
-  }
-}
-
-/** Validates and decodes values in the plan's encoding (matches `exact-plan`). */
-class Reader {
-  constructor(bytes) {
-    this.bytes = bytes;
-    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    this.at = 0;
-  }
-
-  left() {
-    return this.bytes.byteLength - this.at;
-  }
-
-  u8() {
-    if (this.at >= this.bytes.byteLength) throw new Error('truncated value');
-    return this.bytes[this.at++];
-  }
-
-  u32() {
-    if (this.left() < 4) throw new Error('truncated count');
-    const v = this.view.getUint32(this.at, true);
-    this.at += 4;
-    return v;
-  }
-
-  f64() {
-    if (this.left() < 8) throw new Error('truncated number');
-    const v = this.view.getFloat64(this.at, true);
-    this.at += 8;
-    if (!Number.isFinite(v)) throw new Error('non-finite number');
-    return v;
-  }
-
-  text() {
-    const len = this.u32();
-    if (len > this.left()) throw new Error('truncated text');
-    const slice = this.bytes.subarray(this.at, this.at + len);
-    this.at += len;
-    return UTF8_DECODE.decode(slice);
-  }
-
-  /** Validates one value without constructing JS objects, returning its exact encoded bytes. */
-  sliceValue(depth = 0) {
-    const start = this.at;
-    this.skip(depth);
-    return this.bytes.slice(start, this.at);
-  }
-
-  skip(depth = 0) {
-    if (depth > DEEPEST) throw new Error('value too deep');
-    const tag = this.u8();
-    switch (tag) {
-      case TAG_NUMBER:
-        this.f64();
-        return;
-      case TAG_BOOL:
-        this.u8();
-        return;
-      case TAG_TEXT:
-        this.text();
-        return;
-      case TAG_UNIT:
-      case TAG_NONE:
-        return;
-      case TAG_SOME:
-        this.skip(depth + 1);
-        return;
-      case TAG_LIST:
-      case TAG_RECORD: {
-        const count = this.u32();
-        if (count > this.left()) throw new Error('truncated container');
-        for (let i = 0; i < count; i++) this.skip(depth + 1);
-        return;
-      }
-      default:
-        throw new Error(`unknown value tag ${tag}`);
-    }
-  }
 }
 
 class Events {
@@ -290,8 +229,85 @@ class Events {
     this.writer.bool(ok);
   }
 
+  clock(wallSecs, wallNanos, monoSecs, monoNanos, entropy) {
+    this.begin(EVENT_CLOCK, 5);
+    this.writer.number(wallSecs);
+    this.writer.number(wallNanos);
+    this.writer.number(monoSecs);
+    this.writer.number(monoNanos);
+    this.writer.list(8);
+    for (let i = 0; i < 8; i++) this.writer.number(entropy[i] >>> 0);
+  }
+
+  timerFired(timerId) {
+    this.begin(EVENT_TIMER_FIRED, 1);
+    this.writer.number(timerId);
+  }
+
+  life(kind, taskId = 0) {
+    this.begin(EVENT_LIFE, 2);
+    this.writer.number(kind);
+    this.writer.number(taskId);
+  }
+
+  lifeTaskResult(request, ok, taskId, remainingMs, code, message) {
+    this.begin(EVENT_LIFE_TASK_RESULT, 6);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    this.writer.number(taskId);
+    if (remainingMs === null || remainingMs === undefined) {
+      this.writer.none();
+    } else {
+      this.writer.some();
+      this.writer.number(remainingMs);
+    }
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  dataMetaResult(eventKind, request, ok, dataBytes, handle, meta, code, message) {
+    this.begin(eventKind, 6);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    if (ok && dataBytes !== null && dataBytes !== undefined) {
+      this.writer.some();
+      this.addView(handle, asBytes(dataBytes));
+    } else {
+      this.writer.none();
+    }
+    this.writer.value(ok ? meta : undefined);
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  bgResult(request, ok, value, code, message) {
+    this.begin(EVENT_BG_RESULT, 5);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    this.writer.value(ok ? value : undefined);
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
   viewed(handle) {
     return this.viewMap.get(handle);
+  }
+
+  prependClock(wallSecs, wallNanos, monoSecs, monoNanos, entropy) {
+    const pre = new Writer(128);
+    pre.list(this.count + 1);
+    pre.list(6);
+    pre.number(EVENT_CLOCK);
+    pre.number(wallSecs);
+    pre.number(wallNanos);
+    pre.number(monoSecs);
+    pre.number(monoNanos);
+    pre.list(8);
+    for (let i = 0; i < 8; i++) pre.number(entropy[i] >>> 0);
+    const rest = this.writer.buf.subarray(5, this.writer.length);
+    pre.raw(rest);
+    this.writer = pre;
+    this.count += 1;
   }
 
   recordsBytes() {
@@ -410,6 +426,77 @@ function decodeWork(records, views) {
         if (fields !== 1) throw new Error('wrong reopen record');
         out[i] = { kind };
         break;
+      case WORK_TIMER_SET: {
+        if (fields !== 5) throw new Error('wrong timer_set record');
+        const call = expectWhole();
+        const timerId = expectWhole();
+        if (timerId === 0) throw new Error('zero timer id');
+        const delaySecs = expectWhole();
+        const delayNanos = expectWhole();
+        if (delayNanos >= 1_000_000_000) throw new Error('invalid delay nanos');
+        out[i] = { kind, call, timerId, delaySecs, delayNanos };
+        break;
+      }
+      case WORK_TIMER_CLEAR:
+        if (fields !== 2) throw new Error('wrong timer_clear record');
+        out[i] = { kind, timerId: expectWhole() };
+        break;
+      case WORK_LIFE_BEGIN_TASK:
+        if (fields !== 4) throw new Error('wrong life_begin_task record');
+        out[i] = { kind, call: expectWhole(), request: expectWhole(), name: expectText() };
+        break;
+      case WORK_LIFE_END_TASK:
+        if (fields !== 2) throw new Error('wrong life_end_task record');
+        out[i] = { kind, taskId: expectWhole() };
+        break;
+      case WORK_SECRET: {
+        if (fields !== 7) throw new Error('wrong secret record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const action = expectWhole();
+        const key = expectText();
+        const optTag = reader.u8();
+        let data = null;
+        if (optTag === TAG_SOME) {
+          const place = expectWhole();
+          if (place >= views.length) throw new Error('view index out of range');
+          data = views[place];
+        } else if (optTag !== TAG_NONE) {
+          throw new Error('wrong secret data option');
+        }
+        const options = reader.readValue(2);
+        out[i] = { kind, call, request, action, key, data, options };
+        break;
+      }
+      case WORK_FILE: {
+        if (fields !== 7) throw new Error('wrong file record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const action = expectWhole();
+        const arg = expectText();
+        const optTag = reader.u8();
+        let data = null;
+        if (optTag === TAG_SOME) {
+          const place = expectWhole();
+          if (place >= views.length) throw new Error('view index out of range');
+          data = views[place];
+        } else if (optTag !== TAG_NONE) {
+          throw new Error('wrong file data option');
+        }
+        const extra = reader.readValue(2);
+        out[i] = { kind, call, request, action, arg, data, extra };
+        break;
+      }
+      case WORK_BG: {
+        if (fields !== 6) throw new Error('wrong bg record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const action = expectWhole();
+        const taskId = expectText();
+        const extra = reader.readValue(2);
+        out[i] = { kind, call, request, action, taskId, extra };
+        break;
+      }
       default:
         throw new Error(`unknown work kind ${kind}`);
     }
@@ -578,6 +665,7 @@ function copyWorkOut(memory, workPtr) {
  */
 export function start(module, services) {
   const { exports: libraryExports, instance: initialDirect } = inspectModule(module);
+  const opfs = createOpfsStore();
 
   let directInstance = initialDirect;
   let nextCallId = 1;
@@ -597,11 +685,35 @@ export function start(module, services) {
       inbox.push({ type: 'reply', token, reply });
       scheduleMicrotask();
     },
+    giveService(token, kind, payload) {
+      if (closed || !token) return;
+      inbox.push({ type: 'service_reply', token, kind, payload });
+      scheduleMicrotask();
+    },
+    pushLife(kind, taskId = 0) {
+      if (closed) return;
+      inbox.push({ type: 'life', kind, taskId });
+      scheduleMicrotask();
+    },
   };
 
   const hostServices = typeof services === 'function'
     ? services(replies)
     : (services ?? { send() {}, stop() {} });
+
+  const onVisibilityChange = () => {
+    if (typeof document === 'undefined') return;
+    replies.pushLife(document.visibilityState === 'hidden' ? LIFE_BACKGROUND : LIFE_FOREGROUND, 0);
+  };
+  const onPageHide = () => {
+    replies.pushLife(LIFE_BACKGROUND, 0);
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  if (typeof globalThis.addEventListener === 'function') {
+    globalThis.addEventListener('pagehide', onPageHide);
+  }
 
   function closeChannel() {
     if (!channel) return;
@@ -685,6 +797,59 @@ export function start(module, services) {
           opening.events.reply(message.token.request, message.reply, opening.lastHandle);
         }
         break;
+      case 'timer_fired':
+        if (
+          opening !== null
+          && opening.number === message.opening
+          && opening.timers.delete(message.timerId)
+        ) {
+          opening.events.timerFired(message.timerId);
+        }
+        break;
+      case 'life':
+        if (opening !== null) {
+          opening.events.life(message.kind, message.taskId);
+        }
+        break;
+      case 'service_reply':
+        if (
+          opening !== null
+          && opening.number === message.token.opening
+          && opening.requests.delete(message.token.request)
+        ) {
+          const p = message.payload;
+          if (message.kind === EVENT_LIFE_TASK_RESULT) {
+            opening.events.lifeTaskResult(
+              message.token.request,
+              p.ok,
+              p.taskId ?? 0,
+              p.remainingMs ?? null,
+              p.code ?? '',
+              p.message ?? '',
+            );
+          } else if (message.kind === EVENT_SECRET_RESULT || message.kind === EVENT_FILE_RESULT) {
+            const handle = p.ok && p.data != null ? (opening.lastHandle += 1n) : 0n;
+            opening.events.dataMetaResult(
+              message.kind,
+              message.token.request,
+              p.ok,
+              p.data ?? null,
+              handle,
+              p.meta,
+              p.code ?? '',
+              p.message ?? '',
+            );
+          } else if (message.kind === EVENT_BG_RESULT) {
+            opening.events.bgResult(
+              message.token.request,
+              p.ok,
+              p.value,
+              p.code ?? '',
+              p.message ?? '',
+            );
+          }
+        }
+        break;
     }
   }
 
@@ -720,6 +885,8 @@ export function start(module, services) {
       live: true,
       calls: new Map(),
       requests: new Map(),
+      timers: new Map(),
+      monoStartMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
       lastRequest: 0,
       lastHandle: 0n,
       kept: new Map(),
@@ -803,6 +970,7 @@ export function start(module, services) {
   function checkWork(state, work, events) {
     const answered = new Set();
     const kept = new Set(state.kept.keys());
+    const timers = new Set(state.timers.keys());
     let lastRequest = state.lastRequest;
     for (const item of work) {
       const waits = (id) => state.calls.has(id) && !answered.has(id);
@@ -813,9 +981,21 @@ export function start(module, services) {
           answered.add(item.call);
           break;
         case WORK_SEND:
+        case WORK_LIFE_BEGIN_TASK:
+        case WORK_SECRET:
+        case WORK_FILE:
+        case WORK_BG:
           if (item.call !== SESSION && !waits(item.call)) return 'a request for a call that does not wait';
           if (item.request <= lastRequest) return 'the number of a request is used twice';
           lastRequest = item.request;
+          break;
+        case WORK_TIMER_SET:
+          if (item.call !== SESSION && !waits(item.call)) return 'a timer for a call that does not wait';
+          if (timers.has(item.timerId)) return 'the number of a timer is already active';
+          timers.add(item.timerId);
+          break;
+        case WORK_TIMER_CLEAR:
+          timers.delete(item.timerId);
           break;
         case WORK_KEEP:
           if (events.viewed(item.handle) === undefined && !kept.has(item.handle)) {
@@ -830,6 +1010,15 @@ export function start(module, services) {
     }
     return null;
   }
+
+  const FILE_IDS = {
+    EVENT_FILE_RESULT,
+    FILE_ASSET,
+    FILE_PRIVATE_READ,
+    FILE_PRIVATE_WRITE,
+    FILE_PRIVATE_REMOVE,
+    FILE_PRIVATE_LIST,
+  };
 
   function startWorkItem(state, item, events) {
     switch (item.kind) {
@@ -885,6 +1074,80 @@ export function start(module, services) {
       case WORK_AGAIN:
         state.again = true;
         break;
+      case WORK_TIMER_SET: {
+        if (item.call !== SESSION) {
+          const call = state.calls.get(item.call);
+          if (!call || call.resolve === null) return;
+        }
+        const openingNum = state.number;
+        const delayMs = item.delaySecs * 1000 + item.delayNanos / 1e6;
+        const onFire = () => {
+          if (closed) return;
+          inbox.push({ type: 'timer_fired', opening: openingNum, timerId: item.timerId });
+          scheduleMicrotask();
+        };
+        const handle = setTimeout(onFire, delayMs);
+        handle?.unref?.();
+        state.timers.set(item.timerId, { call: item.call, handle });
+        break;
+      }
+      case WORK_TIMER_CLEAR: {
+        const entry = state.timers.get(item.timerId);
+        if (entry) {
+          state.timers.delete(item.timerId);
+          clearTimeout(entry.handle);
+        }
+        break;
+      }
+      case WORK_LIFE_BEGIN_TASK: {
+        state.lastRequest = item.request;
+        state.requests.set(item.request, item.call);
+        const token = { opening: state.number, request: item.request };
+        replies.giveService(token, EVENT_LIFE_TASK_RESULT, {
+          ok: false,
+          code: 'E_UNSUPPORTED',
+          message: WEB_REFUSAL_LIFE_BG_TASK,
+        });
+        break;
+      }
+      case WORK_LIFE_END_TASK:
+        break;
+      case WORK_SECRET: {
+        state.lastRequest = item.request;
+        state.requests.set(item.request, item.call);
+        const token = { opening: state.number, request: item.request };
+        replies.giveService(token, EVENT_SECRET_RESULT, {
+          ok: false,
+          code: 'E_UNSUPPORTED',
+          message: WEB_REFUSAL_SECRETS,
+        });
+        break;
+      }
+      case WORK_FILE: {
+        state.lastRequest = item.request;
+        state.requests.set(item.request, item.call);
+        const token = { opening: state.number, request: item.request };
+        handleWebFileWork(opfs, hostServices, replies, token, item, FILE_IDS);
+        break;
+      }
+      case WORK_BG: {
+        state.lastRequest = item.request;
+        state.requests.set(item.request, item.call);
+        const token = { opening: state.number, request: item.request };
+        if (item.action === BG_AVAILABILITY) {
+          replies.giveService(token, EVENT_BG_RESULT, {
+            ok: true,
+            value: ['none', WEB_REFUSAL_BACKGROUND],
+          });
+        } else {
+          replies.giveService(token, EVENT_BG_RESULT, {
+            ok: false,
+            code: 'E_UNSUPPORTED',
+            message: WEB_REFUSAL_BACKGROUND,
+          });
+        }
+        break;
+      }
     }
   }
 
@@ -970,6 +1233,25 @@ export function start(module, services) {
     const dropped = state.dropped;
     state.dropped = new Set();
 
+    // Deliver fresh turn wall/monotonic clock + CSPRNG entropy before events unless disabled.
+    if (hostServices.clock !== false) {
+      const clk = globalThis.exactClock;
+      const monoMs = clk
+        ? Math.max(0, clk.now())
+        : Math.max(0, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - state.monoStartMs);
+      const wallRaw = Date.now();
+      const nowMs = clk && wallRaw < 1_600_000_000_000 ? 1_700_000_000_000 + monoMs : wallRaw;
+      const wallSecs = Math.floor(nowMs / 1000);
+      const wallNanos = Math.min(999_999_999, Math.floor((nowMs - wallSecs * 1000) * 1e6));
+      const monoSecs = Math.floor(monoMs / 1000);
+      const monoNanos = Math.min(999_999_999, Math.floor((monoMs - monoSecs * 1000) * 1e6));
+      const entropy = new Uint32Array(8);
+      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        crypto.getRandomValues(entropy);
+      }
+      events.prependClock(wallSecs, wallNanos, monoSecs, monoNanos, entropy);
+    }
+
     const result = executeTurn(state, events);
     if (result.error) {
       if (state.afterFailure && !state.answered) ended = result.error;
@@ -994,6 +1276,12 @@ export function start(module, services) {
           hostServices.stop({ opening: state.number, request });
         }
       }
+      for (const [timerId, entry] of [...state.timers.entries()]) {
+        if (dropped.has(entry.call)) {
+          state.timers.delete(timerId);
+          clearTimeout(entry.handle);
+        }
+      }
     }
     if (reopen) {
       failed = false;
@@ -1009,6 +1297,10 @@ export function start(module, services) {
       hostServices.stop({ opening: state.number, request });
     }
     state.requests.clear();
+    for (const entry of state.timers.values()) {
+      clearTimeout(entry.handle);
+    }
+    state.timers.clear();
     // Do not call exact_close on an instance that trapped.
     if (!state.trapped) {
       try {
@@ -1030,6 +1322,12 @@ export function start(module, services) {
     closed = true;
     scheduled = null;
     closeChannel();
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+    if (typeof globalThis.removeEventListener === 'function') {
+      globalThis.removeEventListener('pagehide', onPageHide);
+    }
     const droppedIds = new Set();
     for (const message of inbox) {
       if (message.type === 'drop') droppedIds.add(message.id);
@@ -1171,6 +1469,10 @@ export function start(module, services) {
       if (closed) return;
       inbox.push({ type: 'drop', id });
       scheduleMicrotask();
+    },
+
+    pushLife(kind, taskId = 0) {
+      replies.pushLife(kind, taskId);
     },
 
     close() {

@@ -73,6 +73,19 @@ mod jni_measure;
 mod kept_secrets;
 #[cfg(all(exact_app_library, exact_app_http))]
 pub mod library_http;
+#[cfg(any(
+    test,
+    all(
+        exact_app_library,
+        any(
+            exact_app_timers,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        )
+    )
+))]
+pub mod library_services;
 #[cfg(all(exact_app_secrets, exact_rust_sources))]
 pub use kept_secrets::query_secrets;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion, exact_page_keyframes))]

@@ -24,6 +24,7 @@ paths = [
   "web/serve/static-publication.mjs",
   "web/tests/routes",
   "app-library/web/carrier.mjs",
+  "app-library/web/services.mjs",
   "app-library/web/direct.mjs",
   "app-library/kotlin/web/adapter.mjs",
   "apps",

@@ -275,6 +275,147 @@ All requests share the system's connections. A server with HTTP/2 answers any nu
 
 On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A reply that redirects is an error there.
 
+## Timers, clock and randomness
+
+Any number of timers can run at once without rounding or a shared slow tick:
+
+```rust
+use exact_app::{interval, now, now_ms, random_array, random_bytes, sleep, timeout, Instant};
+use std::time::Duration;
+
+let start = Instant::now();
+sleep(Duration::from_millis(50)).await;
+let elapsed = start.elapsed();
+
+let mut ticks = interval(Duration::from_millis(250));
+let _ = ticks.tick().await;
+
+let reply = timeout(Duration::from_secs(5), load_data()).await?;
+let timestamp_ms = now_ms();
+let wall = now();
+let nonce: [u8; 32] = random_array();
+let token = random_bytes(16);
+```
+
+- On macOS and iOS, Exact arms `kqueue` (`EVFILT_TIMER`, `NOTE_NSECONDS | NOTE_CRITICAL`). On Linux and Android, it uses `timerfd_create(CLOCK_MONOTONIC)`. On the web, it uses the browser's timers.
+- `sleep`, `interval`, `timeout`, `now`, `now_ms` and `Instant` follow `clock +N` in both `exact test` and `exact test web`.
+- `random_bytes` and `random_array` draw from the system's secure random source (and from a deterministic seed in `exact test`).
+
+## Follow the app's life
+
+Subscribe to `exact_app::life()` to hear foreground, background, memory-warning and task-expiration transitions, or read `life::state()` directly:
+
+```rust
+use exact_app::{life, spawn};
+
+spawn(async {
+    let mut events = exact_app::life();
+    while let Some(event) = events.next().await {
+        match event {
+            life::Event::Background => flush_state().await,
+            life::Event::Foreground => refresh().await,
+            life::Event::MemoryWarning => clear_caches(),
+            life::Event::TaskExpiring(id) => stop_work(id),
+        }
+    }
+});
+```
+
+How long code can run after the app leaves the foreground depends on the host:
+
+| Host | After backgrounding | Asking for brief finish time (`life::begin_background_task`) |
+| --- | --- | --- |
+| iOS | The system suspends the process within a few seconds unless a finish task is active | Calls [`UIApplication.beginBackgroundTask`](https://developer.apple.com/documentation/uikit/uiapplication/beginbackgroundtask(withname:expirationhandler:)), granting roughly 30 seconds; delivers `Event::TaskExpiring(id)` before suspension. Drop or call `task.end()` as soon as work finishes |
+| macOS | The process continues running, though App Nap can throttle or terminate idle processes | Calls [`ProcessInfo.beginActivity`](https://developer.apple.com/documentation/foundation/processinfo/beginactivity(options:reason:)) to keep work running until `task.end()` |
+| Android 12+ | No silent equivalent to `beginBackgroundTask` exists | Refused with `E_UNSUPPORTED`. Schedule deferred work through `exact_app::background` (WorkManager) or use a foreground service for user-visible work |
+| Web | Fires `Background` and `Foreground` from `visibilitychange` and `pagehide`; tabs are throttled or discarded when hidden | Refused with `E_UNSUPPORTED` |
+
+## Keep secrets and hardware keys
+
+Declare each secret or key name under `grants` in `app.json` (`"secret.keep api.token"`). Native stores enforce no 64 KiB cap; store whatever size the system keychain or keystore accepts.
+
+```rust
+use exact_app::secrets::{self, keys, Accessible, UnlockPolicy};
+
+let opts = secrets::Options::new()
+    .accessible(Accessible::WhenPasscodeSetThisDeviceOnly)
+    .unlock(UnlockPolicy::UserPresence)
+    .prompt("Confirm your identity to read your token")
+    .access_group("TEAMID.com.example.shared");
+
+secrets::write_with("api.token", b"opaque-bytes", &opts).await?;
+let token = secrets::read_with("api.token", &opts).await?;
+secrets::delete_with("api.token", &opts).await?;
+```
+
+- **Accessibility (`Accessible`):** `AfterFirstUnlockThisDeviceOnly` (default), `AfterFirstUnlock`, `WhenUnlockedThisDeviceOnly`, `WhenUnlocked`, `WhenPasscodeSetThisDeviceOnly`.
+- **Unlock policy (`UnlockPolicy`):** `None`, `UserPresence`, `BiometryAny`, `BiometryCurrentSet`, `DevicePasscode`, paired with custom `prompt` words (`LAContext.localizedReason` on Apple, `BiometricPrompt` on Android).
+- **Hardware keys (`secrets::keys`):** `make`, `public_key`, `sign` (ECDSA-SHA256), `decrypt` (ECIES on Apple Secure Enclave), `agree` (ECDH P-256), and `delete`. Keys stay inside Secure Enclave on Apple and Android Keystore (StrongBox when present, otherwise TEE; ECDH requires Android 12 / API 31+) on Android.
+- **Web:** Refused at build time because browsers have no OS keychain or secure hardware key API.
+- **Tests:** `exact test` uses an isolated per-test store bridged with `stored secret`, `expect stored secret ... none`, and `fail secret`, plus in-memory P-256 hardware keys that persist across `reload`.
+
+## Read and write files
+
+On macOS, iOS and Android, use Rust's own `std::fs` directly for reading, writing, seeking and memory-mapping. Exact supplies what native code cannot discover on its own:
+
+```rust
+use exact_app::{blocking, files};
+
+let dirs = files::dirs().await?;
+let path = dirs.data.join("cache.bin");
+let bytes = blocking(move || std::fs::read(&path)).await??;
+
+let banner = files::asset_string("welcome.txt").await?;
+
+let mut watcher = files::watch(&dirs.data, false).await?;
+while let Some(change) = watcher.next().await {
+    handle_change(change);
+}
+```
+
+- **`files::dirs()`** returns `data`, `caches`, `temp`, optional App Group `shared` (for extensions and widgets), and bundled read-only `assets`. In `exact test`, each test gets its own isolated temporary folder that survives `reload` and is removed when the test ends.
+- **`files::pick` and `files::open_picked`** open user-chosen files or folders through security-scoped URL bookmarks on Apple and Storage Access Framework (`takePersistableUriPermission` + detached POSIX file descriptor) on Android, returning a `PickedHandle` whose `path` or `fd` native code opens with standard file functions.
+- **`files::asset` and `files::asset_string`** read bundled files under `assets/`.
+- **`files::watch(path, recursive)`** delivers OS file-change events (`FSEvents`/`kqueue` on Apple, `inotify` on Linux and Android).
+- **`exact_app::blocking(closure).await`** runs blocking I/O or CPU work on a per-opening worker pool on native hosts (and inline on the web) and wakes the turn when done.
+- **`files::private`** (`read`, `write`, `delete`, `list`) works identically on native hosts (`dirs.data`) and on the web (backed by the browser's Origin Private File System, `navigator.storage.getDirectory()`).
+
+## Run work in the background
+
+Declare `"background.sync"` in `grants` and list each task in `background_tasks` of `app.json` (each `handler` is a zero-argument Contract app source returning `unit`, `bool`, or `string`):
+
+```json app.json
+{
+  "grants": ["background.sync"],
+  "background_tasks": [
+    { "id": "sync", "kind": "refresh", "handler": "syncNow" },
+    { "id": "compact", "kind": "processing", "handler": "compactIndex" }
+  ]
+}
+```
+
+```rust
+use exact_app::background::{self, RequestSpec, TaskSpec};
+use std::time::Duration;
+
+let avail = background::availability().await?;
+background::register(
+    "sync",
+    &TaskSpec::refresh("syncNow")
+        .earliest(Duration::from_secs(15 * 60))
+        .requires_network(true),
+)
+.await?;
+background::request("sync", &RequestSpec::default()).await?;
+```
+
+- When the system grants a wake, Exact opens the library headlessly without a screen or JavaScript engine, runs the declared source, and cancels it if the system's budget expires.
+- **iOS:** uses `BGTaskScheduler` (`BGAppRefreshTask` and `BGProcessingTask`).
+- **Android:** uses `WorkManager`, which enforces a 15-minute minimum recurring interval.
+- **Desktop:** runs while the app process is running (`availability().lifetime == "while-running"`); closed-app relaunch is not yet wired.
+- **Web:** refused at build time because browsers do not relaunch closed pages for background code.
+- **Tests:** `exact test` opens a fresh headless library instance and invokes the declared source whenever `clock +N` crosses a scheduled task's due time.
+
 ## Report a failure
 
 Return `Err(Error::code("E_EMPTY", "A name is required"))`. Contract reads both parts with `failure(..)`, as in the examples above. `?` turns an error of a request or of JSON into an `Error`.
@@ -385,7 +526,7 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 
 - collections, signed updates, `dataActor`, and a crate in `rust.module.package`
-- on an iPhone, also `background_tasks`, a canvas that Rust draws, and a prebuilt host pack
+- on an iPhone, also a canvas that Rust draws, and a prebuilt host pack
 - on the web, a page that is rendered when you build it
 
 `exact dev` cannot run an app on an iPhone. Use the Simulator, or build for the phone.

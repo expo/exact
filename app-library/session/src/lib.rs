@@ -2,8 +2,10 @@
 //! sources, cancels dropped calls, maps failures and checks grants identically (P11).
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply as EngineReply};
 pub use exact_library_carrier::{
-    abi, Answer, Carrier, Failure, Library, Replies, Reply, Request, Services, Table, Timeout,
-    Token,
+    abi, refuse_unsupported_service, Answer, BgReply, BgRequest, Carrier, ClockSample, Failure,
+    FileChangeEvent, FileReply, FileRequest, Library, LifeEvent, LifeTaskReply, Replies, Reply,
+    Request, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp, ServiceReply,
+    Services, Table, Timeout, Token,
 };
 use std::{
     any::Any,
@@ -11,8 +13,24 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(any(
+    test,
+    feature = "timers",
+    feature = "secrets",
+    feature = "files",
+    feature = "background"
+))]
+pub mod background;
 #[cfg(feature = "http")]
 pub mod network;
+#[cfg(any(
+    test,
+    feature = "timers",
+    feature = "secrets",
+    feature = "files",
+    feature = "background"
+))]
+pub mod services;
 mod tables;
 
 /// What the build links or packs for an app: each library's entry, `grants` from `app.json`, and
@@ -76,6 +94,15 @@ impl AppLibraries {
 /// for the lifetime of the process so its static ABI table remains valid (LLP 1279 D2).
 #[derive(Clone, Copy)]
 pub struct DynamicEntry(abi::Entry);
+
+#[cfg(feature = "host-load")]
+impl DynamicEntry {
+    /// Opens this dynamically loaded entry point into a [`Library`].
+    pub fn open(self) -> Result<Library, String> {
+        // SAFETY: `self.0` was loaded by `load_dynamic_entry` and stays mapped for process lifetime.
+        unsafe { Library::new((self.0)(&abi::Platform::NONE)) }
+    }
+}
 
 #[cfg(feature = "host-load")]
 /// Loads `exact_library_app` from a freshly built host shared library (`dylib`/`so`/`dll`).
@@ -398,6 +425,14 @@ impl<Cap> Libraries<Cap> {
         }
     }
 
+    /// Broadcasts a host lifecycle event (foreground, background, memory warning, or expiring task)
+    /// to every installed compiled library in this session.
+    pub fn push_life(&self, event: LifeEvent) {
+        for (_, carrier) in &self.open {
+            carrier.push_life(event);
+        }
+    }
+
     /// Looks up the capability of an active call by its carrier call id.
     pub fn cap_for_call(&self, call_id: u64) -> Option<&Cap> {
         self.asked
@@ -433,6 +468,12 @@ impl Services for NoNetwork {
 
     fn stop(&mut self, _: Token) {}
     fn close_opening(&mut self, _: u64) {}
+    fn clock(&mut self) -> Option<ClockSample> {
+        None
+    }
+    fn service(&mut self, op: ServiceOp) {
+        refuse_unsupported_service(&self.0, op, "this host has no service backend attached");
+    }
 }
 
 #[cfg(test)]

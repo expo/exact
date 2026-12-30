@@ -26,6 +26,7 @@ serde_json = "1"
 base64 = { version = "0.23", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
+exact-service-secrets = { path = "../../services/secrets" }
 exact-apple-auth = { path = "../auth" }
 # A call that the account's view does not answer has to fail at the link: the entries of the
 # core session read another kind of view.

@@ -1,5 +1,11 @@
 //! The records of a batch (LLP 1279.000 D3).
-use crate::{Reply, Request, Table, Timeout};
+use crate::{
+    service_ops::{
+        decode_service_work, encode_clock_record, encode_service_reply, ClockSample,
+        FileChangeEvent, LifeEvent, ServiceReply, ServiceWork,
+    },
+    Reply, Request, Table, Timeout,
+};
 use exact_library_abi::{self as abi, event, limit, work};
 use exact_plan::Value;
 
@@ -117,6 +123,58 @@ impl Events {
         self.bool(kept);
     }
 
+    pub fn timer_fired(&mut self, timer_id: u64) {
+        self.begin(event::TIMER_FIRED, 1);
+        self.whole(timer_id);
+    }
+
+    pub fn life(&mut self, life: LifeEvent) {
+        self.begin(event::LIFE, 2);
+        self.whole(u64::from(life.kind));
+        self.whole(life.task_id);
+    }
+
+    pub fn file_changed(&mut self, change: FileChangeEvent) {
+        self.begin(event::FILE_CHANGED, 3);
+        self.whole(change.watch_id);
+        self.whole(u64::from(change.kind));
+        self.text(&change.path);
+    }
+
+    pub fn service_reply(&mut self, request: u64, reply: ServiceReply, last_handle: &mut u64) {
+        let mut add_view = |table: Table| {
+            *last_handle += 1;
+            let place = self.views.len() as u64;
+            self.views.push((*last_handle, table));
+            place
+        };
+        let encoded = encode_service_reply(request, reply, &mut add_view);
+        self.push_encoded_record(&encoded);
+    }
+
+    pub fn prepend_clock(&mut self, sample: ClockSample) {
+        let encoded = encode_clock_record(sample);
+        if self.records.is_empty() {
+            self.records.extend_from_slice(&[LIST, 0, 0, 0, 0]);
+        }
+        let mut combined = Vec::with_capacity(self.records.len() + encoded.len());
+        combined.push(LIST);
+        self.count += 1;
+        combined.extend_from_slice(&self.count.to_le_bytes());
+        combined.extend_from_slice(&encoded);
+        combined.extend_from_slice(&self.records[5..]);
+        self.records = combined;
+    }
+
+    fn push_encoded_record(&mut self, encoded: &[u8]) {
+        if self.records.is_empty() {
+            self.records.extend_from_slice(&[LIST, 0, 0, 0, 0]);
+        }
+        self.count += 1;
+        self.records[1..5].copy_from_slice(&self.count.to_le_bytes());
+        self.records.extend_from_slice(encoded);
+    }
+
     pub fn viewed(&self, handle: u64) -> Option<&Table> {
         // A later view has a higher handle.
         let at = self.views.binary_search_by_key(&handle, |view| view.0);
@@ -160,6 +218,7 @@ pub(crate) enum Work {
     Release(u64),
     Again,
     Reopen,
+    Service(ServiceWork),
 }
 
 /// Copies the batch of a turn, so that the library can take it back before anything is checked.
@@ -280,6 +339,6 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
         (work::RELEASE, [handle]) => Work::Release(whole(handle)?),
         (work::AGAIN, []) => Work::Again,
         (work::REOPEN, []) => Work::Reopen,
-        _ => return None,
+        (kind, fields) => Work::Service(decode_service_work(kind, fields, views)?),
     })
 }

@@ -636,7 +636,7 @@ mod immediate {
             ibc_bytes: Vec<u8>,
             http: std::sync::Arc<dyn JsHttpTransport>,
             local: Option<Box<Answer>>,
-            secrets: Option<std::sync::Arc<dyn crate::capsec_secrets::SecretStore>>,
+            secrets: Option<std::sync::Arc<dyn exact_service_secrets::SecretStore>>,
         ) -> Result<Self, String> {
             let mut carrier =
                 IbexAppCarrier::from_bytes(plan_bytes, ibc_bytes, crate::EngineConfig::default())?

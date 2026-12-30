@@ -1,7 +1,9 @@
 use crate::{
     __private::{Answering, App},
-    abi,
+    abi, files,
     http::Reply,
+    life,
+    random::ChaChaRng,
     table::{bytes, RawTable},
     timeout::Timeout,
     value::Value,
@@ -15,10 +17,12 @@ use std::{
     ffi::c_void,
     future::{poll_fn, Future},
     panic::{catch_unwind, AssertUnwindSafe},
+    path::PathBuf,
     pin::Pin,
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard},
     task::{Context, Poll, Wake, Waker},
+    time::Duration,
 };
 
 /// Maximum poll waves per turn so a task that yields forever cannot prevent the turn ending.
@@ -40,6 +44,11 @@ thread_local! {
 pub(crate) fn current<T>(with: impl FnOnce(&Runtime) -> T) -> T {
     let runtime = CURRENT.with_borrow(Clone::clone);
     with(&runtime.expect("only the code of a source can do this, on the library's thread"))
+}
+
+pub(crate) fn try_current<T>(with: impl FnOnce(&Runtime) -> T) -> Option<T> {
+    let runtime = CURRENT.with_borrow(Clone::clone)?;
+    Some(with(&runtime))
 }
 
 /// What other threads can reach.
@@ -127,7 +136,7 @@ impl Wake for Ready {
 }
 
 /// A result that a later turn brings.
-struct Slot<T>(Rc<RefCell<(Option<T>, Option<Waker>)>>);
+pub(crate) struct Slot<T>(Rc<RefCell<(Option<T>, Option<Waker>)>>);
 
 impl<T> Clone for Slot<T> {
     fn clone(&self) -> Self {
@@ -136,11 +145,11 @@ impl<T> Clone for Slot<T> {
 }
 
 impl<T> Slot<T> {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Rc::new(RefCell::new((None, None))))
     }
 
-    fn give(self, value: T) {
+    pub(crate) fn give(self, value: T) {
         let mut slot = self.0.borrow_mut();
         slot.0 = Some(value);
         let waker = slot.1.take();
@@ -150,33 +159,74 @@ impl<T> Slot<T> {
         }
     }
 
-    async fn wait(self) -> T {
-        poll_fn(|context| {
-            let mut slot = self.0.borrow_mut();
-            match slot.0.take() {
-                Some(value) => Poll::Ready(value),
-                None => {
-                    slot.1 = Some(context.waker().clone());
-                    Poll::Pending
-                }
+    pub(crate) fn poll_ready(&self, cx: &mut Context<'_>) -> Poll<T> {
+        let mut slot = self.0.borrow_mut();
+        match slot.0.take() {
+            Some(value) => Poll::Ready(value),
+            None => {
+                slot.1 = Some(cx.waker().clone());
+                Poll::Pending
             }
-        })
-        .await
+        }
+    }
+
+    async fn wait(self) -> T {
+        poll_fn(|context| self.poll_ready(context)).await
     }
 }
 
 type ReplySlot = Slot<Result<Reply, String>>;
+type LifeTaskSlot = Slot<Result<(u64, Option<u64>), Error>>;
+type DataMetaSlot = Slot<Result<(Option<Vec<u8>>, Value), Error>>;
+type ValueSlot = Slot<Result<Value, Error>>;
+
+enum ServiceSlot {
+    LifeTask(LifeTaskSlot),
+    Secret(DataMetaSlot),
+    File(DataMetaSlot),
+    Bg(ValueSlot),
+}
+
+impl ServiceSlot {
+    fn fail(self, err: Error) {
+        match self {
+            Self::LifeTask(s) => s.give(Err(err)),
+            Self::Secret(s) => s.give(Err(err)),
+            Self::File(s) => s.give(Err(err)),
+            Self::Bg(s) => s.give(Err(err)),
+        }
+    }
+}
+
+enum WorkPayload {
+    None,
+    Send {
+        body: Option<Vec<u8>>,
+        timeout: Timeout,
+    },
+    ViewAt {
+        index: usize,
+        bytes: Vec<u8>,
+    },
+}
 
 /// An answer, a failure or a request, which waits for a turn with room for it.
 struct Work {
     call: u64,
-    /// The number of a request.
+    /// The number of a request (`SEND`, `LIFE_BEGIN_TASK`, `SECRET`, `FILE`, `BG`).
     request: Option<u64>,
     fields: Vec<Value>,
-    /// The body of a request. Its place becomes the second-to-last field of `EXACT_SEND`.
-    body: Option<Vec<u8>>,
-    /// The timeout of a request (`EXACT_SEND` last field).
-    timeout: Option<Timeout>,
+    payload: WorkPayload,
+}
+
+#[derive(Default)]
+struct ClockState {
+    has_clock: bool,
+    wall_secs: u64,
+    wall_nanos: u32,
+    mono_secs: u64,
+    mono_nanos: u32,
+    rng: ChaChaRng,
 }
 
 pub(crate) struct Runtime {
@@ -189,13 +239,28 @@ pub(crate) struct Runtime {
     turn: Cell<u64>,
     call: Cell<u64>,
     requests: Cell<u64>,
+    next_timer: Cell<u64>,
     next_spawned: Cell<u64>,
     new_spawned: RefCell<Vec<(u64, SpawnedFuture)>>,
-    /// The call of each request (or `abi::SESSION`), and where its reply goes.
+    /// The call of each HTTP request (or `abi::SESSION`), and where its reply goes.
     replies: RefCell<BTreeMap<u64, (u64, ReplySlot)>>,
+    /// Pending Step 5a service replies keyed by request id.
+    service_replies: RefCell<BTreeMap<u64, (u64, ServiceSlot)>>,
+    /// Active timers keyed by timer id.
+    timers: RefCell<BTreeMap<u64, (u64, Slot<()>)>>,
+    /// Turn clock + CSPRNG state updated by `EXACT_CLOCK`.
+    clock: RefCell<ClockState>,
+    /// Lifecycle state and broadcast subscribers.
+    life_state: Cell<u8>,
+    next_life_sub: Cell<u64>,
+    life_subs: RefCell<BTreeMap<u64, (VecDeque<life::Event>, Option<Waker>)>>,
+    /// Active file watchers keyed by host watch id.
+    watchers: RefCell<BTreeMap<u64, (VecDeque<files::Change>, Option<Waker>)>>,
     keeping: RefCell<BTreeMap<u64, Vec<Slot<Option<Hold>>>>>,
     #[cfg(not(target_arch = "wasm32"))]
     threads: RefCell<Vec<JoinHandle<()>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    blocking_pool: RefCell<Option<crate::blocking::Pool>>,
 }
 
 impl Runtime {
@@ -228,9 +293,15 @@ impl Runtime {
             call,
             request: None,
             fields: start.into_iter().chain(fields).collect(),
-            body: None,
-            timeout: None,
+            payload: WorkPayload::None,
         }
+    }
+
+    fn next_request(&self) -> (u64, u64) {
+        let call = self.call.get();
+        let number = self.requests.get() + 1;
+        self.requests.set(number);
+        (call, number)
     }
 
     /// Sends a request for the call whose code runs now (or the session for spawned work).
@@ -242,8 +313,7 @@ impl Runtime {
         body: Option<Vec<u8>>,
         timeout: Timeout,
     ) -> impl Future<Output = Result<Reply, String>> {
-        let (call, number) = (self.call.get(), self.requests.get() + 1);
-        self.requests.set(number);
+        let (call, number) = self.next_request();
         let slot = Slot::new();
         let mut replies = self.replies.borrow_mut();
         replies.insert(number, (call, slot.clone()));
@@ -259,18 +329,291 @@ impl Runtime {
         ];
         self.work.borrow_mut().push_back(Work {
             request: Some(number),
-            body,
-            timeout: Some(timeout),
+            payload: WorkPayload::Send { body, timeout },
             ..self.work(call, abi::work::SEND, fields)
         });
         slot.wait()
+    }
+
+    pub fn wall_duration(&self) -> Duration {
+        let clock = self.clock.borrow();
+        if clock.has_clock {
+            return Duration::new(clock.wall_secs, clock.wall_nanos);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Duration::ZERO
+        }
+    }
+
+    pub fn mono_duration(&self) -> Duration {
+        let clock = self.clock.borrow();
+        Duration::new(clock.mono_secs, clock.mono_nanos)
+    }
+
+    pub fn fill_random(&self, dest: &mut [u8]) {
+        self.clock.borrow_mut().rng.fill(dest);
+    }
+
+    pub fn set_timer(&self, delay: Duration) -> (u64, Slot<()>) {
+        let call = self.call.get();
+        let timer_id = self.next_timer.get() + 1;
+        self.next_timer.set(timer_id);
+        let slot = Slot::new();
+        self.timers
+            .borrow_mut()
+            .insert(timer_id, (call, slot.clone()));
+        let fields = [
+            Value::Number(timer_id as f64),
+            Value::Number(delay.as_secs() as f64),
+            Value::Number(f64::from(delay.subsec_nanos())),
+        ];
+        self.work
+            .borrow_mut()
+            .push_back(self.work(call, abi::work::TIMER_SET, fields));
+        (timer_id, slot)
+    }
+
+    pub fn clear_timer(&self, timer_id: u64) {
+        if self.timers.borrow_mut().remove(&timer_id).is_some() {
+            self.work.borrow_mut().push_back(Work {
+                call: abi::SESSION,
+                request: None,
+                fields: vec![
+                    Value::Number(f64::from(abi::work::TIMER_CLEAR)),
+                    Value::Number(timer_id as f64),
+                ],
+                payload: WorkPayload::None,
+            });
+        }
+    }
+
+    pub fn life_state(&self) -> life::State {
+        match self.life_state.get() {
+            abi::life_kind::BACKGROUND => life::State::Background,
+            _ => life::State::Foreground,
+        }
+    }
+
+    pub fn subscribe_life(&self) -> u64 {
+        let id = self.next_life_sub.get() + 1;
+        self.next_life_sub.set(id);
+        self.life_subs
+            .borrow_mut()
+            .insert(id, (VecDeque::new(), None));
+        id
+    }
+
+    pub fn unsubscribe_life(&self, sub_id: u64) {
+        self.life_subs.borrow_mut().remove(&sub_id);
+    }
+
+    pub fn poll_life(&self, sub_id: u64, cx: &mut Context<'_>) -> Poll<Option<life::Event>> {
+        let mut subs = self.life_subs.borrow_mut();
+        let Some((queue, waker)) = subs.get_mut(&sub_id) else {
+            return Poll::Ready(None);
+        };
+        if let Some(ev) = queue.pop_front() {
+            Poll::Ready(Some(ev))
+        } else {
+            *waker = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+
+    pub fn begin_life_task(
+        &self,
+        name: String,
+    ) -> impl Future<Output = Result<(u64, Option<u64>), Error>> {
+        let (call, number) = self.next_request();
+        let slot = Slot::new();
+        self.service_replies
+            .borrow_mut()
+            .insert(number, (call, ServiceSlot::LifeTask(slot.clone())));
+        let fields = [Value::Number(number as f64), Value::Text(name)];
+        self.work.borrow_mut().push_back(Work {
+            request: Some(number),
+            ..self.work(call, abi::work::LIFE_BEGIN_TASK, fields)
+        });
+        slot.wait()
+    }
+
+    pub fn end_life_task(&self, task_id: u64) {
+        self.work.borrow_mut().push_back(Work {
+            call: abi::SESSION,
+            request: None,
+            fields: vec![
+                Value::Number(f64::from(abi::work::LIFE_END_TASK)),
+                Value::Number(task_id as f64),
+            ],
+            payload: WorkPayload::None,
+        });
+    }
+
+    pub fn secret_op(
+        &self,
+        action: u8,
+        key: String,
+        data: Option<Vec<u8>>,
+        options: Value,
+    ) -> impl Future<Output = Result<(Option<Vec<u8>>, Value), Error>> {
+        let (call, number) = self.next_request();
+        let slot = Slot::new();
+        self.service_replies
+            .borrow_mut()
+            .insert(number, (call, ServiceSlot::Secret(slot.clone())));
+        let payload = match data {
+            Some(bytes) => WorkPayload::ViewAt { index: 5, bytes },
+            None => WorkPayload::None,
+        };
+        let fields = [
+            Value::Number(number as f64),
+            Value::Number(f64::from(action)),
+            Value::Text(key),
+            Value::Option(None),
+            options,
+        ];
+        self.work.borrow_mut().push_back(Work {
+            request: Some(number),
+            payload,
+            ..self.work(call, abi::work::SECRET, fields)
+        });
+        slot.wait()
+    }
+
+    pub fn file_op(
+        &self,
+        action: u8,
+        arg: String,
+        data: Option<Vec<u8>>,
+        extra: Value,
+    ) -> impl Future<Output = Result<(Option<Vec<u8>>, Value), Error>> {
+        let (call, number) = self.next_request();
+        let slot = Slot::new();
+        self.service_replies
+            .borrow_mut()
+            .insert(number, (call, ServiceSlot::File(slot.clone())));
+        let payload = match data {
+            Some(bytes) => WorkPayload::ViewAt { index: 5, bytes },
+            None => WorkPayload::None,
+        };
+        let fields = [
+            Value::Number(number as f64),
+            Value::Number(f64::from(action)),
+            Value::Text(arg),
+            Value::Option(None),
+            extra,
+        ];
+        self.work.borrow_mut().push_back(Work {
+            request: Some(number),
+            payload,
+            ..self.work(call, abi::work::FILE, fields)
+        });
+        slot.wait()
+    }
+
+    pub fn close_picked_lease(&self, lease_id: u64) {
+        let (_, number) = self.next_request();
+        let fields = [
+            Value::Number(number as f64),
+            Value::Number(f64::from(abi::file_action::CLOSE_PICKED)),
+            Value::Text(String::new()),
+            Value::Option(None),
+            Value::Number(lease_id as f64),
+        ];
+        self.work.borrow_mut().push_back(Work {
+            request: Some(number),
+            ..self.work(abi::SESSION, abi::work::FILE, fields)
+        });
+    }
+
+    pub fn register_watch(&self, watch_id: u64) {
+        self.watchers
+            .borrow_mut()
+            .entry(watch_id)
+            .or_insert_with(|| (VecDeque::new(), None));
+    }
+
+    pub fn poll_watch(&self, watch_id: u64, cx: &mut Context<'_>) -> Poll<Option<files::Change>> {
+        let mut watchers = self.watchers.borrow_mut();
+        let Some((queue, waker)) = watchers.get_mut(&watch_id) else {
+            return Poll::Ready(None);
+        };
+        if let Some(ev) = queue.pop_front() {
+            Poll::Ready(Some(ev))
+        } else {
+            *waker = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+
+    pub fn stop_watch(&self, watch_id: u64) {
+        self.watchers.borrow_mut().remove(&watch_id);
+        let (_, number) = self.next_request();
+        let fields = [
+            Value::Number(number as f64),
+            Value::Number(f64::from(abi::file_action::WATCH_STOP)),
+            Value::Text(String::new()),
+            Value::Option(None),
+            Value::Number(watch_id as f64),
+        ];
+        self.work.borrow_mut().push_back(Work {
+            request: Some(number),
+            ..self.work(abi::SESSION, abi::work::FILE, fields)
+        });
+    }
+
+    pub fn bg_op(
+        &self,
+        action: u8,
+        task_id: String,
+        extra: Value,
+    ) -> impl Future<Output = Result<Value, Error>> {
+        let (call, number) = self.next_request();
+        let slot = Slot::new();
+        self.service_replies
+            .borrow_mut()
+            .insert(number, (call, ServiceSlot::Bg(slot.clone())));
+        let fields = [
+            Value::Number(number as f64),
+            Value::Number(f64::from(action)),
+            Value::Text(task_id),
+            extra,
+        ];
+        self.work.borrow_mut().push_back(Work {
+            request: Some(number),
+            ..self.work(call, abi::work::BG, fields)
+        });
+        slot.wait()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn submit_blocking(
+        &self,
+        job: Box<dyn FnOnce() + Send + 'static>,
+    ) -> Result<(), std::io::Error> {
+        let mut pool = self.blocking_pool.borrow_mut();
+        pool.get_or_insert_with(crate::blocking::Pool::new)
+            .submit(job)
     }
 
     /// Refuses work that no batch can hold.
     fn refuse(&self, call: u64, request: Option<u64>) {
         let why = "it is larger than Exact takes from a library at once";
         match request {
-            Some(request) => self.reply(request, Err(why.into())),
+            Some(request) => {
+                if self.replies.borrow().contains_key(&request) {
+                    self.reply(request, Err(why.into()));
+                } else if let Some((_, slot)) = self.service_replies.borrow_mut().remove(&request) {
+                    slot.fail(Error::code("E_TOO_LARGE", why));
+                }
+            }
             None => {
                 let fields = ["E_TOO_LARGE".into(), why.into()];
                 let failure = self.work(call, abi::work::FAIL, fields);
@@ -420,12 +763,22 @@ unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
         turn: Cell::default(),
         call: Cell::default(),
         requests: Cell::default(),
+        next_timer: Cell::default(),
         next_spawned: Cell::default(),
         new_spawned: RefCell::default(),
         replies: RefCell::default(),
+        service_replies: RefCell::default(),
+        timers: RefCell::default(),
+        clock: RefCell::default(),
+        life_state: Cell::new(abi::life_kind::FOREGROUND),
+        next_life_sub: Cell::default(),
+        life_subs: RefCell::default(),
+        watchers: RefCell::default(),
         keeping: RefCell::default(),
         #[cfg(not(target_arch = "wasm32"))]
         threads: RefCell::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        blocking_pool: RefCell::default(),
     };
     let open: Open<A> = Open {
         app: None,
@@ -490,8 +843,15 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
     drop(open);
     CURRENT.set(None);
     runtime.keeping.take();
+    runtime.service_replies.take();
+    runtime.timers.take();
+    runtime.life_subs.take();
+    runtime.watchers.take();
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if let Some(pool) = runtime.blocking_pool.take() {
+            pool.shutdown();
+        }
         for thread in runtime.threads.take() {
             let _ = thread.join();
         }
@@ -676,6 +1036,16 @@ impl<A: App> Open<A> {
                 for (_, (_, slot)) in stopped {
                     slot.give(Err("the call that sent it was dropped".into()));
                 }
+                let mut svc = runtime.service_replies.borrow_mut();
+                let stopped_svc: Vec<_> = svc.extract_if(.., |_, (call, _)| *call == id).collect();
+                drop(svc);
+                for (_, (_, slot)) in stopped_svc {
+                    slot.fail(Error::code("E_CANCELLED", "the call was dropped"));
+                }
+                runtime
+                    .timers
+                    .borrow_mut()
+                    .retain(|_, (call, _)| *call != id);
             }
             abi::event::REPLY => {
                 let (request, status) = (next()?.whole()?, next()?.whole()?);
@@ -728,6 +1098,142 @@ impl<A: App> Open<A> {
                         shared: runtime.shared.clone(),
                         handle,
                     }));
+                }
+            }
+            abi::event::CLOCK => {
+                let wall_secs = next()?.whole()?;
+                let wall_nanos = u32::try_from(next()?.whole()?).ok()?;
+                let mono_secs = next()?.whole()?;
+                let mono_nanos = u32::try_from(next()?.whole()?).ok()?;
+                let Value::List(words) = next()? else {
+                    return None;
+                };
+                if words.len() != 8 {
+                    return None;
+                }
+                let mut entropy = [0u32; 8];
+                for (i, w) in words.iter().enumerate() {
+                    entropy[i] = u32::try_from(w.whole()?).ok()?;
+                }
+                let mut clock = runtime.clock.borrow_mut();
+                clock.has_clock = true;
+                clock.wall_secs = wall_secs;
+                clock.wall_nanos = wall_nanos;
+                clock.mono_secs = mono_secs;
+                clock.mono_nanos = mono_nanos;
+                clock.rng.reseed(entropy);
+            }
+            abi::event::TIMER_FIRED => {
+                let timer_id = next()?.whole()?;
+                if let Some((_, slot)) = runtime.timers.borrow_mut().remove(&timer_id) {
+                    slot.give(());
+                }
+            }
+            abi::event::LIFE => {
+                let kind_code = u8::try_from(next()?.whole()?).ok()?;
+                let task_id = next()?.whole()?;
+                if matches!(
+                    kind_code,
+                    abi::life_kind::FOREGROUND | abi::life_kind::BACKGROUND
+                ) {
+                    runtime.life_state.set(kind_code);
+                }
+                if let Some(ev) = life::Event::from_wire(kind_code, task_id) {
+                    let mut wakers = Vec::new();
+                    for (queue, waker) in runtime.life_subs.borrow_mut().values_mut() {
+                        queue.push_back(ev);
+                        if let Some(w) = waker.take() {
+                            wakers.push(w);
+                        }
+                    }
+                    for w in wakers {
+                        w.wake();
+                    }
+                }
+            }
+            abi::event::LIFE_TASK_RESULT => {
+                let request = next()?.whole()?;
+                let ok = next()? == Value::Bool(true);
+                let task_id = next()?.whole()?;
+                let remaining_ms = match next()? {
+                    Value::Option(Some(inner)) => Some(inner.whole()?),
+                    Value::Option(None) => None,
+                    _ => return None,
+                };
+                let code = next()?.text()?.to_owned();
+                let message = next()?.text()?.to_owned();
+                if let Some((_, ServiceSlot::LifeTask(slot))) =
+                    runtime.service_replies.borrow_mut().remove(&request)
+                {
+                    if ok {
+                        slot.give(Ok((task_id, remaining_ms)));
+                    } else {
+                        slot.give(Err(Error::code(&code, message)));
+                    }
+                }
+            }
+            abi::event::SECRET_RESULT | abi::event::FILE_RESULT => {
+                let request = next()?.whole()?;
+                let ok = next()? == Value::Bool(true);
+                let data = match next()? {
+                    Value::Option(Some(inner)) => {
+                        let view = views.get(inner.whole()? as usize)?;
+                        Some(read_view(view)?)
+                    }
+                    Value::Option(None) => None,
+                    _ => return None,
+                };
+                let meta = next()?;
+                let code = next()?.text()?.to_owned();
+                let message = next()?.text()?.to_owned();
+                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
+                    let res = if ok {
+                        Ok((data, meta))
+                    } else {
+                        Err(Error::code(&code, message))
+                    };
+                    match slot {
+                        ServiceSlot::Secret(s) | ServiceSlot::File(s) => s.give(res),
+                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
+                    }
+                }
+            }
+            abi::event::FILE_CHANGED => {
+                let watch_id = next()?.whole()?;
+                let change_code = u8::try_from(next()?.whole()?).ok()?;
+                let path = next()?.text()?.to_owned();
+                if let Some(kind) = files::ChangeKind::from_wire(change_code) {
+                    let waker = {
+                        let mut watchers = runtime.watchers.borrow_mut();
+                        if let Some((queue, waker)) = watchers.get_mut(&watch_id) {
+                            queue.push_back(files::Change {
+                                kind,
+                                path: PathBuf::from(path),
+                            });
+                            waker.take()
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(w) = waker {
+                        w.wake();
+                    }
+                }
+            }
+            abi::event::BG_RESULT => {
+                let request = next()?.whole()?;
+                let ok = next()? == Value::Bool(true);
+                let val = next()?;
+                let code = next()?.text()?.to_owned();
+                let message = next()?.text()?.to_owned();
+                if let Some((_, ServiceSlot::Bg(slot))) =
+                    runtime.service_replies.borrow_mut().remove(&request)
+                {
+                    if ok {
+                        slot.give(Ok(val));
+                    } else {
+                        slot.give(Err(Error::code(&code, message)));
+                    }
                 }
             }
             _ => return None,
@@ -800,30 +1306,44 @@ impl<A: App> Open<A> {
             let next = runtime.work.borrow_mut().pop_front();
             let Some(mut work) = next else { break };
             let start = out.records.len();
-            if work.request.is_some() {
-                let place = work.body.as_ref().map(|_| out.bodies.len() as f64);
-                let place = place.map(|place| Box::new(Value::Number(place)));
-                work.fields.push(Value::Option(place));
-                work.fields.push(work.timeout.unwrap_or_default().encode());
-            }
+            let body_len = match &work.payload {
+                WorkPayload::None => 0,
+                WorkPayload::Send { body, timeout } => {
+                    let place = body.as_ref().map(|_| out.bodies.len() as f64);
+                    let place = place.map(|place| Box::new(Value::Number(place)));
+                    work.fields.push(Value::Option(place));
+                    work.fields.push(timeout.encode());
+                    body.as_ref().map_or(0, Vec::len)
+                }
+                WorkPayload::ViewAt { index, bytes } => {
+                    work.fields[*index] =
+                        Value::Option(Some(Box::new(Value::Number(out.bodies.len() as f64))));
+                    bytes.len()
+                }
+            };
             let fields = Value::List(work.fields);
             fields.encode(&mut out.records);
-            let body = work.body.as_ref().map_or(0, Vec::len);
             // What the last record needs.
             let spare = 64;
-            if head + out.records.len() - start + body + spare > abi::limit::BYTES {
+            if head + out.records.len() - start + body_len + spare > abi::limit::BYTES {
                 out.records.truncate(start);
                 runtime.refuse(work.call, work.request);
                 continue;
             }
-            if count == room || out.records.len() + size + body + spare > abi::limit::BYTES {
+            if count == room || out.records.len() + size + body_len + spare > abi::limit::BYTES {
                 out.records.truncate(start);
                 let Value::List(mut fields) = fields else {
                     unreachable!("it was made a list above")
                 };
-                if work.request.is_some() {
-                    fields.pop();
-                    fields.pop();
+                match &work.payload {
+                    WorkPayload::None => {}
+                    WorkPayload::Send { .. } => {
+                        fields.pop();
+                        fields.pop();
+                    }
+                    WorkPayload::ViewAt { index, .. } => {
+                        fields[*index] = Value::Option(None);
+                    }
                 }
                 runtime
                     .work
@@ -833,8 +1353,12 @@ impl<A: App> Open<A> {
                 break;
             }
             count += 1;
-            size += body;
-            out.bodies.extend(work.body);
+            size += body_len;
+            match work.payload {
+                WorkPayload::None => {}
+                WorkPayload::Send { body, .. } => out.bodies.extend(body),
+                WorkPayload::ViewAt { bytes, .. } => out.bodies.push(bytes),
+            }
         }
         let mut state = runtime.shared.state();
         state.turning = false;

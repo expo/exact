@@ -17,6 +17,14 @@ internal object Abi {
     const val EVENT_REPLY = 4
     const val EVENT_REPLY_FAILED = 5
     const val EVENT_KEPT = 6
+    const val EVENT_CLOCK = 20
+    const val EVENT_TIMER_FIRED = 21
+    const val EVENT_LIFE = 22
+    const val EVENT_LIFE_TASK_RESULT = 23
+    const val EVENT_SECRET_RESULT = 24
+    const val EVENT_FILE_RESULT = 25
+    const val EVENT_FILE_CHANGED = 26
+    const val EVENT_BG_RESULT = 27
 
     const val WORK_ANSWER = 1
     const val WORK_FAIL = 2
@@ -25,6 +33,13 @@ internal object Abi {
     const val WORK_RELEASE = 5
     const val WORK_AGAIN = 6
     const val WORK_REOPEN = 7
+    const val WORK_TIMER_SET = 20
+    const val WORK_TIMER_CLEAR = 21
+    const val WORK_LIFE_BEGIN_TASK = 22
+    const val WORK_LIFE_END_TASK = 23
+    const val WORK_SECRET = 24
+    const val WORK_FILE = 25
+    const val WORK_BG = 27
 
     const val TAG_NUMBER = 0
     const val TAG_BOOL = 1
@@ -34,4 +49,54 @@ internal object Abi {
     const val TAG_SOME = 5
     const val TAG_LIST = 6
     const val TAG_RECORD = 7
+
+    const val LIFE_FOREGROUND = 1
+    const val LIFE_BACKGROUND = 2
+    const val LIFE_MEMORY_WARNING = 3
+    const val LIFE_TASK_EXPIRING = 4
+
+    const val SECRET_READ = 1
+    const val SECRET_WRITE = 2
+    const val SECRET_DELETE = 3
+    const val SECRET_KEY_MAKE = 4
+    const val SECRET_KEY_PUBLIC = 5
+    const val SECRET_KEY_SIGN = 6
+    const val SECRET_KEY_DECRYPT = 7
+    const val SECRET_KEY_AGREE = 8
+    const val SECRET_KEY_DELETE = 9
+
+    const val SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY = 0
+    const val SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK = 1
+    const val SECRET_ACCESSIBLE_WHEN_UNLOCKED_THIS_DEVICE_ONLY = 2
+    const val SECRET_ACCESSIBLE_WHEN_UNLOCKED = 3
+    const val SECRET_ACCESSIBLE_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY = 4
+
+    const val SECRET_UNLOCK_NONE = 0
+    const val SECRET_UNLOCK_USER_PRESENCE = 1
+    const val SECRET_UNLOCK_BIOMETRY_ANY = 2
+    const val SECRET_UNLOCK_BIOMETRY_CURRENT_SET = 3
+    const val SECRET_UNLOCK_DEVICE_PASSCODE = 4
+
+    const val FILE_DIRS = 1
+    const val FILE_ASSET = 2
+    const val FILE_PICK = 3
+    const val FILE_OPEN_PICKED = 4
+    const val FILE_CLOSE_PICKED = 5
+    const val FILE_WATCH_START = 6
+    const val FILE_WATCH_STOP = 7
+    const val FILE_PRIVATE_READ = 8
+    const val FILE_PRIVATE_WRITE = 9
+    const val FILE_PRIVATE_REMOVE = 10
+    const val FILE_PRIVATE_LIST = 11
+
+    const val FILE_CHANGE_CREATED = 1
+    const val FILE_CHANGE_MODIFIED = 2
+    const val FILE_CHANGE_REMOVED = 3
+    const val FILE_CHANGE_RENAMED = 4
+    const val FILE_CHANGE_RESCAN = 5
+
+    const val BG_AVAILABILITY = 1
+    const val BG_REGISTER = 2
+    const val BG_REQUEST = 3
+    const val BG_UNREGISTER = 4
 }

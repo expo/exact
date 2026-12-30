@@ -590,7 +590,8 @@ fn both_windows_restore_the_account_preference_after_relaunch() {
 #[cfg(feature = "app-sources")]
 pub(crate) mod kept_secrets {
     use super::*;
-    use exact_js_ibex::{capsec_secrets::SecretStore, IbexAppCarrier};
+    use exact_js_ibex::IbexAppCarrier;
+    use exact_service_secrets::SecretStore;
 
     struct Kept;
 

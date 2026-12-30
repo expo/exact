@@ -264,12 +264,12 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
     }
 
     assert_eq!(
-        works_ran, 20,
-        "expected 20 passing works cells across 4 rows x 3 langs x 2 hosts"
+        works_ran, 36,
+        "expected 36 passing works cells across 9 rows x 3 langs x 2 hosts"
     );
     assert_eq!(
-        gaps_checked, 4,
-        "expected 4 verified app.ts gap cells (concurrent & http x hostless & web)"
+        gaps_checked, 12,
+        "expected 12 verified app.ts gap cells across hostless & web"
     );
 }
 
@@ -312,6 +312,16 @@ fn seeded_mistakes_fail_each_suite_row() {
             "https://denied.example.test/nope",
             "https://api.example.test/profile",
         ),
+        ("timers", "rust", "slept:{want}", "wrong:{want}"),
+        ("timers", "c", "\"timed-out\"", "\"finished\""),
+        ("life", "rust", "\"foreground\"", "\"background\""),
+        ("life", "c", "\"life-ok\"", "\"life-bad\""),
+        ("secrets", "rust", "72 * 1024", "16 * 1024"),
+        ("secrets", "c", "\"keys-ok\"", "\"keys-bad\""),
+        ("files", "rust", "b\"from-files\"", "b\"wrong-data\""),
+        ("files", "c", "\"from-files\"", "\"wrong-data\""),
+        ("background", "rust", "b\"bg-done\"", "b\"bg-wrong\""),
+        ("background", "c", "\"bg-done\"", "\"bg-wrong\""),
     ];
     for &(cap, lang, from, to) in cases {
         let staged = stage_cell(cap, lang);
@@ -903,4 +913,139 @@ test "spawned request timeout ends under the test clock":
         "unanswered spawned request must name method and URL: {:?}",
         out.findings
     );
+}
+
+#[test]
+#[ignore = "compiles app.rs to verify native files, blocking, watch, picked handles, and life task; scheduled by app-library-suite"]
+fn hostless_native_files_dirs_blocking_assets_watch_and_life_task() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("assets")).unwrap();
+    fs::write(dir.path().join("assets/greeting.txt"), "hello-asset").unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.test.files.native","name":"NativeFiles"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"component App:
+  mutation step as shape string
+  action run(op: string):
+    send step = runOp(op)
+  view:
+    column:
+      text match step { case some(v) => v, case none => "idle" } testId="step"
+      button "DirsAndBlocking" press=run("dirs") testId="dirs"
+      button "ReadMarker" press=run("read-marker") testId="read-marker"
+      button "Asset" press=run("asset") testId="asset"
+      button "Picked" press=run("picked") testId="picked"
+      button "Watch" press=run("watch") testId="watch"
+      button "LifeTask" press=run("life-task") testId="life-task"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{blocking, files, life, Error};
+
+#[derive(Default)]
+struct NativeFilesApp;
+
+exact_app::export!(NativeFilesApp: runOp);
+
+impl NativeFilesApp {
+    async fn run_op(&self, op: String) -> Result<String, Error> {
+        match op.as_str() {
+            "dirs" => {
+                let dirs = files::dirs().await?;
+                let target = dirs.data.join("marker.txt");
+                let has_all = dirs.caches.exists()
+                    && dirs.temp.exists()
+                    && dirs.shared.as_ref().is_some_and(|p| p.exists())
+                    && dirs.assets.as_ref().is_some_and(|p| p.exists());
+                let written = blocking(move || {
+                    std::fs::write(&target, b"persisted-native")
+                        .and_then(|()| std::fs::read_to_string(&target))
+                })
+                .await
+                .map_err(|e| Error::code("E_THREAD", e.to_string()))?
+                .map_err(|e| Error::code("E_IO", e.to_string()))?;
+                Ok(format!("{has_all}:{written}"))
+            }
+            "read-marker" => {
+                let dirs = files::dirs().await?;
+                let target = dirs.data.join("marker.txt");
+                match std::fs::read_to_string(&target) {
+                    Ok(s) => Ok(s),
+                    Err(_) => Ok("absent".into()),
+                }
+            }
+            "asset" => files::asset_string("greeting.txt").await,
+            "picked" => {
+                let picked = files::pick(&files::PickOptions::default()).await?;
+                let handle = files::open_picked(&picked[0].token, false).await?;
+                let path = handle
+                    .path
+                    .clone()
+                    .ok_or_else(|| Error::code("E_NO_PATH", "expected path"))?;
+                let content = blocking(move || std::fs::read_to_string(path))
+                    .await
+                    .map_err(|e| Error::code("E_THREAD", e.to_string()))?
+                    .map_err(|e| Error::code("E_IO", e.to_string()))?;
+                handle.close();
+                Ok(content)
+            }
+            "watch" => {
+                let dirs = files::dirs().await?;
+                let watch_dir = dirs.temp.join("watched");
+                std::fs::create_dir_all(&watch_dir)
+                    .map_err(|e| Error::code("E_IO", e.to_string()))?;
+                let mut watcher = files::watch(&watch_dir, false).await?;
+                let file = watch_dir.join("note.txt");
+                blocking(move || std::fs::write(file, b"changed"))
+                    .await
+                    .map_err(|e| Error::code("E_THREAD", e.to_string()))?
+                    .map_err(|e| Error::code("E_IO", e.to_string()))?;
+                let ev = watcher.next().await;
+                drop(watcher);
+                Ok(if ev.is_some() { "watched" } else { "closed" }.into())
+            }
+            "life-task" => {
+                let task = life::begin_background_task("flush").await?;
+                let rem = task.remaining().map(|d| d.as_secs()).unwrap_or(0);
+                task.end();
+                Ok(format!("rem:{rem}"))
+            }
+            other => Err(Error::code("E_UNKNOWN", other)),
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "native dirs, blocking I/O, reload persistence, asset, picked, watch, and life task":
+  tap "dirs"
+  expect text "step" == "true:persisted-native"
+  reload
+  tap "read-marker"
+  expect text "step" == "persisted-native"
+  tap "asset"
+  expect text "step" == "hello-asset"
+  tap "picked"
+  expect text "step" == "picked-content"
+  tap "watch"
+  expect text "step" == "watched"
+  tap "life-task"
+  expect text "step" == "rem:30"
+
+test "second test starts with an isolated temporary folder":
+  tap "read-marker"
+  expect text "step" == "absent"
+"#,
+    )
+    .unwrap();
+    let out = exact(&["test"], dir.path());
+    assert_all_tests_passed(&out, "hostless native files and life task");
 }

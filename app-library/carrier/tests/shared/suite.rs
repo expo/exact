@@ -31,6 +31,10 @@ impl Services for Server {
         let _ = self.0.send(Heard::Stopped(token));
     }
     fn close_opening(&mut self, _: u64) {}
+    fn clock(&mut self) -> Option<exact_library_carrier::ClockSample> {
+        None
+    }
+    fn service(&mut self, _: exact_library_carrier::ServiceOp) {}
 }
 
 struct Session {

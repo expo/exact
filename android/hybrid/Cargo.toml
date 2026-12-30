@@ -61,6 +61,23 @@ exact-library-session = { path = "../../app-library/session" }
 [target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
+# Step 5a compiled app services on Android (pay-for-what-you-use, zero JS engine pulled, P9).
+[target.'cfg(all(exact_app_library, exact_app_timers))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["timers"] }
+exact-service-timers = { path = "../../services/timers" }
+
+[target.'cfg(all(exact_app_library, exact_app_library_secrets))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["secrets"] }
+exact-service-secrets = { path = "../../services/secrets" }
+
+[target.'cfg(all(exact_app_library, exact_app_files))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["files"] }
+exact-service-files = { path = "../../services/files" }
+
+[target.'cfg(all(exact_app_library, exact_app_background))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["background"] }
+exact-pkg-background = { path = "../../modules/packages/background" }
+
 [target.'cfg(exact_app_direct)'.dependencies]
 exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 
@@ -113,6 +130,7 @@ exact-engine-carrier = { path = "../../engine/carrier" }
 
 [target.'cfg(exact_app_secrets)'.dependencies]
 exact-grants = { path = "../../grants" }
+exact-service-secrets = { path = "../../services/secrets" }
 
 [target.'cfg(any(exact_root_settings, exact_widget_values))'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }
@@ -133,6 +151,10 @@ exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-service-http = { path = "../../services/http" }
+exact-service-timers = { path = "../../services/timers" }
+exact-service-secrets = { path = "../../services/secrets", features = ["memory-keys"] }
+exact-service-files = { path = "../../services/files" }
+exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background"] }
 serde_json = "1"
 tempfile = "3"
 
@@ -282,6 +304,10 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_no_module_calls)',
   'cfg(exact_app_library)',
   'cfg(exact_app_direct)',
+  'cfg(exact_app_timers)',
+  'cfg(exact_app_library_secrets)',
+  'cfg(exact_app_files)',
+  'cfg(exact_app_background)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',

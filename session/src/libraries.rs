@@ -4,6 +4,7 @@
 //! beside it, including direct functions (`exact:app` and `exact:table`).
 
 use crate::carried::{Hostless, Issued, ModuleNotice};
+use crate::libraries_services::TestServices;
 use crate::scripts::{Door, Script, Scripts};
 use crate::state::{Seen, State};
 use crate::test_faults::Faults;
@@ -22,6 +23,7 @@ use std::sync::{Arc, Mutex};
 /// Built host library shared across tests in one `SuiteBuild`.
 #[derive(Clone)]
 pub(crate) struct BuiltLibrary {
+    pub app_root: std::path::PathBuf,
     pub entry: DynamicEntry,
     pub grants: String,
     pub sources: Vec<String>,
@@ -56,6 +58,7 @@ pub(crate) fn build_library(
     let built = build_host_library(app, &root, plans.as_ref())?;
     let entry = load_dynamic_entry(&built.library)?;
     Ok(BuiltLibrary {
+        app_root: app.to_path_buf(),
         entry,
         grants,
         sources: exported_sources.to_vec(),
@@ -176,6 +179,7 @@ struct HeldFetch {
 pub(crate) struct HostlessLibraries {
     held_fetches: BTreeMap<u64, HeldFetch>,
     inbox: Arc<Mutex<ClientInbox>>,
+    services: Arc<TestServices>,
     libraries: Libraries<LibraryCall>,
     scripts: Option<Scripts>,
     next_request: u64,
@@ -189,6 +193,7 @@ impl HostlessLibraries {
     pub fn open(
         built: &BuiltLibrary,
         plan: &exact_plan::Plan,
+        faults: Option<&Faults>,
         script_bytes: Option<Vec<u8>>,
         actor: Vec<String>,
         make_script: impl FnOnce(Vec<u8>, Vec<exact_library_session::Library>) -> Result<Script, String>,
@@ -204,6 +209,14 @@ impl HostlessLibraries {
         let mut libraries = Libraries::new(move || lib_wake());
         libraries.notify_on_idle();
 
+        let services = Arc::new(TestServices::new(
+            &built.app_root,
+            built.entry,
+            built.grants.clone(),
+            faults.cloned(),
+            wake.clone(),
+        )?);
+
         let expected = built.sources.join("\n");
         let make_client: Arc<MakeClient> = {
             let inbox = inbox.clone();
@@ -216,8 +229,17 @@ impl HostlessLibraries {
                 }))
             })
         };
+        let services_c = services.clone();
         libraries.install_loaded(built.entry, &built.grants, &expected, |grants| {
-            Network::new(grants, make_client.clone())
+            let (make_net, closes) = Network::new(grants, make_client.clone())?;
+            let services = services_c.clone();
+            let make = move |replies: exact_library_session::Replies| {
+                let net = make_net(replies.clone());
+                services
+                    .wrap(net, replies)
+                    .expect("valid test service grants")
+            };
+            Ok((make, closes))
         })?;
         libraries.set_plan(plan);
 
@@ -233,6 +255,7 @@ impl HostlessLibraries {
         Ok(Self {
             held_fetches: BTreeMap::new(),
             inbox,
+            services,
             libraries,
             scripts,
             // Disjoint from `Scripts`'s 1.. request ids so both share `State::held_replies`.
@@ -303,6 +326,7 @@ impl HostlessLibraries {
 
     fn reset(&mut self, why: &str) {
         self.held_fetches.clear();
+        self.services.clear_timers();
         let dropped = {
             let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
             inbox.incoming.clear();
@@ -430,17 +454,27 @@ impl HostlessLibraries {
     }
 
     fn parked_calls(&self) -> BTreeSet<Ticket> {
-        self.held_fetches
+        let mut parked: BTreeSet<Ticket> = self
+            .held_fetches
             .values()
             .filter_map(|held| held.ticket)
-            .collect()
+            .collect();
+        for call_id in self.services.timer_parked_call_ids() {
+            if let Some(call) = self.libraries.cap_for_call(call_id) {
+                parked.insert(call.issued.capability.ticket);
+            }
+        }
+        parked
     }
 
     fn next_deadline(&self) -> Option<f64> {
-        self.held_fetches
+        let fetch = self
+            .held_fetches
             .values()
             .filter_map(|held| held.deadline)
-            .reduce(f64::min)
+            .reduce(f64::min);
+        let svc = self.services.next_deadline_ms();
+        fetch.into_iter().chain(svc).reduce(f64::min)
     }
 
     /// Whether any compiled turn, incoming hop, or unparked call is still actively running.
@@ -493,6 +527,7 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         host.libraries
             .retain(|call| !restarted && state.live(call.issued.capability.ticket));
         host.retain_fetches(|ticket| !restarted && ticket.is_none_or(|t| state.live(t)));
+        moved |= host.services.advance(state.now_ms());
         moved |= host.expire_timeouts(state.now_ms());
         moved |= host.drain_requests(state, faults);
         moved |= host.drain_answers(faults);

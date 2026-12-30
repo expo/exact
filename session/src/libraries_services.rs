@@ -1,0 +1,579 @@
+//! Hostless `exact test` Step 5a services for compiled app code (LLP 1279 step 5, P12).
+//!
+//! Provides deterministic test-clock timers, simulated app life and background tasks,
+//! grant-checked secrets bridged into `test_faults::KeptSecrets` + `MemoryHardwareKeys`,
+//! per-test isolated temporary directories persisted across `reload`, and headless background
+//! wakes triggered when `clock +N` crosses a scheduled task's due time.
+
+use crate::test_faults::{Faults, KeptSecrets};
+use exact_library_session::{
+    abi,
+    background::run_background_task,
+    services::{
+        clock_sample_from_snapshot, BackgroundBackend, LifeBackend, NativeFileBackend,
+        NativeSecretBackend, ServiceBundle, TimerBackend,
+    },
+    BgReply, BgRequest, ClockSample, DynamicEntry, LifeTaskReply, NoNetwork, Replies, ServiceError,
+    ServiceReply, Services, Token,
+};
+use exact_plan::Value;
+use exact_service_files::{
+    AppFolders, DirAssetBackend, FileError, PickRequest, PickedBackend, PickedItem,
+};
+use exact_service_secrets::memory_keys::MemoryHardwareKeys;
+use exact_service_secrets::native::{CompatSecretStore, GrantedSecrets};
+use exact_service_timers::{DrivenClock, TimerQueue, TimerQueueConfig};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const TEST_WALL_EPOCH_MS: f64 = 1_700_000_000_000.0;
+const TEST_RANDOM_SEED: u64 = 0x5EED_E8AC_7000_0001;
+
+struct TimerEntry {
+    opening: u64,
+    call: u64,
+    timer_id: u64,
+    due_ns: u128,
+}
+
+struct ScheduledBgTask {
+    source: String,
+    interval_ms: Option<u64>,
+    due_ms: f64,
+}
+
+struct TestClockHub {
+    clock: DrivenClock,
+    queue: TimerQueue,
+    slots: BTreeMap<u64, TimerEntry>,
+    by_opening: BTreeMap<(u64, u64), u64>,
+    next_slot: u64,
+    replies: Option<Replies>,
+    bg_tasks: BTreeMap<String, ScheduledBgTask>,
+}
+
+impl TestClockHub {
+    fn new() -> Self {
+        Self {
+            clock: DrivenClock::new(TEST_WALL_EPOCH_MS, TEST_RANDOM_SEED),
+            queue: TimerQueue::new(TimerQueueConfig::default()),
+            slots: BTreeMap::new(),
+            by_opening: BTreeMap::new(),
+            next_slot: 0,
+            replies: None,
+            bg_tasks: BTreeMap::new(),
+        }
+    }
+}
+
+/// Shared per-test Step 5a state owned by `HostlessLibraries` (survives `reload` within one test,
+/// dropped and cleaned up when the test ends, P12).
+pub(crate) struct TestServices {
+    hub: Arc<Mutex<TestClockHub>>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    grants: String,
+    entry: DynamicEntry,
+    faults: Option<Faults>,
+    keys: Arc<MemoryHardwareKeys>,
+    folders: AppFolders,
+    assets_dir: Option<PathBuf>,
+    _temp_guard: Option<tempfile::TempDir>,
+    picker: Arc<TestPicker>,
+}
+
+impl TestServices {
+    pub fn new(
+        app_root: &Path,
+        entry: DynamicEntry,
+        grants: String,
+        faults: Option<Faults>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, String> {
+        // Reuse the test table's per-test TempDir when running under `exact test` so files
+        // survive `reload` and disappear at the end of the test.
+        let (root_path, temp_guard) = if let Some(faults) = &faults {
+            let dir = faults.lock().temp_dir()?;
+            (dir, None)
+        } else {
+            let created = tempfile::tempdir().map_err(|e| e.to_string())?;
+            let path = created.path().to_path_buf();
+            (path, Some(created))
+        };
+
+        let assets_candidate = app_root.join("assets");
+        let assets_dir = assets_candidate.is_dir().then_some(assets_candidate);
+        let folders = AppFolders {
+            data: root_path.join("app_data"),
+            caches: root_path.join("app_caches"),
+            temp: root_path.join("app_temp"),
+            shared: Some(root_path.join("app_shared")),
+            assets: assets_dir.clone(),
+        };
+        let _ = std::fs::create_dir_all(&folders.data);
+        let _ = std::fs::create_dir_all(&folders.caches);
+        let _ = std::fs::create_dir_all(&folders.temp);
+        if let Some(shared) = &folders.shared {
+            let _ = std::fs::create_dir_all(shared);
+        }
+
+        let picked_path = folders.data.join("picked-sample.txt");
+        let _ = std::fs::write(&picked_path, "picked-content");
+
+        Ok(Self {
+            hub: Arc::new(Mutex::new(TestClockHub::new())),
+            wake,
+            grants,
+            entry,
+            faults,
+            keys: Arc::new(MemoryHardwareKeys::new()),
+            folders,
+            assets_dir,
+            _temp_guard: temp_guard,
+            picker: Arc::new(TestPicker::new(picked_path)),
+        })
+    }
+
+    /// Attaches Step 5a test services around `http` for the main compiled library carrier.
+    pub fn wrap<H: Services>(&self, http: H, replies: Replies) -> Result<ServiceBundle<H>, String> {
+        {
+            let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+            hub.replies = Some(replies.clone());
+        }
+        let granted = self.make_granted_secrets()?;
+        let assets = Arc::new(DirAssetBackend::new(self.assets_dir.clone()));
+        Ok(ServiceBundle::new(http, replies.clone())
+            .with_timers(TestTimerBackend {
+                hub: self.hub.clone(),
+                wake: self.wake.clone(),
+            })
+            .with_life(TestLifeBackend::default())
+            .with_secrets(NativeSecretBackend::new(granted))
+            .with_files(NativeFileBackend::new(
+                self.folders.clone(),
+                assets,
+                self.picker.clone(),
+                replies,
+            ))
+            .with_background(TestBackgroundBackend::new(
+                &self.grants,
+                self.hub.clone(),
+                self.wake.clone(),
+            )))
+    }
+
+    fn make_granted_secrets(&self) -> Result<Arc<GrantedSecrets>, String> {
+        let store = Arc::new(CompatSecretStore(KeptSecrets(self.faults.clone())));
+        let granted = GrantedSecrets::new(&self.grants, BTreeSet::new(), store, self.keys.clone())?;
+        Ok(Arc::new(granted))
+    }
+
+    /// Syncs the driven clock to `now_ms`, fires every timer whose deadline is `<= now_ms`, and
+    /// executes any due headless background task (opening a fresh library without a screen).
+    pub fn advance(&self, now_ms: f64) -> bool {
+        let (due_timers, due_bg, replies) = {
+            let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+            hub.clock.set_now_ms(now_ms);
+            let now_ns = hub.clock.mono_ns();
+            let slots = hub.queue.take_all_due(now_ns);
+            let mut fired = Vec::with_capacity(slots.len());
+            for slot in slots {
+                if let Some(entry) = hub.slots.remove(&slot) {
+                    hub.by_opening.remove(&(entry.opening, entry.timer_id));
+                    fired.push((entry.opening, entry.timer_id));
+                }
+            }
+            let due_ids: Vec<String> = hub
+                .bg_tasks
+                .iter()
+                .filter_map(|(id, task)| (task.due_ms <= now_ms).then_some(id.clone()))
+                .collect();
+            let mut bg = Vec::with_capacity(due_ids.len());
+            for id in due_ids {
+                if let Some(task) = hub.bg_tasks.remove(&id) {
+                    let source = task.source.clone();
+                    if let Some(interval) = task.interval_ms {
+                        hub.bg_tasks.insert(
+                            id,
+                            ScheduledBgTask {
+                                due_ms: now_ms + interval as f64,
+                                ..task
+                            },
+                        );
+                    }
+                    bg.push(source);
+                }
+            }
+            (fired, bg, hub.replies.clone())
+        };
+
+        let mut moved = false;
+        if let Some(replies) = replies {
+            for (opening, timer_id) in due_timers {
+                replies.fire_timer(opening, timer_id);
+                moved = true;
+            }
+        }
+        for source in due_bg {
+            self.run_headless_background(&source);
+            moved = true;
+        }
+        moved
+    }
+
+    fn run_headless_background(&self, source: &str) {
+        let Ok(library) = self.entry.open() else {
+            return;
+        };
+        let Ok(granted) = self.make_granted_secrets() else {
+            return;
+        };
+        let folders = self.folders.clone();
+        let assets = Arc::new(DirAssetBackend::new(self.assets_dir.clone()));
+        let picker = self.picker.clone();
+        let hub = self.hub.clone();
+        let wake = self.wake.clone();
+        let _ = run_background_task(
+            library,
+            move |replies| {
+                ServiceBundle::new(NoNetwork(replies.clone()), replies.clone())
+                    .with_timers(HeadlessTimerBackend { hub, wake })
+                    .with_life(TestLifeBackend::default())
+                    .with_secrets(NativeSecretBackend::new(granted))
+                    .with_files(NativeFileBackend::new(folders, assets, picker, replies))
+            },
+            source,
+            Duration::from_secs(5),
+            None,
+        );
+    }
+
+    /// Carrier call ids currently waiting on a future test-clock timer (`due_ns > now_ns`).
+    pub fn timer_parked_call_ids(&self) -> Vec<u64> {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let now_ns = hub.clock.mono_ns();
+        hub.slots
+            .values()
+            .filter(|e| e.due_ns > now_ns && e.call != abi::SESSION)
+            .map(|e| e.call)
+            .collect()
+    }
+
+    /// Earliest upcoming timer or background wake deadline in test-clock milliseconds.
+    pub fn next_deadline_ms(&self) -> Option<f64> {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let timer_ms = hub
+            .queue
+            .next_due_ns()
+            .map(|ns| (ns as f64 / 1_000_000.0).ceil());
+        let bg_ms = hub.bg_tasks.values().map(|t| t.due_ms).reduce(f64::min);
+        timer_ms.into_iter().chain(bg_ms).reduce(f64::min)
+    }
+
+    /// Clears active timers belonging to the main carrier on `reload` while keeping persisted
+    /// secrets, keys, files, and scheduled background tasks.
+    pub fn clear_timers(&self) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        hub.queue.clear_all();
+        hub.slots.clear();
+        hub.by_opening.clear();
+    }
+}
+
+struct TestTimerBackend {
+    hub: Arc<Mutex<TestClockHub>>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl TimerBackend for TestTimerBackend {
+    fn clock(&mut self) -> ClockSample {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        clock_sample_from_snapshot(hub.clock.snapshot(true))
+    }
+
+    fn set(&mut self, opening: u64, call: u64, timer_id: u64, delay: Duration) {
+        let fire_now = {
+            let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+            let now_ns = hub.clock.mono_ns();
+            let due_ns = now_ns.saturating_add(delay.as_nanos());
+            if let Some(old_slot) = hub.by_opening.remove(&(opening, timer_id)) {
+                hub.queue.clear(old_slot);
+                hub.slots.remove(&old_slot);
+            }
+            if delay.is_zero() {
+                hub.replies.clone()
+            } else {
+                hub.next_slot = hub.next_slot.wrapping_add(1).max(1);
+                let slot = hub.next_slot;
+                hub.queue.set_id(slot, now_ns, delay);
+                hub.slots.insert(
+                    slot,
+                    TimerEntry {
+                        opening,
+                        call,
+                        timer_id,
+                        due_ns,
+                    },
+                );
+                hub.by_opening.insert((opening, timer_id), slot);
+                None
+            }
+        };
+        if let Some(replies) = fire_now {
+            replies.fire_timer(opening, timer_id);
+        }
+        (self.wake)();
+    }
+
+    fn clear(&mut self, opening: u64, timer_id: u64) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = hub.by_opening.remove(&(opening, timer_id)) {
+            hub.queue.clear(slot);
+            hub.slots.remove(&slot);
+        }
+    }
+
+    fn close_opening(&mut self, opening: u64) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let slots: Vec<u64> = hub
+            .by_opening
+            .extract_if(.., |&(op, _), _| op == opening)
+            .map(|(_, slot)| slot)
+            .collect();
+        for slot in slots {
+            hub.queue.clear(slot);
+            hub.slots.remove(&slot);
+        }
+    }
+}
+
+/// Minimal timer backend for a short headless background task run during `clock +N`: reads the
+/// current driven clock without colliding with the foreground opening's timer queue.
+struct HeadlessTimerBackend {
+    hub: Arc<Mutex<TestClockHub>>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl TimerBackend for HeadlessTimerBackend {
+    fn clock(&mut self) -> ClockSample {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        clock_sample_from_snapshot(hub.clock.snapshot(true))
+    }
+    fn set(&mut self, _: u64, _: u64, _: u64, _: Duration) {
+        (self.wake)();
+    }
+    fn clear(&mut self, _: u64, _: u64) {}
+    fn close_opening(&mut self, _: u64) {}
+}
+
+#[derive(Default)]
+struct TestLifeBackend {
+    next_id: u64,
+    active: BTreeMap<u64, Vec<u64>>,
+}
+
+impl LifeBackend for TestLifeBackend {
+    fn begin_task(&mut self, token: Token, _name: String, replies: &Replies) {
+        self.next_id += 1;
+        let task_id = self.next_id;
+        self.active
+            .entry(token.opening())
+            .or_default()
+            .push(task_id);
+        replies.give_service(
+            token,
+            ServiceReply::LifeTask(Ok(LifeTaskReply {
+                task_id,
+                remaining_ms: Some(30_000),
+            })),
+        );
+    }
+
+    fn end_task(&mut self, opening: u64, task_id: u64) {
+        if let Some(ids) = self.active.get_mut(&opening) {
+            ids.retain(|&id| id != task_id);
+        }
+    }
+
+    fn close_opening(&mut self, opening: u64) {
+        self.active.remove(&opening);
+    }
+}
+
+struct TestPicker {
+    sample_path: PathBuf,
+    next_lease: Mutex<u64>,
+}
+
+impl TestPicker {
+    fn new(sample_path: PathBuf) -> Self {
+        Self {
+            sample_path,
+            next_lease: Mutex::new(0),
+        }
+    }
+}
+
+impl PickedBackend for TestPicker {
+    fn pick(&self, _: &PickRequest) -> Result<Vec<PickedItem>, FileError> {
+        Ok(vec![PickedItem {
+            lease_id: 0,
+            bookmark: "test-bookmark-1".into(),
+            name: "picked-sample.txt".into(),
+            is_dir: false,
+            path: Some(self.sample_path.clone()),
+            fd: None,
+        }])
+    }
+
+    fn open_picked(&self, bookmark: &str, _: bool) -> Result<PickedItem, FileError> {
+        if bookmark != "test-bookmark-1" {
+            return Err(FileError::new(
+                "E_NOT_FOUND",
+                format!("unknown bookmark `{bookmark}`"),
+            ));
+        }
+        let mut lease = self.next_lease.lock().unwrap_or_else(|e| e.into_inner());
+        *lease += 1;
+        Ok(PickedItem {
+            lease_id: *lease,
+            bookmark: bookmark.into(),
+            name: "picked-sample.txt".into(),
+            is_dir: false,
+            path: Some(self.sample_path.clone()),
+            fd: None,
+        })
+    }
+
+    fn release_picked(&self, _: u64) {}
+}
+
+struct TestBackgroundBackend {
+    permitted: bool,
+    hub: Arc<Mutex<TestClockHub>>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl TestBackgroundBackend {
+    fn new(grants: &str, hub: Arc<Mutex<TestClockHub>>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let permitted = grants
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("background.sync"));
+        Self {
+            permitted,
+            hub,
+            wake,
+        }
+    }
+
+    fn opt_ms(v: Option<&Value>) -> Option<u64> {
+        match v {
+            Some(Value::Option(Some(inner))) => match inner.as_ref() {
+                Value::Number(n) if *n >= 0.0 => Some(*n as u64),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+impl BackgroundBackend for TestBackgroundBackend {
+    fn handle(&mut self, token: Token, req: BgRequest, replies: &Replies) {
+        use abi::bg_action as act;
+        let extra = Value::from_bytes(&req.extra).unwrap_or(Value::Unit);
+        let reply = match req.action {
+            act::AVAILABILITY => Ok(BgReply {
+                value: Value::list(vec![Value::str("system-relaunch"), Value::str("")]).to_bytes(),
+            }),
+            act::REGISTER => {
+                if !self.permitted {
+                    Err(ServiceError::new(
+                        "E_DENIED",
+                        "Add `background.sync` to grants in app.json",
+                    ))
+                } else if let Value::List(items) = &extra {
+                    let source = items
+                        .get(1)
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let earliest = Self::opt_ms(items.get(2)).unwrap_or(60_000).max(1);
+                    if source.is_empty() {
+                        Err(ServiceError::new(
+                            "E_INVALID",
+                            "background task requires a source name",
+                        ))
+                    } else {
+                        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+                        let now = hub.clock.mono_ms();
+                        hub.bg_tasks.insert(
+                            req.task_id,
+                            ScheduledBgTask {
+                                source,
+                                interval_ms: Some(earliest),
+                                due_ms: now + earliest as f64,
+                            },
+                        );
+                        drop(hub);
+                        (self.wake)();
+                        Ok(BgReply {
+                            value: Value::Unit.to_bytes(),
+                        })
+                    }
+                } else {
+                    Err(ServiceError::new("E_INVALID", "invalid register payload"))
+                }
+            }
+            act::REQUEST => {
+                if !self.permitted {
+                    Err(ServiceError::new(
+                        "E_DENIED",
+                        "Add `background.sync` to grants in app.json",
+                    ))
+                } else if let Value::List(items) = &extra {
+                    let earliest = Self::opt_ms(items.first()).unwrap_or(1_000).max(1);
+                    let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+                    let now = hub.clock.mono_ms();
+                    if let Some(existing) = hub.bg_tasks.get_mut(&req.task_id) {
+                        existing.due_ms = now + earliest as f64;
+                        drop(hub);
+                        (self.wake)();
+                        Ok(BgReply {
+                            value: Value::Unit.to_bytes(),
+                        })
+                    } else {
+                        Err(ServiceError::new(
+                            "E_NOT_FOUND",
+                            format!("background task `{}` is not registered", req.task_id),
+                        ))
+                    }
+                } else {
+                    Err(ServiceError::new("E_INVALID", "invalid request payload"))
+                }
+            }
+            act::UNREGISTER => {
+                if !self.permitted {
+                    Err(ServiceError::new(
+                        "E_DENIED",
+                        "Add `background.sync` to grants in app.json",
+                    ))
+                } else {
+                    let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+                    hub.bg_tasks.remove(&req.task_id);
+                    Ok(BgReply {
+                        value: Value::Unit.to_bytes(),
+                    })
+                }
+            }
+            other => Err(ServiceError::new(
+                "E_INVALID",
+                format!("unknown background action {other}"),
+            )),
+        };
+        replies.give_service(token, ServiceReply::Bg(reply));
+    }
+
+    fn stop(&mut self, _: Token) {}
+    fn close_opening(&mut self, _: u64) {}
+}

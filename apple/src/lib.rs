@@ -1325,7 +1325,10 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
-#[cfg(all(target_vendor = "apple", any(exact_app_secrets, exact_live_queries)))]
+#[cfg(all(
+    target_vendor = "apple",
+    any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
+))]
 pub mod app_bundle;
 #[cfg(feature = "gestures")]
 pub mod gestures;
@@ -1340,6 +1343,19 @@ pub mod ibex_carrier;
 pub mod kept_secrets;
 #[cfg(all(exact_app_library, exact_app_http))]
 mod library_http;
+#[cfg(any(
+    test,
+    all(
+        exact_app_library,
+        any(
+            exact_app_timers,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        )
+    )
+))]
+pub mod library_services;
 #[cfg(any(
     exact_mac_store,
     exact_live_queries,

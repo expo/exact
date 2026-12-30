@@ -5,6 +5,8 @@ mod activities;
 mod app_http;
 #[path = "app_library.rs"]
 mod app_library;
+#[path = "app_library_services.rs"]
+mod app_library_services;
 #[path = "apps.rs"]
 mod apps;
 #[path = "atoms.rs"]

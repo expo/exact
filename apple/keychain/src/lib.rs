@@ -3,15 +3,21 @@
 //! the secrets an `app.ts` keeps. The sign-in unit builds its credential store on the same layer.
 //! Nothing here names sign-in code, so an app that keeps a secret links this crate alone (P9).
 
+#[cfg(all(target_vendor = "apple", feature = "native-services"))]
+pub mod enclave;
 mod guard;
 mod kept;
 mod lease;
+#[cfg(all(target_vendor = "apple", feature = "native-services"))]
+pub mod native_secrets;
 #[cfg(feature = "live-queries")]
 mod queries;
 #[cfg(target_vendor = "apple")]
 mod security;
 mod unlocks;
 
+#[cfg(all(target_vendor = "apple", feature = "native-services"))]
+pub use enclave::SecureEnclaveKeyStore;
 pub use guard::{Accessible, Guard, Protection, Unlock};
 pub use kept::KeptStore;
 #[cfg(unix)]
@@ -19,6 +25,8 @@ pub use lease::keep_readable_with;
 pub use lease::{
     create_private, identity, keep_readable, open_directory, open_lease_directory, open_lease_file,
 };
+#[cfg(all(target_vendor = "apple", feature = "native-services"))]
+pub use native_secrets::{AppleNativeSecretStore, LaContextFactory};
 #[cfg(feature = "live-queries")]
 pub use queries::KeptQueries;
 #[cfg(target_vendor = "apple")]

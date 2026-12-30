@@ -164,6 +164,18 @@ impl Services for Network {
         }
         drop(client);
     }
+
+    fn clock(&mut self) -> Option<exact_library_carrier::ClockSample> {
+        None
+    }
+
+    fn service(&mut self, op: exact_library_carrier::ServiceOp) {
+        exact_library_carrier::refuse_unsupported_service(
+            &self.0.replies,
+            op,
+            "this host does not provide this service",
+        );
+    }
 }
 
 impl Shared {

@@ -71,7 +71,15 @@ enum {
     EXACT_DROPPED = 3, /* call. Nobody waits for it any more */
     EXACT_REPLY = 4, /* request, status, headers (list of [name, value]), place of the body */
     EXACT_REPLY_FAILED = 5, /* request, reason */
-    EXACT_KEPT = 6 /* handle, whether Exact keeps it */
+    EXACT_KEPT = 6, /* handle, whether Exact keeps it */
+    EXACT_CLOCK = 20, /* wall_secs, wall_nanos, mono_secs, mono_nanos, list of 8 random u32 words for this turn */
+    EXACT_TIMER_FIRED = 21, /* timer id whose deadline arrived */
+    EXACT_LIFE = 22, /* life kind (EXACT_LIFE_*), background task id or 0 */
+    EXACT_LIFE_TASK_RESULT = 23, /* request, ok, task id, optional remaining ms, error code, error message */
+    EXACT_SECRET_RESULT = 24, /* request, ok, optional data view place, metadata value, error code, error message */
+    EXACT_FILE_RESULT = 25, /* request, ok, optional data view place, metadata value, error code, error message */
+    EXACT_FILE_CHANGED = 26, /* watch id, change kind (EXACT_FILE_CHANGE_*), path */
+    EXACT_BG_RESULT = 27 /* request, ok, value, error code, error message */
 };
 
 enum {
@@ -81,7 +89,14 @@ enum {
     EXACT_KEEP = 4, /* a handle from this turn's events */
     EXACT_RELEASE = 5, /* handle, once however often it was kept */
     EXACT_AGAIN = 6, /* another turn, after the events that wait */
-    EXACT_REOPEN = 7 /* close this library, and open a new one at the next call. Of the same batch, only answers and failures still count */
+    EXACT_REOPEN = 7, /* close this library, and open a new one at the next call. Of the same batch, only answers and failures still count */
+    EXACT_TIMER_SET = 20, /* call (or EXACT_SESSION), timer id, delay seconds, delay nanoseconds (0..999999999) */
+    EXACT_TIMER_CLEAR = 21, /* timer id to cancel */
+    EXACT_LIFE_BEGIN_TASK = 22, /* call (or EXACT_SESSION), request, task name */
+    EXACT_LIFE_END_TASK = 23, /* task id returned by EXACT_LIFE_TASK_RESULT */
+    EXACT_SECRET = 24, /* call (or EXACT_SESSION), request, action (EXACT_SECRET_*), key, optional data view place, options list */
+    EXACT_FILE = 25, /* call (or EXACT_SESSION), request, action (EXACT_FILE_*), arg, optional data view place, extra value */
+    EXACT_BG = 27 /* call (or EXACT_SESSION), request, action (EXACT_BG_*), task id, extra value */
 };
 
 enum {
@@ -93,6 +108,70 @@ enum {
     EXACT_SOME = 5, /* a value */
     EXACT_LIST = 6, /* u32 count, values */
     EXACT_RECORD = 7 /* u32 count, values */
+};
+
+enum {
+    EXACT_LIFE_FOREGROUND = 1, /* the app returned to the foreground */
+    EXACT_LIFE_BACKGROUND = 2, /* the app moved to the background */
+    EXACT_LIFE_MEMORY_WARNING = 3, /* the system asked the app to release memory */
+    EXACT_LIFE_TASK_EXPIRING = 4 /* the system is about to end a background task begun with EXACT_LIFE_BEGIN_TASK */
+};
+
+enum {
+    EXACT_SECRET_READ = 1, /* read secret bytes by key */
+    EXACT_SECRET_WRITE = 2, /* write secret bytes by key */
+    EXACT_SECRET_DELETE = 3, /* delete a secret by key */
+    EXACT_SECRET_KEY_MAKE = 4, /* create a hardware-backed asymmetric key pair */
+    EXACT_SECRET_KEY_PUBLIC = 5, /* export the public key bytes and backing info */
+    EXACT_SECRET_KEY_SIGN = 6, /* sign message bytes with the hardware key */
+    EXACT_SECRET_KEY_DECRYPT = 7, /* decrypt ECIES ciphertext with the hardware key */
+    EXACT_SECRET_KEY_AGREE = 8, /* derive a shared secret with a peer public key via ECDH */
+    EXACT_SECRET_KEY_DELETE = 9 /* delete a hardware key by tag */
+};
+
+enum {
+    EXACT_SECRET_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY = 0, /* available after first unlock; never leaves this device */
+    EXACT_SECRET_AFTER_FIRST_UNLOCK = 1, /* available after first unlock; may migrate in backups */
+    EXACT_SECRET_WHEN_UNLOCKED_THIS_DEVICE_ONLY = 2, /* available only while unlocked; never leaves this device */
+    EXACT_SECRET_WHEN_UNLOCKED = 3, /* available only while unlocked; may migrate in backups */
+    EXACT_SECRET_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY = 4 /* requires a device passcode; never leaves this device */
+};
+
+enum {
+    EXACT_SECRET_UNLOCK_NONE = 0, /* no user authentication prompt */
+    EXACT_SECRET_UNLOCK_USER_PRESENCE = 1, /* biometry or device passcode */
+    EXACT_SECRET_UNLOCK_BIOMETRY_ANY = 2, /* any enrolled biometry */
+    EXACT_SECRET_UNLOCK_BIOMETRY_CURRENT_SET = 3, /* current enrolled biometry set only */
+    EXACT_SECRET_UNLOCK_DEVICE_PASSCODE = 4 /* device passcode or PIN */
+};
+
+enum {
+    EXACT_FILE_DIRS = 1, /* query app folder paths (data, caches, temp, shared, assets) */
+    EXACT_FILE_ASSET = 2, /* read a bundled read-only asset by relative path */
+    EXACT_FILE_PICK = 3, /* ask the system picker for files or folders and return persisted tokens */
+    EXACT_FILE_OPEN_PICKED = 4, /* activate a persisted picked token into a usable path or detached file descriptor */
+    EXACT_FILE_CLOSE_PICKED = 5, /* release an active picked handle */
+    EXACT_FILE_WATCH_START = 6, /* watch a file or folder for OS change notifications */
+    EXACT_FILE_WATCH_STOP = 7, /* stop an active file watcher */
+    EXACT_FILE_PRIVATE_READ = 8, /* read a file from app-private storage (OPFS on web, data dir on native) */
+    EXACT_FILE_PRIVATE_WRITE = 9, /* write a file in app-private storage */
+    EXACT_FILE_PRIVATE_REMOVE = 10, /* remove a file in app-private storage */
+    EXACT_FILE_PRIVATE_LIST = 11 /* list names in an app-private directory */
+};
+
+enum {
+    EXACT_FILE_CHANGE_CREATED = 1, /* entry created */
+    EXACT_FILE_CHANGE_MODIFIED = 2, /* entry modified */
+    EXACT_FILE_CHANGE_REMOVED = 3, /* entry removed */
+    EXACT_FILE_CHANGE_RENAMED = 4, /* entry renamed */
+    EXACT_FILE_CHANGE_RESCAN = 5 /* watcher overflowed; caller should rescan */
+};
+
+enum {
+    EXACT_BG_AVAILABILITY = 1, /* query host background work availability and lifetime */
+    EXACT_BG_REGISTER = 2, /* register a recurring background refresh or processing task */
+    EXACT_BG_REQUEST = 3, /* request one-shot execution of a declared background task */
+    EXACT_BG_UNREGISTER = 4 /* cancel and unregister a scheduled background task */
 };
 /* END GENERATED */
 

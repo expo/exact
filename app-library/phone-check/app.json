@@ -1,0 +1,23 @@
+{
+  "name": "Phone Check",
+  "app": {
+    "id": "dev.exact.phonecheck",
+    "name": "Phone Check"
+  },
+  "host": {
+    "ios": { "minimumOS": "18.0" },
+    "macos": { "minimumOS": "15.0" },
+    "android": { "minSdkVersion": 29 }
+  },
+  "grants": [
+    "secret.keep phone_secret",
+    "secret.keep face_secret",
+    "secret.keep enclave_key",
+    "secret.keep peer_key",
+    "background.sync"
+  ],
+  "background_tasks": [
+    { "id": "refresh", "kind": "refresh", "handler": "bgRefresh" },
+    { "id": "process", "kind": "processing", "handler": "bgProcess" }
+  ]
+}
