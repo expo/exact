@@ -455,6 +455,7 @@ selection_flags! {
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
         grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
+        sidebar_list: false [hint] from exact_apple_stamp::classify::unlinked_sidebar(plan).is_some(),
         workspace_counts: true,
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
@@ -1158,6 +1159,11 @@ fn has_style(plan: &Plan, id: StyleId) -> bool {
 }
 
 impl SelectedPlan {
+    /// A list that takes the focus and answers keys as AppKit's table does.
+    pub(crate) fn list_keys(&self) -> bool {
+        self.archive_plan.list_selection || self.sidebar_list
+    }
+
     /// The display settings that the app reads, in the bits of the preference report.
     pub(crate) fn display_preferences(&self) -> u32 {
         [
@@ -1425,9 +1431,8 @@ pub(crate) fn select_with_modules(
     let keys = exact_core_plan::native_tables::key_listeners(plan);
     let keyboard = s.key_capture || s.shortcuts || keys.any;
     s.editor_keys = s.field && s.key_capture || keys.editor;
-    s.held_keys = s.editor_keys
-        || s.keyboard_navigation
-        || s.archive_plan.list_selection && (s.key_capture || keys.any);
+    s.held_keys =
+        s.editor_keys || s.keyboard_navigation || s.list_keys() && (s.key_capture || keys.any);
     s.select_text = s.host_commands && command("selectText");
     let can_focus = s.select_text
         || s.replace_text
