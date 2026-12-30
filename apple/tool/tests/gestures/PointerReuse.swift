@@ -67,6 +67,21 @@ class History: UIEvent {
     let touch = Finger()
     touch.hit = view
     let original = bind(1)
+    class Pencil: Finger {
+      override var type: TouchType { .pencil }
+    }
+    let pen = Pencil()
+    pen.hit = view
+    original.touchesBegan([pen], with: event)
+    pen.point = CGPoint(x: 3, y: 1)
+    original.touchesMoved([pen], with: event)
+    original.touchesEnded([pen], with: event)
+    precondition(
+      host.payloads[1].contains("|12.5,3.0,1.0,3.0,1.0;"), "Pencil kept its press point")
+    original.reset()
+    host.events = []
+    host.payloads = []
+
     // Two moves arrive before the display link fires. The second has no history.
     let corner = Finger()
     corner.point = CGPoint(x: 0, y: 30)

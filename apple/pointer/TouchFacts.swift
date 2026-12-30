@@ -6,15 +6,19 @@ import UIKit
 }
 
 @MainActor struct MenuFacts {
-  private var size: CGFloat = 1
+  private var size: CGFloat?
 
   mutating func sample(_ touch: UITouch) { size = diameter(touch) }
 
-  func flags(_ held: UIKeyModifierFlags, _ flags: Int) -> Int {
-    held.contains(.alphaShift) ? flags | 64 : flags
+  func forView(_ view: UIView, observedBy recognizer: UIGestureRecognizer) -> Self {
+    view.window === recognizer.view ? self : Self()
   }
 
-  func value(_ point: String) -> String { "\(point)|\(size),0,0" }
+  func flags(_ held: UIKeyModifierFlags, _ flags: Int) -> Int {
+    size != nil && held.contains(.alphaShift) ? flags | 64 : flags
+  }
+
+  func value(_ point: String) -> String { "\(point)|\(size ?? 1),0,0" }
 }
 
 /// UIKit can replace several moves before the display link sends one. Measure from
@@ -37,7 +41,7 @@ import UIKit
       previous = client
       captured = false
     }
-    if began || touch.type == .indirectPointer {
+    if began || touch.type == .indirectPointer || touch.type == .pencil {
       // Scene hit testing adds the scroll offset to the point in the visible box.
       let origin = recognizer.view?.bounds.origin ?? .zero
       hit = CGPoint(x: local.x - origin.x, y: local.y - origin.y)

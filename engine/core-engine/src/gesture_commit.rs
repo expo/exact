@@ -607,6 +607,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             exact_mac_characters,
             exact_hover_pointer,
             exact_context_events,
+            exact_touch_facts,
             exact_pointer_samples
         ));
         let samples = cfg!(exact_pointer_samples) && self.plan.names_samples();

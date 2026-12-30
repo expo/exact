@@ -715,3 +715,28 @@ fn a_contact_reports_the_hit_and_then_the_holder_with_each_batch() {
         );
     }
 }
+
+#[test]
+#[cfg(all(exact_touch_facts, exact_pointer_events))]
+fn touch_keeps_the_empty_character_slot_before_the_target() {
+    let mut host = crate::measured_tests::open(
+        r#"component Pad:
+  state log = ""
+  action read(e: PointerEvent):
+    log = `${e.characterRange?.start ?? -1} ${e.target}`
+  view:
+    box id="pad" width=100 height=100 testId="pad" pointerdown=read
+"#,
+    );
+    let node = host.node("pad");
+    let generation = host.scene.item(node).unwrap().node.generation;
+    let event = Event::Native {
+        target: Target::new(host.scene.header.revision, node, generation),
+        kind: NativeEvent::PointerDown,
+        request: 0,
+        value: "8,10,40,50,1,1,16,1|12,0,0,8,10".into(),
+    };
+    assert_eq!(host.engine.post(event), Verdict::Queued);
+    assert_eq!(host.engine.run(), Verdict::Accepted);
+    assert_eq!(host.engine.slot_by_name("log"), Some(&Value::str("-1 pad")));
+}

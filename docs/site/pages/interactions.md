@@ -2768,7 +2768,7 @@ component App:
       text `${contact} moved ${x},${y}`
 ```
 
-A long press on a box with `contextmenu=start` also reports the [target and contact size](contract-grammar.md#pointer). Both movements are zero when the menu opens.
+A long press on a box with `contextmenu=start` also reports the [target and contact size](contract-grammar.md#pointer). Both movements are zero when the menu opens. When a link opens its own menu in a separate modal window, the touch recognizer cannot observe that contact. The link reports 1 by 1 and Caps Lock is false.
 
 For handwriting on the web and iOS, bind the four handlers on the drawing pad.
 

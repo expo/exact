@@ -168,17 +168,18 @@ final class ContextClick: NSObject, UIGestureRecognizerDelegate {
     // A modal has a window of its own.
     let client = host.window === view.window ? host.convert(place, from: nil) : place
     let inside = CGPoint(x: offset.x - view.bounds.minX, y: offset.y - view.bounds.minY)
-    return touch.facts.value(value(inside, client) + characterRange(view, offset))
+    let facts = touch.facts.forView(view, observedBy: hold)
+    return facts.value(value(inside, client, facts) + characterRange(view, offset))
   }
 
   /// The value for the native tab under the press.
   fileprivate func tabValue(_ host: SessionView) -> String {
     let origin = tab?.frame.origin ?? place
     let point = CGPoint(x: place.x - origin.x, y: place.y - origin.y)
-    return touch.facts.value(value(point, host.convert(place, from: nil)))
+    return touch.facts.value(value(point, host.convert(place, from: nil), touch.facts))
   }
 
-  private func value(_ offset: CGPoint, _ client: CGPoint) -> String {
+  private func value(_ offset: CGPoint, _ client: CGPoint, _ facts: MenuFacts) -> String {
     var flags = 0
     for (bit, key) in [UIKeyModifierFlags.shift, .control, .alternate, .command].enumerated()
     where held.contains(key) { flags |= 1 << bit }
@@ -187,7 +188,7 @@ final class ContextClick: NSObject, UIGestureRecognizerDelegate {
     if finger { flags |= touch.type == .pencil ? 32 : 16 }
     let buttons = secondary ? 2 : finger ? 0 : 1
     return
-      "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(touch.facts.flags(held, flags))"
+      "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(facts.flags(held, flags))"
   }
 }
 

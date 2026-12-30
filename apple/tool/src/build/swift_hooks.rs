@@ -1036,6 +1036,7 @@ struct HistoryPop {
             r#"
 @MainActor struct MenuFacts {
   @inline(__always) func sample(_: UITouch) {}
+  @inline(__always) func forView(_: UIView, observedBy _: UIGestureRecognizer) -> Self { self }
   @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
   @inline(__always) func value(_ point: String) -> String { point }
 }
