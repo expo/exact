@@ -133,6 +133,42 @@ const split = '  home "/" split Home width=320:\n';
 const list = {home: ' navigationSplit=320'};
 const computed = {home: ' navigationSplit=(count > 99 ? "0" : "320")'};
 
+// A release writes a style that several pages share as a class if no page is in the flow and no
+// document draws a page under another, as behind a login.
+const looks = `routes nav:
+  home "/" Home:
+    plain "/plain" modal Plain
+    sheet "/sheet" modal Sheet
+    stops "/stops" modal detents="medium large" Stops
+    asked "/asked" Asked
+    full "/full" fullscreen Full
+
+style Page:
+  background-color="light-dark(#ffd54a, #0b1418)" color="light-dark(#102030, #e0f0ff)"
+  padding=24 border-radius=5 position="absolute" inset=0
+
+component App:
+  state signedIn = false
+  action enter:
+    signedIn = true
+  view:
+    main navigationKey=\`\${top(nav).id}\` width="100%" height="100%":
+      if signedIn:
+        outlet
+      else:
+        button "Sign in" press=enter testId="enter"
+
+component Home:
+  view:
+    column position="absolute" inset=0:
+${['plain', 'sheet', 'stops', 'asked', 'full'].map(name => `      link "${name}" href="/${name}" testId="${name}"\n`).join('')}
+${['Plain position="absolute" inset=0', 'Sheet class=Page', 'Stops class=Page', 'Asked class=Page navigationPresentation="modal"', 'Full class=Page'].map(page => `
+component ${page.split(' ')[0]}:
+  view:
+    column testId="page"${page.replace(/^\w+/, '')}:
+      text "Page"
+`).join('')}`;
+
 for (const flags of [[], ['--dev']]) {
   const form = flags.length ? 'development' : 'release';
   const asks = value => ({note: ` navigationPresentation=${value}`});
@@ -380,6 +416,33 @@ for (const flags of [[], ['--dev']]) {
     const at = await open(`full-cold-${form}`, source.replace('Home:\n', 'Home render=build:\n'), {flags, width: 1000, path: '/note'});
     expect(await at.drawn('note')).toBe('div 0 1000 shown live');
     expect(await at.drawn('home')).toEndWith(' hidden inert');
+    await at.close();
+  }, 60000);
+
+  test.concurrent(`a sheet has the look that its page declares, ${form}`, async () => {
+    const at = await open(`look-${form}`, looks, {flags});
+    const look = async name => {
+      await at.page.goto('https://app.test/');
+      await at.node('enter').click();
+      await at.node(name).click();
+      return at.node('page').evaluate(node => {
+        const {backgroundColor, color, paddingTop, borderTopLeftRadius} = getComputedStyle(node);
+        return [backgroundColor, color, paddingTop, borderTopLeftRadius].join(' ');
+      });
+    };
+    expect(await look('sheet')).toContain('24px');
+    expect(await at.node('page').evaluate(node => node.className !== '')).toBe(!flags.length);
+    for (const [colorScheme, page, declared] of [
+      ['light', 'rgb(255, 255, 255) rgb(0, 0, 0)', 'rgb(255, 213, 74) rgb(16, 32, 48) 24px 5px'],
+      ['dark', 'rgb(18, 18, 18) rgb(255, 255, 255)', 'rgb(11, 20, 24) rgb(224, 240, 255) 24px 5px'],
+    ]) {
+      await at.page.emulateMedia({colorScheme});
+      for (const [width, corner] of [[500, '12px'], [900, '32px']]) {
+        await at.page.setViewportSize({width, height: 700});
+        expect(await look('plain')).toBe(`${page} 0px ${corner}`);
+        for (const name of ['sheet', 'stops', 'asked', 'full']) expect([name, await look(name)]).toEqual([name, declared]);
+      }
+    }
     await at.close();
   }, 60000);
 }
