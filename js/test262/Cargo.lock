@@ -156,6 +156,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-slab",
  "exact-sort",
  "serde_json",
 ]
@@ -178,6 +179,10 @@ dependencies = [
  "simdutf8",
  "triomphe",
 ]
+
+[[package]]
+name = "exact-slab"
+version = "0.1.0"
 
 [[package]]
 name = "exact-sort"

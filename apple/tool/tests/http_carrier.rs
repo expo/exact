@@ -83,6 +83,7 @@ export function upload(path: string): string {{
         &source,
     )?;
     http_symbols::check(&product, true)?;
+    http_symbols::check_js_engine(&product, true)?;
     let mut device = Simulator::named(name)?;
     let echoed = "201 application/octet-stream true";
     let result = (|| -> Result<_> {
@@ -241,4 +242,93 @@ export async function run(): Promise<string> {
     let nodes = tree["sessions"][0]["nodes"].as_array().unwrap();
     assert!(nodes.iter().any(|n| n["text"] == expected), "{tree}");
     Ok(())
+}
+
+#[test]
+#[ignore = "builds an app.rs-only HTTP release and inspects its link map"]
+fn app_rs_http_links_sender_without_js_engine() -> Result<()> {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        "component App:\n  resource answer = fetchOne() as shape string else empty()\n  view:\n    text answer\n",
+    )?;
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"test.exact.rs.http","name":"RsHttp"},"grants":["net.fetch https://api.example.test"]}"#,
+    )?;
+    fs::write(
+        app.path().join("app.rs"),
+        r#"use exact_app::{http, Answering, App, Table, Value};
+use std::rc::Rc;
+
+struct RsHttp;
+
+exact_app::export!(RsHttp: fetchOne);
+
+impl App for RsHttp {
+    fn open(_: bool) -> Self {
+        RsHttp
+    }
+
+    fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
+        Box::pin(async {
+            let reply = http::get("https://api.example.test/ok").send().await?;
+            Ok(Value::Text(String::from_utf8_lossy(&reply.body).into_owned()))
+        })
+    }
+}
+"#,
+    )?;
+    let name = &format!("rs-http-symbols-{}", std::process::id());
+    let product = build::build_app_core_from(
+        build::Options {
+            simulator: false,
+            development: false,
+            reference: false,
+        },
+        name,
+        &source,
+    )?;
+    http_symbols::check(&product, true)?;
+    http_symbols::check_js_engine(&product, false)?;
+    Ok(())
+}
+
+#[test]
+fn http_symbols_refuses_seeded_js_engine_links() {
+    let clean = concat!(
+        "# Object files:\n",
+        "[  1] libexact_apple_session.a(exact_service_http-0123456789abcdef.rcgu.o)\n",
+        "# Symbols:\n",
+        "0x0\t0x4\t[  1] __ZN18exact_service_http16ExactHttpCarrier5fetch17h0123456789abcdefE\n",
+    );
+    http_symbols::check_js_engine_map(clean.as_bytes(), false).unwrap();
+
+    for seeded in [
+        concat!(
+            "# Object files:\n",
+            "[  1] libexact_apple_session.a(exact_js_ibex-0123456789abcdef.rcgu.o)\n",
+            "# Symbols:\n",
+            "0x0\t0x4\t[  1] _main\n",
+        ),
+        concat!(
+            "# Object files:\n",
+            "[  1] main.o\n",
+            "# Symbols:\n",
+            "0x0\t0x4\t[  1] __ZN7ibex_vm2Vm3new17h0123456789abcdefE\n",
+        ),
+        concat!(
+            "# Object files:\n",
+            "[  1] IbexCarrier.o\n",
+            "# Symbols:\n",
+            "0x0\t0x4\t[  1] _$s11ExactApp11IbexCarrierC4loadyyF\n",
+        ),
+    ] {
+        let caught = std::panic::catch_unwind(|| {
+            let _ = http_symbols::check_js_engine_map(seeded.as_bytes(), false);
+        });
+        assert!(caught.is_err(), "seeded JS engine link escaped:\n{seeded}");
+        http_symbols::check_js_engine_map(seeded.as_bytes(), true).unwrap();
+    }
 }

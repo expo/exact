@@ -7,7 +7,7 @@
 //! proxies, the sender uses the relay's address in the URL and the original authority in Host.
 //! App Transport Security admits loopback, so a request to a device on the local network needs
 //! no exception that would also open the app's other requests (LLP 1133.036 D5).
-use exact_js_ibex::capsec_carriers::{
+use exact_service_http::{
     CarrierError, HttpCalls, HttpEvent as Message, HttpRequest, HttpResponse, HttpTransport,
 };
 use std::ffi::c_void;
@@ -197,35 +197,19 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
             .map_err(|e| e.to_string())
     }
 
-    #[cfg(any(feature = "ibex-carrier", test))]
-    fn file_bodies(&self) -> Result<exact_js_ibex::upload::Read, &'static str> {
-        #[cfg(any(exact_app_upload, test))]
-        return Ok(exact_js_ibex::upload::read);
-        #[cfg(not(any(exact_app_upload, test)))]
-        Err("exactBodyFrom needs an `fs.read` line for its path in `grants`")
-    }
-
     #[cfg(any(exact_app_upload, test))]
-    fn open_file(&self, path: &str) -> Result<exact_js_ibex::upload::AppFile, String> {
+    fn open_file(&self, path: &str) -> Result<exact_service_http::upload::AppFile, String> {
         let upload = self.upload.ok_or(NO_WAKE_FILES)?;
-        exact_js_ibex::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
-    }
-
-    #[cfg(any(feature = "ibex-carrier", test))]
-    fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
-        #[cfg(any(exact_app_download, test))]
-        return Ok(exact_js_ibex::download::read);
-        #[cfg(not(any(exact_app_download, test)))]
-        Err("exactBodyTo needs an `fs.write` line for its path in `grants`")
+        exact_service_http::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
     }
 
     #[cfg(any(exact_app_download, test))]
     fn stage_file(
         &self,
         path: &str,
-    ) -> Result<Box<dyn exact_js_ibex::download::StagedFile>, String> {
+    ) -> Result<Box<dyn exact_service_http::download::StagedFile>, String> {
         let to = (self.download.as_ref()).ok_or(NO_WAKE_FILES)?;
-        exact_js_ibex::download::stage(&to.folder, path)
+        exact_service_http::download::stage(&to.folder, path)
     }
 
     fn send_hop(
@@ -329,6 +313,23 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
                 failed => failed,
             }
         })
+    }
+}
+
+#[cfg(any(feature = "ibex-carrier", test))]
+impl<C: Send + 'static> exact_js_ibex::JsHttpTransport for Sender<C> {
+    fn file_bodies(&self) -> Result<exact_js_ibex::upload::Read, &'static str> {
+        #[cfg(any(exact_app_upload, test))]
+        return Ok(exact_js_ibex::upload::read);
+        #[cfg(not(any(exact_app_upload, test)))]
+        Err("exactBodyFrom needs an `fs.read` line for its path in `grants`")
+    }
+
+    fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
+        #[cfg(any(exact_app_download, test))]
+        return Ok(exact_js_ibex::download::read);
+        #[cfg(not(any(exact_app_download, test)))]
+        Err("exactBodyTo needs an `fs.write` line for its path in `grants`")
     }
 }
 
