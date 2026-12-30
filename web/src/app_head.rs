@@ -226,13 +226,14 @@ fn entry(
     if let Some(owner) = owner {
         return Err(format!("Exact writes this {tag}. Leave it to {owner}"));
     }
+    let data = matches!(kind.as_str(), "application/json" | "application/ld+json");
     // The policy of a server-driven screen has `script-src 'self'`, which covers a local script.
     let local = attrs
         .get("src")
         .and_then(Value::as_str)
         .is_some_and(|src| super::local_asset(src).is_some());
     site.needs_policy |= match tag {
-        "script" => !local,
+        "script" => data || !local,
         "link" => has("stylesheet"),
         _ => tag == "style",
     };
@@ -248,7 +249,7 @@ fn entry(
         if text.is_some() && attrs.contains_key("src") {
             return Err("Give a script either src or text".into());
         }
-        if !matches!(kind.as_str(), "application/json" | "application/ld+json") {
+        if !data {
             sources.scripts();
         }
     }

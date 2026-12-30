@@ -924,10 +924,9 @@ fn prepare_inner(
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
     if uses_sdui {
-        collected
-            .site_head
-            .check_screens()
-            .map_err(input_error("Keep only metadata and discovery links"))?;
+        collected.site_head.check_screens().map_err(input_error(
+            "Keep only metadata, discovery links and scripts from assets/ files",
+        ))?;
     }
     let preview_script = preview_head.contains("<script").then_some(&*preview_head);
     census.map_in_head = collected.site_head.moves_map() || preview_script.is_some();
@@ -1218,6 +1217,7 @@ fn prepare_inner(
         let scripted = collected.head_sources.active() && !document_files.contains(&not_found);
         sdui::publish::attach(
             document_files.iter().chain(scripted.then_some(&not_found)),
+            [&preview_head, &collected.head],
             &mut files,
             expr::dataset::has_custom_properties(&plan),
             plan.facts.links_wasm() || plan.facts.replies.reads(),

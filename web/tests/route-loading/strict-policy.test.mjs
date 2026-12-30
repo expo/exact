@@ -1198,6 +1198,8 @@ for (const engine of ['chromium', 'firefox']) {
       await withPublicationHost(out, async origin => {
         for (const [path, status] of [['', 200], ['absent', 404]]) {
           const page = await browser.newPage(), errors = [];
+          // Chrome also logs the 404 status of the absent page.
+          page.on('console', message => message.type() === 'error' && !message.text().includes('404') && errors.push(message.text()));
           page.on('pageerror', error => errors.push(String(error)));
           const response = await page.goto(origin + path);
           assert.equal(response.status(), status);
