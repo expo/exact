@@ -5099,7 +5099,7 @@ With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
 The builder compiles the native host and verifies `dist/app.apk`.
 This APK uses a local test key unless you
-[sign with your own key](../docs/site/pages/platforms/android.md#sign-with-your-own-key).
+[sign with your own key](https://exact.expo.dev/docs/platforms/android#sign-with-your-own-key).
 Use one with the test key on test devices. The Play profile
 and unsigned output are unavailable through this command. Use `--plan`
 to inspect the host selection without producing an APK.

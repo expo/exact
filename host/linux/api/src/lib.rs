@@ -352,6 +352,21 @@ use gestures::gesture_kind;
 use gestures::sheet_transitions;
 pub use gestures::*;
 
+/// A window without commands has already refused an app with `decorations`.
+#[cfg(feature = "commands")]
+fn decorations(p: &Plan) -> Result<(), Refusals> {
+    use exact_core_plan::AdmissionHost::Gtk;
+    if !exact_core_plan::field_decorations(p) {
+        return Ok(());
+    }
+    let mut refusals = Refusals::default();
+    for (i, n) in p.nodes.iter().enumerate() {
+        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
+        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
+    }
+    refusals.finish()
+}
+
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
     presenter::check_geometry(p)?;
     if app.id.len() > 120
@@ -485,6 +500,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
+            _ if exact_core_plan::field_decorations(p) => {
+                return Err(presenter::DECORATIONS_REFUSAL.into())
+            }
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
         }
         if let Some(workspace) = &app.workspace {
@@ -552,6 +570,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(&missing).into());
     }
+    #[cfg(feature = "commands")]
+    decorations(p)?;
     videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
     if presenter.transfers() {
@@ -1228,6 +1248,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Autocapitalize
                         | Autocomplete
                         | Maxlength
+                        | Decorations
+                        | DecorationStyles
                         | InputMode
                         | EnterKeyHint
                         | HidesNavigationBar
