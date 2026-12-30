@@ -16,12 +16,6 @@ func spotlightActivity(_ activities: some Collection<NSUserActivity>) -> NSUserA
       || screen.sessions.isEmpty && !CommandLine.arguments.contains("--two"),
     let route = spotlightLocation(activity)
   else { return true }
-  if screen.sessions.isEmpty {
-    screen.restorationActivity = nil
-    screen.rootedLaunch = false
-    screen.location = route
-  } else {
-    screen.open(route)
-  }
+  screen.open(route)
   return true
 }

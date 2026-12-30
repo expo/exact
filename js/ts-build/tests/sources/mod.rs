@@ -206,7 +206,12 @@ export async function countLetters(text: string): Promise<number> {
   return text.length;
 }
 "#;
-    for option in ["tapUrl: \"/\"", "at: 0", "daily: \"08:30\""] {
+    for option in [
+        "tapUrl: \"/\"",
+        "at: 0",
+        "daily: \"08:30\"",
+        r#"actions: [{ action: "reply", title: "Reply", placeholder: "Where?", textInputButtonTitle: "Send" }]"#,
+    ] {
         with_source(dir.path(), &tap.replace("tapUrl: \"/\"", option), |req| {
             let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
             assert!(error.contains("TS2353"), "{error}");
@@ -473,7 +478,9 @@ fn web_uploads_follow_runtime_http_imports() {
     let app = tempfile::tempdir().unwrap();
     let (types, sources) = compile_contract_seam(&corpus_dir("web-fixture").join("app.contract"));
     let bundle = |id: &str, import: &str, grants: &str| {
-        let code = format!("{import}\nexport const grants = {grants:?}\nexport function countLetters(text: string) {{ return text.length }}");
+        let code = format!(
+            "{import}\nexport const grants = {grants:?}\nexport function countLetters(text: string) {{ return text.length }}"
+        );
         std::fs::write(app.path().join("app.ts"), code).unwrap();
         exact_js_ts_build::bundle_app_sources(
             &tools,

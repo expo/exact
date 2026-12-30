@@ -1191,18 +1191,28 @@ fn opposite_edits_before_publication_need_no_sequence() {
 }
 
 #[test]
-fn visible_survivors_choose_the_shift_before_rounding() {
+fn the_first_visible_row_that_keeps_its_place_chooses_the_shift() {
     use exact_scroll_placement::visible_shift;
-    for (tops, expected) in [
-        (&[4000., 0., 0., 0., 0.][..], 0.),
-        (&[-160., 40., 40.], 40.),
-        (&[-160., 1600., 1600.0001], 1600.),
-        (&[120., -40., -40., 0.], 120.),
-        (&[120., -40., 0.], 120.),
-        (&[], 0.),
+    // Six rows of 40 points, the first and the last of them out of view.
+    for (shifts, expected) in [
+        // A row unfolds: the rows under it move, the reader does not.
+        ([0., 0., 160., 160., 160., 160.], 0.),
+        ([80., 80., 240., 240., 240., 240.], 80.),
+        ([1600.0001; 6], 1600.),
+        // The top row leaves for the end, for the start, or for the place of the next one.
+        ([0., 4000., -40., -40., -40., -40.], -40.),
+        ([40., -40., 0., 0., 0., 0.], 0.),
+        ([0., 40., -40., 0., 0., 0.], 0.),
+        // The rows change ends, so that none keeps its place.
+        ([200., 120., 40., -40., -120., -200.], 120.),
     ] {
-        assert_eq!(visible_shift(tops.iter().copied()), expected);
+        let rows = (0..6).zip(shifts).map(|(i, shift)| {
+            let top = f64::from(i) * 40.;
+            (top + shift, shift, (1..5).contains(&i))
+        });
+        assert_eq!(visible_shift(rows), expected, "{shifts:?}");
     }
+    assert_eq!(visible_shift([].into_iter()), 0.);
 }
 
 #[test]

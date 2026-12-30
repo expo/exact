@@ -139,7 +139,7 @@ impl Registrar<'_> {
         self.registered.payload = bytes;
     }
 
-    /// Immutable RGBA8 pixels in tightly packed rows from the top. Pass a
+    /// RGBA8 pixels in tightly packed rows from the top. Pass a
     /// `Vec<u8>` or a static slice such as `include_bytes!("atlas.rgba")`.
     /// The renderer keeps the source for recovery without copying it.
     ///
@@ -191,16 +191,17 @@ impl Registrar<'_> {
             pixels: rgba,
             levels: 1,
             texture: None,
+            dirty: false,
             write: |image, gpu, w, at, limit| {
                 image.write::<false>(gpu, w, at, limit, Format::Rgba8Unorm)
             },
         });
     }
 
-    /// An immutable `R8Unorm` texture. Supply one byte per texel in tightly packed
+    /// An `R8Unorm` texture. Supply one byte per texel in tightly packed
     /// rows, top first. Sample the red channel of a `texture_2d<f32>` with
     /// `textureSample(mask, mask_sampler, uv).r` to get a value in [0, 1].
-    /// The renderer retains the bytes and uploads them once per device generation.
+    /// The renderer retains the latest bytes for device recovery.
     ///
     /// # Panics
     /// If either side is zero, the byte count differs from width × height,
@@ -217,16 +218,17 @@ impl Registrar<'_> {
             pixels: Pixels::Bytes(pixels.into()),
             levels: 1,
             texture: None,
+            dirty: false,
             write: |image, gpu, w, at, limit| {
                 image.write::<false>(gpu, w, at, limit, Format::R8Unorm)
             },
         });
     }
 
-    /// An immutable `texture_2d<f32>` in the same RGBA8 format as [`Self::texture`].
+    /// A `texture_2d<f32>` in the same RGBA8 format as [`Self::texture`].
     /// Supply tightly packed rows, top first, for each level starting at `size`.
     /// Each side halves, rounding down to at least one. The chain may stop early.
-    /// The renderer keeps the pixels and uploads them once per device generation.
+    /// The renderer keeps the pixels for device recovery.
     ///
     /// # Panics
     /// If a side is zero, the chain is empty or extends past 1×1, a level has
@@ -270,6 +272,7 @@ impl Registrar<'_> {
             pixels: Pixels::Bytes(rgba.into()),
             levels: count,
             texture: None,
+            dirty: false,
             write: |image, gpu, w, at, limit| {
                 image.write::<true>(gpu, w, at, limit, Format::Rgba8Unorm)
             },
@@ -355,8 +358,8 @@ impl Registrar<'_> {
     /// fits, including 65,535. Larger indices use 32 bits. Upload padding is
     /// outside the drawable range.
     ///
-    /// Geometry lives with its producer. The counts are fixed, and
-    /// [`Records::vertices`] rewrites a range without changing the id.
+    /// [`Records::vertices`] rewrites a range. [`Records::replace_mesh`] can
+    /// change the counts of indexed geometry without changing its id.
     ///
     /// # Panics
     /// When a vertex exceeds 2 MiB, the bytes do not form whole vertices,

@@ -202,7 +202,8 @@ export function createAudioMediaSession(context = {}) {
   return {
     packageId: PACKAGE_ID,
     sliceName: SLICE_NAME,
-/*levels{*/    audioLevel,/*}else{*//*}levels*/
+/*movie{*/    recording: () => recording,
+/*}else{*//*}movie*//*levels{*/    audioLevel,/*}else{*//*}levels*/
     async startAudioRecording() {
       ensureAlive();
       if (recording) {
