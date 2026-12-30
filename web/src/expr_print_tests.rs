@@ -329,3 +329,49 @@ for (const s2 of [true, false]) for (const s3 of [true, false]) {{
 }}"#
     ));
 }
+
+#[test]
+fn record_projection_copies_only_the_result_fields() {
+    let fields = |n: usize, value: &dyn Fn(usize) -> String| {
+        (0..n).map(value).collect::<Vec<_>>().join(", ")
+    };
+    let ty = |n| fields(n, &|i| format!("f{i}: number"));
+    let values = fields(25, &|i| format!("f{i}={i}"));
+    // The result has one field less than its source.
+    for (changed, copy) in [(true, "$ru(s1,24,0,"), (false, "s1.slice(0,24)")] {
+        let source = format!(
+            "type Wide = {{ {} }}
+type Narrow = {{ {} }}
+component App:
+  state other = Wide({values})
+  state w = Wide({values})
+  derive a = Narrow({})
+  view:
+    text `${{a.f2}} ${{other.f1}}`
+",
+            ty(25),
+            ty(24),
+            fields(24, &|i| match i {
+                0 if changed => "f0=other.f0".into(),
+                2 if changed => "f2=99".into(),
+                _ => format!("f{i}=w.f{i}"),
+            })
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let scope = Scope {
+            shares_fns: true,
+            ..Scope::default()
+        };
+        let js = crate::expr::lower(&plan, plan.derives[0].body, &scope).unwrap();
+        assert!(js.starts_with(copy), "{js}");
+        assert_eq!(Helper::RecordUpdate.needed(&plan), changed);
+        let helper = Helper::RecordUpdate.source();
+        let (first, third) = if changed { (42, 99) } else { (0, 2) };
+        crate::tests::run_js(&format!(
+            "{helper}
+const s0=[42],s1=Object.freeze(Array.from({{length:25}},(_,i)=>i)),result={js};
+if(result.length!==24 || result.some((v,i)=>v!==(i===0?{first}:i===2?{third}:i))) throw Error(result);"
+        ));
+    }
+}

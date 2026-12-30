@@ -1,7 +1,7 @@
 //! How a page looks while it plays its `::view-transition-new` or `::view-transition-old`
 //! (LLP 1013 D3).
+use crate::keyframes::wire::decode_base64_wire;
 use exact_motion::{Property, Value};
-use exact_scene::motion::decode_base64_wire;
 
 /// The translation in dp and in hundredths of the page, the scale, the angle and the opacity
 /// after `seconds`. The last animation that sets a property wins, as in CSS.
@@ -30,7 +30,7 @@ pub(crate) fn sample(wire: &str, seconds: f64) -> Option<[f64; 8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_scene::motion::{encode_base64_motion, WireAnim, WireEasing, WireStop};
+    use crate::keyframes::wire::{encode_base64_motion, WireAnim, WireEasing, WireStop};
 
     const EMPTY: WireStop = WireStop {
         offset: 0.,
@@ -53,6 +53,8 @@ mod tests {
             direction: 0,
             fill_mode,
             easing: WireEasing::Linear,
+            transforms: Vec::new(),
+            transform_stops: 0,
             stops: vec![stop],
         }
     }

@@ -6,9 +6,16 @@
 //! secret.keep discord-token user-presence optional apple.orWatch android.strongBox
 //! ```
 //!
-//! One policy word, then `optional`, then platform words, each at most once
-//! and in that order. The I/O grammar admits the name as it admits any kept
-//! secret; the policy is read by the runner and the hosts that keep it.
+//! One policy word, then `optional`, then platform words, then `hold=`, each at
+//! most once and in that order. The I/O grammar admits the name as it admits any
+//! kept secret; the policy is read by the runner and the hosts that keep it.
+//!
+//! ```text
+//! secret.keep totp.entries user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m
+//! ```
+//!
+//! `hold=` lets one unlock serve the name's reads for that long while the app
+//! stays in the foreground (LLP 1172.009.000 D4).
 
 /// The runner's own prefix for a presence name's occupancy and the host's
 /// record of a move (LLP 1133.010 D4): no grant may name it.
@@ -66,6 +73,60 @@ pub const PLATFORM_WORDS: [&str; 5] = [
     "android.strongBox",
 ];
 
+/// The longest `hold=` a grant may declare.
+pub const HOLD_MAX_SECONDS: u32 = 5 * 60;
+
+/// The platform words that `hold=` needs beside it, so the Keychain refuses
+/// the name while the device is locked.
+const HOLD_ACCESSIBLE: [&str; 2] = [
+    "apple.accessible=whenPasscodeSetThisDeviceOnly",
+    "apple.accessible=whenUnlockedThisDeviceOnly",
+];
+
+/// How long one unlock may serve a name's reads (`hold=`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Hold {
+    /// The length in seconds, at most [`HOLD_MAX_SECONDS`].
+    pub seconds: u32,
+}
+
+impl Hold {
+    /// The grant word, in minutes when it is whole minutes.
+    pub fn word(self) -> String {
+        if self.seconds.is_multiple_of(60) {
+            format!("hold={}m", self.seconds / 60)
+        } else {
+            format!("hold={}s", self.seconds)
+        }
+    }
+
+    fn from_word(word: &str) -> Result<Option<Hold>, String> {
+        let Some(value) = word.strip_prefix("hold=") else {
+            return Ok(None);
+        };
+        let (digits, scale) = match value.as_bytes().last() {
+            Some(b's') => (&value[..value.len() - 1], 1),
+            Some(b'm') => (&value[..value.len() - 1], 60),
+            _ => ("", 0),
+        };
+        let seconds = match digits.parse::<u32>() {
+            Ok(n) if !digits.starts_with(['0', '+']) => n.checked_mul(scale),
+            _ => None,
+        };
+        match seconds {
+            Some(seconds) if seconds <= HOLD_MAX_SECONDS => Ok(Some(Hold { seconds })),
+            Some(_) => Err(format!(
+                "grant-policy-unknown: `{word}` is longer than {} minutes",
+                HOLD_MAX_SECONDS / 60
+            )),
+            None => Err(format!(
+                "grant-policy-unknown: `{word}`: write a whole number of seconds or minutes, as \
+                 `hold=90s` or `hold=5m`"
+            )),
+        }
+    }
+}
+
 /// A presence line's policy and words.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Presence {
@@ -75,6 +136,8 @@ pub struct Presence {
     pub optional: bool,
     /// The platform words, as written.
     pub words: Vec<String>,
+    /// How long one unlock may serve the name's reads, when the line declares it.
+    pub hold: Option<Hold>,
 }
 
 impl Presence {
@@ -87,6 +150,10 @@ impl Presence {
         for word in &self.words {
             out.push(' ');
             out.push_str(word);
+        }
+        if let Some(hold) = self.hold {
+            out.push(' ');
+            out.push_str(&hold.word());
         }
         out
     }
@@ -113,8 +180,8 @@ pub fn apple_unapplied(presence: &Presence) -> Option<&str> {
 }
 
 /// Read the words after a `secret.keep` name: none is a plain secret, else
-/// one policy, then `optional`, then platform words. A refusal starts with
-/// its code, `grant-policy-unknown`.
+/// one policy, then `optional`, then platform words, then `hold=`. A refusal
+/// starts with its code, `grant-policy-unknown`.
 pub fn presence_words(words: &[&str]) -> Result<Option<Presence>, String> {
     let Some((first, rest)) = words.split_first() else {
         return Ok(None);
@@ -134,8 +201,16 @@ pub fn presence_words(words: &[&str]) -> Result<Option<Presence>, String> {
     };
     let mut optional = false;
     let mut platform: Vec<String> = Vec::new();
+    let mut hold: Option<Hold> = None;
     for word in rest {
-        if *word == "optional" && !optional && platform.is_empty() {
+        if hold.is_some() {
+            return Err(format!(
+                "grant-policy-unknown: `{word}` is out of order: `hold=` is the last word"
+            ));
+        }
+        if let Some(read) = Hold::from_word(word)? {
+            hold = Some(read);
+        } else if *word == "optional" && !optional && platform.is_empty() {
             optional = true;
         } else if PLATFORM_WORDS.contains(word) {
             let key = word.split('=').next().unwrap_or(word);
@@ -154,10 +229,22 @@ pub fn presence_words(words: &[&str]) -> Result<Option<Presence>, String> {
             ));
         }
     }
+    if hold.is_some()
+        && !platform
+            .iter()
+            .any(|w| HOLD_ACCESSIBLE.contains(&w.as_str()))
+    {
+        return Err(format!(
+            "grant-policy-unknown: `hold=` needs `{}` or `{}` before it, so a locked device \
+             refuses the name",
+            HOLD_ACCESSIBLE[1], HOLD_ACCESSIBLE[0]
+        ));
+    }
     Ok(Some(Presence {
         policy,
         optional,
         words: platform,
+        hold,
     }))
 }
 
@@ -270,6 +357,96 @@ mod tests {
             ("biometry-any apple.orCompanion", "apple.orCompanion"),
         ] {
             assert_eq!(unapplied(words).as_deref(), Some(word), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_hold_is_the_last_word_at_most_five_minutes_and_needs_a_locked_device_refusal() {
+        let unlocked = "apple.accessible=whenUnlockedThisDeviceOnly";
+        let passcode = "apple.accessible=whenPasscodeSetThisDeviceOnly";
+        for (words, seconds, written) in [
+            (format!("user-presence {unlocked} hold=5m"), 300, "hold=5m"),
+            (format!("biometry-any {passcode} hold=90s"), 90, "hold=90s"),
+            (
+                format!("user-presence {unlocked} hold=120s"),
+                120,
+                "hold=2m",
+            ),
+            (
+                format!("device-credential {unlocked} hold=1s"),
+                1,
+                "hold=1s",
+            ),
+        ] {
+            let line = format!("secret.keep totp.entries {words}");
+            assert!(GrantSet::parse(&line).is_ok(), "{line}");
+            let (_, presence) = line_presence(&line).unwrap();
+            assert_eq!(presence.hold, Some(Hold { seconds }), "{line}");
+            assert!(presence.line_words().ends_with(written), "{line}");
+        }
+        assert_eq!(
+            line_presence(&format!("secret.keep a user-presence {unlocked}"))
+                .unwrap()
+                .1
+                .hold,
+            None
+        );
+        for (words, says) in [
+            (
+                format!("user-presence {unlocked} hold=6m"),
+                "longer than 5 minutes",
+            ),
+            (
+                format!("user-presence {unlocked} hold=301s"),
+                "longer than 5 minutes",
+            ),
+            (
+                format!("user-presence {unlocked} hold=0s"),
+                "a whole number",
+            ),
+            (
+                format!("user-presence {unlocked} hold=05m"),
+                "a whole number",
+            ),
+            (format!("user-presence {unlocked} hold=5"), "a whole number"),
+            (
+                format!("user-presence {unlocked} hold=5h"),
+                "a whole number",
+            ),
+            (format!("user-presence {unlocked} hold=m"), "a whole number"),
+            (
+                format!("user-presence {unlocked} hold=+5m"),
+                "a whole number",
+            ),
+            (
+                format!("user-presence {unlocked} hold=99999999999m"),
+                "a whole number",
+            ),
+            ("user-presence hold=5m".to_string(), "`hold=` needs"),
+            (
+                "user-presence apple.orWatch hold=5m".to_string(),
+                "`hold=` needs",
+            ),
+            (
+                format!("user-presence hold=5m {unlocked}"),
+                "`hold=` is the last word",
+            ),
+            (
+                format!("user-presence {unlocked} hold=5m hold=1m"),
+                "`hold=` is the last word",
+            ),
+            (
+                format!("user-presence {unlocked} hold=5m optional"),
+                "`hold=` is the last word",
+            ),
+            ("hold=5m".to_string(), "`hold=5m` is not a presence policy"),
+        ] {
+            let line = format!("secret.keep a {words}");
+            let error = GrantSet::parse(&line).unwrap_err();
+            assert!(
+                error.contains("grant-policy-unknown") && error.contains(says),
+                "{line}: {error}"
+            );
         }
     }
 

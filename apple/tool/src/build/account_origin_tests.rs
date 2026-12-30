@@ -939,8 +939,9 @@ fn provider_record_keeps_the_resource_and_separates_user_info_from_grants() {
 #[test]
 fn account_product_accepts_bundled_typescript_and_images_together() {
     let app = account_app_with(&[
+        ("component Notebook:", "type Page = { platform: string }\ncomponent Notebook:\n  resource page = exactPage() as shape Page"),
         ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
-        ("      button \"Sign in\"", "      text greeting.subject\n      image \"symbol:sf/star.fill\" width=40 height=40 aria-label=\"Star\"\n      button \"Sign in\""),
+        ("      button \"Sign in\"", "      if page.platform == \"ios\":\n        text greeting.subject\n      image \"symbol:sf/star.fill\" width=40 height=40 aria-label=\"Star\"\n      button \"Sign in\""),
     ]);
     fs::write(
         app.path().join("app.ts"),
@@ -979,6 +980,74 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
             json.is_some()
         );
     }
+    edit_manifest(
+        app.path(),
+        "dataActor",
+        serde_json::json!({"scope":"session-reset","sources":["welcome"]}),
+    );
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let build = |options| {
+        admit(
+            app.path(),
+            &manifest,
+            BuildAction::LinkPath {
+                core: true,
+                out: None,
+            },
+            options,
+        )
+        .map(|(own, admitted)| {
+            assert!(!own.is_core());
+            admitted.origin.unwrap()
+        })
+        .map_err(|error| error.to_string())
+    };
+    assert!(build(Options::release(true))
+        .err()
+        .unwrap()
+        .contains("dataActor"));
+    let origin = build(Options::development(true)).unwrap();
+    let account = &origin;
+    let archive =
+        origin_product::account_archive("rust", account.archive, account, &Default::default());
+    let (_, args) = delivery::archive_command(
+        catalogue::target(false),
+        "account-origin",
+        Some(archive),
+        true,
+    )
+    .unwrap();
+    assert!(args.iter().any(|arg| arg == "account-actor"));
+    assert!(args.contains(&"env.EXACT_DATA_ACTOR.value=\"welcome\"".into()));
+    fs::write(
+        app.path().join("app.ts"),
+        r#"export const grants = "net.websocket wss://chat.example.com"
+export function welcome() {
+  const socket = new WebSocket("wss://chat.example.com/live")
+  return {subject: socket.url}
+}"#,
+    )
+    .unwrap();
+    let error = build(Options::development(true)).err().unwrap();
+    assert!(
+        error.contains("WebSocket") && error.contains("declared HTTP"),
+        "{error}"
+    );
+    fs::write(
+        app.path().join("app.ts"),
+        r#"import { fetch } from "exact:http"
+export const grants = "net.fetch https://chat.example.com"
+export async function welcome() {
+  const response = await fetch("https://chat.example.com/profile", {})
+  return {subject: String(response.status)}
+}"#,
+    )
+    .unwrap();
+    let error = build(Options::development(true)).err().unwrap();
+    assert!(
+        error.contains("fetch") && error.contains("declared HTTP"),
+        "{error}"
+    );
     fs::remove_file(app.path().join("app.ts")).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
@@ -1065,6 +1134,40 @@ fn edit_manifest(dir: &Path, key: &str, value: serde_json::Value) {
     let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m[key] = value;
     fs::write(&path, m.to_string()).unwrap();
+}
+
+#[test]
+fn account_actor_refuses_local_storage() {
+    let app = files_app(&[]);
+    edit_manifest(
+        app.path(),
+        "dataActor",
+        serde_json::json!({"scope":"session-reset","sources":["welcome"]}),
+    );
+    let error = super::selected(app.path()).unwrap_err();
+    assert!(error.contains("local/storage"), "{error}");
+}
+
+#[test]
+fn account_actor_refuses_several_windows() {
+    let app = account_app_with(&[
+        ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
+        ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),
+        ("type Note = {", "routes nav:\n  notes \"/\":\n    note \"/notes/:id\"\n\ntype Note = {"),
+        ("  action signOut:", "  action signOut:\n    openWindow(path(\"note\", \"other\"))"),
+    ]);
+    fs::write(
+        app.path().join("app.ts"),
+        "export function welcome() { return {subject: 'Ready'} }",
+    )
+    .unwrap();
+    edit_manifest(
+        app.path(),
+        "dataActor",
+        serde_json::json!({"scope":"session-reset","sources":["welcome"]}),
+    );
+    let error = super::selected(app.path()).unwrap_err();
+    assert!(error.contains("single window"), "{error}");
 }
 
 #[test]
