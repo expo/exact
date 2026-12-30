@@ -717,8 +717,11 @@ icons
       const inside = 4 * (8 * width + 3);
       expect(Array.from(data.subarray(inside, inside + 3))).toEqual(color);
     }
-    await page.getByRole('button', {name: 'Choose'}).click();
+    const choose = page.getByRole('button', {name: 'Choose'});
+    await choose.click();
     expect(await original.getAttribute('href')).toMatch(/seal/);
+    await choose.click();
+    expect(await original.getAttribute('href')).toMatch(stamp);
   }, path => offline && stamp.test(path) ? new Response(null, {status: 503}) : file(choice.out, path));
 }
 

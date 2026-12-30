@@ -666,6 +666,8 @@ Separate the steps with `;`. The pages of other tabs and the pages under the top
 
 A build without `--release` accepts commands on a Unix socket. With `--exact-background` the window stays hidden, so this works while the display sleeps and needs no Screen Recording permission.
 
+A release app has no socket. It names the flag on stderr and keeps running, so a script that waits for the socket waits in vain. To drive a release app, use [`--exact-probe` with `--exact-script`](#try-the-app-from-a-script).
+
 ```sh
 app=.exact/build/macos/Notes.app/Contents/MacOS/Notes
 "$app" --exact-background --exact-appearance dark --exact-control-socket /tmp/notes.sock &

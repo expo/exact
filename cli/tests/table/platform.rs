@@ -526,7 +526,7 @@ component App:
     nav = go(nav, url)
   action all:
     if page.platform != \"android\":
-      setRangeText(\"field\", \"Hello\")
+      flashScrollIndicators(\"body\")
   view:
     main navigationKey=top(nav).id.toString() navigate=follow:
       for screen in stack(nav) key=screen.id:
@@ -994,8 +994,8 @@ component App:
         );
         run_app("exact check android", &source)
     };
-    let out = app(r#"    setRangeText("note", "Hello")"#);
-    let hint = finding(&out, "command.setRangeText").unwrap();
+    let out = app(r#"    flashScrollIndicators("note")"#);
+    let hint = finding(&out, "command.flashScrollIndicators").unwrap();
     let hint = hint.expected.as_deref().unwrap();
     let condition = r#"if page.platform != "android":"#;
     for part in [
@@ -1005,8 +1005,10 @@ component App:
     ] {
         assert!(hint.contains(&format!("`{part}`")), "{hint}");
     }
-    let edit = format!("    {condition}\n      setRangeText(\"note\", \"Hello\")");
+    let edit = format!("    {condition}\n      flashScrollIndicators(\"note\")");
     let out = app(&edit);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = app(r#"    setRangeText("note", "Hello")"#);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let out = app(r#"    selectText("note")"#);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
