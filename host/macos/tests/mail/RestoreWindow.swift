@@ -4,6 +4,10 @@
     _ receive: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
   ) {
     if CommandLine.arguments.contains("--empty") {
+      MainActor.assumeIsolated {
+        let app = NSApp as! ReviewApplication
+        precondition(app.replies.isEmpty, "second export after quit reply")
+      }
       receive(context, nil, 0)
     } else {
       exact_worker_export_window(raw, context, receive)
@@ -12,6 +16,7 @@
 #endif
 
 final class ReviewApplication: NSApplication {
+  var pendingFile = false
   var deferReview = false
   var review: ((Bool) -> Void)?
   var services: NSApplication.TerminateReply = .terminateNow
@@ -21,6 +26,10 @@ final class ReviewApplication: NSApplication {
     observe()
     replies.append(approved)
   }
+}
+
+@MainActor func waitsForFinder(_ app: ExactMacAppDelegate) -> Bool {
+  app.reviewApp.pendingFile
 }
 
 extension ExactMacAppDelegate {
@@ -74,8 +83,18 @@ extension ExactMacAppDelegate {
       let full = CommandLine.arguments.contains("--full")
       let missing = CommandLine.arguments.contains("--missing")
       let secondaryOnly = CommandLine.arguments.contains("--secondaries")
-      let ids = missing ? [2] : secondaryOnly ? [3, 2] : [3, 2, 1]
+      let late = CommandLine.arguments.contains("--late")
+      let finder = CommandLine.arguments.contains("--finder")
+      let earlyLink = CommandLine.arguments.contains("--early-link")
+      func openBook() { application(NSApp, open: [URL(string: "books-demo://one")!]) }
+      if earlyLink { openBook() }
+      let launch = Notification(name: NSApplication.didFinishLaunchingNotification)
+      let ids = late ? [2, 1] : missing ? [2] : secondaryOnly ? [3, 2] : [3, 2, 1]
       for id in ids {
+        if late && id == 1 {
+          applicationDidFinishLaunching(launch)
+          precondition(sessionView == nil && registry.liveCount == 1)
+        }
         var coder = try! NSKeyedUnarchiver(forReadingFrom: Data(contentsOf: file(id)))
         let name = coder.decodeObject(of: NSString.self, forKey: "id")! as String
         let type = coder.decodeObject(of: NSString.self, forKey: "class")! as String
@@ -98,9 +117,35 @@ extension ExactMacAppDelegate {
         }
         precondition(completed, "AppKit is still waiting for a window")
       }
-      if link { startIfNeeded(at: "/") }
-      applicationDidFinishLaunching(
-        Notification(name: NSApplication.didFinishLaunchingNotification))
+      if earlyLink {
+        precondition(opened[1] == nil, "AppKit would apply the saved frame to the link")
+      }
+      if link {
+        let saved = NSSize(width: 493, height: 387)
+        opened[1]!.setContentSize(saved)
+        let oldFrame = opened[1]!.frame
+        startIfNeeded(at: "/")
+        precondition(window!.frame != oldFrame, "link kept the restored frame")
+      }
+      reviewApp.pendingFile = finder
+      if !late { applicationDidFinishLaunching(launch) }
+      if finder {
+        precondition(!started, "restoration overtook Finder")
+        startIfNeeded(at: "/") { win, _ in precondition(win === opened[1]) }
+        reviewApp.pendingFile = false
+        finishMacRestoration(self)
+      }
+      if late {
+        precondition(
+          sessionView != nil && sessionView === opened[1]?.sessionView, "blank main window")
+      }
+      if earlyLink { opened[1] = window }
+      #if TEST_WORKER_ENGINE
+        if CommandLine.arguments.contains("--null") {
+          precondition(!exact_worker_restore_window(sessionView!.session!, nil, 0), "accepted null")
+          return
+        }
+      #endif
       if missing {
         precondition(!macosHasMultiWindow)
         precondition(opened.isEmpty && sessionView != nil, "missing first window")
@@ -109,18 +154,24 @@ extension ExactMacAppDelegate {
       }
       for id in ids {
         let win = wait { opened[id] }
-        let defaults = (link && id == 1) || ((bad || refused) && id == 2) || full
+        let defaults =
+          ((link || finder || earlyLink) && id == 1) || ((bad || refused) && id == 2) || full
         check(win, defaults ? "Selected  open" : id == 3 ? "Selected B open" : "Selected A closed")
       }
       if secondaryOnly {
         precondition(sessionView == nil && registry.liveCount == 2)
         return
       }
-      if full || refused || bad || link { return }
+      if full || refused || bad || link || earlyLink || finder || late { return }
       let large = CommandLine.arguments.contains("--large")
       if large || CommandLine.arguments.contains("--empty") {
         let win = opened[2]!
-        if large { press(win.sessionView!, "large") }
+        if large {
+          press(win.sessionView!, "large")
+        } else {
+          precondition(applicationShouldTerminate(reviewApp) == .terminateLater)
+          let _: Bool = wait { reviewApp.replies.first }
+        }
         let coder = NSKeyedArchiver(requiringSecureCoding: true)
         let queue = OperationQueue()
         win.encodeRestorableState(with: coder, backgroundQueue: queue)
@@ -131,10 +182,14 @@ extension ExactMacAppDelegate {
       }
       let last = fresh(4)
       precondition(registry.liveCount == 4)
-      let other = registry.openAuxiliaryWindow(
-        planData: planData, url: "/", title: "Library", size: ExactWindow.openingRect.size,
-        reuse: false, epoch: exact_app_auth_epoch(appHandle!), present: false)
-      precondition(other.isRestorable)
+      press(sessionView!, "another")
+      let action = wait { registry.findWindow(sessionId: 5, targetId: nil) }
+      check(action, "Selected  open")
+      precondition(action.isRestorable)
+      openBook()
+      let book = wait { registry.findWindow(sessionId: 6, targetId: nil) }
+      check(book, "Selected  open")
+      precondition(book.isRestorable && book.sessionView!.startURL.hasPrefix("/book?"))
       let record = MacWindowRecord.state(last)
       let app = reviewApp
       app.deferReview = true

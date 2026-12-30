@@ -158,6 +158,10 @@ fn restore_windows() {
         for (option, expected) in [
             ("--missing", ""),
             ("--secondaries", ""),
+            ("--late", ""),
+            ("--finder", ""),
+            ("--early-link", ""),
+            ("--null", ""),
             ("--empty", ""),
             ("--bad", "missing window record boundary"),
             ("--refused", "invalid window state or stale schema"),
@@ -166,7 +170,7 @@ fn restore_windows() {
             ("--link", ""),
             ("", ""),
         ] {
-            if matches!(option, "--full" | "--empty") && !worker {
+            if matches!(option, "--full" | "--empty" | "--null") && !worker {
                 continue;
             }
             let run = launch_window(home.path(), "ListRestore", ["--decode", option]);

@@ -1,8 +1,11 @@
 routes nav:
   library "/"
+  book "/book" ?source: string window=new
 component App:
   state selection = "" restore
   state collapsed = false restore
+  action another:
+    openWindow("/", reuse=false)
   action first:
     selection = "A"
     collapsed = true
@@ -13,6 +16,7 @@ component App:
   view:
     main navigationKey=`${top(nav).id}`:
       link "New" href="/" target="_blank" testId="new"
+      button "Another" press=another testId="another"
       button "Large" press=large testId="large"
       button "First" press=first testId="first"
       button "Second" press=second testId="second"

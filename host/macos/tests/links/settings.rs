@@ -47,6 +47,18 @@ fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
 }
 
 #[test]
+fn direct_window_restoration_declares_navigation_once() {
+    let mut config = MacosAppConfig::defaults_for("library");
+    config.worker_engine = false;
+    let plan = contract::compile(include_str!("../mail/restore.contract")).unwrap();
+    let (selection, _) = preview_recipe_args(&plan, &config, true).unwrap();
+    let (header, _) = exact_macos::links::emit_links(&selection);
+    for name in ["export_nav(", "restore_nav("] {
+        assert_eq!(header.matches(name).count(), 1, "{name}");
+    }
+}
+
+#[test]
 fn splits_use_the_contract_probe_entry_only_with_persisted_slots() {
     let config = MacosAppConfig::defaults_for("panes");
     for persist in [false, true] {
