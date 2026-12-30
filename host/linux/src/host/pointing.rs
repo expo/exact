@@ -122,8 +122,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if self.bar_at(x, y).is_some() {
             return Cursor::Arrow;
         }
+        let control = self.hit(x, y).filter(|&n| self.enabled(n));
         #[cfg(feature = "windows-cursor")]
-        if let Some((node, _)) = self.pointer_target(x, y, |_| true) {
+        if let Some((node, _)) = self
+            .pointer_target(x, y, |p| p.cursor != exact_schema::Cursor::Auto)
+            .filter(|(node, _)| !control.is_some_and(|c| c != *node && self.inside(c, *node)))
+        {
             use exact_schema::Cursor as Shape;
             match self.handlers(node).cursor {
                 Shape::Auto => (),
@@ -153,7 +157,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 | Shape::ZoomOut => return Cursor::Link,
             }
         }
-        match self.hit(x, y).filter(|&n| self.enabled(n)) {
+        match control {
             Some(n) if self.editable(n) => Cursor::Text,
             Some(n)
                 if self.text_action(n)

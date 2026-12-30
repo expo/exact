@@ -364,7 +364,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
             #[cfg(feature = "windows-cursor")]
-            if paint.as_ref().map(|p| p.cursor).unwrap_or_default() != prev.pointer.cursor {
+            if self.admitted.links().windows_display()
+                && paint.as_ref().map(|p| p.cursor).unwrap_or_default() != prev.pointer.cursor
+            {
                 return true;
             }
             let declaration = (&*self.plan, site.declaration);
@@ -1274,7 +1276,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref());
             }
             #[cfg(feature = "windows-cursor")]
-            {
+            if self.admitted.links().windows_display() {
                 meta.pointer.cursor = paint.as_ref().map(|p| p.cursor).unwrap_or_default();
             }
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);

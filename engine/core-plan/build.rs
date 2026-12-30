@@ -169,8 +169,8 @@ macro_rules! admission {
             let modes = product::marked("exact_theme_modes", product::code_links::THEME_MODES);
             for &id in styles {
                 let name = id.name();
-                if !appkit && (id == StyleId::FontSmoothing
-                    || id == StyleId::Cursor && !cfg!(feature = "windows-cursor")) {
+                // Mounting reads this table without a host, so only an AppKit build parses it.
+                if matches!(id, StyleId::Cursor | StyleId::FontSmoothing) && !appkit {
                     emit(&format!("style.{name}"), "Metadata");
                     continue;
                 }

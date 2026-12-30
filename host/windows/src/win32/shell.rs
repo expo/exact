@@ -538,6 +538,7 @@ mod tests {
     #[cfg(feature = "pointers")]
     #[test]
     fn overlay_cursors_use_the_system_shapes() {
+        assert!(cursor_handle(Cursor::Hidden as u8).is_null());
         for (cursor, shape) in [
             (Cursor::Crosshair, IDC_CROSS),
             (Cursor::Move, IDC_SIZEALL),
@@ -547,6 +548,11 @@ mod tests {
             (Cursor::NwseResize, IDC_SIZENWSE),
             (Cursor::NeswResize, IDC_SIZENESW),
             (Cursor::Arrow, IDC_ARROW),
+            (Cursor::Link, IDC_HAND),
+            (Cursor::Help, IDC_HELP),
+            (Cursor::Progress, IDC_APPSTARTING),
+            (Cursor::Wait, IDC_WAIT),
+            (Cursor::Forbidden, IDC_NO),
         ] {
             let handle = cursor_handle(cursor as u8);
             assert!(!handle.is_null(), "{cursor:?}");

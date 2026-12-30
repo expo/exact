@@ -1337,3 +1337,39 @@ fn cursor_selects_the_standard_window() {
     assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
     assert!(refused(&view(r#"input value="" aria-label="Name" cursor="move""#)).contains("cursor"));
 }
+
+#[test]
+fn cursor_needs_a_window_target() {
+    let targets = [
+        r#"iframe "terms.html" sandbox="" cursor="move""#,
+        "text:\n        text \"run\" cursor=\"move\"",
+    ];
+    let reason = "pointer target for `cursor`";
+    let mut app = App::default();
+    app.uniform = true;
+    let uniform = admit(&view(r#"box cursor="move""#), &app)
+        .err()
+        .unwrap_or_default()
+        .iter()
+        .any(|r| r.message.contains(reason));
+    assert_eq!(
+        (
+            targets.map(|body| refused(&view(body)).contains(reason)),
+            uniform
+        ),
+        ([true; 2], true)
+    );
+}
+
+#[test]
+fn seeded_cursor_rejects_an_unknown_literal_or_choice_in_a_package() {
+    for value in [r#""move""#, r#"(edge ? "move" : "text")"#] {
+        let mut p = plan(&format!(
+            "component App:\n  state edge = false\n  view:\n    box cursor={value}\n"
+        ));
+        assert_eq!(refused(&p), "");
+        let index = p.strings.iter().position(|s| s == "move").unwrap();
+        p.strings.set(index, "bad");
+        assert!(refused(&p).contains("cursor"), "{value}");
+    }
+}

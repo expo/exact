@@ -214,6 +214,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         item.is_some_and(|n| n.node.generation == c.generation)
     }
 
+    /// Cursor-only regions cannot change the destination of a queued press.
+    #[cfg(feature = "windows-cursor")]
+    pub fn takes_pointer(&self, node: u32) -> bool {
+        self.handlers(node).takes_pointer()
+    }
+
     pub(super) fn handlers(&self, node: u32) -> PointerHandlers {
         let meta = self.companion.nodes.get(&node);
         meta.map(|m| m.pointer).unwrap_or_default()

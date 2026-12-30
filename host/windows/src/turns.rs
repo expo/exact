@@ -651,7 +651,14 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             let moved = host.presented().is_none_or(|old| {
                 let moved = old.controls != painted.controls || old.scrollers != painted.scrollers;
                 #[cfg(feature = "pointers")]
-                let moved = moved || old.pointers != painted.pointers;
+                let moved = moved || {
+                    let hears =
+                        |(p, _): &&(display::paint::Control, usize)| host.takes_pointer(p.node);
+                    old.pointers
+                        .iter()
+                        .filter(hears)
+                        .ne(painted.pointers.iter().filter(hears))
+                };
                 #[cfg(feature = "scales")]
                 let moved = moved || (scales && !old.same_target_poses(&painted));
                 // The person sees where the motion is, and presses it there.
@@ -670,7 +677,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 let scene = host.snapshot();
                 let live = painted.controls.iter();
                 #[cfg(feature = "pointers")]
-                let live = live.chain(painted.pointers.iter().map(|(p, _)| p));
+                let live = live.chain(
+                    painted
+                        .pointers
+                        .iter()
+                        .map(|(p, _)| p)
+                        .filter(|p| host.takes_pointer(p.node)),
+                );
                 let live = live
                     .map(|c| scene.item(c.node).map_or(0, |i| i.node.generation))
                     .collect();

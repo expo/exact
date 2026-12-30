@@ -210,11 +210,7 @@ fn seeded_drag_offer_needs_a_native_transfer_presenter() {
 }
 
 #[cfg(all(feature = "pointers", feature = "artwork"))]
-#[test]
-fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
-    use display::host::pointing::Cursor;
-    use exact_windows::Button;
-
+fn overlay(source: &str) -> Display<impl exact_windows::Sources> {
     struct Overlay;
     impl exact_windows::Calls for Overlay {
         fn call(&mut self, _: &str, _: &[exact_plan::Value], _: exact_windows::Answer) {
@@ -226,6 +222,22 @@ fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
         const DATA: bool = true;
     }
 
+    Display::with_calls(
+        contract::compile(source).unwrap(),
+        Overlay,
+        (160, 160),
+        96,
+        || {},
+    )
+    .unwrap()
+}
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
+    use display::host::pointing::Cursor;
+    use exact_windows::Button;
+
     let source = r#"component App:
   state shape = "crosshair"
   action start(e: PointerEvent):
@@ -234,20 +246,15 @@ fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
     column:
       box width=100 height=50 cursor=shape pointerdown=start:
         box width=20 height=20 cursor="nwse-resize"
-      box width=100 height=50 cursor="default"
+        box width=20 height=20 pointerdown=start
+      box width=100 height=50 cursor="default":
+        link "Next" href="/item" width=30 height=30
       row:
         box width=30 height=30 cursor="ns-resize"
         box width=30 height=30 cursor="ew-resize"
         box width=30 height=30 cursor="nesw-resize"
 "#;
-    let mut display = Display::with_calls(
-        contract::compile(source).unwrap(),
-        Overlay,
-        (160, 160),
-        96,
-        || {},
-    )
-    .unwrap();
+    let mut display = overlay(source);
     let mut send = |event| {
         display.dispatch(event, |frame, _| Ok(frame)).unwrap();
         display.host.cursor()
@@ -255,6 +262,10 @@ fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
     let moved = |x, y| MouseMove(x, y, Held::default(), Button::Up);
     send(Expose);
     assert_eq!(send(moved(40, 10)), Cursor::Crosshair);
+    assert_eq!(
+        [send(moved(10, 30)), send(moved(10, 60))],
+        [Cursor::Crosshair, Cursor::Link]
+    );
     assert_eq!(send(moved(10, 10)), Cursor::NwseResize);
     send(MouseDown(10, 10, Held::default()));
     send(Up(10, 10));
@@ -266,4 +277,82 @@ fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
     assert_eq!(send(moved(40, 110)), Cursor::EwResize);
     assert_eq!(send(moved(70, 110)), Cursor::NeswResize);
     assert_eq!(send(moved(140, 110)), Cursor::Arrow);
+}
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn cursor_only_changes_keep_the_drag_and_queued_release() {
+    use display::host::pointing::Cursor;
+    use exact_windows::Button;
+    let source = r#"component App:
+  state shape = "auto"
+  action start(e: PointerEvent):
+    shape = "move"
+  action drag(e: PointerEvent):
+    shape = "text"
+  action finish(e: PointerEvent):
+    shape = "auto"
+  view:
+    column:
+      box width=100 height=50 pointerdown=start pointermove=drag pointerup=finish pointercancel=start:
+        box width=20 height=20 cursor="nwse-resize"
+      box width=100 height=50 cursor=shape
+      text shape testId="shape"
+"#;
+    let mut display = overlay(source);
+    let show = |frame, _| Ok(frame);
+    display.dispatch(Expose, show).unwrap();
+    let release = display.targets().capture(Up(10, 10));
+    display
+        .dispatch(MouseDown(10, 10, Held::default()), show)
+        .unwrap();
+    assert_eq!(display.host.text("shape").as_deref(), Some("move"));
+    display
+        .dispatch(MouseMove(15, 10, Held::default(), Button::Dragged), show)
+        .unwrap();
+    assert_eq!(display.host.text("shape").as_deref(), Some("text"));
+    display.deliver(release, show).unwrap();
+    assert_eq!(display.host.text("shape").as_deref(), Some("auto"));
+    display
+        .dispatch(MouseMove(10, 60, Held::default(), Button::Up), show)
+        .unwrap();
+    assert_eq!(display.host.cursor(), Cursor::Arrow);
+}
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn cursor_clears_an_unknown_state_value() {
+    use display::host::pointing::Cursor;
+    use exact_windows::Button;
+    let mut display = overlay(
+        r#"component App:
+  state shape = "move"
+  action clear(e: PointerEvent):
+    shape = `unknown${e.clientX}`
+  view:
+    box width=100 height=50 cursor=shape pointerdown=clear
+"#,
+    );
+    let show = |frame, _| Ok(frame);
+    display.dispatch(Expose, show).unwrap();
+    display
+        .dispatch(MouseMove(10, 10, Held::default(), Button::Up), show)
+        .unwrap();
+    assert_eq!(display.host.cursor(), Cursor::Move);
+    display
+        .dispatch(MouseDown(10, 10, Held::default()), show)
+        .unwrap();
+    assert_eq!(display.host.cursor(), Cursor::Arrow);
+}
+
+#[cfg(feature = "pointers")]
+#[test]
+fn cursor_stays_metadata_on_a_display_without_windows_links() {
+    let plan =
+        contract::compile("component App:\n  view:\n    box width=50 height=50 cursor=\"move\"\n")
+            .unwrap();
+    let mut host: display::Host = display::Host::boot(plan, "/", (), (), (100, 100)).unwrap();
+    host.frame().unwrap();
+    host.pointer_move(10., 10.).unwrap();
+    assert_eq!(host.cursor(), display::host::pointing::Cursor::Arrow);
 }
