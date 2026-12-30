@@ -34,6 +34,7 @@ pub(super) fn publish<C: crate::Sources>(
     let mut targets: Vec<serde_json::Value> = Vec::new();
     let mut seen = std::collections::HashMap::new();
     let mut covers = Vec::new();
+    let mut passwords = Vec::new();
     #[cfg(feature = "surfaces")]
     let drawing: Vec<_> = display.view.surfaces.drawing().collect();
     #[cfg(not(feature = "surfaces"))]
@@ -55,9 +56,13 @@ pub(super) fn publish<C: crate::Sources>(
             drawing.contains(&place.node).then_some("drawing")
         };
         covers.extend(cover.map(|why| (why, edges(shown))));
-        let Some(id) = meta.filter(|_| !secure).and_then(|m| m.test_id.as_deref()) else {
+        let Some(id) = meta.and_then(|m| m.test_id.as_deref()) else {
             continue;
         };
+        if secure {
+            passwords.push(id);
+            continue;
+        }
         // A wrapped link has one hit rectangle per fragment. Tap inside
         // the first visible one, since the union can include another link.
         if let Some(&at) = seen.get(&place.node) {
@@ -74,15 +79,22 @@ pub(super) fn publish<C: crate::Sources>(
             "boxes": [[edges(place.rect), edges(shown)]],
         }));
     }
+    // A change of focus alone can move an editor, so both counts tell a page from the next.
+    let version = display
+        .view
+        .targets
+        .version
+        .load(std::sync::atomic::Ordering::Acquire);
     let shown = serde_json::json!({
         "window": window,
         "buttons": buttons,
         "hold": HOLD,
         "held": held,
-        "version": display.view.targets.version.load(std::sync::atomic::Ordering::Acquire),
+        "version": version + display.view.installs,
         "bitmap": bitmap,
         "scale": grid.scale(),
         "targets": targets,
+        "passwords": passwords,
         "covers": covers,
     });
     let dir = directory()?;

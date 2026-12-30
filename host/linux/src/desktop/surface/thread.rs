@@ -197,7 +197,8 @@ impl Inbox {
     #[cfg(any(test, feature = "surface-rest"))]
     pub fn resting(&self) -> bool {
         let state = self.state();
-        let soon = self.now() + state.period;
+        // The period is zero until the window has painted a picture.
+        let soon = self.now() + state.period.max(16_666_667);
         !(state.asked || state.unpainted)
             && state.inputs.is_empty()
             && state.due.is_none_or(|due| due > soon)
@@ -424,6 +425,11 @@ fn a_surface_with_a_picture_due_within_a_frame_does_not_rest() {
     for due in [0, 10_000_000] {
         assert!(!rests(Some(due)));
     }
+    // One that has yet to show its first picture.
+    let inbox = Inbox::default();
+    inbox.close();
+    assert!(inbox.wait(Some(inbox.now() + 10_000_000)).is_none());
+    assert!(!inbox.resting());
 }
 
 impl Inbox {

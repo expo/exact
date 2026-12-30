@@ -887,6 +887,9 @@ struct Viewport {
     #[cfg(feature = "hints")]
     hints: hints::Hints,
     targets: Targets,
+    /// How often the window was told to install, move or remove an editor.
+    #[cfg(all(windows, feature = "authored-tests"))]
+    installs: u64,
     text: TextLayer,
     wheel_since: u64,
     /// The first version whose controls are where they are now.
@@ -1128,6 +1131,8 @@ impl<C: Sources> Display<C> {
                 #[cfg(feature = "hints")]
                 hints: Default::default(),
                 targets,
+                #[cfg(all(windows, feature = "authored-tests"))]
+                installs: 0,
                 text: TextLayer::default(),
                 wheel_since: 1,
                 #[cfg(feature = "shell")]

@@ -36,13 +36,15 @@ pub(super) struct Frame {
     /// The message that asks for a still window, and the request that the window now answers.
     pub hold: u32,
     pub held: Option<usize>,
-    /// Another number once anything but a canvas has changed.
+    /// Another number once the page has changed or has a message for the window about a field.
     pub version: u64,
     /// Whether the window has a bitmap that another process can read.
     bitmap: bool,
     /// Physical pixels in a logical one.
     scale: (f32, f32),
     pub targets: Vec<Target>,
+    /// The testIds of the password fields, which are no targets.
+    passwords: Vec<String>,
     covers: Vec<(Cover, Edges)>,
 }
 
@@ -85,6 +87,11 @@ pub(super) fn region(
     [left, top, width, height]: [u32; 4],
 ) -> Result<Region, Problem> {
     let missed = |why: String| Problem::Failed(why);
+    let unknown = |why: &str| Err(Problem::Incomplete(why.into()));
+    const PASSWORD: &str = "Keep password fields outside the screenshot region.";
+    if frame.passwords.iter().any(|password| password == id) {
+        return unknown(PASSWORD);
+    }
     let boxes = &target(&frame.targets, id).map_err(missed)?.boxes;
     let join = |all: &mut dyn Iterator<Item = Edges>| {
         all.reduce(|a, b| {
@@ -106,7 +113,6 @@ pub(super) fn region(
             "Keep the whole screenshot region inside the visible part of {id:?}."
         )));
     }
-    let unknown = |why: &str| Err(Problem::Incomplete(why.into()));
     if !frame.bitmap {
         return unknown("Windows gives no picture of a window that the uniform renderer draws. Remove `renderer` from app.json to compare screenshots.");
     }
@@ -117,7 +123,7 @@ pub(super) fn region(
         })
     };
     if covered(Cover::Password) {
-        return unknown("Keep password fields outside the screenshot region.");
+        return unknown(PASSWORD);
     }
     if covered(Cover::Document) {
         return unknown("Windows gives no picture of an `iframe` on the private desktop of a test. Keep it outside the screenshot region.");
@@ -215,6 +221,7 @@ mod tests {
                 "id": "meter", "point": [184, 64], "text": "",
                 "boxes": [[[24, 40, 344, 88], [24, 40, 344, 88]]],
             }],
+            "passwords": [],
             "covers": [],
         });
         change(&mut frame);
@@ -289,6 +296,13 @@ mod tests {
         }
         let elsewhere = frame(|f| f["bitmap"] = false.into());
         assert!(read(&elsewhere, CROP).contains("uniform renderer"));
+        // The driver neither taps a password field nor reads its text.
+        let password = frame(|f| {
+            f["passwords"] = serde_json::json!(["meter"]);
+            f["targets"] = serde_json::json!([]);
+        });
+        assert!(read(&password, CROP).starts_with("unknown: Keep password"));
+        assert!(point(&password.targets, "meter").is_err());
     }
 
     #[test]
