@@ -43,25 +43,26 @@ impl Picture {
 impl Page {
     /// A page of pictures alone, each as it is, with its left top corner at a pixel.
     pub fn of_pictures(pictures: impl Iterator<Item = (RasterKey, [i32; 2])>) -> Self {
-        let items = pictures.map(|(key, [left, top])| {
-            let [right, bottom] = [left + key.size[0] as i32, top + key.size[1] as i32];
-            Item::Image(Image {
-                key,
-                enlarged: None,
-                shape: Shape {
-                    edges: [left, top, right, bottom].map(|edge| edge as f32),
-                    corners: Corners::default(),
-                },
-                group: 0,
+        let images: Vec<Image> = pictures
+            .map(|(key, [left, top])| {
+                let [right, bottom] = [left + key.size[0] as i32, top + key.size[1] as i32];
+                Image {
+                    key,
+                    enlarged: None,
+                    shape: Shape {
+                        edges: [left, top, right, bottom].map(|edge| edge as f32),
+                        corners: Corners::default(),
+                    },
+                    group: 0,
+                }
             })
-        });
+            .collect();
+        let items = (0..images.len() as u32).map(Item::Image).collect();
         Self {
-            items: items.collect(),
+            items,
+            images,
             groups: vec![Group::PAGE],
-            fades: vec![],
-            apart: vec![],
-            lacks: vec![],
-            changes: vec![],
+            ..Self::default()
         }
     }
 }

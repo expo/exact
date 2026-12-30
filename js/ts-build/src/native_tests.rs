@@ -31,7 +31,16 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
         },
     };
     let inputs = |r: &BuildRequest, env: &PublicEnv, actor| {
-        key(&tools, r, &snapshot::copy(r).unwrap(), env, actor, None).unwrap()
+        key(
+            &tools,
+            r,
+            &snapshot::copy(r).unwrap(),
+            env,
+            actor,
+            None,
+            None,
+        )
+        .unwrap()
     };
     let empty = PublicEnv::default();
     let fingerprint = |r: &BuildRequest| inputs(r, &empty, Publication::Shared);
@@ -51,6 +60,7 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
             &empty,
             Publication::Shared,
             Some(&reserved),
+            None,
         )
         .unwrap()
     };
