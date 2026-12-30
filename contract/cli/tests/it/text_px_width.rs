@@ -43,6 +43,7 @@ fn role_text_in_a_px_width_is_named_with_its_repair() {
 #[test]
 fn text_px_width_follows_known_fonts_styles_and_branches() {
     for view in [
+        r#"text "Mon" font-size="-exact-scaled(20px, -exact-title2)" width=48"#,
         "text \"Mon\" font-size=\"1rem\" width=48",
         "text \"Mon\" font=\"-exact-body\" width=\" 48px \"",
         "text \"Mon\" font=\"-exact-body\" width=\"48PX\"",

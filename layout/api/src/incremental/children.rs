@@ -828,7 +828,16 @@ impl LayoutJob {
                     ObservedEntry::Allows(solver, held) => Some((*solver, held.clone(), false)),
                 })
                 .collect();
-            if held.is_empty() {
+            // An answer from an earlier environment says nothing about the widths of now.
+            let env = obs.accepted().map(|layout| {
+                let space = self.state.arena.with(layout, |f| f.key.0);
+                self.state.arena.space(space).env
+            });
+            if held.is_empty()
+                || held
+                    .iter()
+                    .any(|(_, held, _)| Some(held.input().env) != env)
+            {
                 return None;
             }
             // Questions that differ only in what these widths do not depend on share an answer.
