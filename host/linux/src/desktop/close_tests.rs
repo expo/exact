@@ -34,7 +34,13 @@ pub(super) fn page_worker(
     source: &str,
     check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages),
 ) {
-    let plan = contract::compile(source).unwrap();
+    plan_worker(contract::compile(source).unwrap(), check);
+}
+
+pub(super) fn plan_worker(
+    plan: exact_plan::Plan,
+    check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages),
+) {
     let (channels, mut pages) = channels(
         LaunchUrl::default(),
         #[cfg(feature = "commands")]

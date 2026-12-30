@@ -62,6 +62,13 @@ pub(super) const ANY: &[StyleId] = {
         BackgroundColor,
         Opacity,
         Scale,
+        Translate,
+        TranslatePercent,
+        TranslateZ,
+        Rotate,
+        RotateAxis,
+        Transform,
+        TransformOrigin,
         // Each change shows at once, which `none` asks for.
         Transition,
         BorderWidthTop,
@@ -218,9 +225,7 @@ impl Report<'_> {
                     );
                 }
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
-                if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
-                    message.push_str(" Remove `rotate` from the Windows entry.");
-                } else if style == StyleId::TextDecorationColor {
+                if style == StyleId::TextDecorationColor {
                     message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
                 } else if style == StyleId::TextUnderlineOffset {
                     message.push_str(" Remove it from the Windows entry. The underline is where the font puts it.");
@@ -230,6 +235,57 @@ impl Report<'_> {
                 return self.refuse(message, Some(site));
             }
             _ => (),
+        }
+        if on == NodeType::Text
+            && matches!(
+                style,
+                StyleId::Rotate | StyleId::Translate | StyleId::Scale | StyleId::Transform
+            )
+        {
+            if let AdmissionSite::NodeBinding(id, _) = site {
+                let node = self.plan.node(id);
+                let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+                if self.run(on, &around) {
+                    return self.refuse(format!("Windows cannot draw `{name}` on inline text. Put it on the box around the paragraph."), Some(site));
+                }
+            }
+        }
+        if style == StyleId::TransformOrigin
+            && result_literals(self.plan, b.expr).is_none_or(|values| {
+                values.iter().any(|v| {
+                    v.as_str()
+                        .and_then(exact_kernel_style::svg::TransformOrigin::parse)
+                        .is_none()
+                })
+            })
+        {
+            return self.refuse("Windows needs a fixed `transform-origin` or a choice of fixed points. Use a value such as `50% 0`.".into(), Some(site));
+        }
+        if style == StyleId::Rotate {
+            use exact_core_plan::presentation::{rotation_on_node, turns_flat};
+            let readable = match site {
+                AdmissionSite::NodeBinding(id, _) => {
+                    rotation_on_node::<true>(self.plan, &self.plan.node(id))
+                }
+                _ => true,
+            };
+            if !readable || !turns_flat(self.plan, b) {
+                return self.refuse("Windows turns a box only about the z axis. Remove `rotate` or give it a number of degrees or a planar angle such as `5deg`.".into(), Some(site));
+            }
+        }
+        if style == StyleId::TranslateZ {
+            let depth = |text: &str| {
+                exact_kernel_style::style::space::translate_z(text).is_some_and(|z| z != 0.)
+            };
+            if result_literals(self.plan, b.expr)
+                .is_none_or(|values| values.iter().any(|v| v.as_str().is_some_and(depth)))
+            {
+                return self.refuse(
+                    "Windows draws only 2D transforms. Remove the third length from `translate`. Use a literal or a choice of literals."
+                        .into(),
+                    Some(site),
+                );
+            }
         }
         if style == StyleId::FontFamily {
             // A name the page computes can be any installed font.
