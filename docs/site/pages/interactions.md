@@ -1628,6 +1628,27 @@ On macOS the list selects as a system table does. A click on a row gives the lis
 
 Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys, the four keys that scroll and the two Delete keys before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
 
+To open documents together, put `press` on the list and give the action a `ListActionEvent`. Use string keys. On Mac, clicking an already selected document keeps the group selected. Double-click to open the whole group once, including documents scrolled out of view. The keys arrive in list order.
+
+```contract
+component Documents:
+  state selected: string[]? = none
+  state opened = ""
+  action open(e: ListActionEvent):
+    opened = e.keys.join(", ")
+  action done:
+    selected = none
+  view:
+    column:
+      text opened
+      button "Done" press=done
+      list virtualized=true bind=selected press=open height=200:
+        for doc in ["Draft", "Notes", "Report"] key=doc:
+          button doc height=48
+```
+
+On iPhone and iPad, a tap opens one document while `selected` is `none`. Shift or Command on iPad starts selection instead. While the list shows selection circles, taps change the selection. Choose Done to resume opening documents.
+
 The list has no use for Space, so your `keydown` action can open [a Quick Look preview of the selected row](platforms/macos.md#preview-a-document) with it.
 
 To offer Edit > Delete and its two keys, give the list a `delete` action. It runs once for the whole selection, and it reads the keys from the state:

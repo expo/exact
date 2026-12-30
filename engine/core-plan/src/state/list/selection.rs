@@ -20,6 +20,11 @@ impl List {
         Ok(())
     }
 
+    fn action_event(&self, rows: Vec<usize>) -> Value {
+        let keys = rows.into_iter().map(|i| self.row(i).key.clone()).collect();
+        Value::record(vec![Value::list(keys)])
+    }
+
     fn selected_positions(&self, values: &[Value]) -> BTreeSet<usize> {
         let index = self.index.borrow();
         values
@@ -165,6 +170,7 @@ pub(in crate::state) struct ListSelection<'a> {
 pub(in crate::state) struct RowSelection<'a> {
     list: ListSelection<'a>,
     row: usize,
+    primary: Option<ActionsId>,
 }
 
 /// The bits of a key that a focused list answers. `ListKeys.swift` writes the same ones.
@@ -228,7 +234,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         selected: bool,
         now: Option<f64>,
     ) -> Option<Result<Vec<SlotsId>, ActionError>> {
-        let RowSelection { list, row } = self.row_selection(target)?;
+        let RowSelection { list, row, .. } = self.row_selection(target)?;
         let held = list.binding.held(&list.value).unwrap_or_default();
         let toggles = list.list.selected_positions(held).contains(&row) != selected;
         let step = toggles.then_some(Step::Toggle(row));
@@ -266,7 +272,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((changed, reached.filter(|_| key != keys::ALL)))
     }
 
-    pub(in crate::state) fn press_row(
+    pub(in crate::state) fn press_row<const IOS: bool>(
         &self,
         row: &RowSelection<'_>,
         mouse: Option<Value>,
@@ -275,13 +281,44 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Some(Value::Record(fields)) => fields.get(i) == Some(&Value::Bool(true)),
             _ => false,
         };
-        let RowSelection { list, row } = row;
+        let RowSelection { list, row, primary } = row;
+        if let Some(action) = primary.filter(|_| !flag(0) && !flag(3)) {
+            let double = matches!(&mouse, Some(Value::Record(fields)) if fields.get(6) == Some(&Value::Number(2.)));
+            let open = if IOS {
+                list.binding.single || !list.editing()
+            } else {
+                double
+            };
+            let context = || list.list.site.context.clone();
+            if open {
+                let rows = self
+                    .selected_with(list.list, *row)
+                    .unwrap_or_else(|| vec![*row]);
+                let refuses = self.refusals(list.list);
+                if !rows.iter().any(|&i| refuses(i)) {
+                    let arm = self.plan.regions[list.list.site.region as usize].arms.start;
+                    return (
+                        action,
+                        vec![list.list.action_event(rows), Value::Number(arm.into())],
+                        context(),
+                    );
+                }
+            }
+            // The first click on a selected row must leave the group intact for the second.
+            if open || (!IOS && self.selected_with(list.list, *row).is_some()) {
+                return (
+                    list.binding.action,
+                    vec![list.value.clone(), list.anchor.clone()],
+                    context(),
+                );
+            }
+        }
         // A second tap on iOS takes a row out of several, and keeps the only one.
         let step = if flag(3) {
             Step::Toggle(*row)
         } else if flag(0) {
             Step::Range(*row)
-        } else if cfg!(target_os = "ios") && !list.binding.single {
+        } else if IOS && !list.binding.single {
             Step::Toggle(*row)
         } else {
             Step::Only(*row)
@@ -357,7 +394,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         };
         let list = self.list_selection(list)?;
-        Some(RowSelection { list, row })
+        let p = &self.plan;
+        let parent = p.regions[list.list.site.region as usize].parent?;
+        let primary = p
+            .node(parent)
+            .handlers
+            .iter()
+            .map(|i| p.handler(i))
+            .find(|h| {
+                h.event == EventKind::Press
+                    && h.args.len == 0
+                    && p.action(h.action)
+                        .params
+                        .iter()
+                        .last()
+                        .is_some_and(|i| p.str(p.param(i).name) == "@list")
+            })
+            .map(|h| h.action);
+        Some(RowSelection { list, row, primary })
     }
 
     /// The keys that a menu takes when it opens on a row or on the list, in collection order. An
@@ -369,15 +423,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let rows = list.selected_positions(held).into_iter().collect();
             (target, list, rows)
         } else {
-            let RowSelection { list, row } = self.row_selection(target)?;
+            let RowSelection { list, row, .. } = self.row_selection(target)?;
             let wrapper = self.core.layout_output(target)?.parent?;
             let id = self.core.layout_output(wrapper)?.parent?;
             let rows = self.selected_with(list.list, row);
             (id, list.list, rows.unwrap_or_else(|| vec![row]))
         };
-        let keys = rows.into_iter().map(|i| list.row(i).key.clone()).collect();
         Some(Value::record(vec![
-            Value::record(vec![Value::list(keys)]),
+            list.action_event(rows),
             Value::Number(id.slot.into()),
             Value::Number(id.generation.into()),
         ]))
@@ -454,8 +507,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 }
 
 impl RowSelection<'_> {
-    pub(in crate::state) fn editing(&self) -> bool {
-        self.list.editing()
+    pub(in crate::state) fn handles_press(&self) -> bool {
+        self.list.editing() || self.primary.is_some()
     }
 }
 
